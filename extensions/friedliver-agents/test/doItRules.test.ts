@@ -63,7 +63,7 @@ describe('files', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-code-'));
     const file = path.join(dir, 'greet.py');
     writeFileSync(file, 'print(1)\n');
-    for (const [n, name] of [['geany', 'Geany'], ['xterm', 'XTerm'], ['chrome', 'Google Chrome']]) writeFileSync(path.join(dir, `${n}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=${n} %F\n`);
+    for (const [n, name] of [['geany', 'Geany'], ['xterm', 'XTerm'], ['chrome', 'Google Chrome'], ['inkscape', 'Inkscape']]) writeFileSync(path.join(dir, `${n}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=${n} %F\n`);
     const runs: Exec[] = [];
     const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':99', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [dir], uiHelper: '/app/bin/friedliver-ui', openWaitMs: 0, run: async (e) => (runs.push(e), { code: 0, stdout: '{"trusted": true, "ok": true}\n', stderr: '' }) });
     await (await sys.prepare({ tool: 'system_open', path: file, in: 'Geany' })).run(signal);
@@ -73,6 +73,14 @@ describe('files', () => {
     const script = path.join(dir, 'run.sh');
     writeFileSync(script, 'echo hi\n');
     await expect(sys.prepare({ tool: 'system_open', path: script, in: 'Geany' })).rejects.toThrow(/not \.sh files/);
+    // A drawing opens in a drawing app, which runs nothing in it; never in a browser or the default app.
+    const logo = path.join(dir, 'logo.svg');
+    writeFileSync(logo, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await (await sys.prepare({ tool: 'system_open', path: logo, in: 'Inkscape' })).run(signal);
+    expect(runs.at(-1)!.args).toContain(logo);
+    await expect(sys.prepare({ tool: 'system_open', path: logo })).rejects.toThrow(/or a drawing app/);
+    await expect(sys.prepare({ tool: 'system_open', path: logo, in: 'Google Chrome' })).rejects.toThrow(/not \.svg files/);
+    await expect(sys.prepare({ tool: 'system_open', path: script, in: 'Inkscape' })).rejects.toThrow(/not \.sh files/);
   });
 });
 

@@ -2218,6 +2218,7 @@ const OPEN_WITH_ASKED = (file: string) =>
 /** Source and settings files: opened only in a plain text editor the person or agent names, which shows them and runs nothing. */
 const CODE_EXTENSIONS = new Set('py js mjs cjs ts tsx jsx css scss c h cc cpp hpp cs java kt go rs rb php swift lua r sql yaml yml toml ini cfg conf xml svg tex'.split(' '));
 const TEXT_EDITORS = /^(mousepad|gedit|text editor|gnome text editor|kate|kwrite|geany|pluma|xed|featherpad|notepad|notepad\+\+|textedit|sublime text|bbedit)$/i;
+const DRAWING_APPS = /^(inkscape|gimp( [\d.]+)?|gnu image manipulation program|krita|karbon|scribus|adobe illustrator( \d{4})?|affinity designer( \d)?|coreldraw)$/i;
 export const OPEN_EXTENSIONS = new Set(
   (
     'pdf txt md markdown rtf docx xlsx pptx odt ods odp key numbers pages csv tsv json log epub ' +
@@ -4795,8 +4796,10 @@ export class SystemControl {
     }
     if (!st.isFile()) throw new Error('Only files and folders are opened.');
     const ext = path.extname(real).slice(1).toLowerCase();
-    if (!OPEN_EXTENSIONS.has(ext) && !(CODE_EXTENSIONS.has(ext) && editor !== undefined && TEXT_EDITORS.test(editor.trim()))) {
-      throw new Error(`FriedLiver opens documents, images, media and folders only, not ${ext ? `.${ext}` : 'extensionless'} files (they could run code).${CODE_EXTENSIONS.has(ext) ? ' A source file can be opened to edit it: name a plain text editor in `in` (Kate, Geany, Mousepad, Notepad++…).' : ''}`);
+    // A drawing (svg) runs its scripts only in a browser: a drawing app shows it as a picture.
+    const drawing = ext === 'svg' && editor !== undefined && DRAWING_APPS.test(editor.trim());
+    if (!OPEN_EXTENSIONS.has(ext) && !drawing && !(CODE_EXTENSIONS.has(ext) && editor !== undefined && TEXT_EDITORS.test(editor.trim()))) {
+      throw new Error(`FriedLiver opens documents, images, media and folders only, not ${ext ? `.${ext}` : 'extensionless'} files (they could run code).${CODE_EXTENSIONS.has(ext) ? ' A source file can be opened to edit it: name a plain text editor in `in` (Kate, Geany, Mousepad, Notepad++…)' + (ext === 'svg' ? ', or a drawing app (Inkscape, GIMP…).' : '.') : ''}`);
     }
     return real;
   }
