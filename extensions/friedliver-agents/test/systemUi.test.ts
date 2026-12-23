@@ -4,7 +4,7 @@
 // real window is used by native/ui-check.sh on CI's Mac and by the smoke block at the end on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { letGo } from './letGo';
+import { letGo, plainWindow, weighs } from './letGo';
 import { handle } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { auditLine, JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
@@ -26,7 +26,8 @@ function control(reply: (e: Exec) => object | undefined = () => undefined, over:
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: e.args.some((a) => a === JXA.running) || e.args.join(' ').includes('NSWorkspace') ? RUNNING : RUNNING, stderr: '' };
-      return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(e) }) + '\n', stderr: '' };
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], '-'] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
   });
   return { sys, runs, helper: () => runs.filter((r) => r.file === HELPER) };
@@ -633,7 +634,9 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       const { script, data } = decodePs(e);
       if (script.includes('Get-Process')) return { code: 0, stdout: over.running ?? WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
-      return { code: over.code ?? 0, stdout: over.code ? '' : JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: over.stderr ?? '' };
+      const seen = () => (reply('Describe', { ...data, id: '-' }) ?? reply('PtPoint', data)) as object;
+      const answer = call === 'Read' && weighs(data.depth) ? plainWindow(seen()) : reply(call, data);
+      return { code: over.code ?? 0, stdout: over.code ? '' : JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: over.stderr ?? '' };
     },
   });
   const ui = () => runs.map((e) => ({ e, ...decodePs(e) })).filter((r) => r.script.includes('[FlUi]::'));

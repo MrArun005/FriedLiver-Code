@@ -147,7 +147,7 @@ function recipients(nodes: readonly Seen[], scope: string, title: string, app: s
   if (field) {
     const parent = field.id.split('.').slice(0, -1).join('.');
     const beside = in_.filter((n) => n.id !== field.id && n.id !== parent && within(n.id, parent) && !FIELD.test(n.role));
-    const chips = beside.map((n) => oneLine(n.value || n.name)).filter((t) => t && !TO.test(t) && !COPY.test(t) && (ADDRESS.test(t) || beside.length <= 6) && !/^(add|remove|select|search|expand|show|hide|contacts|send|attach|more|x|×)\b/i.test(t));
+    const chips = beside.map((n) => oneLine(n.value || n.name)).filter((t) => t && !TO.test(t) && !COPY.test(t) && !FILE.test(t) && (ADDRESS.test(t) || (parent !== scope && beside.length <= 6)) && !/^(add|remove|select|search|expand|show|hide|contacts|send|attach|more|x|×)\b/i.test(t));
     const to = [...new Set([oneLine(field.value ?? ''), ...chips].filter(Boolean))].join(', ');
     return to ? { to } : { to: '', empty: true };
   }
@@ -177,7 +177,7 @@ export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title:
   if (!readableWindow(nodes, browser)) return { details: [], shows: [], missing: browser ? 'what the page shows' : 'what its window shows' };
   const at = on ? find(nodes, on) : undefined;
   const label = on?.label ?? at?.name ?? on?.name ?? '';
-  const keyboard = on?.keyboard && at ? [`keyboard = ${at.role} ${at.name}`] : [];
+  const keyboard = on?.keyboard && at?.focused ? [`keyboard = ${at.role} ${at.name}`] : [];
   if (risk === 'send') {
     const scope = o.scope && nodes.some((n) => within(n.id, o.scope!)) ? o.scope : scopeOf(nodes, at);
     const field = !!at && FIELD.test(at.role);

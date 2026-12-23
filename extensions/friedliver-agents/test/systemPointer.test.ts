@@ -4,7 +4,7 @@
 // window on CI's Mac, and the smoke block at the end a real WinForms window on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { letGo } from './letGo';
+import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
@@ -39,7 +39,8 @@ function control(reply: (e: Exec) => object | undefined = () => ({ ...AREA }), o
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      return { code: over.code ?? 0, stdout: JSON.stringify({ trusted: true, ...reply(e) }) + '\n', stderr: '' };
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], '-'] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      return { code: over.code ?? 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
   });
   return { sys, runs, helper: () => runs.filter((r) => r.file === HELPER) };
@@ -407,7 +408,9 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       const { script, data } = decodePs(e);
       if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
-      return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: '' };
+      const seen = () => (reply('Describe', { ...data, id: '-' }) ?? reply('PtPoint', data)) as object;
+      const answer = call === 'Read' && weighs(data.depth) ? plainWindow(seen()) : reply(call, data);
+      return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: '' };
     },
   });
   const ui = () => runs.map((e) => ({ e, ...decodePs(e) })).filter((r) => r.script.includes('[FlUi]::'));
@@ -756,15 +759,14 @@ describe('a browser page that cannot be read (Linux: no accessibility tree)', ()
       platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/app/bin/friedliver-ui', uiSettleMs: 0,
       run: async (e) => ({
         code: 0, stderr: '',
-        stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps: [{ name: o.app ?? 'Google Chrome', pid: 701, path: '/usr/bin/x' }], windows: [] } : { trusted: true, ok: true, role: '', name: '', area: true, none: true, ...(o.blind === false ? {} : { blind: true }), window: 1, width: 900, height: 900 })}\n`,
+        stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps: [{ name: o.app ?? 'Google Chrome', pid: 701, path: '/usr/bin/x' }], windows: [] } : { trusted: true, ok: true, role: '', name: '', area: true, none: true, ...(o.blind === false ? plainWindow() : { blind: true }), window: 1, width: 900, height: 900 })}\n`,
       }),
     });
   const click = (app = 'Google Chrome'): SystemCall => ({ tool: 'system_ui_point', app, action: 'click', x: 101, y: 507 });
 
-  it('any click or typed Return in it is asked for each time, saying why: it may be "Transfer now"', async () => {
-    const p = await page().prepare(click());
-    expect(p).toMatchObject({ risk: 'caution', once: true, why: expect.stringMatching(/can't read this page.*send, pay or delete/) });
-    expect(await page().prepare({ tool: 'system_ui_type', app: 'Google Chrome', text: '5000\n' })).toMatchObject({ risk: 'caution', why: expect.stringMatching(/can't read/) });
+  it('any click or typed Return in it is refused, and cannot be approved: it may be "Transfer now"', async () => {
+    await expect(page().prepare(click())).rejects.toThrow(/can't read what this presses.*it can't be approved/);
+    await expect(page().prepare({ tool: 'system_ui_type', app: 'Google Chrome', text: '5000\n' })).rejects.toThrow(/can't read what this presses/);
   });
 
   it('looking, scrolling and typing without Return are as before; so is an unnamed spot on a page that can be read, and another app', async () => {

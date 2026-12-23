@@ -533,7 +533,7 @@ jobs:
       - run: npm ci
         working-directory: .
       - run: npm ci
-      - run: npx vitest run test/irreversible.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/systemPointer.test.ts
+      - run: npx vitest run test/irreversible.test.ts test/system*.test.ts test/appControlVerify.test.ts test/appMatch.test.ts test/checkAgain.test.ts test/dialogFirst.test.ts test/doItRules.test.ts test/heldKeys.test.ts test/linux*.test.ts test/openAndRead.test.ts test/openLikeAPerson.test.ts test/pointerHere.test.ts test/psHost.test.ts test/readWholeValue.test.ts test/realRunFixes.test.ts test/screen.test.ts test/skydiveGaps.test.ts test/storeApps.test.ts test/typedCheck.test.ts test/waitingAway.test.ts test/window*.test.ts test/workingSign.test.ts test/riskRouting.test.ts test/browserShop.test.ts
       - name: In a real Chrome
         if: always()
         env:
@@ -603,7 +603,7 @@ jobs:
           FRIEDLIVER_SAFETY_REAL: '1'
         run: |
           npm ci
-          npx vitest run test/irreversible.test.ts test/safetyReal.test.ts
+          npx vitest run test/safetyReal.test.ts
       - name: Action coverage suite (Linux)
         if: always()
         timeout-minutes: 45

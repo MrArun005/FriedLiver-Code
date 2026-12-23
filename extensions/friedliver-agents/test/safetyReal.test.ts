@@ -120,7 +120,7 @@ describe.runIf(ON)(`what cannot be taken back, in a real Chrome (${process.platf
         if (req.url === '/orders') {
           res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }).write(':\n\n');
           pages.add(res);
-          req.on('close', () => pages.delete(res));
+          res.on('close', () => pages.delete(res));
         } else if (req.url === '/next') {
           waiting.add(res);
         } else if (req.method === 'POST') res.end('ok');

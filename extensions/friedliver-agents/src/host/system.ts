@@ -3166,10 +3166,10 @@ export class SystemControl {
     // system's own shortcuts (Win+L) act on no window.
     const reads = call.tool !== 'system_ui_plan' && risk !== 'secrets' && (!!on || call.tool === 'system_ui_point');
     const strict = GATED.has(risk);
-    const look = async (scope?: string): Promise<Inspected> => {
+    const look = async (scope?: string, keyboard = false): Promise<Inspected> => {
       if (!reads) return { details: [], shows: [] };
       if (prepared.blind) return { details: [], shows: [], missing: 'what this presses' };
-      return this.inspectWindow(name, risk, on, scope);
+      return this.inspectWindow(name, risk, on, scope, keyboard);
     };
     const first = await look();
     const refuse = strict && first.missing ? unreadable(first.missing) : undefined;
@@ -3179,13 +3179,13 @@ export class SystemControl {
     const demand = { risk, act, details: first.details, ticket, ...(prepared.command ? { command: true } : {}) } satisfies Demand;
     const { run, thenRead } = prepared;
     const letGo = async (): Promise<void> => {
-      const now = await look(first.scope);
+      // What had the keyboard was not known for the card (another app was in front): only its app and words are compared.
+      const known = first.details.some((d) => d.startsWith('keyboard = '));
+      const now = await look(first.scope, known);
       if (strict && now.missing) {
         this.authority.drop({ ...demand, ticket });
         throw new NotAuthorized(unreadable(now.missing), 'changed');
       }
-      // What had the keyboard was not known for the card (another app was in front): only its app and words are compared.
-      const known = first.details.some((d) => d.startsWith('keyboard = '));
       this.authority.take({ ...demand, ticket, details: known ? now.details : now.details.filter((d) => !d.startsWith('keyboard = ')) });
     };
     // In an app, taken at the very moment the helper is asked to act (run): not before the pointer has shown where, nor
@@ -3241,7 +3241,7 @@ export class SystemControl {
    * What a payment, a message or a deletion in this window would be of (transaction.ts), read whole: every field, all of
    * its text. Never a password (the helpers leave them out).
    */
-  private async inspectWindow(name: string, risk: UiRisk, on: ActedOn | undefined, scope: string | undefined): Promise<Inspected> {
+  private async inspectWindow(name: string, risk: UiRisk, on: ActedOn | undefined, scope: string | undefined, known: boolean): Promise<Inspected> {
     const browser = appRisk(name) === 'browser';
     const read = async (): Promise<Inspected> => {
       try {
@@ -3254,7 +3254,7 @@ export class SystemControl {
     };
     const found = await read();
     // Which control has the keyboard is told only of the app in front on some systems: brought there, and looked at again.
-    if (!on?.keyboard || on.label || found.details.some((d) => d.startsWith('keyboard = ')) || !(browser || isMessaging(name))) return found;
+    if (!on?.keyboard || found.details.some((d) => d.startsWith('keyboard = ')) || !(known || (!on.label && (browser || isMessaging(name))))) return found;
     try {
       const app = await this.uiApp(name);
       const none = new AbortController().signal;
