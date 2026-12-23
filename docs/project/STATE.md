@@ -7,9 +7,13 @@ Updated 2026-12-23, 22:00 IST. Facts are measured unless marked *estimate*. Rule
 - **Phase A, step A.1 (risk decisions): open.** The work is on `feat/hears-and-finds`; the reviewed commit is `8b8a4aa`.
   The independent reviewer cleared the safety gate on it. It closes only when every platform passes on one commit; then
   the owner is asked before anything is merged to `main`.
-- **`8b8a4aa` does not pass everywhere** (CI run 51375172001, still running at 22:00 IST): on Windows "System control
-  tests" and "The tester's real run" failed, on Apple silicon "System control tests" failed. Not diagnosed yet. Passed:
+- **`8b8a4aa` does not pass everywhere** (CI run 51375172001): on Windows "System control
+  tests" and "The tester's real run" failed, "Exactly the app and the file" too; on Apple silicon
+  "System control tests", "Action coverage suite" and "Exactly the app and the file" failed. Being investigated apart, on
+  `wip/a1-platforms`. Passed:
   Linux, the safety tests on Windows, Intel and Apple silicon Macs, the extension's tests on Linux and Windows.
+- **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own
+  commit, and the evidence made from them: `wip/bench-commit`, to go in with the benchmark's code.
 - **Nothing is released** until every gate in AGENTS.md section 3 holds and the owner approves that version and commit.
 
 ## Roadmap
@@ -33,8 +37,8 @@ The details are in [APP-CONTROL-PLAN.md](../APP-CONTROL-PLAN.md).
 
 ## Waits for the owner
 
-1. The `release` environment with the owner as its only required reviewer ([RELEASING.md](../RELEASING.md)). Until it
-   exists the gate blocks every release.
-2. Whether to put a warning on the release pages of `v1.142.0-36` and Companion 1.0.3.
+1. The settings in [RELEASE-SECURITY.md](RELEASE-SECURITY.md), the `release` environment first. Until it exists the gate
+   blocks every release.
+2. Pasting the warnings of [RELEASE-WARNINGS.md](RELEASE-WARNINGS.md) on the release pages: agents may not edit them.
 3. `CLAUDE_CODE_OAUTH_TOKEN` as a repository secret, for the 100 tasks on Windows and the Mac.
 4. A computer with Skydive installed and signed in by the owner, for a direct comparison.

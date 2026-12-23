@@ -9,3 +9,5 @@
 | 2026-12-23 | Tests every commit, regression at every integration, the 100 tasks at a phase's end, the hidden benchmark at milestones | A full benchmark takes over two hours |
 | 2026-12-23 | Maya's approval overlay uses the speech recognition there is, a fixed list of phrases and the system's own sign-in check; no voice biometrics, no new models | A voice is not an identity |
 | 2026-12-23 | One release gate for the editor and the Companion, with no override, run before the build and before publishing; the owner approves in GitHub's `release` environment | Companion 1.0.3 |
+| 2026-12-23 | Benchmark results are kept by the exact commit they measured, on the branch `release-evidence`, one row a task; the gate counts them itself | A summary, or an older pass, could otherwise stand in for a run that was never made |
+| 2026-12-23 | A desktop task that fails, is lost or could not run fails CI | Green steps held failed tasks |

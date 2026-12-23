@@ -93,6 +93,7 @@ Read first, in this order; keep them true with every change:
 | [docs/project/BENCHMARKS.md](docs/project/BENCHMARKS.md) | Benchmark history and where the raw results are |
 | [docs/project/RELEASES.md](docs/project/RELEASES.md) | Release history and incidents |
 | [docs/project/DECISIONS.md](docs/project/DECISIONS.md) | Architectural decisions |
+| [docs/project/RELEASE-SECURITY.md](docs/project/RELEASE-SECURITY.md) | Who can publish, what stops it, what is still open |
 
 - Releases: `scripts/release-gate.mjs`, run by both release workflows before building and again before publishing. It
   has no override. [docs/RELEASING.md](docs/RELEASING.md) says what it checks. An agent never creates, edits or deletes a

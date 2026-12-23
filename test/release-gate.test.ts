@@ -187,7 +187,7 @@ describe('publishing', () => {
 
   it('asks for jobs that the workflows have', () => {
     for (const [file, jobs] of Object.entries(REQUIRED.companion)) {
-      const text = fs.readFileSync(path.join(dir, file), 'utf8');
+      const text = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
       for (const name of jobs) {
         const [, job, first, second] = /^([\w-]+)(?: \(([^,)]+)(?:, ([^)]+))?\))?$/.exec(name)!;
         expect(text, name).toContain(`\n  ${job}:\n`);
