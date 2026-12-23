@@ -65,6 +65,15 @@ describe('a plan on Linux', () => {
     for (const r of d.state.runs.filter((x) => x.args[0] === 'act')) expect(JSON.parse(r.env!.FL_UI_EXPECT!)).toMatchObject({ role: 'button', window: 'aaaaaaaaaaaaaaaa' });
   });
 
+  it('says so when the window reads the same after the last step', async () => {
+    const same = desk(keys());
+    await same.read();
+    expect(await (await same.plan(['0.1', '0.2'])).run(same.signal)).toMatch(/^Done: all 2 steps in Calc\. The window reads the same as before them/);
+    const moved = desk(keys(), { onPress: () => (moved.state.controls['0.9'] = { role: 'text', name: '12' }) });
+    await moved.read();
+    expect(await (await moved.plan(['0.1', '0.2'])).run(moved.signal)).toMatch(/^Done: all 2 steps in Calc\.\n/);
+  });
+
   it('presses nothing where another control took the place of the approved one', async () => {
     const d = desk(keys(), { onPress: (id) => id === '0.1' && (d.state.controls['0.2'] = { role: 'button', name: 'Delete everything' }) });
     await d.read();

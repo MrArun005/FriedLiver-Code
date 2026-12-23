@@ -239,6 +239,7 @@ describe('when to look it up instead of trying again', () => {
   it('counts a failure or "nothing was done", never one that needs a fresh read, the person, or a setting', () => {
     expect(didNotWork(false, 'The app did not take it: no such element')).toBe(true);
     expect(didNotWork(true, 'Nothing that takes text has the keyboard in Notes (no field is focused), so nothing was typed.')).toBe(true);
+    expect(didNotWork(true, 'Not confirmed: Click canvas at (5, 6) in Paint, but nothing in its window changed, so it may not have done anything.')).toBe(true);
     expect(didNotWork(true, 'Done: pressed Save.')).toBe(false);
     for (const m of [
       'Observation o1 of Notes\'s window is out of date: it changed. Nothing was done. Read the window again (system_ui_read) and act on its ids.',

@@ -1479,9 +1479,25 @@ def ui_main():
             owner, ow = owner_at(*spot)
             if owner is not None and owner != pid:
                 fail('covered', by=app_name(owner, ow))
+        # What the click did is told by the window's picture, or by a window that opened or closed: many of the places
+        # clicked by position are canvases, whose controls say nothing. Moving the pointer is meant to do nothing.
+        looked = picture(w2) if action != 'move' else None
+        shown = stacking() if looked else []
         if not held_pointer_act((expected or {}).get('hold'), action, start, end, a, b, stroke):
             fail('the mouse event could not be made')
-        finish({**size_of(g), 'trusted': True, 'ok': True})
+        said = {}
+        if looked:
+            shows = None
+
+            def drawn():
+                nonlocal shows
+                shows = True if set(stacking()) != set(shown) else drew(looked, picture(w2))
+                return shows is not False
+
+            wait_until(drawn, DRAW_WAIT_S, 0.05)
+            if shows is not None:
+                said = {'drew': shows}
+        finish({**size_of(g), 'trusted': True, 'ok': True, **said})
 
     if cmd == 'focused':
         need_tree()

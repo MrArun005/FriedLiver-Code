@@ -4870,6 +4870,7 @@ export class SystemControl {
           .finally(() => this.usedShots(app.pid));
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
+        if (done.drew === false) return `Not confirmed: ${text} in ${app.name}, but nothing in its window changed, so it may not have done anything (the wrong spot, or nothing there to click). Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) and look before trying again.`;
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
       },
     };
@@ -4957,6 +4958,8 @@ export class SystemControl {
     const steady = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, true)).join('\n')}`;
     const run = (signal: AbortSignal, hooks?: RunHooks): Promise<string> => this.planApp.run({ asked: call.app, app, at: Date.now() }, () => steps(signal, hooks));
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
+      // What the window read as before the first step, for the last word: steps that left it the same are not plain "Done".
+      let unmoved = false;
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
@@ -4971,7 +4974,8 @@ export class SystemControl {
         const card = shown[i];
         if (card?.still?.()) {
           try {
-            await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
+            const said = await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
+            unmoved = /^Not confirmed\b/.test(said);
             const failed = step.expect ? await this.check(app, step.expect, signal) : '';
             if (failed) return `${stop(`after “${card.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
             continue;
@@ -5010,7 +5014,8 @@ export class SystemControl {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
           let failed = '';
-          await p.run(signal, { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
+          const said = await p.run(signal, { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
+          unmoved = /^Not confirmed\b/.test(said);
           // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
           if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
         } catch (err) {
@@ -5022,7 +5027,7 @@ export class SystemControl {
           if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
         }
       }
-      return `Done: all ${call.steps.length} steps in ${app.name}.\n\n${await this.windowNow(app, signal)}`;
+      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : ''}\n\n${await this.windowNow(app, signal)}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -5636,6 +5641,8 @@ interface PointUnder {
   name?: string;
   area?: boolean;
   secure?: boolean;
+  /** Linux: whether the window's picture changed, or a window opened or closed, after the pointer step. */
+  drew?: boolean;
 }
 /** system_ui_type's answer on Windows: the focused field read before and after (absent where it cannot be), and how it was typed. */
 interface TypedReply extends PointerReply {

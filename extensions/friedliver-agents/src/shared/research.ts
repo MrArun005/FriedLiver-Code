@@ -214,7 +214,7 @@ export function typedResearchBrief(s: ResearchSettings, mode: ResearchMode): str
 // ---- When to look it up instead of trying again ----
 
 /** A result that says nothing happened, though the call itself went through ("…, so nothing was typed"). */
-const NOTHING_DONE = /\bnothing was (?:done|typed|pressed|changed)\b|\bnot done\b|\bdid not take it\b/i;
+const NOTHING_DONE = /\bnothing was (?:done|typed|pressed|changed)\b|\bnot done\b|\bdid not take it\b|\bnothing in its window changed\b/i;
 /** Failures that need a fresh read, the person, or a setting, not a look-up: never counted. */
 const NOT_KNOWLEDGE =
   /out of date|changed after|read the window again|ask again|took over|turned off|refused|denied|declined|not allowed|did not allow|password|too many|stopped|not the latest read|cut off part way|new instruction|budget|wait(?:s|ing)? (?:for|on) the (?:user|person)|was closed|(?:not|isn't) available|not supported|permission/i;
