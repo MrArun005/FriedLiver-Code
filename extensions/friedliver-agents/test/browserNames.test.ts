@@ -7,3 +7,10 @@ describe('a browser, by any name it goes by', () => {
   for (const name of ['Finder', 'File Browser', 'Arc Studio', 'Notes', 'Code', 'Visual Studio Code', 'Zed Preview', 'Mousepad', 'Object Browser', 'com.apple.TextEdit', ''])
     it(`not ${name || 'nothing'}`, () => expect(isBrowserApp(name)).toBe(false));
 });
+
+it('Dia is a browser on a Mac and on Windows, and the diagram editor on Linux', () => {
+  expect(['darwin', 'win32'].map((p) => isBrowserApp('Dia', p as NodeJS.Platform))).toEqual([true, true]);
+  expect(isBrowserApp('Dia')).toBe(true);
+  expect(isBrowserApp('Dia', 'linux')).toBe(false);
+  for (const b of ['Google Chrome', 'firefox-esr', 'Dia Browser']) expect(isBrowserApp(b, 'linux'), b).toBe(true);
+});

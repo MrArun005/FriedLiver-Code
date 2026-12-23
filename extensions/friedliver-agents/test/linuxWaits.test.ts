@@ -260,6 +260,8 @@ class E:
     def get_role_name(s): return s.role
     def get_name(s): return 'Tone...'
     def get_component_iface(s): return C()
+    def get_parent(s): return menu
+    def clear_cache_single(s): pass
 class A:
     class CoordType: SCREEN = 0
 h.Atspi = A; h.WAYLAND = False; clicks = []; owner = [7]
@@ -267,13 +269,22 @@ h.has = lambda e, name, st=None: name in e.st
 h.extents = lambda e: (100, 50, 40, 20)
 h.owner_at = lambda x, y, skip=(): (owner[0], 5)
 h.window_pid = lambda w: owner[0]
-h.x = lambda *a, **k: clicks.append(a)
-e = E()
+class R: returncode = 0
+failing = set()
+def run(*a, **k):
+    if a[1] == 'click': clicks.append(at)
+    else: at[:] = a[2:4]
+    r = R(); r.returncode = 1 if a[1] in failing else 0
+    return r
+at = []
+h.x = run
+e, other = E(), E(); menu = object(); h.kids = lambda m, *a: [e, other]; e.st = e.st | {'SELECTED'}
 ${body}
-print(json.dumps([h.click_menu_item(e, 7), [c[3:5] for c in clicks]]))`);
+print(json.dumps([h.click_menu_item(e, 7), [list(c) for c in clicks]]))`);
   it('in its middle', () => expect(at('')).toEqual([true, [['120', '60']]]));
-  it('never another toolkit’s, a hidden or greyed one, another control, or where another app’s window lies', () => {
-    for (const other of ["e.kit = 'Qt'", "e.st = {'ENABLED'}", "e.st = {'SHOWING'}", "e.role = 'push button'", 'owner[0] = 9', 'h.extents = lambda e: None']) expect(at(other), other).toEqual([false, []]);
+  it('says it was not done when the mouse command fails', () => expect((at("failing.add('click')") as unknown[])[0]).toBe(false));
+  it('never one the app does not say the pointer has chosen, another toolkit’s, a hidden or greyed one, another control, or where another app’s window lies', () => {
+    for (const other of ["e.st = {'SHOWING', 'ENABLED'}", "other.st = e.st", "failing.add('mousemove')", "e.kit = 'Qt'", "e.st = {'ENABLED', 'SELECTED'}", "e.st = {'SHOWING', 'SELECTED'}", "e.role = 'push button'", 'owner[0] = 9', 'h.extents = lambda e: None']) expect(at(other), other).toEqual([false, []]);
   });
   it('a helper that pressed a menu item, or opened a window, is not asked again; one that did neither is', () => {
     const spent = (body: string) => py(`

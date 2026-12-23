@@ -51,7 +51,7 @@ const plain = (s: unknown, max: number): string => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
-const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
+const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name, process.platform) ? 'browser' : 'none');
 const isOurs = (name: string): boolean => /^friedliver\b/i.test(name.trim());
 
 export interface DisplayInfo {
@@ -323,11 +323,11 @@ export class ScreenControl {
     let risk = worse(appRisk(at.app), press);
     // An unnamed spot of a browser, a messaging app, the settings or a file manager that cannot be read: it may be the
     // button that pays, sends or deletes. Refused (system.ts gated).
-    const sight = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app), isSettingsApp(at.app)) !== 'none' ? await this.d.look?.({ name: at.app, pid: at.pid }) : undefined;
+    const sight = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app, process.platform), isSettingsApp(at.app)) !== 'none' ? await this.d.look?.({ name: at.app, pid: at.pid }) : undefined;
     const blind = sight?.told === false;
     if (blind) risk = worse(risk, 'caution');
     // On a page about paying or a loss, such a place may be the button that does it (system.ts has the same for a window).
-    const nameless = sight && !blind && isBrowserApp(at.app) ? spotRisk(sight.page) : 'none';
+    const nameless = sight && !blind && isBrowserApp(at.app, process.platform) ? spotRisk(sight.page) : 'none';
     if (nameless !== 'none') {
       risk = worse(risk, nameless);
       text += ` on a page that says “${plain(sight!.page, 200)}”`;
@@ -346,7 +346,7 @@ export class ScreenControl {
       }
     }
     if (end) {
-      const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), isBrowserApp(end.app));
+      const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), isBrowserApp(end.app, process.platform));
       risk = worse(worse(risk, appRisk(end.app)), drop);
       if (drop === 'caution' && shellKey(at.app) !== shellKey(end.app)) why = `Dropping into ${end.app} can attach or upload what is dragged, which FriedLiver cannot check against what you asked: you decide.`;
     }

@@ -407,8 +407,10 @@ const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'fire
  * "org.mozilla.firefox". One that is missed has its pages treated as an ordinary app's, and a click there that pays is
  * then not asked for (found by the real-Chrome suite, 2026-12-23).
  */
-export function isBrowserApp(name: string): boolean {
+export function isBrowserApp(name: string, on?: NodeJS.Platform): boolean {
   const raw = name.replace(/\.(app|exe|desktop)$/i, '').trim().toLowerCase();
+  // On Linux, Dia is the diagram editor (GNOME's); the browser of that name is for the Mac and Windows only.
+  if (on === 'linux' && raw === 'dia') return false;
   if (BROWSERS.has(raw)) return true;
   const last = /^(org|com|net|io|app|dev)\.[\w.-]+$/.test(raw) ? raw.split('.').at(-1)! : raw;
   const core = last.replace(/[-_]+/g, ' ').replace(/\s*\([^)]*\)$/, '');

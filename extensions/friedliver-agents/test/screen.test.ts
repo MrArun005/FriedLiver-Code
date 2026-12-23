@@ -289,9 +289,9 @@ describe('OCR inside a named control', () => {
 
 describe('a button drawn in a page that is only a picture', () => {
   /** Edge with a page that shows a canvas alone: the page is named, nothing in it is. */
-  function drawn(first: string[], effect?: 'reversible') {
+  function drawn(first: string[], effect?: 'reversible', more: object[] = []) {
     const state = { lines: first, clicks: 0 };
-    const nodes = [{ id: '0', role: 'window', name: 'FL canvas - Edge' }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'game.example/canvas' }, { id: '0.2', role: 'text area', name: 'FL canvas', value: 'https://game.example/canvas' }];
+    const nodes = [{ id: '0', role: 'window', name: 'FL canvas - Edge' }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'game.example/canvas' }, { id: '0.2', role: 'text area', name: 'FL canvas', value: 'https://game.example/canvas' }, ...more];
     const sys = new SystemControl({
       platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, appControl: () => 'doit',
       run: async (e): Promise<ExecResult> => {
@@ -334,6 +334,13 @@ describe('a button drawn in a page that is only a picture', () => {
     d.state.lines = ['Click me', 'Delete the account'];
     await expect(late.run(signal)).rejects.toThrow();
     expect(d.state.clicks).toBe(1);
+  });
+  it('beside a link that can be read: its picture’s words are on the card, and what cannot be shown whole is refused too', async () => {
+    const link = [{ id: '0.2.0', role: 'link', name: 'Help' }];
+    const p = await drawn(['Continue', 'This erases the disk'], undefined, link).click();
+    expect(p.risk).toBe('caution');
+    expect(p.shows!.join()).toContain('This erases the disk');
+    for (const lines of [['Continue', 'Total due: £49.00'], ['Confirm', 'Boat', 'Confirm'], ['Continue', 'x '.repeat(150)]]) await expect(drawn(lines, undefined, link).click(), lines[0]).rejects.toThrow(/can.t be approved/);
   });
   it('is refused with no card where the picture speaks of paying, hides something, is cut short, or says the same twice', async () => {
     for (const lines of [['Continue', `${'Please read the terms. '.repeat(10)}By going on you delete your account.`], ['Lamp', 'Confirm', 'Boat', 'Confirm'].reverse(), ['Pay £20'], ['Continue', 'Total due: £49.00'], ['Continue', '[hidden: next to a password label]']]) await expect(drawn(lines).click(), lines.join()).rejects.toThrow(/can.t be approved/);

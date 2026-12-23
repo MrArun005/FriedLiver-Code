@@ -526,7 +526,9 @@ def focused_pid():
 def click_menu_item(e, pid):
     """A real click on an item of an open GTK menu, only where that point is on the item and on a window of the app. Pressed
     through AT-SPI, GTK opens the item's dialog from inside that call: the app then answers nobody on that connection, and
-    the first key pressed in the dialog stops it for good (Audacity's Generate > Tone..., then Return). False: not done."""
+    the first key pressed in the dialog stops it for good (Audacity's Generate > Tone..., then Return). The app itself must say
+    that this item, and no other, is the one under the pointer before the button goes down: another window of the app, or a
+    submenu, may lie over it. False: not done, and it is pressed the old way."""
     try:
         if WAYLAND or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_word(e) != 'menu item' or not has(e, 'SHOWING') or not has(e, 'ENABLED'):
             return False
@@ -536,10 +538,21 @@ def click_menu_item(e, pid):
         cx, cy = int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)
         if not c.contains(cx, cy, Atspi.CoordType.SCREEN) or window_pid(owner_at(cx, cy)[1]) != pid:
             return False
-        x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
-        return True
+        if x('xdotool', 'mousemove', str(cx), str(cy), timeout=4).returncode != 0 or not wait_until(lambda: chosen(e), 0.4):
+            return False
+        return x('xdotool', 'click', '1', timeout=4).returncode == 0
     except Exception:  # noqa: BLE001
         return False
+
+
+def chosen(item):
+    """Whether the pointer has chosen this item of its menu, and none beside it: asked of the app anew."""
+    beside = item.get_parent()
+    for k in kids(beside) if beside else []:
+        k.clear_cache_single()
+        if has(k, 'SELECTED') != (k == item):
+            return False
+    return bool(beside)
 
 
 def click_centre(e, w, reveal=True):
@@ -2061,6 +2074,9 @@ def ui_main():
             holder = focused_in(front) if front else None
             now, want = described(holder) if holder is not None else {}, json.loads(ENV['FL_UI_EXPECT'])
             if any((now.get(k) or '') != (want.get(k) or '') for k in ('role', 'name', 'secure', 'dialog', 'default')):
+                fail('changed')
+            # A dialog in a window of its own, opened while this was asked.
+            if front_window(pid) != w:
                 fail('changed')
         was = look(w)
         r = x('xdotool', 'key', '--clearmodifiers', keys)

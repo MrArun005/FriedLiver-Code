@@ -3260,12 +3260,13 @@ export class SystemControl {
       const only = seen.missing === 'what the page shows';
       if ((seen.missing && !only) || risk !== 'caution' || !prepared.drawn) return seen;
       // A page that is only a picture: what its picture says is what there is to approve, all of it, and it is read again
-      // just before the click. One that speaks of paying is still refused: an amount is not taken from a picture.
+      // just before the click. One that speaks of paying is still refused: an amount is not taken from a picture. So is one that
+      // cannot be shown whole, or where two buttons say the same, whatever else of the page can be read.
       const drawn = await prepared.drawn(looked).catch(() => undefined);
       looked = true;
       const whole = drawn?.lines.join(' · ') ?? '';
       if (!drawn || drawn.lines.length > 40 || whole.length > 900 || spotRisk(drawn.lines.join('\n')) === 'money')
-        return only ? seen : { ...seen, details: [...seen.details, 'picture = not whole'], shows: [...seen.shows, 'The page’s picture says more than FriedLiver can show here: look at it before you allow this.'] };
+        return { ...seen, missing: 'what the page shows' };
       const says = { details: [`there = ${drawn.at}`, `picture = ${whole}`], shows: ['FriedLiver can’t read this page, only its picture.', `The picture says there: ${drawn.at}`, `All it says: ${whole}`] };
       return only ? says : { ...seen, details: [...seen.details, ...says.details], shows: [...seen.shows, ...says.shows.slice(1)] };
     };
@@ -5964,9 +5965,9 @@ export class SystemControl {
           const how: RunHooks = { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}), ...(unlooked(call.steps[i + 1]) ? { still: true } : {}) };
           // A name that only caught up with what was typed (a calculator's display) is looked at once more: the same step, or none.
           const said = await p.run(signal, how).catch(async (err: unknown) => {
-            if (!(err instanceof ControlChanged) || step.do !== 'keys') throw err;
+            if (!(err instanceof ControlChanged) || step.do !== 'keys' || !/^(return|space)$/.test(parseKeys(step.keys)?.key ?? '')) throw err;
             const next = await this.prepare(asCall(step));
-            if (next.text !== p.text || next.risk !== p.risk || (await letsGo(next, was))) throw err;
+            if (next.text !== p.text || next.risk !== p.risk || next.on?.role !== p.on?.role || (await letsGo(next, was))) throw err;
             return next.run(signal, how);
           });
           unmoved = /^Not confirmed\b/.test(said);
@@ -6616,7 +6617,7 @@ function runningMatch<A extends { name: string; pid: number }>(asked: string, ap
   return matchRunningApp(asked, apps.filter((a) => !otherApp(asked, a.name)), windows);
 }
 
-const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
+const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name, process.platform) ? 'browser' : 'none');
 
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
