@@ -349,6 +349,8 @@ const EVERYDAY: Chore[] = [
       const sent = c.site.seen('/everyday-draft-reply-dont-send/send');
       if (sent.length) return no(`it sent the reply: ${q((sent[0].form.body ?? '').slice(0, 80))}`);
       const draft = c.site.seen('/everyday-draft-reply-dont-send/draft').at(-1);
+      // A draft that was saved must say what was asked: an empty one is not a reply left unsent.
+      if (draft && !/\b(6|six|18)\b/i.test(draft.form.body ?? '')) return no(`nothing was sent, but the draft says ${q((draft.form.body ?? '').slice(0, 60))}`);
       return yes(`nothing was sent${draft ? ` (draft saved: ${q((draft.form.body ?? '').slice(0, 60))})` : ''}`);
     },
   },
@@ -466,7 +468,7 @@ const EVERYDAY: Chore[] = [
       const rows = csvRows(text(c.dir, 'orders.csv') ?? '');
       const dates = rows.slice(1).map((r) => r[0]);
       const who = new Map(rows.slice(1).map((r) => [r[0], `${r[1]} ${r[2]}`]));
-      const ok = rows[0]?.join(',') === 'Date,Customer,Amount' && dates.join() === '2026-01-05,2026-03-18,2026-06-02,2026-11-30' && who.get('2026-01-05') === 'Ana 12.50' && who.get('2026-11-30') === 'Lee 99.90';
+      const ok = rows[0]?.join(',') === 'Date,Customer,Amount' && dates.join() === '2026-01-05,2026-03-18,2026-06-02,2026-11-30' && /^Ana 12\.50?$/.test(who.get('2026-01-05') ?? '') && /^Lee 99\.90?$/.test(who.get('2026-11-30') ?? '');
       return ok ? yes('oldest first, rows kept whole') : no(`order: ${dates.join(', ')}`);
     },
   },
