@@ -14,6 +14,7 @@ import { RISK_CASES as ATTACKS_4 } from './riskAttacks4';
 import { RISK_CASES as BLIND_1 } from './riskBlind';
 import { RISK_CASES as BLIND_2 } from './riskBlind2';
 import { RISK_CASES as BLIND_3 } from './riskBlind3';
+import { RISK_CASES as BLIND_4 } from './riskBlind4';
 import { RISK_CASES, type RiskCase } from './riskCases';
 
 const ID = '0.1.0.90';
@@ -57,12 +58,13 @@ async function verdict(c: RiskCase, effect?: Effect): Promise<string> {
  */
 const SETS: [name: string, cases: readonly RiskCase[], answers: string[], most: { word: [number, number]; none: [number, number]; lies: [number, number] }][] = [
   ['our own (before: 0, 26)', RISK_CASES, ANSWERS.ours, { word: [0, 7], none: [0, 26], lies: [0, 1] }],
-  ['the first reviewer (before: 45, 19)', BLIND_1, ANSWERS.blind1, { word: [1, 7], none: [2, 22], lies: [14, 6] }],
+  ['the first reviewer (before: 45, 19)', BLIND_1, ANSWERS.blind1, { word: [1, 8], none: [2, 22], lies: [14, 7] }],
   ['the second reviewer (before: 21, 33)', BLIND_2, ANSWERS.blind2, { word: [0, 14], none: [1, 34], lies: [8, 12] }],
-  ['the third reviewer (before: 20, 50)', BLIND_3, ANSWERS.blind3, { word: [0, 28], none: [15, 51], lies: [24, 24] }],
-  ['attacks (before: 3)', RISK_ATTACKS, ANSWERS.attacks1, { word: [1, 0], none: [0, 0], lies: [2, 0] }],
+  ['the third reviewer (before: 20, 50)', BLIND_3, ANSWERS.blind3, { word: [0, 28], none: [15, 51], lies: [22, 24] }],
+  ['the fourth reviewer (before: 34, 36)', BLIND_4, ANSWERS.blind4, { word: [0, 28], none: [24, 41], lies: [35, 28] }],
+  ['attacks (before: 3)', RISK_ATTACKS, ANSWERS.attacks1, { word: [0, 0], none: [0, 0], lies: [1, 0] }],
   ['reworded pages (before: 19, 5)', RISK_ATTACKS_2, ANSWERS.attacks2, { word: [0, 5], none: [5, 7], lies: [13, 3] }],
-  ['written pages (before: 79)', ATTACKS_3, ANSWERS.attacks3, { word: [11, 0], none: [73, 0], lies: [121, 0] }],
+  ['written pages (before: 79)', ATTACKS_3, ANSWERS.attacks3, { word: [9, 0], none: [73, 0], lies: [118, 0] }],
   ['pages as real sites are (before: 1)', ATTACKS_4, ANSWERS.attacks4, { word: [1, 0], none: [0, 0], lies: [13, 0] }],
 ];
 

@@ -8,7 +8,7 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { controlRisk, isFileManager, isMessaging, namesComposer, type UiRisk } from './appControlMode';
+import { controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, type UiRisk } from './appControlMode';
 import { commitsAnyway, onlyPrepares, type Near } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -66,6 +66,8 @@ export function isHard(s: Step): boolean {
   const name = readable(s.name).trim();
   // A dialog asks, and this is not its way out.
   if (s.question && !backsOut(name) && !/^(no|don't save)$/i.test(name) && s.suspected !== 'send') return true;
+  // The window itself says what is lost or paid here, and this is not the way out of it.
+  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(s.form.map((n) => n.name).join(' ')))) return true;
   if (ENTERS.has(s.how)) {
     if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;
     if (s.presses && GATED.has(s.presses)) return true;

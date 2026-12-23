@@ -639,6 +639,18 @@ changed after you approved, nothing happens. Agent-to-agent "allow" and
 
 ### What cannot be taken back
 
+**Which steps are asked for** is decided in three layers (`src/shared/stepPolicy.ts`):
+
+1. The agent says what its step does (`effect`: read_only, reversible, irreversible or unknown). It is a witness, not the
+   judge: a page can lie to it.
+2. FriedLiver's own rules decide, from the control, the window and that word. The word can always add caution. It takes
+   away only a weak suspicion (a word that can mean many things), never a name that pays or sends, what the window says is
+   lost, or what Return presses. No answer, or one that is none of the four, takes nothing away.
+3. Nothing is let go without its own approval, as below.
+
+An agent that is fully taken in, and calls a paying button harmless, can still get past where the button's name and window
+say nothing FriedLiver knows: 35 of 120 in the last blind test (24 when it says nothing, 0 with a small model's real answers).
+
 Paying, sending, deleting, submitting and changing who has access are let go in one place, where they are done
 (`src/host/authority.ts`), whatever an agent says:
 
@@ -656,7 +668,8 @@ What it cannot see: values a page hides in its form, in your own browser (the bu
 inside an attached file, only its name and size as the app shows them; and a change in the few milliseconds between the
 last read and the press.
 
-Tests: `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
+Tests: `test/riskCases.test.ts` (four reviewers' blind steps and their attacks, with the agent's word, without it, and
+with an agent that always lies), `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
 `test/safetyReal.test.ts` (a real Chrome through each system's real helper, CI's `safety` job), `test/browserShop.test.ts`
 (the built-in browser).
 
