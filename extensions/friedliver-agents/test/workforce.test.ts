@@ -667,4 +667,30 @@ describe('the desktop lock across FriedLiver windows (a lock file)', () => {
     // Elsewhere the same words mean what they say.
     await expect(new MachineLock({ file, pollMs: 5, platform: 'linux', create: never_ }).acquire('Pilot', never)).rejects.toThrow('EPERM');
   });
+
+  it('a heartbeat on its way when the lock is let go of never writes over the next holder; a lock left blank is taken away', async () => {
+    const file = lockFile();
+    const at = { file, pollMs: 1, beatMs: 1, staleMs: 400, alive: () => true };
+    let inside = 0;
+    let most = 0;
+    let wrong = 0;
+    await Promise.all(
+      [1, 2, 3].map(async (pid) => {
+        const lock = new MachineLock({ ...at, pid });
+        for (let n = 0; n < 40; n++) {
+          const go = await lock.acquire(`w${pid}`, never);
+          most = Math.max(most, ++inside);
+          await new Promise((r) => setTimeout(r, 3));
+          const says = await lock.read();
+          if (says && says.pid !== pid) wrong++;
+          inside--;
+          await go();
+        }
+      }),
+    );
+    expect({ most, wrong }).toEqual({ most: 1, wrong: 0 });
+    writeFileSync(file, '');
+    await (await new MachineLock({ file, pollMs: 5, staleMs: 60 }).acquire('Pilot', never))();
+    expect(existsSync(file)).toBe(false);
+  });
 });

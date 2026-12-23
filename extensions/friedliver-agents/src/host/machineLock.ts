@@ -3,7 +3,7 @@
 // created exclusively, naming the process, the agent and a heartbeat the holder renews every two seconds. A lock whose
 // process is gone, or whose heartbeat stopped, is stale and is taken over; a crashed window never blocks the others.
 import { randomBytes } from 'node:crypto';
-import { link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -37,9 +37,13 @@ async function createNew(file: string, words: string): Promise<void> {
   const h = await open(file, 'wx', 0o600);
   try {
     await h.writeFile(words);
-  } finally {
+  } catch (err) {
+    // Made, but it does not say whose it is: it would hold everybody up.
     await h.close();
+    await unlink(file).catch(() => {});
+    throw err;
   }
+  await h.close();
 }
 
 /** What Windows says of a file that is being taken away, or read by another program, at that moment. */
@@ -124,6 +128,7 @@ export class MachineLock {
         else refusedSince = undefined;
       }
       const other = await this.read();
+      if (!other) await this.clearBlank();
       if (other && this.stale(other)) await this.takeStale(other);
       else if (other && other.token !== told) {
         told = other.token;
@@ -138,6 +143,13 @@ export class MachineLock {
         signal.addEventListener('abort', () => (clearTimeout(t), r()), { once: true });
       });
     }
+  }
+
+  /** A lock that says nothing: being written, or left so by a window that ended just then. Old enough, it is taken away. */
+  private async clearBlank(): Promise<void> {
+    const s = await stat(this.file).catch(() => undefined);
+    if (!s || Date.now() - s.mtimeMs <= this.staleMs || (await this.read())) return;
+    await unlink(this.file).catch(() => {});
   }
 
   /** Moves a stale lock aside; if another window took it over in between, puts that one back. */
@@ -160,13 +172,18 @@ export class MachineLock {
   }
 
   private held(mine: MachineLockFile): () => Promise<void> {
+    let beating: Promise<void> | undefined;
+    const renew = async () => {
+      const tmp = `${this.file}.${this.pid}.beat`;
+      await writeFile(tmp, JSON.stringify({ ...mine, beat: this.now() }), { mode: 0o600 });
+      // Asked last: it may have been taken over meanwhile, and must not be written over then.
+      if ((await this.read())?.token === mine.token) await rename(tmp, this.file);
+      else await unlink(tmp);
+    };
     const beat = setInterval(() => {
-      void this.read().then((o) => {
-        if (o?.token !== mine.token) return;
-        const next = JSON.stringify({ ...mine, beat: this.now() });
-        const tmp = `${this.file}.${this.pid}.beat`;
-        return writeFile(tmp, next, { mode: 0o600 }).then(() => rename(tmp, this.file)).catch(() => {});
-      });
+      beating ??= renew()
+        .catch(() => {})
+        .finally(() => (beating = undefined));
     }, this.beatMs);
     beat.unref?.();
     let done = false;
@@ -174,6 +191,8 @@ export class MachineLock {
       if (done) return;
       done = true;
       clearInterval(beat);
+      // One on its way would write over the next window's lock.
+      await beating;
       // Read by another window at that moment, Windows does not let it go: tried again, or everybody waits until it is stale.
       for (let again = 0; again < 10; again++) {
         const o = await this.read();
