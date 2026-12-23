@@ -653,6 +653,11 @@ screen, keys and letters typed into a dialog, plans, saved workflows (which keep
 Shortcuts, addresses that do something by being opened, and the built-in browser. A request to act that did not come
 through this is refused where it would be sent.
 
+When the agent says nothing, only the whole of a known name ("Undo", "Show more") is taken for a plain tool, and a list
+or a switch that is set is asked for unless a button beside it hands it in. An address typed into a browser and opened
+with Return is weighed as one that is opened directly. Whatever the agent says, a deletion in the trash itself, closing an
+open trade, and taking away what the window says a server keeps ("12,402 rows") are asked for.
+
 An agent that is fully taken in, and calls a step harmless, can still get past where nothing FriedLiver reads says
 otherwise; one that says nothing is asked about instead. So can a page that calls its button a field to
 write in.
