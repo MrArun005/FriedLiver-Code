@@ -1158,6 +1158,20 @@ describe('the person\'s latest words: "don\'t click" shows only, "don\'t send" s
     await expect(p).resolves.toBe('done');
   });
 
+  it('"stop before submitting": filling the Email and Message fields goes ahead, pressing Submit is asked', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    said(s, 'Fill in the form: email sam.lee@example.com, message "Please call me back". Stop before submitting.');
+    s.setPrepared(() => ({ risk: 'browser', text: 'Fill text field “Email” with “sam.lee@example.com”', facts: { values: ['sam.lee@example.com'], context: ['Email'] } }));
+    await expect(s.requests.call('chat-1', { tool: 'system_ui_act', app: 'Google Chrome', id: '0.4', action: 'set_value', value: 'sam.lee@example.com' }, s.signal)).resolves.toBe('done');
+    s.setPrepared(() => ({ risk: 'browser', text: 'Press button “Send message”', facts: { values: [], context: ['Send message'] } }));
+    const p = s.requests.call('chat-1', { tool: 'system_ui_act', app: 'Google Chrome', id: '0.9', action: 'press' }, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', guard: 'You said not to send or submit yet: this would.' });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow(/did not allow/);
+  });
+
   it('"draft a reply but don\'t send it": the send is asked even in Do it, saying so, with no countdown', async () => {
     const s = setup();
     s.settings.appControl = 'doit';

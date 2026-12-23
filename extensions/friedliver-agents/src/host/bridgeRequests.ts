@@ -10,7 +10,7 @@ import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
-import { HELD_SEND, holdsSend, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
+import { HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
 import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
@@ -624,7 +624,7 @@ export class BridgeRequests {
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
     // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
     const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
-    const held = isUiTool(call.tool) && sends && holdsSend(latest) ? HELD_SEND : undefined;
+    const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
     const unasked =
       held ??
       (isUiTool(call.tool) && prepared.facts

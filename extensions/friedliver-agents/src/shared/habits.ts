@@ -33,6 +33,18 @@ export const showOnly = (latest: string): boolean => SHOW_ONLY.test(latest);
 /** Whether the person's latest words ask to stop before anything is sent or submitted. */
 export const holdsSend = (latest: string): boolean => HOLD_SEND.test(latest);
 
+/**
+ * Whether a step only puts text in a field, with no Return: "stop before submitting" asks for exactly that, though the
+ * field is named "Email" or "Message". A press, a key or a plan with one in it is not such a step.
+ */
+export function onlyFills(call: { tool: string; action?: unknown; text?: unknown; steps?: readonly { do: string; text?: unknown }[] }): boolean {
+  const typed = (text: unknown) => typeof text === 'string' && !/[\r\n]/.test(text);
+  if (call.tool === 'system_ui_act') return call.action === 'set_value';
+  if (call.tool === 'system_ui_type') return typed(call.text);
+  if (call.tool !== 'system_ui_plan') return false;
+  return !!call.steps?.length && call.steps.every((s) => s.do === 'set_value' || s.do === 'focus' || s.do === 'wait' || (s.do === 'type' && typed(s.text)));
+}
+
 export const SHOW_ONLY_REFUSAL =
   "The person asked to be shown, not for you to act (“don't click”, “show me where”): show it with system_ui_annotate (`step`, a short `text`, `wait`) and let them do it.";
 export const HELD_SEND = 'You said not to send or submit yet: this would.';
