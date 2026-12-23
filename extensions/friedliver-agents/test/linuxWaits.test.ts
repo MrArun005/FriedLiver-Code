@@ -248,3 +248,46 @@ ${body}`);
   it('found once for its own controls, and kept', () => expect(at('one = r[1]; n = len(asked); two = r[1]; print(json.dumps([one is bar, two is bar, len(asked) == n]))')).toEqual([true, true, true]));
   it('none where there is no window', () => expect(at('print(json.dumps(h.Roots(None)[1]))')).toBeNull());
 });
+
+describe.runIf(python)('an item of an open GTK menu is clicked, not pressed through AT-SPI', () => {
+  const at = (body: string) =>
+    py(`
+class C:
+    def contains(s, *a): return True
+class E:
+    kit, role, st = 'gtk', 'menu item', {'SHOWING', 'ENABLED'}
+    def get_toolkit_name(s): return s.kit
+    def get_role_name(s): return s.role
+    def get_name(s): return 'Tone...'
+    def get_component_iface(s): return C()
+class A:
+    class CoordType: SCREEN = 0
+h.Atspi = A; h.WAYLAND = False; clicks = []; owner = [7]
+h.has = lambda e, name, st=None: name in e.st
+h.extents = lambda e: (100, 50, 40, 20)
+h.owner_at = lambda x, y, skip=(): (owner[0], 5)
+h.window_pid = lambda w: owner[0]
+h.x = lambda *a, **k: clicks.append(a)
+e = E()
+${body}
+print(json.dumps([h.click_menu_item(e, 7), [c[3:5] for c in clicks]]))`);
+  it('in its middle', () => expect(at('')).toEqual([true, [['120', '60']]]));
+  it('never another toolkit’s, a hidden or greyed one, another control, or where another app’s window lies', () => {
+    for (const other of ["e.kit = 'Qt'", "e.st = {'ENABLED'}", "e.st = {'SHOWING'}", "e.role = 'push button'", 'owner[0] = 9', 'h.extents = lambda e: None']) expect(at(other), other).toEqual([false, []]);
+  });
+  it('a helper that pressed a menu item, or opened a window, is not asked again; one that did neither is', () => {
+    const spent = (body: string) => py(`
+class E:
+    def __init__(s, name, role): s.name, s.role = name, role
+    def get_name(s): return s.name
+    def get_role_name(s): return s.role
+h.WORKER = True; wins = [1]; h.stacking = lambda: list(wins)
+${body}
+print(json.dumps(h.spent()))`);
+    expect(spent("h.spent_by(E('Tone', 'menu item'), 1)")).toBe(true);
+    expect(spent("h.spent_by(E('Browse...', 'push button'), 1)")).toBe(true);
+    expect(spent("h.spent_by(E('Bold', 'push button'), 1); wins.append(2)")).toBe(true);
+    expect(spent("h.spent_by(E('Bold', 'push button'), 1)")).toBe(false);
+    expect(spent('')).toBe(false);
+  });
+});

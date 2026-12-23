@@ -335,8 +335,8 @@ describe('a button drawn in a page that is only a picture', () => {
     await expect(late.run(signal)).rejects.toThrow();
     expect(d.state.clicks).toBe(1);
   });
-  it('is refused with no card where the picture speaks of paying, or hides something', async () => {
-    for (const lines of [['Pay £20'], ['Continue', 'Total due: £49.00'], ['Continue', '[hidden: next to a password label]']]) await expect(drawn(lines).click(), lines.join()).rejects.toThrow(/can.t be approved/);
+  it('is refused with no card where the picture speaks of paying, hides something, is cut short, or says the same twice', async () => {
+    for (const lines of [['Continue', `${'Please read the terms. '.repeat(10)}By going on you delete your account.`], ['Lamp', 'Confirm', 'Boat', 'Confirm'].reverse(), ['Pay £20'], ['Continue', 'Total due: £49.00'], ['Continue', '[hidden: next to a password label]']]) await expect(drawn(lines).click(), lines.join()).rejects.toThrow(/can.t be approved/);
   });
 });
 

@@ -277,4 +277,50 @@ describe('a plan that types, on Linux', () => {
     expect(await (await d.make('a', 'b')).run(d.signal)).toMatch(/^Stopped at step 1 of 4: Not done: 1 characters were typed/);
     expect(d.count('type')).toBe(1);
   });
+  /** A dialog that typing opened, `after` that many looks at what has the keyboard; the key's own check is the helper's. */
+  function opening(after: number, steps: object[]) {
+    let looks = 0, typed = false;
+    const sent: string[] = [];
+    const now = () => {
+      const up = typed && looks >= after;
+      return { ...field, ...(up ? { role: 'button', name: 'Delete' } : {}), disabled: false, window: 'aaaaaaaaaaaaaaaa', dialog: up ? 'Delete all files for good?' : '', default: up ? 'Delete' : '' };
+    };
+    const d = desk({ '0.1': { role: 'text field', name: 'Command', value: 'old' } }, {
+      answer: (cmd, e) => {
+        if (cmd === 'focused' || (cmd === 'describe' && e.args[2] === '-')) {
+          const said = now();
+          if (typed) looks++;
+          return said;
+        }
+        if (cmd === 'type') return (typed = true), { trusted: true, ok: true, held: true };
+        if (cmd !== 'keys') return undefined;
+        const want = e.env?.FL_UI_EXPECT ? (JSON.parse(e.env.FL_UI_EXPECT) as Record<string, unknown>) : undefined;
+        const is = now() as Record<string, unknown>;
+        if (want && ['role', 'name', 'dialog', 'default'].some((k) => (is[k] ?? '') !== (want[k] ?? ''))) return { trusted: true, error: 'changed' };
+        sent.push(`${e.args[3]} ${is.dialog as string}`);
+        return { trusted: true, ok: true, drew: true };
+      },
+    });
+    return { d, sent, run: async () => (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps } as never)).run(d.signal) };
+  }
+  it('never sends Return or Space to a dialog that came up after it was looked at', async () => {
+    for (const keys of ['return', 'space'])
+      for (const after of [0, 1, 2, 3]) {
+        const o = opening(after, [{ do: 'type', text: 'x', effect: 'reversible' }, { do: 'keys', keys, effect: 'reversible' }]);
+        await o.d.read();
+        const said = await o.run().catch(String);
+        expect(o.sent.filter((k) => k.includes('Delete')), `${keys} ${after} ${said.split('\n')[0]}`).toEqual([]);
+      }
+  });
+  it('waits for a still window before a key it does not look for', async () => {
+    const reads = async (keys: string) => {
+      const d = typing({ held: true });
+      await d.read();
+      const p = await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [{ do: 'type', text: 'x', effect: 'reversible' }, { do: 'keys', keys, effect: 'reversible' }] });
+      const before = d.count('read');
+      await p.run(d.signal);
+      return d.count('read') - before;
+    };
+    expect(await reads('ctrl+b')).toBeGreaterThan(await reads('tab'));
+  });
 });

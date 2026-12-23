@@ -421,7 +421,7 @@ export class ScreenControl {
         if (r.code !== 0 && !v.error) v.error = plain(r.stderr, 200) || 'OCR failed';
       }
       if (v.error) throw new Error(v.error === 'noengine' ? 'This Windows has no OCR language installed (Settings → Time & language → Language → add a language with "Optical character recognition").' : `OCR did not work: ${plain(v.error, 200)}`);
-      const read = (v.lines ?? []).slice(0, 400).map((l) => ({ text: plain(l.text, 200), x: Math.round(Number(l.x)), y: Math.round(Number(l.y)), width: Math.round(Number(l.width)), height: Math.round(Number(l.height)) })).filter((l) => l.text && [l.x, l.y, l.width, l.height].every(Number.isFinite));
+      const read = (v.lines ?? []).slice(0, 400).map((l) => ({ text: plain(l.text, 200), x: Math.round(Number(l.x)), y: Math.round(Number(l.y)), width: Math.round(Number(l.width)), height: Math.round(Number(l.height)), ...(String(l.text ?? '').trim().length > 200 ? { cut: true as const } : {}) })).filter((l) => l.text && [l.x, l.y, l.width, l.height].every(Number.isFinite));
       // What is next to a password, PIN or passcode label is hidden before the model sees it.
       const { lines, hidden } = maskSecrets(read);
       return { lines, width: Number(v.width) || 0, height: Number(v.height) || 0, masked: Number(v.masked) || 0, hidden };
@@ -558,8 +558,17 @@ export class ScreenControl {
   /** Every line in the picture of the app's window: as last read, or read now. Undefined when there is none, or some of it was left out. */
   async drawnIn(app: RunningApp, now: boolean, signal: AbortSignal): Promise<string[] | undefined> {
     if (now) this.ocr.set(app.pid, (await this.readText(app, signal)).lines);
-    const lines = (this.ocr.get(app.pid) ?? []).map((l) => plain(l.text, 200)).filter(Boolean);
-    return lines.length && !lines.some((l) => l.startsWith('[hidden')) ? lines : undefined;
+    const all = this.ocr.get(app.pid) ?? [];
+    const lines = all.map((l) => plain(l.text, 200)).filter(Boolean);
+    // A line cut short may say what matters in the part that is left out, and could change there unseen.
+    return lines.length && !all.some((l) => l.cut) && !lines.some((l) => l.startsWith('[hidden')) ? lines : undefined;
+  }
+
+  /** The one line at a point; '' when there are two, or another line says the same: which of them was approved could not be told. */
+  oneAt(pid: number, x: number, y: number): string {
+    const lines = this.ocr.get(pid) ?? [];
+    const at = lines.filter((l) => ocrWordsAt([l], x, y));
+    return at.length === 1 && lines.filter((l) => l.text.toLowerCase() === at[0].text.toLowerCase()).length === 1 ? plain(at[0].text, 200) : '';
   }
 
   /** Just before acting on what OCR read: read again, and refuse when the words at the point changed. */

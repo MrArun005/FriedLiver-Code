@@ -2420,6 +2420,8 @@ export interface RunHooks {
    * plan never used it). The next step looks at its own control afresh, and the last one reads the window as ever.
    */
   between?: boolean;
+  /** With `between`: the next step is a key sent without a look at what has the keyboard, so the window is waited to be still. */
+  still?: boolean;
   /**
    * The helper checks, in the same request that acts, that the control is exactly what this Prepared was made from
    * (Prepared.still says FriedLiver's own notes are too), and does nothing when it is not (ControlChanged).
@@ -2618,6 +2620,11 @@ const unreadable = (what: string): string =>
 const SAID_FINAL = 'The agent says this step cannot be taken back: you decide.';
 const UNSAID = 'Nothing says what this step does: you decide.';
 const OPENS_ADDRESS = 'Opening this address may do something that cannot be taken back: you decide.';
+/** A key that is sent without a look at what has the keyboard: the window is waited to be still before it. The others are looked at, or only move. */
+const unlooked = (step: PlanStep | undefined): boolean => {
+  const keys = step?.do === 'keys' ? parseKeys(step.keys) : undefined;
+  return !!keys && (!!keys.mods.length || !/^(return|space|tab|escape|up|down|left|right|pageup|pagedown|home|end)$/.test(keys.key));
+};
 /** How old the read after a plan's last step may be to be told as its window now. */
 const PLAN_READ_MS = 300;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
@@ -3250,14 +3257,17 @@ export class SystemControl {
       if (!reads) return { details: [], shows: [] };
       if (prepared.blind) return { details: [], shows: [], missing: 'what this presses' };
       const seen = await this.inspectWindow(name, risk, on, scope, keyboard);
-      if (seen.missing !== 'what the page shows' || risk !== 'caution' || !prepared.drawn) return seen;
+      const only = seen.missing === 'what the page shows';
+      if ((seen.missing && !only) || risk !== 'caution' || !prepared.drawn) return seen;
       // A page that is only a picture: what its picture says is what there is to approve, all of it, and it is read again
       // just before the click. One that speaks of paying is still refused: an amount is not taken from a picture.
       const drawn = await prepared.drawn(looked).catch(() => undefined);
       looked = true;
       const whole = drawn?.lines.join(' · ') ?? '';
-      if (!drawn || drawn.lines.length > 40 || whole.length > 900 || spotRisk(drawn.lines.join('\n')) === 'money') return seen;
-      return { details: [`there = ${drawn.at}`, `picture = ${whole}`], shows: ['FriedLiver can’t read this page, only its picture.', `The picture says there: ${drawn.at}`, `All it says: ${whole}`] };
+      if (!drawn || drawn.lines.length > 40 || whole.length > 900 || spotRisk(drawn.lines.join('\n')) === 'money')
+        return only ? seen : { ...seen, details: [...seen.details, 'picture = not whole'], shows: [...seen.shows, 'The page’s picture says more than FriedLiver can show here: look at it before you allow this.'] };
+      const says = { details: [`there = ${drawn.at}`, `picture = ${whole}`], shows: ['FriedLiver can’t read this page, only its picture.', `The picture says there: ${drawn.at}`, `All it says: ${whole}`] };
+      return only ? says : { ...seen, details: [...seen.details, ...says.details], shows: [...seen.shows, ...says.shows.slice(1)] };
     };
     let looked = false;
     const first = await look();
@@ -3858,6 +3868,7 @@ export class SystemControl {
         let ran: Awaited<ReturnType<SystemControl['weighLine']>>;
         let presses: UiRisk = 'none';
         let described: object | undefined;
+        let held: object | undefined;
         let focus = { role: '', name: '' };
         let newline = false;
         // Return in a browser opens the address that is typed there: weighed as system_open weighs it.
@@ -3867,6 +3878,7 @@ export class SystemControl {
         if (keyRisk === 'caution' && !keys.mods.length && !this.selectedAll.has(app.pid)) {
           const f = await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
           if (f && editsText(plain(f.role ?? '', 40))) keyRisk = 'none';
+          held = f;
           if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
         }
         if (keyRisk === 'send') {
@@ -3948,7 +3960,11 @@ export class SystemControl {
           presses = 'send';
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)));
+        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => {
+          const exec = this.uiExec(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key]);
+          const was = described ?? held;
+          this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(p === 'linux' && was ? this.expecting(exec, was) : exec, s));
+        });
         const press = async (signal: AbortSignal) => {
           if (ran) await this.sameCommand(app, ran, focus);
           // Before the key: doing it forgets the lines.
@@ -5746,7 +5762,7 @@ export class SystemControl {
       on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${said} ${endName}`.trim() },
       ...(sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
         const lines = await this.screen.drawnIn(app, now, new AbortController().signal);
-        const there = this.screen.wordsAt(app.pid, call.x, call.y);
+        const there = this.screen.oneAt(app.pid, call.x, call.y);
         return lines && there ? { at: there, lines } : undefined;
       } } : {}),
       once: asksEveryTime('careful', risk),
@@ -5945,11 +5961,20 @@ export class SystemControl {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
           let failed = '';
-          const said = await p.run(signal, { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}) });
+          const how: RunHooks = { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}), ...(unlooked(call.steps[i + 1]) ? { still: true } : {}) };
+          // A name that only caught up with what was typed (a calculator's display) is looked at once more: the same step, or none.
+          const said = await p.run(signal, how).catch(async (err: unknown) => {
+            if (!(err instanceof ControlChanged) || step.do !== 'keys') throw err;
+            const next = await this.prepare(asCall(step));
+            if (next.text !== p.text || next.risk !== p.risk || (await letsGo(next, was))) throw err;
+            return next.run(signal, how);
+          });
           unmoved = /^Not confirmed\b/.test(said);
           // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
           if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
         } catch (err) {
+          // Not done: what has the keyboard, or what is asked there, is no longer what was looked at.
+          if (err instanceof ControlChanged) return `${stop(err.message)}\n\n${await this.windowNow(app, signal)}`;
           if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
           throw err;
         }
@@ -6233,7 +6258,7 @@ export class SystemControl {
         // nothing this could find wrong. The next step is looked at again before it is done.
         // An empty document's text is compared whole, as the read of the window would.
         const arrived = blank ? typed.whole === true : typed.held === true || typed.drew === true;
-        if (hooks?.between && arrived && !unread && !redo) {
+        if (hooks?.between && !hooks.still && arrived && !unread && !redo) {
           if (blank) this.ownDocs.set(app.pid, pinned);
           this.expireObservations('the window changed after the last step', app.pid);
           return said;

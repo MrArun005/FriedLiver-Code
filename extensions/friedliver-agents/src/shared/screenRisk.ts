@@ -86,6 +86,8 @@ export interface OcrLine {
   y: number;
   width: number;
   height: number;
+  /** Its text was longer than is kept. */
+  cut?: true;
 }
 
 /**

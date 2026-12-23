@@ -523,6 +523,25 @@ def focused_pid():
     return window_pid(w) if w else None
 
 
+def click_menu_item(e, pid):
+    """A real click on an item of an open GTK menu, only where that point is on the item and on a window of the app. Pressed
+    through AT-SPI, GTK opens the item's dialog from inside that call: the app then answers nobody on that connection, and
+    the first key pressed in the dialog stops it for good (Audacity's Generate > Tone..., then Return). False: not done."""
+    try:
+        if WAYLAND or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_word(e) != 'menu item' or not has(e, 'SHOWING') or not has(e, 'ENABLED'):
+            return False
+        c, box = e.get_component_iface(), extents(e)
+        if not c or not box:
+            return False
+        cx, cy = int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)
+        if not c.contains(cx, cy, Atspi.CoordType.SCREEN) or window_pid(owner_at(cx, cy)[1]) != pid:
+            return False
+        x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def click_centre(e, w, reveal=True):
     """A real left click on the middle of a control in window w, only when that point is on the control and w is on
     top there. In the background (FL_UI_BACKGROUND) the person's window and pointer are put back afterwards. `reveal`:
@@ -1981,6 +2000,8 @@ def ui_main():
                     sel = parent.get_selection_iface() if parent else None
                     if sel:
                         ok = sel.select_child(e.get_index_in_parent())
+                if not ok and how == 'press' and not ENV.get('FL_UI_BACKGROUND'):
+                    ok = click_menu_item(e, pid)
                 if not ok:
                     act = e.get_action_iface()
                     names = [(act.get_action_name(i) or '').lower() for i in range(act.get_n_actions())] if act else []
@@ -1988,6 +2009,7 @@ def ui_main():
                     if index is None and names and not all(n in FOCUS_ONLY for n in names):
                         index = 0
                     if index is not None:
+                        spent_by(e, w)
                         ok = act.do_action(index)
                     elif w:
                         ok = click_centre(e, w)
@@ -2033,6 +2055,13 @@ def ui_main():
             fail('gone')
         if not bring_to_front(pid, w):
             fail('background')
+        # What has the keyboard, and what is asked there, in the moment the key goes: a dialog that came up since it was
+        # looked at would take it (typing in a plan opened one, a review of 24 Dec). Not its title or its size: they change by themselves.
+        if ENV.get('FL_UI_EXPECT'):
+            holder = focused_in(front) if front else None
+            now, want = described(holder) if holder is not None else {}, json.loads(ENV['FL_UI_EXPECT'])
+            if any((now.get(k) or '') != (want.get(k) or '') for k in ('role', 'name', 'secure', 'dialog', 'default')):
+                fail('changed')
         was = look(w)
         r = x('xdotool', 'key', '--clearmodifiers', keys)
         if r.returncode != 0:
@@ -2637,6 +2666,25 @@ def serve_request(line):
     return rid, op, args, dict(env), given
 
 
+_SPENT = []
+
+
+def spent_by(e, w):
+    """Before a control is pressed through AT-SPI: whether this process should ask that app nothing more after it. An app
+    that opens a dialog from inside that call (Audacity's Generate > Tone...) answers nobody on this connection until the
+    dialog closes: the next question hung for 8 s and more, and what was typed after it for 30. A new process has a new one."""
+    if WORKER:
+        name = (e.get_name() or '').strip()
+        _SPENT[:] = [w, None if role_word(e) == 'menu item' or name.endswith(('...', '\u2026')) else set(stacking())]
+
+
+def spent():
+    if not _SPENT:
+        return False
+    before = _SPENT[1]
+    return before is None or set(stacking()) != before
+
+
 def fork_safe():
     """Whether a child forked now starts clean: this process has one thread and no socket or event fd past stdio."""
     if not hasattr(os, 'fork'):
@@ -2692,6 +2740,7 @@ def worker_run(op, args, env, given):
         del os.environ[k]
     os.environ.update(env)
     _PIDS.clear()
+    _SPENT.clear()
     _DESKTOP = None
     sys.stdin = io.TextIOWrapper(io.BytesIO(given.encode('utf-8', 'surrogateescape')), encoding='utf-8', errors='surrogateescape')
     sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
@@ -2739,7 +2788,7 @@ def worker(ctl, out):
         code, said, err = worker_run(*json.loads(base64.b64decode(line)))
         served += 1
         # No accessibility where there may be some (its bus restarted), or enough served: this one ends, another starts.
-        last = served >= WORKER_REQUESTS_MAX or '"error": "noaccessibility"' in said[:200]
+        last = served >= WORKER_REQUESTS_MAX or '"error": "noaccessibility"' in said[:200] or '"error": "noreply"' in said[:200] or spent()
         data = memoryview(base64.b64encode(json.dumps({'code': code, 'out': said, 'err': err, 'last': last}).encode('utf-8')) + b'\n')
         while data:
             data = data[os.write(out, data):]
