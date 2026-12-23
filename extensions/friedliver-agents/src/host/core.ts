@@ -54,7 +54,7 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { JOB_STEPS_MAX, jobSteps, nextTogether, stepWords, withOpen, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, reusesWindow, stepWords, withOpen, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { refused } from '../shared/instant';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
@@ -1621,6 +1621,19 @@ export class AgentCore {
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
     try {
+      // The window its app has open, when the job only presses things there: opening gave another calculator each time.
+      const open = job.steps[0];
+      if (reusesWindow(job.steps) && open.do === 'call' && 'app' in open.call && typeof open.call.app === 'string') {
+        const app = open.call.app;
+        try {
+          await this.bridgeCall(chatId, { tool: 'system_focus', app }, signal);
+          await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
+          // Its first controls are there: else it is opened, as when it was taught.
+          if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) at = 1;
+        } catch (err) {
+          if (signal.aborted || refused(messageOf(err))) throw err;
+        }
+      }
       while (at < job.steps.length) {
         signal.throwIfAborted();
         const step = job.steps[at];

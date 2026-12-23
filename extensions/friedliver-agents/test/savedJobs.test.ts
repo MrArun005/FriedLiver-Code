@@ -1,7 +1,7 @@
 // Saved jobs (shared/savedJobs.ts): kept from what an agent did, repeated with no agent, handed back when they stop.
 import { describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
-import { findControl, jobSteps, matchJob, nextTogether, takeOver, withOpen, type JobStep, type SavedJob } from '../src/shared/savedJobs';
+import { findControl, jobSteps, matchJob, nextTogether, reusesWindow, takeOver, withOpen, type JobStep, type SavedJob } from '../src/shared/savedJobs';
 import { openedBySound } from '../src/shared/appMatch';
 
 const save = { id: '0.2', role: 'button', name: 'Save' };
@@ -30,6 +30,16 @@ describe('saved jobs', () => {
     const open: JobStep = { do: 'call', call: { tool: 'system_open', app: 'Notes' } };
     expect(withOpen([type])).toEqual([open, type]);
     expect(withOpen([open, type])).toEqual([open, type]);
+  });
+
+  it('uses the open window again only for a job that writes nothing', () => {
+    const open: JobStep = { do: 'call', call: { tool: 'system_open', app: 'Calc' } };
+    const press: JobStep = { do: 'press', app: 'Calc', at: save };
+    expect(reusesWindow([open, press, press])).toBe(true);
+    for (const s of [{ do: 'type', app: 'Calc', text: 'x' }, { do: 'keys', app: 'Calc', keys: 'ctrl+a' }, { do: 'set_value', app: 'Calc', at: save, value: 'x' }, { do: 'press', app: 'Other', at: save }] as JobStep[])
+      expect(reusesWindow([open, press, s]), s.do).toBe(false);
+    expect(reusesWindow([open])).toBe(false);
+    expect(reusesWindow([press, press])).toBe(false);
   });
 
   it('finds a control that moved, never guesses between two', () => {

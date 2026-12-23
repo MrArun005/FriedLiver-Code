@@ -93,6 +93,17 @@ export function withOpen(steps: readonly JobStep[]): JobStep[] {
   return first && first.do !== 'call' ? [{ do: 'call', call: { tool: 'system_open', app: first.app } }, ...steps] : [...steps];
 }
 
+/**
+ * Whether a job may be done again in the window its app has open: it only presses, chooses and moves the focus. One that
+ * types, fills or presses keys gets a window of its own, as when it was taught: in an open one it could write over what
+ * the person has there.
+ */
+export function reusesWindow(steps: readonly JobStep[]): boolean {
+  const [open, ...rest] = steps;
+  const app = open?.do === 'call' && open.call.tool === 'system_open' && 'app' in open.call ? open.call.app : undefined;
+  return app !== undefined && rest.length > 0 && rest.every((s) => (s.do === 'press' || s.do === 'select' || s.do === 'focus' || s.do === 'wait') && s.app === app);
+}
+
 /** Where the control is now: the same place when it still is that control, else the only one of that role and name. */
 export function findControl(at: JobControl, now: ReadonlyMap<string, { role: string; name: string }>): string | undefined {
   const same = (n: { role: string; name: string } | undefined) => !!n && n.role === at.role && n.name === at.name;
