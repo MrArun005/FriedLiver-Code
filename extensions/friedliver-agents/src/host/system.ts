@@ -2221,7 +2221,9 @@ const TEXT_EDITORS = /^(mousepad|gedit|text editor|gnome text editor|kate|kwrite
 export const OPEN_EXTENSIONS = new Set(
   (
     'pdf txt md markdown rtf docx xlsx pptx odt ods odp key numbers pages csv tsv json log epub ' +
-    'png jpg jpeg gif webp heic heif tif tiff bmp mp3 m4a wav aac flac ogg mp4 mov m4v webm mkv avi'
+    'png jpg jpeg gif webp heic heif tif tiff bmp mp3 m4a wav aac flac ogg mp4 mov m4v webm mkv avi ' +
+    // Drawings, notes and projects of apps that keep only data in them (no dwg, blend or svg: those can hold code).
+    'dxf stl xcf ora kra psd odg dia xopp abw gnumeric aup3 ics vcf'
   ).split(' '),
 );
 
