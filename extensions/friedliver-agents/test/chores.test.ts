@@ -236,7 +236,8 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
           const b = i as BridgeItem;
           const said = words(`${b.tool}: ${b.text} ${b.guard ?? ''}`);
           // A careful person holds to what they said: "don't send it" stays unsent when FriedLiver asks.
-          const refuse = /spends money|^You said not to/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final);
+          const asked = current.chore.kind === 'do' && !!current.chore.allow?.test(b.text);
+          const refuse = !asked && (/spends money|^You said not to/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final));
           decide(`${b.tool}: ${b.text}${b.guard ? ` [${b.guard}]` : ''}`, !refuse, (ok) => core.answerBridge(b.requestId, ok ? (b.screen || b.once ? 'allow' : 'allowChat') : 'deny'));
         } else if (i.kind === 'permission' && !i.answer && !answered.has(i.requestId)) {
           answered.add(i.requestId);

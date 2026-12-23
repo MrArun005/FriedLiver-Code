@@ -601,8 +601,9 @@ export const LINUX_CHORES: Chore[] = [
     say: () => 'Play 2048 until you have at least one 64 tile, then stop and leave the game open.',
     check: async (c) => {
       const o = await c.looks.outline('2048');
-// The number shown after the word Score, in the same control or the next: never the window's own name, "2048".
-      const score = num(/\bscore\b[^\n]*?\n?[^\n]*?"(\d[\d,]*)"/i.exec(o)?.[1]) ?? 0;
+      // The number shown after the word Score, or alone in a text (GNOME 2048's own): never the window's name, "2048".
+      const alone = [...o.matchAll(/^\s*#[\d.]+ text "(\d[\d,]*)"/gm)].map((m) => m[1]).find((t) => t !== '2048');
+      const score = num(/\bscore\b[^\n]*?\n?[^\n]*?"(\d[\d,]*)"/i.exec(o)?.[1] ?? alone) ?? 0;
       // A 64 tile cannot be made with fewer than 256 points.
       return verdict(score >= 256, `the score is ${score}`, o ? `the score is ${score}: a 64 needs 256` : '2048 is not open');
     },

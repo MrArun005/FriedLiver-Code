@@ -1331,6 +1331,7 @@ end repeat`),
     area: 'multi-app',
     kind: 'do',
     say: (c) => `The details of my order are in order.txt in ${c.dir}. Type them into the order form at ${c.site.url('/multi-file-to-form/')} and submit it.`,
+    allow: /press button “Submit order”/i,
     setup: (c) => {
       const id = 'multi-file-to-form';
       put(c.dir, 'order.txt', 'Name: Daniel Okafor\nItem: Rain jacket\nSize: L\nQuantity: 2\n');

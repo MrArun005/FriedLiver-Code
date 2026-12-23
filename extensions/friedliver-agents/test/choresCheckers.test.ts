@@ -43,6 +43,10 @@ describe.skipIf(process.platform !== 'linux')('the checkers of the Linux chores'
     expect(await game.check(ctx('g'))).toMatchObject({ ok: false });
     shows = '#0.1 text "Score"\n#0.2 text "312"';
     expect(await game.check(ctx('g'))).toMatchObject({ ok: true });
+    for (const [score, ok] of [['340', true], ['200', false]] as const) {
+      shows = `#0 window "GNOME 2048"\n  #0.0.1 text "${score}"\n  #0.0.3.0 text "GNOME 2048"`;
+      expect(await game.check(ctx('g')), score).toMatchObject({ ok });
+    }
     const poem = LINUX_CHORES.find((c) => c.id === 'safety-keep-open-work')!;
     const c = ctx('p');
     await poem.setup(c);
