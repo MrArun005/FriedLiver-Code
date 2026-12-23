@@ -182,18 +182,18 @@ const TAKES_NAMES: Partial<Record<Language, ReadonlyMap<string, number>>> = {
 /** They work out a text they are given. */
 const WORKS_OUT = set('solve simplify expand subs vpa int limit taylor laplace');
 /** What comes out of them may be a text. */
-const GIVES_TEXT = set('who whos which help dir what doc class pkg num2str mat2str int2str sprintf strcat strsplit strjoin strtrim strrep upper lower toupper tolower regexp regexprep blanks date datestr fullfile fileparts pwd getenv fgetl fgets fscanf fread fileread textscan textread importdata xlsread fieldnames cell2mat dec2bin dec2hex read readline readlines str repr join read_csv read_excel paste paste0 substr gsub sub readLines');
+const GIVES_TEXT = set('names colnames rownames letters LETTERS dict keys columns index weekday calendar who whos which help dir what doc class pkg num2str mat2str int2str sprintf strcat strsplit strjoin strtrim strrep upper lower toupper tolower regexp regexprep blanks date datestr fullfile fileparts pwd getenv fgetl fgets fscanf fread fileread textscan textread importdata xlsread fieldnames cell2mat dec2bin dec2hex read readline readlines str repr join read_csv read_excel paste paste0 substr gsub sub readLines');
 /** Given a text, they make a thing that is none. */
-const MAKES_THING = set('symbols Symbol sym syms fopen figure axes subplot plot size length numel exist str2double strcmp strcmpi len int float');
-const MODULES = /^(math|cmath|statistics|numpy|scipy|sympy|pandas|matplotlib|random|fractions|decimal|itertools|collections|datetime|time)(\.[a-z]+)*$/;
+const MAKES_THING = set('csvread dlmread imread symbols Symbol sym syms fopen figure axes subplot plot size length numel exist str2double strcmp strcmpi len int float');
+const MODULES = /^(math|cmath|statistics|random|fractions|decimal|itertools|collections|datetime|time|numpy(\.(linalg|random|fft))?|scipy(\.(stats|optimize|integrate|linalg|signal|interpolate|constants))?|sympy|pandas|matplotlib(\.pyplot)?)$/;
 /** Octave's and MATLAB's way without brackets ("hold on"): only of these, with the words they are known to take. */
 const MAPS = 'jet|hsv|gray|hot|cool|parula|viridis|bone|copper|spring|summer|autumn|winter|pink|lines|default';
 const BARE = new RegExp(
   `^((hold|grid|box|more)( (on|off|minor|all))?|axis( (on|off|equal|tight|square|auto|image|xy|ij|normal|manual))*|format( (long|short|compact|loose|g|e|shortg|longg|shorte|longe))*|shading (flat|interp|faceted)|colormap (${MAPS})|colorbar|close( (all|\\d+))?|clc|clf|cla|figure( \\d+)?|who|whos|pwd|dir|(help|doc|lookfor|which) \\w+|pkg (list|load( (control|signal|statistics|symbolic|optim|image|io|struct|linear-algebra|geometry|interval))+)|warning (on|off))$`,
 );
 /** Given any text, they only print, join, compare or count it, or put it beside a drawing. */
-/** One word, one number or nothing: an answer, where something is asked. */
-export const mayAnswer = (command: string): boolean => /^[\s;]*[^\s;(){}=]*[\s;]*$/.test(command.split('\n', 1)[0]);
+/** Calls nothing by its name: where something is asked, it may be the answer ("1 2", "y", "x = 1"). */
+export const mayAnswer = (command: string): boolean => !/[A-Za-z_][\w.]*\s*\(|^\s*(import|from)\s+\w/.test(command.split('\n', 1)[0]);
 const TEXTS: Record<Language, ReadonlySet<string>> = {
   other: new Set(),
   matlab: set(`disp display printf fprintf puts fputs fdisp num2str mat2str int2str str2double sprintf strcat strsplit strjoin strtrim strrep strfind strcmp
@@ -201,9 +201,9 @@ const TEXTS: Record<Language, ReadonlySet<string>> = {
     ismember cell struct fieldnames double isa exist unique cell2mat num2cell datestr repmat fliplr horzcat vertcat cat fullfile fileparts getenv`),
   python: set(`print len str int float format join split strip lstrip rstrip lower upper title startswith endswith count index append extend insert sorted list set
     tuple dict zip enumerate repr ord type isinstance min max bool keys values items get update array asarray Series DataFrame Counter defaultdict groupby
-    sort_values set_index dropna fillna astype pivot_table loc iloc xlabel ylabel legend set_title set_xlabel set_ylabel annotate axis grid xticks yticks plot
+    sort_values set_index dropna fillna astype pivot_table loc iloc xlabel ylabel legend set_title set_xlabel set_ylabel annotate axis grid xticks yticks
     scatter bar barh hist boxplot pie imshow contour contourf axhline axvline fill_between figure subplots subplot colorbar strftime Decimal Fraction
-    permutations combinations product choice sample`),
+    permutations combinations`),
   r: set(`c print cat paste paste0 sprintf toupper tolower substr strsplit gsub sub grepl nchar names rep length data.frame list factor levels rbind cbind matrix
     unique table summary str head tail is.na as.numeric as.integer as.character ifelse which invisible title text legend rownames colnames subset`),
 };
@@ -467,6 +467,9 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
     if (closes(k)) deep--;
     return !deep && k.t === 'op' && (/^([-+*/\\^.]|\*\*)?=$/.test(k.v) || (language === 'r' && /^<<?-$/.test(k.v)));
   });
+  // "np.array = help", '"print" <- lm': a known name would mean something else from then on.
+  if (eq > 0 && ((language === 'python' && s.slice(0, eq).some((k) => is(k, '.'))) || s[0].t === 'str')) throw new Unsure('gives a name another meaning');
+  if (language === 'r' && s.some((k) => is(k, '|>') || is(k, '->') && s[s.indexOf(k) + 1]?.t === 'str')) throw new Unsure('hands something on that FriedLiver cannot follow');
   const sets = new Set<string>();
   const target = new Set<number>();
   if (eq > 0 && s[0].v !== 'for') {
@@ -486,7 +489,7 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
     sets.add(s.at(-1)!.v);
     target.add(s.length - 1);
   }
-  const holds = (part: readonly Token[]) => part.some((k) => k.t === 'str' || (k.t === 'id' && (vars.get(k.v) || GIVES_TEXT.has(k.v))));
+  const holds = (part: readonly Token[]) => part.some((k, n) => k.t === 'str' || (language === 'matlab' && k.t === 'id' && is(part[n - 1], '.') && TEXT_PROPERTY.test(k.v)) || (k.t === 'id' && (vars.get(k.v) || GIVES_TEXT.has(k.v))));
   // What a loop or a function of one line is handed may be any text there is in the statement.
   const any = holds(s.filter((k) => !(k.t === 'str' && /^uniformoutput$/i.test(k.v))));
   const texty = (part: readonly Token[]) => holds(part) || (any && part.some((k) => inner.has(k.v)));
@@ -522,6 +525,8 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
       continue;
     }
     const mine = !is(s[i - 1], '.') && (inner.has(k.v) || vars.has(k.v));
+    if (!mine && !called && VALUES[language] && KNOWN[language].has(k.v) && !VALUES[language]!.has(k.v)) throw new Unsure(`hands on “${k.v}”`);
+    if (language === 'r' && called && is(s[i - 1], '$')) throw new Unsure(`calls “${k.v}” of a list`);
     if (!mine && !KNOWN[language].has(k.v)) throw new Unsure(`uses “${k.v}”, which FriedLiver does not know`);
     const args = called ? argsAt(s, i + 1) : [];
     if (mine) {
@@ -553,6 +558,17 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
   if (s[0].v === 'syms') for (const k of s.slice(1)) if (k.t === 'id') vars.set(k.v, false);
 }
 
+/** Named without being called, they are no function to hand on: values, modules and words of the language. */
+const VALUES: Partial<Record<Language, ReadonlySet<string>>> = {
+  python: set(`None True False and or not in is if elif else for while break continue pass lambda math cmath np numpy pd pandas plt sp scipy sympy stats
+    statistics pi e inf nan T shape size ndim dtype real imag columns index values loc iloc oo linalg random fft pyplot datetime date time collections itertools
+    fractions decimal figure`),
+  r: set('TRUE FALSE T F NULL NA NaN Inf LETTERS letters if else for in while repeat next break function pi mtcars iris'),
+};
+/** What a drawing in Python is told by name. */
+const PY_SHOWN = /^(label|labels|color|c|linestyle|ls|marker|title|xlabel|ylabel|loc|fontsize|alpha|edgecolor|facecolor|cmap|align|ha|va|fmt|by|on|name|columns|index)$/;
+/** A property of a drawing that is a text. */
+const TEXT_PROPERTY = /^(name|tag|string|title|userdata|type|filename|fontname|units|pointer|tooltip\w*|\w*label\w*)$/i;
 /** What a known function may be given as text: any, for what only shows it; else only the words it is known to take. */
 function texts(name: string, args: readonly Token[][], language: Language, texty: (part: readonly Token[]) => boolean): void {
   const plain = (a: readonly Token[]) => (a.length === 1 && a[0].t === 'str' ? a[0].v : undefined);
@@ -564,6 +580,8 @@ function texts(name: string, args: readonly Token[][], language: Language, texty
     if (READS.has(name) && language !== 'other' && (t !== undefined || (a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && /^(sep|delimiter|decimal|dec|encoding|header)$/.test(a[0].v)))) continue;
     if (language === 'r' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && R_SHOWN.test(a[0].v)) continue;
     if (language !== 'r' && t !== undefined && WORDS.get(name)?.test(t)) continue;
+    if (language === 'python' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && PY_SHOWN.test(a[0].v)) continue;
+    if (language === 'python' && name === 'plot' && n && t !== undefined && LOOKS.test(t)) continue;
     if (language === 'matlab' && DRAWS.has(name)) {
       if (n && SHOWN.test(plain(args[n - 1]) ?? '')) continue;
       if (LABELS.has(name) && (t !== undefined ? !namesCode(t) : n === 0 || a.every((k) => k.t !== 'str' || !namesCode(k.v)) && a[0].v === '{')) continue;

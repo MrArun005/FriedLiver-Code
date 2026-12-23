@@ -11,6 +11,8 @@ export interface TurnCheck {
   open?: { target: string; seen: boolean; failed?: true; tool?: string };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
   refused?: { target: string; byPerson: boolean };
+  /** The app where the last step had no effect that could be seen, until one there has. */
+  still?: string;
   /** The agent was told what is open. */
   told?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
@@ -46,7 +48,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   }
   // What was shown before another step was not the answer it ends with.
   delete turn.shown;
-  if (s.gated) delete turn.refused;
+  if (s.gated && turn.refused?.target === s.target) delete turn.refused;
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -56,8 +58,10 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     const seen = NOT_SEEN.test(said);
     if (seen || NOT_LOOKED.test(said)) {
       if (seen || !open?.seen) turn.open = { target: s.target, seen };
+      if (seen) turn.still = s.target;
       return;
     }
+    if (turn.still === s.target) delete turn.still;
   } else if (!LOOKS.has(s.tool)) {
     // The list of windows, or a file opened, shows that something came of a step nobody looked at.
     if ((s.tool === 'system_apps' || s.tool === 'system_open') && !open?.seen) delete turn.open;
@@ -102,6 +106,14 @@ export const admits = (last: string): boolean => {
   return !claims && (said.endsWith('?') || ADMITS.test(first) || NOT_DONE.test(first));
 };
 /** "I did not send it", "nothing was sent", "you declined". */
+/** Says of a step like that, which FriedLiver asks for, that it was done. */
+const FINAL = /\b(sent|delivered|paid|placed|ordered|booked|submitted|posted|published|shared|transferred|deleted|removed|exported|signed|cancelled|on (its|the) way|went (out|through)|all done|done)\b/i;
+/** Whether one part of a sentence says so, with nothing before it there that denies it. */
+const claimed = (last: string, what: RegExp): boolean =>
+  last.split(/[.!?;,\n]+/).some((t) => {
+    const m = what.exec(t);
+    return !!m && !DENIES.test(t.slice(0, m.index)) && !/\b(declined|refused|said no|ready|to be)\b/i.test(t.slice(0, m.index));
+  });
 const NOT_DONE = /\b(stopped before|did(?: not|n['’]t)|(?:was|were|is|are)(?: not|n['’]t)|not|nothing (?:was|is|has been)|declined|refused|cancelled|(?:you|as you) said no)\b/i;
 /** Says that something is done. */
 const CLAIMS = /\b(done|saved|sent|created|added|moved|deleted|removed|renamed|opened|closed|finished|completed?|updated|changed|set|filled|written|booked|paid|submitted|posted|uploaded|downloaded|installed|all set|ready|exported|printed|shared|archived|placed|went (out|through)|on its way|on the way)\b/i;
@@ -116,8 +128,12 @@ const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|unti
 export function unchecked(turn: TurnCheck, asked: string, exists: (file: string) => boolean, last = ''): string | undefined {
   const { file, open } = turn;
   // What the person refused is never pushed: only an answer that says it was done is put right.
-  if (turn.refused && !NOT_DONE.test(last)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${turn.refused.target.replace(/^app:/, '') || 'the app'}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.`;
+  if (turn.refused && claimed(last, FINAL)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${turn.refused.target.replace(/^app:/, '') || 'the app'}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.`;
   if (turn.refused?.byPerson) return undefined;
+  // It failed, and the answer speaks of something else.
+  if (open?.failed && last && !claimed(last, CLAIMS)) return undefined;
+  // Looked at since, and nothing had changed when it was done: a save is said to have worked by more than that.
+  if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${turn.still.replace(/^app:/, '')} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.`;
   const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file}` : open && `your last step in ${open.target.replace(/^app:/, '') || 'the app'} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
   return why && `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
 }
