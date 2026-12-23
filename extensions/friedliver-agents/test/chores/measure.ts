@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 /** Another list of chores than the catalog's (FRIEDLIVER_CHORES_LIST: a folder with chores.ts and version.json), such as the held-out ones. */
-export const LIST = process.env.FRIEDLIVER_CHORES_LIST;
+export const LIST = process.env.FRIEDLIVER_CHORES_LIST || undefined;
 
 /** The benchmark's definition: what is asked, how it is set up and judged. A change here makes another benchmark. */
 export const DEFINITION = ['catalog.ts', 'kit.ts', 'linuxApps.ts'];
