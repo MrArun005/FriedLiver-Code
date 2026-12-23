@@ -1442,7 +1442,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     await a.find(app, (n) => /text area|text field/.test(n.role) && /needle/.test(n.value ?? ''), { what: 'the text' });
     // Mousepad: Ctrl+F opens its search bar.
     await a.do({ tool: 'system_ui_keys', app, keys: MAC ? 'cmd+f' : WIN ? 'ctrl+h' : 'ctrl+f' });
-    const field = await a.find(app, (n) => /search field|text field|combo box/.test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
+    // Mousepad's is a list of earlier searches with a text field in it, which is what is written in.
+    const field = await a.find(app, (n) => (LINUX ? /search field|text field/ : /search field|text field|combo box/).test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
     // In Notepad's Replace dialog too, what is written in a field replaces nothing: the button does.
     await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' }, 'none');
     const replace = (await a.read(app)).find((n) => /^Replace All$/.test(n.name));
