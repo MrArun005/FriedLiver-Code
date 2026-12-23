@@ -37,7 +37,8 @@ const INSTRUCTIONS = {
     'The user may be asked to allow each call, and may say no; carry on without it if so.',
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for. " +
-    "Use exactly the app the person named, and save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
+    'When the person names an app ("KCalc"), use exactly that one; when they name a kind ("the calculator", "a spreadsheet"), pick an installed one of that kind and go on, without asking which. ' +
+    "Save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
   // The flow should be: open a whiteboard and start drawing."
