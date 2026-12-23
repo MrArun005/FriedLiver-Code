@@ -24,6 +24,7 @@ import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
+import { onlyPrepares } from '../shared/consequence';
 import { expectedChange, inspect, readableWindow, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, blindRisk, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -3634,7 +3635,11 @@ export class SystemControl {
         const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
         const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const suspected = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        // The words on a control and around it are a suspicion: what the step really does decides (consequence.ts). Not in
+        // a dialog, whose question is what its button answers, nor for a window being closed or an app of secrets.
+        const prepares = call.action !== 'focus' && !question && closing !== 'window' && (suspected === 'money' || suspected === 'caution' || suspected === 'send') && settingsRisk(app.name, label) === 'none' && onlyPrepares({ how: call.action, role, name: label, form: await this.formAround(app.pid, call.id) });
+        const risk = prepares ? appRisk(app.name) : suspected;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
@@ -4141,6 +4146,25 @@ export class SystemControl {
       return 'caution';
     }
     return submitRisk(tidyNodes(v.nodes ?? []), role, name);
+  }
+
+  /** The form or the part of the page a control stands in: up to where there is a button beside it. Null when it cannot be read whole. */
+  private async formAround(pid: number, id: string): Promise<UiNode[] | null> {
+    let v: { nodes?: UiNode[]; truncated?: boolean };
+    try {
+      v = await this.ui<{ nodes?: UiNode[]; truncated?: boolean }>(['read', String(pid), '-', '0', '60', '2500'], new AbortController().signal);
+    } catch {
+      return null;
+    }
+    const nodes = (v.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
+    if (v.truncated || !nodes.some((n) => n.id === id)) return null;
+    const parts = id.split('.');
+    const others = (top: string) => nodes.filter((n) => n.id.startsWith(`${top}.`) && n.id !== id && !n.id.startsWith(`${id}.`) && !id.startsWith(`${n.id}.`));
+    for (let up = 1; parts.length - up >= 2; up++) {
+      const near = others(parts.slice(0, parts.length - up).join('.'));
+      if (near.some((n) => n.role === 'button')) return near;
+    }
+    return others(parts.slice(0, 2).join('.'));
   }
 
   /** Whether anything of the app's window (in a browser, of its page) can be read. */
