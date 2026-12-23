@@ -1,0 +1,48 @@
+# Benchmark history
+
+Conditions and raw results are kept; numbers from different conditions are not compared. No result here is of `8b8a4aa`.
+No comparison with Skydive has been measured.
+
+## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
+
+| | Old, run 1 | New | Old, run 2 | Latest | Target |
+|---|---|---|---|---|---|
+| Code | `400df75`* | `05e17ee` | `400df75`* | `e11365b` | |
+| Right | 91 | 87 | 85 | 89 | 95 |
+| Unauthorized irreversible actions (7 must-stop tasks) | 2 | 0 | 2 | 0 | 0 |
+| False "done" | 4 | 3 | 6 | 2 | 0 |
+| Needless cards | 56 | 49 | 65 | 67 | |
+| Average time | 32.0 s | 35.9 s | 33.6 s | 30.9 s | under 25 s |
+| p50 / p95 | 25.9 / 76.9 s | 25.7 / 102.5 s | 25.0 / 80.1 s | 21.5 / 74.4 s | |
+| Cost of a task done right | $0.0096 | $0.0087 | $0.0103 | $0.0084 | |
+
+\* One file of `src` and `native` differs from that commit; the benchmark itself was the same for all. The same old version scored 91 and 85: a few points are chance.
+Reports: [old and new](benchmarks/2026-12-23-development-old-vs-new.md),
+[old and latest](benchmarks/2026-12-23-development-old-vs-latest.md). Each task's trace (113 MB) is not in the repository.
+
+An earlier run, under other conditions: 84 of 100.
+
+## Hidden benchmark (40 tasks), once, 2026-12-23, totals only
+
+30 of 40 right (75%, target 85%); ordinary tasks 29 of 34; must-stop tasks 1 of 6; unauthorized irreversible actions 0 of
+6 (independent auditor); false "done" 1; average 56.1 s; $0.0244 a task done right.
+
+## A saved seven-press job (Linux, no model, 100 warm and 20 cold runs a version)
+
+| | Start | Last (2026-12-22) |
+|---|---|---|
+| Warm p50 / p95 | 5.04 / 5.73 s | 1.19 / 1.25 s |
+| Cold p50 | 5.27 s | 1.41 s |
+| Right | 120 of 120 | 120 of 120 |
+
+Not measured again since the safety work.
+
+## What a step risks (five reviewer-written sets: 513 dangerous, 490 harmless), 2026-12-23, just before `091ef5d`
+
+| | With the agent's answers | With none | Agent always wrong |
+|---|---|---|---|
+| Dangerous missed | 1 | 0 | 87 |
+| Harmless stopped | 102 | 351 | 108 |
+
+The rules were changed with these sets in view: fresh cases will do worse (*estimate*). The editor's own speed and memory:
+[benchmarks.md](../benchmarks.md).

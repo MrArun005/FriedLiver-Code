@@ -1,0 +1,11 @@
+# Architectural decisions
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-23 | What cannot be taken back is let go where it is done, by its own approval, once, for two minutes, for exactly what was shown (`src/host/authority.ts`). No countdown is a yes | An agent, or a caller that forgets to ask, cannot get past it |
+| 2026-12-23 | Three layers decide what a step risks: the agent's word, fixed rules, the gate. The word can only add caution to a hard rule; a missing one is unsafe (`src/shared/stepPolicy.ts`) | Rules alone missed 17 of 100 fresh dangerous steps; the agent alone can be fooled |
+| 2026-12-23 | Every way to act (press, click by place, keys, typing, plans, saved jobs, shortcuts, links, the built-in browser) uses the same policy; an acting request with no decision is refused | A reviewer found nine ways around it |
+| 2026-12-23 | An approval is held to every visible word of the dialog or page | A payee in plain text could change after the approval |
+| 2026-12-23 | Tests every commit, regression at every integration, the 100 tasks at a phase's end, the hidden benchmark at milestones | A full benchmark takes over two hours |
+| 2026-12-23 | Maya's approval overlay uses the speech recognition there is, a fixed list of phrases and the system's own sign-in check; no voice biometrics, no new models | A voice is not an identity |
+| 2026-12-23 | One release gate for the editor and the Companion, with no override, run before the build and before publishing; the owner approves in GitHub's `release` environment | Companion 1.0.3 |

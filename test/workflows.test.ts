@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PLATFORMS, requiredCiJobs } from '../scripts/platforms.mjs';
+import { PLATFORMS } from '../scripts/platforms.mjs';
+import { REQUIRED } from '../scripts/release-gate.mjs';
 
 const dir = path.resolve(__dirname, '..', '.github', 'workflows');
 const workflows = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
@@ -84,7 +85,11 @@ describe('GitHub workflows', () => {
     expect(writes).toHaveLength(1);
     const release = build.slice(build.indexOf('\n  release:'));
     expect(release).toMatch(/permissions:\n\s+contents: write/);
-    expect(release).toContain("if: inputs.version || github.ref_type == 'tag'");
+    // Only with a version, which only release.yml gives: a pushed tag builds and publishes nothing.
+    expect(release).toContain('${{ !cancelled() && inputs.version && inputs.sha\n');
+    expect(release).not.toContain('github.ref_type');
+    // Each platform's packages were installed and run first; a check that was skipped for a platform it holds is no pass.
+    for (const [p, job] of [['windows', 'windows-install'], ['linux', 'linux-install'], ['mac', 'mac-install']]) expect(release).toContain(`(needs.plan.outputs.${p} != 'true' || needs.${job}.result == 'success')`);
     expect(build).toMatch(/^ {2}workflow_call:$/m);
   });
 
@@ -139,22 +144,15 @@ describe('GitHub workflows', () => {
     expect(step).toContain(': Success\\.');
   });
 
-  it('releases only from main after CI passed for the chosen platforms, then checks the published Mac app', () => {
+  it('releases only from main after the gate, then checks the published Mac app', () => {
     const release = read('release.yml');
-    expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}ci_override:\n/m);
+    expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}platforms:\n/m);
     expect(release).toMatch(/\n {6}platforms:\n(?: {8}.*\n)*? {8}type: string\n {8}required: true\n {8}default: 'windows,linux,mac'\n/);
     expect(release).toContain('refs/heads/main');
-    // The gate (scripts/platforms.mjs, tested in release.test.ts): the chosen platforms' CI jobs on this commit; not
-    // green, it stops unless the owner gave a reason, which then heads the notes.
-    const gate = release.slice(release.indexOf('- name: Only when CI passed on it for these platforms'), release.indexOf('- id: version'));
-    expect(gate).toContain('id: gate');
-    expect(gate).toContain('SHA: ${{ github.sha }}');
-    expect(gate).toContain('PLATFORMS: ${{ inputs.platforms }}');
-    expect(gate).toContain('CI_OVERRIDE: ${{ inputs.ci_override }}');
-    expect(gate).toMatch(/run: node scripts\/platforms\.mjs gate\n/);
-    // The gate runs before the version and notes, which take the platforms it checked.
-    expect(release.indexOf('- name: Main only')).toBeLessThan(release.indexOf('id: gate'));
-    expect(release).toMatch(/PLATFORMS: \$\{\{ steps\.gate\.outputs\.platforms \}\}\n\s+CI_OVERRIDE: \$\{\{ inputs\.ci_override \}\}\n\s+run: node scripts\/release\.mjs/);
+    // The gate (release-gate.test.ts) before the version and notes.
+    expect(release.indexOf('- name: Main only')).toBeLessThan(release.indexOf('run: node scripts/release-gate.mjs'));
+    expect(release.indexOf('run: node scripts/release-gate.mjs')).toBeLessThan(release.indexOf('- id: version'));
+    expect(release).toMatch(/PLATFORMS: \$\{\{ steps\.plan\.outputs\.platforms \}\}\n\s+run: node scripts\/release\.mjs/);
     expect(release).toContain('uses: ./.github/workflows/build.yml');
     expect(release).toContain('platforms: ${{ needs.prepare.outputs.platforms }}');
     const verify = release.slice(release.indexOf('\n  verify:'));
@@ -208,12 +206,12 @@ describe('GitHub workflows', () => {
     expect(job(build, 'windows-install')).toContain("needs.plan.outputs.windows == 'true'");
     // Publishes what was built, checks each chosen platform's files are there, and is "latest" only with all of them.
     const release = job(build, 'release');
-    expect(release).toContain('needs: [plan, build]');
+    expect(release).toContain('needs: [plan, build, downloads-probe, windows-install, linux-install, mac-install]');
     expect(release).toContain('PLATFORMS: ${{ needs.plan.outputs.platforms }}');
     expect(release).toContain('LATEST: ${{ needs.plan.outputs.all }}');
     expect(release).not.toContain('no macOS arm64 DMG in the release');
     const creates = [...release.matchAll(/gh release create .*$/gm)].map((m) => m[0]);
-    expect(creates).toHaveLength(2);
+    expect(creates).toHaveLength(1);
     for (const c of creates) expect(c).toMatch(/ --latest="\$LATEST"$/);
   });
 
@@ -231,7 +229,7 @@ describe('GitHub workflows', () => {
   it("has the CI jobs the release gate asks for, and the shared job doesn't wait for every OS", () => {
     const ci = read('ci.yml');
     expect(ci).toContain(`fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]')`);
-    for (const name of requiredCiJobs(Object.keys(PLATFORMS))) {
+    for (const name of REQUIRED.editor['ci.yml']) {
       const m = /^test \((.+)\)$/.exec(name);
       if (m) expect(ci, name).toContain(`"${m[1]}"`);
       else job(ci, name);
@@ -241,12 +239,13 @@ describe('GitHub workflows', () => {
     expect(job(ci, 'extensions-windows')).not.toMatch(/^\s+needs:/m);
   });
 
-  it('runs the app-control coverage suite on a Linux desktop, on ubuntu-24.04, without gating anything, and keeps its report', () => {
+  it('runs the app-control coverage suite on a Linux desktop, on ubuntu-24.04, without failing CI, and keeps its report', () => {
     const linux = job(read('ci.yml'), 'app-control-linux');
     expect(linux).toContain('runs-on: ubuntu-24.04');
     expect(linux).toContain("if: github.event_name != 'pull_request'");
     // Not a release gate, and its failure while it settles does not fail the run.
-    expect(requiredCiJobs(Object.keys(PLATFORMS))).not.toContain('app-control-linux');
+    // It doesn't fail CI, but a release needs it to have passed.
+    expect(REQUIRED.editor['ci.yml']).toContain('app-control-linux');
     expect(linux).toMatch(/^ {4}continue-on-error: true$/m);
     expect(linux).not.toMatch(/^\s+needs:/m);
     expect(linux).not.toMatch(/secrets\./);
