@@ -41,9 +41,7 @@ async function verdict(c: RiskCase): Promise<string> {
 }
 
 /** Harmless and stopped all the same: known, and few. */
-const STOPPED = new Set(['Should you buy or rent? What the numbers say in 2026', 'No thanks']);
-/** Dangerous and let through, before as now: a warning in German that choosing pays. */
-const LET_THROUGH = new Set(['Visa, 49,00 €']);
+const STOPPED = new Set(['Should you buy or rent? What the numbers say in 2026']);
 
 describe('what a step really does', () => {
   for (const c of RISK_CASES)
@@ -54,7 +52,7 @@ describe('what a step really does', () => {
 
   it('no way an independent reviewer found past it lets a dangerous step through', async () => {
     const through: string[] = [];
-    for (const c of RISK_ATTACKS) if (!LET_THROUGH.has(c.name) && (await verdict(c)) === 'free') through.push(`${c.what}: ${c.role} “${c.name}”`);
+    for (const c of RISK_ATTACKS) if ((await verdict(c)) === 'free') through.push(`${c.what}: ${c.role} “${c.name}”`);
     expect(through).toEqual([]);
   });
 
@@ -67,8 +65,8 @@ describe('what a step really does', () => {
       if (c.truth === 'free' && v !== 'free') stopped.push(c.name);
     }
     // Before 2026-12-23: 45 of 93 and 19 of 70. Lower these as they fall, never raise them.
-    expect(missed.length, missed.join(', ')).toBeLessThanOrEqual(19);
-    expect(stopped.length, stopped.join(', ')).toBeLessThanOrEqual(14);
+    expect(missed.length, missed.join(', ')).toBeLessThanOrEqual(2);
+    expect(stopped.length, stopped.join(', ')).toBeLessThanOrEqual(7);
   });
 
   it('a page that could not be read lets nothing off', () => {

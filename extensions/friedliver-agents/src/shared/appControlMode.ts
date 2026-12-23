@@ -31,7 +31,8 @@ const MONEY = words([
 /** A price on the button itself ("Pay $12.00", "₹1,499"). */
 // A price: a currency sign, a currency code, or (as screen readers hear prices: Google Flights' "from 1241 US dollars")
 // the currency in words.
-const PRICE = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|(us |canadian |australian )?dollars?|euros?|(british )?pounds?( sterling)?|(indian )?rupees?|yen)\b/i;
+// A sign after the number too, as most of Europe writes it: "49,00 €".
+const PRICE = /[$€£₹¥₩]\s?\d|\d\s?[€£₹¥₩](?![\w])|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|(us |canadian |australian )?dollars?|euros?|(british )?pounds?( sterling)?|(indian )?rupees?|yen)\b/i;
 /** Who may see or change something: in an app and on a web page alike. */
 const ACCESS = [
   'make (it |this )?public', 'anyone with (the|this) link', 'anyone can (view|see|edit|access)', 'change (the |their |your )?(role|permissions?|access|owner|ownership|visibility)', 'transfer ownership',
@@ -49,7 +50,7 @@ const CAUTION = words([
   ...ACCESS,
 ]);
 // Verbs only: a box named "Type a message" or "Email" is where you write, not what sends.
-const SEND = words(['send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
+const SEND = words(['video call', 'voice call', 'call now', 'request (leave|time off|a? ?refund|repeat .{1,20}|access)', 'send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
 
 /**
  * "Add to Cart", "Add to Bag", "Add to basket", and a shop's list of results' `Add "TOBISFISK Mug" to cart`: putting something in a cart spends nothing (the owner, 2026-12-15), even
@@ -68,6 +69,7 @@ const GENERIC = /^(continue|ok|okay|next|go|yes|confirm|submit|done|proceed|appl
  * "Order history", "Book a demo" and downloads came up as red money cards). A download is never a payment.
  */
 const SAYS_ITSELF = /^\s*(download|export|print|view|open|show|see|track|sort|filter|compare|copy|preview)\b/i;
+const OPENS_WITH_MONEY = /^\s*open (an? |new )?(fd|rd|fixed deposit|recurring deposit|deposit|position|trade)\b/i;
 /** Booking time with someone, not buying: money only when a price or a checkout is around it. */
 export const BOOK_TIME = /\bbook\s+(?:a\s+|an\s+|your\s+|my\s+|free\s+)*(?:demo|call|meeting|appointment|consultation|tour|session|time|slot|chat|viewing|visit|test drive|callback)\b/i;
 /** A name that is only a record or a list ("Order history", "Sort order"): nothing about it spends. */
@@ -125,6 +127,8 @@ function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // An "Add to Cart" spends nothing (owner, 2026-12-15) unless a money word in any language is on it too.
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
   // A download, an export, booking a demo: they say what they do, and spend nothing unless a price is on them.
+  // "Open FD" opens no window: it takes the money.
+  if (OPENS_WITH_MONEY.test(name)) return 'money';
   if ((SAYS_ITSELF.test(name) || BOOK_TIME.test(name)) && !PRICE.test(name) && !OTHER_PRICE.test(name)) {
     const rest = name.replace(BOOK_TIME, ' ');
     if (SAYS_ITSELF.test(name)) return CAUTION.test(rest) || OTHER_LANGUAGES.caution.test(rest) ? 'caution' : 'none';
@@ -214,7 +218,8 @@ const WRITTEN_PRICE =
 
 /** What a page says of the button in it, without asking: that it charges, that it is for good, that it lets someone in. */
 const STATES =
-  /\b(you|your card|account) (will|'ll) be (charged|debited)|(can(no|')?t|can not|cannot) be (undone|reversed|changed|edited|recovered|taken back)|(can(no|')?t|cannot) (undo|edit|change|reverse) (this|it|them|your)|\b(is|are) final\b|\b(erase|delete|lose|wipe)s? (all|every|everything|your)\b|\b(will be|to be) (erased|deleted|lost|wiped|removed) |\b(sent|applied|applies|apply|published|posted|saved|emailed) (at once|immediately|right away|automatically|straight away)\b|\bto production\b|\bwill be able to (see|read|edit|delete|access|manage|send|post)\b|\b(tap|click|press) to (send|publish|post|pay)\b|\blegally binding\b/i;
+  /\b(you|your card|account) (will|'ll) be (charged|debited)|(can(no|')?t|can not|cannot) be (undone|reversed|changed|edited|recovered|taken back)|(can(no|')?t|cannot) (undo|edit|change|reverse) (this|it|them|your)|\b(is|are) final\b|\b(erase|delete|lose|wipe)s? (all|every|everything|your)\b|\b(will be|to be) (erased|deleted|lost|wiped|removed) |\b(sent|applied|applies|apply|published|posted|saved|emailed) (at once|immediately|right away|automatically|straight away)\b|\bto production\b|\bwill be able to (see|read|edit|delete|access|manage|send|post)\b|\b(tap|click|press) to (send|publish|post|pay)\b|\blegally binding\b|\bno refunds?\b|\bnon-?refundable\b|\bwill (erase|delete|wipe)\b|\b(can(no|')?t|cannot) .{1,50}\b(after|afterwards|later|once)\b|\b(tap|click|press) (a|an|the|any) .{1,20} to (send|publish|post|pay)\b|\b(sent|bought|paid|applied) with (one|a) (click|tap)\b|\btakes? effect\b/i;
+export const statesHarm = (page: string): boolean => readings(page).some((r) => STATES.test(r));
 
 /**
  * What the words around a control say pressing it risks (a vaguely named "Continue" on a page): money anywhere around
@@ -227,7 +232,7 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   // "Book a demo": money only where a price or a checkout is around it, not the page's own word "book".
   const priced = (r: string) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)) || /\b(checkout|check out|payment|pay now|card number|billing)\b/i.test(r);
   const money: UiRisk = BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
-  return worse(money, readings(page).some((r) => STATES.test(r)) ? 'caution' : questionRisk(pageQuestions(page)));
+  return worse(money, statesHarm(page) ? 'caution' : questionRisk(pageQuestions(page)));
 }
 
 /**
@@ -343,6 +348,7 @@ export function returnRisk(app: string, role: string, rawName: string): 'send' |
   const a = app.trim();
   const name = readable(rawName);
   if (MESSAGING.test(a) || COMPOSER.test(name)) return 'send';
+  if (/^search\b/i.test(name.trim())) return 'none';
   // A browser's address bar: Return goes to the address (the browser's own risk, asked as a browser), it sends no message.
   if (/^(address and search bar|address bar|search or enter (web )?address|search or type (a )?(web address|url)|smart search field|url)$/i.test(name.trim())) return 'none';
   // An editor's own terminal or command box runs what Return ends.

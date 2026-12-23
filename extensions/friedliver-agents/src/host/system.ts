@@ -24,7 +24,7 @@ import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
-import { onlyPrepares } from '../shared/consequence';
+import { commitsAnyway, onlyPrepares } from '../shared/consequence';
 import { expectedChange, inspect, readableWindow, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, blindRisk, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -3639,7 +3639,12 @@ export class SystemControl {
         // The words on a control and around it are a suspicion: what the step really does decides (consequence.ts). Not in
         // a dialog, whose question is what its button answers, nor for a window being closed or an app of secrets.
         const prepares = call.action !== 'focus' && !question && closing !== 'window' && (suspected === 'money' || suspected === 'caution' || suspected === 'send') && settingsRisk(app.name, label) === 'none' && onlyPrepares({ how: call.action, role, name: label, ...(call.action === 'set_value' ? { value: call.value } : {}), ...(await this.formAround(app.pid, call.id)) });
-        const risk = prepares ? appRisk(app.name) : suspected;
+        // Nothing in its name or question: what it stands in may still say that it hands something in (consequence.ts).
+        const known = GATED.has(suspected);
+        const commits = !known && call.action !== 'set_value' && call.action !== 'focus' && !question && closing !== 'window' && /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role)
+          ? commitsAnyway({ app: app.name, web: appRisk(app.name) === 'browser', role, name: label, form: (await this.formAround(app.pid, call.id)).form })
+          : 'none';
+        const risk = prepares ? appRisk(app.name) : worse(suspected, commits);
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };

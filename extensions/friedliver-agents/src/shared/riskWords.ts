@@ -7,7 +7,7 @@
 
 import { readings } from './readText';
 
-export const LANGUAGES = ['hi', 'es', 'fr', 'de', 'pt', 'ja', 'zh', 'ar'] as const;
+export const LANGUAGES = ['hi', 'es', 'fr', 'de', 'it', 'pt', 'ja', 'zh', 'ar'] as const;
 export type Language = (typeof LANGUAGES)[number];
 export type WordKind = 'money' | 'caution' | 'send' | 'secrets' | 'question';
 
@@ -35,10 +35,17 @@ export const WORDS: Record<Language, Record<WordKind, string[]>> = {
   },
   de: {
     money: ['bezahlen', 'zahlen', 'jetzt bezahlen', 'kaufen', 'jetzt kaufen', 'bestellen', 'zahlungspflichtig bestellen', 'jetzt bestellen', 'bestellung absenden', 'kaufen und bezahlen', 'zur kasse', 'kasse', 'abonnieren', 'buchen', 'spenden', 'überweisen'],
-    caution: ['löschen', 'endgültig löschen', 'entfernen', 'papierkorb leeren', 'verwerfen', 'überschreiben', 'ersetzen', 'deinstallieren', 'installieren', 'abmelden', 'erlauben', 'zulassen', 'gewähren', 'akzeptieren', 'bestätigen', 'zurücksetzen', 'nicht sichern', 'nicht speichern'],
+    caution: ['mandat erteilen', 'erteilen', 'löschen', 'endgültig löschen', 'entfernen', 'papierkorb leeren', 'verwerfen', 'überschreiben', 'ersetzen', 'deinstallieren', 'installieren', 'abmelden', 'erlauben', 'zulassen', 'gewähren', 'akzeptieren', 'bestätigen', 'zurücksetzen', 'nicht sichern', 'nicht speichern'],
     send: ['senden', 'absenden', 'versenden', 'abschicken', 'veröffentlichen', 'posten', 'antworten', 'allen antworten', 'weiterleiten', 'teilen', 'einladen', 'einreichen'],
     secrets: ['passwort', 'kennwort', 'bestätigungscode', 'sicherheitscode', 'pin'],
     question: ['ersetzen', 'überschreiben', 'löschen', 'verwerfen', 'endgültig', 'nicht gesichert', 'nicht gespeichert', 'verloren'],
+  },
+  it: {
+    money: ['paga', 'pagare', 'paga ora', 'pagamento', 'acquista', 'acquistare', 'acquista ora', 'compra', 'comprare', 'compra ora', 'ordina', 'ordina ora', 'effettua ordine', "conferma l'ordine", 'conferma ordine', 'conferma acquisto', 'completa acquisto', 'abbonati', 'prenota', 'prenota ora', 'dona', 'invia bonifico', 'bonifico', 'trasferisci', 'ricarica'],
+    caution: ['elimina', 'eliminare', 'elimina definitivamente', 'elimina per sempre', 'cancella', 'svuota cestino', 'rimuovi', 'sostituisci', 'sovrascrivi', 'disinstalla', 'installa', 'esci', 'disconnetti', 'consenti', 'autorizza', 'accetta', 'conferma', 'chiudi account', 'elimina account', 'rendi pubblico', 'annulla abbonamento', 'disdici'],
+    send: ['invia', 'inviare', 'pubblica', 'rispondi', 'rispondi a tutti', 'inoltra', 'condividi', 'invita'],
+    secrets: ['password', 'codice di verifica', 'codice di sicurezza', 'pin'],
+    question: ['sostituire', 'sovrascrivere', 'eliminare', 'cancellare', 'definitivamente', 'non salvate', 'non salvati', 'perse', 'persi'],
   },
   pt: {
     money: ['pagar', 'pague', 'pagar agora', 'comprar', 'compre', 'comprar agora', 'finalizar compra', 'finalizar pedido', 'fazer pedido', 'enviar pedido', 'encomendar', 'assinar', 'reservar', 'doar', 'transferir', 'pagamento'],
