@@ -1265,7 +1265,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const a = readPng(readFileSync(after));
     let changed = a ? changedPixels(png, a, box) : -1;
     let how = 'Chrome\'s window screenshots';
-    if (plain(png) || changed < 0) {
+    // The window's picture can be an old one (CI 51406914260: drawn on the screen, no pixel changed in Chrome's): what the
+    // person sees decides, and both pictures are kept.
+    if (plain(png) || changed < 1500) {
+      if (changed >= 0 && !plain(png)) {
+        mark('window-picture-old', { board, changed });
+        copyFileSync(before, path.join(OUT, 'window-before.png'));
+        copyFileSync(after, path.join(OUT, 'window-after.png'));
+      }
       const screenAfter = rec.still(`${board}-after-drawing`);
       const [sb, sa] = [readPng(readFileSync(screenBefore)), readPng(readFileSync(screenAfter))];
       changed = sb && sa ? changedPixels(sb, sa) : -1;

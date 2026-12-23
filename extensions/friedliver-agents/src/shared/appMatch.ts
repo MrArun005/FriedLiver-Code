@@ -227,6 +227,13 @@ export const APP_KINDS: Record<string, { words: string; names: readonly string[]
   },
 };
 
+/** Whether two names are of one and the same program, by the names it is known to have ("Firefox Web Browser" is Firefox). Never a guess. */
+export function sameProgram(a: string, b: string): boolean {
+  const of = (n: string) => SAME.get(compact(appCore(n))) ?? SAME.get(compact(appWords(n)));
+  const one = of(a);
+  return one !== undefined && one === of(b);
+}
+
 /** The kind of app a name is, when FriedLiver knows it ("Sublime Text" is a text and code editor). */
 export function appKind(name: string): keyof typeof APP_KINDS | undefined {
   const keys = [compact(appCore(name)), compact(appWords(name))];

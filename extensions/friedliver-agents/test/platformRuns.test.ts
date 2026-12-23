@@ -100,6 +100,15 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(inspect({ app: 'msedge', browser: true, risk: 'caution', title: 'Shop', nodes, truncated: false, on: { role: '', name: '' } }).missing).toBe('what the page shows');
     expect(inspect({ app: 'msedge', browser: true, risk: 'caution', title: 'Shop', nodes, truncated: false, on: { id: `${at}.0`, role: 'text', name: words.name } }).missing).toBe('what the page shows');
   });
+  it("the system's own Open dialog over it is read as the window it is; a page's own dialog still needs its page", () => {
+    const open: Seen[] = [{ id: '0', role: 'dialog', name: 'Open' }, { id: '0.1', role: 'combo box', name: 'File name:' }, { id: '0.2', role: 'button', name: 'Open' }, { id: '0.3', role: 'button', name: 'Cancel' }];
+    const on = { id: '0.1', role: 'combo box', name: 'File name:' };
+    const o = { app: 'msedge', browser: true, risk: 'caution' as const, title: 'Open', truncated: false, on };
+    expect(inspect({ ...o, nodes: open }).missing).toBeUndefined();
+    // Named by nothing, or in the browser's window: as before.
+    expect(inspect({ ...o, nodes: open, on: { role: '', name: '' } }).missing).toBe('what the page shows');
+    expect(inspect({ ...o, nodes: open.map((n, i) => (i ? n : { ...n, role: 'window' })) }).missing).toBe('what the page shows');
+  });
   it('one that shows nothing to read (a canvas), or a lone field that holds an address, is still refused', () => {
     for (const page of [[{ id: at, role: 'text area', name: 'FL canvas', value: 'http://127.0.0.1:49388/canvas.html' }], [{ id: at, role: 'text area', name: 'Link', value: 'https://example.com' }], [{ id: at, role: 'text area', name: 'Notes', value: 'some words' }, { id: `${at}.0`, role: 'text', name: 'some words' }], []]) expect(close(window(page)).missing).toBe('what the page shows');
   });

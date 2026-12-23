@@ -314,6 +314,9 @@ export const pageName = (nodes: readonly UiNode[]): string | undefined => (nodes
 export function inspect(given: Parameters<typeof about>[0]): Inspected {
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
   const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;
+  // The system's own Open or Save dialog over a browser: a window of its own, with no page in it to read.
+  const root = given.nodes.find((n) => !n.id.includes('.'));
+  if (given.browser && !!own && root?.role === 'dialog' && !pagesNamed(given.nodes, true, true).some(isPage)) return inspect({ ...given, browser: false });
   const wordy = pagesNamed(given.nodes, given.browser, !!own);
   const page = own ? wordy.find(isPage) : undefined;
   const o = page && !within(own!, page.id) ? { ...given, nodes: wordy } : given;

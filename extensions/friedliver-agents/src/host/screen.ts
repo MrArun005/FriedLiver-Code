@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PointerHereCall, ScreenPointerCall } from '../bridge/protocol';
+import { sameProgram } from '../shared/appMatch';
 import { spotRisk, asksEveryTime, blindRisk, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
 import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
 import { effectOf, type Decision, type Effect } from '../shared/stepPolicy';
@@ -236,7 +237,7 @@ export class ScreenControl {
     const ours = await this.ours(ask);
     const at = await this.named(call.display, call.x, call.y, ours, ask);
     // The agent says which app it means to point at: a point that lands in another (a window moved, a menu closed) is refused.
-    if (shellKey(at.app) !== shellKey(call.app)) throw new Error(`That point is in ${quote(at.app)}, not ${quote(call.app)}, so nothing was asked. Take a new system_screen; give the app that is under the point as \`app\`.`);
+    if (shellKey(at.app) !== shellKey(call.app) && !sameProgram(at.app, call.app)) throw new Error(`That point is in ${quote(at.app)}, not ${quote(call.app)}, so nothing was asked. Take a new system_screen; give the app that is under the point as \`app\`.`);
     return this.pointAt(call, at, ours, ask);
   }
 

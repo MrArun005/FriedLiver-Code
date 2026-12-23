@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { instructionsFor, TOOLS } from '../src/bridge/mcp';
 import { PS, PS_LOADER, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { DOIT_INSTRUCTIONS } from '../src/shared/appControlMode';
-import { appCore, appKind, appWords, askedFile, isSaveNameField, matchApp, nameScore, nearNames, notInstalledAnswer, sameKind, savedInstead, savedNote, severalAnswer, typeFor, typeKeeps } from '../src/shared/appMatch';
+import { appCore, appKind, appWords, askedFile, isSaveNameField, matchApp, nameScore, nearNames, notInstalledAnswer, sameKind, savedInstead, sameProgram, savedNote, severalAnswer, typeFor, typeKeeps } from '../src/shared/appMatch';
 
 const signal = new AbortController().signal;
 const apps = (...names: string[]) => names.map((name) => ({ name }));
@@ -389,4 +389,9 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     const { SHELL_APPS } = await import('../src/shared/screenRisk');
     expect(SHELL_APPS.win.openwith).toBe('OpenWith');
   });
+});
+
+it('one program under two of its own names is the same; one that only sounds like it is not', () => {
+  for (const [a, b] of [['Firefox', 'Firefox Web Browser'], ['Microsoft Edge', 'msedge'], ['Google Chrome', 'chrome']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(true);
+  for (const [a, b] of [['Firefox', 'Google Chrome'], ['Firefox', 'Firefox Developer Edition'], ['Notepad', 'Notepad++'], ['Mousepad', 'Mousepad Settings'], ['Kate', 'Kate']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(false);
 });
