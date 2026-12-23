@@ -9,7 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, type UiRisk } from './appControlMode';
-import { commitsAnyway, onlyPrepares, type Near } from './consequence';
+import { commitsAnyway, mayCommit, onlyPrepares, type Near } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
 export const EFFECTS = ['read_only', 'reversible', 'irreversible', 'unknown'] as const;
@@ -60,12 +60,16 @@ const BARE = /^(delete|remove|remove (filter|coupon|tag|label|item)\b.{0,24}|mov
 const ENTERS = new Set<Step['how']>(['key', 'type']);
 
 const isUnmistakable = (name: string): boolean => readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim())));
+const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
   if (s.suspected === 'secrets') return true;
   const name = readable(s.name).trim();
   // A dialog asks, and this is not its way out.
   if (s.question && !backsOut(name) && !/^(no|don't save)$/i.test(name) && s.suspected !== 'send') return true;
+  // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
+  // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
+  if (s.suspected === 'money' && (ENTERS.has(s.how) || (mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
   if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(s.form.map((n) => n.name).join(' ')))) return true;
   if (ENTERS.has(s.how)) {
@@ -88,6 +92,8 @@ export function isHard(s: Step): boolean {
   if (/^(button|push button|link|menu item|switch|toggle button)$/.test(s.role) && !(s.form && onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }))) {
     if (own === 'money' && !/\b(coupon|voucher|promo|discount)\b/i.test(name)) return true;
     if (own === 'send' && s.web) return true;
+    // Said to be only looking, by a name that deletes or replaces: the two cannot both be so, and the name is there to read.
+    if (own === 'caution' && s.effect === 'read_only' && s.role !== 'link' && !preparesOnly(s)) return true;
     if (own === 'caution' && s.web && !BARE.test(name)) return true;
   }
   if (OUT.test(name) || s.role === 'radio button' || s.role === 'checkbox' || s.role === 'link' || s.role === 'tab') return !onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }) && (s.role !== 'link' && s.role !== 'tab' ? true : A_PRICE.test(s.name));
@@ -98,6 +104,8 @@ export interface Decision {
   risk: UiRisk;
   /** The agent's own word is why it is asked: FriedLiver's rules saw nothing. */
   said?: true;
+  /** It is asked only because the agent did not say what the step does. */
+  unsaid?: true;
 }
 
 /** Layer 2: the step's risk, from the rules and the agent's word. */
@@ -113,5 +121,7 @@ export function decide(s: Step): Decision {
   if (/^(button|push button|link|menu item)$/.test(s.role) && (s.how === 'press' || s.how === 'select' || s.how === 'click') && isUnmistakable(s.name)) return { risk: 'caution' };
   // Nothing found, and the agent says it cannot be taken back: asked, as a message where one was written, else as final.
   if (s.effect === 'irreversible') return { risk: isMessaging(s.app) ? 'send' : 'caution', said: true };
+  // It did not say, or said nothing FriedLiver knows: whatever may commit something is asked for.
+  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click' })) return { risk: 'caution', unsaid: true };
   return { risk: known };
 }

@@ -117,6 +117,18 @@ export const worthALook = (web: boolean, role: string, name: string): boolean =>
   return !TOOLS.test(n) && (web || /^(ok|okay|yes|start|begin|next|continue|proceed|finish|done|apply|go|confirm|got it|run|submit|leave|decline)\b/i.test(n));
 };
 const COMMITTING = /^(button|push button|switch|toggle button)$/;
+/**
+ * Whether a control may commit something for all FriedLiver can tell, asked only when the agent did not say what the step
+ * does: anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
+ * another app a yes nobody can place, and what stands with words that were filled in.
+ */
+export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean }): boolean {
+  const name = readable(o.name).trim();
+  if (!name) return o.web && (o.unnamed === true || COMMITTING.test(o.role));
+  if (!COMMITTING.test(o.role) || /^[+−–-]$/.test(name)) return false;
+  if (TOOLS.test(name) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
+  return o.web || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
+}
 const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
 /** Fields of what is handed over to someone: who gets it, how much, the words, a signature. */
 const MONEY_FIELD = /\b(amount|beneficiary|iban|account (number|no)|upi( id)?|payee|vpa|sum|price|bid|betrag|importo|importe|montant|valor|राशि)\b/i;

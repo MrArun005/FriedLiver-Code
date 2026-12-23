@@ -475,9 +475,9 @@ after. Characters, voice, platforms and what is let go only with approval ([SYST
 | Phase | What | When |
 |---|---|---|
 | A | Reliability: what a step risks told from what it does, needless hand-offs and their waits, false "done" reports, chores that fail, tokens; exploring one approval up front for an exact action | First, alone |
-| A+ | The approval island (below) | After A, beside B and C |
-| B | Acting faster in apps | After A, beside A+ and C |
-| C | Fewer model steps and tokens | After A, beside A+ and B |
+| A+ | The approval island (below): owns Maya's interface and how approvals reach it | After A, beside B and C |
+| B | Acting faster in apps: owns the native helpers and how a step is carried out | After A, beside A+ and C |
+| C | Fewer model steps and tokens: owns the model's instructions, tools and context | After A, beside A+ and B |
 | D | Saved workflows without a model | Once B and C are stable |
 | E | Real desktops: Linux, Windows, Intel and Apple silicon Macs | All the time, from now |
 | | The last checks and a release | After D, on the owner's word |
@@ -485,6 +485,19 @@ after. Characters, voice, platforms and what is let go only with approval ([SYST
 Development runs side by side; putting it together and measuring do not. Each phase has its own agent and git worktree, and
 a reviewer who did not write it. Changes come into the branch one at a time, each with the safety tests and its own
 measurement before the next. The benchmark runs alone on its machine.
+
+What is run when (owner, 2026-12-23):
+
+| When | What |
+|---|---|
+| Every commit | Unit tests, safety tests, and a measurement of what it changes |
+| Every integration | The workflows it touches and the regression tests |
+| The end of a phase | The 100 tasks |
+| A major milestone | The hidden benchmark, reviewed independently |
+
+Three conditions always hold: the agent's word adds caution and never gets past a rule that must hold; no word, or one
+that is not known, is asked for; and every way to act (agents, plans, saved workflows, voice, work handed to another
+agent) goes through the same gate, which refuses what did not.
 
 ### The approval island
 

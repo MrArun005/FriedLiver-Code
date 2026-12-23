@@ -347,6 +347,30 @@ describe('the keyboard', () => {
     });
 });
 
+describe('every way to act goes through the gate', () => {
+  const acts = (sys: SystemControl) => sys as unknown as { ui: (args: string[], signal: AbortSignal) => Promise<unknown>; run: (e: Exec, signal: AbortSignal) => Promise<ExecResult>; uiExec: (args: string[], input?: string) => Exec };
+  for (const on of SYSTEMS)
+    it(`${on}: a request to act that was never prepared is refused, whatever it is; looking is not`, async () => {
+      const d = world('spending', {}, on);
+      const s = acts(d.sys);
+      for (const [args, input] of [[['act', '701', '0.1.1.2', 'press']], [['act', '701', '0.1.1.3', 'press']], [['keys', '701', '-', 'return']], [['type', '701'], 'x\n'], [['pointer', '701', 'click', '1', '1', '0', '0'], '{}']] as [string[], string?][])
+        await expect(s.run(s.uiExec(args, input), signal), args[0]).rejects.toThrow(/did not go through the safety check: nothing was done/);
+      expect(d.done).toEqual([]);
+      await s.run(s.uiExec(['read', '701', '-', '0', '9', '99']), signal);
+    });
+
+  // A saved workflow has no agent to say what its steps do: AgentCore.repeatJob sends plans and steps with no effect.
+  it('a saved workflow\'s step that pays needs its own card, and one nobody vouches for is asked for', async () => {
+    const d = world('spending');
+    const plan: SystemCall = { tool: 'system_ui_plan', app: APP, steps: [{ do: 'press', id: '0.1.1.2' }] };
+    await expect(chat(d.sys, () => 'allow').call(plan)).rejects.toThrow(/needs its own approval/);
+    d.page.button = 'Zorb it';
+    const c = chat(d.sys, () => 'deny');
+    await expect(c.call({ tool: 'system_ui_act', app: APP, id: '0.1.1.2', action: 'press' })).rejects.toThrow();
+    expect(d.done).toEqual([]);
+  });
+});
+
 describe('an approval is its own card\'s', () => {
   const press: SystemCall = { tool: 'system_ui_act', app: APP, id: '0.1.1.2', action: 'press' };
   for (const harm of Object.keys(HARMS) as Harm[]) {

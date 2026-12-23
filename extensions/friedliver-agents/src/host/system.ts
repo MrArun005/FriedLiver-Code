@@ -42,7 +42,7 @@ import { userSetting, type InspectedSetting } from './settings';
 import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
-import { ScreenControl } from './screen';
+import { PS_SCREEN, ScreenControl } from './screen';
 import { setLinuxControl } from './controlPlatform';
 import { isSettingsApp, searchKeys, settingsRisk, shellKey, SHELL_APPS, systemKeys } from '../shared/screenRisk';
 import { askedFile, isSaveNameField, matchApp, nameScore, notInstalledAnswer, savedInstead, savedNote, severalAnswer } from '../shared/appMatch';
@@ -2576,6 +2576,7 @@ const unreadable = (what: string): string =>
   `FriedLiver can't read ${what}, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the page in the built-in browser. If it still can't be read, tell the person what is ready and ask them to do this last step themselves.`;
 /** Why it is asked when only the agent said so. */
 const SAID_FINAL = 'The agent says this step cannot be taken back: you decide.';
+const UNSAID = 'Nothing says what this step does: you decide.';
 /** A control as the helper read it, its text whole: no control or direction characters. */
 const seenNode = (n: UiNode & { selected?: unknown }): Seen => ({
   id: String(n.id),
@@ -2625,8 +2626,15 @@ export class SystemControl {
     // The whole screen, the shell's processes and OCR (screen.ts; docs/ACTION-COVERAGE.md).
     this.screen = new ScreenControl({
       platform: this.platform ?? 'mac',
-      run: (e, signal) => this.run(e, signal),
-      ps: (script, data, timeoutMs) => ({ ...powershell(script, data, this.env), timeoutMs: timeoutMs ?? 30_000 }),
+      run: (e, signal) => {
+        if (e.file === this.screenHelper && /^(pointer|hotkey)$/.test(e.args[0])) this.actingExecs.add(e);
+        return this.run(e, signal);
+      },
+      ps: (script, data, timeoutMs) => {
+        const e: Exec = { ...powershell(script, data, this.env), timeoutMs: timeoutMs ?? 30_000 };
+        if (script === PS_SCREEN.pointer || script === PS_SCREEN.winKey || script === PS_SCREEN.winCombo) this.actingExecs.add(e);
+        return e;
+      },
       jxa,
       // Beside friedliver-ui (a macOS path, whatever system the tests run on).
       helper: this.screenHelper,
@@ -3158,8 +3166,20 @@ export class SystemControl {
    * on is read when it is prepared (for the card) and again at the moment it is done; a difference voids the approval.
    */
   private async gated(call: SystemCall, prepared: Prepared): Promise<Prepared> {
+    // Looked at and found to need no approval: its requests carry that, since run lets none act without a decision.
+    const decided = (): Prepared => {
+      const free = <T>(go: () => Promise<T>): Promise<T> => SystemControl.letting.run({ of: this, letGo: async () => {}, taken: true }, go);
+      const { run, thenRead, again } = prepared;
+      const out: Prepared = {
+        ...prepared,
+        run: (signal, hooks) => free(() => run(signal, hooks)),
+        ...(thenRead ? { thenRead: { ...thenRead, run: (signal: AbortSignal, then?: () => void) => free(() => thenRead.run(signal, then)) } } : {}),
+      };
+      if (again) out.again = async () => ((await again()) ? out : undefined);
+      return out;
+    };
     const acts = (call.tool === 'system_ui_act' && call.action !== 'focus') || call.tool === 'system_ui_keys' || call.tool === 'system_ui_type' || (call.tool === 'system_ui_point' && call.action !== 'move' && call.action !== 'scroll') || call.tool === 'system_ui_plan';
-    if (!acts || !((prepared.risk && GATED.has(prepared.risk)) || prepared.overwrite)) return prepared;
+    if (!acts || !((prepared.risk && GATED.has(prepared.risk)) || prepared.overwrite)) return decided();
     const risk = prepared.risk ?? 'none';
     const act = `${call.tool} ${prepared.target} ${prepared.steady ?? prepared.text}`;
     const on = prepared.on;
@@ -3197,9 +3217,9 @@ export class SystemControl {
     const gate = async <T>(go: () => Promise<T>): Promise<T> => {
       const mine = { ...demand, ticket };
       this.authority.ready(mine);
-      if (!inApp) return letGo().then(go);
+      if (!inApp) return letGo().then(() => SystemControl.letting.run({ of: this, letGo: async () => {}, taken: true }, go));
       try {
-        return await this.letting.run({ letGo, taken: false }, go);
+        return await SystemControl.letting.run({ of: this, letGo, taken: false }, go);
       } finally {
         this.authority.drop(mine);
       }
@@ -3225,13 +3245,17 @@ export class SystemControl {
   }
 
   /** The step being done, and what lets it go: taken once, when the first request that acts goes to the helper. */
-  private readonly letting = new AsyncLocalStorage<{ letGo: () => Promise<void>; taken: boolean }>();
+  private static readonly letting = new AsyncLocalStorage<{ of: SystemControl; letGo: () => Promise<void>; taken: boolean }>();
   /** The requests that act in an app (uiExec), of all those sent to the helper. */
   private readonly actingExecs = new WeakSet<Exec>();
 
   /** Sends a request; one that acts, for a step that cannot be taken back, only once that is let go (gated). */
   private async run(exec: Exec, signal: AbortSignal): Promise<ExecResult> {
-    const step = this.actingExecs.has(exec) ? this.letting.getStore() : undefined;
+    const store = this.actingExecs.has(exec) ? SystemControl.letting.getStore() : undefined;
+    const step = store?.of === this ? store : undefined;
+    // Every way to act comes through prepare, which decides (agents, plans, saved jobs, voice, work handed to another agent).
+    // One that did not is not done: a new caller that forgets is refused, not trusted.
+    if (!step && this.actingExecs.has(exec)) throw new NotAuthorized('This did not go through the safety check: nothing was done.', 'none');
     if (step && !step.taken) {
       await step.letGo();
       step.taken = true;
@@ -3677,7 +3701,7 @@ export class SystemControl {
           once: asksEveryTime('careful', risk),
           ...(overwrite ? { overwrite: true, writes: [call.value] } : {}),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }), price: paidPrice(label, page || question) } : {}),
-          ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : decided.said ? { why: SAID_FINAL } : {}),
+          ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
           thenRead: this.thenRead(app, act),
         };
       }
@@ -3762,7 +3786,7 @@ export class SystemControl {
           on: { ...focus, keyboard: true, ...(button || question ? { label: button || question } : keysRisk(keys.key) === 'caution' ? { label: words } : {}) },
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(command ? { command: true } : {}) },
           ...(command ? { command: true } : {}),
-          ...(decided.said ? { why: SAID_FINAL } : {}),
+          ...(decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
           once: asksEveryTime('careful', risk),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label: button || words, around: question }), price: paidPrice(button, question) } : {}),
           thenRead: this.thenRead(app, press),
@@ -5228,7 +5252,7 @@ export class SystemControl {
     // A drag has two ends, and a spot that cannot be read or is a setting is what it is.
     const decided: Decision = !presses || unknown !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
       ? { risk: suspected }
-      : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'click', role, name: said ? `${label} ${said}`.trim() : label, base: appRisk(app.name), suspected, form: null, page: page ?? '' });
+      : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: /click/.test(call.action) ? 'click' : 'press', role, name: said ? `${label} ${said}`.trim() : label, base: appRisk(app.name), suspected, form: null, page: page ?? '' });
     const risk = decided.risk;
     const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
@@ -5239,7 +5263,7 @@ export class SystemControl {
       risk,
       // Weighed against the person's own words like a press of the same control (secondCheck.ts).
       ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
-      ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : {}),
+      ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
       on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${said} ${endName}`.trim() },
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
@@ -5615,7 +5639,7 @@ export class SystemControl {
       ...(hasLineBreak(call.text) && !f.none && runsCommand(app.name, label) ? { command: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
-      ...(unknown ? { blind: true } : decided.said ? { why: SAID_FINAL } : {}),
+      ...(unknown ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
       on: { role: f.none ? '' : role, name: label, keyboard: true, typed: call.text },
       ...(enters && GATED.has(risk) ? { facts: { values: [call.text], context: [label, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(!f.none && runsCommand(app.name, label) ? { command: true } : {}) } } : {}),
       once: asksEveryTime('careful', risk),
@@ -5778,6 +5802,11 @@ export class SystemControl {
    * own Undo menu item, once its title is checked to name the action. Once only.
    */
   async undo(signal: AbortSignal): Promise<string> {
+    // The person's own click, on what FriedLiver did last: no agent can ask for it.
+    return SystemControl.letting.run({ of: this, letGo: async () => {}, taken: true }, () => this.undoLast(signal));
+  }
+
+  private async undoLast(signal: AbortSignal): Promise<string> {
     const a = this.lastAction;
     if (!a?.how || Date.now() - a.at > WINDOW_SHOT_MS) throw new Error('There is nothing FriedLiver can undo now.');
     this.lastAction = undefined;

@@ -208,9 +208,9 @@ describe('SystemControl: the pointer', () => {
   it('in a browser, a spot the page does not name is the browser\'s risk only (owner, 2026-12-15): money still stops', async () => {
     const unnamed = control(by({ point: AREA }));
     for (const action of ['click', 'double_click', 'right_click', 'move'] as const) {
-      expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1 }), action).toMatchObject({ risk: 'browser', once: true });
+      expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1, effect: 'read_only' }), action).toMatchObject({ risk: 'browser', once: true });
     }
-    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
+    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1, effect: 'read_only' })).toMatchObject({ risk: 'browser' });
     expect(await control(by({ point: { ...AREA, role: 'button', name: 'Buy now', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money', once: true });
     expect(await control(by({ point: { ...AREA, role: 'button', name: 'Pay $12.00', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money' });
   });
@@ -500,7 +500,7 @@ describe('SystemControl: the pointer on Windows', () => {
 
   it('names the same risks: an unnamed thing clicked in a browser is the browser\'s risk only (owner, 2026-12-15)', async () => {
     const { sys } = winControl(winBy({ PtPoint: WIN_AREA }));
-    const p = await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1 });
+    const p = await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1, effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'browser', once: true });
     expect(await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'move', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
     const pay = winControl(winBy({ PtPoint: { ...WIN_AREA, role: 'button', name: 'Pay now', area: false } }));
@@ -775,7 +775,9 @@ describe('a browser page that cannot be read (Linux: no accessibility tree)', ()
 
   it('looking, scrolling and typing without Return are as before; so is an unnamed spot on a page that can be read, and another app', async () => {
     for (const call of [{ ...click(), action: 'move' }, { tool: 'system_ui_point', app: 'Google Chrome', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 }, { tool: 'system_ui_type', app: 'Google Chrome', text: '5000' }] as SystemCall[]) expect((await page().prepare(call)).risk, JSON.stringify(call)).toBe('browser');
-    expect((await page({ blind: false }).prepare(click())).risk).toBe('browser');
+    expect((await page({ blind: false }).prepare({ ...click(), effect: 'read_only' } as SystemCall)).risk).toBe('browser');
+    // Said nothing of: an unnamed spot of a page may be anything.
+    expect((await page({ blind: false }).prepare(click())).risk).toBe('caution');
     expect((await page({ app: 'GIMP' }).prepare(click('GIMP'))).risk).toBe('none');
   });
 });

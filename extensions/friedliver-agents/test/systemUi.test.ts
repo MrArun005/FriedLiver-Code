@@ -285,7 +285,7 @@ describe('SystemControl: inside an app', () => {
 describe('what acting risks, and the window read again after acting', () => {
   it('names the risk for the mode to decide; `once` is careful mode\'s answer', async () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: { '0.1': 'Pay $12.00', '0.2': 'Delete Note', '0.3': 'Send', '0.4': 'New Note' }[e.args[2]] } : { ok: true, nodes: [] }));
-    const act = (id: string, app = 'Notes', action: 'press' | 'focus' = 'press') => sys.prepare({ tool: 'system_ui_act', app, id, action });
+    const act = (id: string, app = 'Notes', action: 'press' | 'focus' = 'press') => sys.prepare({ tool: 'system_ui_act', app, id, action, effect: 'read_only' });
     expect(await act('0.1')).toMatchObject({ risk: 'money', once: true });
     expect(await act('0.2')).toMatchObject({ risk: 'caution', once: true });
     expect(await act('0.3')).toMatchObject({ risk: 'send', once: true });
@@ -544,7 +544,7 @@ describe('what a dialog asks', () => {
   it('"Yes" in a plain dialog is nothing in particular; Replace, Close (of a window with unsaved changes) and Revert are caution by their own name', async () => {
     // Close is caution while the window shows unsaved work (or that cannot be told): closeUnsaved tests below.
     for (const { os: where, app, sys } of both((id) => ({ role: 'button', name: { '0.1': 'Yes', '0.2': 'Replace', '0.3': 'Close', '0.4': 'Revert To' }[id], dialog: id === '0.1' ? 'Do you want to continue?' : '', ...(id === '0.3' ? { windowTitle: '*Untitled - Notepad' } : {}) }))) {
-      const act = (id: string) => sys.prepare({ tool: 'system_ui_act', app, id, action: 'press' });
+      const act = (id: string) => sys.prepare({ tool: 'system_ui_act', app, id, action: 'press', effect: 'read_only' });
       expect(await act('0.1'), where).toMatchObject({ risk: 'none', once: false, text: 'Press button “Yes” in a dialog that says “Do you want to continue?”' });
       for (const id of ['0.2', '0.3', '0.4']) expect((await act(id)).risk, `${where} ${id}`).toBe('caution');
     }
@@ -1009,11 +1009,11 @@ describe("a browser's site, for Do it's per-site list (doitSites.ts)", () => {
           ? { role: 'button', name: 'Continue' }
           : { ok: true },
     );
-    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' });
+    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press', effect: 'read_only' });
     expect(before.risk).toBe('browser');
     expect(before.site).toBeUndefined();
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
-    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).site).toBe('shop.test');
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press', effect: 'read_only' })).site).toBe('shop.test');
     // Not for an app that is not a browser.
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).site).toBeUndefined();
   });

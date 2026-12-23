@@ -92,7 +92,7 @@ describe('a web page\'s words around a vaguely named button', () => {
       { id: '0.0.1.0', role: 'button', name: 'Draw' },
     ];
     const { sys } = control({ read: readFrom('Excalidraw Whiteboard', BOARD), describe: describeFrom(BOARD) });
-    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.0', action: 'press' })).toMatchObject({ risk: 'browser', text: 'Press button “Draw”' });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.0', action: 'press', effect: 'reversible' })).toMatchObject({ risk: 'browser', text: 'Press button “Draw”' });
     expect(pageQuestions('Undo Redo Delete Eraser')).toBe('');
     expect(pageQuestions('Your files. Delete your account? This cannot be undone.')).toBe('Delete your account? This cannot be undone.');
   });
@@ -100,14 +100,14 @@ describe('a web page\'s words around a vaguely named button', () => {
   it('a button among harmless words keeps the browser\'s own risk; the card is unchanged', async () => {
     const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
-    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.2.1', action: 'press' });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.2.1', action: 'press', effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'browser', text: 'Press button “Next”' });
   });
 
   it('a plan never presses it: the step needs its own approval', async () => {
     const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
-    await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
+    await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1', effect: 'read_only' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
   });
 });
 
@@ -135,14 +135,14 @@ describe('the page around a control is read afresh, never taken from an older ou
 
   it('when that read is cut short or fails, a press in a browser asks (caution), or is refused, never plain browser risk', async () => {
     const cut = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: true }), describe: describeFrom(CHECKOUT) });
-    await expect(cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' })).rejects.toThrow(/can't read all of the page around it.*it can't be approved/);
+    await expect(cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press', effect: 'read_only' })).rejects.toThrow(/can't read all of the page around it.*it can't be approved/);
     // Cut short close by, but read whole when it is weighed: asked, saying so.
     const near = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: !weighs(e.args[4]) }), describe: describeFrom(CHECKOUT) });
-    const p = await near.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' });
+    const p = await near.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press', effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'caution', once: true });
     expect(p.text).toMatch(/could not read the page around it/);
     const failing = control({ read: () => ({ error: 'gone' }), describe: describeFrom(CHECKOUT) });
-    await expect(failing.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' })).rejects.toThrow(/can't read its window.*it can't be approved/);
+    await expect(failing.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press', effect: 'read_only' })).rejects.toThrow(/can't read its window.*it can't be approved/);
   });
 });
 
