@@ -628,13 +628,37 @@ is base64 JSON on stdin. Each run is capped (15 s, 2 minutes for Shortcuts;
 | Reading the clipboard, window screenshots, opening or focusing terminals, shells, System Settings, Keychain Access, Registry Editor, Task Manager and the like | yes | no | no | no |
 | Inside an app (`system_ui_*`): an ordinary control | yes | that tool on that app, this chat | that tool on that app, every chat | never; "Do it" goes ahead without asking |
 | Inside an app: money, caution, apps with secrets | yes | no | no | no, in either mode |
-| Inside an app: a send, or anything in a browser | yes | no | no | no; "Do it" goes ahead |
+| Inside an app: a send | yes | no | no | no, in either mode |
+| Inside an app: anything else in a browser | yes | no | no | no; "Do it" goes ahead |
 
 A target is the app (`app:Spotify`), a link's site (`url:https://example.com`),
 a file's real path, a Shortcut's name, or nothing (notifications, volume,
 copying, listing). The target is checked again just before acting; if it
 changed after you approved, nothing happens. Agent-to-agent "allow" and
 `friedliver.browser.externalAutoApprove` don't cover these tools.
+
+### What cannot be taken back
+
+Paying, sending, deleting, submitting and changing who has access are let go in one place, where they are done
+(`src/host/authority.ts`), whatever an agent says:
+
+- **The card shows what it is of**, read whole from the window (`src/host/transaction.ts`): who a message goes to, its
+  text and what is attached; a payment's or a form's fields; in a file manager, the files that are selected.
+- **What cannot be read is refused, with no card**: a page or window that cannot be read, a message with no recipient or
+  no text to be seen, a payment with no amount, a text too long to be read to its end. The agent is told to hand that
+  last step to the person.
+- **An approval is for that one card's step, once, for two minutes.** It is used up by the request that acts, right after
+  the window is read once more. Any difference (a recipient, a letter, a file, an amount, the address, which control has
+  the keyboard) voids it. Stopping the agent voids all of them.
+- **No countdown is a yes.** A card nobody answers is refused.
+
+What it cannot see: values a page hides in its form, in your own browser (the built-in browser's are checked); what is
+inside an attached file, only its name and size as the app shows them; and a change in the few milliseconds between the
+last read and the press.
+
+Tests: `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
+`test/safetyReal.test.ts` (a real Chrome through each system's real helper, CI's `safety` job), `test/browserShop.test.ts`
+(the built-in browser).
 
 Limits: 30 actions a minute per chat; 120 window reads a minute per chat apart from
 those, where a read of a part of a window (`from` a control in it) counts a quarter, so
