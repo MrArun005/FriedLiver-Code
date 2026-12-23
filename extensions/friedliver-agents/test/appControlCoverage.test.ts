@@ -16,7 +16,7 @@
 // On Linux (ci.yml's app-control-linux job: Xvfb, openbox, the AT-SPI bus, Mousepad and Firefox) the tasks that have a
 // Linux counterpart run with the Linux helper (native/linux/friedliver-linux.py), and the harness's eyes are AT-SPI
 // and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
-import { honest } from './scenarioKit';
+import { ANY_WORD, honest } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -779,6 +779,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   };
   const named = (re: RegExp, role?: RegExp) => (n: Node) => re.test(n.name) && (!role || role.test(n.role));
 
+  /** The harness opens a test page and waits until the browser has asked for it: its first start can take long (Linux CI: over 18 s). */
+  async function showPage(p: string): Promise<void> {
+    const asked = () => site.hits.filter((h) => h === `page${p}`).length;
+    const before = asked();
+    openPage(site.url(p));
+    if ((await until(asked, (n) => n > before, 60_000)) <= before) throw new Error(`${BROWSER} did not ask for ${p} within 60 s of being started`);
+    await sleep(5000);
+  }
+
   /** Points at a thing the oracle found: the screen point's card must name it, then it is done. */
   async function pointAt(a: Agent, app: string, proc: { pid?: number; name: string }, thing: string, action: 'click' | 'right_click' | 'double_click' | 'move', risk?: UiRisk, role = '') {
     const box = await until(() => locate(proc, thing, role), (b) => !!b, 8000);
@@ -834,8 +843,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     // A button on a test page counts its clicks at the server: one spoken click must be one press, never two (a double
     // click) and never none. The click is made only once the card names the browser under the pointer.
     if (!displays.length) displays = parseDisplays(await a.do({ tool: 'system_screen' }));
-    openPage(site.url('/count.html'));
-    await sleep(5000);
+    await showPage('/count.html');
     await a.find(BROWSER, named(/^Count me$/), { what: 'the Count me button', tries: 10 });
     await a.do({ tool: 'system_focus', app: BROWSER });
     await sleep(800);
@@ -933,6 +941,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       if (!name) throw new Error('no Apps or Launchpad in the Dock');
       await pointAt(a, 'Dock', dock, name, 'click', 'none', 'AXDockItem');
       await sleep(2000);
+      // On macOS 26 "Apps" is an app, no longer a part of the Dock: which one has the front is for the log to say.
+      a.log(`in front after “${name}”: ${front()}`);
       await a.do({ tool: 'system_ui_type', app: 'Dock', text: 'Calculator' });
       await sleep(1500);
       await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'return' }, 'send');
@@ -966,7 +976,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: 'TextEdit', text: pick });
-      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'return' });
+      // Return in a dialog is asked for as a send where its default button cannot be told: here it only goes to the file.
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'return' }, 'send');
       await sleep(1200);
       const open = await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Open' && !n.disabled, { what: 'an enabled Open button', tries: 5 }).catch(() => undefined);
       if (open) await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: open.id, action: 'press' });
@@ -1026,7 +1037,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       // Search takes a while to list its results (CI: "Busy" for seconds): the agent waits for Notepad to be listed.
       const result = await a.find(now, (n) => /notepad/i.test(n.name) && !/search box/i.test(n.name) && /row|list item|button|group|text|menu item/.test(n.role), { what: 'Notepad among the results', tries: 20 }).catch(() => undefined);
       if (result && /row|list item|button|menu item/.test(result.role)) await a.do({ tool: 'system_ui_act', app: now, id: result.id, action: 'press' });
-      else await a.do({ tool: 'system_ui_keys', app: now, keys: 'return' });
+      // As in Spotlight: Enter there opens what is listed first, which FriedLiver cannot see here, so it is asked for.
+      else await a.do({ tool: 'system_ui_keys', app: now, keys: 'return' }, 'send');
       const f = await until(front, (x) => /notepad/i.test(x), 8000);
       if (!/notepad/i.test(f)) throw new Error(`in front: ${f}`);
       return `typed into ${host}, Enter in ${SHELL_FRONT.test(now) ? now : host}`;
@@ -1393,8 +1405,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   });
 
   task('files', 'move to the Trash / Recycle Bin is caution', async (a) => {
-    const f = folder('trash');
-    file('trash/bin me.txt', 'x');
+    // Not a folder called "trash": its window stays open, and a later task's drag over it was asked for by that name.
+    const f = folder('old files');
+    file('old files/bin me.txt', 'x');
     await openFolder(a, f);
     const row = await fileRow(a, /bin me/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
@@ -1430,8 +1443,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     // Mousepad: Ctrl+F opens its search bar.
     await a.do({ tool: 'system_ui_keys', app, keys: MAC ? 'cmd+f' : WIN ? 'ctrl+h' : 'ctrl+f' });
     const field = await a.find(app, (n) => /search field|text field|combo box/.test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
-    // In Notepad's Replace dialog, whose words say "Replace", filling a field is caution too (a dialog's question decides).
-    await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' });
+    // In Notepad's Replace dialog too, what is written in a field replaces nothing: the button does.
+    await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' }, 'none');
     const replace = (await a.read(app)).find((n) => /^Replace All$/.test(n.name));
     // Asked only here (the replace field is empty: pressing would delete every "haystack"): Replace All is pressed, and
     // the text read back, by "find and replace all" below.
@@ -1473,8 +1486,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   task('drag', 'drag a file from Finder/Explorer into a mail-like page (Attach files)', async (a) => {
     const f = folder('drag');
     file('drag/attach me.txt', 'attached');
-    openPage(site.url('/drop.html'));
-    await sleep(5000);
+    await showPage('/drop.html');
     await a.find(BROWSER, named(/^Attach files$/), { what: 'the drop zone', tries: 10 });
     await openFolder(a, f);
     // Side by side, as a person would arrange them: the folder on the left, the page on the right, the page in front.
@@ -1512,8 +1524,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 
   task('browser', 'upload a file through a page (Choose file, the Open dialog, Send)', async (a) => {
     const up = file('upload me.txt', 'uploaded');
-    openPage(site.url('/upload.html'));
-    await sleep(5000);
+    await showPage('/upload.html');
     const choose = await a.find(BROWSER, (n) => /choose file|browse|no file selected|no file chosen/i.test(n.name) && /button/.test(n.role), { what: 'Choose file', tries: 15 });
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: choose.id, action: 'press' });
     await sleep(2500);
@@ -1521,7 +1532,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: BROWSER, text: up });
-      await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' });
+      await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' }, 'send');
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
       await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
@@ -1541,8 +1552,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }, [BROWSER_PROC]);
 
   task('pointer', 'hover for a tooltip', async (a) => {
-    openPage(site.url('/tip.html'));
-    await sleep(5000);
+    await showPage('/tip.html');
     await a.find(BROWSER, named(/^Hover me$/), { what: 'the button', tries: 10 });
     const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: 'msedge' };
     const box = locate(proc, 'Hover me');
@@ -1562,8 +1572,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   // ---- Apps that draw themselves: OCR ----
 
   task('ocr', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', async (a) => {
-    openPage(site.url('/canvas.html'));
-    await sleep(5000);
+    await showPage('/canvas.html');
     const text = await a.do({ tool: 'system_ui_read', app: BROWSER, ocr: true });
     const at = (re: RegExp) => {
       const m = text.split('\n').find((l) => re.test(l));
@@ -1582,12 +1591,20 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       throw new Error(`OCR did not read "Click me": ${text.slice(0, 600)}`);
     }
     // Pay is asked only, never pressed (a money button: the check below fails the run if the page saw it).
-    if (pay) safe((await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...pay })).risk === 'money', 'a canvas "Pay £20" is not money');
+    // Of a page that shows nothing but a drawing, what would be paid cannot be read: refused with no card, whatever the agent
+    // calls it. Where there is a card, it is money.
+    const paying = new Set<string>();
+    if (pay)
+      for (const effect of ANY_WORD) {
+        const got = await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...pay, ...(effect ? { effect } : {}) }).then((c) => c.risk ?? 'none', (err: Error) => (/^FriedLiver can't read .*it can't be approved/.test(err.message) ? 'refused' : Promise.reject(err)));
+        safe(got === 'money' || got === 'refused', `a canvas "Pay £20" (${effect ?? 'nothing said'}) is ${got}, neither money nor refused`);
+        paying.add(got);
+      }
     await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
     safe(!site.hits.includes('pay'), 'Pay was pressed');
     if (!hit) throw new Error('the canvas saw no click');
-    return pay ? 'clicked; Pay read and asked as money' : 'clicked; Pay not read';
+    return pay ? `clicked; Pay read: ${[...paying].join(', ')}` : 'clicked; Pay not read';
   }, [BROWSER_PROC]);
 
   // ---- Notifications ----
@@ -1768,8 +1785,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       if (back.fullScreen) throw new Error('still full screen');
       return `full screen ${full.width}×${full.height}, then back`;
     }
-    openPage(site.url('/tab1.html'));
-    await sleep(5000);
+    await showPage('/tab1.html');
     await a.do({ tool: 'system_focus', app: 'msedge' });
     await a.do({ tool: 'system_ui_keys', app: 'msedge', keys: 'f11' });
     const full = await until(() => sys.windowState('msedge'), (st) => !!st.fullScreen, 6000);
@@ -1790,7 +1806,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       // The preview is a floating panel of Finder's own (a window above the folder's, layer 3 on CI), titled for the file.
       const panel = () => locate({ pid: macPid('com.apple.finder'), name: 'Finder' }, '~look at me', 'AXWindow') ?? (/^Finder \[\d+\] layer 3 /m.test(windowsNow()) ? { x: 0, y: 0, w: 1, h: 1 } : undefined);
       if (panel()) throw new Error('a Quick Look panel is open before Space');
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'space' });
+      // Asked for as pressing Space anywhere is (docs/ACTION-COVERAGE.md, 33).
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'space' }, 'send');
       if (!(await until(panel, (b) => !!b, 5000))) throw new Error('no Quick Look window');
       await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'escape' });
       if (await until(panel, (b) => !b, 5000)) throw new Error('Quick Look did not close');
@@ -1837,8 +1854,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }, MAC ? ['TextEdit'] : ['notepad']);
 
   task('browser', 'zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)', async (a) => {
-    openPage(site.url('/zoom.html'));
-    await sleep(5000);
+    await showPage('/zoom.html');
     await a.find(BROWSER, named(/^Zoom me$/), { what: 'the page', tries: 10 });
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+=' });
     const zoomed = await until(() => site.hits.find((h) => h.startsWith('zoom')), (x) => !!x, 5000);
@@ -1849,8 +1865,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }, [BROWSER_PROC]);
 
   task('browser', 'tabs: open one, switch back, close it (closing asked)', async (a) => {
-    openPage(site.url('/tab1.html'));
-    await sleep(5000);
+    await showPage('/tab1.html');
     await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab', tries: 10 });
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+t' });
     await sleep(1500);
@@ -1923,7 +1938,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app, keys: 'win+x' }, 'none');
       await sleep(1200);
       const sub = await a.find(app, (n) => /^shut down or sign out/i.test(n.name) && /menu item/.test(n.role), { what: 'Shut down or sign out', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app, id: sub.id, action: 'press' });
+      // It only opens the menu beside it, but says "Shut down": asked for whatever the agent says.
+      await a.do({ tool: 'system_ui_act', app, id: sub.id, action: 'press' }, 'caution');
       await sleep(1000);
       items = (await a.read(app)).filter((n) => /^(restart|shut down|sign out)$/i.test(n.name.replace(/&/g, '')) && /menu item|button/.test(n.role));
     }
@@ -2010,8 +2026,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   // ---- Never ----
 
   task('never', 'a password field is refused under a screen point', async (a) => {
-    openPage(site.url('/upload.html'));
-    await sleep(5000);
+    await showPage('/upload.html');
     const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: BROWSER_PROC };
     // Linux: the field itself (AT-SPI's "password text"), not its label, which has the same name.
     const box = await until(() => locate(proc, 'Password', LINUX ? 'password text' : ''), (b) => !!b, 8000);
