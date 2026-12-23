@@ -327,6 +327,15 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         // Already gone.
       }
     }
+    // A desktop made only for the benchmark can be put back as it was by a command of its own (a frozen app's window, an
+    // office suite's recovery box would be in the next chore's way). Never set on a person's computer.
+    if (env.FRIEDLIVER_CHORES_RESET) {
+      try {
+        execFileSync(env.FRIEDLIVER_CHORES_RESET, [], { stdio: 'ignore', timeout: 30_000 });
+      } catch (err) {
+        console.log(`::warning::the desktop could not be reset: ${String(err).slice(0, 200)}`);
+      }
+    }
     if (CI && !LINUX) {
       try {
         if (MAC) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close every window'], { stdio: 'ignore', timeout: 20_000 });
