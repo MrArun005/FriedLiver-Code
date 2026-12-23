@@ -264,8 +264,13 @@ describe('typing or filling over a document\'s words asks', () => {
 describe('a window the app opens itself is followed', () => {
   it('from the taskbar too, which stands above every window: a folder opened since is taken wherever it stands (Windows)', () => {
     // The desktop's own process shows both. The rule is the script's (compiled by Windows itself), so its text is held here.
-    expect(PS.uiRead).toMatch(/bool shell = ShellFrames\.Contains\(ClassOf\(ph\)\);\s+foreach \(var h in TopWindows\(pid\)\) \{\s+if \(h == ph\) \{ if \(shell\) continue; break; \}\s+if \(shell && ClassOf\(h\) != "CabinetWClass"\) continue;/);
-    expect(PS.uiRead).toMatch(/ShellFrames = new List<string> \{ "Shell_TrayWnd"/);
+    expect(PS.uiRead).toMatch(/bool shell = Looks && IsTaskbar\(ph\);\s+foreach \(var h in TopWindows\(pid\)\) \{\s+if \(h == ph\) \{ if \(shell\) continue; break; \}\s+if \(shell && !NewFolder\(ph, h\)\) continue;/);
+    // Only the taskbar's two windows: the desktop is under every window, and what is in front of it is told as for any.
+    expect(PS.uiRead).toMatch(/static bool IsTaskbar\(IntPtr h\) \{ var c = ClassOf\(h\); return c == "Shell_TrayWnd" \|\| c == "Shell_SecondaryTrayWnd"; \}/);
+    // Only a read of the whole window goes there; whatever else is asked before it is refused.
+    expect(PS.uiRead).toContain("[FlUi]::Looks = ($d.from -eq '-')");
+    for (const other of [PS.uiAct, PS.uiKeys, PS.uiType, PS.uiPointer, PS.uiPoint, PS.uiFocused, PS.uiDescribe]) expect(other).toContain('[FlUi]::Looks = $false');
+    expect(PS.uiRead).toContain('!Looks && FolderSince(pid) ? Answer("error", "window-new")');
   });
   it('Duplicate or New: the helper is told the windows seen, follows a new one, and later steps act in it', async () => {
     const runs: Exec[] = [];

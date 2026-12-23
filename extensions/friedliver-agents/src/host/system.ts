@@ -26,8 +26,8 @@ import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
-import { expectedChange, inspect, readableWindow, settled, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
-import { aroundRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { expectedChange, inspect, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
+import { aroundRisk, asksOfWriting, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
@@ -349,10 +349,10 @@ public static class FlUi {
         // The taskbar is above every window, so nothing is ever in front of it: from there, a folder's window that came
         // since is taken wherever it stands (CI 51375172001: with the taskbar read once, each folder opened after it was
         // read as the taskbar, and a folder's name was typed at its Start button).
-        bool shell = ShellFrames.Contains(ClassOf(ph));
+        bool shell = Looks && IsTaskbar(ph);
         foreach (var h in TopWindows(pid)) {
           if (h == ph) { if (shell) continue; break; }
-          if (shell && ClassOf(h) != "CabinetWClass") continue;
+          if (shell && !NewFolder(ph, h)) continue;
           if (PopupWindow(h) || Owns(ph, h) || Known.Contains("," + h.ToInt64().ToString(CultureInfo.InvariantCulture) + ",")) continue;
           var nw = FromHandle(h);
           if (nw != null) { Followed = h.ToInt64(); return nw; }
@@ -425,7 +425,19 @@ public static class FlUi {
     return f != null && Handle(f) == h;
   }
   /// What a request in a window that is gone answers; '' while it is there.
-  public static string Gone(int pid) { return PinGone(pid) ? Answer("error", "window-gone") : ""; }
+  public static string Gone(int pid) { return PinGone(pid) ? Answer("error", "window-gone") : !Looks && FolderSince(pid) ? Answer("error", "window-new") : ""; }
+  /// This request reads the whole window: the only one that goes from the taskbar to a folder opened since. Anything done
+  /// before that read was meant for the taskbar, or for a window nobody has seen yet.
+  public static bool Looks;
+  static bool NewFolder(IntPtr ph, IntPtr h) {
+    return ClassOf(h) == "CabinetWClass" && !PopupWindow(h) && !Owns(ph, h) && !Known.Contains("," + h.ToInt64().ToString(CultureInfo.InvariantCulture) + ",");
+  }
+  static bool FolderSince(int pid) {
+    var ph = new IntPtr(Pin);
+    if (Pin == 0 || Known == null || !IsTaskbar(ph)) return false;
+    foreach (var h in TopWindows(pid)) if (NewFolder(ph, h)) return true;
+    return false;
+  }
 
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
@@ -482,6 +494,7 @@ public static class FlUi {
 
   /// The shell's frames: never a pop-up of explorer's, though they are pop-up windows without a caption.
   static readonly List<string> ShellFrames = new List<string> { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW" };
+  static bool IsTaskbar(IntPtr h) { var c = ClassOf(h); return c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd"; }
   const int PopupRoots = 6;
 
   /// The app's open pop-ups besides its window: a context menu (#32768), a drop-down list, a tooltip, a XAML flyout,
@@ -1953,11 +1966,12 @@ ConvertTo-Json -Compress -InputObject $r`;
  * app's front window. A window that is gone answers so: nothing is done in another of the app's windows instead.
  * The call itself comes first in the text, then what wraps it.
  */
-const pinned = (call: string) => `${String.raw`$asked = {
+const pinned = (call: string, looks = '$false') => `${String.raw`$asked = {
 `}${call}${String.raw`
 }
 [FlUi]::Pin = [long]('0' + $d.window)
 [FlUi]::Followed = 0
+[FlUi]::Looks = ${looks}
 [FlUi]::Known = $(if ($d.known) { ',' + [string]$d.known + ',' } else { $null })
 [FlUi]::ValueMax = [int]('0' + $d.valueMax)
 $gone = [FlUi]::Gone([int]$d.pid)
@@ -1984,7 +1998,7 @@ ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
 const UI_CALLS = {
   /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
   running: PS_RUNNING,
-  uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`),
+  uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`, "($d.from -eq '-')"),
   uiDescribe: pinned(String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`),
   uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background, [string]$d.role, [string]$d.name)`)),
   uiKeys: pinned(psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`)),
@@ -2599,6 +2613,7 @@ const seenNode = (n: UiNode & { selected?: unknown }): Seen => ({
   ...(n.selected === true ? { selected: true } : {}),
 });
 /** The app opened and closed windows for as long as it was looked at (Linux helper: "busy"). */
+const NEW_FOLDER = 'A folder has opened since the taskbar was read, so nothing was done: it could have gone to either. Read the app again with system_ui_read, then act on what it shows.';
 const BUSY_WINDOW = "The app's windows kept changing while FriedLiver looked, so it could not be read. Read the app again with system_ui_read.";
 
 export class SystemControl {
@@ -3793,6 +3808,8 @@ export class SystemControl {
           else {
             newline = keys.key === 'return' && !question && (await this.startsLine(app, focus.role, focus.name, keys.mods));
             if (!newline) presses = await this.returnPresses(app, focus.role, focus.name, keys.key === 'space');
+            // On a page that shows nothing to press or write in, what has the keyboard may be a button nobody can read: as for typing a Return.
+            if (!question && !newline && !focus.name && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution' && !(await this.canRead(app))) presses = worse(presses, 'caution');
             if (keys.key === 'return') opened = await this.addressOpened(app, focus.role, call.effect);
             keyRisk = worse(keyRisk, presses);
           }
@@ -4395,11 +4412,11 @@ export class SystemControl {
     return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
   }
 
-  /** Whether anything of the app's window (in a browser, of its page) can be read. */
+  /** Whether the app's window can be read well enough to tell what a place with no name is: in a browser, its page shows some control. */
   private async canRead(app: RunningApp): Promise<boolean> {
     try {
       const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', '40', '400'], new AbortController().signal);
-      return readableWindow(v.nodes ?? [], appRisk(app.name) === 'browser');
+      return tellsControls(v.nodes ?? [], appRisk(app.name) === 'browser');
     } catch {
       return false;
     }
@@ -5106,6 +5123,7 @@ export class SystemControl {
     if (v.error === 'changed') throw new ControlChanged('That control is not what it was when this was approved. Nothing was done.');
     if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
     if (v.error === 'window-gone') throw this.windowGone(exec, v);
+    if (v.error === 'window-new') throw new Error(NEW_FOLDER);
     if (v.error === 'busy') throw new Error(BUSY_WINDOW);
     // Asked of the app, with no answer: it may have been done all the same (a menu that opened a dialog).
     if (v.error === 'noreply') throw new Error('The app did not answer in time, so it may have been done or not. Read the window (system_ui_read) to see which before asking for it again.');
@@ -5420,10 +5438,14 @@ export class SystemControl {
     const pageRisk: UiRisk = page === null ? 'caution' : page ? aroundRisk(page, label) : 'none';
     if (page && pageRisk !== 'none') text += ` on a page that says ${quote(page, 200)}`;
     const settings: UiRisk = presses ? settingsRisk(app.name, label) : 'none';
-    const suspected = worse(worse(worse(appRisk(app.name), unknown), worse(pageRisk, settings)), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
+    // A spot nothing names, on a page whose words are about paying or warn of a loss: it may be the button that does it,
+    // drawn or left out of what can be read, and an agent's word on it has nothing to be checked against.
+    const nameless = presses && unknown === 'none' && !label.trim() && !said && appRisk(app.name) === 'browser' ? spotRisk(this.pageWords(app.pid)) : 'none';
+    if (nameless !== 'none') text += ` on a page that says ${quote(this.pageWords(app.pid), 200)}`;
+    const suspected = worse(worse(worse(appRisk(app.name), worse(unknown, nameless)), worse(pageRisk, settings)), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
     // A drag has two ends, and a spot that cannot be read or is a setting is what it is.
     const pressed = /^(click|double_click)$/.test(call.action);
-    const decided: Decision & { question?: string } = !presses || unknown !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
+    const decided: Decision & { question?: string } = !presses || unknown !== 'none' || nameless !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
       ? { risk: suspected }
       : pressed
         ? await this.weighSpot(app, { id: at.id, role, label, name: said ? `${label} ${said}`.trim() : label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) })
@@ -5794,8 +5816,11 @@ export class SystemControl {
     const opened = enters && !unknown ? await this.addressOpened(app, f.none ? '' : role, call.effect, call.text) : 'none';
     // Letters typed where there is nothing to write in press a dialog's buttons ("y") or are a page's own keys ("#" deletes).
     const writes = !f.none && (editsText(role) || /^(text field|search field|combo box|document)$/.test(role));
-    const answers = !writes && f.dialog === true ? await this.ui<{ dialog?: string }>(['describe', pid, '-'], new AbortController().signal).then((d) => plain(typeof d.dialog === 'string' ? d.dialog : '', 400), () => '') : '';
-    const suspected = worse(answers ? worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
+    // Words written in a dialog's field answer nothing, unless the dialog says what they do (stepPolicy.ts, the same for set_value).
+    const dialogSays = f.dialog === true ? await this.ui<{ dialog?: string }>(['describe', pid, '-'], new AbortController().signal).then((d) => plain(typeof d.dialog === 'string' ? d.dialog : '', 400), () => '') : '';
+    const fields = [label, ...[...(this.known.get(app.pid)?.values() ?? [])].filter((n) => /^(text field|text area|combo box)$/.test(n.role)).map((n) => n.name)];
+    const answers = !writes || asksOfWriting(dialogSays, fields) ? dialogSays : '';
+    const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
     const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
@@ -6030,6 +6055,7 @@ export class SystemControl {
     }
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'window-gone') throw this.windowGone(exec, v);
+    if (v.error === 'window-new') throw new Error(NEW_FOLDER);
     if (v.error === 'busy') throw new Error(BUSY_WINDOW);
     if (v.error) throw new Error(pointerRefusal(v, app, call));
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);

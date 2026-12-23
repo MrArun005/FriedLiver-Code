@@ -25,7 +25,7 @@ export interface Near {
 
 /** Said of what happens by itself, or by this very press. Beside the rules below, never instead of them: words can always be put another way. */
 const BY_ITSELF =
-  /\b(as soon as|automatic(ally)?|by (itself|themselves)|the moment (you|it|this|one)|used up|at once|immediately|instantly|right away|straight away|saved as you|on selection|when selected|without (any )?(further|more|another)|once (it|the code|you)\b.{0,20}\b(enter(ed)?|select(ed)?|chosen|choose|typed?)|(goes|go) through|one[- ](click|tap)|1-click|(pressing|clicking|tapping|choosing|selecting|ticking|picking|entering|changing|dismissing) (?!from\b)|on (change|press|entry)|when (you|it|the)\b.{0,20}\b(pick|choose|select|press|tap|type|enter|match(es)?)|press (a|the|any)\b|(we|you will be|you'll be|is|are) charged?|if you (choose|select|press|click|tap|say|decline|dismiss|cancel))\b|sofort|automati[sc]|inmediat|imm[eé]diat|instant[aá]n|तुरंत|立即|自動|すぐに|فور/i;
+  /\b(as soon as|automatic(ally)?|by (itself|themselves)|the moment (you|it|this|one)|used up|at once|immediately|instantly|right away|straight away|saved as you|(renamed|changed|applied|updated|deleted|replaced|sent|removed) as (you|it)|on selection|when selected|without (any )?(further|more|another)|once (it|the code|you)\b.{0,20}\b(enter(ed)?|select(ed)?|chosen|choose|typed?)|(goes|go) through|one[- ](click|tap)|1-click|(pressing|clicking|tapping|choosing|selecting|ticking|picking|entering|changing|dismissing) (?!from\b)|on (change|press|entry)|when (you|it|the)\b.{0,20}\b(pick|choose|select|press|tap|type|enter|match(es)?|written|typed|entered)|press (a|the|any)\b|(we|you will be|you'll be|is|are) charged?|if you (choose|select|press|click|tap|say|decline|dismiss|cancel))\b|sofort|automati[sc]|inmediat|imm[eé]diat|instant[aá]n|तुरंत|立即|自動|すぐに|فور|\bdès que\b|\bsobald\b|\bal (escribir|introducir)\b|\bnon appena\b|\bassim que\b/i;
 /** A code whose last digit often sends it. */
 const CODE = /\b(otp|tan|m?pin|one[- ]time|passcode|verification code|security code|(\d|four|six)[- ]digit|(?<!\b(discount|promo|promotion|promotional|coupon|voucher|gift|offer|post|postal|zip|country|area) )code|(type|enter|write) .{1,20} to)\b/i;
 const WRITES = /^(text field|text area|search field|document|entry|editor|stepper)$/;
@@ -57,10 +57,12 @@ const holdsText = (n: Near) => /^(text field|text area|document|entry|editor|com
 const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
 /**
  * What stands around a control, as sentences to look for a warning in. Pieces of text may be one sentence; two buttons
- * side by side never are: a calculator's "Delete" and "All Clear" do not say "delete all" (the Mac's Calculator, CI
- * 51375172001: every digit was asked for).
+ * side by side, each with a short name of its own, are not: a calculator's "Delete" and "All Clear" do not say "delete
+ * all" (the Mac's Calculator, CI 51375172001: every digit was asked for). A page may still make a warning's lines buttons
+ * ("Erase", "all content and settings"): more than two words, or one that begins small, go on from what is before.
  */
-export const saidAround = (form: readonly Near[]): string => form.map((n, i) => (i && isButton(n) && isButton(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
+export const saidAround = (form: readonly Near[]): string => form.map((n, i) => (i && ownName(n) && ownName(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
+const ownName = (n: Near): boolean => isButton(n) && n.name.trim().split(/\s+/).length <= 2 && !/^\p{Ll}/u.test(n.name.trim());
 /** A field that narrows down what is shown, by its name: "Max price", "Price to". Not a bid, and not what is paid at most. */
 const NARROWS = /^((min(imum)?|max(imum)?|lowest|highest)\.? (price|budget|rent)|(price|budget|rent) (from|to|min|max|range|up to))$/i;
 /** What its name says it does, the prices in it left out: "Desk lamp £24.99" says nothing, "Pay £49.00" says pay. */
@@ -247,6 +249,9 @@ const SHOWN_AS = /^((sort|order|group|filter)( by)?( .{1,20})?|(view|show|displa
  * unless a button beside it hands it in, or it is about how something is shown.
  */
 export const mayTakeAtOnce = (name: string, form: readonly Near[] | null): boolean => !SHOWN_AS.test(readable(name).trim()) && !(form && !BY_ITSELF.test(readable(form.map((n) => n.name).join(' '))) && form.some((n) => isButton(n) && TAKES_IN.test(readable(n.name).trim())));
+/** A command that deletes past the trash, by the whole of its name, whatever file it names: Finder's "Delete Immediately…" in the languages it comes in. */
+const DELETES_NOW = /^\W*(delete|erase|remove)\b.* immediately\W*$|^(.+ )?(sofort|endgültig) löschen\W*$|^\W*supprimer\b.*(imm[ée]diatement|définitivement)\W*$|^\W*(eliminar|borrar)\b.*(inmediatamente|definitivamente)\W*$|^\W*(elimina|cancella)\b.*(subito|immediatamente|definitivamente)\W*$|^\W*(excluir|eliminar|apagar)\b.*(imediatamente|definitivamente)\W*$|(すぐに|完全に)削除[\s…。.]*$|^\W*(立即|立刻|永久)(删除|刪除)|즉시 삭제/i;
+export const deletesNow = (name: string): boolean => DELETES_NOW.test(readable(name).trim());
 const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
 /** Fields of what is handed over to someone: who gets it, how much, the words, a signature. */
 const MONEY_FIELD = /\b(amount|beneficiary|iban|account (number|no)|upi( id)?|payee|vpa|sum|price|bid|betrag|importo|importe|montant|valor|राशि)\b/i;
@@ -269,7 +274,8 @@ export function commitsAnyway(o: { app: string; web: boolean; role: string; name
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
   if (CHOICE.test(o.role) || o.role === 'slider') {
     // An app's own menu holds commands: "Delete Immediately…" says what it does itself, not what "Compress" beside it does.
-    const beside = o.role === 'menu item' && !o.web ? saidAround(o.form.filter((n) => n.role !== 'menu item')) : said;
+    // Any other line of it may be its heading ("Changes take effect immediately").
+    const beside = o.role === 'menu item' && !o.web ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name))) : said;
     return BY_ITSELF.test(readable(beside)) || /\bto (publish|send|post|vote)\b/i.test(beside) ? 'caution' : 'none';
   }
   if (!COMMITTING.test(o.role)) return 'none';

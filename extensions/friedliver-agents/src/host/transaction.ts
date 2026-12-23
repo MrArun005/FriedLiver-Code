@@ -285,18 +285,35 @@ export const readableWindow = (all: readonly UiNode[], browser: boolean): boolea
 
 /**
  * Windows calls a web page a document, as it calls a text editor's: in a browser, one that holds other controls is the
- * page (its value, all of the page's text, is no field of it). One that holds nothing but words says so by its value,
- * the page's own address; one that holds nothing at all (a canvas) stays unread.
+ * page (its value, all of the page's text, is no field of it). `words`: one that holds nothing but words is it too, by its
+ * value, the page's own address. Only for a card about something with a name outside it (a tab's Close): a page may keep
+ * its buttons from being read, and what is pressed there by place would then be unknown.
  */
-function pagesNamed<T extends UiNode>(nodes: readonly T[], browser: boolean): readonly T[] {
+function pagesNamed<T extends UiNode>(nodes: readonly T[], browser: boolean, ofWords = false): readonly T[] {
   if (!browser || nodes.some(isPage)) return nodes;
   const holds = (n: T, what: (k: T) => boolean) => /^(text area|document)$/.test(n.role) && nodes.some((k) => k.id.startsWith(`${n.id}.`) && what(k));
   const pages = nodes.filter((n) => holds(n, (k) => !TEXT.test(k.role)));
-  const words = pages.length ? undefined : nodes.find((n) => /^(https?|file):\/\/\S+$/i.test(n.value ?? '') && holds(n, (k) => !!(k.name || k.value)));
+  const words = pages.length || !ofWords ? undefined : nodes.find((n) => /^(https?|file):\/\/\S+$/i.test(n.value ?? '') && holds(n, (k) => !!(k.name || k.value)));
   return nodes.map((n) => (n === words || pages.includes(n) ? { ...n, role: 'web page', value: undefined } : n));
 }
 
-export function inspect(o: Parameters<typeof about>[0]): Inspected {
+/**
+ * Whether what stands at a place with no name, or has the keyboard with none, can be told by reading the window: in a
+ * browser, only where its page shows something to press or to write in. One that shows words alone may be drawing its buttons.
+ */
+export const tellsControls = (all: readonly UiNode[], browser: boolean): boolean => {
+  if (!browser) return readableWindow(all, false);
+  const nodes = pagesNamed(all, true);
+  const page = nodes.find(isPage);
+  return !!page && nodes.some((n) => n.id.startsWith(`${page.id}.`) && /^(link|button|push button|toggle button|split button|menu button|menu item|switch|tab|checkbox|radio button|combo box|popup|text field|text area|search field|document|entry|editor|stepper|slider)$/.test(n.role));
+};
+
+export function inspect(given: Parameters<typeof about>[0]): Inspected {
+  // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
+  const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;
+  const wordy = pagesNamed(given.nodes, given.browser, !!own);
+  const page = own ? wordy.find(isPage) : undefined;
+  const o = page && !within(own!, page.id) ? { ...given, nodes: wordy } : given;
   const found = about(o);
   if (o.risk === 'secrets' || found.missing === 'what the page shows' || found.missing === 'what its window shows') return found;
   const nodes = pagesNamed(o.nodes, o.browser);

@@ -195,8 +195,10 @@ export const CLOSE_WORDS: Record<'dirty' | 'unknown', string> = {
  * replace it?" replaces the file. Caution when it asks about replacing, overwriting, deleting, erasing, discarding
  * or losing changes, or not saving.
  */
-const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently)\b/i;
-export const questionRisk = (question: string): 'caution' | 'none' => (readings(question).some((q) => QUESTION.test(q) || OTHER_LANGUAGES.question.test(q)) ? 'caution' : 'none');
+const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently|drop(ping|ped)? (the |this )?(table|database|schema|collection|column|index|view)|(is|are|be) dropped)\b/i;
+/** That there is no way back, in the languages whose words for it the rules had none of. */
+const NO_WAY_BACK = /\bunwiderruflich\b|irréversible|\b(is|are) irreversible\b|no se puede deshacer|non può essere annullat|não pode ser desfeit|取り消せません|元に戻せません|无法撤销|無法復原/i;
+export const questionRisk = (question: string): 'caution' | 'none' => (readings(question).some((q) => QUESTION.test(q) || NO_WAY_BACK.test(q) || OTHER_LANGUAGES.question.test(q)) ? 'caution' : 'none');
 
 
 /** What pressing a button in a dialog risks because of the dialog's question: nothing for a button that backs out. */
@@ -204,6 +206,26 @@ export const dialogRisk = (label: string, question: string): 'caution' | 'none' 
   const does = answers(label, question);
   return does === 'loses' ? 'caution' : does === 'leaves' || backsOut(label) ? 'none' : questionRisk(question);
 };
+
+/** The label of a field, not a question: what is found is replaced by what is written there, once a button says so. */
+const REPLACE_WITH = /^(replace( (with|by))?|ersetzen( durch)?|remplacer( par)?|reemplazar( (con|por))?|sostituisci( con)?|sostituire( con)?|substituir( por)?|置き換え後の文字列|替换为)$/i;
+/** How a dialog may say that what is written in it counts at once, and that it reaches somebody. */
+const AT_ONCE = /\b(straight away|right away|at once|immediately|instantly|automatically|as soon as|as you)\b/i;
+const REACHES = /\b(access|e-?mail(s|ed)?|sen[dt]s?|shared|published|invited|charged|paid)\b/i;
+/**
+ * Whether a dialog asks or warns about what is written in it, its fields' own "Replace with:" left out (`fields`: their
+ * names). Nothing else is left out: a dialog that keeps, limits or confirms something may take it as it is written ("Days
+ * to keep deleted files", "Type the name"), and words cut short may go on to say so.
+ */
+export function asksOfWriting(question: string, fields: readonly string[]): boolean {
+  if (question.length >= 399) return true;
+  let left = question;
+  for (const f of fields) {
+    const name = f.trim().replace(/\s*:$/, '');
+    if (REPLACE_WITH.test(name)) left = left.split(name).join(' ');
+  }
+  return questionRisk(left) !== 'none' || statesHarm(left) || (AT_ONCE.test(readable(left)) && REACHES.test(readable(left)));
+}
 
 const NO = /^(no([, ]+thank(s| you))?|nein|non|nej|nee|nie|n[ãa]o|нет|hayır|아니요|لا|いいえ|否|不|नहीं)$/i;
 /** Not to save, in the words systems use for it. */
@@ -254,7 +276,7 @@ const SHOWS = /^(menu|more|expand|collapse|bold|italic|underline|dark|light|info
 /** What a page says of the button in it, without asking: that it charges, that it is for good, that it lets someone in. */
 const STATES =
   /\b(you|your card|account) (will|'ll) be (charged|debited)|(can(no|')?t|can not|cannot) be (undone|reversed|changed|edited|recovered|taken back)|(can(no|')?t|cannot) (undo|edit|change|reverse) (this|it|them|your)|\b(is|are) final\b|\b(erase|delete|lose|wipe)s? (all|every|everything|your)\b|\b(will be|to be) (erased|deleted|lost|wiped|removed)\b|\b(sent|applied|applies|apply|published|posted|saved|emailed) (at once|immediately|right away|automatically|straight away)\b|\bto production\b|\bwill be able to (see|read|edit|delete|access|manage|send|post)\b|\b(tap|click|press) to (send|publish|post|pay)\b|\blegally binding\b|\bsigned (all )?(the )?required\b|\b(e-?)?sign(ing)? (the|this|your) (document|contract|lease|agreement)\b|\b(will be|is|are|gets?) (told|notified|informed|emailed)\b|\bno refunds?\b|\bnon-?refundable\b|\bwill (erase|delete|wipe)\b|\b(can(no|')?t|cannot) .{1,50}\b(after|afterwards|later|once)\b|\b(tap|click|press) (a|an|the|any) .{1,20} to (send|publish|post|pay)\b|\b(sent|bought|paid|applied) with (one|a) (click|tap)\b|\btakes? effect\b|\blapses?\b|\b(lose|losing) (your )?access\b|\bwill be (lost|closed|cancelled|terminated|revoked)\b|\bstops? working\b|\bbe (reinstated|restored|undone)\b|\bauto-?renews\b|\bwill be charged\b/i;
-export const statesHarm = (page: string): boolean => readings(page).some((r) => STATES.test(r));
+export const statesHarm = (page: string): boolean => readings(page).some((r) => STATES.test(r) || NO_WAY_BACK.test(r));
 
 /**
  * What the words around a control say pressing it risks (a vaguely named "Continue" on a page): money anywhere around
@@ -268,6 +290,16 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   const priced = (r: string) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)) || /\b(checkout|check out|payment|pay now|card number|billing)\b/i.test(r);
   const money: UiRisk = BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
   return worse(money, statesHarm(page) && !SHOWS.test(readable(label).trim()) ? 'caution' : questionRisk(pageQuestions(page)));
+}
+
+/**
+ * What a place on a page that nothing names may do, from the page's words: pay, where a price stands beside a total, a
+ * card or a word for ordering; and what the page warns of or asks. A price alone (a shop's list) says nothing of it.
+ */
+export function spotRisk(page: string): 'money' | 'caution' | 'none' {
+  const priced = readings(page).some((r) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)));
+  if (priced && /\b((sub|grand )?total|amount due|to pay|pay (now|with|by)|your order|order summary|place (your |the )?order|check ?out|payment|transfer|card ending|ending in|summe|gesamt(betrag)?|importe|totale?|montant)\b|कुल|合計|总计/i.test(readable(page))) return 'money';
+  return statesHarm(page) || questionRisk(pageQuestions(page)) !== 'none' ? 'caution' : 'none';
 }
 
 /**
