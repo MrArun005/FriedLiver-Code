@@ -408,6 +408,9 @@ export const isRiskyControl = (name: string): boolean => controlRisk(name) !== '
 
 /** The keys system_ui_keys sends, besides modifiers. */
 export const KEY_NAMES: ReadonlySet<string> = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
+/** What other keyboards and tools call them. "delete" is the key that rubs out to the left, as on a Mac. */
+const KEY_ALIASES: Readonly<Record<string, string>> = { backspace: 'delete', del: 'forwarddelete', esc: 'escape', prior: 'pageup', pgup: 'pageup', page_up: 'pageup', next: 'pagedown', pgdn: 'pagedown', page_down: 'pagedown', spacebar: 'space' };
+const keyNamed = (key: string): string => (Object.hasOwn(KEY_ALIASES, key) ? KEY_ALIASES[key] : key);
 const MODIFIERS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
 export interface KeyCombo {
   mods: (typeof MODIFIERS)[number][];
@@ -421,7 +424,7 @@ export interface KeyCombo {
  */
 export function parseKeys(text: string): KeyCombo | undefined {
   const parts = text.toLowerCase().replace(/\s+/g, '').replace(/command|⌘/g, 'cmd').replace(/control|⌃/g, 'ctrl').replace(/option|opt|⌥/g, 'alt').replace(/⇧/g, 'shift').replace(/\+\+$/, '+plus').split('+');
-  const key = parts.pop() ?? '';
+  const key = keyNamed(parts.pop() ?? '');
   const mods = [...new Set(parts)];
   if (!KEY_NAMES.has(key) || !mods.every((m): m is KeyCombo['mods'][number] => (MODIFIERS as readonly string[]).includes(m))) return undefined;
   const ordered = MODIFIERS.filter((m) => mods.includes(m));
@@ -441,7 +444,7 @@ export function parseKeys(text: string): KeyCombo | undefined {
 export function keysRefusal(text: string): string {
   if (parseKeys(text)) return '';
   const parts = text.toLowerCase().replace(/\s+/g, '').split('+');
-  const key = parts.at(-1) ?? '';
+  const key = keyNamed(parts.at(-1) ?? '');
   const held = parts.slice(0, -1).some((m) => m !== 'shift');
   if (key.length === 1 && !held) return 'a letter or digit on its own is typed with system_ui_type, not pressed';
   if (!KEY_NAMES.has(key)) return `"${key.slice(0, 20)}" is not a key it knows (return, tab, escape, delete, up, down, home, end, pageup, pagedown, f1 to f12, a letter with ctrl, alt or cmd)`;

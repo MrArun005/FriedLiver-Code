@@ -80,6 +80,12 @@ describe('keys that are not sent', () => {
   it('say why, and what to do instead', () => {
     expect(keysRefusal('ctrl+w')).toMatch(/closes, quits or switches windows.*system_ui_act/);
     expect(keysRefusal('a')).toMatch(/system_ui_type/);
+    // Other names for the same keys; what they close stays refused under any name.
+    expect(parseKeys('BackSpace')).toEqual({ mods: [], key: 'delete' });
+    expect(parseKeys('ctrl+Next')).toEqual({ mods: ['ctrl'], key: 'pagedown' });
+    expect(parseKeys('ctrl+alt+del')).toBeUndefined();
+    expect(parseKeys('ctrl+esc')).toBeUndefined();
+    expect(parseKeys('constructor')).toBeUndefined();
     expect(keysRefusal('ctrl+banana')).toMatch(/"banana" is not a key/);
     for (const k of ['ctrl+s', 'escape', 'shift+tab', 'f5']) expect(keysRefusal(k), k).toBe('');
     for (const k of ['ctrl+w', 'alt+f4', 'ctrl+q', 'a', 'x+y']) expect(!!keysRefusal(k), k).toBe(!parseKeys(k));
