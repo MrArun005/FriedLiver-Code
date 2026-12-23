@@ -63,6 +63,8 @@ describe('app names, matched loosely', () => {
     expect(matchApp('Visual Studio Code', apps('Code'))).toMatchObject({ kind: 'one', app: { name: 'Code' } });
     expect(matchApp('notepad plus plus', apps('notepad++', 'notepad'))).toMatchObject({ kind: 'one', app: { name: 'notepad++' } });
     expect(matchApp('Firefox', apps('Mozilla Firefox'))).toMatchObject({ kind: 'one', app: { name: 'Mozilla Firefox' } });
+    // Ubuntu's menu entry (CI 51375172001: “Firefox” isn't running. Running now: Firefox Web Browser).
+    expect(matchApp('Firefox', apps('Firefox Web Browser'))).toMatchObject({ kind: 'one', app: { name: 'Firefox Web Browser' } });
     expect(matchApp('Photoshop', apps('Adobe Photoshop 2024'))).toMatchObject({ kind: 'one', app: { name: 'Adobe Photoshop 2024' } });
     expect(matchApp('Calculator', apps('CalculatorApp'))).toMatchObject({ kind: 'one', app: { name: 'CalculatorApp' } });
   });
