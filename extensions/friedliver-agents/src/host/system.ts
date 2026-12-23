@@ -3429,7 +3429,7 @@ export class SystemControl {
               const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
               await this.checked(exec, signal);
               // Its window is waited for, as an app's is: the next step acts in it, not in what was there before.
-              return this.openWaitMs() ? `Opened ${real} in ${app.name}. ${await this.openedApp(call.in!, app.name, before, signal)}` : `Opened ${real} in ${app.name}.`;
+              return this.openWaitMs() ? `Opened ${real} in ${app.name}. ${await this.openedApp(call.in!, app.name, before, signal, '', real)}` : `Opened ${real} in ${app.name}.`;
             }), app.name, call.in!);
           }
           if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
@@ -4887,8 +4887,16 @@ export class SystemControl {
    * After system_open started an app: waits (OPEN_WAIT_MS at most) for its window, preferring a process that was not
    * running before, and remembers which app the name means. Says honestly when the window is not up yet.
    */
-  /** `named`: " (the app named …)" when the person said it otherwise, so the agent knows which app it got. */
-  private async openedApp(asked: string, name: string, before: { apps: RunningApp[] } | undefined, signal: AbortSignal, named = ''): Promise<string> {
+  /**
+   * `named`: " (the app named …)" when the person said it otherwise, so the agent knows which app it got. `file`: what it
+   * was opened with. A new window that names the file, of a program whose name begins the app's ("LibreOffice" for
+   * "LibreOffice Calc"), is that app's: its first window may be a question about the file, which says no more ("Text
+   * Import - [parts.csv]"), and was waited past for ten seconds.
+   */
+  private async openedApp(asked: string, name: string, before: { apps: RunningApp[]; windows?: RunningWindow[] } | undefined, signal: AbortSignal, named = '', file = ''): Promise<string> {
+    const there = new Set((before?.windows ?? []).map((w) => w.id));
+    const about = file ? fileName(file).toLowerCase() : '';
+    const begins = (short: string) => !!short && [asked, name].some((n) => appKey(n) === appKey(short) || n.toLowerCase().startsWith(`${short.toLowerCase()} `));
     const old = new Set((before?.apps ?? []).map((a) => a.pid));
     const end = Date.now() + this.openWaitMs();
     for (;;) {
@@ -4903,7 +4911,9 @@ export class SystemControl {
         if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
         // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
-        const window = found && now.windows.find((w) => w.pid === found!.pid);
+        const asks = !found && about ? now.windows.find((w) => !there.has(w.id) && w.title.toLowerCase().includes(about) && begins(w.app)) : undefined;
+        if (asks) found = now.apps.find((a) => a.pid === asks.pid);
+        const window = asks ?? (found && now.windows.find((w) => w.pid === found!.pid));
         if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
           this.remember(asked, found);
           this.remember(name, found);

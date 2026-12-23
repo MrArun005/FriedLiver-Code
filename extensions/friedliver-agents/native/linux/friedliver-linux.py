@@ -1510,14 +1510,22 @@ def launch():
                 by, given, more = 'gio', asked, env
         elif by == 'gio':
             given, more = browser_entry(given, folder)
+        there = set(stacking()) if by == 'xdg-open' else set()
         try:
             proc = subprocess.Popen([LAUNCHERS[by], *given], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=err, start_new_session=True, close_fds=True, env={**ENV, **more, 'PATH': launch_path()})
         except OSError:
             fail('the app could not be started')
-        try:
-            code = proc.wait(timeout=LAUNCH_WAIT_S)
-        except subprocess.TimeoutExpired:
+        # xdg-open becomes the app it starts, and so ends only when that quits: a window that was not there before says that
+        # it has started. (Each file opened that way took the whole wait, five seconds.) gio ends by itself at once.
+        end, code = time.monotonic() + LAUNCH_WAIT_S, None
+        while code is None and time.monotonic() < end:
+            try:
+                code = proc.wait(timeout=0.05 if by == 'xdg-open' else max(0.01, end - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                if by == 'xdg-open' and set(stacking()) - there:
+                    break
+        if code is None:
             finish({'trusted': True, 'ok': True})
         if code != 0:
             err.seek(0)
