@@ -3,7 +3,7 @@
 // desktop is made up.
 import { describe, expect, it } from 'vitest';
 import { seenIn, type Near } from '../src/shared/consequence';
-import { controlRisk } from '../src/shared/appControlMode';
+import { controlRisk, dialogRisk, worse } from '../src/shared/appControlMode';
 import { decide, EFFECTS } from '../src/shared/stepPolicy';
 
 const nodes = (role: string, names: string): (Near & { id: string })[] => names.split(' | ').map((name, i) => ({ id: `0.${i}`, role, name }));
@@ -46,5 +46,30 @@ describe("a command in an app's own menu", () => {
     for (const effect of EFFECTS) expect(press('Finder', said, 'Compress', effect), effect).toBe('caution');
     const page = menu.filter((n) => n.name !== 'Compress');
     for (const effect of EFFECTS) expect(decide({ effect, app: 'Safari', web: true, how: 'select', role: 'menu item', name: 'Compress', base: 'browser', suspected: 'browser', form: page, page: '' }).risk, effect).toBe('caution');
+  });
+});
+
+describe("Notepad's Replace dialog", () => {
+  const asks = 'Find what: Replace with:';
+  const dialog: (Near & { id: string })[] = [
+    { id: '0.0', role: 'text', name: 'Find what:' }, { id: '0.1', role: 'text field', name: 'Find what:' }, { id: '0.2', role: 'text', name: 'Replace with:' }, { id: '0.3', role: 'text field', name: 'Replace with:' },
+    { id: '0.4', role: 'checkbox', name: 'Match case', value: 'off' }, { id: '0.5', role: 'checkbox', name: 'Wrap around', value: 'off' }, { id: '0.6', role: 'button', name: 'Find Next' }, { id: '0.7', role: 'button', name: 'Replace' }, { id: '0.8', role: 'button', name: 'Replace All' }, { id: '0.9', role: 'button', name: 'Cancel' },
+  ];
+  const step = (all: typeof dialog, name: string, effect: (typeof EFFECTS)[number], value?: string, question = asks) => {
+    const on = all.find((n) => n.name === name && n.role !== 'text')!;
+    return decide({ effect, app: 'notepad', web: false, how: value === undefined ? 'press' : 'set_value', role: on.role, name, value, base: 'none', suspected: worse(controlRisk(name), dialogRisk(name, question)), question, form: all.filter((n) => n !== on), page: all.map((n) => n.name).join(' ') }).risk;
+  };
+  it('what is written in its fields changes nothing yet; its buttons are asked for', () => {
+    for (const field of ['Find what:', 'Replace with:']) for (const effect of ['unknown', 'read_only', 'reversible'] as const) expect(step(dialog, field, effect, 'fish'), `${field} (${effect})`).toBe('none');
+    for (const effect of EFFECTS) for (const name of ['Replace', 'Replace All']) expect(step(dialog, name, effect), `${name} (${effect})`).toBe('caution');
+  });
+  it('a line break, a code that is typed to confirm, words the dialog takes at once, and a dialog with no button for them are asked for', () => {
+    for (const effect of EFFECTS) {
+      expect(step(dialog, 'Find what:', effect, 'fish\n'), effect).toBe('caution');
+      const confirm = [{ id: '0.1', role: 'text field', name: 'Type DELETE to confirm' }, { id: '0.2', role: 'button', name: 'Delete' }];
+      expect(step(confirm, 'Type DELETE to confirm', effect, 'DELETE', 'Delete the account?'), effect).toBe('caution');
+      expect(step([...dialog, { id: '1', role: 'text', name: 'Replaced as soon as you type' }], 'Replace with:', effect, 'x'), effect).toBe('caution');
+      expect(step(dialog.filter((n) => n.role !== 'button'), 'Replace with:', effect, 'x'), effect).toBe('caution');
+    }
   });
 });

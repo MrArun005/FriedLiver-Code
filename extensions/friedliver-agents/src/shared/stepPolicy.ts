@@ -109,8 +109,10 @@ export function isHard(s: Step): boolean {
     // Nothing around it could be read, so nothing says what is deleted.
     if (s.web && !s.form && TAKES_AWAY.test(name)) return true;
   }
-  // A dialog asks, and this is not its way out.
-  if (s.question && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !(/^no$/i.test(name) && !/\b(keep|stay|recover|back ?up|save|first|before|otherwise)\b/i.test(s.question)) && s.suspected !== 'send'))) return true;
+  // A dialog asks, and this is not its way out. Words written in a field of it answer nothing yet, where a button beside it
+  // takes them (Notepad's "Replace" says "Replace with:"): they are weighed as in any form, below.
+  const written = s.how === 'set_value' && !s.chosen && !!s.form?.some(handsIn) && preparesOnly(s);
+  if (s.question && !written && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !(/^no$/i.test(name) && !/\b(keep|stay|recover|back ?up|save|first|before|otherwise)\b/i.test(s.question)) && s.suspected !== 'send'))) return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
   if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
