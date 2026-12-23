@@ -538,21 +538,44 @@ def click_menu_item(e, pid):
         cx, cy = int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)
         if not c.contains(cx, cy, Atspi.CoordType.SCREEN) or window_pid(owner_at(cx, cy)[1]) != pid:
             return False
+        if chosen(e) is not False:
+            # Chosen before the pointer came (by a key, or it was there): that says nothing of where the pointer is now.
+            away = next((b for k in kids(e.get_parent()) if k != e and has(k, 'SHOWING') and has(k, 'ENABLED') for b in [extents(k)] if b), None)
+            if not away or x('xdotool', 'mousemove', str(int(away[0] + away[2] // 2)), str(int(away[1] + away[3] // 2)), timeout=4).returncode != 0:
+                return False
+            if not wait_until(lambda: chosen(e) is False, 0.4):
+                return False
         if x('xdotool', 'mousemove', str(cx), str(cy), timeout=4).returncode != 0 or not wait_until(lambda: chosen(e), 0.4):
             return False
-        return x('xdotool', 'click', '1', timeout=4).returncode == 0
+        r = x('xdotool', 'click', '1', timeout=4)
     except Exception:  # noqa: BLE001
         return False
+    # Cut off, it may have clicked all the same: never pressed a second time.
+    return None if r.returncode == 127 else r.returncode == 0
 
 
 def chosen(item):
-    """Whether the pointer has chosen this item of its menu, and none beside it: asked of the app anew."""
+    """Whether this item of its menu is the chosen one, and none beside it: asked of the app anew. None when it does not say:
+    the item is not among what it answers, or some of the menu is missing from the answer."""
     beside = item.get_parent()
-    for k in kids(beside) if beside else []:
+    if not beside:
+        return None
+    beside.clear_cache_single()
+    n = child_count(beside)
+    items = kids(beside, count=n)
+    if not items or len(items) != n:
+        return None
+    mine, others = None, False
+    for k in items:
         k.clear_cache_single()
-        if has(k, 'SELECTED') != (k == item):
-            return False
-    return bool(beside)
+        st = states(k)
+        if not st:
+            return None
+        if k == item:
+            mine = has(k, 'SELECTED', st)
+        elif has(k, 'SELECTED', st):
+            others = True
+    return None if mine is None else mine and not others
 
 
 def click_centre(e, w, reveal=True):
@@ -2015,6 +2038,8 @@ def ui_main():
                         ok = sel.select_child(e.get_index_in_parent())
                 if not ok and how == 'press' and not ENV.get('FL_UI_BACKGROUND'):
                     ok = click_menu_item(e, pid)
+                    if ok is None:
+                        fail('noreply')
                 if not ok:
                     act = e.get_action_iface()
                     names = [(act.get_action_name(i) or '').lower() for i in range(act.get_n_actions())] if act else []

@@ -250,12 +250,14 @@ ${body}`);
 });
 
 describe.runIf(python)('an item of an open GTK menu is clicked, not pressed through AT-SPI', () => {
+  /** A menu of three; the app chooses the item the pointer comes to, unless `deaf`. */
   const at = (body: string) =>
     py(`
 class C:
     def contains(s, *a): return True
 class E:
-    kit, role, st = 'gtk', 'menu item', {'SHOWING', 'ENABLED'}
+    kit, role = 'gtk', 'menu item'
+    def __init__(s, y): s.y, s.st = y, {'SHOWING', 'ENABLED'}
     def get_toolkit_name(s): return s.kit
     def get_role_name(s): return s.role
     def get_name(s): return 'Tone...'
@@ -264,27 +266,42 @@ class E:
     def clear_cache_single(s): pass
 class A:
     class CoordType: SCREEN = 0
-h.Atspi = A; h.WAYLAND = False; clicks = []; owner = [7]
+h.Atspi = A; h.WAYLAND = False; clicks = []; owner = [7]; deaf = []; codes = {}
 h.has = lambda e, name, st=None: name in e.st
-h.extents = lambda e: (100, 50, 40, 20)
+h.states = lambda e: e.st
+h.extents = lambda e: (100, e.y, 40, 20)
 h.owner_at = lambda x, y, skip=(): (owner[0], 5)
 h.window_pid = lambda w: owner[0]
 class R: returncode = 0
-failing = set()
+def choose(k):
+    for o in items: o.st.discard('SELECTED')
+    if k: k.st.add('SELECTED')
 def run(*a, **k):
-    if a[1] == 'click': clicks.append(at)
-    else: at[:] = a[2:4]
-    r = R(); r.returncode = 1 if a[1] in failing else 0
+    r = R(); r.returncode = codes.get(a[1], 0)
+    if a[1] == 'click': clicks.append([o.y for o in items if o.y < spot[0] < o.y + 20])
+    elif not r.returncode:
+        spot[:] = [int(a[3])]
+        if not deaf: choose(next((o for o in items if o.y < spot[0] < o.y + 20), None))
     return r
-at = []
-h.x = run
-e, other = E(), E(); menu = object(); h.kids = lambda m, *a: [e, other]; e.st = e.st | {'SELECTED'}
+spot = [0]; h.x = run
+items = first, e, last = E(0), E(50), E(100); menu = E(0); answers = list(items); h.child_count = lambda m: 3
+h.kids = lambda m, *a, **k: list(answers)
 ${body}
-print(json.dumps([h.click_menu_item(e, 7), [list(c) for c in clicks]]))`);
-  it('in its middle', () => expect(at('')).toEqual([true, [['120', '60']]]));
-  it('says it was not done when the mouse command fails', () => expect((at("failing.add('click')") as unknown[])[0]).toBe(false));
-  it('never one the app does not say the pointer has chosen, another toolkit’s, a hidden or greyed one, another control, or where another app’s window lies', () => {
-    for (const other of ["e.st = {'SHOWING', 'ENABLED'}", "other.st = e.st", "failing.add('mousemove')", "e.kit = 'Qt'", "e.st = {'ENABLED', 'SELECTED'}", "e.st = {'SHOWING', 'SELECTED'}", "e.role = 'push button'", 'owner[0] = 9', 'h.extents = lambda e: None']) expect(at(other), other).toEqual([false, []]);
+print(json.dumps([h.click_menu_item(e, 7), clicks]))`);
+  it('once the app says the pointer has chosen it', () => expect(at('')).toEqual([true, [[50]]]));
+  it('chosen by a key before: only once it was let go and chosen again', () => {
+    expect(at('choose(e)')).toEqual([true, [[50]]]);
+    expect(at('choose(e); deaf.append(1)')).toEqual([false, []]);
+  });
+  it('not on half an answer, nor for another item', () => {
+    for (const other of ['answers[:] = []', 'answers.remove(e)', 'answers.remove(last)', 'deaf.append(1)', 'choose(first); deaf.append(1)', 'e.get_parent = lambda: None']) expect(at(other), other).toEqual([false, []]);
+  });
+  it('never another toolkit’s, a hidden or greyed one, another control, or where another app’s window lies', () => {
+    for (const other of ["e.kit = 'Qt'", "e.st.remove('SHOWING')", "e.st.remove('ENABLED')", "e.role = 'push button'", 'owner[0] = 9', 'h.extents = lambda e: None', "codes['mousemove'] = 1"]) expect(at(other), other).toEqual([false, []]);
+  });
+  it('a click that failed was not done; one that was cut off may have been, and is never made again', () => {
+    expect((at("codes['click'] = 1") as unknown[])[0]).toBe(false);
+    expect((at("codes['click'] = 127") as unknown[])[0]).toBeNull();
   });
   it('a helper that pressed a menu item, or opened a window, is not asked again; one that did neither is', () => {
     const spent = (body: string) => py(`
