@@ -328,7 +328,7 @@ export class ScreenControl {
     if (call.action !== 'move' && call.action !== 'scroll' && call.effect === 'irreversible') risk = worse(risk, 'caution');
     // The dialog, the form and the page around it count as they do for a press in the app's own window. The person's own
     // spoken "click" where their pointer is needs nobody to say what it does; everything else counts for it too.
-    if (/^(click|double_click)$/.test(call.action) && !blind && this.d.weigh) {
+    if (/^(click|double_click|drag)$/.test(call.action) && !blind && this.d.weigh) {
       const w = await this.d.weigh({ name: at.app, pid: at.pid } as RunningApp, { role: at.role, label: at.name, effect: effectOf(call.effect), suspected: risk, page: '', opens: call.action === 'double_click' });
       if (!(w.unsaid && pointer)) {
         risk = worse(risk === 'secrets' ? risk : appRisk(at.app), w.risk);

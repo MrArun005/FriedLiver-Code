@@ -190,6 +190,14 @@ type Answer = 'allowed' | 'denied' | 'timeout';
 const NOTES_AGAIN_READS = 15;
 const NOTES_AGAIN_MS = 10 * 60_000;
 
+/** A server of the person's own on this computer, not a router or another machine of their network. */
+const onThisComputer = (url: string): boolean => {
+  try {
+    return /^(localhost|.*\.localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
 const OPENS_TO_DO = 'Opening this address may do something that cannot be taken back: asked every time.';
 
 /**
@@ -373,7 +381,7 @@ export class BridgeRequests {
   }
 
   private opensToDo(call: BrowserCall): boolean {
-    return call.tool === 'browser_open' && isLocalName(call.url) !== true && openRisk(call.url, call.effect) !== 'none';
+    return call.tool === 'browser_open' && !onThisComputer(call.url) && openRisk(call.url, call.effect) !== 'none';
   }
 
   /** Whether webStep weighs this call: a click or typing, with a host that can read the page. */

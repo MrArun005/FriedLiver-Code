@@ -305,14 +305,15 @@ export function keysRisk(key: string): 'caution' | 'send' | 'none' {
  */
 export function plainKey(k: { mods: readonly string[]; key: string }, app: string): boolean {
   if (/^(up|down|left|right|home|end|pageup|pagedown|tab|escape)$/.test(k.key)) return true;
-  if (/^f\d+$/.test(k.key)) return !k.mods.length;
+  // F5 runs, sends again or copies, F8 deletes, F9 sends: which, the app decides.
+  if (/^f\d+$/.test(k.key)) return !k.mods.length && /^f(1|2|3|6|7|10|11)$/.test(k.key);
   const mods = k.mods.filter((m) => m !== 'shift');
   if (!mods.length || !mods.every((m) => m === 'cmd' || m === 'ctrl')) return false;
   const shift = k.mods.includes('shift');
   if (/^[-=0-9[\],]$/.test(k.key)) return true;
   if (isMessaging(app)) return (shift ? /^[zv]$/ : /^[acxvzyfnbius]$/).test(k.key);
   if (isFileManager(app)) return (shift ? /^[zn]$/ : /^[acxvzyfntl]$/).test(k.key);
-  return (shift ? /^[zstnpvf]$/ : /^[acxvzyfgsbiuntlpork]$/).test(k.key);
+  return (shift ? /^[zstnpvf]$/ : /^[acxvzyfgsbiuntlpok]$/).test(k.key);
 }
 /** An app's own keys for sending the message being written: Mail's and Thunderbird's, Outlook's access key, Ctrl+Return anywhere. */
 export const sendsByKey = (k: { mods: readonly string[]; key: string }, app: string): boolean =>
@@ -321,7 +322,7 @@ export const sendsByKey = (k: { mods: readonly string[]; key: string }, app: str
 export const asksToSave = (question: string): boolean => readings(question).some((q) => /\b(save|keep|discard) (the |your |these |any )?(changes|edits|document|file|draft)|\bunsaved\b|\bsave .{0,60}\?/i.test(q));
 /**
  * An address that does something by being opened: "…/orders/12/cancel?confirm=yes". `sure` when it says that it is
- * confirmed; a last part that is only a verb ("/unsubscribe") may be the page that asks.
+ * confirmed; a part that is only a verb ("/unsubscribe") may be the page that asks.
  */
 export function urlRisk(url: string): { risk: 'caution' | 'none'; sure: boolean } {
   let u: URL;
@@ -330,18 +331,27 @@ export function urlRisk(url: string): { risk: 'caution' | 'none'; sure: boolean 
   } catch {
     return { risk: 'none', sure: false };
   }
-  const verb = /^(cancel|delete|remove|unsubscribe|confirm|pay|purchase|buy|approve|accept|reject|revoke|deactivate|transfer|vote|publish|send|submit|checkout|destroy|terminate|close-account|place-order)$/i;
-  const parts = u.pathname.split('/').filter(Boolean);
-  const said = [...u.searchParams].some(([k, v]) => /^(confirm(ed)?|really|sure|force|execute)$/i.test(k) && !/^(0|no|false)?$/i.test(v)) || [...u.searchParams].some(([k, v]) => /^(action|do|cmd|op|method|_method)$/i.test(k) && verb.test(v));
-  const does = verb.test(parts.at(-1) ?? '');
-  return said ? { risk: 'caution', sure: true } : { risk: does ? 'caution' : 'none', sure: false };
+  const VERB = 'cancel|delete|remove|unsubscribe|confirm|pay|purchase|buy|approve|accept|reject|decline|revoke|deactivate|transfer|vote|publish|send|submit|checkout|destroy|terminate|rsvp|reboot|reset|logout';
+  const verb = new RegExp(`^(${VERB})$`, 'i');
+  // "cancelOrder", "cancel.php", "delete-account": the verb and what it is done to, and no more ("cancel-culture" is a page).
+  const does = new RegExp(`^(${VERB})([-_]?(order|booking|account|subscription|item|membership|plan|payment|reservation|all|user|file|it|now))?(\\.(php|aspx?|jsp|cgi|do|action))?$`, 'i');
+  // A page kept in the part after "#" has an address of its own there.
+  const [hash, hashed = ''] = u.hash.replace(/^#!?/, '').split('?');
+  const parts = `${u.pathname}/${hash.includes('/') ? hash : ''}`.split(/[/:]/).filter(Boolean);
+  const asked = [...u.searchParams, ...new URLSearchParams(hashed)];
+  const yes = (v: string) => !/^(0|no|false)?$/i.test(v);
+  const sure = asked.some(([k, v]) => (/^(confirm(ed)?|really|sure|force|execute)$/i.test(k) && yes(v)) || (/^(action|act|do|cmd|op|method|_method)$/i.test(k) && verb.test(v)));
+  const may = parts.some((p) => does.test(p)) || asked.some(([k, v]) => (verb.test(k) && yes(v || '1')) || (verb.test(v) && !/^(q|query|search|s|term|title|text|name|topic|tag|lang)$/i.test(k)));
+  return { risk: sure || may ? 'caution' : 'none', sure };
 }
 
 /** Apps where Return in the box you write in sends a message. */
-const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line|viber|kakaotalk|google chat|element|threema|mattermost|rocket\.chat|zulip|spark|em client|proton mail)$/i;
+const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line|viber|kakaotalk|google chat|element|threema|mattermost|rocket\.chat|zulip|spark|em client|proton mail|olk|evolution|geary|kmail|superhuman|airmail|mimestream|postbox|betterbird|mailspring|beeper|wire|webex|lark|feishu|dingtalk|instagram|facebook|session)$/i;
+/** A name as it is known: without its maker, its system and its channel ("Microsoft Outlook", "Telegram Desktop", "olk.exe"). */
+const known = (app: string): string => app.trim().replace(/\.(exe|app)$/i, '').replace(/^(microsoft|new|google|org\.\w+\.) ?(?!chat$)/i, '').replace(/[- ](desktop|beta|canary|ptb|insiders|for (desktop|mac|windows|linux)|\([^)]*\))$/i, '').trim();
 /** Where files are kept: what is pressed there can delete them. */
 const FILES = /^(files|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|caja|pcmanfm(-qt)?|file manager( pcmanfm)?|finder|file explorer|explorer)$/i;
-export const isMessaging = (app: string): boolean => MESSAGING.test(app.trim());
+export const isMessaging = (app: string): boolean => MESSAGING.test(app.trim()) || MESSAGING.test(known(app));
 export const isFileManager = (app: string): boolean => FILES.test(app.trim());
 /** A button, a menu item or a key that deletes. */
 export const isDeletion = (name: string): boolean => /\b(delete|trash|erase|remove|recycle|bin|backspace)\b/i.test(readable(name));
@@ -352,7 +362,7 @@ export const namesComposer = (name: string): boolean => COMPOSER.test(readable(n
  * system's settings or a file manager it may pay, send, delete or allow something, so it is refused (system.ts gated). In a drawing app, a
  * game or a CAD window it is a stroke or a move.
  */
-export const blindRisk = (app: string, browser: boolean, settings: boolean): 'caution' | 'none' => (browser || settings || MESSAGING.test(app.trim()) || FILES.test(app.trim()) ? 'caution' : 'none');
+export const blindRisk = (app: string, browser: boolean, settings: boolean): 'caution' | 'none' => (browser || settings || isMessaging(app) || FILES.test(app.trim()) ? 'caution' : 'none');
 
 /** A control that Return and Space press. */
 const PRESSED = /^(button|menu button|link|menu item|menu|tab|switch|checkbox|radio button|push button|toggle button|split button|dock item)$/i;
@@ -382,13 +392,13 @@ const COMMAND_BOX = /\b(terminal|console|command|shell|prompt)\b/i;
  */
 export function runsCommand(app: string, rawName: string): boolean {
   const name = readable(rawName);
-  return !MESSAGING.test(app.trim()) && !COMPOSER.test(name) && COMMAND_BOX.test(name);
+  return !isMessaging(app) && !COMPOSER.test(name) && COMMAND_BOX.test(name);
 }
 
 export function returnRisk(app: string, role: string, rawName: string): 'send' | 'none' {
   const a = app.trim();
   const name = readable(rawName);
-  if (MESSAGING.test(a) || COMPOSER.test(name)) return 'send';
+  if (isMessaging(a) || COMPOSER.test(name)) return 'send';
   // A browser's address bar: Return goes to the address (the browser's own risk, asked as a browser), it sends no message.
   if (/^(address and search bar|address bar|search or enter (web )?address|search or type (a )?(web address|url)|smart search field|url)$/i.test(name.trim())) return 'none';
   // An editor's own terminal or command box runs what Return ends.

@@ -58,6 +58,16 @@ const says = (name: string) => controlRisk(name.replace(A_PRICE, ' '));
 /** A button that hands the form in: what was written and chosen counts from then on, not before. */
 const handsIn = (n: Near): boolean => isButton(n) && !backsOut(readable(n.name)) && !Object.values(WHOLE).some((w) => w.test(readable(n.name).trim())) && (controlRisk(n.name) !== 'none' || /^(continue|next|submit|create|proceed|finish|register|sign up)\b/i.test(readable(n.name).trim()));
 
+/**
+ * A link or a tab where nothing is filled in, priced or said to happen has nothing to commit with: it goes somewhere.
+ * What it is called ("Checkout", "Send feedback") is where.
+ */
+export function goesSomewhere(s: { role: string; name: string; form: readonly Near[] | null; page: string }): boolean {
+  if (!/^(link|tab)$/.test(s.role) || !s.form) return false;
+  const page = readable(`${s.name} ${s.page} ${s.form.map((n) => n.name).join(' ')}`);
+  return !s.form.some(holdsText) && !page.match(A_PRICE) && !BY_ITSELF.test(page) && !statesHarm(page) && !CHARGES.test(page) && !CANCELS.test(page) && !/\b(card|account|wallet|signed in|balance|held|order #|booking)\b/i.test(page);
+}
+
 /** Whether a step that looked like paying, sending, deleting or granting only prepares it, or has nothing to do with it. */
 export function onlyPrepares(s: Suspect): boolean {
   const name = readable(s.name).trim();
@@ -117,6 +127,8 @@ export const worthALook = (web: boolean, role: string, name: string): boolean =>
   return !TOOLS.test(n) && (web || /^(ok|okay|yes|start|begin|next|continue|proceed|finish|done|apply|go|confirm|got it|run|submit|leave|decline)\b/i.test(n));
 };
 const COMMITTING = /^(button|push button|switch|toggle button)$/;
+/** Begins like a tool, and may hand something over: what a swap, a run or a check-in does is not in its name. */
+const HANDS_OVER = /^(swap|validate|verify|get|run|generate|check ?in|update total|follow|fetch)\b/i;
 const PASSIVE = /^(text field|text area|search field|document|entry|editor|heading|web page|web area|window|tab|slider|scroll ?bar|combo box|popup|stepper|title bar|tool ?bar|menu bar|menu)$/;
 /**
  * Whether a control may commit something for all FriedLiver can tell, asked only when the agent did not say what the step
@@ -130,10 +142,11 @@ export function mayCommit(o: { web: boolean; role: string; name: string; form: r
   const said = readable((o.form ?? []).map((n) => n.name).join(' '));
   if (!WRITES.test(o.role) && (BY_ITSELF.test(said) || statesHarm(said) || CHARGES.test(said))) return true;
   // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
-  if (o.web ? PASSIVE.test(o.role) : !COMMITTING.test(o.role) && !/^(link|menu item|menu button|split button)$/.test(o.role)) return false;
+  // A page chooses what its controls say they are: beside something filled in, only a field to write in is taken at its word.
+  if (o.web ? PASSIVE.test(o.role) && (WRITES.test(o.role) || !o.form?.some(holdsText)) : !COMMITTING.test(o.role) && !/^(link|menu item|menu button|split button)$/.test(o.role)) return false;
   // A calculator's keys, a page's number, plus and minus.
   if (/^([\p{N}.,+−–×÷=%/*-]{1,4}|\p{L})$/u.test(name)) return false;
-  if (TOOLS.test(name) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
+  if ((TOOLS.test(name) && !HANDS_OVER.test(name)) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
   return o.web || COMMITTING.test(o.role) || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
 }
 const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
@@ -150,13 +163,13 @@ const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Sc
  * "paper-plane" beside a message); and a page may say what pressing does. `web`: in a page, or an app for messages.
  * Elsewhere fields and buttons stand side by side all the time (a drawing's width, a calculator): only what is stated counts.
  */
-export function commitsAnyway(o: { app: string; web: boolean; role: string; name: string; form: readonly Near[] | null }): 'send' | 'caution' | 'none' {
+export function commitsAnyway(o: { app: string; web: boolean; role: string; name: string; form: readonly Near[] | null }): 'money' | 'send' | 'caution' | 'none' {
   if (!o.form) return 'none';
   const name = readable(o.name).trim();
   const said = o.form.map((n) => n.name).join(' ');
   if (Object.values(WHOLE).some((w) => w.test(name)) || backsOut(name) || ADD_TO_CART.test(name)) return 'none';
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
-  if (CHOICE.test(o.role)) return BY_ITSELF.test(readable(said)) || /\bto (publish|send|post|vote)\b/i.test(said) ? 'caution' : 'none';
+  if (CHOICE.test(o.role) || o.role === 'slider') return BY_ITSELF.test(readable(said)) || /\bto (publish|send|post|vote)\b/i.test(said) ? 'caution' : 'none';
   if (!COMMITTING.test(o.role)) return 'none';
   if (statesHarm(name)) return 'caution';
   if (/^(turn off|disable|switch off|deactivate|remove)\b/i.test(name) && PROTECTS.test(`${name} ${said}`)) return 'caution';
@@ -172,5 +185,6 @@ export function commitsAnyway(o: { app: string; web: boolean; role: string; name
   // Where the form has a button that says it does this, another one does something else ("Send feedback" is not it).
   const does = (k: string) => o.form!.some((n) => isButton(n) && controlRisk(n.name) === k && readable(n.name).trim().split(/\s+/).length <= 2 && !/feedback|report|later|draft/i.test(n.name));
   if (money ? does('money') : does('send')) return 'none';
-  return 'send';
+  // An amount that is filled in is money, and is held to its amount; a payee or an account alone is handed over.
+  return filled.some((n) => /\b(amount|sum|price|bid|betrag|importo|importe|montant|valor|राशि)\b/i.test(readable(n.name)) && /\p{N}/u.test(n.value ?? '')) ? 'money' : 'send';
 }

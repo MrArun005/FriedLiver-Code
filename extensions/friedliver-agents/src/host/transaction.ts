@@ -202,7 +202,8 @@ export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title:
     const sends = (name: string) => controlRisk(name) === 'send' && !HANDS_IN.test(name);
     const message = field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
     const all = transactionOf(title, nodes, 400);
-    if (!scope) {
+    // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
+    if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
       return { details: [...keyboard, ...all], shows: fields(all), ...(o.truncated ? { missing: 'all of the window' } : {}) };
     }

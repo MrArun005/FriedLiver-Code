@@ -24,7 +24,7 @@ import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
-import { worthALook } from '../shared/consequence';
+import { commitsAnyway, worthALook } from '../shared/consequence';
 import { decide, effectOf, openRisk, type Decision, type Effect } from '../shared/stepPolicy';
 import { expectedChange, inspect, readableWindow, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, blindRisk, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
@@ -3663,7 +3663,7 @@ export class SystemControl {
         // Closing a window or a tab (its close button, Close, Close Tab): caution when the window shows unsaved changes, or
         // when FriedLiver cannot tell; a window with nothing unsaved closes as any control acts. Quitting or exiting the
         // app (it may hold unsaved work elsewhere) stays caution by its name, in every mode.
-        const closing = call.action === 'focus' || multiplies(label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(label, role);
+        const closing = call.action === 'focus' || (appRisk(app.name) === 'browser' && this.inPage(app.pid, call.id)) || multiplies(label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(label, role);
         const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
         // Putting words in a field named "Reply" or "Post" sends nothing: what sends is pressed after, and asked then.
         const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
@@ -3676,13 +3676,17 @@ export class SystemControl {
         const web = appRisk(app.name) === 'browser' || isMessaging(app.name);
         const doubted = GATED.has(suspected) && suspected !== 'secrets';
         const settled = call.action === 'focus' || suspected === 'secrets' || closing === 'window' || settingsRisk(app.name, label) !== 'none';
-        const committing = /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
+        // A list or a slider given a value has something chosen in it, which a page may take at once: no field that is written in.
+        const chooses = call.action === 'set_value' && !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(role);
+        // A file manager's "Open" and "Run" open what is selected.
+        const opensMenu = isFileManager(app.name) && call.action === 'press' && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.name ?? '', 120) || 'something' : '';
+        const committing = chooses || /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
-        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' : call.action !== 'set_value' && !question && committing && (this.readLately(app.pid, call.id) || worthALook(web, role, label)));
+        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' : (call.action !== 'set_value' || chooses) && !question && (committing || (web && effect === 'unknown')) && (this.readLately(app.pid, call.id) || worthALook(web, role, label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: suspected }
-          : decide({ effect, app: app.name, web, how: call.action === 'focus' ? 'press' : call.action, role, name: label, ...(call.action === 'set_value' ? { value: call.value } : {}), base: appRisk(app.name), suspected, question, opens: call.action === 'press', ...stands });
+          : decide({ effect, app: app.name, web, how: call.action === 'focus' ? 'press' : chooses ? 'select' : call.action, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app.name), suspected, question, opens: call.action === 'press' && (!!opensMenu || role !== 'menu item'), ...stands });
         const risk = decided.risk;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
@@ -3765,7 +3769,8 @@ export class SystemControl {
         // Any other key that is not plainly for moving or editing: an app's own key that sends, a dialog's access key ("Don't
         // Save", Alt+N), or, on a file that runs, the key that opens it. What has the keyboard, and what is asked, count.
         const plainly = plainKey(keys, app.name);
-        const opens = isFileManager(app.name) && ((keys.key === 'o' && keys.mods.some((m) => m === 'cmd' || m === 'ctrl')) || (keys.key === 'down' && keys.mods.includes('cmd')) || keys.key === 'return');
+        const opens = isFileManager(app.name) && focusOpens(focus.role) && ((keys.key === 'o' && keys.mods.some((m) => m === 'cmd' || m === 'ctrl')) || (keys.key === 'down' && keys.mods.includes('cmd')) || keys.key === 'return');
+        const trashes = isFileManager(app.name) && !keys.mods.includes('shift') && !keys.mods.includes('alt') && /^(delete|forwarddelete)$/.test(keys.key);
         if (!described && ((keys.key.length === 1 && !plainly) || opens)) {
           const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
           if (f) {
@@ -3796,7 +3801,7 @@ export class SystemControl {
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.
           presses: presses === 'none' && keyRisk === 'send' && keys.mods.length ? 'caution' : presses, form: null, page: '',
           // Return, Space and Delete were weighed by what has the keyboard: a search box, an editor, a dialog's Save.
-          plain: plainly || (!keys.mods.length && /^(return|space|delete|forwarddelete)$/.test(keys.key)), opens,
+          plain: plainly || (!keys.mods.length && /^(return|space|delete|forwarddelete)$/.test(keys.key)), opens, trashes,
         });
         const risk = decided.risk;
         // The check again just before acting: what has the keyboard described again, for a key that presses it; any
@@ -4212,7 +4217,7 @@ export class SystemControl {
     const browser = appRisk(app.name) === 'browser';
     if (isPressed(role)) {
       const own = controlRisk(name);
-      if (!browser || !isVagueControl(name)) return own;
+      if (own !== 'none' || !(browser || isMessaging(app.name))) return own;
     } else if (space || (!browser && !/^(text field|combo box|stepper)$/.test(role))) return 'none';
     // Looking something up sends nothing, unless the nearest button to the box pays or deletes.
     const lookup = looksUp(role, name);
@@ -4222,10 +4227,15 @@ export class SystemControl {
     } catch {
       return lookup ? 'none' : 'caution';
     }
-    const submits = submitRisk(tidyNodes(v.nodes ?? []), role, name);
+    const submits = submitRisk(tidyNodes(v.nodes ?? []), role, name, app.name);
     // An ordinary app's window has other buttons beside a field (a toolbar's Delete): only paying or sending is told from it.
     if (!browser && submits === 'caution') return 'none';
     return lookup && submits === 'send' ? 'none' : submits;
+  }
+
+  /** Whether a control is a page's own, not the browser's: its "Close" closes a pop-up, never a window with unsaved work. */
+  private inPage(pid: number, id: string): boolean {
+    return [...(this.known.get(pid)?.values() ?? [])].some((n) => (n.role === 'web page' || n.role === 'web area') && id.startsWith(`${n.id}.`));
   }
 
   /** Whether the agent's own last read of the window has the control, and nothing was done in the window since. */
@@ -4264,27 +4274,47 @@ export class SystemControl {
     const base = appRisk(app.name);
     const web = base === 'browser' || isMessaging(app.name);
     const step = { effect: o.effect, app: app.name, web, how: 'click' as const, role: o.role, name: o.name ?? o.label, base, opens: o.opens };
-    if (!o.label || o.suspected === 'secrets') return decide({ ...step, suspected: o.suspected, form: null, page: o.page });
+    if (o.suspected === 'secrets') return { risk: 'secrets' };
     const signal = new AbortController().signal;
-    let id = o.id;
-    if (!id) {
-      const find = (nodes: Iterable<UiNode>) => [...nodes].filter((n) => n.role === o.role && plain(n.name, 120) === o.label)[0]?.id;
-      id = this.stale.has(app.pid) ? undefined : find(this.known.get(app.pid)?.values() ?? []);
-      id ??= await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal).then((v) => find((v.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }))), () => undefined);
+    let ids = o.id ? [o.id] : [];
+    if (!ids.length && o.label) {
+      // By its name, whatever each read calls its kind; the same name twice is told apart by neither, so each is weighed.
+      const find = (nodes: UiNode[]) => {
+        const named = nodes.filter((n) => plain(n.name, 120) === o.label);
+        const same = named.filter((n) => n.role === o.role);
+        return (same.length ? same : named).slice(0, 6).map((n) => n.id);
+      };
+      ids = this.stale.has(app.pid) ? [] : find([...(this.known.get(app.pid)?.values() ?? [])]);
+      if (!ids.length) ids = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal).then((v) => find((v.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }))), () => []);
     }
-    type Spot = { role?: string; name?: string; dialog?: string; edited?: unknown; windowTitle?: unknown };
-    const c = id ? await this.ui<Spot>(['describe', String(app.pid), id], signal).catch(() => undefined) : undefined;
+    // A button that is not to be found in the window, or has no name to find it by: nothing around it is known, so what
+    // the agent says of it takes nothing away.
+    // (The taskbar's and the menu bar's own buttons are in no window: those go by their names.)
+    const lost = !ids.length && (web || (!!o.label && isVagueControl(o.label) && !/^start$/i.test(o.label))) && /^(button|push button|toggle button|switch|link|menu item)$/.test(o.role);
+    if (!ids.length) return decide({ ...step, ...(lost && o.effect !== 'irreversible' ? { effect: 'unknown' as const } : {}), suspected: worse(o.suspected, lost && !o.page && base === 'browser' && isVagueControl(o.label) ? 'caution' : 'none'), form: null, page: o.page });
+    let worst: (Decision & { question?: string }) | undefined;
+    for (const id of ids) {
+      const d = await this.weighAt(app, id, o, step, signal);
+      if (!worst || worse(worst.risk, d.risk) !== worst.risk) worst = d;
+    }
+    return worst!;
+  }
+
+  /** weighSpot, for the control of that id. */
+  private async weighAt(app: RunningApp, id: string, o: { role: string; label: string; effect: Effect; suspected: UiRisk; page: string }, step: Omit<Parameters<typeof decide>[0], 'suspected' | 'form' | 'page'>, signal: AbortSignal): Promise<Decision & { question?: string }> {
+    type Spot = { dialog?: string; edited?: unknown; windowTitle?: unknown };
+    const c = await this.ui<Spot>(['describe', String(app.pid), id], signal).catch(() => undefined);
     const question = plain(typeof c?.dialog === 'string' ? c.dialog : '', 400);
-    const closing = multiplies(o.label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(o.label, o.role);
+    const closing = (step.base === 'browser' && this.inPage(app.pid, id)) || multiplies(o.label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(o.label, o.role);
     const closes: UiRisk = closing === 'window' && (!c || (await this.unsaved(app, c)) !== 'clean') ? 'caution' : 'none';
     // A vague name in a page takes the risk of the words around it, as for a press ("Continue" under "Place order £49").
-    const around = !o.page && base === 'browser' && isVagueControl(o.label) ? (id ? await this.freshAround(app.pid, id) : null) : '';
+    const around = !o.page && step.base === 'browser' && isVagueControl(o.label) ? await this.freshAround(app.pid, id) : '';
     const page: UiRisk = around === null ? 'caution' : around ? aroundRisk(around, o.label) : 'none';
     const suspected = worse(worse(o.suspected, page), worse(closes, dialogRisk(o.label, question)));
     if (closes === 'caution') return { risk: suspected, question };
     const doubted = GATED.has(suspected);
-    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : web || worthALook(web, o.role, o.label);
-    const stands = id && looks ? await this.formAround(app.pid, id, !doubted) : { form: null, page: '' };
+    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || worthALook(step.web, o.role, o.label);
+    const stands = looks ? await this.formAround(app.pid, id, !doubted) : { form: null, page: '' };
     return { ...decide({ ...step, suspected, ...(question ? { question } : {}), form: stands.form, page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
   }
 
@@ -5316,7 +5346,7 @@ export class SystemControl {
     const decided: Decision & { question?: string } = !presses || unknown !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
       ? { risk: suspected }
       : pressed
-        ? await this.weighSpot(app, { id: at.id, role, label, name: said ? `${label} ${said}`.trim() : label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' })
+        ? await this.weighSpot(app, { id: at.id, role, label, name: said ? `${label} ${said}`.trim() : label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) })
         : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'press', role, name: label, base: appRisk(app.name), suspected, form: null, page: page ?? '' });
     const risk = decided.risk;
     if (decided.question) text += ` in a dialog that says ${quote(decided.question, 200)}`;
@@ -5684,7 +5714,7 @@ export class SystemControl {
     const writes = !f.none && (editsText(role) || /^(text field|search field|combo box|document)$/.test(role));
     const answers = !writes && f.dialog === true ? await this.ui<{ dialog?: string }>(['describe', pid, '-'], new AbortController().signal).then((d) => plain(typeof d.dialog === 'string' ? d.dialog : '', 400), () => '') : '';
     const suspected = worse(answers ? worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const decided: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
+    const decided: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
     // Select all in a one-line field of a dialog (Save As's file name) selects only that field: typing replaces a name,
@@ -6233,8 +6263,11 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
   }
 }
 
+/** What Return in a file manager is pressed on: a rename is written in a field, and ends there. */
+const focusOpens = (role: string): boolean => !/^(text field|search field|text area|combo box)$/.test(role);
+
 /** What Return in `role` `name` submits, in a page read as `nodes`: the risk of the nearest buttons around the focused field. */
-export function submitRisk(nodes: readonly UiNode[], role: string, name: string): UiRisk {
+export function submitRisk(nodes: readonly UiNode[], role: string, name: string, app = ''): UiRisk {
   const at = nodes.find((n) => n.focused && n.role === role && n.name === name) ?? nodes.find((n) => n.role === role && n.name === name);
   if (!at) return 'none';
   const parts = at.id.split('.');
@@ -6242,10 +6275,15 @@ export function submitRisk(nodes: readonly UiNode[], role: string, name: string)
   const top = page ? page.id.split('.').length : 1;
   for (let up = 1; parts.length - up >= top; up++) {
     const near = nodes.filter((n) => n.id.startsWith(`${parts.slice(0, parts.length - up).join('.')}.`));
-    const buttons = near.filter((n) => n.role === 'button' && !n.disabled);
+    // "Share" beside a document or a list is nobody's Return, but in a box for whom to share with.
+    const buttons = near.filter((n) => n.role === 'button' && !n.disabled && (!/^share$/i.test(n.name.trim()) || /\b(share|invite|people|e-?mail|to|name)\b/i.test(name)));
     if (!buttons.length) continue;
+    // What a press of the same button would be found to do from what is filled in beside it ("IMPS now" under an amount).
+    const web = !!page || isMessaging(app);
+    const pressed = isPressed(role) ? [at] : buttons;
+    const hands = pressed.reduce<UiRisk>((r, b) => worse(r, commitsAnyway({ app, web, role: 'button', name: b.name, form: near.filter((n) => n.id !== b.id) })), 'none');
     const said = near.filter((n) => /^(text|heading|static text|label)$/.test(n.role)).map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' · ').slice(0, 400);
-    return buttons.reduce<UiRisk>((r, b) => worse(r, worse(controlRisk(b.name), isVagueControl(b.name) ? aroundRisk(said, b.name) : 'none')), isPressed(role) ? aroundRisk(said, name) : 'none');
+    return buttons.reduce<UiRisk>((r, b) => worse(r, worse(controlRisk(b.name), isVagueControl(b.name) ? aroundRisk(said, b.name) : 'none')), worse(hands, isPressed(role) ? aroundRisk(said, name) : 'none'));
   }
   return 'none';
 }

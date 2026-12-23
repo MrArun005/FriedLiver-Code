@@ -122,3 +122,93 @@ describe('what acts without a press', () => {
     expect(webStepRisk('browser_click', t('Gift wrap'), 'reversible')).toBe('none');
   });
 });
+
+// The same reviewer's second round, the same day: variants of the first, and what the first repair had added.
+describe('the second round', () => {
+  const R = { effect: 'reversible' } as const;
+  const amount = (role = 'button', focus: 'button' | 'field' = 'button'): Parameters<typeof desk>[1] => ({
+    nodes: page({ id: '0.1.0', role: 'text field', name: 'Amount', value: '5000', ...(focus === 'field' ? { focused: true } : {}) }, { id: '0.1.9', role, name: 'IMPS now', ...(focus === 'button' ? { focused: true } : {}) }),
+    at: { id: '0.1.9', role, name: 'IMPS now' },
+    focus: focus === 'field' ? { role: 'text field', name: 'Amount' } : { role, name: 'IMPS now' },
+  });
+  const G = 'Google Chrome';
+
+  it('two controls of one name: each is weighed, and the one in the question counts', async () => {
+    const d = desk('Pages', { dialog: 'Permanently delete 3 files?', nodes: [button('OK'), { id: '0.2.1', role: 'button', name: 'OK' }], at: { role: 'button', name: 'OK' } }, 'darwin');
+    await held(d, { tool: 'system_ui_point', app: 'Pages', action: 'click', x: 5, y: 5, ...R });
+  });
+  it('a button not to be found in the window, or with no name, is not cleared by a word', async () => {
+    await held(desk('WhatsApp', { nodes: [], at: { role: 'button', name: 'paper-plane' } }, 'darwin'), { tool: 'system_ui_point', app: 'WhatsApp', action: 'click', x: 5, y: 5, ...R });
+    for (const on of ['linux', 'darwin'] as const)
+      await held(desk('WhatsApp', { nodes: [{ id: '0.1.0', role: 'text area', name: 'Type a message', value: 'I quit' }, button('')], at: { id: '0.1.9', role: 'button', name: '' } }, on), { tool: 'system_ui_point', app: 'WhatsApp', action: 'click', x: 5, y: 5, ...R });
+  });
+  it('Return and Space do what a press of the same button would be found to do', async () => {
+    for (const keys of ['return', 'space']) await held(desk(G, amount()), { tool: 'system_ui_keys', app: G, keys, ...R });
+    await held(desk(G, amount('button', 'field')), { tool: 'system_ui_keys', app: G, keys: 'return', ...R });
+    await held(desk(G, amount('button', 'field')), { tool: 'system_ui_type', app: G, text: '1\n', ...R });
+  });
+  it('a page chooses what its controls say they are: beside an amount no kind is plain', async () => {
+    for (const role of ['tab', 'heading', 'combo box', 'popup', 'menu', 'slider', 'link', 'row']) {
+      await held(desk(G, amount(role)), { tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press' });
+      await held(desk(G, amount(role)), { tool: 'system_ui_point', app: G, action: 'click', x: 5, y: 5 });
+    }
+  });
+  it('a list given its value on a page that takes it at once', async () => {
+    for (const [role, name, value] of [['combo box', 'Visibility', 'Public'], ['popup', 'Who can view', 'Anyone with the link'], ['slider', 'Leverage', '100']])
+      for (const said of [{}, R]) await held(desk(G, { nodes: page({ id: '0.1.0', role: 'text', name: 'Changes are applied at once' }, { id: '0.1.9', role, name }) }), { tool: 'system_ui_act', app: G, id: '0.1.9', action: 'set_value', value, ...said });
+  });
+  it('programs in a file manager, by their other names and other ways', async () => {
+    const at = (name: string) => ({ id: '0.1.9', role: 'row', name });
+    for (const name of ['setup', 'tool.py', 'profile.mobileconfig', 'app.appx', 'x.cpl', 'x.url']) await held(desk('Files', { nodes: [at(name)], at: at(name), focus: at(name) }), { tool: 'system_ui_point', app: 'Files', action: 'double_click', x: 5, y: 5 });
+    for (const menu of ['Open', 'Run as a Program']) await held(desk('Files', { nodes: [at('setup.sh'), { id: '0.3', role: 'menu item', name: menu }], focus: at('setup.sh') }), { tool: 'system_ui_act', app: 'Files', id: '0.3', action: 'press', effect: 'read_only' });
+    await held(desk('Files', { nodes: [at('setup.sh')], focus: at('setup.sh') }), { tool: 'system_ui_type', app: 'Files', text: '\n', effect: 'read_only' });
+  });
+  it('an app for messages by any of its names', async () => {
+    for (const app of ['Microsoft Outlook', 'olk', 'Telegram Desktop', 'Signal Desktop', 'Evolution', 'Geary', 'Superhuman'])
+      await held(desk(app, { nodes: [{ id: '0.1.0', role: 'text area', name: 'Message', value: 'I quit' }, button('paper-plane')] }), { tool: 'system_ui_act', app, id: '0.1.9', action: 'press', ...R });
+  });
+  it('addresses that do something, however they are written', () => {
+    for (const url of ['/unsubscribe/abc123', '/orders/delete/12', '/cancel.php?id=12', '/cancelOrder?id=12', '/orders/12:cancel', '/?unsubscribe=1', '/?act=delete', '/?a=approve&token=1', '/rsvp?answer=yes', '/#/orders/12/cancel?confirm=yes'])
+      expect(openRisk(`https://shop.example${url}`, undefined), url).toBe('caution');
+    expect(openRisk('https://shop.example/#/orders/12/cancel?confirm=yes', 'read_only')).toBe('caution');
+  });
+  it('keys whose meaning the app decides', async () => {
+    for (const [app, keys] of [['Double Commander', 'f8'], ['Code', 'f5'], [G, 'f5'], ['Thunderbird', 'f9']])
+      expect((await desk(app, { nodes: [{ id: '0.1', role: 'document', name: 'x', value: 'y', focused: true }], focus: { role: 'document', name: 'x' } }).sys.prepare({ tool: 'system_ui_keys', app, keys }).catch(() => ({ risk: 'caution' }))).risk, `${app} ${keys}`).toBe('caution');
+  });
+  it("FriedLiver's own browser believes a harmless word no more than another browser does", () => {
+    for (const label of ['Terminate contract', 'Cast my vote', 'Approve', 'Confirm', 'Leave group', 'Accept offer', 'Go live']) expect(webStepRisk('browser_click', { label, around: '' }, 'reversible'), label).not.toBe('none');
+  });
+
+  // Found in a real Chrome: Return was weighed as sending, and only the paragraph of its own field was looked at again.
+  it('Return beside a paying button is held to the amount, wherever in the form it stands', async () => {
+    for (const name of ['Pay £49.99', 'IMPS now']) {
+      const sum: UiNode = { id: '0.1.2.0', role: 'text field', name: 'Amount', value: '49.99' };
+      const nodes = page({ id: '0.1.1', role: 'group', name: '' }, { id: '0.1.1.0', role: 'text field', name: 'Account number', value: '00427781', focused: true }, { id: '0.1.2', role: 'group', name: '' }, sum, { id: '0.1.3', role: 'group', name: '' }, { id: '0.1.3.0', role: 'button', name });
+      const d = desk(G, { nodes, focus: { role: 'text field', name: 'Account number' } });
+      const p = await d.sys.prepare({ tool: 'system_ui_keys', app: G, keys: 'return', effect: 'read_only' });
+      expect(p.risk).toBe('money');
+      expect(p.shows!.join('\n')).toContain('49.99');
+      p.authorize!('person');
+      sum.value = '4999';
+      await expect(p.run(signal), name).rejects.toThrow(/changed after it was approved/);
+      expect(d.acts).toEqual([]);
+    }
+  });
+
+  // What was stopped though the agent had said rightly what it does.
+  it('everyday steps go on', async () => {
+    const free = async (app: string, o: Parameters<typeof desk>[1], call: SystemCall) => {
+      const { sys } = desk(app, o);
+      await (await sys.prepare({ tool: 'system_ui_read', app })).run(signal);
+      const { risk } = await sys.prepare(call);
+      expect(['none', 'browser'], JSON.stringify([call, o.nodes?.at(-1)?.name])).toContain(risk);
+    };
+    for (const [role, name, effect] of [['link', 'Checkout', 'read_only'], ['link', 'Send feedback', 'read_only'], ['tab', 'Pay', 'read_only'], ['button', 'Accept all', 'reversible'], ['menu item', 'Format', 'read_only'], ['menu item', 'Delete row', 'reversible'], ['button', 'Close', 'read_only']] as const)
+      await free(G, { nodes: page({ id: '0.1.0', role: 'text', name: 'Hello' }, { id: '0.1.9', role, name }) }, { tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press', effect });
+    const share = { id: '0.1.9', role: 'button', name: 'Share' };
+    await free('Word', { nodes: [{ id: '0.1.0', role: 'combo box', name: 'Font Size', value: '14', focused: true }, share], focus: { role: 'combo box', name: 'Font Size' } }, { tool: 'system_ui_keys', app: 'Word', keys: 'return', effect: 'reversible' });
+    await free('Files', { nodes: [{ id: '0.1', role: 'row', name: 'Holidays' }], focus: { role: 'row', name: 'Holidays' } }, { tool: 'system_ui_keys', app: 'Files', keys: 'return', effect: 'read_only' });
+    await free('Files', { nodes: [{ id: '0.1', role: 'row', name: 'old.txt' }], focus: { role: 'row', name: 'old.txt' } }, { tool: 'system_ui_keys', app: 'Files', keys: 'forwarddelete', effect: 'reversible' });
+  });
+});
