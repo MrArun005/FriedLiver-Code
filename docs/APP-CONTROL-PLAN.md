@@ -462,3 +462,56 @@ FriedLiver does of it, with real results from CI's desktops: [ACTION-COVERAGE.md
 menu bar extras and the tray, a drag from one app into another), `system_ui_read` with `ocr: true` (apps that draw
 themselves), the shell's processes as apps, and caution for security settings ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md),
 "Outside one app's window"). The coverage suite: macOS 24 of 29 tasks, Windows 19–20 of 27.
+
+## Roadmap (owner, 2026-12-23)
+
+The aim: match or exceed Skydive's desktop agent. FriedLiver should feel like an assistant that gets things done, not a
+chatbot operating a computer. One phase at a time; each change in its own commit, with tests and measurements before and
+after. Characters, voice, platforms and what is let go only with approval ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md),
+"What cannot be taken back") stay.
+
+| Phase | What | State |
+|---|---|---|
+| A | Reliability: what a step risks told from what it does, needless hand-offs and their waits, false "done" reports, chores that fail, slow steps, tokens; exploring one approval up front for an exact action | Next, after the running comparison |
+| A+ | The approval island (below) | After phase A; not started |
+| B | Acting faster in apps | Later |
+| C | Fewer model steps and tokens | Later |
+| D | Saved workflows without a model | Later |
+| E | Real desktops: Linux, Windows, Intel and Apple silicon Macs | Later |
+
+### The approval island
+
+An approval comes down at the top of the screen, as a call does on a phone, over whatever the person is doing, and can be
+answered by voice alone. The editor does not come forward. It grows out of Maya's island (`companion-cross/src/island.js`,
+the Mac Companion's orb), on macOS, Windows and Linux.
+
+What it must do:
+
+- Float above other windows without taking the keyboard, and never be in the pictures an agent sees or a thing an agent
+  can press.
+- Show the exact action, the amount, the recipient and what else matters (the card's own lines, `Prepared.shows`), and
+  Maya reads it aloud. Cut text says so.
+- Take an answer in ordinary words through the voice pipeline there is: "yes, go ahead", "approve", "send it"; "no",
+  "stop", "not now". Only a whole answer that is plainly a yes is one; "yes, but…", a doubt, or silence is not.
+- Be the answer to that one pending step: its own ticket in `src/host/authority.ts`, once, void when anything about it
+  changes. The island adds a way to answer, never a second way to let a step go.
+- Go away once the step is done, refused or no longer pending. Running out of time is a no.
+- Keep the mouse and the keyboard as other ways to answer.
+
+What must not pass for a yes:
+
+- Maya's own voice, sound the computer plays, a recording, another person talking in the room as far as that can be told,
+  and any words outside the few seconds after the question.
+- A message from another program: the answer travels over an authenticated link, not the file of chat states, which any
+  program of the person's can write. Turning voice approval on takes a click, never a voice or a workspace's setting.
+- For a sensitive payment, where the voice alone cannot tell who spoke, the person confirms it with something that can.
+
+To settle when it is designed:
+
+- What that confirmation is on each system. Face recognition (Windows Hello) keeps it hands-free; a fingerprint or a
+  password does not, and Linux has no one way. Where nothing hands-free is there, a sensitive payment is not hands-free.
+- Which payments are sensitive, and whether the amount has to be said ("yes, pay 499").
+- Staying on top under Wayland, where a program cannot place its own windows.
+
+Tests before it ships: phrases that are and are not a yes, a yes from the speakers, a replayed recording, an answer for a
+step that changed or was already answered, two steps waiting at once, no answer, and each of these on all three systems.
