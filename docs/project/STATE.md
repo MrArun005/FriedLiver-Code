@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-23, 23:58 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 00:50 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -39,7 +39,7 @@ Updated 2026-12-23, 23:58 IST. Facts are measured unless marked *estimate*. Rule
 | A.4 | No false "done"; answers shown on screen | Built on `wip/a4`, not merged |
 | A.5 | Fewer needless approval cards | Not started |
 | A, end | The 100 tasks, then the hidden benchmark once with an independent review | Not started |
-| A+ | Maya's hands-free approval overlay | After A |
+| A+ | Maya first: only Maya is launched, FriedLiver works behind her with no window, approvals in her overlay ([MAYA-FIRST.md](MAYA-FIRST.md)) | Planned; starts after A |
 | B | Faster desktop execution | After A |
 | C | Less AI overhead | After A |
 | D | Instant deterministic workflows | After B and C |

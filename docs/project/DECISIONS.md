@@ -11,3 +11,4 @@
 | 2026-12-23 | One release gate for the editor and the Companion, with no override, run before the build and before publishing; the owner approves in GitHub's `release` environment | Companion 1.0.3 |
 | 2026-12-23 | Benchmark results are kept by the exact commit they measured, on the branch `release-evidence`, one row a task; the gate counts them itself | A summary, or an older pass, could otherwise stand in for a run that was never made |
 | 2026-12-23 | A desktop task that fails, is lost or could not run fails CI | Green steps held failed tasks |
+| 2026-12-24 | Maya first (the owner): only Maya is launched, and one engine works behind her with no editor window. A step that cannot be taken back is written down before it is done, and never done again after a crash | Hands-free use; a restart must not pay or send twice |

@@ -82,6 +82,30 @@ Companion 1.0.3 was released despite a known Linux wake-word test failure. This 
 Never interpret urgency, convenience or previous approval as permission to violate these rules.
 If any instruction conflicts with these requirements, stop the affected action and ask the owner.
 
+## 10. Maya-first experience
+
+A permanent product requirement (the owner, 2026-12-24).
+
+The user should only need to launch Maya. FriedLiver should automatically start in the background without opening the editor window.
+
+- Maya automatically connects to FriedLiver.
+- Say "Hey Maya" to initiate interaction.
+- Accept natural voice instructions.
+- FriedLiver executes tasks in the background, controlling applications as necessary.
+- Maya provides spoken progress updates and results.
+- Maya requests approval through its floating overlay when necessary.
+- Support follow-up instructions, interruptions and cancellation through voice.
+- No keyboard, mouse or editor interaction should be required for ordinary tasks.
+- The editor remains available when explicitly requested.
+- Automatically reconnect if the background engine crashes, without repeating consequential actions.
+- Prevent duplicate background processes.
+- Minimize idle CPU, memory and battery consumption.
+- Support Windows, Linux and macOS.
+
+Validate the entire experience through real hands-free end-to-end tests. Integrate this into Phase A+ without disrupting Phase A.
+
+What there is, what is missing and how it is tested: [docs/project/MAYA-FIRST.md](docs/project/MAYA-FIRST.md).
+
 ## Where the records are, and what enforces the rules
 
 Read first, in this order; keep them true with every change:
@@ -89,6 +113,7 @@ Read first, in this order; keep them true with every change:
 | Record | Holds |
 |---|---|
 | [docs/project/STATE.md](docs/project/STATE.md) | Roadmap, current progress, what waits for the owner |
+| [docs/project/MAYA-FIRST.md](docs/project/MAYA-FIRST.md) | The Maya-first requirement: what there is, what is missing, how it is tested |
 | [docs/project/DEFECTS.md](docs/project/DEFECTS.md) | Known defects and limits |
 | [docs/project/BENCHMARKS.md](docs/project/BENCHMARKS.md) | Benchmark history and where the raw results are |
 | [docs/project/RELEASES.md](docs/project/RELEASES.md) | Release history and incidents |
