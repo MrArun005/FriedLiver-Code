@@ -118,7 +118,7 @@ describe.skipIf(!python)("a page's field filled by keys", () => {
 });
 
 describe.skipIf(!python)('a link on Linux', () => {
-  const opened = (mime: string, url: string, exec = 'chromium %U') =>
+  const opened = (mime: string, url: string, exec = 'chromium %U', settings = '') =>
     py(`
 import io, contextlib, os, subprocess, tempfile
 ran = {}
@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory() as d:
     os.mkdir(os.path.join(d, 'applications'))
     open(os.path.join(d, 'applications', 'web.desktop'), 'w').write(${JSON.stringify(entry('EXEC'))}.replace('EXEC', ${JSON.stringify(exec)}))
     h.ENV['XDG_DATA_HOME'] = d
-    h.x = lambda *a, **k: subprocess.CompletedProcess(a, 0, ${JSON.stringify(mime)}, '')
+    h.x = lambda *a, **k: subprocess.CompletedProcess(a, 0, ${JSON.stringify(mime)} if a[0] == 'gio' else ${JSON.stringify(settings)}, '')
     h.subprocess = type('S', (), {'Popen': P, 'DEVNULL': subprocess.DEVNULL, 'TimeoutExpired': subprocess.TimeoutExpired})
     h.WORKER, h.ARGS = True, ['launch', 'xdg-open', ${JSON.stringify(url)}]
     try:
@@ -143,6 +143,8 @@ print(json.dumps({'by': os.path.basename(ran['args'][0]), 'last': ran['args'][-1
 
   it('opens in the default browser telling its controls, when that is made from Chromium', () => {
     expect(opened(MIME, 'https://example.com/')).toEqual({ by: 'gio', last: 'https://example.com/', exec: `chromium ${FLAG} %U`, on: '1' });
+    // None was ever chosen: the one xdg-settings finds.
+    expect(opened('No default applications\n', 'https://example.com/', undefined, 'web.desktop\n')).toMatchObject({ by: 'gio', on: '1' });
   });
   it('any other browser, no default, or a file is opened as before', () => {
     const before = { by: 'xdg-open', exec: '', on: null };

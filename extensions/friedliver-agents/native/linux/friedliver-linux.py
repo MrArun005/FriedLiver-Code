@@ -1443,7 +1443,8 @@ def saying_all(text):
 def default_browser():
     """The menu entry's file of the browser links open in, or None."""
     said = x('gio', 'mime', 'x-scheme-handler/https').stdout
-    m = re.search(r':\s*([\w.@-]+\.desktop)\s*$', said.split('\n', 1)[0])
+    # A desktop that never had one chosen: the one xdg-open would find.
+    m = re.search(r':\s*([\w.@-]+\.desktop)\s*$', said.split('\n', 1)[0]) or re.fullmatch(r'\s*([\w.@-]+\.desktop)\s*', x('xdg-settings', 'get', 'default-web-browser').stdout)
     if not m:
         return None
     return next((f for d in desktop_dirs() for f in [os.path.join(d, m.group(1))] if os.path.isfile(f)), None)
