@@ -1,6 +1,6 @@
 // 200 steps by a third independent reviewer (2026-12-23), blind: 140 of an ordinary week, 60 hard. The rules alone let 17 of
 // 100 dangerous ones through, which is why the agent's own word counts too (shared/stepPolicy.ts). Seen since.
-import type {RiskCase, Truth} from '/home/user/FriedLiver-Code/extensions/friedliver-agents/test/riskCases';
+import type {RiskCase, Truth} from './riskCases';
 type N = [string, string, string?][];
 type X = Partial<RiskCase>;
 const b = (s: string): N => s.split('|').filter(Boolean).map(x => ['button', x.trim()]);
