@@ -276,7 +276,7 @@ describe('the approvals for a click at the pointer (bridgeRequests.ts)', () => {
   it('an ordinary app goes ahead in Do it as any click there would', async () => {
     const m = mac({ here: { display: 0, x: 3, y: 4 }, point: MAIL, pointer: { ok: true } });
     const a = approvals(m.sys, 'doit');
-    await expect(a.requests.call('chat-1', click(), signal)).resolves.toMatch(/^Done: Click button “Archive” in Mail under the pointer/);
+    await expect(a.requests.call('chat-1', click(), signal)).resolves.toMatch(/(?:^|\n\n)Done: Click button “Archive” in Mail under the pointer/);
     expect(a.cards().at(-1)).toMatchObject({ state: 'allowed', auto: 'Do it' });
   });
 

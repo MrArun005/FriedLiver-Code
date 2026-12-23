@@ -1173,7 +1173,8 @@ def under(front, sx, sy):
     """The deepest named control at a screen point, as point names it. A control that does not say where it is (a GTK
     tab page) is looked through, to its children."""
     if not front:
-        return {'role': '', 'name': '', 'area': True, 'secure': False}
+        # Nothing of this window can be read: not "no control there", but not known.
+        return {'role': '', 'name': '', 'area': True, 'secure': False, 'blind': True}
 
     def inside(r):
         return r[0] <= sx < r[0] + r[2] and r[1] <= sy < r[1] + r[3]
@@ -1439,6 +1440,15 @@ def saying_all(text):
     return f'{text[:m.end(1)]} {SAYS_ALL}{text[m.end(1):]}'
 
 
+def default_browser():
+    """The menu entry's file of the browser links open in, or None."""
+    said = x('gio', 'mime', 'x-scheme-handler/https').stdout
+    m = re.search(r':\s*([\w.@-]+\.desktop)\s*$', said.split('\n', 1)[0])
+    if not m:
+        return None
+    return next((f for d in desktop_dirs() for f in [os.path.join(d, m.group(1))] if os.path.isfile(f)), None)
+
+
 def browser_entry(args, folder):
     """(gio's arguments, its environment besides) for `launch`: a Chromium browser's entry as saying_all has it, in
     `folder`, a folder that is this request's only; anything else as it was asked."""
@@ -1466,9 +1476,17 @@ def launch():
 
     # gio's errors go to a file, not a pipe: the app it starts inherits whatever gio has, and a pipe would stay open.
     with tempfile.TemporaryFile() as err, tempfile.TemporaryDirectory(prefix='friedliver-') as folder:
-        given, more = browser_entry(ARGS[2:], folder) if ARGS[1] == 'gio' else (ARGS[2:], {})
+        by, given, more = ARGS[1], ARGS[2:], {}
+        if by == 'xdg-open' and len(given) == 1 and re.match(r'https?://', given[0]):
+            # A link goes to the same browser either way; named here, one made from Chromium also tells its controls.
+            entry = default_browser()
+            asked, env = browser_entry(['launch', entry, given[0]], folder) if entry else (given, {})
+            if env:
+                by, given, more = 'gio', asked, env
+        elif by == 'gio':
+            given, more = browser_entry(given, folder)
         try:
-            proc = subprocess.Popen([LAUNCHERS[ARGS[1]], *given], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            proc = subprocess.Popen([LAUNCHERS[by], *given], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=err, start_new_session=True, close_fds=True, env={**ENV, **more, 'PATH': launch_path()})
         except OSError:
             fail('the app could not be started')
@@ -1888,7 +1906,7 @@ def ui_main():
         # An app that shows no controls cannot say what has the keyboard: text goes to its window, and typing says that it
         # was not read back.
         if Atspi and not front and w and not WAYLAND:
-            finish({'trusted': True, 'none': True})
+            finish({'trusted': True, 'none': True, 'blind': True})
         need_tree()
         e = focused_in(front)
         if e is None:

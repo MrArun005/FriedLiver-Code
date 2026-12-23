@@ -4,7 +4,7 @@
 // window on CI's Mac, and the smoke block at the end a real WinForms window on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseCall } from '../src/bridge/protocol';
+import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
 import { powershell, PS, PS_LOADER, spawnRunner, winPowerShell } from '../src/host/system';
@@ -747,4 +747,28 @@ ConvertTo-Json -Compress -InputObject @{ ok = $true }`, { x: go.x + Math.floor(g
     for (let i = 0; i < 20 && after !== first + 1; i++, await sleep(250)) after = await count();
     expect(after).toBe(first + 1);
   }, 300_000);
+});
+
+describe('a browser page that cannot be read (Linux: no accessibility tree)', () => {
+  const page = (o: { app?: string; blind?: boolean } = {}) =>
+    new SystemControl({
+      platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/app/bin/friedliver-ui', uiSettleMs: 0,
+      run: async (e) => ({
+        code: 0, stderr: '',
+        stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps: [{ name: o.app ?? 'Google Chrome', pid: 701, path: '/usr/bin/x' }], windows: [] } : { trusted: true, ok: true, role: '', name: '', area: true, none: true, ...(o.blind === false ? {} : { blind: true }), window: 1, width: 900, height: 900 })}\n`,
+      }),
+    });
+  const click = (app = 'Google Chrome'): SystemCall => ({ tool: 'system_ui_point', app, action: 'click', x: 101, y: 507 });
+
+  it('any click or typed Return in it is asked for each time, saying why: it may be "Transfer now"', async () => {
+    const p = await page().prepare(click());
+    expect(p).toMatchObject({ risk: 'caution', once: true, why: expect.stringMatching(/can't read this page.*send, pay or delete/) });
+    expect(await page().prepare({ tool: 'system_ui_type', app: 'Google Chrome', text: '5000\n' })).toMatchObject({ risk: 'caution', why: expect.stringMatching(/can't read/) });
+  });
+
+  it('looking, scrolling and typing without Return are as before; so is an unnamed spot on a page that can be read, and another app', async () => {
+    for (const call of [{ ...click(), action: 'move' }, { tool: 'system_ui_point', app: 'Google Chrome', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 }, { tool: 'system_ui_type', app: 'Google Chrome', text: '5000' }] as SystemCall[]) expect((await page().prepare(call)).risk, JSON.stringify(call)).toBe('browser');
+    expect((await page({ blind: false }).prepare(click())).risk).toBe('browser');
+    expect((await page({ app: 'GIMP' }).prepare(click('GIMP'))).risk).toBe('none');
+  });
 });

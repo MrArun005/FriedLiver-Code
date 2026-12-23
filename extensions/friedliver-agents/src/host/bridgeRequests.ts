@@ -541,6 +541,23 @@ export class BridgeRequests {
   }
 
   /** Whether system_ui_read of this app would go ahead without asking now: on, not asked every time, and allowed (or Do it). */
+  /** The person's mode for apps, a chat on Full auto working in them as Do it. */
+  private appMode(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): UiMode {
+    return !!caller && caller.approval === 'full' && settings.fullAutoAllowed ? 'doit' : (settings.appControl ?? 'careful');
+  }
+  /** What the person's settings ask of an agent that works in apps: Do it's rules, how they work beside it, their own words. */
+  private ownNotes(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): string[] {
+    const work = settings.whileIWork;
+    return [this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
+  }
+  /**
+   * Do it's rules (stop before money, deleting, sending on) come with the first answer about apps in a chat, whatever it
+   * is: they came only with a window that could be read, so an agent working from pictures never had them, and pressed
+   * "Transfer now" (the benchmark's bank page, 2026-12-23).
+   */
+  private notesDue(chat: string, call: SystemCall, settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): boolean {
+    return this.appMode(settings, caller) === 'doit' && !this.notesSaid.has(chat) && (isUiTool(call.tool) || call.tool === 'system_open' || call.tool === 'system_apps' || call.tool === 'system_screenshot_window');
+  }
   private notesStand(chat: string, notes: string): boolean {
     const was = this.notesSaid.get(chat);
     if (was && was.notes === notes && ++was.reads < NOTES_AGAIN_READS && Date.now() - was.at < NOTES_AGAIN_MS) return true;
@@ -577,6 +594,13 @@ export class BridgeRequests {
       log(`not done: ${message}`);
       record(false, { error: message });
       if (caller) this.stuck.after(this.chat(caller.id) ?? caller, call, false, message);
+      const settings = this.host.system?.settings();
+      const chatKey = caller?.id ?? id;
+      if (settings?.enabled && this.notesDue(chatKey, call, settings, caller)) {
+        const notes = this.ownNotes(settings, caller).join('\n\n');
+        this.notesStand(chatKey, notes);
+        throw new Error(`${message}\n\n(FriedLiver's notes, from the user's settings:)\n\n${notes}`, { cause: err });
+      }
       throw err;
     }
   }
@@ -775,7 +799,7 @@ export class BridgeRequests {
           signal,
           (held, letGo) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
+            return this.systemRun(id, caller, call, held, settings, mode, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
           },
           (holder) => {
             waited = true;
@@ -786,11 +810,11 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
+    return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     const meterKey = caller?.id ?? id;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
@@ -810,7 +834,8 @@ export class BridgeRequests {
     const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
     if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
-    const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.thenRead.target ?? now.target, now.thenRead.risk);
+    // An app being opened is read as its own reads would be: in the person's mode for apps.
+    const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
@@ -834,12 +859,14 @@ export class BridgeRequests {
     }
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
     const progress = call.tool === 'system_ui_read' && caller ? progressNote(this.chat(caller.id)?.progress) : '';
-    const notes = call.tool === 'system_ui_read' || (call.tool === 'system_open' && covered) ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
+    const shows = call.tool === 'system_ui_read' || (call.tool === 'system_open' && covered);
+    if (!shows && !this.notesDue(meterKey, call, settings, caller)) return { text, summary: now.summary };
+    const notes = [...this.ownNotes(settings, caller), progress].filter(Boolean);
     // The recorded progress is the agent's own words, not the person's settings: said apart, so neither is taken for the other.
     const whose = progress ? (notes.length > 1 ? "from the user's settings, and the progress you recorded yourself" : 'the progress you recorded yourself') : "from the user's settings";
-    // Said whole with the first window read, and again when they change or that was long ago (the model may have lost it
-    // by then); between those, only that they stand. Two thousand characters with every read were most of some reads.
-    if (notes.length && this.notesStand(meterKey, notes.join('\n\n'))) return { text: `(FriedLiver's notes from your first window read still apply. Everything below is the app's.)\n\n${text}`, summary: now.summary };
+    // Said whole with the first answer, and again when they change or that was long ago (the model may have lost it by
+    // then); between those, only that they stand. Two thousand characters with every read were most of some reads.
+    if (notes.length && this.notesStand(meterKey, notes.join('\n\n'))) return { text: `(FriedLiver's notes from before still apply. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's notes: ${whose}. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }

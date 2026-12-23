@@ -176,7 +176,7 @@ describe('the second check for system_window in the background', () => {
   it('goes ahead when the person asked for it in their own words, or when FriedLiver may use the screen', async () => {
     for (const [request, mode] of [['split the window and open Chrome', 'background'], ['look up a flight', 'pause']] as const) {
       const { requests, cards, chat } = bridge(request, mode);
-      expect(await requests.call(chat.id, call, signal)).toMatch(/^Done: Tile Code's window to the left half/);
+      expect(await requests.call(chat.id, call, signal)).toMatch(/(?:^|\n\n)Done: Tile Code's window to the left half/);
       expect(cards()[0]).toMatchObject({ state: 'allowed', auto: 'Do it' });
     }
   });

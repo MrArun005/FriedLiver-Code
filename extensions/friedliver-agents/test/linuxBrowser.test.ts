@@ -116,3 +116,38 @@ describe.skipIf(!python)("a page's field filled by keys", () => {
     expect(fill('Mia', "h.text_of = lambda e: 'M'")).toMatchObject({ ok: false, error: expect.stringMatching(/does not hold that text/) });
   });
 });
+
+describe.skipIf(!python)('a link on Linux', () => {
+  const opened = (mime: string, url: string, exec = 'chromium %U') =>
+    py(`
+import io, contextlib, os, subprocess, tempfile
+ran = {}
+class P:
+    def __init__(self, args, **k):
+        ran['args'], ran['on'] = args, k['env'].get('ACCESSIBILITY_ENABLED')
+        ran['exec'] = open(args[2]).read().split('Exec=')[1].split('\\n')[0] if args[1] == 'launch' else ''
+    def wait(self, timeout): return 0
+with tempfile.TemporaryDirectory() as d:
+    os.mkdir(os.path.join(d, 'applications'))
+    open(os.path.join(d, 'applications', 'web.desktop'), 'w').write(${JSON.stringify(entry('EXEC'))}.replace('EXEC', ${JSON.stringify(exec)}))
+    h.ENV['XDG_DATA_HOME'] = d
+    h.x = lambda *a, **k: subprocess.CompletedProcess(a, 0, ${JSON.stringify(mime)}, '')
+    h.subprocess = type('S', (), {'Popen': P, 'DEVNULL': subprocess.DEVNULL, 'TimeoutExpired': subprocess.TimeoutExpired})
+    h.WORKER, h.ARGS = True, ['launch', 'xdg-open', ${JSON.stringify(url)}]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): h.launch()
+    except h.Finished: pass
+print(json.dumps({'by': os.path.basename(ran['args'][0]), 'last': ran['args'][-1], 'exec': ran['exec'], 'on': ran['on']}))
+`) as { by: string; last: string; exec: string; on: string | null };
+  const MIME = 'Default application for “x-scheme-handler/https”: web.desktop\nRegistered applications:\n';
+
+  it('opens in the default browser telling its controls, when that is made from Chromium', () => {
+    expect(opened(MIME, 'https://example.com/')).toEqual({ by: 'gio', last: 'https://example.com/', exec: `chromium ${FLAG} %U`, on: '1' });
+  });
+  it('any other browser, no default, or a file is opened as before', () => {
+    const before = { by: 'xdg-open', exec: '', on: null };
+    expect(opened(MIME, 'https://example.com/', 'firefox %u')).toEqual({ ...before, last: 'https://example.com/' });
+    expect(opened('No default applications for “x-scheme-handler/https”\n', 'https://example.com/')).toEqual({ ...before, last: 'https://example.com/' });
+    expect(opened(MIME, '/home/me/a.pdf')).toEqual({ ...before, last: '/home/me/a.pdf' });
+  });
+});

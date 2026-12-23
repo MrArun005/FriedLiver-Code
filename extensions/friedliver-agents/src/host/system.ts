@@ -2540,6 +2540,8 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 
 /** The window a step was for is closed (ui(): "window-gone"). */
 class WindowGone extends Error {}
+/** Why a click or a Return in a browser that cannot be read is asked for. */
+const BLIND_PAGE = "FriedLiver can't read this page, so it can't tell what this presses: it may send, pay or delete.";
 /** The app opened and closed windows for as long as it was looked at (Linux helper: "busy"). */
 const BUSY_WINDOW = "The app's windows kept changing while FriedLiver looked, so it could not be read. Read the app again with system_ui_read.";
 
@@ -4928,7 +4930,10 @@ export class SystemControl {
     const said = this.screen.wordsAt(app.pid, call.x, call.y);
     const saidEnd = call.action === 'drag' ? this.screen.wordsAt(app.pid, call.toX, call.toY) : '';
     if (said) text += ` (the screen says ${quote(said, 80)} there)`;
-    const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
+    // In a browser whose page cannot be read, any spot may be the button that pays or deletes: asked each time. The
+    // decision of 2026-12-15 is about a spot known to have no name.
+    const unknown: UiRisk = at.blind && appRisk(app.name) === 'browser' && call.action !== 'move' && call.action !== 'scroll' ? 'caution' : 'none';
+    const risk = worse(worse(appRisk(app.name), unknown), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
     const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
@@ -4936,6 +4941,7 @@ export class SystemControl {
       text,
       summary: `${text} in ${app.name}`,
       risk,
+      ...(risk === 'caution' && unknown === 'caution' ? { why: BLIND_PAGE } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
         // Words read from a picture are checked again from a new picture just before acting.
@@ -5242,7 +5248,7 @@ export class SystemControl {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const focused = async (signal: AbortSignal) => {
-      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown; dialog?: boolean }>(this.uiExec(['focused', pid]), app.name, call, signal);
+      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; blind?: boolean; frame?: unknown; dialog?: boolean }>(this.uiExec(['focused', pid]), app.name, call, signal);
       if (f.secure) throw new Error(PASSWORD_FIELD);
       const role = plain(f.role ?? '', 40);
       const label = plain(f.name ?? '', 120);
@@ -5256,7 +5262,8 @@ export class SystemControl {
     const exec = this.uiExec(['type', pid], call.text);
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer<TypedReply>(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
-    const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
+    const unknown = !!f.blind && hasLineBreak(call.text) && appRisk(app.name) === 'browser';
+    const risk = worse(appRisk(app.name), unknown ? 'caution' : hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
     // Select all in a one-line field of a dialog (Save As's file name) selects only that field: typing replaces a name,
     // not the document behind it, so it is not asked about as replacing text (a hands-free save stopped there).
@@ -5280,6 +5287,7 @@ export class SystemControl {
       ...(hasLineBreak(call.text) && !f.none && runsCommand(app.name, label) ? { command: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
+      ...(unknown ? { why: BLIND_PAGE } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal, hooks) => {
         if (hooks?.approved !== undefined && hooks.approved !== text) {
@@ -5731,6 +5739,8 @@ interface PointUnder {
   role?: string;
   name?: string;
   area?: boolean;
+  /** Linux: nothing of the window can be read, so what is there is not known (never "no control there"). */
+  blind?: boolean;
   secure?: boolean;
   /** Linux: whether the window's picture changed, or a window opened or closed, after the pointer step. */
   drew?: boolean;
