@@ -30,3 +30,21 @@ describe("the Mac's Calculator", () => {
     }
   });
 });
+
+describe("a command in an app's own menu", () => {
+  // The log names "Compress" and that no word cleared it; the rest is Finder's File menu, whose alternate item is always
+  // in what Accessibility gives.
+  const menu = nodes('menu item', 'New Finder Window | Open | Close Window | Get Info | Rename | Compress | Duplicate | Quick Look | Move to Trash | Delete Immediately… | Eject');
+  it('is not taken at once because another command says "Immediately"', () => {
+    expect(press('Finder', menu, 'Compress', 'reversible')).toBe('none');
+    // Beside it, what does delete is asked for whatever is said.
+    for (const effect of EFFECTS) expect(press('Finder', menu, 'Delete Immediately…', effect), effect).toBe('caution');
+  });
+  it('with nothing said, it is asked for; and so is a choice that a text beside it, or a page, says is taken at once', () => {
+    expect(press('Finder', menu, 'Compress', 'unknown')).toBe('caution');
+    const said = [...menu, { id: '1', role: 'text', name: 'Changes are applied immediately' }];
+    for (const effect of EFFECTS) expect(press('Finder', said, 'Compress', effect), effect).toBe('caution');
+    const page = menu.filter((n) => n.name !== 'Compress');
+    for (const effect of EFFECTS) expect(decide({ effect, app: 'Safari', web: true, how: 'select', role: 'menu item', name: 'Compress', base: 'browser', suspected: 'browser', form: page, page: '' }).risk, effect).toBe('caution');
+  });
+});

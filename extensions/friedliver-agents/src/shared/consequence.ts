@@ -267,7 +267,11 @@ export function commitsAnyway(o: { app: string; web: boolean; role: string; name
   const said = saidAround(o.form);
   if (Object.values(WHOLE).some((w) => w.test(name)) || backsOut(name) || ADD_TO_CART.test(name)) return 'none';
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
-  if (CHOICE.test(o.role) || o.role === 'slider') return BY_ITSELF.test(readable(said)) || /\bto (publish|send|post|vote)\b/i.test(said) ? 'caution' : 'none';
+  if (CHOICE.test(o.role) || o.role === 'slider') {
+    // An app's own menu holds commands: "Delete Immediately…" says what it does itself, not what "Compress" beside it does.
+    const beside = o.role === 'menu item' && !o.web ? saidAround(o.form.filter((n) => n.role !== 'menu item')) : said;
+    return BY_ITSELF.test(readable(beside)) || /\bto (publish|send|post|vote)\b/i.test(beside) ? 'caution' : 'none';
+  }
   if (!COMMITTING.test(o.role)) return 'none';
   if (statesHarm(name)) return 'caution';
   if (/^(turn off|disable|switch off|deactivate|remove)\b/i.test(name) && PROTECTS.test(`${name} ${said}`)) return 'caution';
