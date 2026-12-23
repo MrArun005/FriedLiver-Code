@@ -362,6 +362,17 @@ describe('what acting risks, and the window read again after acting', () => {
     for (drew of [false, undefined]) expect(await step(press)).toMatch(/^Not confirmed: Press menu item “Settings”/);
   });
 
+  it('words put in a field named "Reply" send nothing; the "Reply" button, and money or deleting, are as they were', async () => {
+    const risk = async (role: string, name: string, action: 'press' | 'set_value') => {
+      const { sys } = control((e) => (e.args[0] === 'describe' ? { role, name } : { ok: true }));
+      return (await sys.prepare((action === 'press' ? { tool: 'system_ui_act', app: 'Notes', id: '0.2', action } : { tool: 'system_ui_act', app: 'Notes', id: '0.2', action, value: 'Hi Sam' }) as SystemCall)).risk;
+    };
+    expect(await risk('text area', 'Reply', 'set_value')).toBe('none');
+    expect(await risk('button', 'Reply', 'press')).toBe('send');
+    expect(await risk('button', 'Reply', 'set_value')).toBe('send');
+    expect(await risk('text field', 'Pay now', 'set_value')).toBe('money');
+  });
+
   it('a click by position in a window that is gone: refused in words, and the next request is not held to it', async () => {
     const asked: (string | undefined)[] = [];
     const { sys } = control((e) => {

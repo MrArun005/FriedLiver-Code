@@ -3437,7 +3437,9 @@ export class SystemControl {
         // app (it may hold unsaved work elsewhere) stays caution by its name, in every mode.
         const closing = call.action === 'focus' || multiplies(label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(label, role);
         const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
-        const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : controlRisk(label);
+        // Putting words in a field named "Reply" or "Post" sends nothing: what sends is pressed after, and asked then.
+        const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
+        const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
         const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
