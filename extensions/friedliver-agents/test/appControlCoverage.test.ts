@@ -941,11 +941,13 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       if (!name) throw new Error('no Apps or Launchpad in the Dock');
       await pointAt(a, 'Dock', dock, name, 'click', 'none', 'AXDockItem');
       await sleep(2000);
-      // On macOS 26 "Apps" is an app, no longer a part of the Dock: which one has the front is for the log to say.
+      // Launchpad is the Dock's own. macOS 26 has "Apps" instead, a panel of Spotlight's: typing into the Dock closed it
+      // (the video of CI 51375172001).
+      const host = name === 'Apps' ? 'Spotlight' : 'Dock';
       a.log(`in front after “${name}”: ${front()}`);
-      await a.do({ tool: 'system_ui_type', app: 'Dock', text: 'Calculator' });
+      await a.do({ tool: 'system_ui_type', app: host, text: 'Calculator' });
       await sleep(1500);
-      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'return' }, 'send');
+      await a.do({ tool: 'system_ui_keys', app: host, keys: 'return' }, 'send');
       const f = await until(front, (x) => x === 'Calculator', 8000);
       if (f !== 'Calculator') throw new Error(`in front: ${f}`);
     }, ['Calculator']);

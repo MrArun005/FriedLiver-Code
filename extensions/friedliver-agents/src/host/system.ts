@@ -6315,7 +6315,7 @@ interface PointerReply {
   /** The dialog that has the keyboard, and the names of its buttons ("notext"). */
   dialog?: string;
   buttons?: string[];
-  /** What kind of control has the keyboard instead, "nothing" when none is said to ("notext", the Mac). */
+  /** What kind of control has the keyboard instead, "nothing" when none is said to, and what was moved first ("notext", the Mac). */
   on?: string;
 }
 
@@ -6340,7 +6340,7 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
         const buttons = (Array.isArray(v.buttons) ? v.buttons : []).slice(0, 6).map((b) => quote(plain(String(b), 60)));
         return `A dialog${v.dialog ? `, ${quote(plain(v.dialog, 120))},` : ''} is open in ${app} and has the keyboard, so nothing was typed. ${buttons.length ? `Its buttons: ${buttons.join(', ')}. ` : ''}Read the window (system_ui_read), answer or close the dialog if that is what the person wants, then type.`;
       }
-      return `Nothing that takes text has the keyboard in ${app} (${v.on ? `it is on: ${plain(v.on, 40)}` : 'no field is focused, or a button or a window is'}), so nothing was typed. Click into the field first (system_ui_act focus, or system_ui_point), then type.`;
+      return `Nothing that takes text has the keyboard in ${app} (${v.on ? `it is on: ${plain(v.on, 100)}` : 'no field is focused, or a button or a window is'}), so nothing was typed. Click into the field first (system_ui_act focus, or system_ui_point), then type.`;
     case 'gone':
       return `What was under that point in ${app} is not there any more, so nothing was done. Take a new screenshot and ask again.`;
     default:

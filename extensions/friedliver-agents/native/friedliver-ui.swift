@@ -296,6 +296,9 @@ let valueMax: Int = ProcessInfo.processInfo.environment["FL_UI_VALUE_MAX"].flatM
 var followedNumber: Int? = nil
 /// The window worked in now: the pinned one, or a new one taken in its place when the pinned one went away.
 var pinnedNow: Int? = pinnedNumber
+/// What this request did to the app before it typed: raising a window or bringing the app forward can end what the
+/// person or the agent had open in it (a name being edited in Finder, an apps panel). Said with a refusal to type.
+var movedFirst = ""
 
 let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog"]
 
@@ -550,6 +553,7 @@ func focusedPid() -> pid_t? {
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
 func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     if focusedPid() == pid { return true }
+    movedFirst += " after the app was brought forward"
     NSRunningApplication(processIdentifier: pid)?.activate(options: [])
     AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     for _ in 0..<15 {
@@ -942,6 +946,7 @@ if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point"
 func raisePinned() {
     guard let pinned = pinnedWindow, let front = roots(app)[0], CFEqual(front, pinned) else { return }
     if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), CFEqual(focused, pinned) { return }
+    movedFirst += " after its window was raised"
     AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
     usleep(150_000)
@@ -1446,7 +1451,7 @@ case "type":
     // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
     guard let focused = target, takesText(focused) else {
         // Which kind of control has the keyboard instead, so that a refusal that is wrong can be told from one that is right.
-        finish(["trusted": true, "error": "notext", "on": target.map { roleWord($0) } ?? "nothing"])
+        finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + movedFirst])
     }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
     let expected = inWebPage(focused) ? nil : typedField(focused, value)
