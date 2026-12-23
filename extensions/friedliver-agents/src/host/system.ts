@@ -43,7 +43,7 @@ import { isSettingsApp, searchKeys, settingsRisk, shellKey, SHELL_APPS, systemKe
 import { askedFile, isSaveNameField, matchApp, nameScore, notInstalledAnswer, savedInstead, savedNote, severalAnswer } from '../shared/appMatch';
 
 /** What the Windows helper says after filling a Save dialog's file name (FlUi.SaveName). */
-type SaveAnswer = { save?: boolean; typeBefore?: unknown; type?: unknown; changed?: boolean; quoted?: boolean; folder?: unknown };
+type SaveAnswer = { drew?: boolean; save?: boolean; typeBefore?: unknown; type?: unknown; changed?: boolean; quoted?: boolean; folder?: unknown };
 
 /** The systems FriedLiver controls apps on without a helper being found first. */
 export type OsPlatform = 'mac' | 'win';
@@ -3403,6 +3403,7 @@ export class SystemControl {
           await reading;
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
           answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c) : exec, s);
+          this.noteDrew(app.pid, answer);
         });
         let expecting = false;
         const act = async (signal: AbortSignal, asDescribed = false) => {
@@ -3501,7 +3502,7 @@ export class SystemControl {
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
+        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)));
         const press = async (signal: AbortSignal) => {
           await this.guarded(signal, shown);
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
@@ -3518,7 +3519,7 @@ export class SystemControl {
           ...(unchanged ? { unchanged } : {}),
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal, hooks) => {
             const said = await press(signal);
-            return hooks?.between ? said : this.effect(app, said, signal, said);
+            return hooks?.between ? said : this.effect(app, said, signal, said, undefined, this.drewLast.get(app.pid));
           }),
           risk,
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(command ? { command: true } : {}) },
@@ -3833,6 +3834,12 @@ export class SystemControl {
 
   /** The last whole window each app (by pid) showed, for what changed after an action. */
   private readonly seen = new Map<number, { title: string; nodes: UiNode[] }>();
+  /** Linux: whether each app's window (by pid) looked different right after the last key or press in it. */
+  private readonly drewLast = new Map<number, boolean>();
+  private noteDrew(pid: number, answer: { drew?: boolean }): void {
+    if (typeof answer.drew === 'boolean') this.drewLast.set(pid, answer.drew);
+    else this.drewLast.delete(pid);
+  }
   /** Apps whose window changed after a step the agent did not see the result of: ids from its last read are checked. */
   private readonly stale = new Set<number>();
 
@@ -4018,6 +4025,7 @@ export class SystemControl {
     return {
       risk: appRisk(app.name),
       run: async (signal, screenFree) => {
+        this.drewLast.delete(app.pid);
         const said = await action(signal);
         // The keys and clicks are done: another task may have the screen while this one reads the window (CI 50149793193:
         // a ⌘N held the screen 2 s, most of it this read, while a flight search just asked for waited).
@@ -4036,7 +4044,7 @@ export class SystemControl {
           });
           const after = this.seen.get(app.pid);
           // Nothing in the window changed: the action is not reported as done.
-          const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? notConfirmed(said, app.name) : said;
+          const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? (this.drewLast.get(app.pid) ? onlyDrew(said, app.name) : notConfirmed(said, app.name)) : said;
           return `${head} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${now}`;
         } catch (err) {
           return `${said} FriedLiver could not read ${app.name}'s window afterwards (${plain(err instanceof Error ? err.message : String(err), 200)}). Read it with system_ui_read before the next step.`;
@@ -5457,6 +5465,9 @@ function allEmpty(nodes: UiNode[]): boolean {
   return areas.length > 0 && areas.every((n) => !(n.value ?? '').trim());
 }
 
+/** A key or press after which the app's window looks different but its controls read the same (a menu, a sheet, a canvas). */
+const onlyDrew = (said: string, app: string): string =>
+  `${said.replace(/^Done: /, '').replace(/\.\s*$/, '')}. ${app}'s window looks different now, though its controls read the same: if what it did matters, look (system_screenshot_window).`;
 /** A step whose effect could not be seen: never "Done". */
 const notConfirmed = (said: string, app: string): string =>
   `Not confirmed: ${said.replace(/^Done: /, '').replace(/\.\s*$/, '')}, but nothing in ${app}'s window changed afterwards, so it may not have worked. Read the window again to check before the next step.`;

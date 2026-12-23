@@ -351,6 +351,17 @@ describe('what acting risks, and the window read again after acting', () => {
     expect(text).not.toMatch(/Nothing was done|Not confirmed|could not read/);
   });
 
+  it('a key or press whose window only looks different (a menu, a sheet): said so, neither done nor "not confirmed"', async () => {
+    let drew: boolean | undefined = true;
+    const { sys } = control((e) => (e.args[0] === 'read' ? { title: 'Sheet', nodes: [{ id: '0', role: 'window', name: 'Sheet' }] } : e.args[0] === 'describe' ? { role: 'menu item', name: 'Settings' } : { ok: true, drew }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    const step = async (call: SystemCall) => (await sys.prepare(call)).thenRead!.run(signal);
+    const press: SystemCall = { tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' };
+    expect(await step(press)).toMatch(/^Press menu item “Settings” in Notes\. Notes's window looks different now, though its controls read the same/);
+    expect(await step({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+a' })).toMatch(/^Pressed ⌘A in Notes\. Notes's window looks different now/);
+    for (drew of [false, undefined]) expect(await step(press)).toMatch(/^Not confirmed: Press menu item “Settings”/);
+  });
+
   it('a click by position in a window that is gone: refused in words, and the next request is not held to it', async () => {
     const asked: (string | undefined)[] = [];
     const { sys } = control((e) => {

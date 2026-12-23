@@ -135,6 +135,7 @@ CURSOR_PX = 4
 # How long an app that was just opened may take to put the keyboard in its document, and what was typed to show.
 FOCUS_WAIT_S = 1.5
 DRAW_WAIT_S = 0.6
+KEY_LOOK_S = 0.15
 MAX_STROKE = 2000
 SCROLL_MAX = 50
 
@@ -1105,6 +1106,28 @@ def drew(before, after):
     return False
 
 
+def look(w):
+    """The window as it is before a key or a press, for `changed`: its picture and the windows there are."""
+    now = picture(w) if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') else None
+    return (now, set(stacking())) if now else None
+
+
+def changed(w, was):
+    """{'drew': whether the window's picture changed, or a window opened or closed} since `was`, looked at for at most
+    KEY_LOOK_S; {} when it cannot be told. A menu or a sheet often says nothing through its controls."""
+    if not was:
+        return {}
+    shows = None
+
+    def drawn():
+        nonlocal shows
+        shows = True if set(stacking()) != was[1] else drew(was[0], picture(w))
+        return shows is not False
+
+    wait_until(drawn, KEY_LOOK_S, 0.02)
+    return {} if shows is None else {'drew': shows}
+
+
 # Where typed keys would press, choose or open something instead of writing.
 NOT_FOR_TYPING = {'button', 'menu button', 'switch', 'checkbox', 'radio button', 'menu', 'menu item', 'menu bar', 'tab', 'tabs', 'link',
                   'slider', 'toolbar', 'dialog', 'list', 'row', 'outline'}
@@ -1671,6 +1694,7 @@ def ui_main():
         if not ENV.get('FL_UI_BACKGROUND') and w:
             bring_to_front(pid, w)
         how, ok = ARGS[3], False
+        was = look(w) if how in ('press', 'select') else None
         try:
             if how in ('press', 'select'):
                 if how == 'select':
@@ -1714,7 +1738,7 @@ def ui_main():
                 fail('noreply')
             fail(f'the app refused ({clean(str(err), 80)})')
         if ok:
-            finish({'trusted': True, 'ok': True})
+            finish({'trusted': True, 'ok': True, **changed(w, was)})
         fail('that control does not take this action')
 
     if cmd == 'keys':
@@ -1727,10 +1751,11 @@ def ui_main():
             fail('gone')
         if not bring_to_front(pid, w):
             fail('background')
+        was = look(w)
         r = x('xdotool', 'key', '--clearmodifiers', keys)
         if r.returncode != 0:
             fail('the key could not be made')
-        finish({'trusted': True, 'ok': True})
+        finish({'trusted': True, 'ok': True, **changed(w, was)})
 
     if cmd == 'window':
         if not w:
