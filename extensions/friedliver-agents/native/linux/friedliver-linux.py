@@ -994,6 +994,29 @@ def foremost(focused):
     return min(focused, key=rank, default=None)
 
 
+def set_number(e, value):
+    """A stepper's number set as its value, not as text: with only its text changed it shows the new number while the app
+    still has the old one (LibreOffice's Insert Table: 3 in the box, 2 in the table). None when it is no stepper, or the
+    value is no plain number: then it is filled as any field. Refused outside what it takes, which it would clip."""
+    if role_name(e) != 'spin button' or not re.fullmatch(r'\s*-?\d+(\.\d+)?\s*', value):
+        return None
+    v = e.get_value_iface()
+    if not v:
+        return None
+    # Only where the value is the number shown: "1.50 cm" may be counted in something else.
+    try:
+        if abs(float((text_of(e) or '').strip()) - v.get_current_value()) > 1e-6:
+            return None
+    except ValueError:
+        return None
+    n, low, high = float(value), v.get_minimum_value(), v.get_maximum_value()
+    if low < high and not low <= n <= high:
+        fail(f'it takes a number from {low:g} to {high:g}')
+    if not v.set_current_value(n):
+        return None
+    return wait_until(lambda: abs(v.get_current_value() - n) < 1e-6)
+
+
 def fill_by_keys(e, value):
     """Fills a page's field that takes no value from outside (Chromium): the keyboard put in it, its text chosen, the new
     text typed over it. Only a field that surely has the keyboard, and no line breaks (Return may send a form or a
@@ -1724,7 +1747,10 @@ def ui_main():
             elif how == 'set':
                 value = read_stdin()
                 et = e.get_editable_text_iface()
-                if et:
+                stepped = set_number(e, value)
+                if stepped is not None:
+                    ok = stepped
+                elif et:
                     c = e.get_component_iface()
                     if c and not ENV.get('FL_UI_BACKGROUND'):
                         c.grab_focus()
