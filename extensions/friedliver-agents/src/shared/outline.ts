@@ -25,9 +25,9 @@ export function parseOutline(text: string): { title: string; nodes: OutlineNode[
     let rest = m[2];
     const flags = { disabled: false, focused: false, more: false };
     for (;;) {
-      const f = / \((disabled|focused|more inside)\)$/.exec(rest);
+      const f = / \((disabled|focused|more inside|\d+\+? lines)\)$/.exec(rest);
       if (!f) break;
-      flags[f[1] === 'more inside' ? 'more' : (f[1] as 'disabled' | 'focused')] = true;
+      if (!f[1].endsWith('lines')) flags[f[1] === 'more inside' ? 'more' : (f[1] as 'disabled' | 'focused')] = true;
       rest = rest.slice(0, f.index);
     }
     const role = /^[a-z][a-z ]*?(?= "| = "|$)/.exec(rest)?.[0] ?? rest;

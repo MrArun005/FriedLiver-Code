@@ -36,6 +36,11 @@ describe.skipIf(!python)('the Linux helper', () => {
     expect(out.count).toBe(2 ** 31 - 1);
   });
 
+  it('keeps a short value’s line breaks, for FriedLiver to say how many lines there are', () => {
+    const out = py(['h.text_of = lambda e: "close the gate\\nmind the dog\\n"', 'print(json.dumps(h.value_of(None, "text area")))'].join('\n'));
+    expect(out).toBe('close the gate\nmind the dog');
+  });
+
   it('keeps what it has when a child cannot be had, and counts a control that will not say as empty', () => {
     const out = py(
       [

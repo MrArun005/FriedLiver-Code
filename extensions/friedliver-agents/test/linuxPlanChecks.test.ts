@@ -3,9 +3,10 @@
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { parseOutline } from '../src/shared/outline';
 
 const UI = '/app/bin/friedliver-ui';
-type Control = { role: string; name: string; dialog?: string };
+type Control = { role: string; name: string; value?: string; dialog?: string };
 
 /** A calculator as the helper sees it: `press` lists what was really pressed. */
 function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void } = {}) {
@@ -19,7 +20,7 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
     const [cmd, , ...rest] = e.args;
     if (cmd === 'apps') return { apps: state.apps, windows: state.apps.map((a, i) => ({ id: 50 + i, app: a.name, pid: a.pid, title: a.name })) };
     if (cmd === 'read' && state.gone && e.env?.FL_UI_WINDOW === '50') return { trusted: true, error: 'window-gone' };
-    if (cmd === 'read') return { trusted: true, title: 'Calc', window: '50', windows: ['50'], nodes: Object.entries(state.controls).map(([id, c]) => ({ id, role: c.role, name: c.name })) };
+    if (cmd === 'read') return { trusted: true, title: 'Calc', window: '50', windows: ['50'], nodes: Object.entries(state.controls).map(([id, c]) => ({ id, role: c.role, name: c.name, ...(c.value ? { value: c.value } : {}) })) };
     if (cmd === 'describe') return rest.length > 1 ? { trusted: true, many: Object.fromEntries(rest.map((id) => [id, described(id)])) } : described(rest[0]);
     if (cmd === 'act') {
       const now = described(rest[0]);
@@ -129,6 +130,24 @@ describe('a plan on Linux', () => {
     await d.read();
     await expect((await d.plan(['0.1', '0.2', '0.3'])).run(d.signal)).rejects.toThrow(/Stopped/);
     expect(d.state.pressed).toEqual(['One']);
+  });
+});
+
+describe('a text of several lines, read on one', () => {
+  it('says how many it is, and a line break added is a change', async () => {
+    const d = desk({ '0.1': { role: 'text area', name: '', value: 'close the gate\nmind the dog' }, '0.2': { role: 'button', name: 'Split' } }, { onPress: () => (d.state.controls['0.1'].value = 'close\nthe gate\nmind the dog') });
+    const said = await d.read();
+    expect(said).toContain('#0.1 text area = "close the gate mind the dog" (2 lines)');
+    expect(parseOutline(said).nodes[0]).toMatchObject({ role: 'text area', value: 'close the gate mind the dog' });
+    const p = await d.sys.prepare({ tool: 'system_ui_act', app: 'Calc', id: '0.2', action: 'press', effect: 'reversible' });
+    expect(await p.thenRead!.run(d.signal)).toMatch(/~ #0\.1 text area = "close the gate mind the dog" \(3 lines\)/);
+  });
+
+  it('says nothing of one line, and that there are more where it was cut', async () => {
+    const d = desk({ '0.1': { role: 'text area', name: '', value: 'one' }, '0.2': { role: 'text area', name: '', value: `a\nb${'c'.repeat(400)}` } });
+    const said = await d.read();
+    expect(said).toMatch(/#0\.1 text area = "one"$/m);
+    expect(said).toMatch(/…" \(2\+ lines\)$/m);
   });
 });
 

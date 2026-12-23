@@ -2581,6 +2581,7 @@ const wholeText = (s: string, max: number) => {
   const cut = t.length > max ? `${t.slice(0, max - 1)}…` : t;
   return cut.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
 };
+const lineCount = (s: unknown): number => (typeof s === 'string' ? s.trim().split(/\r\n?|\n/).length : 0);
 const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiNode => ({
   id: UI_ID.test(String(n.id)) ? String(n.id) : '0',
   role: plain(n.role ?? '', 40) || 'control',
@@ -2588,6 +2589,8 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.value !== undefined && n.value !== ''
     ? { value: valueMax > SYSTEM_LIMITS.uiValueShort ? wholeText(String(n.value), valueMax) : plain(String(n.value), SYSTEM_LIMITS.uiValueShort) }
     : {}),
+  // Two lines read as one were typed back as one, and called done (2026-12-23): said beside the value.
+  ...(valueMax <= SYSTEM_LIMITS.uiValueShort && lineCount(n.value) > 1 ? { lines: lineCount(n.value) } : {}),
   ...(n.disabled ? { disabled: true } : {}),
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
@@ -6238,7 +6241,7 @@ export class SystemControl {
     if (a.how.kind === 'value') {
       const now = await this.ui<{ nodes?: UiNode[] }>(['read', pid, a.how.id, '0', '0', '1'], signal);
       const node = now.nodes?.[0];
-      if (!node || (node.value ?? '') !== plain(a.how.after, 300)) throw new Error(`${a.what} in ${a.app.name} changed since the agent filled it, so FriedLiver left it alone.`);
+      if (!node || plain(node.value ?? '', 300) !== plain(a.how.after, 300)) throw new Error(`${a.what} in ${a.app.name} changed since the agent filled it, so FriedLiver left it alone.`);
       await this.ui(this.uiExec(['act', pid, a.how.id, 'set'], a.how.before), signal);
       return `Put back what ${a.what} held before, in ${a.app.name}.`;
     }
@@ -6391,7 +6394,7 @@ export function openPollMs(since: number, now = Date.now()): number {
  * so much changed that the whole outline says it better.
  */
 export function uiChanges(before: { title: string; nodes: UiNode[] }, after: { title: string; nodes: UiNode[] }): string | undefined {
-  const key = (n: UiNode) => `${n.role}\u0000${n.name}\u0000${n.value ?? ''}\u0000${n.disabled ? 1 : 0}${n.focused ? 1 : 0}${n.more ? 1 : 0}`;
+  const key = (n: UiNode) => `${n.role}\u0000${n.name}\u0000${n.value ?? ''}\u0000${n.disabled ? 1 : 0}${n.focused ? 1 : 0}${n.more ? 1 : 0}${n.lines ?? ''}`;
   const was = new Map(before.nodes.map((n) => [n.id, n]));
   const now = new Map(after.nodes.map((n) => [n.id, n]));
   const line = (n: UiNode) => uiOutline('', '', [n], false).split('\n')[1].trim();

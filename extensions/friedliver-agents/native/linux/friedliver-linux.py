@@ -703,8 +703,8 @@ def clean(s, limit):
     return s[: limit - 1] + '…' if len(s) > limit else s
 
 
-# A value is cut at VALUE_SHORT and put on one line, unless FriedLiver asks for one control's whole text
-# (FL_UI_VALUE_MAX, set when it reads inside a control): then up to that much, its line breaks kept.
+# A value is cut at VALUE_SHORT, unless FriedLiver asks for one control's whole text (FL_UI_VALUE_MAX, set when it reads
+# inside a control): then up to that much. Its line breaks are kept: FriedLiver says how many lines a short one has.
 VALUE_SHORT = 300
 VALUE_LONGEST = 20000
 
@@ -753,8 +753,7 @@ def value_of(e, role):
         return 'on' if has(e, 'CHECKED') or has(e, 'PRESSED') else 'off'
     t = (text_of(e) or '').replace(EMBEDDED, ' ').strip()
     if t:
-        most = value_max()
-        return lines(t, most) if most > VALUE_SHORT else clean(t, VALUE_SHORT)
+        return lines(t, value_max())
     try:
         v = e.get_value_iface()
         if v:
@@ -1755,7 +1754,7 @@ def ui_main():
                 if name or role in SHOWN_UNNAMED or cut or n > PER_PARENT:
                     node = {'id': ident, 'role': role, 'name': name}
                     v = value_of(e, role)
-                    if v is not None and v != name:
+                    if v is not None and v != name and (value_max() > VALUE_SHORT or clean(v, VALUE_SHORT) != name):
                         node['value'] = v
                     if st and not st.contains(S('ENABLED')):
                         node['disabled'] = True
