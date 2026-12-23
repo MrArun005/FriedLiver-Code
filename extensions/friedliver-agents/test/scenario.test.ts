@@ -1249,7 +1249,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (!win) throw new Error('Chrome has no window');
     const shotPath = (text: string) => /^Saved to (.+\.png)\./m.exec(text)?.[1] ?? '';
     const before = shotPath(await tool('system_screenshot_window', { window: win.id }));
-    const png = readPng(readFileSync(before));
+    // Kept now: FriedLiver takes its older pictures away.
+    const first = readFileSync(before);
+    const png = readPng(first);
     if (!png) throw new Error('The window screenshot could not be read');
     const screenBefore = rec.still(`${board}-before-drawing`);
     // The canvas: below Chrome's toolbar and the board's own, inside its edges (fractions of the window's screenshot).
@@ -1270,7 +1272,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (plain(png) || changed < 1500) {
       if (changed >= 0 && !plain(png)) {
         mark('window-picture-old', { board, changed });
-        copyFileSync(before, path.join(OUT, 'window-before.png'));
+        writeFileSync(path.join(OUT, 'window-before.png'), first);
         copyFileSync(after, path.join(OUT, 'window-after.png'));
       }
       const screenAfter = rec.still(`${board}-after-drawing`);
