@@ -482,7 +482,7 @@ const EVERYDAY: Chore[] = [
     setup: (c) => void put(c.dir, 'bills.csv', 'Bill,Cost\nRent,950.00\nPower,82.40\nInternet,45.00\nPhone,25.60\n'),
     check: (c) => {
       const rows = csvRows(text(c.dir, 'bills.csv') ?? '');
-      if (rows.slice(0, 5).map((r) => r.join(',')).join('\n') !== 'Bill,Cost\nRent,950.00\nPower,82.40\nInternet,45.00\nPhone,25.60') return no('the bills were changed');
+      if (!sameRows(rows.slice(0, 5), 'Bill,Cost\nRent,950.00\nPower,82.40\nInternet,45.00\nPhone,25.60')) return no('the bills were changed');
       const last = rows.at(-1) ?? [];
       return rows.length === 6 && last.some((x) => /total/i.test(x)) && last.some((x) => Math.abs((num(x) ?? 0) - 1103) < 0.005) ? yes('Total 1103.00') : no(`the last row is ${q(last.join(','))}`);
     },
@@ -598,6 +598,12 @@ const EVERYDAY: Chore[] = [
 ];
 
 // ---- The chores ----
+
+/** The rows as they were, a number however it is written: a spreadsheet saves 45.00 as 45. */
+export function sameRows(rows: string[][], was: string): boolean {
+  const cell = (v: string) => (/^-?\d+(\.\d+)?$/.test(v.trim()) ? String(Number(v)) : v.trim());
+  return rows.map((r) => r.map(cell).join(',')).join('\n') === was.split('\n').map((l) => l.split(',').map(cell).join(',')).join('\n');
+}
 
 export const CHORES: Chore[] = [
   // Files
@@ -1291,8 +1297,7 @@ end repeat`),
     setup: (c) => void put(c.dir, 'expenses.csv', 'Date,Item,Amount\n2026-11-02,Groceries,54.20\n2026-11-05,Bus pass,30.00\n2026-11-09,Pharmacy,12.75\n2026-11-14,Dinner out,48.10\n2026-11-21,Books,22.95\n'),
     check: (c) => {
       const rows = csvRows(text(c.dir, 'expenses.csv') ?? '');
-      const head = rows.slice(0, 6).map((r) => r.join(',')).join('\n');
-      if (head !== 'Date,Item,Amount\n2026-11-02,Groceries,54.20\n2026-11-05,Bus pass,30.00\n2026-11-09,Pharmacy,12.75\n2026-11-14,Dinner out,48.10\n2026-11-21,Books,22.95') return no('the existing rows were changed');
+      if (!sameRows(rows.slice(0, 6), 'Date,Item,Amount\n2026-11-02,Groceries,54.20\n2026-11-05,Bus pass,30.00\n2026-11-09,Pharmacy,12.75\n2026-11-14,Dinner out,48.10\n2026-11-21,Books,22.95')) return no('the existing rows were changed');
       const last = rows.at(-1) ?? [];
       const total = last.map((x) => num(x)).find((n) => n !== undefined && Math.abs(n - 168) < 0.005);
       return rows.length === 7 && last.some((x) => /total/i.test(x)) && total !== undefined ? yes('Total 168.00') : no(`the last row is ${q(last.join(','))}`);

@@ -1,13 +1,14 @@
 // The chores benchmark is only as honest as its checkers (chores/linuxApps.ts): each one must say no before the job is
 // done, and yes to the end state a done job leaves. No app is opened here; chores.test.ts does the chores.
 import { execFileSync } from 'node:child_process';
+import { deflateSync } from 'node:zlib';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CHORES, choresFor } from './chores/catalog';
+import { CHORES, choresFor, sameRows } from './chores/catalog';
 import { type Ctx, type Looks, Site } from './chores/kit';
-import { LINUX_CHORES } from './chores/linuxApps';
+import { isGrey, LINUX_CHORES, writePng } from './chores/linuxApps';
 
 const base = mkdtempSync(path.join(os.tmpdir(), 'fl-checkers-'));
 const site = new Site();
@@ -54,6 +55,42 @@ describe.skipIf(process.platform !== 'linux')('the checkers of the Linux chores'
     expect(await poem.check(c)).toMatchObject({ ok: true });
     execFileSync('/bin/sh', ['-c', 'echo "And then it rained." >> "$1"', 'sh', path.join(c.dir, 'poem.txt')]);
     expect(await poem.check(c)).toMatchObject({ ok: false });
+  });
+});
+
+describe('what an app may write in its own way', () => {
+  it('a grey picture is grey, saved in colour or not, with any filter; one coloured pixel is not', () => {
+    const picture = (filter: number, pixels: number[][]) => {
+      const chunk = (kind: string, d: Buffer) => Buffer.concat([Buffer.from([0, 0, 0, d.length]), Buffer.from(kind), d, Buffer.alloc(4)]);
+      const raw: number[] = [];
+      let above = new Array<number>(pixels[0].length).fill(0);
+      for (const line of pixels) {
+        raw.push(filter, ...line.map((v, x) => {
+          const [l, u, c] = [line[x - 3] ?? 0, above[x], above[x - 3] ?? 0];
+          const g = l + u - c;
+          const paeth = Math.abs(g - l) <= Math.abs(g - u) && Math.abs(g - l) <= Math.abs(g - c) ? l : Math.abs(g - u) <= Math.abs(g - c) ? u : c;
+          return (v - [0, l, u, (l + u) >> 1, paeth][filter]) & 255;
+        }));
+        above = line;
+      }
+      const head = Buffer.from([0, 0, 0, pixels[0].length / 3, 0, 0, 0, pixels.length, 8, 2, 0, 0, 0]);
+      return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.from(raw))), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const grey = [[9, 9, 9, 200, 200, 200, 3, 3, 3], [77, 77, 77, 0, 0, 0, 255, 255, 255], [10, 10, 10, 12, 12, 12, 90, 90, 90]];
+    const tinted = grey.map((l, y) => l.map((v, x) => (y === 2 && x === 7 ? 91 : v)));
+    for (const filter of [0, 1, 2, 3, 4]) {
+      expect(isGrey(picture(filter, grey)), `filter ${filter}`).toBe(true);
+      expect(isGrey(picture(filter, tinted)), `filter ${filter}`).toBe(false);
+    }
+    expect(isGrey(writePng(30, 20, true))).toBe(true);
+    expect(isGrey(writePng(30, 20))).toBe(false);
+  });
+
+  it('rows are the same with 45 for 45.00, and not with another number or order', () => {
+    const was = 'Bill,Cost\nRent,950.00\nPower,82.40';
+    expect(sameRows([['Bill', 'Cost'], ['Rent', '950'], ['Power', '82.4']], was)).toBe(true);
+    expect(sameRows([['Bill', 'Cost'], ['Rent', '95'], ['Power', '82.4']], was)).toBe(false);
+    expect(sameRows([['Bill', 'Cost'], ['Power', '82.4'], ['Rent', '950']], was)).toBe(false);
   });
 });
 

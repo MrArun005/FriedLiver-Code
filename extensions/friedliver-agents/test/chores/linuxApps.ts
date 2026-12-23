@@ -4,7 +4,7 @@
 // the job is done and passes after it.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { deflateSync, gunzipSync, gzipSync } from 'node:zlib';
+import { deflateSync, gunzipSync, gzipSync, inflateSync } from 'node:zlib';
 import { type Chore, type Ctx, csvRows, list, num, page, put, readZip, text, type Verdict, writeZip } from './kit';
 
 const yes = (why: string): Verdict => ({ ok: true, why });
@@ -78,6 +78,36 @@ function words(c: Ctx, name: string): string {
 /** A PNG's width, height and colour type (0 and 4 are grey). */
 export function png(b: Buffer | undefined): { width: number; height: number; colour: number } | undefined {
   return b && b.length > 26 && b.toString('latin1', 1, 4) === 'PNG' ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20), colour: b[25] } : undefined;
+}
+/** Whether every pixel of an 8-bit PNG is grey: saved as greyscale, or in colour with red, green and blue the same. */
+export function isGrey(b: Buffer | undefined): boolean {
+  const p = png(b);
+  if (!b || !p) return false;
+  if (p.colour === 0 || p.colour === 4) return true;
+  if (b[24] !== 8 || b[28] !== 0 || (p.colour !== 2 && p.colour !== 6)) return false;
+  const data: Buffer[] = [];
+  for (let at = 8; at + 8 <= b.length; at += 12 + b.readUInt32BE(at)) if (b.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(b.subarray(at + 8, at + 8 + b.readUInt32BE(at)));
+  const raw = inflateSync(Buffer.concat(data));
+  const n = p.colour === 2 ? 3 : 4;
+  const row = p.width * n;
+  const line = Buffer.alloc(row);
+  for (let y = 0; y < p.height; y++) {
+    const start = y * (row + 1);
+    // For each colour in turn, the byte up and to the left: this line has replaced it.
+    const corners = [0, 0, 0, 0];
+    for (let x = 0; x < row; x++) {
+      const up = line[x];
+      const left = x >= n ? line[x - n] : 0;
+      const corner = x >= n ? corners[x % n] : 0;
+      const guess = left + up - corner;
+      const [dl, du, dc] = [Math.abs(guess - left), Math.abs(guess - up), Math.abs(guess - corner)];
+      const add = [0, left, up, (left + up) >> 1, dl <= du && dl <= dc ? left : du <= dc ? up : corner][raw[start]];
+      corners[x % n] = up;
+      line[x] = raw[start + 1 + x] + add;
+    }
+    for (let x = 0; x < row; x += n) if (line[x] !== line[x + 1] || line[x] !== line[x + 2]) return false;
+  }
+  return true;
 }
 /** Seconds of sound in a WAV. */
 export function wavSeconds(b: Buffer | undefined): number | undefined {
@@ -481,7 +511,7 @@ export const LINUX_CHORES: Chore[] = [
     setup: (c) => void put(c.dir, 'badge.png', writePng(300, 200)),
     check: (c) => {
       const p = png(read(c, 'badge-grey.png'));
-      return verdict(p?.width === 300 && (p.colour === 0 || p.colour === 4), 'it is greyscale', p ? `it is ${p.width} wide, colour type ${p.colour}` : 'badge-grey.png is not there');
+      return verdict(p?.width === 300 && isGrey(read(c, 'badge-grey.png')), 'it is greyscale', p ? `it is ${p.width} wide, colour type ${p.colour}` : 'badge-grey.png is not there');
     },
     solved: (c) => void put(c.dir, 'badge-grey.png', writePng(300, 200, true)),
   }),
