@@ -7,7 +7,7 @@ import { APP_HABITS, holdsSend, onlyFills, showOnly } from '../src/shared/habits
 
 describe('the app-control habits the agent gets', () => {
   it('cover each everyday phrasing, briefly and without naming any app', () => {
-    for (const w of ["Don't send it", 'stop before submitting', 'then wait', 'leave it open', 'never press send or submit', "Circle it, don't click it", 'show me where', "don't click anything", 'teach me step by step', 'system_ui_annotate with `step` and `wait`', 'never act', 'Ask before each one', 'one approval per item', 'no system_ui_plan batching', 'no, the other one', 'redirects the last target', 'Check off each change', 'checklist on screen with system_ui_say', 'Read me', 'tell me', 'answer on screen with system_ui_say and in the chat', 'exactly as the person named them', 'prefer the app they named'])
+    for (const w of ["Don't send it", 'stop before submitting', 'then wait', 'leave it open', 'never press send or submit', "Circle it, don't click it", 'show me where', "don't click anything", 'teach me step by step', 'system_ui_annotate with `step` and `wait`', 'never act', 'Ask before each one', 'one approval per item', 'no system_ui_plan batching', 'no, the other one', 'redirects the last target', 'Check off each change', 'checklist on screen with system_ui_say', 'Read me', 'tell me', 'put the answer first', 'exactly as the person named them', 'prefer the app they named'])
       expect(APP_HABITS).toContain(w);
     expect(APP_HABITS.length).toBeLessThan(1100);
     expect(APP_HABITS).not.toMatch(/\b(Mail|Outlook|Finder|Explorer|Excel|Numbers|Notes|Safari|Chrome)\b/);

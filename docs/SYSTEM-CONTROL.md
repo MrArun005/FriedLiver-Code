@@ -864,6 +864,19 @@ at. A click puts it away (without taking the focus, like the Stop pill), and it
 goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
 types, so it is not asked for.
 
+An answer to a question is shown by FriedLiver itself (`showAnswer` in `bridgeRequests.ts`): when the person's latest
+words ask something ("tell me", "read me", a question that is no request) and the turn worked in an app, the start of
+the agent's last message goes on the screen for 20 seconds, and a card in the chat says so. Not when the agent already
+showed one, when nothing could be shown, or when the text looks like it holds a secret.
+
+On Linux the card is drawn by the helper (`friedliver-linux.py` `say`, GTK 3, X11), at the bottom right; it goes before
+the next picture or step in an app. Without GTK or on Wayland it is a notification of the desktop's.
+
+**When the agent says it is done.** FriedLiver remembers the last step in an app that was not confirmed, or that nobody
+looked at after, and a file named by its whole path that is not there (`src/shared/unchecked.ts`). If the turn ends with
+one open, the agent is told so in one line, once, in the same turn, and can check and go on; the chat says so. Not when
+all was confirmed, when it says itself that it is not done, or after a stop.
+
 **Their look, on request.** When the person asks ("make the answers bigger",
 "yellow background, black text"), the agent passes `background`, `text_color`
 (`#rrggbb`, or "default") and `text_size` (small, normal, large, x-large, or
@@ -1047,7 +1060,7 @@ as the Mac helper: reading and pressing controls through AT-SPI (`python3-gi`, `
 strokes and scrolls in a window or anywhere on the screen, a click where the pointer is (`here`), keys held with the
 pointer (`hold`) and `release`, keys, typing, arranging windows (`wmctrl`), pictures (`import`), the person's input
 watched (`xinput test-xi2`, XTEST events left out). Needs `xdotool`, `xprop`, `xwininfo`, `wmctrl`, `xrandr`,
-`xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how),
+`xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how; replies on screen are the helper's own card),
 OCR, the volume, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
 and says so.
 

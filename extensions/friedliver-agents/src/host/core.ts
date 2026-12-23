@@ -2270,19 +2270,30 @@ export class AgentCore {
     this.dispatch({ t: 'busy', chatId, busy: true, at: Date.now() });
     const turnId = this.turns.begin(chatId);
     this.reported.set(chatId, new Set());
+    this.requests.turnBegan(chatId);
     let notice: Item | null = null;
     let stopReason: acp.StopReason | null = null;
     try {
       // Before the agent can change anything: the checkpoint Undo goes back to.
       if (await this.checkpoints.begin(chatId, start.cwd, turnId)) this.dispatch({ t: 'checkpoint', chatId, turnId });
       await this.ensureBridge();
-      const result: acp.PromptResponse = this.stopping.has(chatId) ? { stopReason: 'cancelled' } : await this.hub.prompt(chatId, blocks);
-      stopReason = result.stopReason;
-      // The agent's own count of this turn's tokens, logged with the context and cost its last usage_update gave.
-      if (result.usage) {
+      const ask = async (what: acp.ContentBlock[]): Promise<acp.PromptResponse> => {
+        const result: acp.PromptResponse = this.stopping.has(chatId) ? { stopReason: 'cancelled' } : await this.hub.prompt(chatId, what);
+        stopReason = result.stopReason;
+        // The agent's own count of this turn's tokens, logged with the context and cost its last usage_update gave.
+        if (!result.usage) return result;
         const { used, size, cost } = this.chat(chatId)?.session?.usage ?? {};
         const usage = { at: Date.now(), input: Number(result.usage.inputTokens), output: Number(result.usage.outputTokens), cacheRead: Number(result.usage.cachedReadTokens ?? 0), cacheWrite: Number(result.usage.cachedWriteTokens ?? 0) };
         this.dispatch({ t: 'turnUsage', chatId, usage: { ...usage, ...(size ? { context: { used: used!, size } } : {}), ...(cost ? { cost } : {}) } });
+        return result;
+      };
+      let result = await ask(blocks);
+      // It says it is done, and FriedLiver saw otherwise (or nobody looked): told so once, in the same turn.
+      this.flushOutput();
+      const open = result.stopReason === 'end_turn' && !this.stopping.has(chatId) ? this.requests.unchecked(chatId, this.lastWords(chatId)) : undefined;
+      if (open) {
+        this.items(chatId, [{ kind: 'notice', tone: 'info', text: 'FriedLiver asked it to check its last step in an app.', detail: open }]);
+        result = await ask([{ type: 'text', text: open }]);
       }
       if (result.stopReason !== 'end_turn') notice = stopNotice(result.stopReason, this.label(agent));
     } catch (err) {
@@ -2295,7 +2306,9 @@ export class AgentCore {
       this.requests.settle(chatId, false);
     }
     // The chat stays busy until the turn's changes are known, so a new turn can't start in between.
+    const answered = byUser && stopReason === 'end_turn' ? this.requests.showAnswer(chatId, this.lastWords(chatId)) : undefined;
     const files = await this.turnFiles(chatId, turnId);
+    await answered;
     for (const f of files) this.trail.add(chatId, f);
     this.trail.endTurn(chatId);
     this.options.indexTurnEnded?.(chatId);
@@ -2542,6 +2555,12 @@ export class AgentCore {
     const map = this.approvedWrites.get(chatId) ?? new Map<string, string>();
     for (const p of full) map.set(p.path, p.after!);
     this.approvedWrites.set(chatId, map);
+  }
+
+  /** The last thing the agent said in this turn: what it ends with, without what it said between its steps. */
+  private lastWords(chatId: string): string {
+    const last = (this.chat(chatId)?.items ?? []).findLast((i) => i.kind === 'agent' || i.kind === 'user' || i.kind === 'link');
+    return last?.kind === 'agent' ? last.text : '';
   }
 
   /** The agent's reply in the turn that just ended, if it gave one. */

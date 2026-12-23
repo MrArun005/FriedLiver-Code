@@ -516,10 +516,10 @@ function sayTool(schema: (properties: Record<string, object>, required?: string[
     name: 'system_ui_say',
     title: 'Show a short reply on the screen',
     description:
-      `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: answer a question where they are looking (while teaching, say what to look for). At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
+      `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: progress, or what to look for while teaching. FriedLiver shows your final answer itself. At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
       `It goes when they click it or after \`seconds\` (default ${SAY_LIMITS.defaultSeconds}). It never clicks or types, so it does not ask. Not for secrets or long answers: those go in the chat. ` +
       STYLE_WORDS +
-      ' macOS and Windows; the user turns this on in Agents & Accounts.',
+      ' The user turns this on in Agents & Accounts.',
     inputSchema: schema(
       {
         text: { type: 'string', minLength: 1, maxLength: SAY_LIMITS.text },

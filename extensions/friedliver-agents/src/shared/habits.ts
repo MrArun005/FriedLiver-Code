@@ -11,7 +11,7 @@ export const APP_HABITS = [
   '"Ask before each one": one approval per item, no system_ui_plan batching.',
   'A short correction mid-task ("no, the other one") redirects the last target: move to the one they mean.',
   '"Check off each change as you finish it": keep a short checklist on screen with system_ui_say (✓ done, ☐ next).',
-  '"Read me…", "tell me…": answer on screen with system_ui_say and in the chat.',
+  '"Read me…", "tell me…": put the answer first: FriedLiver shows it on screen.',
 ].join(' ');
 
 const NOT = String.raw`(?:don['’]?t|do not|never|without|not)`;

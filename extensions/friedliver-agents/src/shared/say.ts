@@ -39,6 +39,39 @@ export function parseSay(a: Obj): SayCall | null {
   return { tool: 'system_ui_say', text, ...(given(a, 'seconds') ? { seconds: a.seconds as number } : {}), ...(style ? { style } : {}) };
 }
 
+/** A request the agent does rather than answers ("can you rename these?"), however it is put. */
+const PLEASE = /^(?:please\b|(?:can|could|will|would) (?:you|we)\b)/i;
+/**
+ * Whether the person's latest words want an answer, not only something done: "tell me", "read me", "let me know", or a
+ * question that is no request. FriedLiver then shows the answer on the screen itself (bridgeRequests.ts showAnswer).
+ */
+export const wantsAnswer = (latest: string): boolean =>
+  /\b(?:tell|read|remind) me\b|\blet me know\b|\bread (?:it|them|that) (?:out|back|to me|aloud)\b/i.test(latest) ||
+  latest.replace(/https?:\/\/\S+/g, (u) => (u.endsWith('?') ? '?' : '')).split(/(?<=[.!?])\s+|\n+/).some((s) => s.trim().endsWith('?') && !PLEASE.test(s.trim()));
+
+/** An agent's last message as a card: its first paragraphs that fit whole, else the start of the first; '' when there is nothing to show. */
+export function answerCard(reply: string): string {
+  const paragraphs = reply
+    .replace(/\r\n?/g, '\n')
+    .replace(/^ {0,3}(?:```|~~~)[^\n]*$/gm, '')
+    .replace(/^ {0,3}#{1,6} +(.*)$/gm, '**$1**')
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\t/g, ' ')
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  let card = '';
+  for (const p of paragraphs) {
+    const more = card ? `${card}\n${p}` : p;
+    if (!parseSay({ text: more })) break;
+    card = more;
+  }
+  if (card || !paragraphs.length) return card;
+  const start = paragraphs[0].split('\n').slice(0, SAY_LIMITS.lines).join('\n').slice(0, SAY_LIMITS.text - 1);
+  const cut = `${start.replace(/\s+\S*$/, '')}…`;
+  return parseSay({ text: cut }) ? cut : '';
+}
+
 /**
  * Markdown-lite to runs: `**bold**`, `` `code` `` (nothing is formatted inside code) and line breaks; a marker without
  * its pair is plain text. Spaces are kept; empty runs are dropped.

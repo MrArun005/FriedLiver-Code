@@ -1,0 +1,180 @@
+// What FriedLiver does by itself when an agent ends its turn (shared/unchecked.ts, bridgeRequests.ts, core.ts): the
+// agent is told, once, when the last thing seen in an app says otherwise; an answer to a question is shown on screen.
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { SystemHost } from '../src/host/bridgeRequests';
+import type { AgentCore } from '../src/host/core';
+import type { Prepared } from '../src/host/system';
+import type { SystemCall } from '../src/bridge/protocol';
+import type { BridgeItem } from '../src/shared/model';
+import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
+import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
+import { admits, newTurn, noteStep, unchecked, type DoneStep } from '../src/shared/unchecked';
+import { disposeCores, makeCore, tmpDir } from './helpers';
+
+const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
+const after = (...steps: DoneStep[]) => {
+  const turn = newTurn();
+  for (const s of steps) noteStep(turn, s);
+  return unchecked(turn, 'Save it', () => true);
+};
+const NOTHING = 'Not confirmed: Pressed Ctrl+S in Sheet, but nothing in Sheet\'s window changed afterwards, so it may not have worked. Read the window again to check before the next step.';
+const CLICKED = 'Done: Click an unnamed area at (3, 4) in Sheet. Take a new screenshot (system_screenshot_window) before the next step: what is on screen has likely changed.';
+const FINE = 'Pressed Ctrl+S in Sheet. Sheet\'s window now (up to date: act on these ids without reading it again):\n\n#0.1 text "Take a new screenshot. Not confirmed: x"';
+
+describe('what is still open when the turn ends', () => {
+  it('a step that was not confirmed, or that nobody looked at; nothing when all was', () => {
+    expect(after(step('system_ui_keys', NOTHING))).toBe('FriedLiver checked: your last step in Sheet had no effect it could see. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “Save it”');
+    expect(after(step('system_ui_plan', 'Done: all 3 steps in Sheet. The window reads the same as before them: check below that this is what was wanted.\n\nSheet\'s window now:'))).toMatch(/no effect/);
+    expect(after(step('system_ui_type', 'Not done: 3 characters were typed in Sheet, but nothing in its window changed.'))).toMatch(/no effect/);
+    expect(after(step('system_ui_point', CLICKED))).toMatch(/was not looked at/);
+    expect(after()).toBeUndefined();
+    // The window's own words after FriedLiver's never open or close anything.
+    expect(after(step('system_ui_keys', FINE))).toBeUndefined();
+  });
+
+  it('closes with a look or a step that is confirmed; what was seen not to work, only at that same app', () => {
+    const look = step('system_ui_read', 'What Sheet\'s window shows');
+    expect(after(step('system_ui_keys', NOTHING), look)).toBeUndefined();
+    expect(after(step('system_ui_keys', NOTHING), step('system_ui_keys', FINE))).toBeUndefined();
+    expect(after(step('system_ui_keys', NOTHING), step('system_ui_read', 'What Mail\'s window shows', { target: 'app:Mail' }))).toMatch(/no effect/);
+    expect(after(step('system_ui_keys', NOTHING), step('system_screen', 'The whole screen', { target: '' }))).toBeUndefined();
+    expect(after(step('system_ui_keys', NOTHING), step('system_apps', '{}', { target: '' }))).toMatch(/no effect/);
+    // A dialog under another app name: any look will do for a step that only was not looked at.
+    expect(after(step('system_ui_point', CLICKED), step('system_screenshot_window', 'Screenshot', { target: 'app:Other' }))).toBeUndefined();
+    expect(after(step('system_ui_point', CLICKED), step('system_apps', '{}', { target: '' }))).toBeUndefined();
+  });
+
+  it('a file named in a Save box that is not there; not one that is, nor one in a folder that is not', () => {
+    const turn = newTurn();
+    noteStep(turn, step('system_ui_plan', FINE, { wrote: ['/w/wrong/a.csv', '/w/b.csv'] }));
+    expect(unchecked(turn, '', (f) => f === '/w')).toMatch(/^FriedLiver checked: there is no file \/w\/b\.csv\./);
+    expect(unchecked(turn, '', () => true)).toBeUndefined();
+    expect(unchecked(turn, '', () => false)).toBeUndefined();
+    const win = newTurn();
+    noteStep(win, step('system_ui_act', FINE, { wrote: ['C:\\w\\b.csv'] }));
+    expect(unchecked(win, '', (f) => f === 'C:\\w')).toContain('C:\\w\\b.csv');
+    const words = newTurn();
+    noteStep(words, step('system_ui_type', FINE, { wrote: ['and/or tomorrow.'] }));
+    expect(words.file).toBeUndefined();
+  });
+
+  it('an agent that says it is not done, or asks, is left alone', () => {
+    for (const s of ["I couldn't finish this. The dialog is open.", 'It is not saved yet.', 'Should I go on?', '']) expect(admits(s), s).toBe(true);
+    for (const s of ['The table is saved.\n\nI did not reopen the file, and could not check its size.', 'Done.']) expect(admits(s), s).toBe(false);
+  });
+});
+
+describe('an answer for the screen', () => {
+  it('is wanted by a question, not by a request put as one', () => {
+    for (const s of ['How long do I have to return it?', 'Find the opening hours and tell me.', 'Search it and read me the forecast.', 'Can you look at http://127.0.0.1/x/? What does it cost?', 'Let me know when it is done']) expect(wantsAnswer(s), s).toBe(true);
+    for (const s of ['Can you rename these files?', 'Save it as a CSV.', 'Could you fix the typo? Thanks.', 'Open http://127.0.0.1/a?b=1 and buy the lamp.']) expect(wantsAnswer(s), s).toBe(false);
+  });
+
+  it('is what fits of the last message, always one the overlay takes', () => {
+    expect(answerCard('Tomorrow\'s forecast:\n\n**31°C**, light [rain](https://x.test/a).\n\n- today: 29°C')).toBe('Tomorrow\'s forecast:\n**31°C**, light rain.\n- today: 29°C');
+    expect(answerCard(`**30 days**.\n\n${'More about it. '.repeat(40)}`)).toBe('**30 days**.');
+    const long = answerCard('word '.repeat(200));
+    expect(long).toMatch(/word…$/);
+    expect(parseSay({ text: long })).not.toBeNull();
+    expect(answerCard('  \n\n')).toBe('');
+  });
+});
+
+/** A turn of a scripted agent (fixtures/scenarioAgent.mjs) against a stand-in for app control. */
+describe('through a chat', () => {
+  let server: Server;
+  let core: AgentCore;
+  let chatId = '';
+  /** What the agent does at each prompt, in order, and the prompts it got. */
+  let script: ((text: string) => Promise<string>)[] = [];
+  let prompts: string[] = [];
+  let answers: (call: SystemCall) => string = () => 'done';
+  let shown: string[] = [];
+  let paused: string | undefined;
+  const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+  const system: SystemHost = {
+    settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+    paused: () => paused,
+    prepare: async (call): Promise<Prepared> => ({
+      tool: call.tool, target: 'app' in call ? `app:${call.app}` : '', text: call.tool === 'system_ui_say' ? `Show on the screen: “${call.text}”` : 'x', summary: `Do ${call.tool}`, risk: 'none',
+      run: async () => (call.tool === 'system_ui_say' && shown.push(call.text), answers(call)),
+    }),
+    audit: () => {},
+    done: () => {},
+  };
+  const act = (call: SystemCall) => core.bridgeCall(chatId, call, new AbortController().signal);
+  const keys: SystemCall = { tool: 'system_ui_keys', app: 'Sheet', keys: 'ctrl+s' };
+  const items = () => core.chat(chatId)!.items;
+
+  beforeAll(async () => {
+    server = createServer((rq, rs) => {
+      let body = '';
+      rq.on('data', (d) => (body += d)).on('end', async () => {
+        const { text } = JSON.parse(body) as { text: string };
+        prompts.push(text);
+        rs.end(JSON.stringify({ say: await script.shift()!(text) }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    process.env.FL_SCENARIO_PLANNER = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const agent = path.join(__dirname, 'fixtures', 'scenarioAgent.mjs');
+    core = makeCore(tmpDir('fl-unchecked-'), { agentCommand: () => ({ command: process.execPath, args: [agent] }), system });
+  });
+  afterAll(async () => {
+    delete process.env.FL_SCENARIO_PLANNER;
+    await disposeCores();
+    server.close();
+  });
+  async function turn(said: string, ...agent: (() => Promise<string>)[]): Promise<void> {
+    chatId = (await core.createChat('claude')).id;
+    [script, prompts, shown] = [agent, [], []];
+    await core.send(chatId, said);
+  }
+
+  it('tells the agent once, in the same turn, and says so in the chat', async () => {
+    answers = () => NOTHING;
+    await turn('Save it', async () => (await act(keys), 'It is saved.'), async () => (await act(keys), 'It is saved now.'));
+    expect(prompts).toEqual(['Save it', expect.stringMatching(/^FriedLiver checked: your last step in Sheet had no effect/)]);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.']);
+    expect(core.chat(chatId)!.busy).toBe(false);
+  });
+
+  it('takes no more turns when all was confirmed, when the agent says it failed, or when app control was stopped', async () => {
+    answers = () => FINE;
+    await turn('Save it', async () => (await act(keys), 'It is saved.'));
+    expect(prompts).toHaveLength(1);
+    answers = () => NOTHING;
+    await turn('Save it', async () => (await act(keys), 'I could not save it.'));
+    expect(prompts).toHaveLength(1);
+    await turn('Save it', async () => (await act(keys), (paused = 'Stopped by the person.'), 'It is saved.'));
+    paused = undefined;
+    expect(prompts).toHaveLength(1);
+  });
+
+  it('shows the answer to a question on the screen, once, and only what was shown is said to be', async () => {
+    answers = (c) => (c.tool === 'system_ui_say' ? 'Shown on the screen for 20 seconds.' : FINE);
+    const read: SystemCall = { tool: 'system_ui_read', app: 'Sheet' };
+    const says = () => items().filter((i): i is BridgeItem => i.kind === 'bridge' && i.tool === 'system_ui_say');
+    await turn('What is the total?', async () => (await act(read), 'The total is 42.'));
+    expect(shown).toEqual(['The total is 42.']);
+    expect(says()).toMatchObject([{ state: 'allowed', auto: 'FriedLiver', text: 'Show on the screen: “The total is 42.”' }]);
+    // The agent showed it itself; nobody asked anything; no app was used; a secret.
+    await turn('What is the total?', async () => (await act(read), await act({ tool: 'system_ui_say', text: '42' }), 'The total is 42.'));
+    expect(shown).toEqual(['42']);
+    // Progress shown on the way is not the answer.
+    await turn('What is the total?', async () => (await act({ tool: 'system_ui_say', text: 'Looking' }), await act(read), 'The total is 42.'));
+    expect(shown).toEqual(['Looking', 'The total is 42.']);
+    await turn('Sort the sheet.', async () => (await act(read), 'Sorted.'));
+    expect(shown).toEqual([]);
+    await turn('What is 6 times 7?', async () => '42.');
+    expect(shown).toEqual([]);
+    await turn('What is the key in the sheet?', async () => (await act(read), 'password: hunter2hunter2'));
+    expect(shown).toEqual([]);
+    answers = (c) => (c.tool === 'system_ui_say' ? 'Nothing was shown: off.' : FINE);
+    await turn('What is the total?', async () => (await act(read), 'The total is 42.'));
+    expect(says()).toEqual([]);
+  });
+});

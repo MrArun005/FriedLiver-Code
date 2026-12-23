@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { ExpectTarget } from './browser';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
 import { chatRef } from '../shared/names';
@@ -23,6 +24,9 @@ import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } fro
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
+import { redactSecrets } from '../shared/redact';
+import { answerCard, wantsAnswer } from '../shared/say';
+import { admits, newTurn, noteStep, unchecked, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -170,6 +174,10 @@ export interface SystemHost {
   meter?(chatId: string, line: string, percent: number | undefined): void;
 }
 
+/** How long the answer FriedLiver shows by itself stays: long enough to be seen by someone who was not waiting for it. */
+const ANSWER_SECONDS = 20;
+/** The turn is held open for it no longer than this. */
+const SAY_WAIT_MS = 6000;
 /** What the agent is told when the person did not continue past their budget. */
 export const BUDGET_STOPPED =
   "The person paused app control at their budget (friedliver.system.budget) and did not continue. Stop here: tell them in the chat what is done and what is left. The task and their draft are kept; they can continue later.";
@@ -230,6 +238,8 @@ export class BridgeRequests {
   private readonly readRate = new RateLimit(SYSTEM_LIMITS.readsPerMinute);
   /** When a chat should look something up instead of trying again (shared/research.ts): a note on its next window read. */
   private readonly stuck = new StuckWatch();
+  /** What each chat's running turn did in apps, and what of it is still open (shared/unchecked.ts). */
+  private readonly turns = new Map<string, TurnCheck>();
   /** What each chat's app-control session used, against the person's budget (usageMeter.ts). */
   private readonly meter = new UsageMeter();
   /**
@@ -942,6 +952,8 @@ export class BridgeRequests {
     now.follows?.(prepared);
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
+    const turn = this.turns.get(meterKey);
+    const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
     try {
       text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
     } catch (err) {
@@ -949,6 +961,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, text, wrote });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
@@ -1073,6 +1086,49 @@ export class BridgeRequests {
     for (const p of [...this.pending.values()]) p.resolve('denied');
   }
 
+  /** A chat's turn starts: nothing done in apps yet. */
+  turnBegan(chatId: string): void {
+    this.turns.set(chatId, newTurn());
+  }
+
+  /**
+   * The agent ended its turn with `last`: the line it is told when the last thing FriedLiver saw in an app says
+   * otherwise, or was never looked at. Once a turn; nothing when all was confirmed, when it says itself that it is not
+   * done or asks something, or when the person stopped it or sent something new.
+   */
+  unchecked(chatId: string, last: string): string | undefined {
+    const turn = this.turns.get(chatId);
+    if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
+    const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync);
+    if (line) turn.told = true;
+    return line;
+  }
+
+  /**
+   * The person asked something and the agent answered it in the chat, after working in an app: FriedLiver shows the
+   * answer on the screen too, where the person is looking, and says so with a card in the chat. No step of the agent's:
+   * it was told to do this itself and mostly did not (2026-12-23). Never a secret, nor once app control is stopped.
+   */
+  async showAnswer(chatId: string, last: string): Promise<void> {
+    const turn = this.turns.get(chatId);
+    const sys = this.host.system;
+    if (!sys || !turn?.apps || turn.shown || this.host.policy() === 'off' || sys.paused?.()) return;
+    const settings = sys.settings();
+    if (!settings.enabled || !settings.tools.system_ui_say || !wantsAnswer(this.latestWords(this.chat(chatId)))) return;
+    const text = answerCard(last);
+    if (!text || redactSecrets(text) !== text) return;
+    try {
+      const card = await sys.prepare({ tool: 'system_ui_say', text, seconds: ANSWER_SECONDS });
+      const late = new Promise<string>((r) => setTimeout(() => r(''), SAY_WAIT_MS).unref?.());
+      if (!(await Promise.race([card.run(AbortSignal.timeout(SAY_WAIT_MS)), late])).startsWith('Shown')) return;
+      turn.shown = true;
+      const item: BridgeItem = { kind: 'bridge', requestId: this.host.id('bridge'), tool: 'system_ui_say', target: { system: '' }, text: card.text, state: 'allowed', auto: 'FriedLiver' };
+      this.host.dispatch({ t: 'items', chatId, items: [item], at: Date.now() });
+    } catch {
+      // The answer is in the chat.
+    }
+  }
+
   forget(chatId: string): void {
     this.settle(chatId, true);
     this.remote.delete(chatId);
@@ -1083,6 +1139,7 @@ export class BridgeRequests {
     this.readRate.forget(chatId);
     this.meter.forget(chatId);
     this.stuck.forget(chatId);
+    this.turns.delete(chatId);
     this.waits.delete(chatId);
     this.sentBack.delete(chatId);
   }
