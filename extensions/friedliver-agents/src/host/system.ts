@@ -3638,7 +3638,7 @@ export class SystemControl {
         const suspected = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         // The words on a control and around it are a suspicion: what the step really does decides (consequence.ts). Not in
         // a dialog, whose question is what its button answers, nor for a window being closed or an app of secrets.
-        const prepares = call.action !== 'focus' && !question && closing !== 'window' && (suspected === 'money' || suspected === 'caution' || suspected === 'send') && settingsRisk(app.name, label) === 'none' && onlyPrepares({ how: call.action, role, name: label, form: await this.formAround(app.pid, call.id) });
+        const prepares = call.action !== 'focus' && !question && closing !== 'window' && (suspected === 'money' || suspected === 'caution' || suspected === 'send') && settingsRisk(app.name, label) === 'none' && onlyPrepares({ how: call.action, role, name: label, ...(call.action === 'set_value' ? { value: call.value } : {}), ...(await this.formAround(app.pid, call.id)) });
         const risk = prepares ? appRisk(app.name) : suspected;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
@@ -4148,23 +4148,24 @@ export class SystemControl {
     return submitRisk(tidyNodes(v.nodes ?? []), role, name);
   }
 
-  /** The form or the part of the page a control stands in: up to where there is a button beside it. Null when it cannot be read whole. */
-  private async formAround(pid: number, id: string): Promise<UiNode[] | null> {
+  /** The form or the part of the page a control stands in: up to where there is a button beside it, and the page's words. Null when it cannot be read whole. */
+  private async formAround(pid: number, id: string): Promise<{ form: UiNode[] | null; page: string }> {
     let v: { nodes?: UiNode[]; truncated?: boolean };
     try {
       v = await this.ui<{ nodes?: UiNode[]; truncated?: boolean }>(['read', String(pid), '-', '0', '60', '2500'], new AbortController().signal);
     } catch {
-      return null;
+      return { form: null, page: '' };
     }
     const nodes = (v.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
-    if (v.truncated || !nodes.some((n) => n.id === id)) return null;
+    if (v.truncated || !nodes.some((n) => n.id === id)) return { form: null, page: '' };
+    const page = nodes.map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
     const parts = id.split('.');
     const others = (top: string) => nodes.filter((n) => n.id.startsWith(`${top}.`) && n.id !== id && !n.id.startsWith(`${id}.`) && !id.startsWith(`${n.id}.`));
     for (let up = 1; parts.length - up >= 2; up++) {
       const near = others(parts.slice(0, parts.length - up).join('.'));
-      if (near.some((n) => n.role === 'button')) return near;
+      if (near.some((n) => n.role === 'button')) return { form: near, page };
     }
-    return others(parts.slice(0, 2).join('.'));
+    return { form: others(parts.slice(0, 2).join('.')), page };
   }
 
   /** Whether anything of the app's window (in a browser, of its page) can be read. */

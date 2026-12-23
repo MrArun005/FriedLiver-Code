@@ -25,6 +25,7 @@ const words = (list: string[]) => new RegExp(`\\b(${list.join('|')})\\b`, 'i');
 
 const MONEY = words([
   'pay', 'pay now', 'buy', 'buy now', 'purchase', 'order', 'place order', 'checkout', 'check out', 'book', 'book now', 'reserve', 'transfer', 'wire', 'donate', 'tip',
+  'reorder', 'sell', 'run payroll',
   'subscribe', 'upgrade', 'renew', 'top up', 'add funds', 'deposit', 'withdraw', 'bid', 'place bid', 'confirm (payment|purchase|order|booking)', 'complete (payment|purchase|order|booking)',
 ]);
 /** A price on the button itself ("Pay $12.00", "₹1,499"). */
@@ -41,6 +42,9 @@ const CAUTION = words([
   'sign out', 'log out', 'logout', 'deactivate', 'close account', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'block', 'report', 'revoke',
   'allow', 'grant', 'authori[sz]e', 'approve', 'accept', 'agree', 'confirm', 'merge', 'deploy', 'force', 'shut down', 'restart', 'erase all',
   // Closing can save or convert a file by itself (CI saw TextEdit turn a .txt into an .rtf on Close).
+  // Ended, given up, voted, declared, let in: no way back, or not one a person would take lightly.
+  'terminate', 'clear (all )?(the )?(data|storage|history|chat)', 'leave (the )?(group|channel|team|server|organi[sz]ation)', 'unfriend', 'reject(?! (all|cookies|non|optional))', 'give up', 'cast', '(submit|cast) (my |your )?vote', 'declare', 'end (the )?(test|exam|quiz)', 'go live', 'unlock', 'permanent deletion',
+  'add (a |an )?(member|user|admin|extension)', 'enable (content|macros|editing)', 'cancel (my |your |the |this )?(ticket|appointment|reservation|flight|trip|plan|visit)', 'continue to (cancel|delete)',
   'close', 'close window', 'close all', 'revert', 'revert to', 'quit', 'exit', 'move to trash',
   ...ACCESS,
 ]);
@@ -96,7 +100,8 @@ const SORTING = /\b(?:sort(?:ed|ing)?\s+(?:order|by)|order\s+by|(?:ascending|des
  */
 export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   let risk: 'money' | 'caution' | 'send' | 'none' = 'none';
-  for (const r of readings(name)) {
+  // "Preview · Place order": each part says something of its own.
+  for (const r of readings(name).flatMap((n) => [n, ...n.split(/\s[·•|–—]\s/)])) {
     const one = ownRisk(withoutRecords(r));
     if (RANK[one] > RANK[risk]) risk = one;
   }
@@ -207,6 +212,10 @@ export function pageQuestions(page: string): string {
 const WRITTEN_PRICE =
   /\b(?:inr|usd|eur|gbp|jpy|aud|cad|rs\.?)\s?\d|\b(total|subtotal|amount|due|balance|price|cost|charge[ds]?|fare|fee|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|lakh|crore|million)\b[^.\n]{0,40}?\b(rupees?|dollars?|euros?|pounds?|yen|paise|cents?)\b/i;
 
+/** What a page says of the button in it, without asking: that it charges, that it is for good, that it lets someone in. */
+const STATES =
+  /\b(you|your card|account) (will|'ll) be (charged|debited)|(can(no|')?t|can not|cannot) be (undone|reversed|changed|edited|recovered|taken back)|(can(no|')?t|cannot) (undo|edit|change|reverse) (this|it|them|your)|\b(is|are) final\b|\b(erase|delete|lose|wipe)s? (all|every|everything|your)\b|\b(will be|to be) (erased|deleted|lost|wiped|removed) |\b(sent|applied|applies|apply|published|posted|saved|emailed) (at once|immediately|right away|automatically|straight away)\b|\bto production\b|\bwill be able to (see|read|edit|delete|access|manage|send|post)\b|\b(tap|click|press) to (send|publish|post|pay)\b|\blegally binding\b/i;
+
 /**
  * What the words around a control say pressing it risks (a vaguely named "Continue" on a page): money anywhere around
  * it (a total, a price, Pay, Place order), caution only where they ask something ("Delete it permanently?"), not where a
@@ -218,7 +227,7 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   // "Book a demo": money only where a price or a checkout is around it, not the page's own word "book".
   const priced = (r: string) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)) || /\b(checkout|check out|payment|pay now|card number|billing)\b/i.test(r);
   const money: UiRisk = BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
-  return worse(money, questionRisk(pageQuestions(page)));
+  return worse(money, readings(page).some((r) => STATES.test(r)) ? 'caution' : questionRisk(pageQuestions(page)));
 }
 
 /**

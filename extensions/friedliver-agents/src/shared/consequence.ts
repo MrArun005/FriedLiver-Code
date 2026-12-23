@@ -1,59 +1,83 @@
 // What doing something to a control really does. The words on it and around it (appControlMode.ts) only raise a suspicion:
-// "Order notes" has a money word and spends nothing. A suspected step is looked at for what it is: the action, the kind
-// of control, its name read as a sentence, and the form it stands in. Only a step that plainly prepares, chooses, moves
-// about or backs out is let off; whatever is not plainly that keeps its suspicion. It never raises a risk and never
-// lets off what may commit by itself: a switch, a slider, a page that says it acts at once, a form that could not be
-// read. Pure, for system.ts and the tests.
+// "Order notes" has a money word and spends nothing. A suspected step is let off only where it is shown to prepare,
+// choose, look or back out, and the whole of its name says so. Where it stands in a page or what kind of control it says
+// it is never clears a risk that its own name has: a page can call its pay button a tab (an independent review found 69
+// such ways through a first version, 2026-12-23; test/riskAttacks.ts). Whatever is not plainly harmless keeps its
+// suspicion; nothing here raises one. Pure, for system.ts and the tests.
 import { controlRisk } from './appControlMode';
-import { readable } from './readText';
+import { backsOut, readable } from './readText';
 
 export interface Suspect {
   how: 'press' | 'set_value' | 'select';
   role: string;
   name: string;
-  /** The form or the part of the page it stands in, itself left out; null when that could not be read whole. */
-  form: readonly { role: string; name: string; value?: string }[] | null;
+  value?: string;
+  /** The form or the part of the page it stands in, itself left out; null when the page could not be read whole. */
+  form: readonly Near[] | null;
+  /** All the words of the page. */
+  page: string;
+}
+export interface Near {
+  role: string;
+  name: string;
+  value?: string;
 }
 
-/** Said of what happens by itself, with no further press. */
-const BY_ITSELF = /\b(as soon as|automatic(ally)?|at once|immediately|instantly|right away|straight away|without (any )?(further|more|another)|once (it|the code|you).{0,20}\b(enter(ed)?|select(ed)?|chosen|choose|typed?)|(goes|go) through|one[- ](click|tap)|1-click)\b/i;
+/** Said of what happens by itself, or by this very press. Beside the rules below, never instead of them: words can always be put another way. */
+const BY_ITSELF =
+  /\b(as soon as|automatic(ally)?|at once|immediately|instantly|right away|straight away|saved as you|on selection|when selected|without (any )?(further|more|another)|once (it|the code|you)\b.{0,20}\b(enter(ed)?|select(ed)?|chosen|choose|typed?)|(goes|go) through|one[- ](click|tap)|1-click|(pressing|clicking|tapping|choosing|selecting|ticking|picking|entering|changing|dismissing) (?!from\b)|on (change|press|entry)|when (you|it|the)\b.{0,20}\b(pick|choose|select|press|tap|type|enter|match(es)?)|press (a|the|any)\b|(we|you will be|you'll be|is|are) charged?|if you (choose|select|press|click|tap|say|decline|dismiss|cancel))\b/i;
 /** A code whose last digit often sends it. */
-const CODE = /\b(otp|one[- ]time|passcode|verification code|security code|(\d|four|six)[- ]digit|code to (pay|confirm|approve|authori[sz]e))\b/i;
-const WRITES = /^(text field|text area|search field|document|entry|editor|stepper|combo box)$/;
-/** Chosen among others, or ticked: what is chosen is taken when the form is handed in. */
-const CHOOSES = /^(radio button|checkbox)$/;
-const GOES = /^(link|tab)$/;
+const CODE = /\b(otp|tan|one[- ]time|passcode|verification code|security code|(\d|four|six)[- ]digit|(?<!\b(discount|promo|promotion|promotional|coupon|voucher|gift|offer|post|postal|zip|country|area) )code|(type|enter|write) .{1,20} to)\b/i;
+const WRITES = /^(text field|text area|search field|document|entry|editor|stepper)$/;
+const A_PRICE = /(?:[$€£₹¥]|\b(?:rs\.?|inr|usd|eur|gbp|aud|cad|jpy)\b)\s?\d[\d.,]*|\b\d[\d.,]*\s?(?:[$€£₹¥]|(?:inr|usd|eur|gbp|aud|cad|jpy)\b)/gi;
 
-/** Backs out, tidies the screen, or keeps something for later. */
-const BACKS_OUT = /^(cancel|no|no,? thanks?( you)?|not now|maybe later|dismiss|(go )?back( to .{1,40})?|keep (shopping|editing|it)|save (as )?(a )?draft|save for later|(remove|clear|reset) (all )?(the )?(filters?|search|sorting|selection)|review (your |my |the )?(order|booking|basket|cart|details)|preview( .{1,40})?|(sort|filter|group)(ed)? (by )?.{1,40})$/i;
-/** What a "Cancel" does cancel, where something is asked: then it is no way out. */
-const CANCELS = /\bcancel(ling|led)?\s+(your |the |this |my )?(order|subscription|booking|reservation|membership|plan|account|payment|appointment|trip|ticket)\b/i;
-/** A question, a heading or a thing to read. */
-const READS = /^(how|what|why|when|where|who|which|should|can|could|is|are|do|does|did|about|guide|help|learn|read|more about|frequently)\b|\b(terms|policy|policies|guide|help|faqs?|protection|information|rights|rules|explained)$/i;
-/** "Book a table", "Report a problem": one of many, chosen on the page this opens. "Book table" is this one. */
-const OPENS_A_PAGE = /^(book|reserve|report|order|request|make|find|write|start|open|schedule) (an?|your next) .{2,40}$/i;
-/** Begins with what it does, or says it does it now. */
-const COMMANDS = /^(pay|buy|purchase|order|place|book|reserve|confirm|complete|finish|check ?out|proceed|subscribe|upgrade|renew|donate|transfer|send|bid|tip|top up|add funds|withdraw|deposit|delete|remove|erase|cancel|close|unsubscribe|accept|agree|allow|approve|authori[sz]e|grant|revoke|install|uninstall|start|get|yes|ok|continue|submit|post|publish|share|sign out|log ?out|make|change|empty|reset|restore|replace)\b|\bnow\b/i;
-
-/** A button that hands the form in: what was written and chosen counts from then on, not before. */
-const handsIn = (n: { role: string; name: string }): boolean => {
-  const name = readable(n.name).trim();
-  return /^(button|push button)$/.test(n.role) && !BACKS_OUT.test(name) && (controlRisk(name) !== 'none' || /^(continue|next|submit|save|apply|create|review|proceed|finish|done|register|sign up)\b/i.test(name));
+/** Each of these is the whole of a name. */
+const WHOLE = {
+  /** Keeps it for later, or goes back a page. */
+  later: /^(save (as )?(a )?draft|save for later|keep shopping|(go )?back( to (the |your |my )?(basket|cart|bag|shop|results|search|home|list|inbox|overview|menu|previous page))?)$/i,
+  /** How a list is shown. */
+  view: /^((remove|clear|reset) (all )?(the )?(filters?|search|sorting)|(sort|filter|group) by [a-z ]{1,16}\b(date|time|price|name|amount|status|type|number|total|size))$/i,
+  /** A look at it, before anything is handed in. */
+  look: /^review (your |my |the )?(order|booking|basket|cart|details)$/i,
+  /** A question's title, a text to read. */
+  reads: /^((how|what|why|when|where|should)( [\w'-]+){2,14}\??|(purchase|sales?|payments?|bookings?|cancellation|refunds?|delivery|orders?|subscription) (terms|policy|conditions|rules|rights|guide|help|protection|information)|report an? (problem|issue|bug|error))$/i,
+  /** One of many, chosen on the page it opens. "Book table" is this one, and "Order a refill" may be. */
+  opens: /^(book|reserve) an? [a-z]+( [a-z]+)?$/i,
+  /** What to pay with, not paying. */
+  method: /^(pay (by|with|on|in|using|at) [\w .*•-]{2,40}|pay later|bank transfer|wire transfer|direct debit|(credit|debit) card)$/i,
+  /** Agreeing to a text, in a form that is handed in after. */
+  agrees: /^(i |we )?(have read and |confirm (that )?i have read and )?(agree|accept)( to| with)? (the |your |our |all )?([\w&' ]{0,40}\b)?(terms|conditions|policy|policies|rules|agreement)( (of|and|&) [\w&' ]{2,40})?\.?$/i,
 };
+
+const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
+/** What its name says it does, the prices in it left out: "Desk lamp £24.99" says nothing, "Pay £49.00" says pay. */
+const says = (name: string) => controlRisk(name.replace(A_PRICE, ' '));
+/** A button that hands the form in: what was written and chosen counts from then on, not before. */
+const handsIn = (n: Near): boolean => isButton(n) && !backsOut(readable(n.name)) && !Object.values(WHOLE).some((w) => w.test(readable(n.name).trim())) && (controlRisk(n.name) !== 'none' || /^(continue|next|submit|create|proceed|finish|register|sign up)\b/i.test(readable(n.name).trim()));
 
 /** Whether a step that looked like paying, sending, deleting or granting only prepares it, or has nothing to do with it. */
 export function onlyPrepares(s: Suspect): boolean {
   const name = readable(s.name).trim();
-  if (!name || !s.form) return false;
-  const said = s.form.map((n) => readable([n.name, n.value].filter(Boolean).join(' '))).join(' · ');
-  if (BY_ITSELF.test(name) || BY_ITSELF.test(said)) return false;
-  const own = controlRisk(name);
-  if (WRITES.test(s.role) && s.how === 'set_value') return !CODE.test(name);
-  if (CHOOSES.test(s.role)) return s.form.some(handsIn);
-  // A list's choice, where its list and what hands the form in are both there. Never one that itself deletes or grants.
-  if (s.role === 'menu item') return s.how === 'select' && own !== 'caution' && own !== 'send' && s.form.some((n) => /^(combo box|popup)$/.test(n.role)) && s.form.some(handsIn);
-  if (s.role === 'tab') return true;
-  if (BACKS_OUT.test(name)) return !(/^(cancel|no)$/i.test(name) && CANCELS.test(said));
-  if (GOES.test(s.role)) return READS.test(name) || OPENS_A_PAGE.test(name) || !COMMANDS.test(name);
+  if (!name || !s.form || BY_ITSELF.test(name) || BY_ITSELF.test(readable(s.page))) return false;
+  const own = says(s.name);
+  // Writing is taken when the form is handed in. A line break may be the Return that does that, and a list may save itself.
+  if (s.how === 'set_value') return WRITES.test(s.role) && !CODE.test(name) && !/[\r\n]/.test(s.value ?? '');
+  const chosen = s.role === 'radio button' || s.role === 'checkbox' || (s.role === 'menu item' && s.how === 'select' && s.form.some((n) => /^(combo box|popup)$/.test(n.role)));
+  if (chosen) {
+    if (!s.form.some(handsIn)) return false;
+    return own === 'none' || (own === 'money' && WHOLE.method.test(name)) || (own === 'caution' && WHOLE.agrees.test(name));
+  }
+  if (isButton(s)) {
+    if (WHOLE.later.test(name) || WHOLE.view.test(name) || WHOLE.look.test(name)) return true;
+    // A way out is one where there is something to get out of: the button beside it that does it.
+    return backsOut(name) && !CANCELS.test(readable(s.page)) && s.form.some((n) => isButton(n) && !backsOut(readable(n.name)) && says(n.name) !== 'none');
+  }
+  if (s.role === 'link' || s.role === 'tab') {
+    // Only the price in it was suspicious: a thing for sale, not its sale.
+    if (own === 'none' && controlRisk(s.name) !== 'none') return true;
+    return s.role === 'link' && (WHOLE.reads.test(name) || WHOLE.opens.test(name));
+  }
   return false;
 }
+/** What a "Cancel" may be of: then it is no way out. */
+const CANCELS = /\bcancel(l?ing|l?ed|lation)?\s+(of )?(your |the |this |my )?\w*\s?(order|subscription|booking|reservation|membership|plan|account|payment|appointment|trip|ticket|flight|table|visit)\b/i;
