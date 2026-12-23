@@ -60,7 +60,7 @@ const NARROWS = /^((min(imum)?|max(imum)?|lowest|highest)\.? (price|budget|rent)
 /** What its name says it does, the prices in it left out: "Desk lamp £24.99" says nothing, "Pay £49.00" says pay. */
 const says = (name: string) => controlRisk(name.replace(A_PRICE, ' '));
 /** A button that hands the form in: what was written and chosen counts from then on, not before. */
-const handsIn = (n: Near): boolean => isButton(n) && !backsOut(readable(n.name)) && !Object.values(WHOLE).some((w) => w.test(readable(n.name).trim())) && (controlRisk(n.name) !== 'none' || /^(continue|next|submit|create|proceed|finish|register|sign up)\b/i.test(readable(n.name).trim()));
+export const handsIn = (n: Near): boolean => isButton(n) && !backsOut(readable(n.name)) && !Object.values(WHOLE).some((w) => w.test(readable(n.name).trim())) && (controlRisk(n.name) !== 'none' || /^(continue|next|submit|create|proceed|finish|register|sign up)\b/i.test(readable(n.name).trim()));
 
 /**
  * A link or a tab where nothing is filled in, priced or said to happen has nothing to commit with: it goes somewhere.
@@ -89,6 +89,8 @@ export interface InWindow {
   composer: boolean;
   /** There is more than the control itself: what was read is a window, not an app that shows nothing of it. */
   more: boolean;
+  /** A calculator: a button for each of the ten digits. */
+  reckons: boolean;
 }
 const COMPOSES = /^(text area|document|entry|editor)$/;
 export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string): InWindow {
@@ -99,6 +101,7 @@ export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string):
     written: fields.some((n) => !!n.value?.trim()),
     composer: fields.some((n) => COMPOSES.test(n.role)),
     more: nodes.some((n) => n.id !== id && n.role !== 'window' && !/^(web page|web area)$/.test(n.role) && !!n.name.trim()),
+    reckons: new Set(nodes.filter((n) => isButton(n) && /^\d$/.test(n.name.trim())).map((n) => n.name.trim())).size === 10,
   };
 }
 /**
@@ -200,13 +203,14 @@ const bareName = (name: string): string => name.replace(/\s*(…|\.{3}|\((\d+|(c
 /** Begins like a tool, and may hand something over: what a swap, a run or a check-in does is not in its name. */
 const HANDS_OVER = /^(swap|validate|verify|get|run|generate|check ?in|update total|follow|fetch)\b/i;
 const COMMITTING = /^(button|push button|switch|toggle button)$/;
+const RECKONS = /^(add|plus|subtract|minus|multiply( by)?|times|divide( by)?|equals?|clear( (entry|all))?|all clear|[ac]|ac|ce|backspace|delete|point|decimal( (point|separator))?|percent|negate|(positive )?negative|plus[- ]?minus|square( root)?|reciprocal|(left|right|open|close) parenthesis|memory (add|subtract|recall|clear|store)|pi|sine?|cos(ine)?|tan(gent)?|log(arithm)?|natural log|exponent(ial)?|power)$/i;
 const PASSIVE = /^(text field|text area|search field|document|entry|editor|heading|web page|web area|window|tab|slider|scroll ?bar|combo box|popup|stepper|title bar|tool ?bar|menu bar|menu)$/;
 /**
  * Whether a control may commit something for all FriedLiver can tell, asked when the agent did not say what the step does,
  * and beside money also when it did (`said`): anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
  * another app any button that is not one of those, and a link or a menu item nobody can place.
  */
-export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean; question?: string; said?: boolean }): boolean {
+export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean; question?: string; said?: boolean; reckons?: boolean }): boolean {
   const name = readable(o.name).trim();
   if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
   // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
@@ -223,6 +227,8 @@ export function mayCommit(o: { web: boolean; role: string; name: string; form: r
   if (backsOut(name) && !/^(back|go back|dismiss|not now|never ?mind|keep\b.*|zurück|retour|volver|voltar)$/i.test(name)) return /\bcancel/i.test(o.question ?? '') || CANCELS.test(said) || !(o.question || (o.form && toLeave(o.form)));
   // Said of something that runs on: a delivery skipped, a subscription paused.
   if (/^(skip|pause|change|dismiss|edit)$/i.test(name) && RUNS_ON.test(said)) return true;
+  // A calculator's other keys reckon, whatever the app is called. (A telephone's "Call" is none of them.)
+  if (!o.web && o.reckons && RECKONS.test(name)) return false;
   if (PLAIN.test(bareName(name)) || (!o.web && AT_HOME.test(bareName(name))) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
   return o.web || COMMITTING.test(o.role) || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
 }

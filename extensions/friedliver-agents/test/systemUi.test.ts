@@ -689,8 +689,10 @@ describe('SystemControl: inside an app, on Windows', () => {
     expect(await p.run(signal)).toMatch(/^Done: Press button “Save” in notepad/);
     // With the kind and name the card showed: the helper acts on that control, even if a tooltip moved its id (CI's
     // Character Map: a tooltip at the top put a label where the text field had been).
-    expect(ui()[1]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press', role: 'button', name: 'Save' } });
-    expect(ui()[1].data).not.toHaveProperty('value');
+    const acted = ui().filter((c) => c.script === PS.uiAct);
+    expect(acted).toHaveLength(1);
+    expect(acted[0]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press', role: 'button', name: 'Save' } });
+    expect(acted[0].data).not.toHaveProperty('value');
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).once).toBe(true);
   });
 

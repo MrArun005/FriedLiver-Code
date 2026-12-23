@@ -401,3 +401,30 @@ describe('the third round', () => {
     await asked(G, 'link', 'Post #12: Delete account', [text('Monday')], RO);
   });
 });
+
+// Found by reading the Windows desktop tests' own failures (2026-12-23), not the reviewer's.
+describe('what a "No" does is in the question', () => {
+  const ask = (dialog: string, name: string, effect?: Effect) =>
+    desk('notepad', { dialog, nodes: [{ id: '0.1.0', role: 'text', name: dialog }, button(name)] }).sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1.9', action: 'press', ...(effect ? { effect } : {}) });
+  const WORDS = [undefined, 'read_only', 'reversible', 'unknown'] as const;
+  it('to "Save changes?" it loses the work: asked, whatever the agent calls it', async () => {
+    for (const [q, name] of [['Do you want to save changes to a.txt?', 'No'], ['Do you want to save changes to a.txt?', "Don't Save"], ['Save changes before closing?', 'Discard'], ['Möchten Sie die Änderungen speichern?', 'Nein'], ['Möchten Sie die Änderungen speichern?', 'Nicht speichern'], ['Voulez-vous enregistrer les modifications ?', 'Ne pas enregistrer'], ['変更を保存しますか？', 'いいえ']])
+      for (const w of WORDS) expect((await ask(q, name, w)).risk, `${name} (${w})`).toBe('caution');
+  });
+  it('to "Replace it?" or "Delete 3 files?" it leaves everything as it is; the other answer is asked', async () => {
+    for (const q of ['keep.txt already exists. Do you want to replace it?', 'Delete 3 files permanently?', 'Discard this draft?', 'Do you want to overwrite “Don’t delete.docx”?'])
+      for (const w of WORDS) {
+        expect((await ask(q, 'No', w)).risk, `${q} (${w})`).toBe('none');
+        expect((await ask(q, 'Yes', w)).risk, `${q} (${w})`).toBe('caution');
+      }
+  });
+  it('to a question that turns it round, it is asked', async () => {
+    for (const q of ['Do you want to keep your subscription, or cancel it?', 'Do you want to stay and not delete your account?']) expect((await ask(q, 'No')).risk, q).toBe('caution');
+  });
+  it('words written in a field pay nothing, with nobody to say so; the button that hands them in is asked for', async () => {
+    const nodes = page({ id: '0.1.0', role: 'text field', name: 'Tip' }, button('Submit expense'));
+    const G = 'Google Chrome';
+    expect((await desk(G, { nodes }).sys.prepare({ tool: 'system_ui_act', app: G, id: '0.1.0', action: 'set_value', value: '4.20' })).risk).toBe('browser');
+    expect((await desk(G, { nodes }).sys.prepare({ tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press', effect: 'reversible' })).risk).toBe('send');
+  });
+});

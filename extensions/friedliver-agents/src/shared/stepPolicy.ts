@@ -8,8 +8,8 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
-import { commitsAnyway, goesSomewhere, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, type Near, type InWindow } from './consequence';
+import { answers, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { commitsAnyway, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
 export const EFFECTS = ['read_only', 'reversible', 'irreversible', 'unknown'] as const;
@@ -110,7 +110,7 @@ export function isHard(s: Step): boolean {
     if (s.web && !s.form && TAKES_AWAY.test(name)) return true;
   }
   // A dialog asks, and this is not its way out.
-  if (s.question && !backsOut(name) && !/^(no|don't save)$/i.test(name) && s.suspected !== 'send') return true;
+  if (s.question && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !/^no$/i.test(name) && s.suspected !== 'send'))) return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
   if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
@@ -194,6 +194,11 @@ export function decide(step: Step): Decision {
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.
   const stands = s.how === 'press' || s.how === 'select' || s.how === 'click' ? commitsAnyway({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form }) : 'none';
   const known: UiRisk = GATED.has(s.suspected) ? s.suspected : stands !== 'none' ? stands : s.suspected;
+  // Its "No" leaves everything as it is.
+  if (s.question && !GATED.has(known) && s.effect !== 'irreversible' && answers(s.name, s.question) === 'leaves') return { risk: known };
+  // Words written in a field are taken by the button beside it that hands them in: FriedLiver sees that itself, with no
+  // agent's word for it. A page with no such button may take them as they are written.
+  if (s.how === 'set_value' && s.effect === 'unknown' && !s.chosen && known !== 'secrets' && stands === 'none' && s.form?.some(handsIn) && !isHard(s)) return { risk: s.base };
   if (GATED.has(known)) {
     if (s.effect === 'irreversible' || s.effect === 'unknown' || stands !== 'none' || isHard(s)) return { risk: known };
     return { risk: s.base };
@@ -206,7 +211,7 @@ export function decide(step: Step): Decision {
   if (s.effect === 'unknown' && ENTERS.has(s.how) && !s.plain) return { risk: 'caution', unsaid: true };
   // A program can hide what it is ("setup"): opened from a file manager only when somebody says that it is none.
   if (s.effect === 'unknown' && s.opens && isFileManager(s.app) && !OPENS_ONLY.test(s.name.trim())) return { risk: 'caution', unsaid: true };
-  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question })) return { risk: 'caution', unsaid: true };
+  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question, reckons: s.seen?.reckons })) return { risk: 'caution', unsaid: true };
   if (s.effect === 'unknown' && sets(s) && mayTakeAtOnce(s.name, s.form)) return { risk: 'caution', unsaid: true };
   return { risk: known };
 }

@@ -200,7 +200,29 @@ export const questionRisk = (question: string): 'caution' | 'none' => (readings(
 
 
 /** What pressing a button in a dialog risks because of the dialog's question: nothing for a button that backs out. */
-export const dialogRisk = (label: string, question: string): 'caution' | 'none' => (backsOut(label) ? 'none' : questionRisk(question));
+export const dialogRisk = (label: string, question: string): 'caution' | 'none' => {
+  const does = answers(label, question);
+  return does === 'loses' ? 'caution' : does === 'leaves' || backsOut(label) ? 'none' : questionRisk(question);
+};
+
+const NO = /^(no|nein|non|nej|nee|nie|n[ãa]o|いいえ|否|不|नहीं)$/i;
+/** Not to save, in the words systems use for it. */
+const UNSAVED = /^(don[’']?t save|do not save|discard( .{1,24})?|(close|exit|quit|leave) without saving|nicht (speichern|sichern)|ne pas enregistrer|no guardar|non salvare|n[ãa]o (salvar|guardar)|niet opslaan|保存しない|不保存|सहेजें नहीं|न सहेजें)$/i;
+const SAVE_QUESTION = /(speichern|sichern|enregistrer|guardar|salvare|salvar|opslaan|保存|सहेज)[^?？]*[?？]/i;
+/**
+ * What a "No" does is in the question. To "Replace it?" or "Delete 3 files?" it leaves everything as it is; to "Save
+ * changes?" it loses the work, as "Don't Save" does, whatever an agent calls it (both were taken the wrong way round until
+ * the Windows desktop tests of 2026-12-23 were read closely). Any other question tells nothing about its "No".
+ */
+export function answers(label: string, asked: string): 'loses' | 'leaves' | undefined {
+  if (!asked.trim()) return undefined;
+  // A file's own name asks nothing ("keep.txt already exists").
+  const question = asked.replace(/[“"«][^”"»]*[”"»]|[^\s“”"]+\.[a-z0-9]{1,5}\b/gi, 'it');
+  const name = readable(label).trim().replace(/[.…!]+$/, '');
+  const saving = asksToSave(question) || readings(question).some((q) => SAVE_QUESTION.test(q));
+  if (saving) return NO.test(name) || UNSAVED.test(name) ? 'loses' : undefined;
+  return NO.test(name) && readings(question).some((q) => /\b(replace|overwrite|delete|erase|remove|discard|empty|send|pay|buy|uninstall|reset|quit|log ?out|sign out)\b[^?]*\?/i.test(q) && !/\b(keep|stay|not|don[’']?t|without|instead|undo|cancel(led)?)\b/i.test(q)) ? 'leaves' : undefined;
+}
 
 /** The sentences of a page's words that ask or warn: a question, "are you sure", "cannot be undone", "permanently". */
 export function pageQuestions(page: string): string {

@@ -3690,7 +3690,7 @@ export class SystemControl {
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
         const committing = chooses || /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
-        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' : (call.action !== 'set_value' || chooses) && !question && (committing || (web && effect === 'unknown')) && (this.readLately(app.pid, call.id) || (effect === 'unknown' && ((chooses && role !== 'button') || /^(radio button|checkbox|switch)$/.test(role))) || worthALook(web, role, label)));
+        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }

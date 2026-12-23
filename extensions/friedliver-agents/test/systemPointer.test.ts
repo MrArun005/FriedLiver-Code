@@ -366,10 +366,10 @@ describe('SystemControl: an id is used in the window it was read in', () => {
     const token = '0123456789abcdef';
     const { sys, helper } = control(by({ describe: { role: 'button', name: 'Export', window: token }, act: { ok: true } }));
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
-    expect(helper()[1].args).toEqual(['act', '601', '0.3', 'press', token]);
+    const acts = () => helper().filter((e) => e.args[0] === 'act');
+    expect(acts()[0].args).toEqual(['act', '601', '0.3', 'press', token]);
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.4', action: 'set_value', value: 'v' })).run(signal);
-    // [2] reads the window after the press, to check it did something; [4] reads the field's value first, for Undo.
-    expect(helper()[5]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
+    expect(acts()[1]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
     const odd = control(by({ describe: { role: 'button', name: 'Export', window: '--evil' }, act: { ok: true } }));
     await (await odd.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
     expect(odd.helper()[1].args).toEqual(['act', '601', '0.3', 'press']);

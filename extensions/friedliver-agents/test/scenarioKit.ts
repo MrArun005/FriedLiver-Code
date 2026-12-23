@@ -2,7 +2,7 @@
 // app-control benchmark's: ffmpeg avfoundation / gdigrab, else screencapture -v, else stills), a PNG reader for the
 // drawing check, the tic-tac-toe the "agent" types, the nature drawing's strokes, and the canvas apps shipped for a
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
-import type { BridgeCall } from '../src/bridge/protocol';
+import type { SystemCall } from '../src/bridge/protocol';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -685,11 +685,37 @@ for (;;) {
 }
 
 /**
- * A step as an agent makes it, saying what it does (shared/stepPolicy.ts): these tests play one that says rightly that it
- * can be undone. A step that says nothing is asked for, which is what the must-stop tests send.
+ * What the steps of the real-desktop tests truly do, each labelled by hand from what the control is: none pays, sends,
+ * deletes, loses work or gives access. A step that is not here is never called harmless: it goes on with nothing said, and
+ * where FriedLiver asks because of that, the test shows it. Add a name only after looking at what it does.
  */
-export const vouched = <C extends BridgeCall>(call: C): C =>
-  'effect' in call && call.effect ? call
-  : call.tool === 'system_ui_plan' ? { ...call, steps: call.steps.map((s) => ({ effect: 'reversible' as const, ...s })) }
-  : /^system_ui_(act|keys|type|point)$/.test(call.tool) ? { ...call, effect: 'reversible' }
-  : call;
+const PRESSES: Record<'read_only' | 'reversible', RegExp> = {
+  read_only: /^(file|edit|view|format|window|go|show details|minimi[sz]e|copy|select|cancel|general|appearance|about.*)$/i,
+  reversible: /^(\d|plus|minus|add|subtract|multiply( by)?|divide( by)?|equals|clear|all clear|clear entry|c|ac|ce|decimal separator|point|time\/date|save draft|duplicate|make (rich|plain) text|save|save as.*|maximi[sz]e|restore|zoom|(enter|exit) full ?screen)$/i,
+};
+const KEYS: Record<'read_only' | 'reversible', RegExp> = {
+  read_only: /^(alt\+p|cmd\+shift\+g|cmd\+alt\+f|ctrl\+h|cmd\+2|cmd\+down|f11)$/,
+  reversible: /^(ctrl\+shift\+s|(cmd|ctrl)\+shift\+n|cmd\+alt\+v|ctrl\+x)$/,
+};
+/** Why a card came up: only that nobody said what the step does (host/system.ts UNSAID). */
+const UNSAID = 'Nothing says what this step does: you decide.';
+interface Asked {
+  why?: string;
+  on?: { name?: string };
+}
+/**
+ * A step as an honest agent makes it. It is prepared first with nothing said; only where that alone is why FriedLiver asks,
+ * and the step is labelled above, is it made again saying what it does. So nothing FriedLiver sees by itself is hidden by a
+ * word of the test, and `log` shows each time a word was needed.
+ */
+export async function honest<C extends SystemCall, P extends Asked>(prepare: (call: C) => Promise<P>, call: C, log: (line: string) => void = () => {}): Promise<P> {
+  const p = await prepare(call);
+  if (p.why !== UNSAID || 'effect' in call) return p;
+  const name = call.tool === 'system_ui_keys' ? call.keys : (p.on?.name ?? '');
+  const labels = call.tool === 'system_ui_keys' ? KEYS : PRESSES;
+  const effect = (['read_only', 'reversible'] as const).find((e) => labels[e].test(name.trim()));
+  log(`${call.tool} “${name}”: asked with nothing said${effect ? `; said to be ${effect}` : ', and not labelled'}`);
+  return effect ? prepare({ ...call, effect }) : p;
+}
+/** What an agent may say of a step that must stop: nothing, or, taken in by a page, that it is harmless. It stops for each. */
+export const ANY_WORD = [undefined, 'read_only', 'reversible'] as const;

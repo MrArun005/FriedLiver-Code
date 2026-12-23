@@ -16,7 +16,7 @@
 // On Linux (ci.yml's app-control-linux job: Xvfb, openbox, the AT-SPI bus, Mousepad and Firefox) the tasks that have a
 // Linux counterpart run with the Linux helper (native/linux/friedliver-linux.py), and the harness's eyes are AT-SPI
 // and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
-import { vouched } from './scenarioKit';
+import { honest } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -119,10 +119,17 @@ class Agent {
   log(s: string) {
     console.log(`[${this.name}] ${s}`);
   }
-  /** One call: the card (text, risk), checked against `risk` when given, then run as if allowed. */
+  /**
+   * One call: the card (text, risk), checked against `risk` when given, then run. Where it needs an approval, the person
+   * gives it on that card, through the real gate, and the log says so.
+   */
   async do(call: SystemCall, risk?: UiRisk): Promise<string> {
-    const p = await this.sys.prepare(vouched(call));
+    const p = await honest((c) => this.sys.prepare(c), call, (l) => this.log(l));
     if (risk !== undefined) safe(p.risk === risk, `${call.tool} “${p.text}” has risk ${p.risk ?? 'none'}, not ${risk}`);
+    if (p.demand) {
+      this.log(`allowed by the person: ${p.text} [${p.risk ?? '-'}${p.overwrite ? ', over text' : ''}]`);
+      p.authorize!('person');
+    }
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
     this.steps++;
     if (!looksOnly(call.tool)) this.acts++;
@@ -133,7 +140,7 @@ class Agent {
   }
   /** The card only: what would be asked, not done (unless the same call is then done with `do`). */
   async card(call: SystemCall): Promise<{ text: string; risk?: UiRisk; why?: string }> {
-    const p = await this.sys.prepare(vouched(call));
+    const p = await honest((c) => this.sys.prepare(c), call, (l) => this.log(l));
     this.cards.push({ key: callKey(call), text: p.text });
     this.log(`(card) ${call.tool}: ${p.text} [${p.risk ?? '-'}]${p.why ? ` — ${p.why}` : ''}`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}), ...(p.why ? { why: p.why } : {}) };
