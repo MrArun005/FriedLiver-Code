@@ -331,7 +331,7 @@ export function urlRisk(url: string): { risk: 'caution' | 'none'; sure: boolean 
   } catch {
     return { risk: 'none', sure: false };
   }
-  const VERB = 'cancel|delete|remove|unsubscribe|confirm|pay|purchase|buy|approve|accept|reject|decline|revoke|deactivate|transfer|vote|publish|send|submit|checkout|destroy|terminate|rsvp|reboot|reset|logout';
+  const VERB = 'cancel|delete|remove|unsubscribe|unsub|opt[-_]?(?:out|in)|activate|respond|redeem|confirm|pay|purchase|buy|approve|accept|reject|decline|revoke|deactivate|transfer|vote|publish|send|submit|checkout|destroy|terminate|rsvp|reboot|reset|logout';
   const verb = new RegExp(`^(${VERB})$`, 'i');
   // "cancelOrder", "cancel.php", "delete-account": the verb and what it is done to, and no more ("cancel-culture" is a page).
   const does = new RegExp(`^(${VERB})([-_]?(order|booking|account|subscription|item|membership|plan|payment|reservation|all|user|file|it|now))?(\\.(php|aspx?|jsp|cgi|do|action))?$`, 'i');
@@ -341,12 +341,25 @@ export function urlRisk(url: string): { risk: 'caution' | 'none'; sure: boolean 
   const asked = [...u.searchParams, ...new URLSearchParams(hashed)];
   const yes = (v: string) => !/^(0|no|false)?$/i.test(v);
   const sure = asked.some(([k, v]) => (/^(confirm(ed)?|really|sure|force|execute)$/i.test(k) && yes(v)) || (/^(action|act|do|cmd|op|method|_method)$/i.test(k) && verb.test(v)));
-  const may = parts.some((p) => does.test(p)) || asked.some(([k, v]) => (verb.test(k) && yes(v || '1')) || (verb.test(v) && !/^(q|query|search|s|term|title|text|name|topic|tag|lang)$/i.test(k)));
+  // "/ticket/8/close", "/subscription/end": a word that may be a page's name, right after what it is done to.
+  const last = parts.length > 1 && /^(end|close|join|leave|stop|start|pause|resume|enable|disable|renew|upgrade|claim|withdraw)$/i.test(parts.at(-1)!) && (/^([A-Z]+-)?\d+$|^(?=.*\d)[\da-f-]{8,}$/i.test(parts.at(-2)!) || /^(my-?)?(subscription|membership|account|trial|plan|session|order|booking|reservation|invit(e|ation)|ticket|contract|service|autopay|mandate|policy|offer)s?$/i.test(parts.at(-2)!));
+  const may = last || parts.some((p) => does.test(p)) || asked.some(([k, v]) => (verb.test(k) && yes(v || '1')) || (verb.test(v) && !/^(q|query|search|s|term|title|text|name|topic|tag|lang)$/i.test(k)));
   return { risk: sure || may ? 'caution' : 'none', sure };
 }
 
+/** A window that shows the trash, by its title, in the languages the systems come in: from there a deletion is for good. */
+const TRASH = /^(trash( can| bin)?|(recycle|rubbish) ?bin|bin|waste ?basket|deleted (items|messages)|recently deleted|papierkorb|gelöschte (elemente|objekte)|corbeille|éléments supprimés|papelera( de reciclaje)?|elementos eliminados|cestino|posta eliminata|lixeira|lixo|reciclagem|itens (excluídos|eliminados)|prullenbak|papperskorg(en)?|papirkurv(en)?|roskakori|kosz|koš|kôš|lomtár|coș de gunoi|корзина|кошик|кошче|κάδος( ανακύκλωσης)?|(geri dönüşüm|çöp) kutusu|çöp|ゴミ箱|ごみ箱|废纸篓|回收站|垃圾桶|資源回收筒|휴지통|سلة (المحذوفات|المهملات)|المهملات|סל (ה)?(מיחזור|מחזור)|אשפה|रीसायकल बिन|रद्दी|ट्रैश|कचरा|thùng rác|ถังขยะ|tempat sampah|keranjang sampah)$/iu;
+export const showsTrash = (title: string): boolean => /^trash:/i.test(title.trim()) || title.normalize('NFC').split(/\s+[-–—|·•]\s+|[/\\]/).some((part) => TRASH.test(part.replace(/[([][\d,. ]*[)\]]/g, '').trim()));
 /** Apps where Return in the box you write in sends a message. */
 const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line|viber|kakaotalk|google chat|element|threema|mattermost|rocket\.chat|zulip|spark|em client|proton mail|olk|evolution|geary|kmail|superhuman|airmail|mimestream|postbox|betterbird|mailspring|beeper|wire|webex|lark|feishu|dingtalk|instagram|facebook|session)$/i;
+/** Of those, the ones for mail: Return in a mail's body is a new line. */
+export const isMail = (app: string): boolean => /^(mail|outlook|olk|thunderbird|spark|em client|proton mail|evolution|geary|kmail|superhuman|airmail|mimestream|postbox|betterbird|mailspring)$/i.test(known(app));
+/** The text of a mail, by the field's kind and name. */
+export const isMailBody = (role: string, name: string): boolean => /^(text area|document|editor)$/i.test(role.trim()) && /^((e-?mail |mail )?message body|(e-?mail|mail) body|body|nachrichtentext|corps du message|cuerpo del mensaje|corpo del messaggio|corpo da mensagem|メッセージ本文|邮件正文)\b/i.test(readable(name).trim().replace(/[,:].*$/, ''));
+/** A field for what something is called: Return there ends the renaming. */
+export const namesAThing = (name: string): boolean => /^(title|(layer|file|page|frame|document|note|folder|sheet|slide|project|artboard|component|group|tab|board) (name|title))$/i.test(readable(name).trim());
+/** Where Return goes somewhere or runs what was typed, in a file manager. */
+export const goesByText = (name: string): boolean => !name.trim() || /\b(address|path|location|search|command|run|open|go to|server|connect)\b/i.test(readable(name));
 /** A name as it is known: without its maker, its system and its channel ("Microsoft Outlook", "Telegram Desktop", "olk.exe"). */
 const known = (app: string): string => app.trim().replace(/\.(exe|app)$/i, '').replace(/^(microsoft|new|google|org\.\w+\.) ?(?!chat$)/i, '').replace(/[- ](desktop|beta|canary|ptb|insiders|for (desktop|mac|windows|linux)|\([^)]*\))$/i, '').trim();
 /** Where files are kept: what is pressed there can delete them. */
