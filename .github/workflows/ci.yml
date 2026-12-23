@@ -576,9 +576,10 @@ jobs:
           logs="$RUNNER_TEMP/app-control-coverage"
           mkdir -p "$logs"
           # Mousepad opens .txt files (system_open of a file), as Notepad and TextEdit do on the other runners.
-          editor=$(grep -l '^Exec=.*mousepad' /usr/share/applications/*.desktop | head -n 1)
-          xdg-mime default "$(basename "$editor")" text/plain
-          xdg-mime query default text/plain
+          # By its own name: its package also has a "-settings" entry, which sorts first and opens its Preferences.
+          test -f /usr/share/applications/org.xfce.mousepad.desktop
+          xdg-mime default org.xfce.mousepad.desktop text/plain
+          [ "$(xdg-mime query default text/plain)" = org.xfce.mousepad.desktop ]
           Xvfb "$DISPLAY" -screen 0 1920x1080x24 -nolisten tcp > "$logs/xvfb.log" 2>&1 &
           for _ in $(seq 50); do xdpyinfo > /dev/null 2>&1 && break; sleep 0.2; done
           xdpyinfo | grep dimensions
