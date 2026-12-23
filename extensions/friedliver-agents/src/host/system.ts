@@ -2518,6 +2518,8 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 
 /** How long system_open waits, at most, for what it opened to show a window. */
 export const OPEN_WAIT_MS = 10_000;
+/** A browser with no window yet gets this many times as long: its first start on a computer sets itself up (CI 51375172001: Chrome, over 10 s). */
+const COLD_BROWSER = 2.5;
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
 /** On Linux, said plainly: not yet (docs/SYSTEM-CONTROL.md, "Linux"). */
@@ -4905,13 +4907,16 @@ export class SystemControl {
   }
 
   /**
-   * After system_open sent a page to a browser: waits (OPEN_WAIT_MS at most) until a window of that browser (any
+   * After system_open sent a page to a browser: waits (OPEN_WAIT_MS at most, longer for one that was not open) until a window of that browser (any
    * browser, for the system's) shows a title it did not show before, the page's loading having begun, and remembers
    * which app the browser's name means.
    */
-  private async openedPage(href: string, asked: string | undefined, name: string, before: { windows: RunningWindow[] } | undefined, signal: AbortSignal): Promise<string> {
+  private async openedPage(href: string, asked: string | undefined, name: string, before: { apps: RunningApp[]; windows: RunningWindow[] } | undefined, signal: AbortSignal): Promise<string> {
     const seen = new Set((before?.windows ?? []).map((w) => `${w.pid} ${w.title}`));
-    const end = Date.now() + this.openWaitMs();
+    const cold = !!before && !(asked ? (matchRunningApp(asked, before.apps, before.windows) ?? matchRunningApp(name, before.apps, before.windows)) : before.windows.some((w) => appRisk(w.app) === 'browser'));
+    const wait = this.openWaitMs() * (cold ? COLD_BROWSER : 1);
+    const start = Date.now();
+    const end = start + wait;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
       const now = await this.running(signal).catch(() => undefined);
@@ -4926,9 +4931,9 @@ export class SystemControl {
         }
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
+      await new Promise((r) => setTimeout(r, openPollMs(start)));
     }
-    return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(this.openWaitMs() / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
+    return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(wait / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
   }
 
   /**

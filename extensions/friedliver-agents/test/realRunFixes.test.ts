@@ -180,6 +180,31 @@ describe('app names that stick, and system_open that waits (Windows)', () => {
     expect((await sys.prepare({ tool: 'system_ui_read', app: 'Chrome' })).target).toBe('app:chrome');
   });
 
+  it('a browser that was not open gets longer to start; one that was open does not, and never coming up is said', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises');
+    const dir = await mkdtemp(`${os.tmpdir()}/fl-apps-`);
+    await writeFile(`${dir}/Google Chrome.lnk`, '');
+    // Its window comes `after` ms from the start, or a window of its own stands there from before.
+    const openIn = async (after: number, before: string) => {
+      let at = 0;
+      const { sys } = winControl(
+        (script) => {
+          if (script.includes('Start-Process -FilePath ([string]$d.path)')) return void (at = Date.now()), '';
+          if (script.includes('Get-Process') && !script.includes('ApplicationFrameWindow')) {
+            const title = at && Date.now() - at >= after ? 'Weather in Pune - Google Chrome' : before;
+            return JSON.stringify(title ? [{ id: 20, name: 'chrome', title }] : []);
+          }
+          return script.includes('ApplicationFrameWindow') ? 'null' : '{"trusted":true,"title":"x","nodes":[]}';
+        },
+        { openWaitMs: 800, appDirs: [dir] },
+      );
+      return (await sys.prepare({ tool: 'system_open', url: 'http://127.0.0.1:9/weather', in: 'Google Chrome' })).run(signal);
+    };
+    expect(await openIn(1200, '')).toMatch(/its window shows “Weather in Pune - Google Chrome”/);
+    expect(await openIn(60_000, '')).toMatch(/still starting: no browser window showed it after 2 seconds/);
+    expect(await openIn(60_000, 'News - Google Chrome')).toMatch(/still starting: no browser window showed it after 1 seconds/);
+  }, 15_000);
+
   it('"Chrome" opens the installed "Google Chrome"; a name that means nothing installed is still refused', async () => {
     const { mkdtemp, writeFile } = await import('node:fs/promises');
     const dir = await mkdtemp(`${os.tmpdir()}/fl-apps-`);
