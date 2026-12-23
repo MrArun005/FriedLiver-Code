@@ -146,3 +146,90 @@ print(json.dumps(n['n']))
     ).toBe(6);
   });
 });
+
+/** `held_still` where a read takes `slow` seconds and the window's picture is `drawn` (Python, of the seconds since the start). */
+function pictured(drawn: string, slow = 0.3, most = 1.5): { reads: number; got: number; s: number } {
+  return py(`
+import time as T
+began = T.time()
+n = [0]
+def read():
+    n[0] += 1
+    was = T.time() - began
+    T.sleep(${slow})
+    return [round(was, 2)], False
+def look():
+    t = T.time() - began
+    return ${drawn}
+h.drew = lambda a, b: None if not a or not b else a != b
+nodes, cut = h.held_still(read, ${most}, T.time() + 12, look)
+print(json.dumps({"reads": n[0], "got": nodes[0], "s": T.time() - began}))`) as never;
+}
+
+describe.runIf(python)('a big window is read once when its picture shows that nothing moved', () => {
+  it('still before, through and after the read: that read counts', () => {
+    expect(pictured('(1,)')).toMatchObject({ reads: 1, got: 0 });
+  });
+  it('drawn during the read: it is read again, once it holds still', () => {
+    const r = pictured('(1,) if t < 0.1 else (2,)');
+    expect(r.reads).toBe(2);
+    expect(r.got).toBeGreaterThan(0.3 + 0.1);
+  });
+  it('drawn again and again: never taken for still, and never longer than it may take', () => {
+    const r = pictured('(int(t * 20),)');
+    expect(r.s).toBeGreaterThanOrEqual(1.5);
+    expect(r.s).toBeLessThan(2.6);
+  });
+  it('drawn after a quiet moment, during the second read: read a third time', () => {
+    const r = pictured('(1,) if t < 0.1 else (2,) if t < 0.6 else (3,)');
+    expect(r.reads).toBe(3);
+    expect(r.got).toBeGreaterThan(0.6);
+  });
+  it('no picture, or one that is lost on the way, or a quick read: two reads that agree, as before', () => {
+    const same = (look: string, slow: number) => (py(`
+n = [0]
+def read():
+    n[0] += 1
+    time.sleep(${slow})
+    return ["same"], False
+def look():
+    return ${look}
+h.drew = lambda a, b: None if not a or not b else a != b
+h.held_still(read, 1.5, time.time() + 12, look)
+print(json.dumps(n[0]))`) as number);
+    expect(same('None', 0.3)).toBeGreaterThanOrEqual(2);
+    expect(same('(1,) if n[0] == 0 else None', 0.3)).toBeGreaterThanOrEqual(2);
+    expect(same('(1,)', 0.01)).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe.runIf(python)('the control that had the keyboard is asked again before it is used', () => {
+  const at = (body: string) =>
+    py(`
+class E:
+    def __init__(s, name, parent=None, states=(), role='entry'):
+        s.name, s.parent, s.st, s.role, s.asked, s.live = name, parent, set(states), role, 0, None
+    def clear_cache_single(s):
+        s.asked += 1
+        if s.live is not None: s.st = set(s.live)
+    def get_parent(s): return s.parent
+    def get_role_name(s): return s.role
+h.states = lambda e: e.st
+h.has = lambda e, name, st=None: name in (st if st is not None else e.st)
+front = E('front'); box = E('box', front); a = E('a', box, ('FOCUSED', 'SHOWING')); b = E('b', box, ('SHOWING',))
+h._HAD_FOCUS[:] = [a]
+${body}
+r = h.still_focused(front)
+print(json.dumps([r.name if r else None, a.asked, len(h._HAD_FOCUS)]))`);
+  it('has it still: it is the one, asked anew', () => expect(at('')).toEqual(['a', 1, 1]));
+  it('has lost it, though the library still remembers that it had it: looked for again', () => expect(at("a.live = ('SHOWING',)")).toEqual([null, 1, 0]));
+  it('is hidden, takes no text, is in another window or in none: looked for again', () => {
+    expect((at("a.live = ('FOCUSED',)") as unknown[])[0]).toBeNull();
+    expect((at("a.role = 'page tab'") as unknown[])[0]).toBeNull();
+    expect((at("box.parent = E('other window')") as unknown[])[0]).toBeNull();
+    expect((at('a.parent = None') as unknown[])[0]).toBeNull();
+    expect((at('h._HAD_FOCUS.clear()') as unknown[])[0]).toBeNull();
+  });
+  it('a password field that has it is found as one, and so refused', () => expect(at("a.role = 'password text'")).toEqual(['a', 1, 1]));
+  it('an app that no longer answers for it: looked for again', () => expect((at("a.clear_cache_single = lambda: 1 / 0") as unknown[])[0]).toBeNull());
+});
