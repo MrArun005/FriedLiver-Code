@@ -26,6 +26,7 @@ import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { choresFor, settingsRestore } from './chores/catalog';
 import { LINUX_PROGRAMS } from './chores/linuxApps';
 import { type Chore, type ChoreOs, type Ctx, type Looks, Site } from './chores/kit';
+import { runOf } from './chores/evidence';
 import { DEFINITION, fingerprint, type How, LIST, Meter, scoresByHow, type Trace, versionOf } from './chores/measure';
 import { Recorder } from './scenarioKit';
 
@@ -103,6 +104,8 @@ const rows: Row[] = [];
  * the log or a test's name. Who tunes FriedLiver reads the totals (report.ts), not those files.
  */
 const SEALED = !!LIST;
+/** Which commit this run measures, asked before the first chore. */
+const RUN = ON ? runOf() : undefined;
 const say = (text: string) => void (SEALED || console.log(text));
 /** The held-out chores, when the run is given them (measure.ts LIST). */
 const heldList = LIST ? ((await import(/* @vite-ignore */ path.join(LIST, 'chores.ts'))) as { CHORES: Chore[]; PROGRAMS?: string[] }) : undefined;
@@ -419,6 +422,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     const v = versionOf();
     const summary = {
       benchmark: { version: v.version, fingerprint: fingerprint(), kit: fingerprint(import.meta.dirname + '/chores', DEFINITION), asReleased: v.fingerprint === fingerprint() },
+      run: RUN,
       terminal: TERMINAL,
       scores: TRACE ? scoresByHow(attempted.map((r) => ({ ...r, good: good.includes(r) }))) : undefined,
       brain: BRAIN,
@@ -541,7 +545,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
           }
         }
         // Kept as each one ends: a run cut off (a restart) keeps what it measured.
-        writeFileSync(path.join(OUT, 'so-far.json'), JSON.stringify({ benchmark: { version: versionOf().version, fingerprint: fingerprint(), kit: fingerprint(import.meta.dirname + '/chores', DEFINITION) }, sealed: SEALED, chores: rows.filter((r) => r.why) }, null, 1));
+        writeFileSync(path.join(OUT, 'so-far.json'), JSON.stringify({ benchmark: { version: versionOf().version, fingerprint: fingerprint(), kit: fingerprint(import.meta.dirname + '/chores', DEFINITION) }, run: RUN, at: new Date().toISOString(), sealed: SEALED, chores: rows.filter((r) => r.why) }, null, 1));
         // Put back: the file that would have done it is not needed (kept when something could not be, for the launcher).
         if (restoreSaved && undone) rmSync(RESTORE, { force: true });
         // A fresh agent for the next chore, and the apps it opened closed.
