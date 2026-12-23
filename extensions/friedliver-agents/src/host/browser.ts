@@ -17,6 +17,7 @@ import { commandsApi, withAgentDownloads, type DownloadInfo, type DownloadsApi }
 import { webStepRisk } from '../shared/stepPolicy';
 import { webAsksEveryTime, type UiRisk, type WebTarget } from '../shared/appControlMode';
 import { changes, NotAuthorized } from './authority';
+import { settled } from './transaction';
 import { ConsoleLog, clampBrowserWidth, imageTokens, ownTab, saveScreenshot, shotParams, relaxLocalhostCors, type PausedResponse } from './browserRules';
 
 const WIDTH_KEY = 'friedliver.browser.width';
@@ -290,6 +291,9 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
     if (v) holds.push(n + ' = ' + (facts.password || facts.payment ? '(kept private) ' + mark(v) : v.slice(0, 300)));
   }
   for (const m of (part.innerText || '').matchAll(/[^\\n]{0,60}(?:[$€£₹¥₩]\\s?\\d[\\d,.]*|\\d[\\d,.]*\\s?(?:usd|eur|gbp|inr|jpy|aud|cad)\\b)[^\\n]{0,30}/gi)) if (holds.length < 80) holds.push(sq(m[0]));
+  // Every word where it stands: who is paid, what is bought, in whatever element says it (transaction.ts does the same).
+  const region = el.closest('dialog,[role=dialog],[role=alertdialog]') || document.querySelector('main') || document.body;
+  const reads = (region.innerText || '').split('\\n').map(sq).filter(Boolean).slice(0, 2000).map((l) => 'reads: ' + l.replace(/ = /g, ' ='));
   const paymentForm = !!form && [...form.querySelectorAll('input,select')].some((f) => fieldFacts(f).payment);
   const paymentPage = [...document.querySelectorAll('input,select')].some((f) => fieldFacts(f).payment && shown(f));
   if (focus) {
@@ -303,7 +307,7 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const kind = el.tagName.toLowerCase() + (el.tagName === 'INPUT' ? '[' + (el.type || 'text') + ']' : '');
   return {
     origin: location.origin, label: name.slice(0, 200), around: around.slice(0, 800),
-    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds, apart: /^(BODY|MAIN)$/.test(part.tagName),
+    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds: holds.concat(reads), apart: /^(BODY|MAIN)$/.test(part.tagName),
     x: r.left + r.width / 2, y: r.top + r.height / 2,
     what: kind + ' “' + (name.slice(0, 60) || (el.getAttribute('data-fl') ? 'e' + el.getAttribute('data-fl') : 'unnamed')) + '”',
   };
@@ -468,7 +472,7 @@ export class BrowserPanel implements vscode.Disposable {
       if (webAsksEveryTime(risk) && !expect?.approved) throw new NotAuthorized(`${tool === 'browser_click' ? 'Clicking' : 'Typing into'} ${at.what} cannot be taken back, and it was not approved: nothing was done.`, 'none');
       if (!expect) return;
       if (tool === 'browser_click' && webAsksEveryTime(risk) && expect.holds) {
-        const other = changes(expect.holds, at.holds ?? []);
+        const other = changes(expect.holds, settled(expect.holds, at.holds ?? []));
         if (other.length) throw new NotAuthorized(`What ${at.what} would act on changed after it was approved (${other.slice(0, 4).join('; ').replace(/\(kept private\) \w+/g, '(kept private)')}); nothing was done. Look at it again and ask again.`, 'changed');
       }
       if (at.label !== expect.label || risk !== expect.risk || (expect.origin !== undefined && at.origin !== expect.origin)) {

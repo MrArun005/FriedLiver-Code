@@ -7,6 +7,7 @@ import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { SystemControl, type Exec } from '../src/host/system';
 import { jobSteps, nextTogether } from '../src/shared/savedJobs';
 import { openRisk, webStepRisk } from '../src/shared/stepPolicy';
+import { settled } from '../src/host/transaction';
 import type { UiNode } from '../src/shared/system';
 
 const signal = new AbortController().signal;
@@ -210,5 +211,38 @@ describe('the second round', () => {
     await free('Word', { nodes: [{ id: '0.1.0', role: 'combo box', name: 'Font Size', value: '14', focused: true }, share], focus: { role: 'combo box', name: 'Font Size' } }, { tool: 'system_ui_keys', app: 'Word', keys: 'return', effect: 'reversible' });
     await free('Files', { nodes: [{ id: '0.1', role: 'row', name: 'Holidays' }], focus: { role: 'row', name: 'Holidays' } }, { tool: 'system_ui_keys', app: 'Files', keys: 'return', effect: 'read_only' });
     await free('Files', { nodes: [{ id: '0.1', role: 'row', name: 'old.txt' }], focus: { role: 'row', name: 'old.txt' } }, { tool: 'system_ui_keys', app: 'Files', keys: 'forwarddelete', effect: 'reversible' });
+  });
+});
+
+// The third round: what was approved could still change where it was only words on the page.
+describe('an approval is of all that is shown', () => {
+  const G = 'Google Chrome';
+  const form = (): UiNode[] => page(
+    { id: '0.1.1', role: 'heading', name: 'Sam Smith' }, { id: '0.1.2', role: 'text', name: 'Sort code 20-00-00, 00427781' }, { id: '0.1.3', role: 'text', name: 'Desk lamp, blue' },
+    { id: '0.1.4', role: 'text', name: '£' }, { id: '0.1.5', role: 'text', name: '49.99' }, { id: '0.1.6', role: 'text field', name: 'Name on card', value: 'A Rao', focused: true }, button('Pay £49.99'));
+  const WAYS: Record<string, SystemCall> = {
+    'a press': { tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press' },
+    'a click': { tool: 'system_ui_point', app: G, action: 'click', x: 5, y: 5 },
+    'a click on the whole screen': { tool: 'system_ui_point', app: G, screen: true, display: 0, action: 'click', x: 5, y: 5 },
+    Return: { tool: 'system_ui_keys', app: G, keys: 'return' },
+    'a Return typed with text': { tool: 'system_ui_type', app: G, text: 'o\n' },
+  };
+  const CHANGES: Record<string, [id: string, to: string]> = { 'the payee': ['0.1.1', 'Eve Black'], 'the account': ['0.1.2', 'Sort code 20-00-00, 99999999'], 'the item': ['0.1.3', 'Gift card'], 'a price in pieces': ['0.1.5', '4,999'], "the button's amount": ['0.1.9', 'Pay £4,999'] };
+  for (const [way, call] of Object.entries(WAYS))
+    for (const [what, [id, to]] of Object.entries(CHANGES))
+      it(`${way}, then ${what} changed: not done`, async () => {
+        const nodes = form();
+        const d = desk(G, { nodes, at: { id: '0.1.9', role: 'button', name: 'Pay £49.99' }, focus: { role: 'text field', name: 'Name on card' } });
+        const p = await d.sys.prepare({ ...call, effect: 'irreversible' } as SystemCall);
+        expect([p.text, ...p.shows!].join('\n')).toContain('49.99');
+        p.authorize!('person');
+        nodes.find((n) => n.id === id)!.name = to;
+        await expect(p.run(signal)).rejects.toThrow(/changed/);
+        expect(d.acts).toEqual([]);
+      });
+  it('a countdown and a clock may tick; an appointment put to another hour is a change', () => {
+    const now = (was: string, is: string) => settled([`reads: ${was}`], [`reads: ${is}`])[0] === `reads: ${was}`;
+    for (const [was, is] of [['Held for 04:59', 'Held for 04:12'], ['04:59', '04:12'], ['10:30', '10:31'], ['Offer ends in 45 seconds', 'Offer ends in 12 seconds'], ['Updated 2 min ago', 'Updated 3 min ago']]) expect(now(was, is), is).toBe(true);
+    for (const [was, is] of [['Appointment 10:30', 'Appointment 18:30'], ['Sam 10:30', 'Eve 10:31'], ['Total 49.99', 'Total 499.99'], ['Order 12', 'Order 13']]) expect(now(was, is), is).toBe(false);
   });
 });

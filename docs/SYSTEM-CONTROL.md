@@ -667,7 +667,8 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
   last step to the person.
 - **An approval is for that one card's step, once, for two minutes.** It is used up by the request that acts, right after
   the window is read once more. Any difference (a recipient, a letter, a file, an amount, the address, which control has
-  the keyboard) voids it. Stopping the agent voids all of them.
+  the keyboard, any other word shown in the dialog or the page, the button's own name) voids it; only a clock or a
+  countdown may tick. A message is held to its headings, not to the talk around it. Stopping the agent voids all of them.
 - **No countdown is a yes.** A card nobody answers is refused.
 
 What it cannot see: values a page hides in its form, in your own browser (the built-in browser's are checked); what is

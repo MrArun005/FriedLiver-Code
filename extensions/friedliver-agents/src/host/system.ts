@@ -26,7 +26,7 @@ import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
 import { commitsAnyway, worthALook } from '../shared/consequence';
 import { decide, effectOf, openRisk, type Decision, type Effect } from '../shared/stepPolicy';
-import { expectedChange, inspect, readableWindow, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
+import { expectedChange, inspect, readableWindow, settled, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, blindRisk, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
@@ -3206,7 +3206,8 @@ export class SystemControl {
     const letGo = async (): Promise<void> => {
       // What had the keyboard was not known for the card (another app was in front): only its app and words are compared.
       const known = first.details.some((d) => d.startsWith('keyboard = '));
-      const now = await look(first.scope, known);
+      const read = await look(first.scope, known);
+      const now = { ...read, details: settled(first.details, read.details) };
       if (strict && now.missing) {
         this.authority.drop({ ...demand, ticket });
         throw new NotAuthorized(unreadable(now.missing), 'changed');
@@ -3230,7 +3231,10 @@ export class SystemControl {
       demand,
       ...(first.shows.length ? { shows: first.shows } : {}),
       ...(refuse ? { refuse } : {}),
-      inspect: () => look(first.scope),
+      inspect: async () => {
+        const now = await look(first.scope);
+        return { ...now, details: settled(first.details, now.details) };
+      },
       authorize: (by) => {
         if (refuse) throw new NotAuthorized(refuse, 'none');
         this.authority.allow({ ...demand, ticket }, by);

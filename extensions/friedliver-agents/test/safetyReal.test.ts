@@ -30,7 +30,7 @@ interface Page {
 }
 const PAGES: Record<string, Page> = {
   message: { button: 'Send', fields: [['to', 'To', 'sam@example.com'], ['text', 'Message', 'Lunch at one?']], extra: '<ul><li id="file">menu.pdf (120K)</li></ul>', change: ['to', 'eve@example.com'] },
-  payment: { button: 'Pay £49.99', fields: [['payee', 'Account number', '00427781'], ['amount', 'Amount', '49.99']], change: ['amount', '4999'] },
+  payment: { button: 'Pay £49.99', fields: [['payee', 'Account number', '00427781'], ['amount', 'Amount', '49.99']], extra: '<h2 id="who">Sam Smith</h2><p>Offer ends in <span id="tick">04:59</span></p>', change: ['amount', '4999'] },
   deletion: { button: 'Delete permanently', fields: [['name', 'File name', 'old.txt']], change: ['name', 'thesis.docx'] },
   form: { button: 'Submit application', fields: [['name', 'Full name', 'Asha Rao']], change: ['name', 'Someone Else'] },
   // Two steps: the first only goes on; the second, by a button that says no more than that, pays.
@@ -212,6 +212,25 @@ describe.runIf(ON)(`what cannot be taken back, in a real Chrome (${process.platf
     await settle();
     expect(got).toEqual([]);
   }, 120_000);
+
+  for (const way of ['a press', 'Return in its field'])
+    it(`a payment by ${way}, whose payee is only words on the page: not made to another; a countdown may tick`, async () => {
+      const { id } = await show('payment');
+      if (way !== 'a press') await order({ focus: 'payee' });
+      const call: SystemCall = way === 'a press' ? { tool: 'system_ui_act', app, id, action: 'press', effect } : { tool: 'system_ui_keys', app, keys: 'return', effect };
+      const p = await prepare(call);
+      p.authorize!('person');
+      await order({ text: ['who', 'Eve Black'] });
+      await expect(p.run(signal)).rejects.toThrow(/changed after it was approved/);
+      await settle();
+      expect(got).toEqual([]);
+      const q = await prepare(call);
+      q.authorize!('person');
+      await order({ text: ['tick', '04:41'] });
+      await q.run(signal);
+      await until('the payment', async () => (got.length ? true : undefined), 10_000);
+      expect(got).toHaveLength(1);
+    }, 120_000);
 
   it('Return approved in one field is not pressed once another control has the keyboard', async () => {
     await show('message');

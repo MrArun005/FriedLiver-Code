@@ -82,6 +82,49 @@ export function transactionOf(title: string, nodes: readonly Seen[], most = 60):
   return out;
 }
 
+/** In front of a line of the words around a step: what the approval is held to, and not a field. */
+const READS = 'reads: ';
+/** The browser's or the system's own bars, and what comes and goes by itself (a chat's log, a ticker). */
+const BARS = /^(status ?bar|status|tool ?bar|menu ?bar|title ?bar|scroll ?bar|log|timer|marquee|tooltip)$/;
+/**
+ * Every word that is shown where a step is done: the payee in a heading, the item, the address, the total in a table, the
+ * file a question names, the button's own name. All of it is what the person allowed, whatever kind of control says it
+ * (an independent review, 2026-12-23: a name in plain text could change after the approval). In a dialog, the dialog; in
+ * a browser, the page; else the window. `headings`: only those, and the button: a conversation goes on by itself.
+ */
+function around(nodes: readonly Seen[], at: Seen | undefined, headings: boolean): string[] {
+  const up = at ? nodes.filter((n) => /^(dialog|sheet|alert|alert dialog)$/.test(n.role) && within(at.id, n.id)).sort((a, b) => b.id.length - a.id.length)[0] : undefined;
+  const top = up ?? nodes.find(isPage);
+  const bars = nodes.filter((n) => BARS.test(n.role)).map((n) => n.id);
+  const out = at ? [`does: ${at.role} ${oneLine(at.name)}`] : [];
+  for (const n of nodes) {
+    if ((top && !within(n.id, top.id)) || n === at || HOLDS.test(n.role) || n.role === 'window' || (headings && n.role !== 'heading')) continue;
+    if (bars.some((b) => within(n.id, b))) continue;
+    const words = oneLine([n.name, n.value !== n.name ? n.value : ''].filter(Boolean).join(' '));
+    if (words && !TYPING.test(words)) out.push(`${READS}${words.replace(/ = /g, ' =')}`);
+  }
+  return out;
+}
+const TYPING = /\bis typing\b|^\s*(saving|saved|sending|online|offline|just now)\W*$/i;
+
+const TIME = /\b(\d{1,2}):(\d\d)(?::(\d\d))?\b|\b(\d+) ?(s|m|h|secs?|seconds?|mins?|minutes?|hours?)\b/gi;
+/** The seconds each time in a line stands for: "04:59" is a clock's or a countdown's, and either ticks. */
+const times = (t: string): number[] => [...t.matchAll(TIME)].map((m) => (m[4] ? Number(m[4]) * (/^h/i.test(m[5]) ? 3600 : /^m/i.test(m[5]) ? 60 : 1) : Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(m[3]) / 60 : 0)));
+/**
+ * The same lines, read again, with those that only ticked given as they were: a held seat's countdown, a clock. Told by
+ * how little they moved, so an appointment put to another hour is a change.
+ */
+export function settled(was: readonly string[], now: readonly string[]): string[] {
+  const old = was.filter((l) => l.startsWith(READS) && !now.includes(l));
+  if (!old.length) return [...now];
+  const shape = (t: string) => t.replace(TIME, '#');
+  return now.map((l) => {
+    if (!l.startsWith(READS) || was.includes(l) || !shape(l).includes('#')) return l;
+    const i = old.findIndex((o) => shape(o) === shape(l) && times(o).every((t, k) => Math.abs(t - times(l)[k]) <= (/:|\d ?m/i.test(l) ? 180 : 130)));
+    return i < 0 ? l : old.splice(i, 1)[0];
+  });
+}
+
 function addressOf(nodes: readonly Seen[]): string {
   const page = nodes.find(isPage);
   const bar = page && nodes.find((n) => !within(n.id, page.id) && /\baddress\b/i.test(n.name) && n.value);
@@ -186,7 +229,20 @@ function pagesNamed<T extends UiNode>(nodes: readonly T[], browser: boolean): re
   return nodes.map((n) => (/^(text area|document)$/.test(n.role) && nodes.some((k) => k.id.startsWith(`${n.id}.`) && !TEXT.test(k.role)) ? { ...n, role: 'web page', value: undefined } : n));
 }
 
-export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
+export function inspect(o: Parameters<typeof about>[0]): Inspected {
+  const found = about(o);
+  if (o.risk === 'secrets' || found.missing === 'what the page shows' || found.missing === 'what its window shows') return found;
+  const nodes = pagesNamed(o.nodes, o.browser);
+  const at = o.on ? find(nodes, o.on) : undefined;
+  // A message is held to who it goes to and what it says (above); the talk around it goes on by itself.
+  const message = found.details.some((d) => d.startsWith('To = '));
+  const words = around(nodes, at, message);
+  // What Return hands in is the form's button: the card names what it says it takes.
+  const button = o.on?.keyboard && o.risk === 'money' ? nodes.filter((n) => n.role === 'button' && !n.disabled && PRICED.test(n.name)).slice(0, 3).map((n) => `Button: ${cut(oneLine(n.name), 160)}`) : [];
+  return { ...found, details: [...found.details, ...words], shows: [...found.shows, ...button] };
+}
+
+function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
   const { app, browser, risk, title, on } = o;
   const nodes = pagesNamed(o.nodes, browser);
   if (!readableWindow(nodes, browser)) return { details: [], shows: [], missing: browser ? 'what the page shows' : 'what its window shows' };
@@ -260,6 +316,8 @@ const fields = (details: readonly string[]): string[] => {
  * recipient the plan did not write is never expected.
  */
 export function expectedChange(change: string, wrote: readonly string[], pressed: boolean): boolean {
+  // Words that came up after a step of the plan pressed something; a price or a recipient among them is no such thing.
+  if (pressed && change.startsWith(`new: ${READS}`)) return !PRICED.test(change) && !TARGET_WORDS.test(change.slice(5 + READS.length));
   const flat = (t: string) => t.replace(/…$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
   const m = /^(?:new: (.+?) = |(.+?): .* → )(.*)$/s.exec(change);
   if (!m) return false;

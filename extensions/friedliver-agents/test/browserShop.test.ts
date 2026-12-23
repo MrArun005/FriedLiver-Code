@@ -422,6 +422,11 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
         await expect(s.panel.call(click, new AbortController().signal, undefined, 'chat-1', undefined, expectIt)).rejects.toThrow(said);
         await conn.evaluate(s.tab().targetId, `(document.querySelector('${sel}').value = '${was}', true)`);
       }
+      // Who it is for may be only words on the page.
+      await conn.evaluate(s.tab().targetId, `(document.body.insertAdjacentHTML('afterbegin', '<h2 id="who">Sam Smith</h2>'), true)`);
+      const named = (await s.panel.target(click)) as { holds: string[] };
+      await conn.evaluate(s.tab().targetId, `(document.getElementById('who').textContent = 'Eve Black', true)`);
+      await expect(s.panel.call(click, new AbortController().signal, undefined, 'chat-1', undefined, { ...expectIt, holds: named.holds })).rejects.toThrow(/Eve Black/);
       expect(await done()).toBe(0);
       // Through the real approvals: asked once, done once.
       const before = s.cards.length;
