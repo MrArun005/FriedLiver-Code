@@ -345,7 +345,7 @@ export class ScreenControl {
       if (pointer) return `Done: ${text}.`;
       return `Done: ${text}. Take a new system_screen before the next step: what is on screen has likely changed.`;
     };
-    return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), ...(blind ? { blind: true } : {}), on: { role: at.role, name: at.name }, once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), run };
+    return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), ...(blind ? { blind: true } : {}), on: { pid: at.pid, role: at.role, name: at.name }, once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), run };
   }
 
   // ---- The shell's processes as apps ----

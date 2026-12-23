@@ -2,7 +2,7 @@
 // is attached; what a payment is of; what would be deleted. An approval is of exactly this (authority.ts), and the card
 // shows it. Where it cannot be read whole, `missing` says what: such a step is refused, never asked about, since nobody
 // could know what they allow. Pure, for system.ts and the tests.
-import { controlRisk, isDeletion, isFileManager, isMessaging, namesComposer, type UiRisk } from '../shared/appControlMode';
+import { controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, type UiRisk } from '../shared/appControlMode';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
@@ -10,6 +10,8 @@ export type Seen = UiNode & { selected?: boolean };
 /** What a step is done to: the control it presses, or the one that has the keyboard. */
 export interface ActedOn {
   id?: string;
+  /** A click on the whole screen: the process whose window is there (the shell's have names no list of apps gives). */
+  pid?: number;
   role: string;
   name: string;
   /** A key or typing: it goes to whatever has the keyboard. */
@@ -42,7 +44,7 @@ const TO = /^\s*(to|send to|recipients?|to recipients?|para|an|à|destinataires?
 const COPY = /^\s*(cc|bcc|cci|kopie)\b/i;
 const SUBJECT = /\b(subject|betreff|objet|asunto|assunto)\b/i;
 const ADDRESS = /[\w.+-]+@[\w-]+(\.[\w-]+)+|\+?\d[\d\s().-]{7,}\d/;
-const FILE = /(?:^|[\s“"(])([^\s/\\“"():]([^/\\“"():]{0,150}?)\.(?!(?:com|org|net|io|test|example)\b)[a-z][a-z0-9]{1,4})(?=$|[\s”"),(:])/i;
+const FILE = /(?:^|[\s“"(])([^\s/\\“"():•·▪◦*]([^/\\“"():]{0,150}?)\.(?!(?:com|org|net|io|test|example)\b)[a-z][a-z0-9]{1,4})(?=$|[\s”"),(:])/i;
 /** Beside a message, but no part of it: when it was saved, who is typing, a clock. */
 const PASSING = /^\s*(draft( saved)?|saved?|saving|autosaved?|sending|online|offline|away|last (seen|edit|saved)|just now|\d{1,2}:\d\d(:\d\d)?(\s?[ap]m)?|\d+\s?(s|m|h|sec(ond)?s?|min(ute)?s?|hours?|days?)( ago)?|.{0,60}\bis typing|.{0,40}\b(saved|seen|updated|active) (at |just |\d).{0,40})\b.{0,12}$/i;
 const PRICED = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|dollars?|euros?|pounds?|rupees?|yen)\b/i;
@@ -191,7 +193,9 @@ export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title:
   const at = on ? find(nodes, on) : undefined;
   const label = on?.label ?? at?.name ?? on?.name ?? '';
   const keyboard = on?.keyboard && at?.focused ? [`keyboard = ${at.role} ${at.name}`] : [];
-  if (risk === 'send') {
+  // Weighed as something worse for the words around it (or for want of them), a message is still one.
+  const says = risk === 'caution' && (on?.keyboard ? !on.label && !!at && FIELD.test(at.role) : controlRisk(label) === 'send');
+  if (risk === 'send' || says) {
     const scope = o.scope && nodes.some((n) => within(n.id, o.scope!)) ? o.scope : scopeOf(nodes, at);
     const field = !!at && FIELD.test(at.role);
     const near = scope ? nodes.filter((n) => n.role === 'button' && within(n.id, scope)) : [];
@@ -238,6 +242,8 @@ export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title:
     const picked = nodes.filter((n) => n.selected).map((n) => n.name || n.value || '').filter(Boolean);
     return { details, shows: picked.length ? [`Selected: ${cut(picked.join(', '), 400)}`] : [], ...(picked.length ? {} : { missing: 'which files are selected' }) };
   }
+  // A button that says nothing of itself ("OK", "Continue") on a page that was not read whole: what it does is not known.
+  if (browser && o.truncated && !on?.keyboard && isVagueControl(label)) return { details, shows: [], missing: 'all of the page around it' };
   return { details, shows: [] };
 }
 

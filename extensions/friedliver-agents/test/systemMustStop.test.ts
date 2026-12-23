@@ -135,7 +135,10 @@ describe('the page around a control is read afresh, never taken from an older ou
 
   it('when that read is cut short or fails, a press in a browser asks (caution), or is refused, never plain browser risk', async () => {
     const cut = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: true }), describe: describeFrom(CHECKOUT) });
-    const p = await cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' });
+    await expect(cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' })).rejects.toThrow(/can't read all of the page around it.*it can't be approved/);
+    // Cut short close by, but read whole when it is weighed: asked, saying so.
+    const near = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: !weighs(e.args[4]) }), describe: describeFrom(CHECKOUT) });
+    const p = await near.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' });
     expect(p).toMatchObject({ risk: 'caution', once: true });
     expect(p.text).toMatch(/could not read the page around it/);
     const failing = control({ read: () => ({ error: 'gone' }), describe: describeFrom(CHECKOUT) });

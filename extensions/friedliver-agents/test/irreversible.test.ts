@@ -311,7 +311,7 @@ describe('a message', () => {
       const d = world('sending');
       change(d.page);
       const c = chat(d.sys, () => 'allow', said);
-      await expect(c.call(press)).rejects.toThrow(why);
+      await expect(c.call(press), String(why)).rejects.toThrow(why);
       expect(c.cards).toEqual([]);
       expect(d.done).toEqual([]);
     }

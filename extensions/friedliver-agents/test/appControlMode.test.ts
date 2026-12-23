@@ -91,9 +91,9 @@ describe('what each mode stops for', () => {
     expect(asksPerApp('careful', 'none')).toBe(true);
   });
 
-  it('doit stops for money, caution and secrets, and for nothing else', () => {
-    for (const r of ['money', 'caution', 'secrets'] as const) expect(asksEveryTime('doit', r), r).toBe(true);
-    for (const r of ['send', 'browser', 'none'] as const) expect(asksEveryTime('doit', r), r).toBe(false);
+  it('doit stops for money, caution, secrets and what sends, and for nothing else', () => {
+    for (const r of ['money', 'caution', 'secrets', 'send'] as const) expect(asksEveryTime('doit', r), r).toBe(true);
+    for (const r of ['browser', 'none'] as const) expect(asksEveryTime('doit', r), r).toBe(false);
     expect(asksPerApp('doit', 'none')).toBe(false);
     expect(asksPerApp('doit', 'send')).toBe(false);
     expect(asksPerApp('doit', 'secrets')).toBe(true);

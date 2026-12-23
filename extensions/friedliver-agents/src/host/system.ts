@@ -3243,9 +3243,10 @@ export class SystemControl {
    */
   private async inspectWindow(name: string, risk: UiRisk, on: ActedOn | undefined, scope: string | undefined, known: boolean): Promise<Inspected> {
     const browser = appRisk(name) === 'browser';
+    const theApp = async (): Promise<RunningApp> => (on?.pid ? { name, pid: on.pid } : this.uiApp(name));
     const read = async (): Promise<Inspected> => {
       try {
-        const app = await this.uiApp(name);
+        const app = await theApp();
         const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean }>(this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal);
         return inspect({ app: app.name, browser, risk, title: plain(v.title ?? '', 200), nodes: (v.nodes ?? []).map(seenNode), truncated: !!v.truncated, on, scope });
       } catch {
