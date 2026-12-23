@@ -60,10 +60,16 @@ export class Tally {
     this.tools = new Map();
     this.words = [];
     this.result = undefined;
+    // Until the session is up (its program, FriedLiver's tool server): neither the model's time nor a tool's.
+    this.startMs = 0;
   }
 
   add(e, at) {
     const m = e.message;
+    if (e.type === 'system' && e.subtype === 'init' && !this.startMs) {
+      this.startMs = at - this.start;
+      this.last = at;
+    }
     // A subagent's or a replayed message is not this session's step (none are offered here).
     if (e.type === 'assistant' && m?.id) {
       const s = this.steps.get(m.id) ?? { ms: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tools: 0 };
@@ -104,6 +110,7 @@ export class Tally {
     return {
       models: Object.keys(this.result?.modelUsage ?? {}),
       ms: at - this.start,
+      startMs: this.startMs,
       modelMs: sum(steps, 'ms'),
       toolMs: sum(tools, 'ms'),
       cycles: steps.length,

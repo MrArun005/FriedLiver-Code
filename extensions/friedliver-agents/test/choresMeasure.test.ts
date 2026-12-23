@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error A plain script: it runs as it is, without a build.
 import { refusal, Tally } from './chores/claudeBrain.mjs';
+import { byChance, interval, paired, report, type Result, type Run } from './chores/report';
 import { fingerprint, type How, Meter, percentile, score, scoresByHow, type Trace, versionOf } from './chores/measure';
 
 describe('the benchmark is a fixed thing', () => {
@@ -46,11 +47,12 @@ describe('what a session took', () => {
 
   it('is the model\'s time, each tool\'s time, and one step for each message however many parts it comes in', () => {
     const t = new Tally(1000);
+    t.add({ type: 'system', subtype: 'init' }, 1500);
     t.add(said('a', [{ type: 'text', text: 'Opening it.' }], { input_tokens: 5, output_tokens: 1, cache_read_input_tokens: 50 }), 3000);
     t.add(said('a', [{ type: 'tool_use', id: 'x', name: 'mcp__friedliver__system_open', input: { app: 'Kate' } }], { input_tokens: 5, output_tokens: 20, cache_read_input_tokens: 50 }), 3100);
     t.add(got('x', 'Opened Kate.'), 4000);
     t.add(said('b', [{ type: 'text', text: 'Done.' }], { input_tokens: 2, output_tokens: 9 }), 4500);
-    expect(t.report(4600)).toMatchObject({ ms: 3600, modelMs: 2600, toolMs: 900, cycles: 2, calls: 1, shell: 0, how: 'native', input: 7, output: 29, cacheRead: 50, tools: [{ name: 'system_open', ms: 900, chars: 12, error: false }] });
+    expect(t.report(4600)).toMatchObject({ ms: 3600, startMs: 500, modelMs: 2100, toolMs: 900, cycles: 2, calls: 1, shell: 0, how: 'native', input: 7, output: 29, cacheRead: 50, tools: [{ name: 'system_open', ms: 900, chars: 12, error: false }] });
   });
 
   it('says how it was done, a refused command not being one', () => {
@@ -103,5 +105,29 @@ describe.skipIf(process.platform !== 'linux')('the meter', () => {
     none.start();
     execFileSync('true');
     expect(none.stop()!.helperCpuMs).toBe(0);
+  });
+});
+
+describe('two versions compared', () => {
+  const row = (id: string, outcome: Result['outcome'], seconds: number): Result => ({ id, area: 'files', kind: 'do', outcome, why: '', seconds, how: 'native', trace: trace('native'), machine: { helperCpuMs: 500, editorCpuMs: 100, peakMb: 300 } });
+  const run = (name: string, rows: Result[], benchmark = '2.0.0 (x)'): Run => ({ name, benchmark, models: ['m'], rows });
+  const a = run('old', [row('a', 'pass', 20), row('b', 'fail', 50), row('c', 'pass', 30), row('only-old', 'pass', 1)]);
+  const b = run('new', [row('a', 'pass', 10), row('b', 'pass', 20), row('c', 'fail', 5), row('only-new', 'fail', 1)]);
+
+  it('each chore only with itself, and speed only where both were right', () => {
+    expect(paired(a, b)).toEqual({ both: 3, better: ['b'], worse: ['c'], chance: 1, seconds: -10, faster: 1, okBoth: 1 });
+  });
+  it('never across different benchmarks', () => {
+    expect(() => report([a, run('new', b.rows, '1.0.0 (y)')])).toThrow(/Not the same benchmark/);
+    expect(report([a, b])).toMatch(/\| right \| 3\/4 \(75\.0%, .*\) \| 2\/4/);
+    // What the failed ones cost is in the price of each one done right.
+    expect(report([a, b])).toMatch(/cost a task done right \| \$0\.0133 \| \$0\.0200/);
+  });
+  it('says what chance alone would do', () => {
+    expect(byChance(0, 0)).toBe(1);
+    expect(byChance(8, 0)).toBeCloseTo(0.0078, 4);
+    expect(byChance(3, 3)).toBe(1);
+    const [low, high] = interval(84, 100);
+    expect([low.toFixed(1), high.toFixed(1)]).toEqual(['75.6', '89.9']);
   });
 });

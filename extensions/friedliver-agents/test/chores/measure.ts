@@ -30,6 +30,8 @@ export type How = 'native' | 'terminal' | 'hybrid' | 'none';
 export interface Trace {
   models: string[];
   ms: number;
+  /** Until the session was up: neither the model's time nor FriedLiver's. */
+  startMs?: number;
   modelMs: number;
   toolMs: number;
   cycles: number;
