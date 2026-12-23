@@ -88,3 +88,61 @@ describe.skipIf(!python)('a window after a step', () => {
     expect(still('now', 0).s).toBeLessThan(0.05);
   });
 });
+
+/** `read` of a window whose title cannot be asked for the first `dead` times: the app closed it while it was read. */
+const closing = (dead: number, error = 'atspi_error: no such object (1)') =>
+  py(`
+import io, contextlib
+class GError(Exception): pass
+asked = {'n': 0}
+def ui():
+    asked['n'] += 1
+    if asked['n'] <= ${dead}: raise GError(${JSON.stringify(error)})
+    h.finish({'trusted': True, 'title': 'Notes'})
+h.ui_main, h.WORKER, h.MODE, h.ARGS = ui, True, 'ui', ['read', '701']
+h.ENV['DISPLAY'] = ':0'
+said, other = io.StringIO(), ''
+try:
+    with contextlib.redirect_stdout(said):
+        h.main()
+except h.Finished:
+    pass
+except Exception as e:
+    other = type(e).__name__
+print(json.dumps({'asked': asked['n'], 'said': json.loads(said.getvalue() or 'null'), 'other': other}))
+`) as { asked: number; said: { title?: string; error?: string } | null; other: string };
+
+describe.skipIf(!python)('a window that closes while it is read', () => {
+  it('is looked for again: the window that is there then is the one read', () => {
+    expect(closing(1)).toEqual({ asked: 2, said: { trusted: true, title: 'Notes' }, other: '' });
+  });
+
+  it('is given up after four looks, with a reason', () => {
+    const r = closing(100);
+    expect(r.asked).toBe(4);
+    expect(r.said).toMatchObject({ error: 'busy' });
+  });
+
+  it('any other error is not hidden', () => {
+    expect(closing(1, 'something else')).toEqual({ asked: 1, said: null, other: 'GError' });
+  });
+
+  it('a step that acts is never made again for it', () => {
+    expect(
+      py(`
+class GError(Exception): pass
+n = {'n': 0}
+def ui():
+    n['n'] += 1
+    raise GError('atspi_error: gone')
+h.ui_main, h.WORKER, h.MODE = ui, True, 'ui'
+h.ENV['DISPLAY'] = ':0'
+for op in ['act', 'keys', 'type', 'pointer', 'focus', 'arrange']:
+    h.ARGS = [op, '701']
+    try: h.main()
+    except GError: pass
+print(json.dumps(n['n']))
+`),
+    ).toBe(6);
+  });
+});

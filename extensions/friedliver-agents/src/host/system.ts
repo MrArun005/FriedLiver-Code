@@ -2536,6 +2536,8 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 
 /** The window a step was for is closed (ui(): "window-gone"). */
 class WindowGone extends Error {}
+/** The app opened and closed windows for as long as it was looked at (Linux helper: "busy"). */
+const BUSY_WINDOW = "The app's windows kept changing while FriedLiver looked, so it could not be read. Read the app again with system_ui_read.";
 
 export class SystemControl {
   readonly platform: Platform | null;
@@ -3844,8 +3846,9 @@ export class SystemControl {
     try {
       const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), String(SETTLE_MS)], signal);
       now = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
-    } catch {
+    } catch (err) {
       if (drew) return plainly;
+      if (err instanceof WindowGone) return `${said} The window it was in closed. ${READ_AGAIN}`;
       return `${said} FriedLiver could not read ${app.name}'s window afterwards to check that it worked: read it (system_ui_read) before the next step.`;
     }
     const wrong = check?.(now.nodes);
@@ -4014,12 +4017,19 @@ export class SystemControl {
         screenFree?.();
         // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
         await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
+        const before = this.seen.get(app.pid);
+        const was = this.windowsOf.get(app.pid);
         try {
-          const before = this.seen.get(app.pid);
-          const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
+          let closed = '';
+          const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true).catch((err: unknown) => {
+            // The step closed its own window (Return in a Save box): that is what it did, and the app's next one is read.
+            if (!(err instanceof WindowGone)) throw err;
+            closed = ` The window it was in${was?.title ? ` (${quote(was.title)})` : ''} closed.`;
+            return this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
+          });
           const after = this.seen.get(app.pid);
           // Nothing in the window changed: the action is not reported as done.
-          const head = before && after && after.nodes.length && sameWindow(before, after) ? notConfirmed(said, app.name) : said;
+          const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? notConfirmed(said, app.name) : said;
           return `${head} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${now}`;
         } catch (err) {
           return `${said} FriedLiver could not read ${app.name}'s window afterwards (${plain(err instanceof Error ? err.message : String(err), 200)}). Read it with system_ui_read before the next step.`;
@@ -4537,6 +4547,19 @@ export class SystemControl {
     }
   }
 
+  /** The window a step was for is closed: what to say, and that window is not held to any more. */
+  private windowGone(exec: Exec, v: object): WindowGone {
+    // Never the app's other window instead: the agent reads again, and sees which window that is.
+    const pid = this.execPids.get(exec);
+    const was = pid !== undefined ? this.windowsOf.get(pid) : undefined;
+    if (pid !== undefined) this.windowsOf.delete(pid);
+    this.identities.clear();
+    // What the helper looked for and found, for the log (window numbers only).
+    const seen = v as { wanted?: unknown; focused?: unknown; windows?: unknown; known?: unknown };
+    const detail = [seen.wanted, seen.focused, seen.windows, seen.known].every((x) => x === undefined) ? '' : ` [wanted ${plain(String(seen.wanted ?? ''), 24)}, front ${plain(String(seen.focused ?? ''), 24)}, open ${plain(String(seen.windows ?? ''), 120)}, seen ${plain(String(seen.known ?? ''), 120)}]`;
+    return new WindowGone(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.${detail}`);
+  }
+
   /** Runs the helper and reads its one line of JSON; its refusals become messages for the agent. */
   private async ui<T extends object>(what: string[] | Exec, signal: AbortSignal): Promise<T> {
     const exec = Array.isArray(what) ? this.uiExec(what) : what;
@@ -4550,17 +4573,10 @@ export class SystemControl {
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'changed') throw new ControlChanged('That control is not what it was when this was approved. Nothing was done.');
     if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
-    if (v.error === 'window-gone') {
-      // Never the app's other window instead: the agent reads again, and sees which window that is.
-      const pid = this.execPids.get(exec);
-      const was = pid !== undefined ? this.windowsOf.get(pid) : undefined;
-      if (pid !== undefined) this.windowsOf.delete(pid);
-      this.identities.clear();
-      // What the helper looked for and found, for the log (window numbers only).
-      const seen = v as { wanted?: unknown; focused?: unknown; windows?: unknown; known?: unknown };
-      const detail = [seen.wanted, seen.focused, seen.windows, seen.known].every((x) => x === undefined) ? '' : ` [wanted ${plain(String(seen.wanted ?? ''), 24)}, front ${plain(String(seen.focused ?? ''), 24)}, open ${plain(String(seen.windows ?? ''), 120)}, seen ${plain(String(seen.known ?? ''), 120)}]`;
-      throw new WindowGone(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.${detail}`);
-    }
+    if (v.error === 'window-gone') throw this.windowGone(exec, v);
+    if (v.error === 'busy') throw new Error(BUSY_WINDOW);
+    // Asked of the app, with no answer: it may have been done all the same (a menu that opened a dialog).
+    if (v.error === 'noreply') throw new Error('The app did not answer in time, so it may have been done or not. Read the window (system_ui_read) to see which before asking for it again.');
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
     // The Linux helper's own refusals (native/linux/friedliver-linux.py).
@@ -5407,6 +5423,8 @@ export class SystemControl {
       throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
     }
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
+    if (v.error === 'window-gone') throw this.windowGone(exec, v);
+    if (v.error === 'busy') throw new Error(BUSY_WINDOW);
     if (v.error) throw new Error(pointerRefusal(v, app, call));
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
     return v;

@@ -1196,6 +1196,32 @@ def ready(pid, most_s):
         time.sleep(min(LOOK_S, max(0, end - time.monotonic())))
 
 
+# What only looks at a window, and so can be asked again.
+LOOKS = {'read', 'describe', 'point', 'focused'}
+LOOK_AGAIN = 4
+
+
+def app_went(err):
+    """AT-SPI's answer about a window or a control the app has closed since it was found (a GLib error, by its name: the
+    library is not there on every desktop)."""
+    return type(err).__name__ in ('GError', 'Error') and 'atspi_error' in str(err)
+
+
+def looking(ask):
+    """A look at a window that closes while it is looked at (Return in a Save box) is made again, of the window that is
+    there then: at most LOOK_AGAIN times. With a window asked for by its id that is gone, front_window says so."""
+    for left in range(LOOK_AGAIN - 1, -1, -1):
+        try:
+            return ask()
+        except Exception as err:  # noqa: BLE001
+            if not app_went(err):
+                raise
+            if not left:
+                fail('busy')
+            _PIDS.clear()
+            time.sleep(LOOK_S * 2)
+
+
 def ui_main():
     if ARGS[:1] == ['copy']:
         copy_text()
@@ -1398,6 +1424,8 @@ def ui_main():
             else:
                 usage()
         except Exception as err:  # noqa: BLE001
+            if app_went(err) and 'Did not receive a reply' in str(err):
+                fail('noreply')
             fail(f'the app refused ({clean(str(err), 80)})')
         if ok:
             finish({'trusted': True, 'ok': True})
@@ -1923,7 +1951,12 @@ def main():
     # Checked per request (the session helper serves many): no X display and no Wayland session is no desktop.
     if not ENV.get('DISPLAY') and not WAYLAND:
         fail('nodisplay')
-    screen_main() if MODE == 'screen' else ui_main()
+    if MODE == 'screen':
+        screen_main()
+    elif ARGS and ARGS[0] in LOOKS:
+        looking(ui_main)
+    else:
+        ui_main()
 
 
 # ---- serve: one helper for the session ----

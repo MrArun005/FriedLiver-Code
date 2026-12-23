@@ -334,6 +334,41 @@ describe('what acting risks, and the window read again after acting', () => {
     const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
     expect(text).toMatch(/^Done: Press button “Close” in Notes\. FriedLiver could not read Notes's window afterwards \(.*\)\. Read it with system_ui_read/);
   });
+
+  it('a step that closed its own window (Return in a Save box): said so, and the window there now is read', async () => {
+    let shut = false;
+    const { sys } = control((e) => {
+      const pinned = e.env?.FL_UI_WINDOW;
+      if (shut && pinned === '20') return { error: 'window-gone' };
+      if (e.args[0] === 'keys') shut = true;
+      if (e.args[0] === 'read') return shut ? { title: 'list.txt', window: '10', nodes: [{ id: '0', role: 'window', name: 'list.txt' }] } : { title: 'Save As', window: '20', nodes: [{ id: '0', role: 'dialog', name: 'Save As' }] };
+      return e.args[0] === 'describe' ? { role: 'text field', name: 'Name' } : { ok: true };
+    });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    const text = await (await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).thenRead!.run(signal);
+    expect(text).toMatch(/The window it was in \(“Save As”\) closed\. Notes's window now/);
+    expect(text).toContain('list.txt');
+    expect(text).not.toMatch(/Nothing was done|Not confirmed|could not read/);
+  });
+
+  it('a click by position in a window that is gone: refused in words, and the next request is not held to it', async () => {
+    const asked: (string | undefined)[] = [];
+    const { sys } = control((e) => {
+      asked.push(e.env?.FL_UI_WINDOW);
+      if (e.args[0] === 'read') return { title: 'Tip of the Day', window: '20', nodes: [{ id: '0', role: 'dialog', name: 'Tip of the Day' }] };
+      return e.env?.FL_UI_WINDOW === '20' ? { error: 'window-gone' } : { ok: true, role: 'button', name: 'OK' };
+    });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    await expect(sys.prepare({ tool: 'system_ui_point', app: 'Notes', action: 'click', x: 5, y: 5 })).rejects.toThrow(/“Tip of the Day”\) is closed or gone\. Nothing was done/);
+    await sys.prepare({ tool: 'system_ui_point', app: 'Notes', action: 'click', x: 5, y: 5 });
+    expect(asked.at(-1)).toBeUndefined();
+  });
+
+  it('an app that did not answer in time: said as not known, never as not done', async () => {
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'menu item', name: 'Circle' } : e.args[0] === 'act' ? { error: 'noreply' } : { ok: true }));
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' });
+    await expect(p.run(signal)).rejects.toThrow(/did not answer in time, so it may have been done or not\. Read the window/);
+  });
 });
 
 describe('system_ui_plan: several steps, one approval, checked as it goes', () => {
