@@ -1,8 +1,10 @@
 import { approvalOf } from '../src/shared/approval';
 import { describe, expect, it } from 'vitest';
 import { EXTERNAL_CLIENT } from '../src/bridge/protocol';
-import { BridgeRequests, MAX_WAITING_PER_CHAT, type ToolHost } from '../src/host/bridgeRequests';
+import { BridgeRequests, MAX_WAITING_PER_CHAT, type SystemHost, type ToolHost } from '../src/host/bridgeRequests';
 import { EMPTY_STATE, reduce, type Action, type AppState, type ChatView } from '../src/shared/model';
+import { DO_IT_FIRST } from '../src/shared/habits';
+import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { memoryPermissions, memoryStore } from './helpers';
 
 const chat = (id: string, over: Partial<ChatView> = {}): ChatView => ({
@@ -71,6 +73,59 @@ describe('agent requests waiting on the user', () => {
     for (let i = 0; i < MAX_WAITING_PER_CHAT + 2; i++) {
       await expect(requests.call('chat-1', { tool: 'read_chat', chatId: 'chat-2' }, signal)).resolves.toContain('chat-2');
     }
+  });
+});
+
+describe('an agent handing its work to another', () => {
+  const ask = { tool: 'ask_agent', agent: 'codex', prompt: 'Write the file' } as const;
+  function appHost(said: string, policy: 'ask' | 'allow' = 'allow') {
+    const h = host(policy);
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'user', text: said, images: [] }] });
+    const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+    h.system = {
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', tools }),
+      prepare: async () => ({ target: 'app:Editor', text: 'Open Editor', summary: 'Open Editor', risk: 'none', run: async () => 'Opened Editor.' }),
+      audit: () => {},
+      done: () => {},
+    } as unknown as SystemHost;
+    const asked: string[] = [];
+    h.consult = async (_from, agent) => (asked.push(agent), 'answer');
+    const requests = new BridgeRequests(h);
+    const signal = new AbortController().signal;
+    return { h, asked, requests, call: (c: Parameters<BridgeRequests['call']>[1]) => requests.call('chat-1', c, signal) };
+  }
+
+  it('is sent back to do app work itself, with no card, until it tried', async () => {
+    const { h, asked, call } = appHost('Save the total in total.txt', 'ask');
+    await expect(call(ask)).rejects.toThrow(DO_IT_FIRST);
+    await expect(call({ ...ask, agent: 'gemini' })).rejects.toThrow(DO_IT_FIRST);
+    expect(h.state.chats[0].items.filter((i) => i.kind === 'bridge')).toEqual([]);
+    h.policy = () => 'allow';
+    await call({ tool: 'system_open', app: 'Editor' });
+    await expect(call(ask)).resolves.toBe('answer');
+    expect(asked).toEqual(['codex']);
+    // The person's next request starts over.
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'user', text: 'Now the average', images: [] }] });
+    await expect(call(ask)).rejects.toThrow(DO_IT_FIRST);
+  });
+
+  it('asks at once when the person spoke of another agent, or answers the offer of one', async () => {
+    for (const said of ['Ask Codex to check this', 'get a second opinion on the plan', 'let another agent do it']) await expect(appHost(said).call(ask), said).resolves.toBe('answer');
+    // A folder, an address or a file with such a name is not one.
+    for (const said of ['Save it in /tmp/claude-0/work.', 'Open http://localhost/gemini/x and copy it', 'Fix the typo in review.txt', 'Put it in C:\\Codex\\notes'])
+      await expect(appHost(said).call(ask), said).rejects.toThrow(DO_IT_FIRST);
+    const { h, call } = appHost('Save the total');
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'agent', text: 'Shall I ask Codex?' }, { kind: 'user', text: 'yes', images: [] }] });
+    await expect(call(ask)).resolves.toBe('answer');
+  });
+
+  it('asks at once from a chat that edits and runs things itself, or with app control off', async () => {
+    const { h, call } = appHost('Fix the parser');
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'tool', id: 't1', title: 'Edit parser.ts', toolKind: 'edit', locations: [] }] });
+    await expect(call(ask)).resolves.toBe('answer');
+    const off = appHost('Fix the parser');
+    off.h.system = undefined;
+    await expect(off.call(ask)).resolves.toBe('answer');
   });
 });
 

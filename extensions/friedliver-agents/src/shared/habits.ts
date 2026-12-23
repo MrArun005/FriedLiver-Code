@@ -48,3 +48,20 @@ export function onlyFills(call: { tool: string; action?: unknown; text?: unknown
 export const SHOW_ONLY_REFUSAL =
   "The person asked to be shown, not for you to act (“don't click”, “show me where”): show it with system_ui_annotate (`step`, a short `text`, `wait`) and let them do it.";
 export const HELD_SEND = 'You said not to send or submit yet: this would.';
+
+/** The person's words (or the agent's offer they answer) speak of another agent, or of a review or second opinion. */
+const OTHER_AGENT = /\b(?:agents?|claude|codex|(?:chat)?gpt|gemini|antigravity|copilot|opencode|consult|delegate|review|(?:second|another|other|different) (?:opinion|model|ai|chat|assistant))\b/i;
+/** Addresses, folders and file names: "~/claude/notes" or "review.txt" asks for nobody. */
+const PLACES = /\S*(?:[/\\]\S*){2,}|(?<!\S)[/~]\S+|[\w-]+\.[a-z][a-z0-9]{0,4}\b/g;
+
+/** Whether another agent was asked for in `words`; `names` are those of the one the agent wants (a custom or named one has any). */
+export const asksForAgent = (words: string, names: readonly (string | undefined)[]): boolean => {
+  const said = words.replace(PLACES, ' ');
+  return OTHER_AGENT.test(said) || names.some((n) => !!n && said.toLowerCase().includes(n.toLowerCase()));
+};
+
+/** Said to an agent that hands app work on before trying it (bridgeRequests.ts selfFirst). */
+export const DO_IT_FIRST =
+  'Not asked: do this yourself first. The other agent has the same apps and waits for the same person. ' +
+  'Without a file tool, write a file in an editor: open one with system_open, fill it with system_ui_act set_value, and save it under the exact name and folder. ' +
+  'Read a page with system_open and system_ui_read. If you tried and still need another agent, ask again.';

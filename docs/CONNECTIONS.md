@@ -96,6 +96,9 @@ The setting applies to agent sessions started after the change. Switching to
   you started (`MAX_LINK_DEPTH`), so they can't keep spawning each other.
 - Stopping a chat denies what it still has waiting and stops the
   consultations it is waiting on.
+- With app control on, an agent that asks another before trying the work
+  itself is told once to try first, without a card. Not when you spoke of
+  another agent, nor in a chat that edits files or runs commands.
 
 ## Saved chats
 

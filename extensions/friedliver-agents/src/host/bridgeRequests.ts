@@ -11,7 +11,7 @@ import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
-import { HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
+import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
 import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
@@ -46,6 +46,8 @@ export const MAX_WAITING_PER_CHAT = 3;
 /** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
 export const CUT_OFF_WORDS =
   'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
+/** Own tools (ACP ToolKind) that change or run something: a chat that used them is not one doing its work in apps. */
+const HANDS_ON: ReadonlySet<string> = new Set(['edit', 'delete', 'move', 'execute']);
 /** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
 export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
@@ -231,6 +233,9 @@ export class BridgeRequests {
   /** For each chat, the chats it is waiting on through ask_agent. */
   private readonly waits = new Map<string, Set<string>>();
 
+  /** Chats told to do it themselves first: at which of the person's messages, and whether they tried since. */
+  private readonly sentBack = new Map<string, { request: number; tried: boolean }>();
+
   constructor(private readonly host: ToolHost) {}
 
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
@@ -245,7 +250,11 @@ export class BridgeRequests {
     if (caller.readOnly) throw new Error('This chat only proposes text: FriedLiver tools are off in it.');
     // A chat voice started like a person keeps only what works on the screen (shared/likeAPerson.ts).
     if (caller.likeAPerson && !screenTool(call.tool)) throw new Error(screenOnlyRefusal(call.tool));
-    if (isSystemCall(call)) return this.system(chatId, caller, call, signal);
+    if (isSystemCall(call)) {
+      const sent = this.sentBack.get(chatId);
+      if (sent) sent.tried = true;
+      return this.system(chatId, caller, call, signal);
+    }
     if (call.tool === 'list_agents') return agentList();
     if (call.tool === 'list_chats') return chatList(this.host.state, chatId);
     // Read-only and local to the project, like reading a file: no approval.
@@ -255,6 +264,7 @@ export class BridgeRequests {
     if (call.tool === 'task_checkpoint') return this.checkpoint(caller, call);
 
     this.check(caller, call);
+    if (call.tool === 'ask_agent') this.selfFirst(caller, call.agent, call.chatId);
     this.room(chatId);
     const item: BridgeItem = {
       kind: 'bridge',
@@ -295,6 +305,26 @@ export class BridgeRequests {
       case 'read_chat':
         return renderChat(this.chat(call.chatId)!, call.last ?? DEFAULT_READ);
     }
+  }
+
+  /**
+   * An agent that works in apps and hands the job on before trying: sent back once for each of the person's requests,
+   * and heard once it tried. Not when they (or the agent, in what they now answer) spoke of another agent, nor in a
+   * chat that edits and runs things itself.
+   */
+  private selfFirst(caller: ChatView, agent: AgentKey, chatId?: string): void {
+    const settings = this.host.system?.settings();
+    if (!settings?.enabled || !settings.tools.system_ui_act) return;
+    const items = this.chat(caller.id)?.items ?? caller.items;
+    const asks = items.flatMap((i, n) => (i.kind === 'user' ? [n] : []));
+    const said = items.slice(asks.at(-2) ?? 0, (asks.at(-1) ?? -1) + 1).flatMap((i) => (i.kind === 'user' || i.kind === 'agent' ? [i.text] : []));
+    const target = chatId ? this.chat(chatId) : undefined;
+    if (asksForAgent(said.join('\n'), [agentFace(agent).name, target?.label, target?.crew])) return;
+    if (items.slice((asks.at(-1) ?? -1) + 1).some((i) => i.kind === 'tool' && HANDS_ON.has(i.toolKind ?? ''))) return;
+    const sent = this.sentBack.get(caller.id);
+    if (sent?.request === asks.length && sent.tried) return;
+    this.sentBack.set(caller.id, { request: asks.length, tried: false });
+    throw new Error(DO_IT_FIRST);
   }
 
   /**
@@ -996,6 +1026,7 @@ export class BridgeRequests {
     this.meter.forget(chatId);
     this.stuck.forget(chatId);
     this.waits.delete(chatId);
+    this.sentBack.delete(chatId);
   }
 
   /** Throws, with a message for the agent, when the call must not go ahead. */

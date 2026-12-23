@@ -37,11 +37,12 @@ export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '202
 
 const INSTRUCTIONS = {
   head:
-    'Tools from FriedLiver, the editor you run in. They reach the other coding agents and chats open there. ' +
+    'Tools from FriedLiver, the editor you run in. ' +
     'The user may be asked to allow each call, and may say no; carry on without it if so.',
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for. " +
     'When the person names an app ("KCalc"), use exactly that one; when they name a kind ("the calculator", "a spreadsheet"), pick an installed one of that kind and go on, without asking which. ' +
+    'With no file tool, write files in an editor app. ' +
     "Save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
@@ -107,9 +108,9 @@ export const TOOLS = [
     name: 'ask_agent',
     title: 'Ask another agent',
     description:
-      'Asks another coding agent a question and waits for its answer, which can take minutes. ' +
-      'It works in the same folder and gets a short summary of this chat, so make the question self-contained. ' +
-      'Good for a second opinion, a review, or a part of the task another agent is better at. ' +
+      'Asks another coding agent a question and waits for its answer. ' +
+      'For when the user wants another agent, a review or a second opinion; do app work yourself, it has the same apps. ' +
+      'It works in the same folder and gets a short summary of this chat: make the question self-contained. ' +
       'Asking the same agent again continues the same consultation; pass chat_id to ask a specific chat instead. ' +
       'The user is asked to allow it first unless they already did.',
     inputSchema: {

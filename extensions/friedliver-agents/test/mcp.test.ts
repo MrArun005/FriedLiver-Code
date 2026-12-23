@@ -9,6 +9,13 @@ import { buildBridge } from './helpers';
 const request = (id: number, method: string, params?: object) => ({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) });
 
 describe('the FriedLiver tools server (MCP)', () => {
+  it('offers another agent only for when the user wants one, and says how a file is written without a file tool', () => {
+    expect(TOOLS.find((t) => t.name === 'ask_agent')!.description).toMatch(/do app work yourself/);
+    const told = instructionsFor(TOOLS);
+    expect(told).toMatch(/write files in an editor app/);
+    expect(told).not.toMatch(/other coding agents/);
+  });
+
   it('agrees on a protocol version and describes itself', () => {
     expect(handle(request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} }))).toEqual({
       reply: {
