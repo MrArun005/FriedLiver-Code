@@ -1673,6 +1673,9 @@ def ui_main():
                         node['disabled'] = True
                     if st and st.contains(S('FOCUSED')):
                         node['focused'] = True
+                    # Which files, rows or messages are selected: said when a step is weighed (its whole text asked for).
+                    if value_max() > VALUE_SHORT and st and st.contains(S('SELECTED')) and role not in ('tab', 'menu', 'menu item'):
+                        node['selected'] = True
                     if cut or n > PER_PARENT:
                         node['more'] = True
                     nodes.append(node)

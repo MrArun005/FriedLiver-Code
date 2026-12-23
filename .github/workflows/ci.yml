@@ -507,6 +507,39 @@ jobs:
           npm run typecheck
           npm test
 
+  # What cannot be taken back (docs/SYSTEM-CONTROL.md, "Approvals"), on a real Mac and a real Windows: the made-up
+  # desktops first (irreversible.test.ts), then a real Chrome through the real helper (safetyReal.test.ts). Linux has
+  # the same in app-control-linux.
+  safety:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: extensions/friedliver-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - run: npx vitest run test/irreversible.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/systemPointer.test.ts
+      - name: In a real Chrome
+        if: always()
+        env:
+          FRIEDLIVER_SAFETY_REAL: '1'
+        run: npx vitest run test/safetyReal.test.ts
+
   # App control on Linux (native/linux/friedliver-linux.py) on a real X11 desktop: Xvfb, openbox, the AT-SPI bus, the
   # helper installed by native/linux/install.sh, Mousepad (the .txt default) and the runner's own Firefox, with
   # accessibility on. The coverage suite (appControlCoverage.test.ts) runs the tasks that have a Linux counterpart and
@@ -563,7 +596,16 @@ jobs:
       - run: npm ci
       - name: The Linux helper, installed
         run: sh extensions/friedliver-agents/native/linux/install.sh
+      - name: What cannot be taken back, in a real Chrome (Linux)
+        timeout-minutes: 20
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SAFETY_REAL: '1'
+        run: |
+          npm ci
+          npx vitest run test/irreversible.test.ts test/safetyReal.test.ts
       - name: Action coverage suite (Linux)
+        if: always()
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
         env:

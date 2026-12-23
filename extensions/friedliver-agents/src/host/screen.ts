@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PointerHereCall, ScreenPointerCall } from '../bridge/protocol';
-import { asksEveryTime, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
+import { asksEveryTime, blindRisk, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
 import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
 import { isBrowserApp, isDangerousApp } from '../shared/system';
 import type { Exec, Platform, Prepared, Runner, RunningApp } from './system';
@@ -29,6 +29,8 @@ export interface ScreenDeps {
   windowPicture(app: RunningApp, file: string, signal: AbortSignal): Promise<void>;
   /** Refused while app control is halted, cut off when the person stops it (system.ts's `guarded`). */
   guarded<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  /** Whether anything of the app's window can be read (system.ts's `canRead`). */
+  canRead?(app: RunningApp): Promise<boolean>;
   /** Where the pictures go: a fresh 0700 folder under it (the system's temp folder when not given). */
   base?: string;
   /** FriedLiver's own helper processes with windows (the pointer overlay): left out of pictures, refused as targets. */
@@ -315,6 +317,10 @@ export class ScreenControl {
     // into another app what the drop does there (an upload, an attachment). Moving the pointer presses nothing.
     const press = call.action === 'move' || call.action === 'scroll' ? 'none' : worse(controlRisk(at.name), settingsRisk(at.app, at.name));
     let risk = worse(appRisk(at.app), press);
+    // An unnamed spot of a browser, a messaging app, the settings or a file manager that cannot be read: it may be the
+    // button that pays, sends or deletes. Refused (system.ts gated).
+    const blind = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app), isSettingsApp(at.app)) !== 'none' && this.d.canRead !== undefined && !(await this.d.canRead({ name: at.app, pid: at.pid }));
+    if (blind) risk = worse(risk, 'caution');
     let why: string | undefined;
     if (end) {
       const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), isBrowserApp(end.app));
@@ -339,7 +345,7 @@ export class ScreenControl {
       if (pointer) return `Done: ${text}.`;
       return `Done: ${text}. Take a new system_screen before the next step: what is on screen has likely changed.`;
     };
-    return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), run };
+    return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), ...(blind ? { blind: true } : {}), on: { role: at.role, name: at.name }, once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), run };
   }
 
   // ---- The shell's processes as apps ----

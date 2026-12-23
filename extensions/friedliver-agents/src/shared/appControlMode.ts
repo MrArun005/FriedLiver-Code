@@ -286,9 +286,15 @@ export function keysRisk(key: string): 'caution' | 'send' | 'none' {
 const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line)$/i;
 /** Where files are kept: what is pressed there can delete them. */
 const FILES = /^(files|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|caja|pcmanfm(-qt)?|file manager( pcmanfm)?|finder|file explorer|explorer)$/i;
+export const isMessaging = (app: string): boolean => MESSAGING.test(app.trim());
+export const isFileManager = (app: string): boolean => FILES.test(app.trim());
+/** A button, a menu item or a key that deletes. */
+export const isDeletion = (name: string): boolean => /\b(delete|trash|erase|remove|recycle|bin|backspace)\b/i.test(readable(name));
+/** A field a message is written in, by its name. */
+export const namesComposer = (name: string): boolean => COMPOSER.test(readable(name));
 /**
  * What pressing somewhere risks when nothing of the app's window can be read: in a browser, a messaging or mail app, the
- * system's settings or a file manager it may pay, send, delete or allow something, so it is asked. In a drawing app, a
+ * system's settings or a file manager it may pay, send, delete or allow something, so it is refused (system.ts gated). In a drawing app, a
  * game or a CAD window it is a stroke or a move.
  */
 export const blindRisk = (app: string, browser: boolean, settings: boolean): 'caution' | 'none' => (browser || settings || MESSAGING.test(app.trim()) || FILES.test(app.trim()) ? 'caution' : 'none');

@@ -977,6 +977,8 @@ case "read":
             if let enabled = f.enabled, !enabled { node["disabled"] = true }
             if let focused = f.focused, focused { node["focused"] = true }
             if cut || kids.count > perParent { node["more"] = true }
+            // Which files, rows or messages are selected: read only when a step is weighed (its whole text asked for).
+            if valueMax > valueShort, ["row", "cell", "image", "group"].contains(role), let picked: Bool = attribute(element, kAXSelectedAttribute as String), picked { node["selected"] = true }
             nodes.append(node)
         }
         if cut { return }

@@ -727,7 +727,7 @@ export class BridgeRequests {
         tool: call.tool,
         target: { system: shown },
         // The title already names an app or a Shortcut.
-        text: prepared.text === shown ? '' : prepared.text,
+        text: [prepared.text === shown ? '' : prepared.text, ...(prepared.shows ?? [])].filter(Boolean).join('\n'),
         state: 'awaiting',
         ...(once ? { once: true as const } : {}),
         ...(why ? { guard: clean(why, 200) } : {}),
@@ -753,7 +753,7 @@ export class BridgeRequests {
     } else if (!auto) {
       this.room(id);
       const title = `Claude Code wants to ${SYSTEM_VERBS[call.tool]}${call.tool === 'system_open' || call.tool === 'system_focus' || call.tool === 'system_shortcut' ? ` ${clean(shown, 60)}` : ''}`;
-      const answer = await this.waitFor(id, allowKey, title, clean(budgetPause ? `${budgetPause.text} ${prepared.text || prepared.summary}` : prepared.text || prepared.summary, 300), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once);
+      const answer = await this.waitFor(id, allowKey, title, clean([budgetPause?.text, prepared.text || prepared.summary, ...(prepared.shows ?? [])].filter(Boolean).join(' · '), 900), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
       settled(answer);
     }
@@ -833,6 +833,7 @@ export class BridgeRequests {
     // An app being opened is read as its own reads would be: in the person's mode for apps.
     const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
+    now.follows?.(prepared);
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
     try {

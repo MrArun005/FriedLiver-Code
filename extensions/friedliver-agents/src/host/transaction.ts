@@ -1,0 +1,255 @@
+// What a step that cannot be taken back would act on, as the window shows it: who a message goes to, all it says and what
+// is attached; what a payment is of; what would be deleted. An approval is of exactly this (authority.ts), and the card
+// shows it. Where it cannot be read whole, `missing` says what: such a step is refused, never asked about, since nobody
+// could know what they allow. Pure, for system.ts and the tests.
+import { controlRisk, isDeletion, isFileManager, isMessaging, namesComposer, type UiRisk } from '../shared/appControlMode';
+import type { UiNode } from '../shared/system';
+
+/** A control as read for this: with its whole text, and whether it is selected. */
+export type Seen = UiNode & { selected?: boolean };
+/** What a step is done to: the control it presses, or the one that has the keyboard. */
+export interface ActedOn {
+  id?: string;
+  role: string;
+  name: string;
+  /** A key or typing: it goes to whatever has the keyboard. */
+  keyboard?: boolean;
+  /** Text the step itself types before its Return: part of the message, though the field does not hold it yet. */
+  typed?: string;
+  /** The name of the control it is, or of the dialog's default button, says what it does. */
+  label?: string;
+}
+export interface Inspected {
+  /** What the approval is of, one line each: "To = sam@example.com", "Message = …". */
+  details: string[];
+  /** The same for the card, in a person's words, long text cut (and said so). */
+  shows: string[];
+  /** What could not be read; with it, the step is refused. */
+  missing?: string;
+  /** The part of the window the step is about (a compose window, a form): looked at again in the same place. */
+  scope?: string;
+}
+
+/** How long one control's text may be before it counts as not read whole (the helpers' own limit). */
+export const WHOLE_TEXT = 20_000;
+
+const FIELD = /^(text field|text area|document|combo box|search field|editor|entry)$/;
+const HOLDS = /^(text field|text area|document|combo box|popup|stepper|checkbox|radio button|switch|slider|list box|entry|editor)$/;
+const TEXT = /^(text|heading|static text|label)$/;
+/** A closed list's choices are not all read; what is chosen is its value. */
+const CHOICES = /^(combo box|popup|list box|menu|menu button)$/;
+const TO = /^\s*(to|send to|recipients?|to recipients?|para|an|à|destinataires?|empfänger|destinatarios?|a:)\b/i;
+const COPY = /^\s*(cc|bcc|cci|kopie)\b/i;
+const SUBJECT = /\b(subject|betreff|objet|asunto|assunto)\b/i;
+const ADDRESS = /[\w.+-]+@[\w-]+(\.[\w-]+)+|\+?\d[\d\s().-]{7,}\d/;
+const FILE = /(?:^|[\s“"(])([^\s/\\“"():]([^/\\“"():]{0,150}?)\.(?!(?:com|org|net|io|test|example)\b)[a-z][a-z0-9]{1,4})(?=$|[\s”"),(:])/i;
+/** Beside a message, but no part of it: when it was saved, who is typing, a clock. */
+const PASSING = /^\s*(draft( saved)?|saved?|saving|autosaved?|sending|online|offline|away|last (seen|edit|saved)|just now|\d{1,2}:\d\d(:\d\d)?(\s?[ap]m)?|\d+\s?(s|m|h|sec(ond)?s?|min(ute)?s?|hours?|days?)( ago)?|.{0,60}\bis typing|.{0,40}\b(saved|seen|updated|active) (at |just |\d).{0,40})\b.{0,12}$/i;
+const PRICED = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|dollars?|euros?|pounds?|rupees?|yen)\b/i;
+const TARGET_WORDS = /^\s*(to|cc|bcc|recipients?|payee|pay to|account|iban|amount|total|quantity)\s*:?\s+\S/i;
+const AMOUNT = /\b(amount|total|price|sum|bid|tip|betrag|montant|importe)\b/i;
+/** A button that sends a message to someone, not one that hands in a form or puts something up. */
+const HANDS_IN = /\b(submit|publish|post|share|invite|tweet|upload)\b/i;
+
+const isPage = (n: UiNode) => n.role === 'web page' || n.role === 'web area';
+const within = (id: string, top: string) => id === top || id.startsWith(`${top}.`);
+const oneLine = (t: string) => t.replace(/\s+/g, ' ').trim();
+const bareTitle = (t: string) => t.replace(/^[*•●]\s*|\s*[*•●]$/g, '').replace(/^\(\d+\+?\)\s*/, '').trim();
+const cutShort = (t: string, at: number) => t.length >= at - 1 && t.endsWith('…');
+const cut = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}… (${t.length.toLocaleString('en-US')} characters in all)` : t);
+
+/** A window's fields and prices, one line each. */
+export function transactionOf(title: string, nodes: readonly Seen[], most = 60): string[] {
+  // In a browser, only the page: its toolbar's switches are not what is paid for. The address is, up to its query.
+  const page = nodes.find(isPage);
+  const inside = (n: UiNode) => !page || n.id.startsWith(`${page.id}.`);
+  const out = [`window = ${bareTitle(title)}`];
+  const address = addressOf(nodes);
+  if (address) out.push(`address = ${address}`);
+  for (const n of nodes) {
+    if (!inside(n)) continue;
+    if (HOLDS.test(n.role)) {
+      if (n.value !== undefined && !(n.value === 'off' && /^(checkbox|radio button|switch)$/.test(n.role))) out.push(`${n.name || n.role} = ${n.value}`);
+    } else if (TEXT.test(n.role)) {
+      const words = [n.name, n.value].filter(Boolean).join(' ');
+      if (words.length <= 200 && (PRICED.test(words) || TARGET_WORDS.test(words))) out.push(words);
+    }
+    if (n.selected) out.push(`selected = ${n.name || n.value || n.role}`);
+    if (out.length >= most) break;
+  }
+  return out;
+}
+
+function addressOf(nodes: readonly Seen[]): string {
+  const page = nodes.find(isPage);
+  const bar = page && nodes.find((n) => !within(n.id, page.id) && /\baddress\b/i.test(n.name) && n.value);
+  return bar ? bar.value!.split(/[?#]/)[0] : '';
+}
+
+/** The control a step is done to, among what was read: by its id, else by what it is where only one is that. */
+function find(nodes: readonly Seen[], on: ActedOn): Seen | undefined {
+  if (on.keyboard) return [...nodes].reverse().find((n) => n.focused && n.role !== 'window' && !isPage(n)) ?? alone(nodes, on);
+  const byId = on.id ? nodes.find((n) => n.id === on.id) : undefined;
+  return byId && (byId.name === on.name || !on.name) ? byId : (alone(nodes, on) ?? byId);
+}
+function alone(nodes: readonly Seen[], on: ActedOn): Seen | undefined {
+  if (!on.name) return undefined;
+  const all = nodes.filter((n) => n.role === on.role && n.name === on.name);
+  return all.length === 1 ? all[0] : undefined;
+}
+
+/** The part of the window a message is written in: up from the control to what holds a field and, where there is one, who it goes to. */
+function scopeOf(nodes: readonly Seen[], at: Seen | undefined): string | undefined {
+  if (!at) return undefined;
+  const parts = at.id.split('.');
+  const top = nodes.find(isPage)?.id.split('.').length ?? 1;
+  let first: string | undefined;
+  for (let up = 1; parts.length - up >= top; up++) {
+    const id = parts.slice(0, parts.length - up).join('.');
+    const in_ = nodes.filter((n) => within(n.id, id));
+    if (!in_.some((n) => FIELD.test(n.role)) || !in_.some((n) => n.role === 'button' || n.id === at.id)) continue;
+    first ??= id;
+    if (/^(dialog|form|sheet|alert)$/.test(in_.find((n) => n.id === id)?.role ?? '') || in_.some((n) => TO.test(n.name))) return id;
+  }
+  return first;
+}
+
+/** Everything a message or a form holds, one line each; and whether any of it was cut. */
+function contents(nodes: readonly Seen[], scope: string): { lines: string[]; whole: boolean } {
+  const lines: string[] = [];
+  let whole = true;
+  let covered: Seen | undefined;
+  let writing: Seen | undefined;
+  for (const n of nodes) {
+    if (!within(n.id, scope)) continue;
+    if (n.more && !CHOICES.test(n.role)) whole = false;
+    if (covered && n.id.startsWith(`${covered.id}.`) && covered.value!.includes(oneLine(n.value ?? n.name))) continue;
+    if (writing && !n.id.startsWith(`${writing.id}.`)) writing = undefined;
+    const said = n.value ?? '';
+    if (cutShort(said, WHOLE_TEXT) || (!said && cutShort(n.name, 160))) whole = false;
+    if (HOLDS.test(n.role)) {
+      if (FIELD.test(n.role)) writing = n;
+      if (said) covered = n;
+      if (said !== 'off' && (said || FIELD.test(n.role))) lines.push(`${n.name || n.role} = ${said}`);
+      continue;
+    }
+    const words = oneLine(said && said !== n.name ? (n.name && !said.startsWith(n.name.replace(/…$/, '')) ? `${n.name} ${said}` : said) : n.name);
+    if (!words || PASSING.test(words)) continue;
+    lines.push(writing ? `${writing.name || writing.role} = ${words}` : words);
+  }
+  return { lines, whole };
+}
+
+/** Who a message goes to, as the window says it; '' when it does not. `empty`: it has a field for that, with nothing in it. */
+function recipients(nodes: readonly Seen[], scope: string, title: string, app: string, browser: boolean): { to: string; empty?: true } {
+  const in_ = nodes.filter((n) => within(n.id, scope));
+  const field = in_.find((n) => TO.test(n.name) && (FIELD.test(n.role) || in_.some((k) => k.id.startsWith(`${n.id}.`))));
+  if (field) {
+    const parent = field.id.split('.').slice(0, -1).join('.');
+    const beside = in_.filter((n) => n.id !== field.id && n.id !== parent && within(n.id, parent) && !FIELD.test(n.role));
+    const chips = beside.map((n) => oneLine(n.value || n.name)).filter((t) => t && !TO.test(t) && !COPY.test(t) && (ADDRESS.test(t) || beside.length <= 6) && !/^(add|remove|select|search|expand|show|hide|contacts|send|attach|more|x|×)\b/i.test(t));
+    const to = [...new Set([oneLine(field.value ?? ''), ...chips].filter(Boolean))].join(', ');
+    return to ? { to } : { to: '', empty: true };
+  }
+  // A chat's own message box names who it writes to: "Message Sam", "Message #general", "Reply to Asha…".
+  for (const n of in_) {
+    const m = FIELD.test(n.role) && /\b(?:message|reply|chat|write|type|text)\b.{0,20}?\b(?:to|with|in)\s+(\S.*)$|^\s*message\s+(?!body|text|here|field|box|input)([#@]?\S.*)$/i.exec(n.name);
+    if (m) return { to: oneLine(m[1] ?? m[2]) };
+  }
+  const line = nodes.find((n) => TEXT.test(n.role) && /^\s*(to|recipients?)\s*:?\s+\S/i.test([n.name, n.value].filter(Boolean).join(' ')));
+  if (line) return { to: oneLine([line.name, line.value].filter(Boolean).join(' ')).replace(/^(to|recipients?)\s*:?\s+/i, '') };
+  // Else what the window or the page is: a conversation's name, a site's contact form. Never only the app's own name.
+  const what = bareTitle(title).replace(/\s[-–—|]\s(google chrome|chromium|mozilla firefox|firefox|microsoft edge|brave|safari|opera|vivaldi)$/i, '');
+  const alone_ = what.split(/\s[-–—|]\s/).filter((p) => p && p.toLowerCase() !== app.toLowerCase() && !isMessaging(p) && !/^(inbox|new message|compose|write|chats?|messages|home|untitled)$/i.test(p));
+  if (!alone_.length) return { to: '' };
+  const address = browser ? addressOf(nodes) : '';
+  return { to: `${alone_.join(' - ')}${address ? ` (${address})` : ''}` };
+}
+
+/** Whether the window can be read at all: for a browser, something of its page. */
+export const readableWindow = (nodes: readonly UiNode[], browser: boolean): boolean => {
+  const page = nodes.find(isPage);
+  return browser ? !!page && nodes.some((n) => n.id.startsWith(`${page.id}.`)) : nodes.some((n) => n.role !== 'window' && (n.name || n.value));
+};
+
+export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
+  const { app, browser, risk, title, nodes, on } = o;
+  if (!readableWindow(nodes, browser)) return { details: [], shows: [], missing: browser ? 'what the page shows' : 'what its window shows' };
+  const at = on ? find(nodes, on) : undefined;
+  const label = on?.label ?? at?.name ?? on?.name ?? '';
+  const keyboard = on?.keyboard && at ? [`keyboard = ${at.role} ${at.name}`] : [];
+  if (risk === 'send') {
+    const scope = o.scope && nodes.some((n) => within(n.id, o.scope!)) ? o.scope : scopeOf(nodes, at);
+    const field = !!at && FIELD.test(at.role);
+    const near = scope ? nodes.filter((n) => n.role === 'button' && within(n.id, scope)) : [];
+    const sends = (name: string) => controlRisk(name) === 'send' && !HANDS_IN.test(name);
+    const message = field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
+    const all = transactionOf(title, nodes, 400);
+    if (!scope) {
+      if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
+      return { details: [...keyboard, ...all], shows: fields(all), ...(o.truncated ? { missing: 'all of the window' } : {}) };
+    }
+    const { lines, whole } = contents(nodes, scope);
+    const head = all.filter((d) => /^(window|address) = /.test(d));
+    const details = [...head, ...keyboard, ...lines];
+    if (!message) return { details, shows: fields(details), scope, ...(!whole || o.truncated ? { missing: 'all of what it would submit' } : {}) };
+    const who = recipients(nodes, scope, title, app, browser);
+    const parts = nodes.filter((n) => within(n.id, scope));
+    const isTo = (n: Seen) => TO.test(n.name) || COPY.test(n.name);
+    const subject = parts.find((n) => FIELD.test(n.role) && SUBJECT.test(n.name) && n.value)?.value;
+    const written = parts.filter((n) => FIELD.test(n.role) && !isTo(n) && !SUBJECT.test(n.name));
+    // A rich editor says what it holds in its paragraphs, not in a value of its own.
+    const text = (n: Seen) => (n.value && oneLine(n.value)) || oneLine(parts.filter((k) => k.id.startsWith(`${n.id}.`)).map((k) => k.value || k.name).join(' '));
+    const said = [...written.map(text), on?.typed ? oneLine(on.typed) : ''].filter(Boolean);
+    const attached = [...new Set(parts.filter((n) => !FIELD.test(n.role) && !written.some((w) => n.id.startsWith(`${w.id}.`))).flatMap((n) => FILE.exec(`${n.name} ${n.value ?? ''}`)?.[1] ?? []))];
+    const copied = parts.filter((n) => COPY.test(n.name) && n.value).map((n) => `${n.name.replace(/[^\w].*$/, '')}: ${oneLine(n.value!)}`);
+    const missing = !who.to ? (who.empty ? 'who it goes to (the field for that reads empty)' : 'who it goes to') : !said.length && !attached.length ? 'what the message says (it reads as empty)' : !whole || o.truncated ? 'all of the message' : undefined;
+    return {
+      details: [`To = ${who.to}`, ...details],
+      shows: [`To: ${who.to}`, ...copied, ...(subject ? [`Subject: ${oneLine(subject)}`] : []), ...(said.length ? [`Message: ${cut(said.join('\n'), 600)}`] : []), ...(attached.length ? [`Attached: ${attached.join(', ')}`] : [])],
+      scope,
+      ...(missing ? { missing } : {}),
+    };
+  }
+  const details = [...keyboard, ...transactionOf(title, nodes, 400)];
+  if (risk === 'money') {
+    const page = nodes.find(isPage);
+    const words = nodes.filter((n) => !page || within(n.id, page.id)).map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
+    // A price may be read in pieces ("₹" and "2,499"): looked for in the words together.
+    const priced = PRICED.test(`${label} ${words}`) || nodes.some((n) => FIELD.test(n.role) && AMOUNT.test(n.name) && /\d/.test(n.value ?? ''));
+    const missing = !priced ? 'how much it would spend' : o.truncated || details.length >= 400 || nodes.some((n) => HOLDS.test(n.role) && cutShort(n.value ?? '', WHOLE_TEXT)) ? 'all of what it would pay for' : undefined;
+    return { details, shows: fields(details), ...(missing ? { missing } : {}) };
+  }
+  // Deleting in a list of files: which ones, or nobody knows what goes.
+  if (isFileManager(app) && isDeletion(label)) {
+    const picked = nodes.filter((n) => n.selected).map((n) => n.name || n.value || '').filter(Boolean);
+    return { details, shows: picked.length ? [`Selected: ${cut(picked.join(', '), 400)}`] : [], ...(picked.length ? {} : { missing: 'which files are selected' }) };
+  }
+  return { details, shows: [] };
+}
+
+/** The fields and boxes a form holds, for its card. */
+const fields = (details: readonly string[]): string[] => {
+  const all = details.filter((d) => / = ./.test(d) && !/^(window|keyboard) = /.test(d)).map((d) => cut(oneLine(d.replace(' = ', ': ')), 160));
+  return all.length > 12 ? [...all.slice(0, 12), `… and ${all.length - 12} more fields`] : all;
+};
+
+/**
+ * Whether a difference (authority.ts changes) is one the plan's own steps made: a field that now holds what a step wrote,
+ * or, after a step that pressed something, a box, a list or a switch that was set. A price, an address, a window or a
+ * recipient the plan did not write is never expected.
+ */
+export function expectedChange(change: string, wrote: readonly string[], pressed: boolean): boolean {
+  const flat = (t: string) => t.replace(/…$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const m = /^(?:new: (.+?) = |(.+?): .* → )(.*)$/s.exec(change);
+  if (!m) return false;
+  const [, added, changed, value] = m;
+  const field = added ?? changed;
+  if (/^(window|address|spot)$/.test(field)) return false;
+  // Where the keyboard is after the plan's own steps is the step's own to check (RunHooks.approvedSpot).
+  if (field === 'keyboard') return true;
+  // Several people, each written by a step.
+  if (field === 'To' && value.split(', ').every((v) => flat(v) !== '' && wrote.some((w) => flat(w).split(/\s*[,;]\s*/).includes(flat(v))))) return true;
+  if (wrote.some((w) => flat(value) !== '' && (flat(w) === flat(value) || flat(w).startsWith(flat(value))))) return true;
+  return pressed && /^(on|off)$/.test(value);
+}
