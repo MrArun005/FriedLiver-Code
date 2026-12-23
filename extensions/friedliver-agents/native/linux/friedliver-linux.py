@@ -1500,6 +1500,10 @@ def ui_main():
         finish({**size_of(g), 'trusted': True, 'ok': True, **said})
 
     if cmd == 'focused':
+        # An app that shows no controls cannot say what has the keyboard: text goes to its window, and typing says that it
+        # was not read back.
+        if Atspi and not front and w and not WAYLAND:
+            finish({'trusted': True, 'none': True})
         need_tree()
         e = focused_in(front)
         if e is None:

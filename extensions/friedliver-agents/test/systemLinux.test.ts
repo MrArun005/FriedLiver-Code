@@ -87,6 +87,11 @@ describe('typing on Linux says what happened', () => {
     expect(await type({ ok: true })).toMatch(/^Typed 5 characters in Mousepad\./);
   });
 
+  it('types into an app whose window cannot be read, and says what its picture showed', async () => {
+    const { sys } = control((e) => (e.args[0] === 'focused' ? { none: true } : e.args[0] === 'type' ? { ok: true, unchecked: true, drew: true } : { error: 'noaccessibility' }));
+    expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'Mousepad', text: 'hello' })).run(signal)).toMatch(/^Typed 5 characters in Mousepad, not read back: .* its window did change/);
+  });
+
   it('names the dialog that has the keyboard', async () => {
     await expect(type({ error: 'notext', dialog: 'Tip of the Day', buttons: ['Next Tip', 'OK'] })).rejects.toThrow(/dialog, “Tip of the Day”, is open in Mousepad .*nothing was typed.*“Next Tip”, “OK”/);
   });

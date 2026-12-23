@@ -3838,6 +3838,7 @@ export class SystemControl {
       const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), String(SETTLE_MS)], signal);
       now = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
     } catch {
+      if (drew) return plainly;
       return `${said} FriedLiver could not read ${app.name}'s window afterwards to check that it worked: read it (system_ui_read) before the next step.`;
     }
     const wrong = check?.(now.nodes);
