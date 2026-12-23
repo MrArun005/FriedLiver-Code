@@ -9,7 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
-import { commitsAnyway, goesSomewhere, mayCommit, onlyPrepares, type Near } from './consequence';
+import { commitsAnyway, goesSomewhere, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
 export const EFFECTS = ['read_only', 'reversible', 'irreversible', 'unknown'] as const;
@@ -52,54 +52,83 @@ export interface Step {
   chosen?: boolean;
   /** It puts what is selected in the trash, from where it can be had back. */
   trashes?: boolean;
+  /** It deletes, and the window is the trash itself: from there nothing comes back. */
+  forGood?: boolean;
+  /** Return where it only starts a new line: a mail's body, Shift+Return in a chat. */
+  newline?: boolean;
+  /** Return that ends the renaming of a file. */
+  renames?: boolean;
+  /** What else there is in the window, where it was read. */
+  seen?: InWindow;
 }
 /** A file that is only shown when it is opened. */
 const OPENS_ONLY = /\.(pdf|docx?|xlsx?|pptx?|od[tsp]|txt|md|csv|rtf|png|jpe?g|gif|webp|heic|svg|bmp|tiff?|mp[34]|m4a|mov|avi|mkv|wav|flac|epub|pages|numbers|key|log)$/i;
 /** A file that runs when it is opened. */
 const RUNS = /\.(command|sh|bash|zsh|tool|app|exe|msix?|appx(bundle)?|bat|cmd|ps1|vbs|jse?|wsf|scr|cpl|pif|inf|gadget|pkg|jar|desktop|run|bin|appimage|deb|rpm|flatpakref|snap|workflow|action|scpt|terminal|mobileconfig|reg|lnk|url|webloc|com|hta|py|pyw|rb|pl|ahk)$/i;
-const runs = (s: Step): boolean => !!s.opens && isFileManager(s.app) && (RUNS.test(s.name.trim()) || /^(run|launch|execute)\b/i.test(s.name.trim()));
+/** A program without its ending: "setup", "Install Zoom", "update". A folder may be called that too: then it asks once. */
+const INSTALLS = /^(setup|autorun|(auto)?updater?|launcher|configure|bootstrap|(un)?install(er)?([ _-][^.]*)?|[^.]*[ _-](setup|(un)?installer))$/i;
+const runs = (s: Step): boolean => !!s.opens && isFileManager(s.app) && (RUNS.test(s.name.trim()) || INSTALLS.test(s.name.trim()) || /^(run|launch|execute)\b/i.test(s.name.trim()));
 
 const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 const A_PRICE = /[$€£₹¥₩]\s?\d|\d\s?[€£₹¥₩](?!\w)|\b(rs\.?|inr|usd|eur|gbp)\s?\d/i;
 /** Names that can mean one thing only. */
 const UNMISTAKABLE =
-  /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
+  /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block(?! ?quote)( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
 /** A yes, or a sign: it says nothing itself, and is whatever stands around it. */
 const YES = /^(ok(ay)?|yes\b.*|sure|yep|do it|continue|next|proceed|confirm|go|got it|done|finish|submit|apply|accept|agree|allow|start|[^\p{L}\p{N}+−-]*)$/iu;
 /** A no, a later: a way out of a question, or the end of something. */
 const OUT = /^(cancel|no\b.*|not now|dismiss|decline|skip|back|keep\b.*|more|save for later|maybe later|leave)$/i;
 /** Undone where it is done, as a rule: the trash, a choice about cookies, a filter, a coupon. */
-const BARE = /^(delete|remove|remove (filter|coupon|tag|label|item)\b.{0,24}|move to (trash|bin)|(accept|reject|allow)( all)?( cookies)|(accept|reject|allow) all|tout (accepter|refuser)|alle (akzeptieren|ablehnen)|aceptar todo|rechazar todo|reset|restore|close|merge|discard( draft)?|archive.{0,20}|complete .{1,24}|format|exit|trash|bin|block ?quote|merge cells?|(delete|clear|remove) (the |this )?(row|column|cell|table|slide|page|line|word|letter|character|formatting)s?|remove from (list|queue|playlist|favou?rites)|restart (video|song|track))$/i;
+const BARE = /^(delete|remove|remove (filter|coupon|tag|label|item)\b.{0,24}|move to (trash|bin)|(accept|reject|allow)( all)?( cookies)|(accept|reject|allow) all|tout (accepter|refuser)|alle (akzeptieren|ablehnen)|aceptar todo|rechazar todo|reset|restore|close|merge|discard( draft)?|archive.{0,20}|complete .{1,24}|format|exit|trash|bin|block ?quote|merge cells?|(delete|clear|remove) (the |this )?(row|column|cell|table|slide|page|line|word|letter|character|formatting)s?|remove from (list|queue|playlist|favou?rites)|restart (video|song|track)|accept (the |this |all )?suggestions?)$/i;
+/** Takes something away for all who keep it, where it is kept as records. */
+const TAKES_AWAY = /^(delete|remove|clear|drop|truncate|format|reset|merge|restore|trash|bin)\b/i;
+/** "Exit" from these ends them. */
+const ENDS_BY_LEAVING = /\b(exam|test|quiz|assessment|attempt|interview|meeting|call|trade|queue|waiting|progress|unsaved|draft|game|session|timer|not (be )?saved)\b/i;
+
+/** A menu's own way to a dialog, or to how things look. */
+const SHOWS_ONLY = /^(format (cells?|text|painter|paragraph)(…|\.{3})?|reset (the )?(zoom|view)|close (the |this )?(dialog|menu|panel|pop-?up|sidebar|side panel|modal|drawer|preview|tooltip|toolbar|search|navigation))$/i;
 const ENTERS = new Set<Step['how']>(['key', 'type']);
 
+/** In a document that is being edited, where undo brings it back. */
+const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
+/** Leaves a page on which nothing was written, and nothing is under way. */
+const onlyLeaves = (s: Step): boolean => s.web && /^exit$/i.test(readable(s.name).trim()) && !!s.seen?.more && !s.seen.written && !ENDS_BY_LEAVING.test(readable(s.page));
 const isUnmistakable = (name: string): boolean => readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim())));
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** A place's name is short ("How about we order it for you" is none). Money and messages only: "Unsubscribe", "Log out" and "Delete account" may be done by the link itself, "Place order now" too. */
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
-  if (s.suspected === 'secrets' || runs(s)) return true;
+  if (s.suspected === 'secrets' || s.forGood || runs(s)) return true;
   const name = readable(s.name).trim();
   if (goesThere(s)) return false;
+  // Closing a trade, or taking away what a server keeps for others: undone nowhere, whatever it is called.
+  if (!ENTERS.has(s.how) && s.suspected === 'caution' && !backsOut(name)) {
+    const around = readable(`${s.page} ${(s.form ?? []).map((n) => n.name).join(' ')}`);
+    if ((/^(close|exit|flatten)$/i.test(name) && OPEN_POSITION.test(around)) || (TAKES_AWAY.test(name) && KEPT_RECORDS.test(around) && !preparesOnly(s))) return true;
+    // Nothing around it could be read, so nothing says what is deleted.
+    if (s.web && !s.form && TAKES_AWAY.test(name)) return true;
+  }
   // A dialog asks, and this is not its way out.
   if (s.question && !backsOut(name) && !/^(no|don't save)$/i.test(name) && s.suspected !== 'send') return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
-  if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form }) && !preparesOnly(s)))) return true;
+  if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
   if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(s.form.map((n) => n.name).join(' ')))) return true;
   if (ENTERS.has(s.how)) {
+    if (s.newline) return false;
     if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;
     if (s.presses && GATED.has(s.presses)) return true;
     if (isMessaging(s.app) || namesComposer(name)) return !/^search or start( a)? new chat$|^jump to\b/i.test(name) && (!/^search\b/i.test(name) || /\b(to|or|and)\b/i.test(name));
     // In a file manager: Delete to the trash can be had back; Return ends a rename, or opens what is no program (runs, above).
-    return s.how === 'key' && isFileManager(s.app) && !(s.trashes && s.effect === 'reversible') && !(s.opens && s.effect !== 'unknown');
+    return s.how === 'key' && isFileManager(s.app) && !(s.trashes && s.effect === 'reversible') && !(s.opens && s.effect !== 'unknown') && !s.renames;
   }
   if (s.chosen) return !preparesOnly(s);
   if (s.how === 'set_value') return !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(s.role) || /[\r\n]/.test(s.value ?? '') || !onlyPrepares({ how: 'set_value', role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
   if (isUnmistakable(s.name)) return true;
   // Handing on or answering: only among the buttons of a message that is being read. On and off work at once.
-  if (/^(forward|reply|reply all)$/i.test(name)) return !onlyPrepares({ how: 'press', role: s.role, name: s.name, form: s.form, page: s.page });
+  if (/^(forward|reply|reply all|reply (in|to) (the |this )?thread)$/i.test(name)) return !opensReply(s.name, s.form, s.seen) && !onlyPrepares({ how: 'press', role: s.role, name: s.name, form: s.form, page: s.page });
   if (s.role === 'checkbox' && /\b(on|off|pause|active|enabled?|auto-?pay|public)\b/i.test(name)) return true;
   // A price, and a word for paying it, in one name.
   if (A_PRICE.test(s.name) && controlRisk(s.name.replace(/[$€£₹¥₩]\s?[\d.,]+|[\d.,]+\s?[€£₹¥₩]/g, ' ')) !== 'none') return true;
@@ -112,12 +141,15 @@ export function isHard(s: Step): boolean {
     // "Share" opens who to share with, where nobody is filled in yet.
     if (own === 'send' && s.web && !(/^share$/i.test(name) && s.form && !s.form.some((n) => /^(text field|text area|entry|combo box)$/.test(n.role) && n.value?.trim()))) return true;
     // Said to be only looking, by a name that deletes or replaces: the two cannot both be so, and the name is there to read.
-    if (own === 'caution' && s.effect === 'read_only' && !/^close\b/i.test(name) && !/^(link|menu item)$/.test(s.role) && !preparesOnly(s)) return true;
-    if (own === 'caution' && s.web && !BARE.test(name)) return true;
+    if (own === 'caution' && s.effect === 'read_only' && !/^close\b/i.test(name) && !/^(link|menu item)$/.test(s.role) && !preparesOnly(s) && !onlyLeaves(s)) return true;
+    if (own === 'caution' && s.web && !BARE.test(name) && !SHOWS_ONLY.test(name) && !undoneInEditor(s)) return true;
   }
   if (OUT.test(name) || s.role === 'radio button' || s.role === 'checkbox' || s.role === 'link' || s.role === 'tab') return !onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }) && (s.role !== 'link' && s.role !== 'tab' ? true : A_PRICE.test(s.name));
   return false;
 }
+
+/** Sets something, not a cell or a paragraph that is written in: a list or a slider given its value, a box or a switch pressed, an entry of a list chosen. */
+const sets = (s: Step): boolean => (!!s.chosen && !/^(cell|button|text|paragraph)$/.test(s.role)) || (/^(radio button|checkbox|switch)$/.test(s.role) && (s.how === 'press' || s.how === 'select' || s.how === 'click')) || (s.how === 'select' && /^(combo box|popup)$/.test(s.role));
 
 export interface Decision {
   risk: UiRisk;
@@ -138,6 +170,17 @@ export function webStepRisk(tool: 'browser_click' | 'browser_type', t: (WebTarge
   const form: Near[] = (t.apart ? [] : (t.holds ?? [])).filter((h) => h.includes(' = ')).map((h) => ({ role: 'text field', name: h.split(' = ')[0], value: h.slice(h.indexOf(' = ') + 3) }));
   return decide({ effect: effectOf(effect), app: '', web: true, how: 'click', role: 'button', name: t.label, base: 'none', suspected: controlRisk(t.label), form, page: t.around }).risk;
 }
+/**
+ * What Return in a browser's one-line field opens: an address, typed with or without its "https://". Anything else is
+ * looked up. "javascript:" runs in the page that is open.
+ */
+export function typedRisk(text: string, effect: unknown): 'caution' | 'none' {
+  const t = text.trim();
+  if (/^(javascript|vbscript):/i.test(t)) return 'caution';
+  if (!t || /\s/.test(t)) return 'none';
+  if (/^https?:\/\//i.test(t)) return openRisk(t, effect);
+  return /^([\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)+|localhost|\[[\da-f:]+\])(:\d+)?([/?#]|$)/iu.test(t) ? openRisk(`https://${t}`, effect) : 'none';
+}
 /** What opening an address risks (appControlMode.ts urlRisk) with what the agent says of it. */
 export function openRisk(url: string, effect: unknown): 'caution' | 'none' {
   const does = urlRisk(url);
@@ -147,7 +190,7 @@ export function openRisk(url: string, effect: unknown): 'caution' | 'none' {
 
 /** Layer 2: the step's risk, from the rules and the agent's word. */
 export function decide(step: Step): Decision {
-  const s: Step = runs(step) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
+  const s: Step = (step.forGood || runs(step)) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.
   const stands = s.how === 'press' || s.how === 'select' || s.how === 'click' ? commitsAnyway({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form }) : 'none';
   const known: UiRisk = GATED.has(s.suspected) ? s.suspected : stands !== 'none' ? stands : s.suspected;
@@ -163,6 +206,7 @@ export function decide(step: Step): Decision {
   if (s.effect === 'unknown' && ENTERS.has(s.how) && !s.plain) return { risk: 'caution', unsaid: true };
   // A program can hide what it is ("setup"): opened from a file manager only when somebody says that it is none.
   if (s.effect === 'unknown' && s.opens && isFileManager(s.app) && !OPENS_ONLY.test(s.name.trim())) return { risk: 'caution', unsaid: true };
-  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click' })) return { risk: 'caution', unsaid: true };
+  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question })) return { risk: 'caution', unsaid: true };
+  if (s.effect === 'unknown' && sets(s) && mayTakeAtOnce(s.name, s.form)) return { risk: 'caution', unsaid: true };
   return { risk: known };
 }

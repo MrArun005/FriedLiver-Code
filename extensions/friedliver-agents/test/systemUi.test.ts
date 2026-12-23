@@ -808,7 +808,7 @@ describe('SystemControl: inside an app, on Windows', () => {
   it('names the same risks, and reads the window again after acting with the same script', async () => {
     const { sys, ui } = winControl((call, d) => (call === 'Describe' ? { role: 'button', name: d.id === '0.9' ? 'Pay now' : 'Save' } : call === 'Read' ? { title: 'Untitled - Notepad', nodes: [{ id: '0', role: 'window', name: 'Untitled - Notepad' }] } : { ok: true }));
     expect(await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).toMatchObject({ risk: 'money', once: true });
-    expect(await sys.prepare({ tool: 'system_ui_act', app: 'msedge', id: '0.2', action: 'press' })).toMatchObject({ risk: 'browser', once: true });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'msedge', id: '0.2', action: 'press', effect: 'reversible' })).toMatchObject({ risk: 'browser', once: true });
     expect(await sys.prepare({ tool: 'system_ui_keys', app: 'WindowsTerminal', keys: 'ctrl+s' })).toMatchObject({ risk: 'secrets', once: true });
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'press' });
     expect(await p.thenRead!.run(signal)).toMatch(/^Done: Press button “Save” in notepad\. notepad's window now[\s\S]*#0 window "Untitled - Notepad"/);
