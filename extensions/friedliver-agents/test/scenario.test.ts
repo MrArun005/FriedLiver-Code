@@ -1255,7 +1255,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (!png) throw new Error('The window screenshot could not be read');
     const screenBefore = rec.still(`${board}-before-drawing`);
     // The canvas: below Chrome's toolbar and the board's own, inside its edges (fractions of the window's screenshot).
-    const box = { x0: 0.12, y0: 0.3, x1: 0.88, y1: 0.92 };
+    // Excalidraw keeps the last drawing, and the same strokes on it change nothing (CI 51427641593): each scenario has its place.
+    const place = /overlap/i.test(OUT) ? 0.05 : /hands/i.test(OUT) ? 0.1 : 0;
+    const box = { x0: 0.12 + place, y0: 0.24 + place, x1: 0.78 + place, y1: 0.8 + place };
     const px = (x: number, y: number): [number, number] => [Math.round(png.width * (box.x0 + (box.x1 - box.x0) * Math.min(1, Math.max(0, x)))), Math.round(png.height * (box.y0 + (box.y1 - box.y0) * Math.min(1, Math.max(0, y))))];
     for (const s of natureStrokes()) {
       const points = s.points.map(([x, y]) => px(x, y)).filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);

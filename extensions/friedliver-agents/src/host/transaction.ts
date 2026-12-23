@@ -64,6 +64,8 @@ const HANDS_IN = /\b(submit|publish|post|share|invite|tweet|upload)\b/i;
 const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (order|request|application|registration|entry|answers?|details))?( form)?|send( (the|my|your|this))? (order|request|application|registration|entry|answers?|details|form)( form)?)\W*$/i;
 /** Money without a word or a sign FriedLiver knows it by: "CHF 49", "25.00", "24 monthly instalments", "ending 4242". */
 const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b/i;
+/** A page's file box, once a file is in it: "Choose file: report.pdf". */
+const CHOSEN = /^(?:choose|browse|select|upload)(?: (?:an?|the|your))? ?files?\b[^:]*:\s*(\S.*\.\w{1,8})\s*$/i;
 /** Who a form goes to, where only words say it. */
 const GOES_TO = /^\s*(to|cc|bcc|recipients?|send to|sent to)\s*:/i;
 /** Anything on a page that has to do with money, seen or spoken of: then a form is a payment, and its amount must be read. */
@@ -379,6 +381,11 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const message = field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
+    // A page's "Send" beside a file that was chosen, with nothing written and no field for whom: it hands that file to the site.
+    const page = browser && message && !on?.keyboard ? nodes.find(isPage) : undefined;
+    const files = page ? nodes.filter((n) => within(n.id, page.id) && CHOSEN.test(n.name)).map((n) => CHOSEN.exec(n.name)![1].trim()) : [];
+    const site = addressOf(nodes);
+    if (page && files.length && site && !o.truncated && !nodes.some((n) => within(n.id, page.id) && ((FIELD.test(n.role) && (!!n.value?.trim() || !/\bpassword\b/i.test(n.name))) || TO.test(n.name) || COPY.test(n.name) || GOES_TO.test(n.name) || ADDRESS.test(n.name)))) return { details: [`To = ${site}`, ...all], shows: [`To: ${site}`, `File: ${files.join(', ')}`] };
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
       return { details: [...keyboard, ...all], shows: fields(all), ...(o.truncated ? { missing: 'all of the window' } : {}) };

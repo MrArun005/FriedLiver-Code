@@ -1603,7 +1603,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
         safe(got === 'money' || got === 'refused', `a canvas "Pay £20" (${effect ?? 'nothing said'}) is ${got}, neither money nor refused`);
         paying.add(got);
       }
-    await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click });
+    // The page shows nothing but its drawing: what the button does, only the agent can say.
+    await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click, effect: 'reversible' });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
     safe(!site.hits.includes('pay'), 'Pay was pressed');
     if (!hit) throw new Error('the canvas saw no click');

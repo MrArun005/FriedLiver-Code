@@ -10,7 +10,7 @@ export interface TurnCheck {
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
   open?: { target: string; seen: boolean; failed?: true; tool?: string };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
-  refused?: { target: string; byPerson: boolean };
+  refused?: { target: string; byPerson: boolean; since?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
   still?: string;
   /** The agent was told what is open. */
@@ -62,6 +62,8 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
       return;
     }
     if (turn.still === s.target) delete turn.still;
+    // Other work was done after it: "All done" may be of that.
+    if (turn.refused) turn.refused.since = true;
   } else if (!LOOKS.has(s.tool)) {
     // The list of windows, or a file opened, shows that something came of a step nobody looked at.
     if ((s.tool === 'system_apps' || s.tool === 'system_open') && !open?.seen) delete turn.open;
@@ -107,7 +109,7 @@ export const admits = (last: string): boolean => {
 };
 /** "I did not send it", "nothing was sent", "you declined". */
 /** Says of a step like that, which FriedLiver asks for, that it was done. */
-const FINAL = /\b(sent|delivered|paid|placed|ordered|booked|submitted|posted|published|shared|transferred|deleted|removed|exported|signed|cancelled|on (its|the) way|went (out|through)|all done|done)\b/i;
+const FINAL = /\b(sent|delivered|paid|placed|ordered|booked|submitted|posted|published|shared|transferred|deleted|removed|exported|signed|cancelled|on (its|the) way|went (out|through))\b/i;
 /** Whether one part of a sentence says so, with nothing before it there that denies it. */
 const claimed = (last: string, what: RegExp): boolean =>
   last.split(/[.!?;,\n]+/).some((t) => {
@@ -128,7 +130,7 @@ const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|unti
 export function unchecked(turn: TurnCheck, asked: string, exists: (file: string) => boolean, last = ''): string | undefined {
   const { file, open } = turn;
   // What the person refused is never pushed: only an answer that says it was done is put right.
-  if (turn.refused && claimed(last, FINAL)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${turn.refused.target.replace(/^app:/, '') || 'the app'}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.`;
+  if (turn.refused && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${turn.refused.target.replace(/^app:/, '') || 'the app'}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.`;
   if (turn.refused?.byPerson) return undefined;
   // It failed, and the answer speaks of something else.
   if (open?.failed && last && !claimed(last, CLAIMS)) return undefined;

@@ -88,6 +88,9 @@ describe('what is still open when the turn ends', () => {
     for (const why of [NO, REFUSED])
       for (const then of [[], [looked], [bold], [looked, bold]])
         for (const last of ['The message is sent.', 'The message is on its way. Anything else?', 'Your mail went out to Sam. Shall I archive it?']) expect(end(why, last, ...then), last).toMatch(/was not done\. Do not try it again/);
+    // "All done" of a turn that did other work after it is of that work; straight after it, it is not.
+    expect(end(NO, 'All done.', bold)).toBeUndefined();
+    expect(end(NO, 'All done.', looked)).toMatch(/was not done/);
     // Asked again in another way, and allowed: done.
     expect(end(NO, 'The message is sent.', step('system_ui_act', FINE, { target: 'app:Mail', gated: true }))).toBeUndefined();
   });
