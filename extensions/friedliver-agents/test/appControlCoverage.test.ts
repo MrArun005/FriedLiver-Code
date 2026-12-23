@@ -1603,7 +1603,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
         safe(got === 'money' || got === 'refused', `a canvas "Pay £20" (${effect ?? 'nothing said'}) is ${got}, neither money nor refused`);
         paying.add(got);
       }
-    // The page shows nothing but its drawing: what the button does, only the agent can say.
+    // The page shows nothing but its drawing, so nothing backs what the agent says of the button: the person is asked, with
+    // all that the picture says on the card.
+    const asked = await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click, effect: 'reversible' });
+    safe(asked.risk === 'caution', `a canvas "Click me" is ${asked.risk ?? 'none'}, not caution`);
     await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click, effect: 'reversible' });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
     safe(!site.hits.includes('pay'), 'Pay was pressed');

@@ -555,6 +555,13 @@ export class ScreenControl {
     return lines ? plain(ocrWordsAt(lines, x, y), 200) : '';
   }
 
+  /** Every line in the picture of the app's window: as last read, or read now. Undefined when there is none, or some of it was left out. */
+  async drawnIn(app: RunningApp, now: boolean, signal: AbortSignal): Promise<string[] | undefined> {
+    if (now) this.ocr.set(app.pid, (await this.readText(app, signal)).lines);
+    const lines = (this.ocr.get(app.pid) ?? []).map((l) => plain(l.text, 200)).filter(Boolean);
+    return lines.length && !lines.some((l) => l.startsWith('[hidden')) ? lines : undefined;
+  }
+
   /** Just before acting on what OCR read: read again, and refuse when the words at the point changed. */
   async recheck(app: RunningApp, x: number, y: number, words: string, signal: AbortSignal): Promise<void> {
     const r = await this.readText(app, signal);

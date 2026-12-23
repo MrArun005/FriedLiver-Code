@@ -2358,6 +2358,8 @@ export interface Prepared {
   on?: ActedOn & { console?: Place };
   /** Typing or Return in a console: what stands at its prompt once this is done. */
   leaves?: Line & { where: string };
+  /** A click on a page that is only a picture: what its picture says there, and every line of it; read `now`, or as last read. */
+  drawn?: (now: boolean) => Promise<{ at: string; lines: string[] } | undefined>;
   /** What it would press cannot be read, in an app where that may pay, send, delete or allow: refused. */
   blind?: boolean;
   /** What it would act on, for its card: who a message goes to, what it says and what is attached; a form's fields. */
@@ -3247,8 +3249,17 @@ export class SystemControl {
     const look = async (scope?: string, keyboard = false): Promise<Inspected> => {
       if (!reads) return { details: [], shows: [] };
       if (prepared.blind) return { details: [], shows: [], missing: 'what this presses' };
-      return this.inspectWindow(name, risk, on, scope, keyboard);
+      const seen = await this.inspectWindow(name, risk, on, scope, keyboard);
+      if (seen.missing !== 'what the page shows' || risk !== 'caution' || !prepared.drawn) return seen;
+      // A page that is only a picture: what its picture says is what there is to approve, all of it, and it is read again
+      // just before the click. One that speaks of paying is still refused: an amount is not taken from a picture.
+      const drawn = await prepared.drawn(looked).catch(() => undefined);
+      looked = true;
+      const whole = drawn?.lines.join(' · ') ?? '';
+      if (!drawn || drawn.lines.length > 40 || whole.length > 900 || spotRisk(drawn.lines.join('\n')) === 'money') return seen;
+      return { details: [`there = ${drawn.at}`, `picture = ${whole}`], shows: ['FriedLiver can’t read this page, only its picture.', `The picture says there: ${drawn.at}`, `All it says: ${whole}`] };
     };
+    let looked = false;
     const first = await look();
     // Held only because nobody said what it does: said, it may need none of this.
     const refuse = strict && first.missing ? `${unreadable(first.missing)}${prepared.why === UNSAID ? ' It is only held because you did not say what it does: if you know, make the same call with its effect (read_only, reversible or irreversible); if you are not sure, say irreversible.' : ''}` : undefined;
@@ -5733,6 +5744,11 @@ export class SystemControl {
       ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
       ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
       on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${said} ${endName}`.trim() },
+      ...(sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
+        const lines = await this.screen.drawnIn(app, now, new AbortController().signal);
+        const there = this.screen.wordsAt(app.pid, call.x, call.y);
+        return lines && there ? { at: there, lines } : undefined;
+      } } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
         // Words read from a picture are checked again from a new picture just before acting.

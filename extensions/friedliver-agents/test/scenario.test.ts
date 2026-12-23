@@ -1242,8 +1242,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 20, tries: 2, what: 'Excalidraw\'s Draw tool' });
       if (pen) await act(chrome, pen.id);
       else await type(chrome, 'p');
-      // "Keep selected tool active" (its Q key): the pen stays for every stroke, with nothing between them.
-      await type(chrome, 'q');
+      // "Keep selected tool active" (its Q key): the pen stays for every stroke, with nothing between them. In a narrow
+      // window the Draw button opens a small panel instead ("Freedraw"), and a Q typed there puts the arrow back (CI
+      // 51441972574: ten strokes with no pen); there the pen stays by itself.
+      const panel = pen && (await find(chrome, (n) => /^freedraw$/i.test(n.name), { reads: 1, tries: 1, what: 'Excalidraw\'s pen panel' }).catch(() => undefined));
+      if (!panel) await type(chrome, 'q');
     }
     const win = (await appsNow()).windows.find((w) => w.app === chrome);
     if (!win) throw new Error('Chrome has no window');

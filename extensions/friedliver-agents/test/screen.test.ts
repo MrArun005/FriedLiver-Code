@@ -287,6 +287,59 @@ describe('OCR inside a named control', () => {
   });
 });
 
+describe('a button drawn in a page that is only a picture', () => {
+  /** Edge with a page that shows a canvas alone: the page is named, nothing in it is. */
+  function drawn(first: string[], effect?: 'reversible') {
+    const state = { lines: first, clicks: 0 };
+    const nodes = [{ id: '0', role: 'window', name: 'FL canvas - Edge' }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'game.example/canvas' }, { id: '0.2', role: 'text area', name: 'FL canvas', value: 'https://game.example/canvas' }];
+    const sys = new SystemControl({
+      platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, appControl: () => 'doit',
+      run: async (e): Promise<ExecResult> => {
+        const say = (o: object) => ({ code: 0, stdout: `${JSON.stringify({ trusted: true, ...o })}\n`, stderr: '' });
+        if (e.file === SCREEN) return say(e.args[0] === 'ocr' ? { width: 800, height: 600, lines: state.lines.map((text, i) => ({ text, x: 100, y: 40 + 100 * i, width: 80, height: 24 })) } : {});
+        if (e.file === UI) {
+          if (e.args[0] === 'read') return say({ title: 'FL canvas - Edge', nodes });
+          if (e.args[0] === 'point') return say({ window: 91, width: 800, height: 600, scale: 1, role: 'text area', name: 'FL canvas', area: false, secure: false });
+          if (e.args[0] === 'pointer') state.clicks++;
+          return say({ ok: true });
+        }
+        if (e.file === '/usr/sbin/screencapture') (await import('node:fs')).writeFileSync(e.args.at(-1)!, 'png');
+        return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'Microsoft Edge', pid: 713 }], windows: [{ id: 91, app: 'Microsoft Edge', pid: 713, title: 'FL canvas' }] }), stderr: '' };
+      },
+    });
+    const click = async () => {
+      await (await sys.prepare({ tool: 'system_ui_read', app: 'Microsoft Edge', ocr: true })).run(signal);
+      return sys.prepare({ tool: 'system_ui_point', app: 'Microsoft Edge', action: 'click', x: 140, y: 50, ...(effect ? { effect } : {}) });
+    };
+    return { state, click };
+  }
+  it('is asked for, whatever the agent says of it, with all that the picture says on the card', async () => {
+    for (const effect of [undefined, 'reversible'] as const) {
+      const d = drawn(['Click me', 'Level 3'], effect);
+      const p = await d.click();
+      expect(p.risk).toBe('caution');
+      expect(p.shows).toEqual(['FriedLiver can’t read this page, only its picture.', 'The picture says there: Click me', 'All it says: Click me · Level 3']);
+      await expect(p.run(signal)).rejects.toThrow();
+      expect(d.state.clicks).toBe(0);
+    }
+  });
+  it('is pressed once with a yes, and not when anything in the picture changed since', async () => {
+    const d = drawn(['Click me', 'Level 3']);
+    const yes = await d.click();
+    yes.authorize!('person');
+    await yes.run(signal);
+    expect(d.state.clicks).toBe(1);
+    const late = await d.click();
+    late.authorize!('person');
+    d.state.lines = ['Click me', 'Delete the account'];
+    await expect(late.run(signal)).rejects.toThrow();
+    expect(d.state.clicks).toBe(1);
+  });
+  it('is refused with no card where the picture speaks of paying, or hides something', async () => {
+    for (const lines of [['Pay £20'], ['Continue', 'Total due: £49.00'], ['Continue', '[hidden: next to a password label]']]) await expect(drawn(lines).click(), lines.join()).rejects.toThrow(/can.t be approved/);
+  });
+});
+
 describe('search shortcuts (owner, delegated, 2026-12-15)', () => {
   it('cmd+space on the Mac and the Windows key or Win+S on Windows open search with no risk of their own; nothing else with win', async () => {
     expect(searchKeys('cmd+space')).toBe('cmd+space');
