@@ -20,11 +20,11 @@ Updated 2026-12-24, 04:15 IST. Facts are measured unless marked *estimate*. Rule
   (14 before), on Linux 1 of 8 (6 before). Fixed since, not run yet. No Mac was free: **not tested on a Mac**.
 - **All of Phase A is on `wip/a-next`**: A.1, the speed work, A.2, A.3, A.4 and the benchmark's evidence. The 100 tasks on
   `49c4aef`: 98 right, no unauthorized action, no false "done", 29.1 s on average (target 25 s). Two product changes since (`e927095`). A second reviewer's
-  three rounds on A.2 to A.4 found a payment with no yes and commands that ran code; fixed, a fourth round is running.
+  first three rounds on A.2 to A.4 found a payment with no yes and commands that ran code; fixed.
 - **Since then (`cce5276`):** the reviewer's rounds 4 to 6 found that a console command could read a private file with no card, that
   an answer could be given to a console's question, and that the speed work could send Return into a dialog nobody was asked about; all
   fixed, the last fixes not reviewed yet. A 7-step plan in LibreCAD went from 12.2 s to between 2.2 and 3.4 s.
-- **Four platforms on `e927095`:** safety suites passed on Windows, Linux, Intel Mac and, for the first time, Apple silicon. Windows coverage:
+- **Four platforms on `e927095`:** safety suites passed on Windows, Linux, Intel Mac and Apple silicon (the first Apple machine since `8b8a4aa`). Windows coverage:
   38 of 42 worked, 3 checked up to the card, 1 failed (a drawn button, since changed). The overlap scenario failed at its drawing (the test chose
   no pen in a narrow window). The full Apple silicon job got no machine.
 - **Open before Phase A closes:** review of the last fixes, all four platforms on the final commit with the full Apple silicon job, the
