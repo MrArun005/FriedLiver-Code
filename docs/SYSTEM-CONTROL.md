@@ -679,10 +679,14 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
   what was there, never before or between it: a name at the top is whom the chat is with. Stopping the agent voids all of them.
 - **What a "No" does is in its question**, in a dialog or in the page: to "Save changes?" it loses the work and is asked for,
   whatever the agent calls it; to "Replace it?" it leaves everything as it is.
-- **Words written in a dialog's field answer nothing yet** only where the dialog says nothing but its fields' own labels
-  ("Find what: Replace with:" in Notepad's Replace) and a button beside the field takes them. Any other word in a dialog
-  that asks or warns is reason to ask: no list of words tells every way to say that a thing counts as it is written.
-  Typing, pasting and stepping a number there are asked for as well, not where a file is named in a Save or Open panel.
+- **Words written in a dialog's field answer nothing yet** only in a text editor known by its name, whose find and replace
+  holds nothing but its own labels, options and buttons (Notepad's "Find what: Replace with:"). In any other dialog that
+  asks or warns, filling a field is asked for: no list of words tells every way to say that a thing counts as it is written.
+  Typing, pasting and stepping a number are asked for where the dialog warns of a loss and has a button that takes
+  something away, or says that it counts as it is written; not where a file is named in a Save or Open panel.
+- **A calculator's keys** are no sentence ("Delete" beside "All Clear") in a calculator known by its name; a till's and a
+  telephone's are read as any buttons are.
+- **Words drawn at a place** (read by OCR) are weighed as a button's name is, whatever the agent says.
 - **A place on a page that nothing names** (clicked in the window or on the screen, or with the keyboard on it for Return
   or Space) is asked for where the page, read at that moment, has a sum to pay or warns the person of a loss, and refused
   where it shows words alone: its buttons may be drawn. To scroll there, use the scroll action, not Space.

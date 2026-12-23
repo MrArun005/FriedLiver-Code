@@ -308,6 +308,9 @@ export const tellsControls = (all: readonly UiNode[], browser: boolean): boolean
   return !!page && nodes.some((n) => n.id.startsWith(`${page.id}.`) && /^(link|button|push button|toggle button|split button|menu button|menu item|switch|tab|checkbox|radio button|combo box|popup|text field|text area|search field|document|entry|editor|stepper|slider)$/.test(n.role));
 };
 
+/** What a browser's page itself is called: a click that names only this is on something the page does not tell. */
+export const pageName = (nodes: readonly UiNode[]): string | undefined => (nodes.find(isPage) ?? pagesNamed(nodes, true).find(isPage) ?? nodes.find((n) => /^(text area|document)$/.test(n.role) && /^(https?|file):\/\/\S+$/i.test(n.value ?? '')))?.name;
+
 export function inspect(given: Parameters<typeof about>[0]): Inspected {
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
   const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;

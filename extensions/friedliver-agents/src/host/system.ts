@@ -26,8 +26,8 @@ import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
-import { expectedChange, inspect, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
-import { aroundRisk, warnsOfWriting, onlyFinds, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
+import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
@@ -2538,6 +2538,8 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 
 /** How long system_open waits, at most, for what it opened to show a window. */
 export const OPEN_WAIT_MS = 10_000;
+/** How long a folder's window is looked for, at most. */
+const FOLDER_MS = 2_500;
 /** A browser with no window yet gets this many times as long: its first start on a computer sets itself up (CI 51375172001: Chrome, over 10 s). */
 const COLD_BROWSER = 2.5;
 
@@ -3448,6 +3450,7 @@ export class SystemControl {
           return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
             await this.checked(powershell(PS.openPath, { path: real }, this.env), signal);
             this.opened = { file: real, at: Date.now() };
+            await this.workInFolder(real, signal);
             return `Opened ${real}.`;
           });
         }
@@ -4357,7 +4360,7 @@ export class SystemControl {
   }
 
   /** The form or the part of the page a control stands in: up to where there is a button beside it, and the page's words. Null when it cannot be read whole. */
-  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow }> {
+  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[] }> {
     let v: UiWindow;
     // To raise a suspicion, what the agent read a moment ago will do while nothing has changed since; to clear one, never.
     const read = lately && this.readLately(pid, id) ? [...this.known.get(pid)!.values()] : [];
@@ -4371,12 +4374,21 @@ export class SystemControl {
     const page = nodes.map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
     const seen = seenIn(nodes, id);
     const parts = id.split('.');
+    // The nearest dialog around it, or the window it is in.
+    let top = parts[0];
+    for (let n = parts.length - 1; n > 0; n--)
+      if (/^(dialog|sheet)$/.test(nodes.find((x) => x.id === parts.slice(0, n).join('.'))?.role ?? '')) {
+        top = parts.slice(0, n).join('.');
+        break;
+      }
+    const dialog = nodes.filter((n) => n.id === top || n.id.startsWith(`${top}.`));
     const others = (top: string) => nodes.filter((n) => n.id.startsWith(`${top}.`) && n.id !== id && !n.id.startsWith(`${id}.`) && !id.startsWith(`${n.id}.`));
     for (let up = 1; parts.length - up >= 2; up++) {
       const near = others(parts.slice(0, parts.length - up).join('.'));
-      if (near.some((n) => n.role === 'button')) return { form: near, page, seen };
+      if (near.some((n) => n.role === 'button')) return { form: near, page, seen, dialog };
     }
-    return { form: others(parts.slice(0, 2).join('.')), page, seen };
+    // Right under the window itself, as in a Windows dialog: all the rest of it.
+    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog };
   }
 
   /**
@@ -4438,19 +4450,20 @@ export class SystemControl {
     return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
   }
 
-  /** Whether a dialog warns of what is written in it: by what was read of it, and, before that stops anything, by how it is now. */
+  /** Whether a dialog warns of what is written in it: by its words, and, before that stops anything, by what it holds now. */
   private async warnsWritten(app: RunningApp, question: string, field: string): Promise<boolean> {
-    if (!question || !warnsOfWriting(question, field, [...(this.known.get(app.pid)?.values() ?? [])])) return false;
+    // As if it had a button that deletes: whether it has is read below.
+    if (!question || !warnsOfWriting(question, field, [{ role: 'button', name: 'Delete' }])) return false;
     const now = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', '40', '400'], new AbortController().signal).catch(() => undefined);
     return !now?.nodes || warnsOfWriting(question, field, now.nodes);
   }
 
   /** Whether the app's window can be read well enough to tell what a place with no name is: in a browser, its page shows some control. */
-  private async look(app: RunningApp): Promise<{ told: boolean; page: string }> {
+  private async look(app: RunningApp): Promise<{ told: boolean; page: string; name?: string }> {
     try {
       const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', '40', '400'], new AbortController().signal);
       const nodes = v.nodes ?? [];
-      return { told: tellsControls(nodes, appRisk(app.name) === 'browser'), page: wordsOf(nodes) };
+      return { told: tellsControls(nodes, appRisk(app.name) === 'browser'), page: wordsOf(nodes), ...(appRisk(app.name) === 'browser' ? { name: plain(pageName(nodes) ?? '', 120) } : {}) };
     } catch {
       return { told: false, page: '' };
     }
@@ -4638,6 +4651,28 @@ export class SystemControl {
     if (this.windowsOf.get(app.pid)?.id !== was) {
       this.seen.delete(app.pid);
       this.selectedAll.delete(app.pid);
+    }
+  }
+
+  /**
+   * A folder FriedLiver opened on Windows is the window worked in from then on, as an app's is: known by its title, the
+   * folder's name. One that does not show in time is found by the next read.
+   */
+  private async workInFolder(real: string, signal: AbortSignal): Promise<void> {
+    if (this.platform !== 'win' || !this.openWaitMs() || !(await stat(real).then((s) => s.isDirectory(), () => false))) return;
+    const name = fileName(real).toLowerCase();
+    const start = Date.now();
+    while (name && !signal.aborted && Date.now() - start < FOLDER_MS) {
+      const shell = (await this.running(signal).catch(() => undefined))?.apps.find((a) => /^explorer$/i.test(a.name));
+      if (shell) {
+        const before = this.windowsOf.get(shell.pid);
+        await this.pinFront(shell, shell.name, signal);
+        const title = this.windowsOf.get(shell.pid)?.title.toLowerCase() ?? '';
+        if (title === name || title.startsWith(`${name} - `)) return;
+        if (before) this.windowsOf.set(shell.pid, before);
+        else this.windowsOf.delete(shell.pid);
+      }
+      await new Promise((r) => setTimeout(r, openPollMs(start)));
     }
   }
 
@@ -5478,8 +5513,12 @@ export class SystemControl {
     // Linux's helper says when it can read nothing of the window; the others name an area with no name, which may be that.
     const mayHide = blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name));
     // A place with no name is told by the window as it is now, not as the agent read it: a page may have become a checkout since.
-    const sight = presses && mayHide !== 'none' && !at.blind && !label.trim() ? await this.look(app) : undefined;
-    const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || sight?.told === false) ? mayHide : 'none';
+    const onPage = appRisk(app.name) === 'browser' && /^(web page|web area|document|text area)$/.test(role);
+    const looked = presses && mayHide !== 'none' && !at.blind && (!label.trim() || onPage) ? await this.look(app) : undefined;
+    // Named only as the page is ("FL canvas"): no more is known of it than of a place with no name, but what is drawn there.
+    const itself = onPage && !!label.trim() && looked?.name === label.trim();
+    const sight = !label.trim() || itself ? looked : undefined;
+    const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said))) ? mayHide : 'none';
     // A vaguely named button takes the risk of the words around it, however it is pressed (system_ui_act does the same):
     // "Continue" under "Place order £49" spends.
     const page = presses && !at.blind && !at.area && appRisk(app.name) === 'browser' && isPressed(role) && isVagueControl(label) ? (at.id ? await this.freshAround(app.pid, at.id) : this.pageWords(app.pid)) : '';
@@ -5488,8 +5527,11 @@ export class SystemControl {
     const settings: UiRisk = presses ? settingsRisk(app.name, label) : 'none';
     // A spot nothing names, on a page whose words are about paying or warn of a loss: it may be the button that does it,
     // drawn or left out of what can be read, and an agent's word on it has nothing to be checked against.
-    const nameless = sight && unknown === 'none' && appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none';
-    if (nameless !== 'none') text += ` on a page that says ${quote(sight!.page, 200)}`;
+    // Words drawn there are all there is to tell it by: a drawn "Pay £20" is money whatever the agent says, and a drawn "Continue" says nothing.
+    const drawn = [said, saidEnd].filter(Boolean);
+    const drawnRisk: UiRisk = sight && drawn.length ? drawn.map((w) => worse(ScreenControl.risk(w), isVagueControl(w) ? 'caution' : 'none')).reduce(worse) : 'none';
+    const nameless = sight && unknown === 'none' && appRisk(app.name) === 'browser' ? worse(spotRisk(sight.page), GATED.has(drawnRisk) ? drawnRisk : 'none') : 'none';
+    if (nameless !== 'none' && sight!.page) text += ` on a page that says ${quote(sight!.page, 200)}`;
     const suspected = worse(worse(worse(appRisk(app.name), worse(unknown, nameless)), worse(pageRisk, settings)), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
     // A drag has two ends, and a spot that cannot be read or is a setting is what it is.
     const pressed = /^(click|double_click)$/.test(call.action);
@@ -5871,10 +5913,10 @@ export class SystemControl {
     const dialogSays = plain(typeof asked?.dialog === 'string' ? asked.dialog : '', 400);
     // A typed Return presses the dialog's own button, as the key does.
     const button = enters && !newline && typeof asked?.default === 'string' && dialogSays ? plain(asked.default, 120) : '';
-    const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
+    const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
     const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
     const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
+    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && !enters ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.

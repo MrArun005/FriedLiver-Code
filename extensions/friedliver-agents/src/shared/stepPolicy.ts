@@ -43,6 +43,8 @@ export interface Step {
   /** Return or Space hands in the form of the control that has the keyboard: what its button does. */
   presses?: UiRisk;
   form: readonly Near[] | null;
+  /** All that the dialog it stands in holds, itself too, where the window was read whole. */
+  dialog?: readonly Near[];
   page: string;
   /** A key or typing that only moves, edits, copies or looks: nothing is asked for it when the agent did not say. */
   plain?: boolean;
@@ -109,15 +111,15 @@ export function isHard(s: Step): boolean {
     // Nothing around it could be read, so nothing says what is deleted.
     if (s.web && !s.form && TAKES_AWAY.test(name)) return true;
   }
-  // A dialog asks, and this is not its way out. Words written in a find and replace answer nothing yet: its buttons do
+  // A dialog asks, and this is not its way out. Words written in an editor's find and replace answer nothing yet: its buttons do
   // (Notepad's says "Replace with:"). They are weighed as in any form, below.
-  const written = s.how === 'set_value' && !s.chosen && !!s.form?.some(handsIn) && preparesOnly(s) && onlyReplaces(s.question ?? '', [s, ...s.form]);
+  const written = s.how === 'set_value' && !s.chosen && !!s.form?.some(handsIn) && preparesOnly(s) && onlyReplaces(s.app, s.question ?? '', s.dialog);
   if (s.question && !written && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !(/^no$/i.test(name) && !/\b(keep|stay|recover|back ?up|save|first|before|otherwise)\b/i.test(s.question)) && s.suspected !== 'send'))) return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
-  if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
+  if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
-  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form, s.web)))) return true;
+  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form, s.app)))) return true;
   if (ENTERS.has(s.how)) {
     if (s.newline) return false;
     if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;
@@ -217,7 +219,7 @@ export function decide(given: Step): Decision {
   if (s.effect === 'unknown' && ENTERS.has(s.how) && !s.plain) return { risk: 'caution', unsaid: true };
   // A program can hide what it is ("setup"): opened from a file manager only when somebody says that it is none.
   if (s.effect === 'unknown' && s.opens && isFileManager(s.app) && !OPENS_ONLY.test(s.name.trim())) return { risk: 'caution', unsaid: true };
-  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question, reckons: s.seen?.reckons })) return { risk: 'caution', unsaid: true };
+  if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question, reckons: s.seen?.reckons })) return { risk: 'caution', unsaid: true };
   if (s.effect === 'unknown' && sets(s) && mayTakeAtOnce(s.name, s.form)) return { risk: 'caution', unsaid: true };
   return { risk: known };
 }

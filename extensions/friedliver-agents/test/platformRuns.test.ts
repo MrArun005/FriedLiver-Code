@@ -58,7 +58,7 @@ describe("Notepad's Replace dialog", () => {
   ];
   const step = (all: typeof dialog, name: string, effect: (typeof EFFECTS)[number], value?: string, question = asks) => {
     const on = all.find((n) => n.name === name && n.role !== 'text')!;
-    return decide({ effect, app: 'notepad', web: false, how: value === undefined ? 'press' : 'set_value', role: on.role, name, value, base: 'none', suspected: worse(controlRisk(name), dialogRisk(name, question)), question, form: all.filter((n) => n !== on), page: all.map((n) => n.name).join(' ') }).risk;
+    return decide({ effect, app: 'notepad', web: false, how: value === undefined ? 'press' : 'set_value', role: on.role, name, value, base: 'none', suspected: worse(controlRisk(name), dialogRisk(name, question)), question, form: all.filter((n) => n !== on), dialog: [{ role: 'dialog', name: 'Replace' }, ...all], page: all.map((n) => n.name).join(' ') }).risk;
   };
   it('what is written in its fields changes nothing yet; its buttons are asked for', () => {
     for (const field of ['Find what:', 'Replace with:']) for (const effect of ['unknown', 'read_only', 'reversible'] as const) expect(step(dialog, field, effect, 'fish'), `${field} (${effect})`).toBe('none');

@@ -219,21 +219,34 @@ const TAKEN = /\b(removed|erased|overwritten|discarded|replaced|wiped|dropped|pu
 const FIND = /^(find( (what|text))?|search( for)?|suchen( nach)?|rechercher|buscar|trova|cerca|zoeken( naar)?|localizar|procurar|検索する文字列|検索|查找(内容)?)$/i;
 const REPLACEMENT = /^replacement( text)?$/i;
 /** What else such a dialog holds: how to look, and its buttons. */
-const FIND_CONTROLS = /^(match (case|whole words?( only)?|entire cell contents)|(whole|entire) words?( only)?|case sensitive|wrap( around)?|(use )?(regular expressions?|regex|wildcards)|backwards?|search backwards?|direction|up|down|find( (next|previous|all))?|next|previous|replace( (all|next))?|cancel|close|done|help|(more|fewer|less)( options)?|clear|minimi[sz]e|maximi[sz]e|zoom|groß-\/kleinschreibung.{0,12}|weitersuchen|(alle )?ersetzen|abbrechen|schließen|(tout )?remplacer|suivant|fermer|annuler|reemplazar( todo)?|cancelar|cerrar|sostituisci( tutto)?|annulla|chiudi|(alles )?vervangen|annuleren|sluiten)$/i;
+const FIND_OPTIONS = /^(match (case|whole words?( only)?|entire cell contents)|(whole|entire) words?( only)?|case sensitive|wrap( around)?|(use )?(regular expressions?|regex|wildcards)|backwards?|search backwards?|direction|up|down|groß-\/kleinschreibung.{0,12})$/i;
+const FIND_BUTTONS = /^(find( (next|previous|all))?|next|previous|replace( (all|next))?|cancel|close|done|help|(more|fewer|less)( options)?|minimi[sz]e|maximi[sz]e|zoom|weitersuchen|(alle )?ersetzen|abbrechen|schließen|(tout )?remplacer|suivant|fermer|annuler|reemplazar( todo)?|cancelar|cerrar|sostituisci( tutto)?|annulla|chiudi|(alles )?vervangen|annuleren|sluiten)$/i;
+const FIND_TITLES = /^((find|search)( ?(and|&) ?replace)?|replace|ersetzen|suchen und ersetzen|(rechercher et )?remplacer|(buscar y )?reemplazar|(trova e )?sostituisci|(zoeken en )?vervangen)$/i;
+/** Programs that write texts, by the names systems give them. In any other a "Replace with" may rewrite files as it is typed. */
+const TEXT_EDITORS = /^(notepad|notepad\+\+|wordpad|textedit|pages|gedit|gnome[- ]text[- ]editor|text ?editor|texteditor|mousepad|kate|kwrite|xed|pluma|featherpad|leafpad|geany|bbedit|coteditor|(microsoft )?word|winword|(libreoffice )?writer|sublime[_ ]text)$/i;
 /**
- * Whether a dialog is a find and replace and nothing else, as Notepad's ("Find what: Replace with:"): then what is written
- * there answers nothing, its buttons do. Known by all that it holds, not by the absence of a warning: no list of words
- * tells every way to say that a thing counts as it is written (a box "Write while typing", a label "Wipe after (days)").
- * `controls`: all that stands in it, the field written in too.
+ * Whether a dialog is a text editor's find and replace and nothing else, as Notepad's ("Find what: Replace with:"): then
+ * what is written there answers nothing, its buttons do. Known by the program and by all that it holds, not by the absence
+ * of a warning: no list of words tells every way to say that a thing counts as it is written (a box "Write while typing",
+ * a label "Wipe after (days)"). `all`: every part of the dialog, itself and the field written in too.
  */
-export function onlyReplaces(question: string, controls: readonly { role: string; name: string }[]): boolean {
+export function onlyReplaces(app: string, question: string, all: readonly { role: string; name: string; value?: string }[] | undefined): boolean {
+  if (!all?.length || !TEXT_EDITORS.test(app.trim())) return false;
   const label = (t: string) => FIND.test(asLabel(t)) || REPLACE_WITH.test(asLabel(t)) || REPLACEMENT.test(asLabel(t));
   let left = ` ${question} `;
-  for (const n of controls) {
+  for (const n of all) {
     const name = n.name.trim();
-    if (!name) continue;
-    if (!label(name) && !(/^(button|push button|checkbox|radio button|toggle button|text|group)$/.test(n.role) && FIND_CONTROLS.test(asLabel(name)))) return false;
-    if (n.role === 'text') left = left.split(` ${name} `).join('  ');
+    if (/^(dialog|window|sheet)$/.test(n.role)) {
+      if (name && !FIND_TITLES.test(name)) return false;
+    } else if (/^(group|toolbar|title bar|separator|scroll ?bar|list|popup)$/.test(n.role) && !name && !n.value?.trim()) continue;
+    else if (/^(text field|text area|search field|combo box)$/.test(n.role)) {
+      if (!label(name)) return false;
+    } else if (n.role === 'text') {
+      if (!(label(name) || FIND_OPTIONS.test(asLabel(name))) || (n.value?.trim() && n.value.trim() !== name)) return false;
+      left = left.split(` ${name} `).join('  ');
+    } else if (/^(button|push button)$/.test(n.role)) {
+      if (!FIND_BUTTONS.test(name.replace(/\s*(…|\.{3})$/, ''))) return false;
+    } else if (!/^(checkbox|radio button|group)$/.test(n.role) || !FIND_OPTIONS.test(asLabel(name))) return false;
   }
   return !/[\p{L}\p{N}]/u.test(left);
 }
@@ -242,6 +255,8 @@ const FILE_BOX = /^(save as|export as|(file )?name|file ?name|go to( the)?( fold
 const FILE_BUTTON = /^(save( as)?|open|export|sichern|speichern|öffnen|enregistrer|ouvrir|guardar|abrir|salva|apri)$/i;
 /** Which way to go to a folder: "Go", "Select", no answer to a question about something called "Name". */
 const FOLDER_BOX = /^(go to( the)?( folder)?|folder( path)?|path)$/i;
+/** That what is written counts by being written, or by nothing more than that. */
+const AS_WRITTEN = /\b(as|while|when|once|if|until|the moment|as soon as)\b.{0,30}\b(typ(e|es|ed|ing)|writ(e|es|ing|ten)|match(es)?|enter(s|ed)?|is right|fits)\b|\b(immediately|at once|straight away|right away|instantly|as soon as)\b|sofort|sobald|dès que|\bal (escribir|introducir)\b|non appena|ao digitar|eintippen|すぐ|立即/i;
 /** A sentence that only explains: what comes later, by another press, or can be had back. */
 const EXPLAINS = /\b(can|may) be (restored|recovered|undone|brought back)\b|\b(once|when|after|until|unless) you (press|click|tap|choose|confirm)\b/i;
 /**
@@ -255,12 +270,17 @@ export function warnsOfWriting(question: string, field: string, near: readonly {
   let left = question.replace(/[“"«][^”"»]*[”"»]|[^\s“”"]+\.[a-z0-9]{1,5}\b/gi, 'it').replace(/(^|\s)(replace with|replace by|ersetzen durch|remplacer par|reemplazar con|sostituisci con|substituir por|vervangen door)\s*[:：]/gi, ' ');
   for (const t of near) if (t.role === 'text' && REPLACE_WITH.test(asLabel(t.name))) left = left.split(t.name.trim()).join(' ');
   if ((FILE_BOX.test(own) && near.some((n) => n.role === 'button' && FILE_BUTTON.test(n.name.trim()))) || (FOLDER_BOX.test(own) && near.some((n) => n.role === 'button' && /^(go|select|choose)$/i.test(n.name.trim())))) left = pageQuestions(left);
+  // People write about losing and deleting all day (a comment, a commit): it is about what is written only where the dialog
+  // says so, or has a button that takes something away.
+  const takes = near.some((n) => /^(button|push button)$/.test(n.role) && (questionRisk(n.name) !== 'none' || /^(clear|empty|remove|erase|wipe|purge|drop|unin)/i.test(n.name.trim())));
   return left.split(/(?<=[.?!。？！])\s+/).some((t) => {
     if (ASKS_ABOUT.test(t) || EXPLAINS.test(t)) return false;
     const words = readable(t);
-    return questionRisk(t) !== 'none' || statesHarm(t) || TAKEN.test(words) || (AT_ONCE.test(words) && REACHES.test(words));
+    return ((takes || AS_WRITTEN.test(readable(left))) && (questionRisk(t) !== 'none' || statesHarm(t) || TAKEN.test(words))) || (AT_ONCE.test(words) && REACHES.test(words));
   });
 }
+/** A file's name, handed to the button that saves or opens it. */
+export const namesFile = (field: string, button: string): boolean => FILE_BOX.test(asLabel(field)) && FILE_BUTTON.test(button.trim());
 /** A dialog's own button that only looks for something: a typed Return there finds. */
 export const onlyFinds = (button: string): boolean => /^(find( (next|previous|all))?|next|search|weitersuchen|suchen|suivant|rechercher|buscar|trova|zoeken)$/i.test(button.trim());
 
@@ -331,7 +351,7 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
 
 const SUM = '(?:[$€£₹¥]\\s?\\d[\\d.,]*|\\b(?:rs\\.?|inr|usd|eur|gbp)\\s?\\d|\\d[\\d.,\\s]*(?:[$€£₹¥]|kr\\b|zł|руб))';
 /** A sum that is to be paid here: the word for it right before it, not a price in a list or a report. */
-const DUE = new RegExp(`(?<!\\bin )(\\b((sub|grand )?total|amount due|due now|zu zahlen|gesamt(betrag|summe)?|summe|att betala|totalt|te betalen|importe|montant|totale|do zapłaty|(valor|total) a pagar)\\b|à (?:régler|payer)|कुल|合計|支払い(金額)?|总计|итого|к оплате|(?:^|[·.!?]\\s*)(?:\\S+ )?(?:to pay|pay|bid|transfer|send)\\b)[^.!?\\d$€£₹¥]{0,16}${SUM}(?! ?(bn|billion|m|million|k)\\b)`, 'iu');
+const DUE = new RegExp(`(?<!\\bin )(\\b((sub|grand )?total|amount due|due now|zu zahlen|gesamt(betrag|summe)?|summe|att betala|totalt|te betalen|importe|montant|totale|do zapłaty|(valor|total) a pagar)\\b|à (?:régler|payer)|कुल|合計|支払い(金額)?|总计|итого|к оплате|(?:^|[·.!?]\\s*)(?:(?:\\S+ )?to pay|pay|bid|transfer|send)\\b)[^.!?\\d$€£₹¥]{0,16}${SUM}(?! ?(bn|billion|m|million|k)\\b)`, 'iu');
 const ORDERS = /\b(your order|order summary|place (your |the )?order|check ?out)\b/i;
 /** Asks about something else than what is done here: "How do I delete a photo?". */
 const ASKS_ABOUT = /^\W*(how|what|why|when|where|who|which|can|could|should|does|did|is|wie|was|warum|wann|comment|pourquoi|quand|cómo|por qué|qué|come|perché|como|hoe|waarom)\b/i;

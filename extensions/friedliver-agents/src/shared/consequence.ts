@@ -4,7 +4,7 @@
 // it is never clears a risk that its own name has: a page can call its pay button a tab (an independent review found 69
 // such ways through a first version, 2026-12-23; test/riskAttacks.ts). Whatever is not plainly harmless keeps its
 // suspicion; nothing here raises one. Pure, for system.ts and the tests.
-import { ADD_TO_CART, controlRisk, isMessaging, looksUp, statesHarm } from './appControlMode';
+import { ADD_TO_CART, controlRisk, isFileManager, isMessaging, looksUp, statesHarm } from './appControlMode';
 import { backsOut, readable } from './readText';
 
 export interface Suspect {
@@ -60,11 +60,13 @@ const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
  * make a warning's lines buttons ("Erase", "Everything"). Only a calculator's keys never are: its "Delete" and "All Clear"
  * do not say "delete all" (the Mac's Calculator, CI 51375172001: every digit was asked for).
  */
-export const saidAround = (form: readonly Near[], web: boolean): string => {
-  const keys = !web && calculates(form);
+export const saidAround = (form: readonly Near[], app = ''): string => {
+  const keys = CALCULATORS.test(app.trim()) && calculates(form);
   return form.map((n, i) => (i && keys && ownName(n) && ownName(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
 };
-/** An app's ten digits, its equals and a sum's sign, the key itself left out: page numbers, a telephone and a lock's keypad have no such. */
+/** Calculators, by the names systems give them: a till, a telephone and a page have the same keys. */
+const CALCULATORS = /^(calculator(app)?|(gnome|mate)-calculator|mate-calc|kcalc|galculator|qalculate!?(-gtk|-qt)?|speedcrunch|xcalc|rechner|calculadora|calculatrice|calcolatrice|rekenmachine)$/i;
+/** Ten digits, an equals and a sum's sign, the key itself left out. */
 const calculates = (form: readonly Near[]): boolean => {
   const names = form.filter(isButton).map((n) => n.name.trim());
   const digits = new Set(names.filter((n) => /^\d$/.test(n))).size;
@@ -229,11 +231,11 @@ const PASSIVE = /^(text field|text area|search field|document|entry|editor|headi
  * and beside money also when it did (`said`): anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
  * another app any button that is not one of those, and a link or a menu item nobody can place.
  */
-export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean; question?: string; said?: boolean; reckons?: boolean }): boolean {
+export function mayCommit(o: { app?: string; web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean; question?: string; said?: boolean; reckons?: boolean }): boolean {
   const name = readable(o.name).trim();
   if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
   // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
-  const said = readable(saidAround(o.form ?? [], o.web));
+  const said = readable(saidAround(o.form ?? [], o.app));
   if (!WRITES.test(o.role) && (BY_ITSELF.test(said) || statesHarm(said) || CHARGES.test(said))) return true;
   // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
   // A page chooses what its controls say they are: beside something filled in, only a field to write in is taken at its word.
@@ -280,13 +282,13 @@ const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Sc
 export function commitsAnyway(o: { app: string; web: boolean; role: string; name: string; form: readonly Near[] | null }): 'money' | 'send' | 'caution' | 'none' {
   if (!o.form) return 'none';
   const name = readable(o.name).trim();
-  const said = saidAround(o.form, o.web);
+  const said = saidAround(o.form, o.app);
   if (Object.values(WHOLE).some((w) => w.test(name)) || backsOut(name) || ADD_TO_CART.test(name)) return 'none';
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
   if (CHOICE.test(o.role) || o.role === 'slider') {
-    // An app's own menu holds commands: "Delete Immediately…" says what it does itself, not what "Compress" beside it does.
+    // A file manager's menu holds commands: "Delete Immediately…" says what it does itself, not what "Compress" beside it does.
     // Any other line of it may be its heading ("Changes take effect immediately", "Delete immediately" with no "…").
-    const beside = o.role === 'menu item' && !o.web ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name) || !/(…|⋯|\.{3})\W*$/.test(n.name)), false) : said;
+    const beside = o.role === 'menu item' && isFileManager(o.app) ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name) || !/(…|⋯|\.{3})\W*$/.test(n.name))) : said;
     return BY_ITSELF.test(readable(beside)) || /\bto (publish|send|post|vote)\b/i.test(beside) ? 'caution' : 'none';
   }
   if (!COMMITTING.test(o.role)) return 'none';
