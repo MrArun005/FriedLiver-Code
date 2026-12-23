@@ -26,7 +26,7 @@ import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { choresFor, settingsRestore } from './chores/catalog';
 import { LINUX_PROGRAMS } from './chores/linuxApps';
 import { type Chore, type ChoreOs, type Ctx, type Looks, Site } from './chores/kit';
-import { fingerprint, type How, Meter, scoresByHow, type Trace, versionOf } from './chores/measure';
+import { fingerprint, type How, LIST, Meter, scoresByHow, type Trace, versionOf } from './chores/measure';
 import { Recorder } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
@@ -95,6 +95,8 @@ interface Row {
   errors: string[];
 }
 const rows: Row[] = [];
+/** The held-out chores, when the run is given them (measure.ts LIST). */
+const held = LIST ? ((await import(/* @vite-ignore */ path.join(LIST, 'chores.ts'))) as { CHORES: Chore[] }).CHORES.filter((c) => c.os === 'both' || c.os === OS) : undefined;
 /** The measured brain (claudeBrain.mjs), when the run uses it: where it writes. */
 const TRACE = env.FRIEDLIVER_CHORES_TRACE;
 /** Which chores may be done in a terminal: those about files and folders, none, or all. */
@@ -105,7 +107,7 @@ const EVIDENCE = env.FRIEDLIVER_CHORES_EVIDENCE;
 const meter = new Meter([path.join(OUT, '.helpers'), path.join('dist', 'bridge.js')]);
 
 function selected(): Chore[] {
-  let list = choresFor(OS);
+  let list = held ?? choresFor(OS);
   if (ONLY.length) list = list.filter((c) => ONLY.includes(c.id) || (!!c.group && ONLY.includes(`group:${c.group}`)));
   if (SHARD) {
     const [k, n] = [Number(SHARD[1]), Number(SHARD[2])];
@@ -521,6 +523,8 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
             console.log(`::warning::${chore.id}: could not put something back: ${String(err).slice(0, 200)}`);
           }
         }
+        // Kept as each one ends: a run cut off (a restart) keeps what it measured.
+        writeFileSync(path.join(OUT, 'so-far.json'), JSON.stringify({ benchmark: { version: versionOf().version, fingerprint: fingerprint() }, chores: rows.filter((r) => r.why) }, null, 1));
         // Put back: the file that would have done it is not needed (kept when something could not be, for the launcher).
         if (restoreSaved && undone) rmSync(RESTORE, { force: true });
         // A fresh agent for the next chore, and the apps it opened closed.

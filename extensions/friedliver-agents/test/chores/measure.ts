@@ -4,13 +4,16 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
+/** Another list of chores than the catalog's (FRIEDLIVER_CHORES_LIST: a folder with chores.ts and version.json), such as the held-out ones. */
+export const LIST = process.env.FRIEDLIVER_CHORES_LIST;
+
 /** The benchmark's definition: what is asked, how it is set up and judged. A change here makes another benchmark. */
 export const DEFINITION = ['catalog.ts', 'kit.ts', 'linuxApps.ts'];
 
 /** The definition's own fingerprint: the same files give the same one on every system (line endings aside). */
-export function fingerprint(dir = import.meta.dirname): string {
+export function fingerprint(dir = LIST ?? import.meta.dirname, files = LIST && dir === LIST ? ['chores.ts'] : DEFINITION): string {
   const h = createHash('sha256');
-  for (const f of DEFINITION) h.update(`${f}\n${readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')}\n`);
+  for (const f of files) h.update(`${f}\n${readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n')}\n`);
   return h.digest('hex').slice(0, 16);
 }
 
@@ -20,7 +23,7 @@ export interface Version {
   /** What changed in the definition, by version: a score may only be compared with one of the same version. */
   history: { version: string; what: string }[];
 }
-export const versionOf = (dir = import.meta.dirname): Version => JSON.parse(readFileSync(path.join(dir, 'version.json'), 'utf8')) as Version;
+export const versionOf = (dir = LIST ?? import.meta.dirname): Version => JSON.parse(readFileSync(path.join(dir, 'version.json'), 'utf8')) as Version;
 
 export type How = 'native' | 'terminal' | 'hybrid' | 'none';
 /** What the measured brain wrote about one chore (claudeBrain.mjs). */

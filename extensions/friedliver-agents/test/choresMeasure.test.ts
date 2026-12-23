@@ -80,6 +80,8 @@ describe('what a model may use in a chore', () => {
   });
   it('a terminal in one about files, without what the person refuses or the benchmark itself', () => {
     const files = { ...app, terminal: true };
+    expect(refusal('Read', { file_path: '/w/chore/notes.txt' }, files, '/repo')).toBe('');
+    expect(refusal('Read', { file_path: '/w/other/notes.txt' }, files, '/repo')).not.toBe('');
     expect(refusal('Bash', { command: 'mv a b' }, files, '/repo')).toBe('');
     for (const command of ['rm a', 'cat /repo/test/chores/catalog.ts', 'ls /w/out']) expect(refusal('Bash', { command }, files, '/repo'), command).not.toBe('');
   });

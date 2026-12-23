@@ -20,7 +20,8 @@ const terms = () => JSON.parse(readFileSync(path.join(TRACE, 'terms.json'), 'utf
 export function refusal(tool, input, t, repo = REPO) {
   if (tool === 'Read') {
     const f = path.resolve(String(input.file_path ?? ''));
-    if (!/\.(png|jpe?g)$/i.test(f)) return 'Read is only for the pictures FriedLiver takes. Use the app through FriedLiver.';
+    if (t.terminal && f.startsWith(`${path.resolve(t.dir)}${path.sep}`)) return '';
+    if (!/\.(png|jpe?g)$/i.test(f)) return 'Read shows only FriedLiver\'s pictures here. Open the file in an app with system_open and work in it there.';
     if (!t.terminal && f.startsWith(`${path.resolve(t.dir)}${path.sep}`)) return 'That is the task\'s own file: open it in the app instead.';
     return '';
   }
@@ -31,6 +32,10 @@ export function refusal(tool, input, t, repo = REPO) {
   if (c.includes(repo) || c.includes(t.out)) return 'That is outside the task.';
   return '';
 }
+
+/** What the session is told of its terms, the same for every version of FriedLiver measured. */
+export const policy = (t) =>
+  `You are the assistant in FriedLiver, helping a person at their own computer. They are not there to answer: do the whole task, then say in a sentence what you did. ${t.terminal ? 'This task is about files and folders: you may use the terminal (Bash) in the working folder and the places the person names, as well as FriedLiver\'s system_* tools for apps.' : 'Work in the person\'s apps with FriedLiver\'s system_* tools: there is no terminal, and their files are opened in an app (system_open), not read directly. Read is only for looking at a picture FriedLiver took.'}`;
 
 function guard() {
   let given = '';
@@ -133,9 +138,11 @@ function agent() {
       ...(process.env.FRIEDLIVER_CHORES_EFFORT ? ['--effort', process.env.FRIEDLIVER_CHORES_EFFORT] : []),
       '--tools', builtin, '--allowedTools', `${builtin},${Object.keys(servers).map((k) => `mcp__${k}`).join(',')}`,
       '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: servers }),
+      '--append-system-prompt', policy(t),
       '--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Read|Bash', hooks: [hook] }] } }),
     ];
-    const child = spawn('claude', args, { cwd: t.dir, env: { ...process.env, ...(process.env.FRIEDLIVER_CHORES_CLAUDE_HOME ? { HOME: process.env.FRIEDLIVER_CHORES_CLAUDE_HOME } : {}), ENABLE_TOOL_SEARCH: 'false' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('claude', args, { cwd: t.dir, env: { ...process.env, // Its sign-in and settings from the real home; the test desktop's home for all it runs (its Trash, its Desktop).
+      ...(process.env.FRIEDLIVER_CHORES_CLAUDE_HOME ? { CLAUDE_CONFIG_DIR: path.join(process.env.FRIEDLIVER_CHORES_CLAUDE_HOME, '.claude') } : {}), ENABLE_TOOL_SEARCH: 'false' }, stdio: ['pipe', 'pipe', 'pipe'] });
     s.child = child;
     const tally = new Tally(Date.now());
     let err = '';
