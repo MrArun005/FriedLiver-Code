@@ -32,9 +32,19 @@ describe.skipIf(!python)('what typing drew', () => {
   });
 });
 
-/** `changed` after a step: `pictures` seen one after the other (the first is before it), the windows open before and after. */
+/**
+ * `changed` after a step: `pictures` seen one after the other (the first is before it), the windows open before and after.
+ * The helper's own waits are what passes the time here, not the machine: CI's Intel Mac stood still for longer than all
+ * the time there is to look (run 51534175797).
+ */
 const changed = (pictures: string, before = '{1}', after = '{1}') =>
   py(`
+class Clock:
+    now = 100.0
+    def monotonic(self): return self.now
+    def sleep(self, s): self.now += s
+    def __getattr__(self, name): return getattr(time, name)
+clock = h.time = Clock()
 seen = ${pictures}
 took = {'n': 0}
 def picture(w):
@@ -45,9 +55,9 @@ h.picture, h.drew = picture, lambda a, b: None if not a or not b else a != b
 h.stacking = lambda: ${before}
 was = h.look(1)
 h.stacking = lambda: ${after}
-t = time.monotonic()
+t = clock.monotonic()
 got = h.changed(1, was)
-print(json.dumps({**got, 's': time.monotonic() - t}))
+print(json.dumps({**got, 's': clock.monotonic() - t}))
 `) as { drew?: boolean; s: number };
 
 describe.skipIf(!python)('what a key or a press changed', () => {
@@ -57,6 +67,8 @@ describe.skipIf(!python)('what a key or a press changed', () => {
       expect(r.s).toBeLessThan(0.05);
     }
     expect(changed("['a', 'a', 'a', 'b']").drew).toBe(true);
+    // Only within the time there is: what changes after it is not told.
+    expect(changed(`[${"'a', ".repeat(12)}'b']`).drew).toBe(false);
   });
 
   it('is nothing only after a moment; not told at all without a picture', () => {

@@ -26,7 +26,7 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
-import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, type TurnCheck } from '../shared/unchecked';
+import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, sameStep, unchecked, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -272,7 +272,7 @@ export class BridgeRequests {
     } catch (err) {
       // A step that was refused or failed is not done, whatever the turn ends with.
       const turn = this.turns.get(chatId);
-      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call));
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), sameStep(call, this.words.get(call)));
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }
@@ -971,7 +971,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? '') });
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), same: sameStep(call, this.words.get(call)) });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);

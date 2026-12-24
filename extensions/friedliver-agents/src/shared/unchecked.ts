@@ -2,13 +2,23 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
+interface Open {
+  target: string;
+  seen: boolean;
+  failed?: true;
+  tool?: string;
+  /** Of one that failed: the very step (sameStep). Done after all, it is no longer open. */
+  same?: string;
+  /** Another one that had failed before it, and was not done since: open again once this one is done. */
+  before?: Open;
+}
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
   apps?: true;
   /** A reply was already shown on the screen (system_ui_say). */
   shown?: true;
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
-  open?: { target: string; seen: boolean; failed?: true; tool?: string };
+  open?: Open;
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
   refused?: { target: string; byPerson: boolean; since?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
@@ -22,6 +32,16 @@ export interface TurnCheck {
 }
 export const newTurn = (): TurnCheck => ({});
 
+/**
+ * What makes a step the very same one, done again: all that it asks for, but what the agent says of it. A place in a window
+ * is the same place whatever is named there (Chrome named one point twice, and another way each time); an id or the keyboard
+ * can be another control's by then, so there the words on its card count too.
+ */
+export const sameStep = (call: object, what = ''): string => {
+  const { effect: _, ...asked } = call as { tool?: string; effect?: unknown };
+  return JSON.stringify([Object.entries(asked).sort(([a], [b]) => (a < b ? -1 : 1)), asked.tool === 'system_ui_point' ? '' : what]);
+};
+
 /** One system_* step that went through, as the host saw it. */
 export interface DoneStep {
   tool: string;
@@ -33,6 +53,8 @@ export interface DoneStep {
   text: string;
   /** It needed a yes, and had one. */
   gated?: boolean;
+  /** sameStep of its call. */
+  same?: string;
   /** What it filled or typed. */
   wrote: readonly string[];
 }
@@ -54,6 +76,10 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   delete turn.shown;
   if (s.gated && turn.refused?.target === s.target) delete turn.refused;
   if (s.what) turn.notDone?.delete(s.what);
+  if (turn.open?.failed && s.same && turn.open.same === s.same) {
+    if (turn.open.before) turn.open = turn.open.before;
+    else delete turn.open;
+  }
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -82,7 +108,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 }
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
-export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = ''): void {
+export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', same = ''): void {
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return;
   delete turn.shown;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
@@ -92,7 +118,9 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   }
   if (byPerson) return;
   if (ACTS.has(tool)) turn.apps = true;
-  turn.open = { target, seen: true, failed: true, tool };
+  const was = turn.open;
+  const before = was?.failed ? (same && was.same === same ? was.before : was) : undefined;
+  turn.open = { target, seen: true, failed: true, tool, ...(same ? { same } : {}), ...(before ? { before } : {}) };
 }
 /** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
 const OTHERS = /^(browser_(click|type|press|select|navigate|open)|system_(open|shortcut\w*|focus))$/;

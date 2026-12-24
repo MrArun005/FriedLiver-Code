@@ -11,7 +11,7 @@ import type { SystemCall } from '../src/bridge/protocol';
 import type { BridgeItem } from '../src/shared/model';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { admits, newTurn, noteFailed, noteStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
+import { admits, newTurn, noteFailed, noteStep, sameStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
 import { disposeCores, makeCore, tmpDir } from './helpers';
 
 const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
@@ -33,6 +33,31 @@ describe('what is still open when the turn ends', () => {
     expect(after()).toBeUndefined();
     // The window's own words after FriedLiver's never open or close anything.
     expect(after(step('system_ui_keys', FINE))).toBeUndefined();
+  });
+
+  it('a step that failed and was then done, the very same one, is done; any other failure stays', () => {
+    const at = (x: number, effect?: string) => ({ tool: 'system_ui_point', app: 'Sheet', action: 'path', x, y: 4, points: [[x, 4], [9, 9]], ...(effect ? { effect } : {}) });
+    const fail = (turn: ReturnType<typeof newTurn>, call: { tool: string }, what = 'Draw on menu item “QR”') => noteFailed(turn, call.tool, 'app:Sheet', 'What this would act on changed after the user approved it. Ask again.', what, sameStep(call, what));
+    const done = (turn: ReturnType<typeof newTurn>, call: { tool: string }, what = 'Draw on an unnamed area') => noteStep(turn, step(call.tool, CLICKED, { what, same: sameStep(call, what) }));
+    const look = step('system_ui_read', 'What Sheet\'s window shows');
+    const end = (go: (t: ReturnType<typeof newTurn>) => void) => { const t = newTurn(); go(t); noteStep(t, look); return unchecked(t, 'Draw', () => true, 'All done.'); };
+    // CI 51534175797: refused once as changed, done at the second try, and called "not done" at the end.
+    expect(end((t) => { fail(t, at(3)); done(t, at(3, 'reversible')); done(t, at(5)); })).toBeUndefined();
+    // Never done, or only another one was; one that failed before it, twice even, and was never done.
+    expect(end((t) => fail(t, at(3)))).toMatch(/was not done/);
+    expect(end((t) => { fail(t, at(3)); done(t, at(5)); })).toMatch(/was not done/);
+    expect(end((t) => { fail(t, at(3)); fail(t, at(5)); done(t, at(5)); })).toMatch(/was not done/);
+    expect(end((t) => { fail(t, at(3)); fail(t, at(5)); fail(t, at(5)); done(t, at(5)); done(t, at(3)); })).toBeUndefined();
+    // Failed again after it was done.
+    expect(end((t) => { fail(t, at(3)); done(t, at(3)); fail(t, at(3)); })).toMatch(/was not done/);
+    // The same id or the same text can go to another control: there its words count too.
+    const press = { tool: 'system_ui_act', app: 'Sheet', id: '0.3', action: 'press' };
+    expect(end((t) => { fail(t, press, 'Press “Save”'); done(t, press, 'Press “Help”'); })).toMatch(/was not done/);
+    expect(end((t) => { fail(t, press, 'Press “Save”'); done(t, press, 'Press “Save”'); })).toBeUndefined();
+    // What the person refused is not made good by it.
+    const t = newTurn();
+    noteFailed(t, 'system_ui_point', 'app:Sheet', 'The user did not allow this.', 'Pay', sameStep(at(3)));
+    expect(notDoneLine(t)).toContain('You said no to');
   });
 
   it('closes with a look or a step that is confirmed; what was seen not to work, only at that same app', () => {
