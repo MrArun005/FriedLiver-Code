@@ -1346,7 +1346,7 @@ function earsUpdate() {
       // While the person talks to her in a request of their own, that listener hears "stop" too (voiceEvent); in the
       // open conversation while a task runs, these are sooner.
       allowed: () => !voiceNow.utterance || Date.now() < speakingUntil || (!!voiceNow.followUp && taskRuns()),
-      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: ears.threads(), timeoutMs: 4000 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
+      transcribe: (pcm, { plain = false } = {}) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: plain ? '' : ears.PROMPT, threads: ears.threads(), timeoutMs: 4000 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
       onControl: (e) => { controlSaid(e.means, e.wordEndAt, true); },
       onHush: () => herSoundHeld(true),
       onGoOn: () => herSoundHeld(false),

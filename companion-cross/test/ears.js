@@ -27,7 +27,7 @@ const quiet = (ms) => Buffer.alloc(ms * 32);
 module.exports = (async () => {
   // ---- which words ----
   const is = (want, list, only) => { for (const t of list) assert.strictEqual(ears.controlWord(t, only), want, `${JSON.stringify(t)} → ${want}`); };
-  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'My a stop.', 'Mya stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.']);
+  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'My a stop.', 'And stop.', 'Mya stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.']);
   is('wait', ['Wait.', 'Hold on.', 'Hang on!', 'Maya, wait.', 'Okay, hold on.', 'Wait a second.', 'Wait. Wait.']);
   is('go', ['Go on.', 'Okay, go on.', 'Continue.', 'Carry on.']);
   is(null, ["Don't stop.", 'Don’t stop.', 'There is a bus stop.', 'A bus stop', 'Stop the music.', 'Stop the server.', 'Cancel my subscription email.', 'Wait for the bus.', 'Hold on to it.', 'He told me to stop.', 'Nonstop.', 'stop and then open notes', '', 'um', 'Okay.', 'Maya.', 'Wait. Open Notes.', 'Go on. Delete it.', 'Go on, wait.',
@@ -93,6 +93,9 @@ module.exports = (async () => {
     await tick();
     assert.strictEqual(e.got.length, 1);
   }
+  // "Go on" made of a fan by a recognizer that was told to expect it: not one.
+  assert.strictEqual((await run([quiet(300), speech(400), quiet(900)], { transcribe: async (_pcm, o) => ({ text: o?.plain ? '' : 'Go on.' }) })).got.length, 0);
+  assert.strictEqual((await run([quiet(300), speech(400), quiet(900)], { transcribe: async () => ({ text: 'Go on.' }) })).got.length, 1);
   // A click is nothing; silence runs no recognizer.
   says = 'Stop.';
   assert.strictEqual((await run([quiet(300), speech(60), quiet(3000)])).looked.length, 0);

@@ -58,7 +58,8 @@ const words = (s) => fold(s).replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).map
 
 /** Words around one of these that do not change it: "okay stop", "no, cancel that please", "Maya, stop". */
 const AROUND = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'eh', 'oh', 'okay', 'ok', 'no', 'nope', 'please', 'now', 'hey', 'actually', 'just', 'right', 'oops', 'maya',
-  'mya', 'maia']); // her name as whisper base.en wrote it on spoken clips
+  'mya', 'maia', // her name as whisper base.en wrote it on spoken clips
+  'and']); // her own last word before it, left in the sound: "And stop."
 /** As the editor's isStopPhrase (shared/voice.ts STOPS): both must agree what a stop is (test/ears.js compares). */
 const STOPS = new Set(['stop', 'cancel', 'abort', 'halt', 'stop it', 'stop that', 'stop this', 'stop everything', 'stop working', 'cancel it', 'cancel that', 'cancel this', 'cancel everything', 'never mind', 'nevermind',
   // Said to a voice that talks: they only ever end something.
@@ -191,7 +192,9 @@ class HerVoice {
     const said = new Set(then.flatMap((p) => words(p.text)));
     const heard = words(text);
     const same = heard.filter((w) => said.has(w)).length / Math.max(1, heard.length);
-    return same >= 0.6 && (heard.length >= 4 && same >= 0.8 ? true : this.follows(pcm, to, then) >= 0.6);
+    if (heard.length >= 4 && same >= 0.8) return true;
+    // A few words made of a little of her are often wrong ones ("I can't." of "I could stop…"): then the sound decides.
+    return this.follows(pcm, to, then) >= (same >= 0.6 ? 0.6 : HERS);
   }
 
   /** How closely the sound that ended at `to` follows her loudness then (0 to 1), whatever the delay up to LAG_MS. */
@@ -212,7 +215,8 @@ class HerVoice {
 }
 
 /**
- * The ears. push(pcm) with the microphone's sound as it comes; start() / stop(). transcribe(pcm) resolves { text }.
+ * The ears. push(pcm) with the microphone's sound as it comes; start() / stop(). transcribe(pcm, { plain }) resolves { text };
+ * plain: without telling the recognizer the words.
  * allowed(): false while something else hears the person already. her: a HerVoice. onControl({ means, heard, wordEndAt,
  * at }) for a word taken: `wordEndAt` is when the sound of it ended, by this clock. While she speaks: onHush() when
  * somebody speaks over her, then onGoOn() when it was nothing, or onWords({ text, sound }) with the sound since it began. onDropped(why, text) tells the bench.
@@ -346,6 +350,10 @@ class ControlEars {
         return;
       }
       if (job.part !== null && job.part !== this.part && (means === 'go' || !this.her?.talking() || this.barge)) { this.onDropped('they went on', text); return; }
+      // The words whisper is told to expect are what it makes of a loud fan ("Go on.", every time): a "go on" counts only
+      // when it hears it without being told.
+      if (means === 'go' && controlWord((await this.transcribe(job.pcm, { plain: true }))?.text) !== 'go') { this.onDropped('not sure', text); return; }
+      if (gen !== this.gen || !this.on || !this.allowed()) return;
       const whose = this.her ? this.her.spoke(means, job.pcm, job.from, job.to) : { hers: false, alike: 0 };
       if (whose.hers) { this.onDropped(`her own voice (${whose.alike})`, text); return; }
       if (this.took.means === means && this.now() - this.took.at < SAME_MS) return;
