@@ -1002,6 +1002,7 @@ export class BridgeRequests {
     let text: string;
     const turn = this.turns.get(meterKey);
     const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
+    const began = Date.now();
     try {
       text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
     } catch (err) {
@@ -1009,7 +1010,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), ...(sys.named ? { seen: sys.named(call) } : {}) });
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}) });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);

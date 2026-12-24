@@ -339,6 +339,31 @@ describe('a text and a save, where nothing is sent', () => {
     asked([calc(set('0.8', '')), 'fails'], [calc(press('0.2'))]);
     quiet([calc(set('0.8', '')), 'fails'], [calc(set('0.8', ''))]);
   });
+  it('the five warnings that were left in the 42 tasks', () => {
+    const REFUSES = 'The app did not take it: that control does not take this action';
+    const lineOf = (go: (turn: TurnCheck) => void) => { const turn = newTurn(); go(turn); return notDoneLine(turn); };
+    const refused = (turn: TurnCheck, call: SystemCall, as: Seen) => noteFailed(turn, call.tool, 'app:LibreOffice Calc', REFUSES, '', deedsOf(calc(call), as));
+    const TYPED = 'Typed 15 characters in LibreOffice Calc. Read the window again before the next step: ids change when the window does.';
+    // The document is given its name between the two tries.
+    expect(lineOf((t) => { refused(t, set('0.8', 'red\ngreen\nblue\n'), read('Untitled')); step(t, [calc(press('0.6')), 'done', { ...read('Save File'), dialog: true }]); step(t, [calc(type('red\ngreen\nblue\n')), TYPED, read('colours.txt', { role: 'search field', name: '' })]); })).toBeUndefined();
+    // The first try was on what holds the field, not on the field.
+    expect(lineOf((t) => { refused(t, set('0.9', 'staging.example'), read()); step(t, [calc(set('0.8', 'staging.example'))]); })).toBeUndefined();
+    // Saved, and saved again with nothing done between; with something written between it is a failure.
+    expect(lineOf((t) => { step(t, [calc(keys('ctrl+s'))]); look(t); step(t, [calc(press('0.6')), NOTHING]); })).not.toMatch(/saving/);
+    expect(lineOf((t) => { step(t, [calc(keys('ctrl+s'))]); step(t, [calc(type('and more'))]); step(t, [calc(keys('ctrl+s')), NOTHING]); })).toMatch(/saving/);
+    // Written while the step ran, and told only after it.
+    expect(lineOf((t) => {
+      const call = calc(press('0.6'));
+      const { did, left, sent } = outcome(call, 'Not confirmed: Pressed it, but nothing changed.', { ...read('Save as'), dialog: true });
+      const began = Date.now() - 6000;
+      noteStep(t, { tool: call.tool, target: 'app:LibreOffice Calc', text: 'Not confirmed: Pressed it.', wrote: ['/w/pitch.odp'], did, left, sent, began });
+      fileThere(t, (f, ms) => f === '/w/pitch.odp' && Date.now() - 3000 > ms);
+    })).not.toMatch(/saving/);
+    // Typed again where nothing can be read back: a look is wanted.
+    const again: Go[] = [[calc(type('plot(x, sin(x))')), 'fails'], [calc(type('plot(x, sin(x))')), 'Typed 15 characters in LibreOffice Calc, not read back: it does not say what it holds.']];
+    quiet(...again);
+    told(again[0], [calc(type('plot(x, cos(x))')), 'Typed 15 characters in LibreOffice Calc, not read back: it does not say what it holds.']);
+  });
   it('one app by two names, and a letter tried where no text can be', () => {
     quiet([{ ...type('Average of all'), app: 'LibreOffice' } as SystemCall, 'fails'], [calc(type('Average of all'))]);
     told([{ ...type('Average of all'), app: 'LibreOffice Writer' } as SystemCall, 'fails'], [calc(type('Average of all'))]);

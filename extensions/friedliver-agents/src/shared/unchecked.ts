@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, isKept, isShown, isSoft, isWritten, makesGood, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed, type Seen } from './deeds';
+import { cameOutWrong, isKept, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed, type Seen } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -19,6 +19,8 @@ export interface TurnCheck {
   notDone?: { who: 'person' | 'nobody' | 'refused'; what: string; target: string; deeds: readonly Deed[]; later?: true }[];
   /** What steps that failed were to do, and no later step did (deeds.ts): never closed by a step that did something else. */
   undone?: Deed[];
+  /** The last save that worked, with nothing done since: another one changes nothing, and that is no failure. */
+  saved?: Deed;
   /** Files opened since a step failed. */
   opened?: string[];
   /** The texts that were written since one failed, in order. */
@@ -48,14 +50,16 @@ export interface DoneStep {
   left?: readonly Deed[];
   /** What went to the app, whatever is known of it. */
   sent?: readonly Deed[];
+  /** When it began. */
+  began?: number;
   /** What the window of that app shows since. */
   seen?: Seen;
 }
 /** So many are told apart; any more are kept as one that nothing makes good. */
 const UNDONE_MAX = 40;
 const MORE: Deed = { app: '', kind: 'other', what: '\u0000more', say: 'more steps' };
-const undo = (turn: TurnCheck, left: readonly Deed[] | undefined): void => {
-  left = left?.filter(isKept).map((d) => (d.kind === 'write' || d.kind === 'save' ? { ...d, at: Date.now(), ...(d.kind === 'write' ? { from: turn.texts?.length ?? 0 } : {}) } : d));
+const undo = (turn: TurnCheck, left: readonly Deed[] | undefined, began?: number): void => {
+  left = left?.filter(isKept).map((d) => (d.kind === 'write' || d.kind === 'save' ? { ...d, at: began ?? Date.now(), ...(d.kind === 'write' ? { from: turn.texts?.length ?? 0 } : {}) } : d));
   if (!left?.length) return;
   const all = withFailed(turn.undone ?? [], left);
   turn.undone = all.length > UNDONE_MAX ? [...all.filter((d) => d !== MORE).slice(0, UNDONE_MAX), MORE] : all;
@@ -125,7 +129,13 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   // One that is not known to have worked makes nothing good, and is itself still to be done (deeds.ts outcome).
   if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
   if (turn.undone && s.sent?.length && !s.did?.length) turn.undone = passedBy(turn.undone, s.sent);
-  undo(turn, s.left);
+  const { saved } = turn;
+  if (s.did?.length || s.sent?.length) turn.saved = s.did?.at(-1)?.kind === 'save' ? s.did.at(-1) : s.left?.some((d) => d.kind === 'save') && s.sent?.length === 1 ? saved : undefined;
+  // Typed again, and the app does not say what it holds: as at a first try, a look tells (NOT_LOOKED), not a warning.
+  for (const d of s.left ?? []) if (d.kind === 'write' && d.unsure && !d.grave) turn.undone = turn.undone?.filter((f) => f.kind !== 'write' || !!f.grave || !isWritten(f, [d]));
+  undo(turn, s.left?.filter((d) => !(d.unsure && saved && sameSave(d, saved))), s.began);
+  // A document that was given its name just now is called something else from here on.
+  if (s.did?.some((d) => d.kind === 'save' && d.dialog)) turn.undone = turn.undone?.map((d) => (d.kind === 'write' && !d.grave ? { ...d, title: undefined, where: undefined, around: undefined } : d));
   for (const d of s.did ?? []) if (d.kind === 'open' && turn.undone?.length) (turn.opened ??= []).push(d.what);
   seenWritten(turn, s.did, s.target.replace(/^app:/, ''), s.seen);
   // The same step, allowed after all; not another one that was.
@@ -173,7 +183,8 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   // A plan that broke off may have sent some of its steps.
   if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);
   // A letter or two tried on a control that holds no text: there was nowhere to write it.
-  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5);
+  // Any more is wanted somewhere else, in a field that is not known yet.
+  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined } : d));
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.

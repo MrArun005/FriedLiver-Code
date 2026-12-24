@@ -391,6 +391,8 @@ export function isShown(failed: Deed, app: string, seen: Seen): boolean {
   const inLines = all.filter((n) => /^(text|paragraph|heading|static text|document text|label)$/.test(n.role)).map((n) => spaced(n.name || n.value || ''));
   return bare(failed.what).length >= 12 && lines.every((l) => inLines.includes(l));
 }
+/** Whether a save is of the same document as far as that is known. */
+export const sameSave = (a: Deed, b: Deed): boolean => a.kind === 'save' && b.kind === 'save' && !a.dialog && oneName(a.app, b.app) && a.title !== undefined && a.title === b.title;
 /** Kept till the end, for the agent alone or for the person too. A few letters, not known where, were mostly typed again. */
 export const isSoft = (d: Deed): boolean => !d.grave && (!!d.soft || (d.kind === 'write' && (!d.what || (!d.field && bare(d.what).length < 6))));
 /** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
