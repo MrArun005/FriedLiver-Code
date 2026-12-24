@@ -27,6 +27,12 @@ describe('text from a picture', () => {
   });
 });
 
+it('says to take plain steps at once, to think after a failure or before what cannot be taken back, and to end briefly', () => {
+  const told = instructionsFor([{ name: 'system_ui_act' }]);
+  expect(told).toMatch(/plain step[\s\S]*do not deliberate[\s\S]*Think longer only after a step failed or was not confirmed[\s\S]*cannot be taken back[\s\S]*anything that was not done or not checked/);
+  expect(instructionsFor([{ name: 'index_read' }])).not.toMatch(/deliberate/);
+});
+
 describe('opening', () => {
   it('begins with the app the person named, and the list is for choosing one', () => {
     expect(instructionsFor([{ name: 'system_open' }, { name: 'system_apps' }])).toMatch(/begin with system_open and that name[\s\S]*List the apps \(system_apps\) only when you must choose/);
