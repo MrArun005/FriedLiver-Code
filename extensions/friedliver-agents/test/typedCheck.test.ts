@@ -6,6 +6,8 @@ import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { PS, PS_LOADER, SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
 import { TYPED_CASES } from './typedCases';
+import { letGo } from './letGo';
+import { outcome } from '../src/shared/deeds';
 import { checkTyped, flatLines, holdsTyped, missingFrom } from '../src/shared/typedCheck';
 
 const signal = new AbortController().signal;
@@ -160,9 +162,10 @@ describe('typing on Windows is read back', () => {
   });
 
   it('text that ends with Return, typed as keys, is not judged by what the field holds after it was sent', async () => {
-    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '', settable: true }) }, () => 'hello');
-    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'hello\n' })).run(signal);
-    expect(said).toMatch(/^Typed 6 characters in notepad, not read back: it ends with Return/);
+    const type = async (doc: string) => (await notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '', settable: true }) }, () => doc).sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'hello\n' })).run(signal);
+    expect(await type('What stood there before')).toMatch(/^Typed 6 characters in notepad, not read back: it ends with Return/);
+    // The window's one document holds just that: it was read there.
+    expect(await type('hello')).toMatch(/^Typed 6 characters in notepad\./);
   });
 
   it('a fix the field refuses (it changed since): said, not retried', async () => {
@@ -178,9 +181,9 @@ describe('typing on Windows is read back', () => {
     expect(calls.filter((c) => c.call === 'PtRetype')).toHaveLength(1);
   });
 
-  it('a field that could not be read is not checked this way (as before)', async () => {
-    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: null, after: null, settable: false }) }, () => 'Hello from Maya');
-    expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal)).toMatch(/^Typed 15 characters in notepad\. Take a new screenshot/);
+  it('a field that could not be read (no value, or too long) is said not to be read back', async () => {
+    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: null, after: null, settable: false }) }, () => 'Notes of before, and Hello from Maya');
+    expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal)).toMatch(/^Typed 15 characters in notepad, not read back: the field does not say what it holds, or holds too much to compare\. Take a new screenshot/);
   });
 });
 
@@ -199,7 +202,7 @@ describe('typing on the Mac is read back', () => {
         return { code: 0, stdout: `${JSON.stringify({ trusted: true, ok: true, ...answer })}\n`, stderr: '' };
       },
     });
-    return (await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
+    return letGo(await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
   };
   it('a character lost in the middle is never "Typed"', async () => {
     for (const c of TYPED_CASES.filter((c) => c.is === 'wrong')) expect(await typed(c.typed, { before: c.before, after: c.after, at: c.at }), c.after).toMatch(/^Typed \d+ characters in Notes, but read back the field shows /);
@@ -208,8 +211,18 @@ describe('typing on the Mac is read back', () => {
   it('all of it there, or written the app\'s own way, is no error', async () => {
     expect(await typed('Dear Sam,', { before: '', after: 'Dear Sam,', at: [0, 0] })).toMatch(/^Typed 9 characters in Notes, and read back: the field holds them/);
     expect(await typed('1234567', { before: '', after: '1,234,567', at: [0, 0] })).toMatch(/^Typed 7 characters in Notes; read back, the field shows “1,234,567” there/);
-    // A field that does not say what it holds: as before.
-    expect(await typed('hello', {})).toMatch(/^Typed 5 characters in Notes\./);
+  });
+  it('what could not be checked is said: no value or cursor, or too long; a text that ends in Return', async () => {
+    const unread = async (text: string) => {
+      const said = (await typed(text, {})).split('\n')[0];
+      // The words the ledger of what was done knows: not taken for done, and not for failed.
+      const { did, left } = outcome({ tool: 'system_ui_type', app: 'Notes', text }, said, { named: () => undefined });
+      return { said, unsure: did.length === 0 && left.length > 0 && left.every((d) => d.unsure) };
+    };
+    expect(await unread('hello')).toEqual({ said: expect.stringMatching(/^Typed 5 characters in Notes, not read back: the field does not say what it holds, or holds too much to compare\./), unsure: true });
+    expect(await unread('hello\n')).toEqual({ said: expect.stringMatching(/^Typed 6 characters in Notes, not read back: it ends with Return, which can send it or move on\./), unsure: true });
+    // Its lines were seen in the field all the same: nothing to add.
+    expect(await typed('hello\n', { before: '', after: 'hello\n', at: [0, 0] })).toMatch(/^Typed 6 characters in Notes, and read back: the field holds them/);
   });
 });
 

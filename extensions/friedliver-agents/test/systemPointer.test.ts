@@ -337,7 +337,7 @@ describe('SystemControl: typing', () => {
     const p = await sys.prepare({ tool: 'system_ui_type', app: 'Final Cut Pro', text: nasty });
     expect(p).toMatchObject({ target: 'app:Final Cut Pro', text: `Type “${nasty}” in text area “Title”`, summary: `Type ${nasty.length} characters in Final Cut Pro`, once: false });
     expect(helper()[0].args).toEqual(['focused', '601']);
-    expect(await p.run(signal)).toMatch(/^Typed \d+ characters in Final Cut Pro\. Take a new screenshot/);
+    expect(await p.run(signal)).toMatch(/^Typed \d+ characters in Final Cut Pro, not read back: the field does not say what it holds[^.]*\. Take a new screenshot/);
     // The dialog around the field, if any, is asked for: only Windows says with what has the keyboard that there is one.
     expect(helper()[1].args).toEqual(['describe', '601', '-']);
     expect(helper()[2].args).toEqual(['type', '601']);
@@ -472,7 +472,7 @@ describe('SystemControl: the pointer on Windows', () => {
     const p = await sys.prepare({ tool: 'system_ui_type', app: 'mspaint', text: nasty });
     expect(p).toMatchObject({ text: `Type “${nasty}” in text field “Title”`, risk: 'send', once: true });
     expect(ui()[0]).toMatchObject({ script: PS.uiFocused, data: { pid: 701 } });
-    expect(await letGo(p).run(signal)).toMatch(/^Typed \d+ characters in mspaint\. Take a new screenshot/);
+    expect(await letGo(p).run(signal)).toMatch(/^Typed \d+ characters in mspaint, not read back: the field does not say what it holds[^.]*\. Take a new screenshot/);
     // The typing (the window is read after it, to check it did something).
     const typed = ui().filter((c) => c.script === PS.uiType).at(-1)!;
     expect(typed.script).toBe(PS.uiType);

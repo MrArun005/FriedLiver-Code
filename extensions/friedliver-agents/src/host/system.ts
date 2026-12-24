@@ -6534,8 +6534,10 @@ export class SystemControl {
         // Typing over all of its own document again (select all first): checked the same way.
         const redo = this.selectedAll.has(app.pid) && this.ownDocument(app.pid);
         const pinned = this.windowsOf.get(app.pid)?.id ?? '';
+        let looked = false;
         const own = (nodes: UiNode[]) => {
           if (!blank && !onlyTyped(nodes, call.text)) return undefined;
+          looked = showsWhole(nodes);
           this.ownDocs.set(app.pid, pinned);
           return typedWrong(nodes, call.text);
         };
@@ -6581,11 +6583,13 @@ export class SystemControl {
           return said;
         }
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        return this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
+        const result = await this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
           const why = own(nodes);
           if (why) hooks?.failed?.(`${did} ${why}`);
           return why;
         } : undefined, typed.drew === true);
+        // Neither the field nor the window's one document told whether it all arrived: the answer says so.
+        return back.unread && !looked ? result.replace(did, () => `${did.slice(0, -1)}, not read back: ${back.unread}.`) : result;
       },
     };
   }
@@ -6596,14 +6600,16 @@ export class SystemControl {
    * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
    * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
    */
-  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal): Promise<{ note: string; wrong?: string }> {
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal): Promise<{ note: string; wrong?: string; unread?: string }> {
     let check = checkTyped(reply.before, reply.after, call.text, reply.at);
-    if (check.kind === 'unknown') return { note: '' };
+    const sent = /[\r\n]$/.test(call.text) ? 'it ends with Return, which can send it or move on' : '';
+    // The Linux helper says itself what it could not read.
+    if (check.kind === 'unknown') return { note: '', ...(this.platform === 'linux' ? {} : { unread: sent || 'the field does not say what it holds, or holds too much to compare' }) };
     if (check.kind === 'ok') return { note: ', and read back: the field holds them' };
     if (check.kind === 'rewritten') return { note: wroteItsWay(reply.after!.length <= 160 ? reply.after! : check.landed) };
     // Typed as keys, a Return at the end can send the text or move on (an address bar, a chat, a terminal): what is there
     // then is no longer what was typed.
-    if (/[\r\n]$/.test(call.text) && reply.via !== 'message') return { note: ', not read back: it ends with Return, which can send it or move on' };
+    if (sent && reply.via !== 'message') return { note: '', unread: sent };
     const first = check;
     // Only typing as keys can lose a key; a text box's own messages insert the text whole.
     const fixed = check.fixed;
@@ -6809,6 +6815,12 @@ export function typedWrong(nodes: UiNode[], typed: string): string | undefined {
   const cut = n.endsWith('...') ? n.slice(0, -3) : undefined;
   if (cut !== undefined && w.startsWith(cut)) return undefined;
   return `But read back, the text area holds ${now ? quote(plain(now, 160), 160) : 'nothing'}, not what was typed: some keys did not arrive as sent. Fix the text (for example select all and type it again), then read the window to check it before saying it is done.`;
+}
+
+/** The window's one text area is read whole, not cut short: what typedWrong finds there goes for all of the text. */
+function showsWhole(nodes: UiNode[]): boolean {
+  const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
+  return areas.length === 1 && !/(…|\.\.\.)$/.test(areas[0].value ?? '');
 }
 
 function holds(now: string, want: string): boolean {
