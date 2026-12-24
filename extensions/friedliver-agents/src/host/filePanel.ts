@@ -141,15 +141,24 @@ class Parts {
     const picked = this.own.filter((n) => n.selected && !this.inPlaces(n) && !LISTS.test(n.role));
     const items = picked.filter((n) => this.item(n));
     const all = items.length ? items : picked;
-    // The Mac's columns: each shows the folder that was gone into as selected; what is chosen is in the last of them.
-    const columns = this.lists.filter((l) => l.role === 'browser');
-    if (!columns.length) return all;
+    // The Mac's columns, a list each: every one shows the folder that was gone into as selected; what is chosen is in the last.
+    if (this.p.os !== 'mac') return all;
     const list = (n: Seen) => this.up(n).find((k) => /^(list|table|outline)$/.test(k.role))?.id;
     const last = all.length ? list(all.at(-1)!) : undefined;
     return all.filter((n) => list(n) === last);
   }
   chosen(): string[] {
-    return [...new Set(this.selected().map((n) => this.nameOf(n)).filter(Boolean))];
+    const names = [...new Set(this.selected().map((n) => this.nameOf(n)).filter(Boolean))];
+    return names.length || this.p.os !== 'mac' ? names : this.previewed();
+  }
+  /** The Mac's columns end in a preview of the one file that is chosen: its name, where a column has a file by it. */
+  private previewed(): string[] {
+    const files = this.lists.filter((l) => !this.places.includes(l));
+    const after = files.length ? this.own.findLastIndex((n) => files.some((l) => within(n.id, l.id))) : -1;
+    if (after < 0) return [];
+    const said = new Set(this.own.slice(after + 1).filter((n) => /^(text|heading|static text)$/.test(n.role)).map((n) => oneLine(n.name || n.value || '')).filter(Boolean));
+    const held = [...new Set(this.own.filter((n) => this.item(n)).map((n) => this.nameOf(n)))].filter((name) => said.has(name));
+    return held.length === 1 ? held : [];
   }
   /** What is written where a file's name or path goes: it counts before what is selected. */
   fields(): Seen[] {
@@ -329,8 +338,7 @@ export function accepts(p: Panel, s: PanelStep, onDisk: (name: string) => boolea
     const row = !parts.inPlaces(n) && parts.item(n);
     const found: Accepts | undefined = row && s.how === 'double_click' ? ofRow(n, 'row')
       : row && s.how === 'press' ? ofRow(n, p.os === 'linux' ? 'selection' : 'row')
-      // GTK has no way to select a row by its cell: asked to, its helper opens what is selected.
-      : row && s.how === 'select' ? (p.os === 'linux' ? ofRow(n, 'selection') : undefined)
+      : row && s.how === 'select' ? undefined
       : s.how === 'double_click' && parts.lists.includes(n) && !parts.inPlaces(n) ? { untold: true }
       : pressed(n);
     if (found) return at.length > 1 && found.file ? { untold: true } : found;
@@ -361,3 +369,30 @@ export function handing(p: Panel, a: Accepts, o: { title: string; app: string; s
     ],
   };
 }
+
+/**
+ * What a drag from an app's window takes along: the control it begins on, and all that is selected where that one is. Empty
+ * where it has no name.
+ */
+export function dragged(nodes: readonly Seen[], on: { role: string; name: string }): string[] {
+  const name = oneLine(on.name).replace(/…$/, '');
+  if (!name) return [];
+  const says = (n: Seen) => [n.name, n.value ?? ''].map(oneLine).filter(Boolean);
+  const inside = (n: Seen) => nodes.filter((k) => within(k.id, n.id) && !/^(image|picture|icon|disclosure)$/.test(k.role));
+  const picked = nodes.filter((n) => n.selected && !nodes.some((k) => k !== n && k.selected && within(n.id, k.id)) && !nodes.some((k) => LISTS.test(k.role) && /^(sidebar|navigation pane)$/i.test(k.name.trim()) && within(n.id, k.id)));
+  const named = (n: Seen): string => {
+    const field = inside(n).find((k) => FIELD.test(k.role) && k.value);
+    return oneLine(n.name || n.value || field?.value || inside(n).find((k) => k.name)?.name || '');
+  };
+  const along = picked.some((n) => inside(n).some((k) => says(k).some((t) => t.slice(0, 100) === name.slice(0, 100)))) ? [...new Set(picked.map(named).filter(Boolean))] : [];
+  return along.length ? along : [name];
+}
+/** The card and the approval of files dropped on a website. */
+export const dropping = (files: readonly string[], o: { from: string; app: string; onto: string; site?: string }): Inspected => ({
+  details: [`dragged = ${files.join(', ') || 'not known'}`, `from = ${o.from}`, `onto = ${o.app} ${o.onto}`],
+  shows: [
+    !files.length ? 'FriedLiver can’t read which file is dragged. Look at it before you allow this.' : files.length > 1 ? `Dragged: ${files.length} (${cut(files.join(', '), 400)})` : `Dragged: ${cut(files[0], 400)}`,
+    `Goes to: a website in ${o.app}`,
+    ...(o.site ? [`Last site FriedLiver saw there: ${o.site}`] : []),
+  ],
+});

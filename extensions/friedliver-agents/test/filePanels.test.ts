@@ -235,6 +235,7 @@ describe.each(SYSTEMS)('accepting the Open dialog of a browser (%s)', (system) =
       // Pressed on a folder, GTK would still take the file that is selected.
       await asks(open(), press(ids.folder), /Chosen: plan\.pdf/);
     }
+    await goes(open(), { tool: 'system_ui_act', id: ids.other, action: 'select' });
     if (system === 'win32') await goes(open(), press('0.0.0.0.0'));
     if (system === 'linux') await goes(of(ids.folder), click('double_click'));
     const field = system === 'linux' ? gtk({ path: '', focus: '0.0.0.0.0.1.0.0.0.0.0' }) : dialog().nodes;
@@ -322,6 +323,63 @@ describe('what tells the dialog', () => {
     const many = gtk().map((k) => (/\.(8|9|10|11|12|13|14|15)(\.\d)?$/.test(k.id) && k.role === 'cell' ? { ...k, selected: true } : k));
     await asks(() => desk('linux', { nodes: many, panel: OVER }), press('0.0.1.0.1'), /^Chosen: 2 \(plan\.pdf, wages\.xlsx\)$/m);
     await asks(() => desk('win32', { nodes: win({ written: 'C:\\private\\keys.txt' }) }), press('0.4'), /^Chosen: C:\\private\\keys\.txt\nAlso there: plan\.pdf$/m);
+  });
+  describe("the Mac's columns, as Safari shows them after a path is given (CI 51565536124)", () => {
+    // A list for each folder that was gone into, its files no rows but text fields or groups; then the chosen file's preview.
+    const columns = (o: { as?: 'field' | 'group' | 'untold'; file?: string; preview?: boolean; name?: string } = {}): Seen[] => {
+      const file = o.file ?? 'upload me.txt';
+      const item = (id: string, name: string, picked: boolean): Seen[] => (o.as === 'group' ? [...(picked ? [n(id, 'group', '', on)] : []), n(`${id}.0`, 'image'), n(`${id}.1`, 'text field', '', { value: name })] : [n(id, 'text field', '', { value: name, ...(picked && o.as !== 'untold' ? on : {}) })]);
+      return [n('0', 'sheet', o.name ?? 'open'), n('0.0.0.0', 'outline', 'sidebar'), n('0.0.0.0.0', 'row'), n('0.0.0.0.0.0', 'cell', 'Recents'), n('0.0.1', 'text', 'Choose Files to Upload'), n('0.0.2', 'popup', '', { value: 'fl-coverage' }), n('0.0.3', 'search field', 'Search'),
+        n('0.0.4.0.0.0', 'list'), ...item('0.0.4.0.0.0.0', '_temp', false), ...item('0.0.4.0.0.0.1', 'fl-coverage', true), n('0.0.4.0.1.0', 'list'), ...['drag', 'pick me.txt', 'upload me.txt'].flatMap((f, i) => item(`0.0.4.0.1.0.${i}`, f, f === file)),
+        ...(o.preview === false ? [] : [n('0.0.4.0.2.0', 'text', file), n('0.0.4.0.2.1', 'text', 'Plain Text Document - 8 bytes')]), n('0.0.5', 'button', 'Cancel'), n('0.0.6', 'button', 'Upload')];
+    };
+    it('the file is on the card, in Safari and in Chrome: from the last column, never the folder it is in', async () => {
+      for (const app of ['Safari', 'Google Chrome'])
+        for (const as of ['field', 'group'] as const)
+          for (const preview of [true, false]) await asks(() => desk('darwin', { app, nodes: columns({ as, preview }) }), press('0.0.6'), /^Chosen: upload me\.txt$/m);
+    });
+    it('where no column says what is selected, the preview names it; with no preview the card says that it cannot be read', async () => {
+      for (const app of ['Safari', 'Google Chrome']) await asks(() => desk('darwin', { app, nodes: columns({ as: 'untold' }) }), press('0.0.6'), /^Chosen: upload me\.txt$/m);
+      await asks(() => desk('darwin', { nodes: columns({ as: 'untold', preview: false }) }), press('0.0.6'), /can’t read which file is chosen/);
+    });
+    it('another file chosen after the yes is not handed over', async () => {
+      for (const as of ['field', 'group', 'untold'] as const) {
+        const d = desk('darwin', { app: 'Safari', nodes: columns({ as }) });
+        const p = await d.sys.prepare({ ...press('0.0.6'), app: d.app, effect: 'reversible' } as SystemCall);
+        p.authorize!('person');
+        d.w.nodes = columns({ as, file: 'pick me.txt' });
+        await expect(p.run(signal)).rejects.toThrow(/upload me\.txt → pick me\.txt/);
+        expect(d.acts).toEqual([]);
+      }
+    });
+  });
+  it('a file dragged from another app onto a page is asked for with its name, whatever the spot is called and whatever is said', async () => {
+    const row = (i: number, name: string, picked: boolean): Seen[] => [n(`0.1.${i}`, 'row', '', picked ? on : {}), n(`0.1.${i}.0`, 'text field', '', { value: name })];
+    const finder = (picked: string[]): Seen[] => [n('0', 'window', 'docs'), n('0.0', 'outline', 'sidebar'), n('0.0.0', 'row', 'Desktop', on), n('0.1', 'outline', 'list view'), ...['plan.pdf', 'wages.xlsx', 'cat.png'].flatMap((f, i) => row(i, f, picked.includes(f)))];
+    const drag = (effect?: string) => ({ tool: 'system_ui_point', app: 'Finder', screen: true, display: 0, action: 'drag', x: 1, y: 1, toDisplay: 0, toX: 5, toY: 5, ...(effect ? { effect } : {}) }) as unknown as SystemCall;
+    const world = (picked: string[], spot = { role: 'text', name: 'Cat pictures' }) => desk('darwin', { app: 'Safari', nodes: finder(picked), at: spot, from: { app: 'Finder', pid: 9, role: 'text field', name: 'plan.pdf' } });
+    for (const effect of [undefined, 'read_only', 'reversible', 'irreversible']) {
+      const d = world([]);
+      const p = await d.sys.prepare(drag(effect));
+      expect(p).toMatchObject({ risk: 'caution', once: true });
+      expect(p.shows).toEqual(['Dragged: plan.pdf', 'Goes to: a website in Safari']);
+      await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+      expect(d.acts).toEqual([]);
+    }
+    // What is selected with it goes too; what is selected elsewhere does not.
+    expect((await world(['plan.pdf', 'wages.xlsx']).sys.prepare(drag())).shows![0]).toBe('Dragged: 2 (plan.pdf, wages.xlsx)');
+    expect((await world(['wages.xlsx']).sys.prepare(drag())).shows![0]).toBe('Dragged: plan.pdf');
+    // Allowed, and then more of them selected: not done.
+    const d = world(['plan.pdf']);
+    const p = await d.sys.prepare(drag('reversible'));
+    p.authorize!('person');
+    d.w.nodes = finder(['plan.pdf', 'wages.xlsx']);
+    await expect(p.run(signal)).rejects.toThrow(/changed after it was approved/);
+    const once = world(['plan.pdf']);
+    const yes = await once.sys.prepare(drag('reversible'));
+    yes.authorize!('person');
+    await yes.run(signal);
+    expect(once.acts).toHaveLength(1);
   });
   it('a drag from another app into the dialog is asked for', async () => {
     const drag = { tool: 'system_ui_point', app: 'Finder', screen: true, display: 0, action: 'drag', x: 1, y: 1, toDisplay: 0, toX: 5, toY: 5, effect: 'reversible' } as const;

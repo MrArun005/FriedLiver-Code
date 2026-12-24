@@ -27,7 +27,7 @@ import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from '
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { afterTyping, commandAt, consoleAt, mayAnswer, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
-import { accepts, drawsFor, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
+import { accepts, dragged, drawsFor, dropping, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -2358,7 +2358,7 @@ export interface Prepared {
   /** Inside SystemControl: it accepts a file dialog over a browser; what that hands over, read now (filePanel.ts). */
   hands?(): Promise<Inspected>;
   /** Inside SystemControl: the app a drag on the whole screen ends in, when that is another. */
-  ends?: { app: string; pid: number };
+  ends?: { app: string; pid: number; onto: string };
   /** Inside SystemControl: the control it presses, or that has the keyboard: what of the window it is about (transaction.ts). */
   on?: ActedOn & { console?: Place };
   /** Typing or Return in a console: what stands at its prompt once this is done. */
@@ -3257,6 +3257,9 @@ export class SystemControl {
     const browser = isBrowserApp(name, process.platform);
     const none = new AbortController().signal;
     const pidOf = async () => prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid ?? (await this.uiApp(name)).pid;
+    // Dropped on a browser from another app, a file is the site's at once, wherever in its window it lands.
+    const drop = prepared.ends;
+    if (drop && browser && shellKey(drop.app) !== shellKey(prepared.target.replace(/^app:/, ''))) return this.dropsOn(prepared, drop);
     let says = looked.panel;
     // Linux' helper says it with every look at a window; where there was none (a point of the screen), it is asked.
     const asked = os === 'linux' && !says && (other || (browser && (looked.pid === undefined || !!prepared.ends))) ? await this.ui<{ panel?: DialogWindow; role?: string }>(['describe', String(await pidOf()), '0'], none) : undefined;
@@ -3308,6 +3311,17 @@ export class SystemControl {
         return seen;
       },
     };
+  }
+
+  /** A drag from another app that ends in a browser: asked for with the files it takes, as they are selected where it begins. */
+  private dropsOn(prepared: Prepared, drop: { app: string; pid: number; onto: string }): Prepared {
+    const from = prepared.target.replace(/^app:/, '');
+    const site = this.sitesBehind.get(drop.pid);
+    const hands = async (): Promise<Inspected> => {
+      const v = await this.ui<{ nodes?: UiNode[] }>(this.uiExec(['read', String(prepared.on!.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal).catch(() => undefined);
+      return dropping(dragged((v?.nodes ?? []).map(seenNode), prepared.on!), { from, app: drop.app, onto: drop.onto, site });
+    };
+    return { ...prepared, risk: 'caution', once: true, why: HANDS_FILE, moneyLine: undefined, price: undefined, hands };
   }
 
   /** Whether the page the agent read is still what the browser shows in front: then no dialog of the system's is. */

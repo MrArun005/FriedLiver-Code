@@ -1062,7 +1062,8 @@ case "read":
 
     // Ids already read (a web dialog read first): the walk of the rest of the window leaves them out.
     var skip = Set<String>()
-    func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
+    // `held`: it stands in a list; `chosen`: that list says that it is selected in it.
+    func walk(_ element: AXUIElement, _ id: String, _ depth: Int, _ held: Bool = false, _ chosen: Bool = false) {
         if skip.contains(id) { return }
         if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         let f = facts(element)
@@ -1072,8 +1073,12 @@ case "read":
         let name = nameOf(f, role: role)
         let kids = f.kids
         let cut = depth >= depthLimit && !kids.isEmpty
+        // Which files, rows or messages are selected: read only when a step is weighed (its whole text asked for). A file in an
+        // Open panel's columns is a text field or a group of its list, not a row, and has no name of its own (CI 51565536124).
+        var selected = chosen
+        if valueMax > valueShort, !selected, held || ["row", "cell", "image", "group"].contains(role), let picked: Bool = attribute(element, kAXSelectedAttribute as String) { selected = picked }
         // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
-        if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
+        if !name.isEmpty || shownUnnamed.contains(role) || cut || selected || kids.count > perParent {
             var node: [String: Any] = ["id": id, "role": role, "name": name]
             if let value = valueOf(f, role: role), value != name { node["value"] = value }
             if let enabled = f.enabled, !enabled { node["disabled"] = true }
@@ -1081,15 +1086,22 @@ case "read":
             if cut || kids.count > perParent { node["more"] = true }
             // A web page's file box, which Safari names by the file that is in it.
             if f.subrole == "AXFileUploadButton" { node["file"] = true }
-            // Which files, rows or messages are selected: read only when a step is weighed (its whole text asked for).
-            if valueMax > valueShort, ["row", "cell", "image", "group"].contains(role), let picked: Bool = attribute(element, kAXSelectedAttribute as String), picked { node["selected"] = true }
+            if selected { node["selected"] = true }
             nodes.append(node)
         }
         if cut { return }
         // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
         // An open menu in the window (a context menu, a popup's list) is read like the rest.
         if f.role == "AXMenuBarItem" && from == "-" { return }
-        for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
+        // Past the first of a long list, what is selected in it is read too: a file far down a full folder.
+        var picked: [AXUIElement] = []
+        if valueMax > valueShort, role == "list" { picked = attribute(element, kAXSelectedChildrenAttribute as String) ?? [] }
+        if valueMax > valueShort, role == "outline" || role == "table" { picked = attribute(element, kAXSelectedRowsAttribute as String) ?? [] }
+        for (index, kid) in kids.enumerated() {
+            if index >= perParent && picked.isEmpty { break }
+            let chosenHere = picked.contains { CFEqual($0, kid) }
+            if index < perParent || chosenHere { walk(kid, "\(id).\(index)", depth + 1, role == "list", chosenHere) }
+        }
     }
 
     var title = ""

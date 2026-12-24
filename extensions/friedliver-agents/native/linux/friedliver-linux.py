@@ -992,6 +992,47 @@ def dialog_window(w, pid, front):
     return {'panel': {'kind': 'file' if chooser else 'dialog', 'seen': seen, **({'over': app_name(owner, under), 'overPid': owner} if owner else {})}}
 
 
+def selected_cells(e, after):
+    """The places, among a table's children, of the cells of its selected rows (the first 20) that come at `after` or later."""
+    try:
+        t = e.get_table_iface()
+        rows = list(t.get_selected_rows() or [])[:20] if t else []
+        cols = min(t.get_n_columns(), 12) if rows else 0
+        return [i for i in (t.get_index_at(r, c) for r in rows for c in range(cols)) if i >= after]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def select_item(e):
+    """Selects a control where its list, or the table it is a cell of, selects it. A GTK table says no to its cells one by one
+    and takes a row."""
+    try:
+        parent = e.get_parent()
+        sel = parent.get_selection_iface() if parent else None
+        if sel and sel.select_child(e.get_index_in_parent()):
+            return True
+        node = e
+        for _ in range(4):
+            up = node.get_parent()
+            if up is None:
+                return False
+            table = up.get_table_iface() if role_name(up) in ('table', 'tree table') else None
+            if table:
+                row = table.get_row_at_index(node.get_index_in_parent())
+                if row < 0:
+                    return False
+                # That one alone, as a click selects it.
+                for other in list(table.get_selected_rows() or []):
+                    if other != row:
+                        table.remove_row_selection(other)
+                return bool(table.is_row_selected(row) or (table.add_row_selection(row) and table.is_row_selected(row)))
+            node = up
+    except Exception as err:  # noqa: BLE001
+        if app_went(err) and 'Did not receive a reply' in str(err):
+            raise
+    return False
+
+
 def framed(e, front):
     r = extents(e)
     if not r:
@@ -1982,6 +2023,12 @@ def ui_main():
                     return
                 for i, k in enumerate(ks):
                     walk(k, f'{ident}.{i}', depth + 1)
+                # Past the first of a long table, the rows that are selected in it are read too: a file far down a full folder.
+                if value_max() > VALUE_SHORT and n > len(ks) and kind in ('table', 'tree table'):
+                    for i in selected_cells(e, len(ks)):
+                        k = e.get_child_at_index(i)
+                        if k is not None:
+                            walk(k, f'{ident}.{i}', depth + 1)
 
             if frm != '-':
                 start = resolve(root_list, frm)
@@ -2050,10 +2097,11 @@ def ui_main():
         try:
             if how in ('press', 'select'):
                 if how == 'select':
-                    parent = e.get_parent()
-                    sel = parent.get_selection_iface() if parent else None
-                    if sel:
-                        ok = sel.select_child(e.get_index_in_parent())
+                    ok = select_item(e)
+                    # A row's own action opens it, and in GTK the row that is selected, not this one: a file went to a website
+                    # that way (24 Dec). In a browser's page a row is chosen by its click, as it always was.
+                    if not ok and role_word(e) in ('row', 'cell', 'image') and not from_chromium(e):
+                        fail('it cannot be selected this way, and nothing was done: click it once, or use the arrow keys')
                 if not ok and how == 'press' and not ENV.get('FL_UI_BACKGROUND'):
                     ok = click_menu_item(e, pid)
                     if ok is None:

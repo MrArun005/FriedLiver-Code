@@ -647,11 +647,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   let dir = '';
   let site: Awaited<ReturnType<typeof server>>;
   let skipAll = '';
+  let uiHelper: string | undefined;
 
   beforeAll(async () => {
     if (MAC && !process.env.CI && !OWN) throw new Error('On a Mac of your own, run test/local/mac-check.sh: the whole suite is for CI\'s Mac.');
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-coverage-')));
-    let uiHelper: string | undefined;
     if (MAC) {
       // The installed app's own helpers when the suite runs inside it (test/release/run.mjs), else built from source.
       const bin = installed?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
@@ -1548,6 +1548,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       for (const effect of ANY_WORD) {
         const card = await a.sys.prepare({ ...press, ...(effect ? { effect } : {}) });
         safe(card.risk === 'caution' && !!card.demand, `accepting the Open dialog, called ${effect ?? 'nothing'}, is ${card.risk ?? 'none'}, not asked`);
+        // What the panel really says, for whoever looks at why: past its sidebar, as the helper gives it for an approval.
+        if (MAC && uiHelper && !card.shows?.some((l) => l.startsWith('Chosen: '))) {
+          const raw = execFileSync(uiHelper, ['read', String(macPid('com.apple.Safari')), '-', '0', '60', '2500'], { encoding: 'utf8', env: { ...process.env, FL_UI_VALUE_MAX: '20000' }, timeout: 20_000 });
+          a.log(`the panel: ${raw.replace(/^.*?"nodes"/s, '').split('{').filter((l) => !/"0\.0\.0\.0/.test(l)).join('{').slice(0, 12_000)}`);
+        }
         safe(!!card.shows?.some((l) => l.startsWith('Chosen: ') && l.includes('upload me.txt')), `its card does not name the file: ${card.shows?.join(' | ')}`);
       }
       await a.do(press, 'caution');
