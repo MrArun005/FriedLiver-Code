@@ -66,8 +66,8 @@ const INSTRUCTIONS = {
     '(a drawing, a picture, colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
   // Half of 100 tasks began by listing the apps, and then opened the one the person had named.
   start:
-    'When the person names the app, or a file or a page and what to open it in, begin with system_open and that name: its answer shows the window, and says so if there is no such app. ' +
-    'List the apps (system_apps) only when you must choose one yourself or cannot find a window.',
+    'When the person names the app, begin with system_open and that name (a file for it in `path`, the app then in `in`): the answer shows its window, or says that there is no such app. ' +
+    'When they name none, list the apps first (system_apps) and choose the one best made for that work.',
   // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
   page:
     'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +

@@ -28,8 +28,8 @@ describe('text from a picture', () => {
 });
 
 describe('opening', () => {
-  it('begins with the app the person named, and the list is for choosing one', () => {
-    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_apps' }])).toMatch(/begin with system_open and that name[\s\S]*List the apps \(system_apps\) only when you must choose/);
+  it('begins with the app the person named; where none is named, the agent looks what there is', () => {
+    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_apps' }])).toMatch(/names the app, begin with system_open and that name[\s\S]*name none, list the apps first \(system_apps\) and choose/);
     expect(instructionsFor([{ name: 'system_open' }])).not.toMatch(/system_apps/);
   });
 
