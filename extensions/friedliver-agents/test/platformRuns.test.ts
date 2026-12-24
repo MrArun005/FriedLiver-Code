@@ -141,6 +141,15 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(press(picked('report.pdf')).shows[0]).toBe('Chosen: report.pdf');
     expect(press(picked('report.pdf')).details).not.toEqual(press(picked('salary.pdf')).details);
     expect(press(open).shows[0]).toContain('can’t read which file is chosen');
+    // Saving: the name written, never what is selected in the list; another name voids the yes.
+    const saving = (as?: string): Seen[] => [...picked('old.pdf').map((n) => (n.id === '0' ? { ...n, name: 'save' } : n)), { id: '0.0.3', role: 'text field', name: 'Save As:', value: as ?? '' }];
+    for (const on of [upload, key]) {
+      const card = inspect({ ...o, nodes: saving('invoice.pdf'), on });
+      expect(card.shows.filter((l) => /old\.pdf|Chosen/.test(l))).toEqual([]);
+      expect(card.shows[0]).toBe('Save as: invoice.pdf');
+      expect(card.details).not.toEqual(inspect({ ...o, nodes: saving('other.pdf'), on }).details);
+      expect(inspect({ ...o, nodes: saving(), on }).shows[0]).toContain('can’t read what it would be saved as');
+    }
     // Return hands it over as the button does; an icon or a date before the name is not it; many are counted.
     expect(inspect({ ...o, nodes: picked('report.pdf'), on: key }).shows[0]).toBe('Chosen: report.pdf');
     const row = (i: number, name: string): Seen[] => [{ id: `0.0.1.${i}`, role: 'row', name: '', selected: true }, { id: `0.0.1.${i}.0`, role: 'image', name: 'document' }, { id: `0.0.1.${i}.1`, role: 'text', name: 'Yesterday' }, { id: `0.0.1.${i}.2`, role: 'text field', name: '', value: name }];

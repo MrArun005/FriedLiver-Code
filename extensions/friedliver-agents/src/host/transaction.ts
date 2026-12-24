@@ -389,6 +389,11 @@ export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
     // Its button, or Return, hands over the file that is chosen there: which one is what there is to approve. The sheet that
     // asks for a path shows the path itself.
     if (!root.name.trim()) return seen;
+    // Saving, it is the name written there, whatever is selected in the list behind it.
+    if (/^save$/i.test(root.name.trim())) {
+      const as = given.nodes.find((n) => n.role === 'text field' && /^save as\b/i.test(n.name.trim()))?.value?.trim();
+      return { ...seen, shows: [as ? `Save as: ${cut(oneLine(as), 400)}` : 'FriedLiver can’t read what it would be saved as. Look at the panel before you allow this.', ...seen.shows.filter((l) => !/^save as\b/i.test(l))] };
+    }
     const files = chosenIn(given.nodes);
     const told = files.length > 1 ? `Chosen: ${files.length} (${cut(files.join(', '), 400)})` : `Chosen: ${files[0]}`;
     return { ...seen, details: [...seen.details, `chosen = ${files.join(', ')}`], shows: [files.length ? told : 'FriedLiver can’t read which file is chosen. Look at the panel before you allow this.', ...seen.shows] };
