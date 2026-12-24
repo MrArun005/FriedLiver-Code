@@ -43,9 +43,9 @@ type Go = [SystemCall | BrowserCall, ('fails' | 'done' | string)?, Seen?];
 const step = (turn: TurnCheck, [call, how = 'done', as = read()]: Go) => {
   if (how === 'fails') return noteFailed(turn, call.tool, `app:${app}`, CHANGED, '', deedsOf(call, as));
   const text = how === 'done' ? FINE : how;
-  const { did, left } = outcome(call, text, as);
-  if (call.tool.startsWith('browser_')) noteOther(turn, call.tool, did, left);
-  else noteStep(turn, { tool: call.tool, target: `app:${app}`, text, wrote: [], did, left });
+  const { did, left, sent } = outcome(call, text, as);
+  if (call.tool.startsWith('browser_')) noteOther(turn, call.tool, did, left, sent);
+  else noteStep(turn, { tool: call.tool, target: `app:${app}`, text, wrote: [], did, left, sent });
   if (!call.tool.startsWith('browser_')) noteOther(turn, call.tool);
 };
 const look = (turn: TurnCheck) => noteStep(turn, { tool: 'system_ui_read', target: `app:${app}`, text: 'What the window shows', wrote: [] });
@@ -79,14 +79,23 @@ describe('a step that failed', () => {
   });
   it('is made good by the same thing, by whatever means', () => {
     quiet([press('0.1'), 'fails'], [press('0.1')]);
-    // Straight after, or among the second tries of others: once anything else was done there, it may be another thing.
+    // Straight after: once anything else was sent, whatever came of it and in whatever app, it may be another thing.
     told([press('0.1'), 'fails'], [press('0.2')], [press('0.1')]);
-    quiet([type('Dear Sam,'), 'fails', inMessage()], [press('0.1'), 'fails'], [type('Dear Sam,'), 'done', inMessage()], [press('0.1')]);
+    told([type('Dear Sam,'), 'fails', inMessage()], [press('0.1'), 'fails'], [type('Dear Sam,'), 'done', inMessage()], [press('0.1')]);
+    const look = 'Read the window again before the next step.';
+    for (const [between, said] of [
+      [click(3), `Done: Click in Mail. Take a new screenshot before the next step.`],
+      [{ ...click(3), action: 'double_click' }, `Done: Double click in Mail. Take a new screenshot before the next step.`],
+      [plan({ do: 'press', id: '0.2' }), 'Done: all 1 steps in Mail. Nobody had read the window before them, so FriedLiver cannot tell what they changed.'],
+      [press('0.2'), `Pressed it. The window it was in closed. ${look}`],
+      [keys('down'), `Pressed Down. ${look}`],
+      [plan({ do: 'press', id: '0.2' }, { do: 'press', id: '0.3' }), 'fails'],
+    ] as [SystemCall, string][]) told([press('0.20.0.1'), 'fails'], [between, said], [press('0.20.0.1')]);
     told([press('0.2'), 'fails'], [keys('down'), 'fails', inMessage()], [keys('down'), 'done', inMessage()], [press('0.2')]);
     told([press('0.3'), 'fails'], [press('0.2'), NOTHING], [press('0.3')], [press('0.2')]);
     told([press('0.3'), 'fails'], [{ tool: 'system_open', path: '/a/b' }], [press('0.3')]);
     quiet([press('0.3'), 'fails'], [{ tool: 'system_focus', app }], [press('0.3')]);
-    quiet([press('0.3'), 'fails'], [{ ...press('0.2'), app: 'Notes' } as SystemCall], [press('0.3')]);
+    told([press('0.3'), 'fails'], [{ ...press('0.2'), app: 'Notes' } as SystemCall], [press('0.3')]);
     quiet([press('0.1'), 'fails'], [click(3), 'done', read('Draft', { role: 'button', name: 'Send', id: '0.1' })]);
     quiet([press('0.20.0.1'), 'fails'], [press('0.20.0.1')]);
     quiet([keys('ctrl+s'), 'fails'], [press('0.6')]);
@@ -94,7 +103,7 @@ describe('a step that failed', () => {
     quiet([set('0.5', 'Dear Sam,'), 'fails'], [type('Dear Sam,'), 'done', inMessage()]);
     quiet([type('Dear Sam,'), 'fails', inMessage()], [type('Dear Sam,\nHow are you?'), 'done', inMessage('*Draft')]);
     quiet([keys('return'), 'fails', inMessage()], [keys('Return'), 'done', inMessage()]);
-    quiet([stroke(1), 'fails'], [stroke(2), 'fails'], [stroke(1)], [stroke(2)]);
+    quiet([stroke(1), 'fails'], [stroke(1)], [stroke(2), 'fails'], [stroke(2)]);
     quiet([click(3), 'fails'], [click(3)]);
     // In a plan too, as long as nothing before it may have changed the window.
     quiet([press('0.1'), 'fails'], [plan({ do: 'press', id: '0.1' }, { do: 'press', id: '0.2' })]);
@@ -175,7 +184,8 @@ describe('a step that failed', () => {
     // The Return after it sends it.
     wrote('See you at eight\n', 'See you at eight');
     quiet([type('See you at eight\n'), 'fails', inMessage()], [type('See you at eight\n'), 'done', inMessage()]);
-    quiet([type('See you at eight\n'), 'fails', inMessage()], [type('See you at eight'), 'done', inMessage()], [keys('return'), 'done', inMessage()]);
+    // In two steps: what stood between them is not looked at.
+    told([type('See you at eight\n'), 'fails', inMessage()], [type('See you at eight'), 'done', inMessage()], [keys('return'), 'done', inMessage()]);
     told([keys('return'), 'fails', inMessage()], [keys('return'), 'done', read('Draft', { role: 'search field', name: '' })]);
   });
   it('that seems to get little done may be what was asked for', () => {
@@ -291,12 +301,9 @@ describe('at the end of the turn', () => {
     look(turn);
     step(turn, [press('0.2')]);
     expect(notDoneLine(turn)).toContain('a press (#0.1) in Mail');
-    // Told, it does what was missing: then it is done.
-    const { turn: does } = end(failed);
-    wasTold(does);
-    look(does);
-    step(does, [press('0.1')]);
-    expect(notDoneLine(does)).toBeUndefined();
+    // Told, it does it again: maybe for something else by then, and that is what is said.
+    step(turn, [press('0.1')]);
+    expect(notDoneLine(turn)).toBe('FriedLiver could not confirm these steps: a press (#0.1) in Mail (the same was done later, maybe for something else).');
   });
   it('the agent is told of every step that failed, not of the last alone', () => {
     const { told: line } = end([[press('0.1'), 'fails'], [press('0.2'), 'fails']]);
@@ -351,6 +358,19 @@ describe('at the end of the turn', () => {
     expect(notDoneLine(turn)).not.toMatch(/did not do it/);
     expect(unchecked(turn, 'x', () => true, 'All done.')).not.toMatch(/not done/);
   });
+  it('a no in the built-in browser, or by another name of the app, is no less one that was allowed later', () => {
+    const shop: Seen = { named: () => undefined, title: 'https://shop.example/pay', around: () => 'a' };
+    const web = newTurn();
+    noteFailed(web, 'browser_click', '', 'The user did not allow this.', '', deedsOf(page('#pay'), shop));
+    expect(notDoneLine(web)).toBe('You said no to a step in the built-in browser. FriedLiver did not do it.');
+    step(web, [page('#pay'), 'Clicked button “Pay”: the page changed. Now at x', { ...shop, around: () => 'b' }]);
+    expect(notDoneLine(web)).toMatch(/other steps there were allowed later/);
+    expect(unchecked(web, 'x', () => true, 'It is paid.')).not.toMatch(/not done/);
+    const two = newTurn();
+    noteFailed(two, 'system_ui_act', 'app:Chrome', 'The user did not allow this.', 'Press “Pay”', deedsOf(press('0.1'), read()));
+    noteStep(two, { tool: 'system_ui_act', target: 'app:Google Chrome', what: 'Press “Pay”', text: FINE, wrote: [], gated: true, did: [] });
+    expect(notDoneLine(two)).toMatch(/other steps there were allowed later/);
+  });
   it('a step that was refused is not done when another one is allowed', () => {
     const after = (id: string) => {
       const turn = newTurn();
@@ -383,5 +403,5 @@ describe('at the end of the turn', () => {
 it('where it is not known, nothing is the same', () => {
   const [a] = deedsOf(press('0.1'), { named: () => undefined });
   expect(makesGood(a, a)).toBe(false);
-  expect(without([a], [a])).toEqual([{ ...a, passed: true }]);
+  expect(without([a], [a])).toEqual([{ ...a, passed: true, again: true }]);
 });

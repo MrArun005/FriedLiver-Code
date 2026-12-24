@@ -194,7 +194,7 @@ describe('through a chat', () => {
     // It does it when told; it only looks; it does nothing, and then the person is told.
     await turn('Send it', tries, async () => { fails = false; await act(send); return 'It is sent now.'; });
     expect(prompts).toEqual(['Send it', expect.stringMatching(/^FriedLiver checked: a step failed, and nothing later is known to have done the same: pressing ctrl\+return in Mail\./)]);
-    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.']);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver could not confirm these steps: pressing ctrl+return in Mail (the same was done later, maybe for something else).']);
     fails = true;
     await turn('Send it', tries, async () => 'Yes, it was sent.');
     expect(prompts).toHaveLength(2);

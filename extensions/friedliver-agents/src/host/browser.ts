@@ -767,29 +767,32 @@ const PROBE = (x: number, y: number) => `((x, y) => {
   const onClick = (e) => { if (e.target === el || el.contains(e.target)) probe.hit = true; };
   window.addEventListener('click', onClick, true);
   // What changed by itself between the steps goes on doing so: that is no effect of this one.
-  // So does what stands in it: a new line of a feed, a clock drawn anew.
   if (window.__flOwnStop) window.__flOwnStop();
-  const byItself = (e) => { for (; e; e = e.parentNode) if (window.__flOwn && window.__flOwn.has(e)) return true; return false; };
-  const obs = new MutationObserver((m) => { for (const r of m) byItself(r.target) ? probe.own++ : probe.muts++; });
+  const small = (e) => e.nodeType !== 1 || (e !== document.body && e !== document.documentElement && e.getElementsByTagName('*').length < 50);
+  const lately = (e) => { const o = window.__flOwn && window.__flOwn.get(e); return o && window.__flOwnEnd - o.at < ${OWN_MS} ? o.n : 0; };
+  // What stands in a small one is its own too (a clock drawn anew); a large part that changed once while the page came up is
+  // not a feed. A line that a feed puts in is the feed's, and what that line does (it fades in).
+  const added = new WeakSet();
+  const byItself = (t) => { if (lately(t) > (small(t) ? 0 : 1)) return true; for (let e = t; e; e = e.parentNode) if (added.has(e) || (lately(e) && small(e))) return true; return false; };
+  const obs = new MutationObserver((m) => { for (const r of m) { if (!byItself(r.target)) { probe.muts++; continue; } probe.own++; for (const e of r.addedNodes) added.add(e); } });
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.__flProbe = probe;
   window.__flProbeStop = () => { window.removeEventListener('click', onClick, true); obs.disconnect(); window.__flProbeStop = undefined; };
   return 'ok';
 })(${x}, ${y})`;
 
-/** How long a page is watched between two steps. */
+/** What changed by itself in this time before the watch ended still does. */
 const OWN_MS = 15_000;
 /**
- * Between two steps: which elements of the page change by themselves, once or more (a clock, a counter, a feed), kept for
- * the page's life without holding any of them. Costs no time: it runs while the agent thinks, for OWN_MS at the most.
+ * Between two steps: which elements of the page change by themselves (a clock, a counter, a feed), how often and when last,
+ * without holding any of them. Costs the step no time: it runs while the agent thinks.
  */
 const WATCH_OWN = `(() => {
   if (window.__flOwnStop) window.__flOwnStop();
-  const own = (window.__flOwn = window.__flOwn || new WeakSet());
-  const obs = new MutationObserver((m) => { for (const r of m) own.add(r.target); });
+  const own = (window.__flOwn = window.__flOwn || new WeakMap());
+  const obs = new MutationObserver((m) => { const at = performance.now(); for (const e of new Set(m.map((r) => r.target))) own.set(e, { n: (own.has(e) ? own.get(e).n : 0) + 1, at }); });
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-  const t = setTimeout(() => window.__flOwnStop && window.__flOwnStop(), ${OWN_MS});
-  window.__flOwnStop = () => { clearTimeout(t); obs.disconnect(); window.__flOwnStop = undefined; };
+  window.__flOwnStop = () => { obs.disconnect(); window.__flOwnEnd = performance.now(); window.__flOwnStop = undefined; };
 })()`;
 
 /** The value of the field just typed into (null when it is gone). */

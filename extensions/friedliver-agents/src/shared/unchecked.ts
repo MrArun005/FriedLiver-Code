@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, makesGood, plainName, sayDeed, seenToChange, withFailed, without, type Deed } from './deeds';
+import { cameOutWrong, makesGood, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -42,6 +42,8 @@ export interface DoneStep {
   /** What it did (deeds.ts), and what it was to do and did not: a plan that stopped, a text that came out wrong. */
   did?: readonly Deed[];
   left?: readonly Deed[];
+  /** What went to the app, whatever is known of it. */
+  sent?: readonly Deed[];
 }
 /** So many are told apart; any more are kept as one that nothing makes good. */
 const UNDONE_MAX = 40;
@@ -60,6 +62,26 @@ const NOT_LOOKED = /\bNobody had read the window before them\b|\bcould not (?:be
 /** A file by its whole path, on one line, with an extension: what a Save box is given. */
 const FILE = /^(?:\/|[A-Za-z]:\\)[^\r\n]{1,400}\.[A-Za-z0-9]{1,8}$/;
 
+/** One app by two names: "Chrome" as the agent says it, "Google Chrome" as it is called. In doubt it is one. */
+const oneApp = (a: string, b: string): boolean => {
+  const [x, y] = [a, b].map((t) => plainName(t.replace(/^app:/, '')).toLowerCase());
+  return x === y || !x || !y || ` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `);
+};
+/**
+ * A step that asks was allowed in an app where one had been refused. The very same one: it is done after all. Any other, by
+ * whatever means (a click on the same button, Return), may have done it too: it is no longer said that it was not done. A
+ * payment believed not made is made twice.
+ */
+function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefined, what?: string): void {
+  const same = (deeds: readonly Deed[] | undefined, words: string | undefined) => (deeds?.length ? deeds.every((r) => did?.some((d) => makesGood(d, r))) : !!words && words === what);
+  if (turn.refused && oneApp(turn.refused.target, target)) {
+    if (!turn.refused.deeds?.length || same(turn.refused.deeds, undefined)) delete turn.refused;
+    else turn.refused.later = true;
+  }
+  turn.notDone = turn.notDone?.filter((r) => !oneApp(r.target, target) || !same(r.deeds, r.what));
+  for (const r of turn.notDone ?? []) if (oneApp(r.target, target)) r.later = true;
+}
+
 export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (s.tool === 'system_ui_say') {
     if (s.text.startsWith('Shown')) turn.shown = true;
@@ -70,17 +92,10 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   const wrong = cameOutWrong(s.text);
   // One that is not known to have worked makes nothing good, and is itself still to be done (deeds.ts outcome).
   if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
+  if (turn.undone && s.sent?.length && !s.did?.length && !s.left?.length) turn.undone = passedBy(turn.undone, s.sent);
   undo(turn, s.left);
   // The same step, allowed after all; not another one that was.
-  if (s.gated && turn.refused?.target === s.target && (!turn.refused.deeds?.length || turn.refused.deeds.some((r) => s.did?.some((d) => makesGood(d, r))))) delete turn.refused;
-  // Something was allowed there later, by whatever means (a click on the same button, Return): it is no longer said that it
-  // was not done. A payment believed not made is made twice.
-  if (s.gated) {
-    if (turn.refused?.target === s.target) turn.refused.later = true;
-    for (const r of turn.notDone ?? []) if (r.target === s.target) r.later = true;
-  }
-  // Done after all: the same step, not another one with the same words ("Delete" of the next file).
-  if (turn.notDone) turn.notDone = turn.notDone.filter((r) => (r.deeds.length ? !r.deeds.every((o) => s.did?.some((d) => makesGood(d, o))) : r.what !== s.what || !!s.left?.length));
+  if (s.gated) allowed(turn, s.target, s.did, s.what);
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -110,6 +125,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
 export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', left: readonly Deed[] = []): void {
+  if (tool.startsWith('browser_')) target = IN_BROWSER;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
   if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
     turn.refused = { target, byPerson, ...(left.length ? { deeds: left } : {}) };
@@ -119,6 +135,8 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
     else (turn.notDone ??= []).push(now);
   }
   if (byPerson) return;
+  // A plan that broke off may have sent some of its steps.
+  if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.
@@ -126,16 +144,18 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   if (ACTS.has(tool)) turn.apps = true;
   turn.open = { target, seen: true, failed: true, tool };
 }
+const IN_BROWSER = 'app:the built-in browser';
 /** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
 const OTHERS = /^(browser_(click|type|press|select|navigate|open)|system_(open|shortcut\w*|focus))$/;
-/** The agent was told what is open: each of those steps is asked for again, and the same one done now is that one (deeds.ts passed). */
+/** The agent was told what is open. What it does again now may be for something else by then: that is said (deeds.ts again). */
 export function wasTold(turn: TurnCheck): void {
   turn.told = true;
-  turn.undone = turn.undone?.map(({ passed: _passed, ...d }) => d);
 }
 /** One of those was done after all, and what it did. */
-export function noteOther(turn: TurnCheck, tool: string, did: readonly Deed[] = [], left: readonly Deed[] = []): void {
+export function noteOther(turn: TurnCheck, tool: string, did: readonly Deed[] = [], left: readonly Deed[] = [], sent: readonly Deed[] = []): void {
   if (turn.undone && did.length) turn.undone = without(turn.undone, did);
+  // The built-in browser's steps: whether it was asked for is not told here, so any that was sent counts as allowed.
+  if (sent.length) allowed(turn, IN_BROWSER, did);
   undo(turn, left);
   if (OTHERS.test(tool) && turn.open?.failed && turn.open.tool === tool) delete turn.open;
 }

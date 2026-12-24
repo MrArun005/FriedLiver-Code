@@ -18,12 +18,16 @@ export interface Deed {
   around?: string;
   /** Its words for the agent and the person: never what an app, a page or the text itself says. */
   say: string;
+  /** The same step as the deed before it. */
+  joined?: true;
   /** It was sent, and is not known to have worked. */
   unsure?: true;
   /** How often it failed, where doing it once may not be all that was wanted ("Add row"), and that it was done since. */
   times?: number;
   once?: true;
-  /** Something else was done in that app since: what reads the same by now may be another thing, and nothing makes it good. */
+  /** The same was done later, and it is not known whether for the same thing. */
+  again?: true;
+  /** Something else was sent since: what reads the same by now may be another thing, and nothing makes it good. */
   passed?: true;
 }
 
@@ -93,7 +97,7 @@ function ofWrite(app: string, text: string, on: Control | undefined, seen: Seen,
   const field = `${words.length} character${words.length === 1 ? '' : 's'}`;
   return [
     ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
-    ...(typed && /[\r\n]\s*$/.test(text) ? [deed({ app, kind: 'keys' as const, what: 'return', say: 'pressing return' }, where)] : []),
+    ...(typed && /[\r\n]\s*$/.test(text) ? [deed({ app, kind: 'keys' as const, what: 'return', say: 'pressing return', ...(words ? { joined: true as const } : {}) }, where)] : []),
   ];
 }
 
@@ -208,7 +212,20 @@ const CAME_OUT_WRONG = /\bsome keys did not arrive as sent\b/;
 export const cameOutWrong = (text: string): boolean => CAME_OUT_WRONG.test(text.split('\n\n', 1)[0]);
 
 /** What a step that answered `text` did, and what it did not, or is not known to have. */
-export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): { did: Deed[]; left: Deed[] } {
+export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): Outcome {
+  const { did, left } = sorted(call, text, seen);
+  const own = text.split('\n\n', 1)[0];
+  // A plan that stopped at its first step sent nothing; which of the others were is not looked at closer.
+  const none = /^Not done\b/.test(own) || (/^Stopped at step 1 of \d+: (?!after “)/.test(own) && !CAME_OUT_WRONG.test(own));
+  return { did, left, sent: none ? [] : [...did, ...left.filter((d) => d.unsure), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
+}
+export interface Outcome {
+  did: Deed[];
+  left: Deed[];
+  /** What went to the app, also where nothing is known of what came of it. */
+  sent: Deed[];
+}
+function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did: Deed[]; left: Deed[] } {
   // Only what FriedLiver says, never the window's words after it.
   const own = text.split('\n\n', 1)[0];
   const unsure = (d: Deed[]): Deed[] => d.map((o) => ({ ...o, unsure: true }));
@@ -256,22 +273,30 @@ export function makesGood(done: Deed, failed: Deed): boolean {
 /** Done once more, it may be there twice: how often it was wanted is not known. */
 const ADDS = (d: Deed): boolean => d.kind === 'press' || d.kind === 'keys' || d.kind === 'draw' || d.kind === 'shortcut';
 
-/** Done in no app of its own (a file opened): it may have changed any. Bringing an app to the front changes nothing in it. */
-const touches = (d: Deed, f: Deed): boolean => !(d.kind === 'other' && d.what.startsWith('["front","')) && (!d.app || !f.app || appOf(d.app) === appOf(f.app));
+/** Bringing an app to the front changes nothing in it. */
+const onlyFront = (d: Deed): boolean => d.kind === 'other' && d.what.startsWith('["front","');
+const alike = (d: Deed, f: Deed): boolean => d.kind === f.kind && d.what === f.what && appOf(d.app) === appOf(f.app);
 
 /**
- * `failed` without what `done` made good. A second try comes straight after the first, or after the second try of another
- * that failed later than it: once anything else was done in that app, "Delete this item?" may be asked of the next one.
+ * `failed` once these were sent, whatever came of them: a second try comes straight after the first. After anything else,
+ * in whatever app, "Delete this item?" may be asked of the next one.
  */
+export const passedBy = (failed: readonly Deed[], sent: readonly Deed[]): Deed[] =>
+  sent.every(onlyFront) ? [...failed] : failed.map((f) => (f.passed ? f : { ...f, passed: true as const }));
+
+/** `failed` without what `done` made good; the others are passed by it. */
 export function without(failed: readonly Deed[], done: readonly Deed[]): Deed[] {
   let left = [...failed];
-  for (const d of done) {
-    const first = left.findIndex((f) => !f.passed && makesGood(d, f));
-    left = left.flatMap((f, i) => {
-      if (!f.passed && makesGood(d, f)) return ADDS(f) && (f.times ?? 1) > 1 ? [{ ...f, times: f.times! - 1, once: true as const }] : [];
-      return touches(d, f) && (first < 0 || i < first) ? [{ ...f, passed: true as const }] : [f];
+  done.forEach((d, i) => {
+    if (d.joined && i > 0) return;
+    // A text and the Return at its end are one step.
+    const step = done[i + 1]?.joined ? [d, done[i + 1]] : [d];
+    if (onlyFront(d) && !left.some((f) => makesGood(d, f))) return;
+    left = left.flatMap((f): Deed[] => {
+      if (f.passed || !step.some((o) => makesGood(o, f))) return [{ ...f, passed: true, ...(step.some((o) => alike(o, f)) ? { again: true } : {}) }];
+      return ADDS(f) && (f.times ?? 1) > 1 ? [{ ...f, times: f.times! - 1, once: true }] : [];
     });
-  }
+  });
   return left;
 }
 
@@ -280,7 +305,7 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
   let all = [...failed];
   for (const d of now) {
     // It was sent, whatever came of it: the ones before it have been passed.
-    if (d.unsure) all = all.map((f) => (touches(d, f) && !(makesGood(d, f) || f.what === d.what) ? { ...f, passed: true as const } : f));
+    if (d.unsure) all = all.map((f) => (alike(d, f) ? f : { ...f, passed: true as const }));
     const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.say === d.say && (f.where === undefined || makesGood(d, f)));
     if (i < 0) all.push(d);
     else {
@@ -295,6 +320,6 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
 /** One of them in FriedLiver's words, for the agent and the person. */
 export const sayDeed = (d: Deed): string => {
   const app = plainName(d.app);
-  const more = [d.unsure && 'may not have worked', (d.times ?? 1) > 1 || d.once ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
+  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', (d.times ?? 1) > 1 || d.once ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
   return `${d.say}${app ? ` in ${app}` : ''}${more ? ` (${more})` : ''}`;
 };

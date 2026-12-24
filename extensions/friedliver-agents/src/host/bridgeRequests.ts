@@ -26,7 +26,7 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
-import { deedsOf, outcome, type Deed, type Seen } from '../shared/deeds';
+import { deedsOf, outcome, type Outcome, type Seen } from '../shared/deeds';
 import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
@@ -277,7 +277,7 @@ export class BridgeRequests {
       const turn = this.turns.get(chatId);
       if (isBrowserCall(call)) {
         const did = this.doneAndLeft(call, said);
-        if (turn) noteOther(turn, call.tool, did.did, did.left);
+        if (turn) noteOther(turn, call.tool, did.did, did.left, did.sent);
       } else if (turn) noteOther(turn, call.tool);
       return note(said);
     } catch (err) {
@@ -300,7 +300,7 @@ export class BridgeRequests {
   }
 
   /** What a step that went through did, and what it did not or is not known to have (shared/deeds.ts). */
-  private doneAndLeft(call: SystemCall | BrowserCall, text: string): { did: Deed[]; left: Deed[] } {
+  private doneAndLeft(call: SystemCall | BrowserCall, text: string): Outcome {
     return outcome(call, text, this.seenBy(call));
   }
 

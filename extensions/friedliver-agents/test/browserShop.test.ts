@@ -569,8 +569,18 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     const s = await setup('Check the stock and track my parcel.', 'full');
     await open(s, 'track');
     const kept = await conn.evaluate<string>(s.tab().targetId, `Object.prototype.toString.call(window.__flOwn) + typeof window.__flOwnStop`);
-    expect(kept).toBe('[object WeakSet]function');
+    expect(kept).toBe('[object WeakMap]function');
   });
+
+  it('a page that put something in once while it came up, or was drawn once, still shows what a click does', async () => {
+    for (const script of [`const c = document.createElement('p'); c.textContent = 'welcome'; document.body.append(c);`, `const r = document.querySelector('section'); for (let i = 0; i < 80; i++) r.append(document.createElement('i'));`]) {
+      const s = await setup('Check the stock and track my parcel.', 'full');
+      await open(s, 'track');
+      await conn.evaluate(s.tab().targetId, `{ ${script} } true`);
+      await new Promise((r) => setTimeout(r, 200));
+      await expect(s.call({ tool: 'browser_click', text: 'Check stock', effect: 'read_only' }), script).resolves.toMatch(/^Clicked button “Check stock”: the page changed and sent 1 request\./);
+    }
+  }, 30_000);
 
   it('a click that only sends something says so, and does not say that the page changed', async () => {
     const s = await setup('Check the stock and track my parcel.', 'full');
