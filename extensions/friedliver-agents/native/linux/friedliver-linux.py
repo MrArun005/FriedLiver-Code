@@ -132,6 +132,8 @@ KEY_DELAY_MS = 30
 SAME_KEY_PAUSE_S = 0.28
 TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
+SLOW_LOOK_S = 0.01  # going through a window for a password field that takes longer than this is not done for every character
+GO_THROUGH_S = 0.25  # but this often
 HOLD_MOST_S = 1.0  # the X server is held for a key (a millisecond or so); past this, this helper is ended
 NO_ANSWER_S = 0.8  # for one answer of an app while text is typed into it; AT-SPI's own limit
 ASK_MOST_S = 30  # for all of a text, what asking the app what has the keyboard before each character may take
@@ -1575,6 +1577,17 @@ def innermost(e):
         return e
     _IN_PANEL[:] = [n, e]
     return n
+
+
+def only_keyboard(front):
+    """The one control in this window that has the keyboard and is typed into, or None: there are several, it is the window
+    itself, or it is not known. That one, not the panel that says it has it too."""
+    try:
+        e = focused_in(front)
+        found = [] if e is None or e == front else [e] if takes_text(e) or e.get_collection_iface() else have_keyboard(e)
+    except Untold:
+        return None
+    return found[0] if len(found) == 1 and found[0] != front and not is_secure(found[0]) and role_word(found[0]) not in NOT_FOR_TYPING else None
 
 
 def keyboard_name(e, role):
@@ -3044,6 +3057,13 @@ def ui_main():
             except Untold:
                 stop_if(NOT_TOLD, typed, total)
 
+        # Where what takes the text is no text field, and the app takes no one question for all its controls (Qt), going
+        # through its window for a password field took 30 to 60 ms for each character (385 characters into Octave: 20 s).
+        # So the innermost control that has the keyboard is asked, before every character, whether it still has it: a
+        # password field that takes the keyboard takes it from that one. The window is gone through as before the moment it
+        # does not say so, and every GO_THROUGH_S all the same.
+        inner = {'e': None, 'through': 0.0, 'looked': False}
+
         def in_password():
             began = time.monotonic()
             if field is not None:
@@ -3052,7 +3072,17 @@ def ui_main():
                     return kb.PASSWORD if is_secure(field) else ''
                 if time.monotonic() - began >= NO_ANSWER_S:
                     must_answer(field)
-            return kb.PASSWORD if password_in(front) else ''
+            if inner['e'] is not None and began - inner['through'] < GO_THROUGH_S:
+                inner['e'].clear_cache_single()
+                if has(inner['e'], 'FOCUSED'):
+                    return ''
+            if password_in(front):
+                return kb.PASSWORD
+            inner['through'] = time.monotonic()
+            if inner['through'] - began > SLOW_LOOK_S and total - done > SHORT_TEXT and not inner['looked']:
+                inner['looked'] = True
+                inner['e'] = only_keyboard(front)
+            return ''
 
         # An app just started is given 15 s for each answer: not between two keys.
         Atspi.set_timeout(int(NO_ANSWER_S * 1000), 0) if Atspi else None
