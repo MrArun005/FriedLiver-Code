@@ -2,23 +2,13 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-interface Open {
-  target: string;
-  seen: boolean;
-  failed?: true;
-  tool?: string;
-  /** Of a stroke that failed: which one (sameStroke). Drawn after all, it is no longer open. */
-  same?: string;
-  /** What had failed before it, and was not done since: open again once this one is closed by being done. */
-  before?: Open;
-}
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
   apps?: true;
   /** A reply was already shown on the screen (system_ui_say). */
   shown?: true;
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
-  open?: Open;
+  open?: { target: string; seen: boolean; failed?: true; tool?: string };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
   refused?: { target: string; byPerson: boolean; since?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
@@ -32,28 +22,6 @@ export interface TurnCheck {
 }
 export const newTurn = (): TurnCheck => ({});
 
-/**
- * Which stroke a drawing step is, by all that it asks for but what the agent says of it. A stroke presses nothing named: Chrome
- * named one point of a drawing twice, and nothing there at the second try, when it was drawn. Undefined for every other
- * step: at the same place, or with the same words, a click, a key or typing can go to something else by then ("Cancel"
- * where "Send" was), so doing it is no proof that the first was done (an independent review, 2026-12-24).
- */
-export const sameStroke = (call: object): string | undefined => {
-  const { tool, action } = call as { tool?: string; action?: string };
-  if (tool !== 'system_ui_point' || action !== 'path') return undefined;
-  return JSON.stringify(Object.entries(call).filter(([k]) => k !== 'effect').sort(([a], [b]) => (a < b ? -1 : 1)));
-};
-/** So many strokes that failed are told apart; past that, one of them stays open whatever is drawn. */
-const STROKES = 50;
-const without = (open: Open | undefined, same: string): Open | undefined => {
-  if (!open) return undefined;
-  if (open.same === same) return open.before;
-  const { before, ...rest } = open;
-  const left = without(before, same);
-  return left ? { ...rest, before: left } : rest;
-};
-const depth = (open: Open | undefined): number => (open ? 1 + depth(open.before) : 0);
-
 /** One system_* step that went through, as the host saw it. */
 export interface DoneStep {
   tool: string;
@@ -65,8 +33,6 @@ export interface DoneStep {
   text: string;
   /** It needed a yes, and had one. */
   gated?: boolean;
-  /** sameStroke of its call. */
-  same?: string;
   /** What it filled or typed. */
   wrote: readonly string[];
 }
@@ -88,11 +54,6 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   delete turn.shown;
   if (s.gated && turn.refused?.target === s.target) delete turn.refused;
   if (s.what) turn.notDone?.delete(s.what);
-  if (s.same && turn.open) {
-    const left = without(turn.open, s.same);
-    if (left) turn.open = left;
-    else delete turn.open;
-  }
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -101,8 +62,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     turn.file = s.wrote.map((w) => w.trim()).findLast((w) => FILE.test(w)) ?? turn.file;
     const seen = NOT_SEEN.test(said);
     if (seen || NOT_LOOKED.test(said)) {
-      const before = open?.failed ? open : open?.before;
-      if (seen || !open?.seen) turn.open = { target: s.target, seen, ...(before ? { before } : {}) };
+      if (seen || !open?.seen) turn.open = { target: s.target, seen };
       if (seen) turn.still = s.target;
       return;
     }
@@ -122,7 +82,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 }
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
-export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', same?: string): void {
+export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = ''): void {
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return;
   delete turn.shown;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
@@ -132,10 +92,7 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   }
   if (byPerson) return;
   if (ACTS.has(tool)) turn.apps = true;
-  const was = same ? without(turn.open, same) : turn.open;
-  const before = was?.failed ? was : was?.before;
-  const full = depth(before) >= STROKES;
-  turn.open = { target, seen: true, failed: true, tool, ...(same && !full ? { same } : {}), ...(before && !full ? { before } : {}) };
+  turn.open = { target, seen: true, failed: true, tool };
 }
 /** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
 const OTHERS = /^(browser_(click|type|press|select|navigate|open)|system_(open|shortcut\w*|focus))$/;
