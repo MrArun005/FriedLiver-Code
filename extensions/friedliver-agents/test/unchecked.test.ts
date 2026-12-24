@@ -176,8 +176,8 @@ describe('through a chat', () => {
   it('tells the agent once, in the same turn, and says so in the chat', async () => {
     answers = () => NOTHING;
     await turn('Save it', async () => (await act(keys), 'It is saved.'), async () => (await act(keys), 'It is saved now.'));
-    expect(prompts).toEqual(['Save it', expect.stringMatching(/^FriedLiver checked: your last step in Sheet had no effect/)]);
-    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver saw no change after the last step in Sheet. It may not have worked.']);
+    expect(prompts).toEqual(['Save it', expect.stringMatching(/^FriedLiver checked: a step showed no effect, and nothing later is known to have done the same: saving in Sheet \(may not have worked\)\./)]);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver could not confirm these steps: saving in Sheet (may not have worked).']);
     expect(core.chat(chatId)!.busy).toBe(false);
   });
 

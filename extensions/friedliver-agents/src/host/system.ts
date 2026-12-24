@@ -4868,6 +4868,8 @@ export class SystemControl {
         return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
       },
       place: (on) => (known ? placeOf([...known.values()], on) : undefined),
+      dialog: [...(known?.values() ?? [])].some((n) => !n.id.includes('.') && /^(dialog|sheet|alert)$/.test(n.role)),
+      texts: () => [...(known?.values() ?? [])].filter((n) => !n.value?.endsWith('…') && !(n.name.length >= 150 && n.name.endsWith('…'))),
       around: (on, writes) => (known && whole ? markOf([...known.values()], on, writes) : undefined),
       // Not since the last step was done there: which window is in front is then not known.
       ...(pid !== undefined && this.seen.has(pid) && !this.stale.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
