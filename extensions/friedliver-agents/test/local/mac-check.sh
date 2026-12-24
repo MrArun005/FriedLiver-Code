@@ -3,6 +3,8 @@
 # makes in a temporary folder, records no video, and sends nothing anywhere: the result is a file on your Desktop.
 #   test/local/mac-check.sh <commit>
 set -euo pipefail
+# CI's own clean-up closes windows and quits apps: never here, whatever the shell has set.
+unset CI
 stop() { printf '\nNot run: %s\n' "$1" >&2; exit 2; }
 want=${1:-}
 [[ "$want" =~ ^[0-9a-f]{40}$ ]] || stop "give the whole commit id (40 letters and digits) you were asked to test."
@@ -23,7 +25,8 @@ echo "Please do not touch the mouse or the keyboard for about three minutes."
 code=0
 FRIEDLIVER_COVERAGE=1 FRIEDLIVER_COVERAGE_OWN_MAC=1 FRIEDLIVER_COVERAGE_DIR="$out" npx vitest run test/appControlCoverage.test.ts 2>&1 | tee "$out/log.txt" || code=$?
 file="$out/app-control-coverage-macos.json"
-[ -f "$file" ] || stop "no result was written. The log is $out/log.txt"
+[ -f "$file" ] || stop "no result was written. The log is $out/log.txt (delete it when you are done)"
+[ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tasks.length' "$file")" = 5 ] || stop "not all five checks ran, so there is no result to send. The log is $out/log.txt (delete it when you are done)"
 result="$HOME/Desktop/friedliver-mac-check-${want:0:7}.json"
 node -e '
 const fs = require("fs");
@@ -34,4 +37,5 @@ for (const t of r.tasks) console.log(t.result.padEnd(10), t.task, t.result === "
 ' "$file" "$result" "$want" "$(sysctl -n hw.model)" "$(sw_vers -productVersion)" "$code"
 echo
 echo "The result is on your Desktop: $(basename "$result"). Open it, look at it, and send it back."
-[ "$code" = 0 ] || { echo "The test program itself ended with an error ($code). Its log: $out/log.txt"; exit 1; }
+[ "$code" = 0 ] || { echo "The test program itself ended with an error ($code). Its log: $out/log.txt (delete it when you are done)"; exit 1; }
+rm -rf "$out"

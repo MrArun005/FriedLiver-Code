@@ -551,27 +551,25 @@ func focusedPid() -> pid_t? {
 }
 
 /// The ordinary windows on screen, front to back, by the window server: always as it is now, whatever an app answers.
-func windowsInOrder() -> [(owner: pid_t, number: Int)] {
+func windowsInOrder() -> [(owner: pid_t, number: Int, frame: CGRect)] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { one in
         guard (one[kCGWindowLayer as String] as? Int) == 0, ((one[kCGWindowAlpha as String] as? Double) ?? 1) > 0,
               let owner = one[kCGWindowOwnerPID as String] as? Int, let number = one[kCGWindowNumber as String] as? Int else { return nil }
-        return (pid_t(owner), number)
+        return (pid_t(owner), number, boundsOf(one) ?? .null)
     }
 }
 
-/// Whether the pinned window is on top of all others, leaving out what the app itself draws over it that is no window to
-/// a person: the box Finder edits a name in is a window of its own to the window server, and in the app's list, of no
-/// known kind (CI 51502631796). A window of a known kind, or another app's, on top of it says no.
+/// Whether the pinned window is on top of all others, but for the box a name is being written in: Finder draws that as a
+/// window of its own, just around the field that has the keyboard (CI 51502631796: 90 by 23, over the file's name).
+/// Any other window on top, the app's own or another's, says no.
 func pinnedOnTop(_ app: AXUIElement, _ pid: pid_t) -> Bool {
-    var kinds: [Int: String] = [:]
-    for window in (attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? [] {
-        if let number = windowNumber(window) { kinds[number] = attribute(window, kAXSubroleAttribute as String) ?? "" }
-    }
+    let field: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+    let box = field.flatMap { takesText($0) ? rectOf($0) : nil }
     for window in windowsInOrder() {
         if window.owner != pid { return false }
         if window.number == pinnedNow { return true }
-        if let kind = kinds[window.number], !kind.isEmpty, kind != "AXUnknown" { return false }
+        guard let around = box, window.frame.insetBy(dx: -4, dy: -4).contains(around), window.frame.width <= around.width + 24, window.frame.height <= around.height + 24 else { return false }
     }
     return false
 }
@@ -582,6 +580,11 @@ func isFront(_ pid: pid_t) -> Bool {
     if let focused = focusedPid() { return focused == pid }
     return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && windowsInOrder().first?.owner == pid
 }
+
+/// The app still has the keyboard. Events sent through the system go to whatever has it, so there Accessibility must name
+/// this app itself (a password prompt or Spotlight is on another layer, and may leave it saying none); those posted to the
+/// app alone cannot reach another.
+func hasKeyboard(_ pid: pid_t, system: Bool) -> Bool { system ? focusedPid() == pid : isFront(pid) }
 
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
 func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
@@ -762,7 +765,7 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
         // Never into another app: the app is checked to still have the keyboard every 10 events, and typing stops.
         sent += 1
-        if sent % 10 == 0 && !isFront(pid) { typingLost = true; return false }
+        if sent % 10 == 0 && !hasKeyboard(pid, system: front) { typingLost = true; return false }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -1523,14 +1526,14 @@ case "type":
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
     // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the
     // front by itself once the text is all in (CI: Chrome's address bar with "file:///…/tictactoe.html" and Return).
-    guard isFront(pid) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    guard hasKeyboard(pid, system: system) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
         usleep(300_000)
         var missing = missingPart(element, want)
         if let rest = missing, !rest.isEmpty {
-            if !typeText(rest, to: pid, system: system) || !isFront(pid) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
             usleep(300_000)
             missing = missingPart(element, want)
         }

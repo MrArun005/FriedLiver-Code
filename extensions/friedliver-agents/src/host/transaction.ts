@@ -344,15 +344,26 @@ function filePanel(root: UiNode, nodes: readonly UiNode[]): boolean {
   if (/^(open|save)$/i.test(root.name.trim())) return nodes.some((n) => n.role === 'outline' && /^sidebar$/i.test(n.name.trim()));
   if (root.name.trim() || nodes.filter((n) => FIELD.test(n.role)).length !== 1) return false;
   const inTable = (n: UiNode) => nodes.some((t) => t.role === 'table' && n.id.startsWith(`${t.id}.`));
+  // Nothing in it but what is known of it: a box, a link or a list to choose from may be something else's.
+  if (!nodes.every((n) => /^(sheet|button|text field|scroll area|table|row|cell|text|list|group|image)$/.test(n.role))) return false;
   return nodes.some((n) => n.role === 'cell' && /^go to:$/i.test(n.name.trim()) && inTable(n)) && nodes.some((n) => n.role === 'list' && /^path$/i.test(n.name.trim()) && inTable(n)) && nodes.every((n) => !/button$/.test(n.role) || /^close$/i.test(n.name.trim()));
 }
 
-/** Finder's and Explorer's line of how much room is left: it ticks by itself, and is no part of what is approved. */
-const ROOM_LEFT = /(?<![\d.,])\d[\d.,]*\s?(bytes|[KMGTP]B) (available|free)\b/gi;
-const roomless = (n: Seen): Seen => (TEXT.test(n.role) && `${n.name} ${n.value ?? ''}`.search(ROOM_LEFT) >= 0 ? { ...n, name: n.name.replace(ROOM_LEFT, 'room left'), ...(n.value === undefined ? {} : { value: n.value.replace(ROOM_LEFT, 'room left') }) } : n);
+/**
+ * The status line of Finder and Explorer ("1 of 1 selected, 103.28 GB available"): the room left ticks by itself, and is no
+ * part of what is approved. Only that line, whole; never a file's name, nor anything a dialog says (a reviewer, 2026-12-24:
+ * "Disk 500 GB free" replaced after a yes to another file).
+ */
+const STATUS_LINE = /^(\d[\d.,]* (?:of \d[\d.,]* )?(?:items?|selected), )\d[\d.,]*\s?(?:bytes|[KMGTP]B) (?:available|free)$/i;
+function roomless(nodes: readonly Seen[]): readonly Seen[] {
+  if (nodes.some((n) => /^(dialog|sheet|alert|alert dialog)$/.test(n.role))) return nodes;
+  const listed = nodes.filter((n) => /^(row|cell|list item|outline|table|list|grid|tree|tree item|image|button)$/.test(n.role));
+  const plainly = (t: string) => t.replace(STATUS_LINE, '$1room left');
+  return nodes.map((n) => (!TEXT.test(n.role) || !STATUS_LINE.test(n.value ?? n.name) || listed.some((l) => n.id.startsWith(`${l.id}.`)) ? n : { ...n, name: plainly(n.name), ...(n.value === undefined ? {} : { value: plainly(n.value) }) }));
+}
 
 export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
-  const given = isFileManager(asGiven.app) ? { ...asGiven, nodes: asGiven.nodes.map(roomless) } : asGiven;
+  const given = isFileManager(asGiven.app) ? { ...asGiven, nodes: roomless(asGiven.nodes) } : asGiven;
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
   const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;
   // The system's own Open or Save dialog over a browser: a window of its own, with no page in it to read.
@@ -361,7 +372,12 @@ export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
   if (pageless && !!own && root?.role === 'dialog') return inspect({ ...given, browser: false });
   // The Mac's is a sheet, known by its own sidebar of places, which no page and no question of a page has (Safari shows a
   // page's confirm() as a sheet too). A key goes to it as well: while it is open, the page behind takes none.
-  if (pageless && (!!own || !!given.on?.keyboard) && root && filePanel(root, given.nodes)) return inspect({ ...given, browser: false });
+  if (pageless && (!!own || !!given.on?.keyboard) && root && filePanel(root, given.nodes)) {
+    const seen = inspect({ ...given, browser: false });
+    // Its button hands over the file that is chosen there: which one is what there is to approve.
+    const files = [...new Set(given.nodes.filter((n) => n.selected && !given.nodes.some((o) => o.role === 'outline' && /^sidebar$/i.test(o.name.trim()) && within(n.id, o.id))).map((n) => oneLine(n.name || n.value || given.nodes.filter((k) => k.id.startsWith(`${n.id}.`) && (k.name || k.value)).map((k) => k.value || k.name)[0] || '')).filter(Boolean))];
+    return own ? { ...seen, details: [...seen.details, `chosen = ${files.join(', ')}`], shows: [files.length ? `Chosen: ${cut(files.join(', '), 400)}` : 'FriedLiver can’t read which file is chosen. Look at the panel before you allow this.', ...seen.shows] } : seen;
+  }
   const wordy = pagesNamed(given.nodes, given.browser, !!own);
   const page = own ? wordy.find(isPage) : undefined;
   const o = page && !within(own!, page.id) ? { ...given, nodes: wordy } : given;

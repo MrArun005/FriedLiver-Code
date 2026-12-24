@@ -134,6 +134,13 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(inspect({ ...o, risk: 'send', title: '', nodes: goTo, on: enter }).details.join('\n')).toContain('upload me.txt');
     const prompt: Seen[] = [{ id: '0', role: 'sheet', name: '' }, { id: '0.0', role: 'text', name: 'Go to:' }, { id: '0.1', role: 'text', name: 'path' }, { id: '0.2', role: 'text field', name: '', value: 'x' }, { id: '0.3', role: 'button', name: 'OK' }, { id: '0.4', role: 'button', name: 'Cancel' }];
     for (const nodes of [prompt, [...goTo, { id: '0.4', role: 'button', name: 'OK' }], [...goTo, { id: '0.4', role: 'text field', name: 'Amount' }], goTo.filter((n) => n.role !== 'list'), goTo.filter((n) => n.role !== 'table')] as Seen[][]) expect(inspect({ ...o, risk: 'send', title: '', nodes, on: enter }).missing).toBe('what the page shows');
+    for (const role of ['checkbox', 'link', 'popup']) expect(inspect({ ...o, risk: 'send', title: '', nodes: [...goTo, { id: '0.4', role, name: 'x' }], on: enter }).missing, role).toBe('what the page shows');
+    // Its button hands over a file: which one is on the card, or that it cannot be read; another one voids the yes.
+    const picked = (name: string): Seen[] => [...open, { id: '0.0.1.0', role: 'row', name: '', selected: true }, { id: '0.0.1.0.0', role: 'text field', name: '', value: name }];
+    const press = (nodes: Seen[]) => inspect({ ...o, nodes, on: upload });
+    expect(press(picked('report.pdf')).shows[0]).toBe('Chosen: report.pdf');
+    expect(press(picked('report.pdf')).details).not.toEqual(press(picked('salary.pdf')).details);
+    expect(press(open).shows[0]).toContain('can’t read which file is chosen');
     // What the panel says is on the card, as in any window.
     expect(inspect({ ...o, nodes: open, on: upload }).details.join()).toContain('Upload');
   });
@@ -149,6 +156,16 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(enter('Finder', finder([], '103.28')).details).toEqual(enter('Finder', finder()).details);
     const other = finder().map((n) => (n.name.startsWith('1 of 1') ? { ...n, name: '2 of 2 selected, 103.29 GB available' } : n));
     expect(enter('Finder', other).details).not.toEqual(enter('Finder', finder()).details);
+    // A size in a file's name, or in what a dialog asks, is no status line (a reviewer's case).
+    const asks = (size: string): Seen[] => [{ id: '0', role: 'dialog', name: '' }, { id: '0.0', role: 'text', name: `An item named “Disk ${size} GB free” already exists. Do you want to replace it?` }, { id: '0.2', role: 'text', name: `1 item, ${size} GB available` }, { id: '0.1', role: 'button', name: 'Replace' }];
+    const replace = (nodes: Seen[], app: string) => inspect({ app, browser: false, risk: 'caution', title: 't', nodes, truncated: false, on: { id: '0.1', role: 'button', name: 'Replace' } }).details;
+    for (const app of ['Finder', 'explorer', 'Nautilus']) {
+      expect(replace(asks('500'), app), app).not.toEqual(replace(asks('900'), app));
+      const row = (size: string): Seen[] => [...finder(), { id: '0.0.0.1', role: 'row', name: '' }, { id: '0.0.0.1.0', role: 'text', name: `1 item, ${size} GB free` }, { id: '0.1', role: 'text', name: `Disk ${size} GB free` }];
+      const name = (size: string, id: string) => replace(row(size).filter((n) => n.id !== id), app);
+      expect(name('500', '0.1'), app).not.toEqual(name('900', '0.1'));
+      expect(name('500', '0.0.0.1.0'), app).not.toEqual(name('900', '0.0.0.1.0'));
+    }
     const near = (app: string, room: string) => inspect({ app, browser: false, risk: 'caution', title: 't', nodes: finder([], room), truncated: false, on: { id: '0.1.3', role: 'button', name: 'Share' } }).details;
     expect(near('Notes', '1.00')).not.toEqual(near('Notes', '2.00'));
   });

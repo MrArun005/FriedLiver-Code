@@ -18,7 +18,7 @@
 // and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
 import { ANY_WORD, honest, readPng } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -689,7 +689,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     await stopVideo();
     // The documents the suite opened in TextEdit are not reopened by the steps after it (ui-check.sh opens its own):
     // TextEdit quit, its saved windows dropped. Only what this suite left; never on someone's own Mac (CI only).
-    if (MAC && process.env.CI) {
+    if (MAC && process.env.CI && !OWN) {
       // As it found it: on the first Space (⌃← until there), what the suite opened quit, Finder's windows closed.
       for (let i = 0; i < 3; i++) {
         try {
@@ -919,7 +919,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       return `${card.text}: the Trash window opened`;
     }, [], () => {
       // Only the Trash's window, and only on CI (the suite never runs on someone's own Mac).
-      if (process.env.CI) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close (every window whose name is "Trash")'], { stdio: 'ignore', timeout: 15_000 });
+      if (process.env.CI && !OWN) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close (every window whose name is "Trash")'], { stdio: 'ignore', timeout: 15_000 });
     });
     task('menu bar', 'read the menu bar extras', async (a) => {
       const all = [...(await a.read('ControlCenter').catch(() => [] as Node[])), ...(await a.read('SystemUIServer').catch(() => [] as Node[]))];
@@ -1599,6 +1599,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     try {
       execFileSync('/usr/sbin/screencapture', ['-x', f], { timeout: 15_000, stdio: 'ignore' });
       const p = readPng(readFileSync(f));
+      // A picture of the whole screen: kept only where the screen is CI's.
+      if (OWN) rmSync(f, { force: true });
       if (!p) return undefined;
       // Below the browser's bars and above the Dock.
       let blue = 0;
@@ -1631,7 +1633,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       const w = apps.windows.find((x) => (MAC ? x.app === app : /msedge/i.test(x.app)));
       if (w) {
         const shot = /Saved to (.+\.png)\./.exec(await a.do({ tool: 'system_screenshot_window', window: w.id }))?.[1];
-        if (shot) writeFileSync(path.join(OUT, 'ocr-window.png'), readFileSync(shot));
+        if (shot && !OWN) writeFileSync(path.join(OUT, 'ocr-window.png'), readFileSync(shot));
       }
       // Safari on CI's Mac paints no page at all (runs 51473352276 and before: every page white on screen, its bars and
       // tooltips there): then there is nothing to read, and this says nothing of the OCR.

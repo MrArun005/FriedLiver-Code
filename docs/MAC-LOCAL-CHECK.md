@@ -15,7 +15,12 @@ how to do them on a Mac with Apple Silicon.
 | Time | About 10 minutes the first time, mostly installing; the check itself about 3 |
 
 Close anything private first: FriedLiver reads the window and the notifications on screen while it checks. Notifications
-that other apps show meanwhile can be read too, but only the results above are written to the file.
+that other apps show meanwhile can be read too. The file has the commit, the Mac's model, the macOS version and, for each
+check, its result, time and a note of at most 200 letters saying what happened; for a check that failed, that note can quote
+words from the Safari or Finder window it was working in. **Read the file before you send it.** The log and the pictures are
+deleted at the end; if the check stops early it says where the log is, so that you can delete it.
+
+Finder windows it opened stay open, shown as lists: close them. Safari may open your last tabs again when it starts.
 
 ## Once
 
