@@ -48,26 +48,38 @@ describe('which steps send a mail', () => {
 });
 
 describe('the app\'s own word that it was sent', () => {
-  it('stands by itself, in so many words', () => {
+  const page = [text('Webmail', 'web page', '0.3'), text('Inbox', 'heading', '0.3.0')];
+  const undo = (words: string, id = '0.3.2.1') => [text(words, 'link', id), text(words, 'text', `${id}.0`)];
+  it('is marked as a status or an alert, or has an Undo, View message or Dismiss beside it', () => {
     for (const said of ['Message sent', 'Message sent.', 'Your message has been sent.', 'Email sent successfully', 'Message sent to Sam Lee', 'Nachricht wurde gesendet', 'Votre message a été envoyé.', 'Mensaje enviado', 'Mensagem enviada', 'メッセージを送信しました', '邮件已发送']) {
-      expect(sentNotices([text(said)]), said).toBe(1);
-      // With its Undo, under the page or in a corner of it, beside a list of mails.
-      expect(sentNotices([text('Webmail', 'web page', '0.3'), text('Inbox', 'heading', '0.3.0'), ...line('0.3.1.0', 'Bot', 'Lunch', '12:10'), text(said, 'text', '0.3.2.0'), text('Undo', 'link', '0.3.2.1'), text('Undo', 'text', '0.3.2.1.0')]), said).toBe(1);
-      for (const role of ['row', 'link', 'button', 'text field', 'text area', 'list item']) expect(sentNotices([text(said, role)]), `${role}: ${said}`).toBe(0);
+      const list = line('0.3.1.0', 'Bot', 'Lunch', '12:10');
+      for (const words of ['Undo', 'View message', 'Dismiss', 'Rückgängig']) expect(sentNotices([...page, ...list, text(said, 'text', '0.3.2.0'), ...undo(words)]), `${said} ${words}`).toBe(1);
+      // Its text in an element of its own; and both beside it.
+      expect(sentNotices([...page, ...list, text(said, 'group', '0.3.2.0'), text(said, 'text', '0.3.2.0.0'), ...undo('Undo'), ...undo('View message', '0.3.2.2')]), said).toBe(1);
+      for (const role of ['status', 'alert']) {
+        expect(sentNotices([...page, ...list, text(said, role, '0.3.2')]), `${role}: ${said}`).toBe(1);
+        expect(sentNotices([...page, ...list, text('', role, '0.3.2'), text(said, 'text', '0.3.2.0')]), `in ${role}: ${said}`).toBe(1);
+      }
+      // By itself it may be what a mail says; and a control or a field is no notice.
+      expect(sentNotices([...page, ...list, text(said, 'text', '0.3.2.0')]), said).toBe(0);
+      expect(sentNotices([text(said)]), said).toBe(0);
+      expect(sentNotices([...page, text(said, 'text', '0.3.2.0'), ...undo('Close')]), said).toBe(0);
+      for (const role of ['row', 'link', 'button', 'text field', 'text area', 'list item']) expect(sentNotices([...page, text(said, role, '0.3.2.0'), ...undo('Undo')]), `${role}: ${said}`).toBe(0);
     }
   });
-  it('a mail\'s words are not it: in a list of any kind, opened, or with more around them', () => {
-    const page = [text('Webmail', 'web page', '0.3'), text('Inbox', 'heading', '0.3.0')];
+  it('a mail\'s words are not it: in a list of any kind, opened, or with more around them, even with an Undo elsewhere', () => {
+    const elsewhere = undo('Undo', '0.3.9');
     for (const said of ['Message sent', 'Your message has been sent.', 'Your message has been sent']) {
-      expect(sentNotices([...page, ...line('0.3.1.0', 'Acme Support', said, '12 Dec')])).toBe(0);
-      expect(sentNotices([...page, text('', 'row', '0.3.1.0'), text(said, 'cell', '0.3.1.0.1')])).toBe(0);
-      // Opened, with its sender or its next line beside it; in a page of its own inside the page; and in a mail app.
-      expect(sentNotices([...page, text('Acme Support', 'text', '0.3.4.0'), text(said, 'text', '0.3.4.1')])).toBe(0);
-      expect(sentNotices([...page, text(said, 'text', '0.3.4.0'), text('We will reply within two days.', 'text', '0.3.4.1')])).toBe(0);
-      expect(sentNotices([...page, text('', 'web page', '0.3.4.0'), text(said, 'text', '0.3.4.0.0')], 'Google Chrome')).toBe(0);
-      expect(sentNotices([text('Inbox', 'window', '0'), text('', 'document', '0.4'), text(said, 'text', '0.4.0')], 'Thunderbird')).toBe(0);
+      expect(sentNotices([...page, ...elsewhere, ...line('0.3.1.0', 'Acme Support', said, '12 Dec')])).toBe(0);
+      expect(sentNotices([...page, text('', 'row', '0.3.1.0'), text(said, 'cell', '0.3.1.0.1'), ...undo('Undo', '0.3.1.0.2')])).toBe(0);
+      expect(sentNotices([...page, ...elsewhere, text('Acme Support', 'text', '0.3.4.0'), text(said, 'text', '0.3.4.1')])).toBe(0);
+      expect(sentNotices([...page, ...elsewhere, text(said, 'text', '0.3.4.0'), text('We will reply within two days.', 'text', '0.3.4.1')])).toBe(0);
+      // Each paragraph in a group of its own (a reviewer's C3b).
+      expect(sentNotices([...page, ...elsewhere, text('Acme Support', 'heading', '0.3.4.0'), text('', 'group', '0.3.4.1'), text(said, 'text', '0.3.4.1.0'), text('', 'group', '0.3.4.2'), text('We will reply.', 'text', '0.3.4.2.0')])).toBe(0);
+      expect(sentNotices([...page, text('', 'web page', '0.3.4.0'), text(said, 'text', '0.3.4.0.0'), ...undo('Undo', '0.3.4.0.1')], 'Google Chrome')).toBe(0);
+      expect(sentNotices([text('Inbox', 'window', '0'), text('', 'document', '0.4'), text(said, 'text', '0.4.0'), ...undo('Undo', '0.4.1')], 'Thunderbird')).toBe(0);
     }
-    for (const said of ['Thank you! Your message has been sent. We will reply.', 'Sent', 'Sending…', 'Draft saved', 'Message sent items', 'No messages were sent', 'Message not sent', 'Your message could not be sent.', 'How to tell whether a message is sent', 'Message sent. Undo']) expect(sentNotices([text(said)]), said).toBe(0);
+    for (const said of ['Thank you! Your message has been sent. We will reply.', 'Sent', 'Sending…', 'Draft saved', 'Message sent items', 'No messages were sent', 'Message not sent', 'Your message could not be sent.', 'How to tell whether a message is sent']) expect(sentNotices([...page, text(said, 'text', '0.3.2.0'), ...undo('Undo')]), said).toBe(0);
   });
   it('is quick on a full window', () => {
     const big = Array.from({ length: 2500 }, (_, i) => text(i % 500 ? `Line ${i} of a long page with some words in it` : 'Message sent', i % 3 ? 'text' : 'row', `0.${i % 50}.${i}`));
@@ -140,6 +152,8 @@ describe('through a chat', () => {
   let app = 'Mail';
   /** What Send answers instead of going through. */
   let fails: (() => Error | string) | undefined;
+  /** What looking at Send ends with, before it is pressed. */
+  let before: (() => Error) | undefined;
   let page = '';
   let label = '';
   const target = () => ({ what: `button “${label}”`, label, origin: 'https://mail.example.test', url: 'https://mail.example.test/new', around: 'To · Subject · Message', holds: ['Subject: Trip report'], paymentForm: false, paymentPage: false });
@@ -157,7 +171,7 @@ describe('through a chat', () => {
     paused: () => undefined,
     named: () => { const w = win; return { named: (id) => w.nodes.find((n) => n.id === id), title: w.title, window: w.window, place: () => '', around: () => '', texts: () => w.nodes }; },
     glance: async () => (glances++, (win = later ?? win)),
-    prepare: async (call): Promise<Prepared> => ({
+    prepare: async (call): Promise<Prepared> => before && call.tool === 'system_ui_act' ? Promise.reject(before()) : ({
       tool: call.tool, target: `app:${app}`, text: 'x', summary: `Do ${call.tool}`, risk: 'none',
       ...(call.tool === 'system_ui_act' ? { on: SEND } : {}),
       run: async () => {
@@ -269,6 +283,28 @@ describe('through a chat', () => {
       }
     } finally {
       fails = undefined;
+    }
+  });
+  it('Send that was never pressed is not said to be asked for: greyed out, not there, no window', async () => {
+    const GREY = '#0.9 is disabled in Mail right now. Read the window again.';
+    try {
+      for (const [plan, how] of [[false, () => new Error(GREY)], [false, () => new Error('Mail has no window on screen. Bring it to the front with system_focus.')], [true, () => `Stopped at step 3 of 3 (steps 1–2 were done): ${GREY}\n\nx`], [true, () => 'Stopped at step 3 of 3 (steps 1–2 were done): Mail did not say what is there. Step 3 was not done.\n\nx']] as const) {
+        fails = how;
+        const r = await go({ plan, last: 'I pressed Send in Mail.' });
+        const why = String(how());
+        expect(r.answer, why).not.toMatch(/asked to be sent/);
+        expect(r.told, why).toMatch(/failed/);
+        expect(`${r.told} ${r.person}`, why).not.toMatch(/may have been done|may have gone|asked Mail|asked to be sent/);
+        expect(r.person, why).toMatch(/could not confirm these steps/);
+      }
+      // Whatever it says, what failed while it was only looked at was never begun.
+      fails = undefined;
+      before = () => new Error('The app is not answering.');
+      const r = await go({ last: 'I pressed Send in Mail.' });
+      expect(r.told).toMatch(/was not done/);
+      expect(`${r.told} ${r.person}`).not.toMatch(/may have been done/);
+    } finally {
+      [fails, before] = [undefined, undefined];
     }
   });
   it('that notice is no sign in another window, when it was there before, or when it comes later than that one look', async () => {

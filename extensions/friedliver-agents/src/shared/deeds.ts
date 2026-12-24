@@ -288,7 +288,7 @@ const AS_KEY = /^(?:Not confirmed: )?Pressed “(.{1,2})” in [^“”]*: no te
 /** Such a key, a letter or a digit: it may switch a tool on a page, but nothing is paid by it. */
 export const letterKey = (text: string): boolean => /^[\p{L}\p{N}]$/u.test(AS_KEY.exec(text)?.[1] ?? '');
 /** Why a step certainly was not done: it was refused, or stopped before it was sent. After anything else (no answer in time) it may have been. */
-const NEVER_RAN = /\bnothing (?:was|is|has been) \w+|\bno keys were sent\b|\bnot there any more\b|\bchanged after\b|\bnot the latest read\b|\bdoes not take this action\b|(?:\bnot|n['’]t) running\b|\bwas not (?:done|approved)\b|\bneeds its own approval\b|\bwere not run\b|\bdid not reach it\b|\bcharacters were typed\b|\bnot all typed\b|\b(?:said no|declined|denied|did not allow|didn['’]t allow)\b|\bNobody answered\b|\bcan['’]t (?:tell|be approved)\b|\bturned off\b|^Step \d+\b/i;
+const NEVER_RAN = /\bnothing (?:was|is|has been) \w+|\bno keys were sent\b|\bnot there any more\b|\bchanged after\b|\bnot the latest read\b|\bdoes not take this action\b|(?:\bnot|n['’]t) running\b|\bwas not (?:done|approved)\b|\bneeds its own approval\b|\bwere not run\b|\bdid not reach it\b|\bis disabled\b|\bhas no window\b|\bcharacters were typed\b|\bnot all typed\b|\b(?:said no|declined|denied|did not allow|didn['’]t allow)\b|\bNobody answered\b|\bcan['’]t (?:tell|be approved)\b|\bturned off\b|^Step \d+\b/i;
 /** It sends, pays, deletes or shares, and it is not known whether it did: never said to be missing, and never to be done again. */
 export const mayBeDone = (d: Deed): boolean => !!d.grave && !!d.unsure && d.kind !== 'write';
 /** Steps that ended in an error, or that a plan stopped at for one. */

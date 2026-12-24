@@ -310,13 +310,15 @@ export class BridgeRequests {
     } catch (err) {
       // A step that was refused or failed is not done, whatever the turn ends with.
       const turn = this.turns.get(chatId);
-      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), isSystemCall(call) || isBrowserCall(call) ? deedsOf(call, this.seenBy(call)) : []);
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), isSystemCall(call) || isBrowserCall(call) ? deedsOf(call, this.seenBy(call)) : [], this.begun.has(call));
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }
   }
 
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
+  /** Steps that were begun: weighed, allowed, and handed to the app. */
+  private readonly begun = new WeakSet<BridgeCall>();
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
   private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
     const t = await target(call).catch(() => null);
@@ -537,6 +539,7 @@ export class BridgeRequests {
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
     if (web && !auto) web.expect.approved = true;
     if (web) await this.sameWeb(call, web);
+    this.begun.add(call);
     return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
   }
 
@@ -1024,6 +1027,7 @@ export class BridgeRequests {
     const was = turn && sys.named?.(call);
     // As it is now: what the window holds is read anew by the step.
     const nodes = [...(was?.texts?.() ?? [])];
+    this.begun.add(call);
     try {
       text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
     } catch (err) {

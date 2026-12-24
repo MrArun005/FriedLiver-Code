@@ -262,6 +262,7 @@ describe('a step that sends, pays, deletes or shares and may have been done', ()
     for (const [name, app] of KINDS) for (const [r, i] of [
       [end(name, app, ['That control is not there any more. Read the window again with system_ui_read.', true]), 0], [end(name, app, ['What this would act on changed after the user approved it. Ask again.', true]), 1],
       [end(name, app, ['The window FriedLiver was working in is closed or gone. Nothing was done.', true]), 2], [end(name, app, ['Stopped at step 2 of 2 (steps 1–1 were done): That control is not there any more. Read the window again.\n\nx'], true), 3],
+      [end(name, app, ['#0.9 is disabled in Mail right now. Read the window again.', true]), 5], [end(name, app, ['Mail has no window on screen.', true]), 6], [end(name, app, ['Stopped at step 2 of 2 (steps 1–1 were done): It could not be read. Step 2 was not done.\n\nx'], true), 7],
       [end(name, app, ['Stopped at step 1 of 2: The app did not answer in time, so it may have been done or not.\n\nx'], true), 4],
     ] as const) {
       expect(r.agent, `${name} ${i}`).not.toMatch(/may have been done/);
