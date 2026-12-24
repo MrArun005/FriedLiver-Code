@@ -1,6 +1,7 @@
-// A step that failed is made good only by a later one known to be the same (src/shared/deeds.ts); until then a turn that ends
-// with "all done" is told so, and the person is told whatever the agent says (src/shared/unchecked.ts). The owner,
-// 2026-12-24: that some other step worked says nothing. Most cases are a reviewer's (round 20): each ended silent.
+// What failed is kept until it is made good (src/shared/deeds.ts), and until then a turn that ends with "all done" is told
+// so, and the person whatever the agent says (src/shared/unchecked.ts). What sends, pays or deletes is held to the very same
+// step (most cases are a reviewer's, rounds 20 to 24: each ended silent); a text or a save to being there; the rest is not
+// kept (the owner, 2026-12-24: of 100 tasks done right, 42 ended with a warning when all was held to the strictest rule).
 import { describe, expect, it } from 'vitest';
 import type { BrowserCall, SystemCall } from '../src/bridge/protocol';
 import { markOf, placeOf } from '../src/host/system';
@@ -14,7 +15,7 @@ const WINDOW: UiNode[] = [
   n('0', 'window', 'Draft'), n('0.1', 'button', 'Send'), n('0.2', 'button', 'Bold'), n('0.3', 'button', 'OK'), n('0.4', 'text field', 'Subject'), n('0.5', 'text area', 'Message'), n('0.6', 'button', 'Save'),
   n('0.7', 'button', 'Add row'), n('0.8', 'search field', ''), n('0.9', 'button', ''), n('0.10', 'button', 'Cancel'), n('0.11', 'tab', 'Billing'),
   n('0.20', 'list', ''), { ...n('0.20.0', 'row', ''), focused: true }, n('0.20.0.0', 'text', 'invoice.pdf'), n('0.20.0.1', 'button', 'Delete'), n('0.20.1', 'row', ''), n('0.20.1.0', 'text', 'photo.png'), n('0.20.1.1', 'button', 'Delete'),
-  n('0.21', 'group', ''), n('0.21.0', 'button', 'More'), n('0.21.1', 'button', 'More'),
+  n('0.21', 'group', ''), n('0.21.0', 'button', 'Remove'), n('0.21.1', 'button', 'Remove'),
 ];
 const read = (title = 'Draft', on?: Control, nodes = WINDOW): Seen => ({
   named: (id) => nodes.find((x) => x.id === id),
@@ -74,7 +75,6 @@ describe('a step that failed', () => {
     told([type('Dear Sam,'), 'fails', inMessage()], [press('0.6')]);
     told([keys('return'), 'fails', inMessage()], [press('0.2')]);
     told([keys('ctrl+s'), 'fails'], [press('0.2')]);
-    told([stroke(1), 'fails'], [stroke(2)]);
     told([press('0.1'), 'fails'], [type('Dear Sam,'), 'fails', inMessage()], [type('Dear Sam,'), 'done', inMessage()]);
   });
   it('is made good by the same thing, by whatever means', () => {
@@ -91,11 +91,11 @@ describe('a step that failed', () => {
       [keys('down'), `Pressed Down. ${look}`],
       [plan({ do: 'press', id: '0.2' }, { do: 'press', id: '0.3' }), 'fails'],
     ] as [SystemCall, string][]) told([press('0.20.0.1'), 'fails'], [between, said], [press('0.20.0.1')]);
-    told([press('0.2'), 'fails'], [keys('down'), 'fails', inMessage()], [keys('down'), 'done', inMessage()], [press('0.2')]);
-    told([press('0.3'), 'fails'], [press('0.2'), NOTHING], [press('0.3')], [press('0.2')]);
-    told([press('0.3'), 'fails'], [{ tool: 'system_open', path: '/a/b' }], [press('0.3')]);
-    quiet([press('0.3'), 'fails'], [{ tool: 'system_focus', app }], [press('0.3')]);
-    told([press('0.3'), 'fails'], [{ ...press('0.2'), app: 'Notes' } as SystemCall], [press('0.3')]);
+    told([press('0.1'), 'fails'], [keys('down'), 'fails', inMessage()], [keys('down'), 'done', inMessage()], [press('0.1')]);
+    told([press('0.1'), 'fails'], [press('0.2'), NOTHING], [press('0.1')], [press('0.2')]);
+    told([press('0.1'), 'fails'], [{ tool: 'system_open', path: '/a/b' }], [press('0.1')]);
+    quiet([press('0.1'), 'fails'], [{ tool: 'system_focus', app }], [press('0.1')]);
+    told([press('0.1'), 'fails'], [{ ...press('0.2'), app: 'Notes' } as SystemCall], [press('0.1')]);
     quiet([press('0.1'), 'fails'], [click(3), 'done', read('Draft', { role: 'button', name: 'Send', id: '0.1' })]);
     quiet([press('0.20.0.1'), 'fails'], [press('0.20.0.1')]);
     quiet([keys('ctrl+s'), 'fails'], [press('0.6')]);
@@ -124,7 +124,7 @@ describe('a step that failed', () => {
     const under = (subject: string) => read('Inbox', undefined, [n('0', 'window', 'Inbox'), n('0.0', 'heading', subject), n('0.1', 'button', 'Reply')]);
     told([press('0.1'), 'fails', under('Lunch')], [press('0.1'), 'done', under('Invoice')]);
     quiet([press('0.1'), 'fails', under('Lunch')], [press('0.1'), 'done', under('Lunch')]);
-    for (const call of [press('0.1'), press('0.3'), press('0.9'), keys('ctrl+s'), stroke(1), click(3)]) told([call, 'fails', read('A')], [call, 'done', read('B')]);
+    for (const call of [press('0.1'), press('0.9'), keys('ctrl+s'), click(3)]) told([call, 'fails', read('A')], [call, 'done', read('B')]);
     const at = (name: string) => read('Draft', { role: 'button', name });
     told([click(3), 'fails', at('Send')], [click(3), 'done', at('Cancel')]);
     told([click(3), 'fails', at('Send')], [click(3)]);
@@ -188,18 +188,16 @@ describe('a step that failed', () => {
     told([type('See you at eight\n'), 'fails', inMessage()], [type('See you at eight'), 'done', inMessage()], [keys('return'), 'done', inMessage()]);
     told([keys('return'), 'fails', inMessage()], [keys('return'), 'done', read('Draft', { role: 'search field', name: '' })]);
   });
-  it('that seems to get little done may be what was asked for', () => {
-    for (const call of [keys('down'), keys('escape'), keys('tab'), keys('alt+up'), keys('cmd+down'), keys('ctrl+g'), keys('ctrl+-'), keys('ctrl+a'), type('\n'), set('0.5', ''), press('0.10'), press('0.11'), select('0.20.0'), { ...click(1), action: 'double_click' }, { ...click(1), action: 'right_click' }, { tool: 'system_ui_point', app, action: 'scroll', x: 1, y: 2, dy: 3 }, { tool: 'system_focus', app }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_clipboard_write', text: 'x' }, { tool: 'system_volume', action: 'mute' }, { tool: 'system_notify', title: 'a', body: 'b' }, { tool: 'system_open', path: '/a/Report.txt' }] as SystemCall[]) {
-      told([call, 'fails', inMessage()], [press('0.2')]);
-      quiet([call, 'fails', inMessage()], [call, 'done', inMessage()]);
+  it('that sends, pays, deletes or writes nothing is not kept: the agent was told at once, and has looked since', () => {
+    const calc = (call: SystemCall) => ({ ...call, app: 'LibreOffice Calc' }) as SystemCall;
+    for (const call of [keys('down'), keys('escape'), keys('tab'), keys('ctrl+a'), keys('return'), press('0.10'), press('0.11'), press('0.3'), press('0.9'), select('0.20.0'), click(3), stroke(1), { ...click(1), action: 'right_click' }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_open', path: '/a/Report.txt' }] as SystemCall[]) {
+      const at = read('Sheet', { role: 'cell', name: 'B7', id: '0.7' });
+      quiet([calc(call), 'fails', at], [calc(press('0.2')), 'done', at]);
+      quiet([calc(call), NOTHING, at], [calc(press('0.2')), 'done', at]);
     }
-    // These cannot be: they only look, or point.
-    for (const call of [{ ...click(1), action: 'move' }, { tool: 'system_ui_act', app, id: '0.4', action: 'focus' }, { tool: 'system_ui_read', app }, { tool: 'system_volume', action: 'get' }] as SystemCall[]) expect(deedsOf(call, read()), JSON.stringify(call)).toEqual([]);
-  });
-  it('a file, a link or an app opened', () => {
-    const open = (what: object) => ({ tool: 'system_open', ...what }) as SystemCall;
-    quiet([open({ path: '/a/b.txt' }), 'fails'], [open({ path: '/a/b.txt', in: 'Kate' })]);
-    told([open({ path: '/a/Report.txt' }), 'fails'], [open({ path: '/a/report.txt' })]);
+    // What it is on is not known: then it may be anything.
+    told([calc(press('0.99')), 'fails'], [calc(press('0.2'))]);
+    told([click(3), 'fails'], [press('0.2')]);
   });
   it('is not made good by a second try that did not work either, or is not known to have', () => {
     told([press('0.1'), 'fails'], [press('0.1'), NOTHING]);
@@ -210,8 +208,8 @@ describe('a step that failed', () => {
     told([keys('ctrl+s'), 'fails'], [keys('ctrl+s'), 'Pressed Ctrl+S in Mail. FriedLiver could not find “a.txt” after it.']);
   });
   it('twice may have been wanted twice', () => {
-    told([press('0.7'), 'fails'], [press('0.7'), 'fails'], [press('0.7')]);
-    quiet([press('0.7'), 'fails'], [press('0.7'), 'fails'], [press('0.7')], [press('0.7')]);
+    told([press('0.1'), 'fails'], [press('0.1'), 'fails'], [press('0.1')]);
+    quiet([press('0.1'), 'fails'], [press('0.1'), 'fails'], [press('0.1')], [press('0.1')]);
     // A text or a save is there once it is there.
     quiet([type('Dear Sam,'), 'fails', inMessage()], [type('Dear Sam,'), 'fails', inMessage()], [type('Dear Sam,'), 'done', inMessage()]);
     quiet([keys('ctrl+s'), 'fails'], [keys('ctrl+s'), 'fails'], [keys('ctrl+s')]);
@@ -228,6 +226,36 @@ describe('a step that failed', () => {
     quiet([page('#pay'), 'fails', shop], [page('#pay'), 'Clicked button “Pay”: the page changed. Now at x', shop]);
     const fill = (selector: string): BrowserCall => ({ tool: 'browser_type', selector, text: '100' });
     told([fill('#a'), 'fails', shop], [fill('#b'), 'Typed', shop]);
+  });
+});
+
+describe('a text and a save, where nothing is sent', () => {
+  const calc = (call: SystemCall) => ({ ...call, app: 'LibreOffice Calc' }) as SystemCall;
+  const cell = (name: string): Seen => read('Sheet', { role: 'cell', name });
+  it('a text is there once it was written in other pieces, or is seen in the window', () => {
+    // As in the runs: one block that the app did not take, and then piece by piece with Tab and Return between.
+    quiet([calc(set('0.8', 'Dear Landlord,\n\nThe tap is leaking.')), 'fails'], [calc(type('Dear Landlord,'))], [calc(keys('return'))], [calc(type('The tap is '))], [calc(type('leaking.'))]);
+    const shows = (window: string) => {
+      const turn = newTurn();
+      step(turn, [calc(type('send it to Sam')), 'fails']);
+      noteStep(turn, { tool: 'system_ui_read', target: 'app:LibreOffice Calc', text: `What the window shows\n\n${window}`, wrote: [] });
+      return notDoneLine(turn);
+    };
+    expect(shows('#0.1 text area = “send it to Sam”')).toBeUndefined();
+    for (const other of ['#0.1 text area = “do not send it to Sam”', '#0.1 text area = “send it to Samuel”', '#0.1 text area = “”']) expect(shows(other), other).toMatch(/writing 14 characters/);
+  });
+  it('and not when something else was written, or in another field', () => {
+    told([calc(type('send it to Sam')), 'fails'], [calc(type('do not send it to Sam'))]);
+    told([calc(type('1200.50')), 'fails', cell('B7')], [calc(type('1200.50')), 'done', cell('C7')]);
+    told([calc(type('1200.50')), 'fails', cell('B7')], [calc(type('1200')), 'done', cell('B7')]);
+    told([calc(type('Average')), 'Typed 7 characters, but read back the field shows “Avrage”: some keys did not arrive as sent.'], [calc(press('0.2'))]);
+    quiet([calc(type('Average')), 'Typed 7 characters, but read back the field shows “Avrage”: some keys did not arrive as sent.'], [calc(type('Average'))]);
+  });
+  it('a save is made good by a later one of that document, also under a new name', () => {
+    quiet([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(press('0.2')), 'done', read('a.ods')], [calc(keys('ctrl+s')), 'done', read('*a.ods')]);
+    quiet([calc(keys('ctrl+s')), 'fails', read('Untitled')], [calc(press('0.6')), 'done', read('Save as')]);
+    told([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(keys('ctrl+s')), 'done', read('b.ods')]);
+    told([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(press('0.2')), 'done', read('a.ods')]);
   });
 });
 
@@ -261,13 +289,10 @@ describe('a plan', () => {
 });
 
 describe('a step whose result could not be read', () => {
-  it('is not known to have worked, also after a look; one whose picture changed is', () => {
+  it('is not known to have worked, also after a look', () => {
     const blind = 'Typed 9 characters in Mail, not read back: it does not say what it holds. Check with a new screenshot.';
     told([type('Dear Sam,'), blind, inMessage()]);
     told([press('0.1'), 'Pressed it in Mail. FriedLiver could not read the window afterwards.']);
-    const drew = 'Drawn, and seen on the picture: a stroke in Draw. Take a new screenshot before the next step.';
-    quiet([stroke(1), 'fails'], [stroke(1), drew]);
-    told([stroke(1), 'fails'], [stroke(1), 'Done: a stroke in Draw. Take a new screenshot before the next step.']);
     // Not from a button's name, and of a text or a click a changed picture proves less.
     told([click(3), 'fails'], [click(3), 'Done: Click button “x; its window did change” in Mail. Take a new screenshot before the next step.']);
     told([type('1200.50'), 'Typed 7 characters in Mail, not read back: it does not say what it holds; its window did change. Check.', inMessage()]);
@@ -306,8 +331,8 @@ describe('at the end of the turn', () => {
     expect(notDoneLine(turn)).toBe('FriedLiver could not confirm these steps: a press (#0.1) in Mail (the same was done later, maybe for something else).');
   });
   it('the agent is told of every step that failed, not of the last alone', () => {
-    const { told: line } = end([[press('0.1'), 'fails'], [press('0.2'), 'fails']]);
-    expect(line).toMatch(/your last step in Mail was not done\..*Also, some steps failed.*a press \(#0\.1\) in Mail; a press \(#0\.2\) in Mail/);
+    const { told: line } = end([[press('0.1'), 'fails'], [press('0.20.0.1'), 'fails']]);
+    expect(line).toMatch(/your last step in Mail was not done\..*Also, some steps failed.*a press \(#0\.1\) in Mail; a press \(#0\.20\.0\.1\) in Mail/);
     const turn = newTurn();
     step(turn, [press('0.1'), 'fails']);
     noteStep(turn, { tool: 'system_ui_type', target: 'app:Mail', text: FINE, wrote: ['/w/b.csv'], did: [] });
@@ -402,6 +427,7 @@ describe('at the end of the turn', () => {
 
 it('where it is not known, nothing is the same', () => {
   const [a] = deedsOf(press('0.1'), { named: () => undefined });
+  expect(a.grave).toBe(true);
   expect(makesGood(a, a)).toBe(false);
   expect(without([a], [a])).toEqual([{ ...a, passed: true, again: true }]);
 });

@@ -1,9 +1,15 @@
-// What a step is meant to get done, so that one that failed can be told from the ones that worked: which text is written
-// where, which control is pressed, what is saved, opened or drawn. A failed step is made good only by a later one known to
-// be the same: the same app, window, control and words. Where any of that is not known, it is not (the owner, 2026-12-24:
-// zero false "done"; a reproducible gap is not left for being unlikely). It costs a question at the worst: the agent is
-// told, and looks. Only a look, and the pointer or the keyboard moved to a place, are not kept. Pure, for bridgeRequests.ts (which asks system.ts what an id was) and the tests.
+// What a step is meant to get done, so that one that failed can be told from the ones that worked, and what makes it good.
+// How sure that must be goes by what is at stake (the owner, 2026-12-24: targeted, not blanket; of 100 tasks done right 42
+// ended with a warning when every step was held to the strictest rule):
+//  - what sends, pays, deletes or shares, and what is written in a mail or a message (`grave`): only the very same step,
+//    straight after, in a window that reads as it did. Where any of that is not known, it is not the same.
+//  - a text: once it is there, written again in whatever pieces, or read in the window (unchecked.ts).
+//  - a save: a later save that worked, of the same document as far as that is known.
+//  - anything else (a menu, a cell chosen, Escape, a click that did nothing): the agent is told at once that it failed, and
+//    has the window to look at. It is not kept.
+// Pure, for bridgeRequests.ts (which asks system.ts what an id was) and the tests.
 import type { BrowserCall, SystemCall } from '../bridge/protocol';
+import { controlRisk, isDeletion, isFileManager, isMail, isMessaging, namesComposer } from './appControlMode';
 import { parseKeys, type PlanStep } from './system';
 
 export interface Deed {
@@ -18,6 +24,12 @@ export interface Deed {
   around?: string;
   /** Its words for the agent and the person: never what an app, a page or the text itself says. */
   say: string;
+  /** It sends, pays, deletes or shares, or is written in a message. */
+  grave?: true;
+  /** A save by its button: the dialog may give the document its name. */
+  button?: true;
+  /** The field's own name, for a text. */
+  field?: string;
   /** The same step as the deed before it. */
   joined?: true;
   /** It was sent, and is not known to have worked. */
@@ -72,12 +84,19 @@ const inWindow = (seen: Seen, on?: Control, place = ''): Where => {
 };
 const deed = (d: Omit<Deed, 'where' | 'around'>, where: Where): Deed => ({ ...d, ...where });
 
+const talks = (app: string, on?: Control): boolean => isMessaging(app) || isMail(app) || (!!on && namesComposer(on.name));
+/** What it is not known to be may be anything. */
+const finalClick = (name: string): boolean => !name || controlRisk(name) !== 'none' || isDeletion(name);
+const grave = (is: boolean): { grave?: true } => (is ? { grave: true } : {});
+
 function ofKeys(app: string, text: string, seen: Seen): Deed[] {
   const k = parseKeys(text);
   const mods = [...new Set(k?.mods ?? [])].sort();
   if (k?.key === 's' && (mods.join() === 'ctrl' || mods.join() === 'cmd')) return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, inWindow(seen))];
   const what = k ? [...mods, k.key].join('+') : same(text);
-  return [deed({ app, kind: 'keys', what, say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
+  // Return sends a message; Delete, in a list of files or mails, deletes.
+  const is = !k || (k.key === 'return' && talks(app, seen.on)) || (/^(delete|forwarddelete|backspace)$/.test(k.key) && (isFileManager(app) || isMail(app)));
+  return [deed({ app, kind: 'keys', what, ...grave(is), say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
 }
 
 function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, say: string): Deed[] {
@@ -85,9 +104,9 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
   if (how === 'press' && /^save$/i.test(name)) {
     // The only Save there does what Ctrl+S does; one of two saves its own part.
     const place = on && seen.place?.(on);
-    return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
+    return [deed({ app, kind: 'save', what: 'save', button: true, say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
   }
-  return [deed({ app, kind: 'press', what: `${how}: ${name}`, say }, at(seen, on))];
+  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(!on || controlRisk(name) !== 'none' || isDeletion(name) || (!name && talks(app))), say }, at(seen, on))];
 }
 
 /** A text, and the Return at its end, which may send it: a deed of its own. */
@@ -96,8 +115,8 @@ function ofWrite(app: string, text: string, on: Control | undefined, seen: Seen,
   const where = at(seen, on, true);
   const field = `${words.length} character${words.length === 1 ? '' : 's'}`;
   return [
-    ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
-    ...(typed && /[\r\n]\s*$/.test(text) ? [deed({ app, kind: 'keys' as const, what: 'return', say: 'pressing return', ...(words ? { joined: true as const } : {}) }, where)] : []),
+    ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, ...grave(talks(app, on)), ...(on?.name ? { field: same(on.name) } : {}), say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
+    ...(typed && /[\r\n]\s*$/.test(text) ? [deed({ app, kind: 'keys' as const, what: 'return', ...grave(talks(app, on)), say: 'pressing return', ...(words ? { joined: true as const } : {}) }, where)] : []),
   ];
 }
 
@@ -159,7 +178,7 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
       if (call.action === 'scroll') return [deed({ app, kind: 'other', what: place, say: 'a scroll' }, inWindow(seen))];
       const how = call.action === 'click' ? 'press' : call.action;
       // With no name there, only the very same place of the same window is the same.
-      return seen.on?.name ? ofPress(app, how, seen.on, seen, say) : [deed({ app, kind: 'press', what: place, say }, inWindow(seen))];
+      return seen.on?.name ? ofPress(app, how, seen.on, seen, say) : [deed({ app, kind: 'press', what: place, ...grave(talks(app)), say }, inWindow(seen))];
     }
     case 'system_open':
       // A file's name may be another's but for its case.
@@ -180,9 +199,9 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
     case 'browser_open':
       return [{ app: BROWSER, kind: 'open', what: call.url, where: '', say: 'opening a page' }];
     case 'browser_click':
-      return [deed({ app: BROWSER, kind: 'press', what: JSON.stringify([call.selector, call.text]), say: 'a click on the page' }, inWindow(seen))];
+      return [deed({ app: BROWSER, kind: 'press', what: JSON.stringify([call.selector, call.text]), ...grave(finalClick(seen.on?.name || call.text || '')), say: 'a click on the page' }, inWindow(seen))];
     case 'browser_type':
-      return [deed({ app: BROWSER, kind: 'write', what: same(call.text), say: call.text.trim() ? `writing ${same(call.text).length} characters` : 'clearing a field' }, inWindow(seen, undefined, call.selector))];
+      return [deed({ app: BROWSER, kind: 'write', what: same(call.text), field: call.selector, say: call.text.trim() ? `writing ${same(call.text).length} characters` : 'clearing a field' }, inWindow(seen, undefined, call.selector))];
     case 'browser_back':
     case 'browser_reload':
       return [deed({ app: BROWSER, kind: 'other', what: call.tool, say: call.tool === 'browser_back' ? 'going back a page' : 'loading the page again' }, inWindow(seen))];
@@ -261,14 +280,63 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
   return { did: NOT_KNOWN.test(own) ? [] : did, left };
 }
 
-/** Whether `done` does what `failed` was to do. Where that is not known, it does not. */
+const inTitle = (d: Deed): string | undefined => (d.where === undefined ? undefined : (JSON.parse(d.where) as string[])[0]);
+const ofWindow = (d: Deed): string => (d.where === undefined ? '' : ((JSON.parse(d.where) as string[])[1] ?? ''));
+/** Whether `done` does what `failed` was to do. For what is `grave`, where that is not known, it does not. */
 export function makesGood(done: Deed, failed: Deed): boolean {
   if (done.kind !== failed.kind || appOf(done.app) !== appOf(failed.app)) return false;
-  // All that stood there then stands there still, and nothing else ("To = Sam", "Delete “a.pdf”?", what is selected).
-  if (failed.where === undefined || failed.where !== done.where || failed.around !== done.around) return false;
-  // A longer text has it when it is written there as whole lines: "do not send it" is not "send it".
-  return done.what === failed.what || (failed.kind === 'write' && !!failed.what && `\n${done.what}\n`.includes(`\n${failed.what}\n`));
+  if (failed.grave || done.grave) {
+    // All that stood there then stands there still, and nothing else ("To = Sam", "Delete “a.pdf”?", what is selected).
+    if (failed.where === undefined || failed.where !== done.where || failed.around !== done.around) return false;
+    return done.what === failed.what || (failed.kind === 'write' && !!failed.what && `\n${done.what}\n`.includes(`\n${failed.what}\n`));
+  }
+  if (failed.kind === 'save') {
+    // Of two parts of a window that each have a Save, it is the same one; else the same document, or one given its name now.
+    // One of two Saves saves its own part, which Ctrl+S may not.
+    if (failed.button && !done.button && failed.where !== undefined && (JSON.parse(failed.where) as string[])[2]) return false;
+    if (failed.button && done.button) return failed.where === undefined || done.where === undefined || inTitle(failed) !== inTitle(done) || failed.where === done.where;
+    if (!done.button && ofWindow(failed) && ofWindow(done) && ofWindow(failed) !== ofWindow(done)) return false;
+    return !!done.button || inTitle(failed) === undefined || inTitle(done) === undefined || inTitle(failed) === inTitle(done);
+  }
+  return failed.kind === 'write' ? isWritten(failed, [done]) : done.what === failed.what;
 }
+
+const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
+/**
+ * Whether these texts, written one after another, are that one: all of it in one or more whole pieces, whatever was pressed
+ * between them (Return, Tab), or as whole lines of a longer one. "do not send it" has "send it" in it, and is not it. What
+ * was written in a field of another name does not count.
+ */
+export function isWritten(failed: Deed, done: readonly Deed[]): boolean {
+  const all = bare(failed.what);
+  if (!all) return done.some((d) => !d.what);
+  const texts = done.filter((d) => appOf(d.app) === appOf(failed.app) && !(d.field && failed.field && d.field !== failed.field)).map((d) => d.what);
+  if (texts.some((t) => `\n${t}\n`.includes(`\n${failed.what}\n`))) return true;
+  const pieces = texts.map(bare);
+  return pieces.some((_, i) => {
+    let sofar = '';
+    for (let j = i; j < pieces.length && sofar.length < all.length; j++) {
+      sofar += pieces[j];
+      if (!all.startsWith(sofar)) return false;
+    }
+    return sofar === all;
+  });
+}
+/** Whether a window's outline shows that text, each line of it whole (a long one as far as an outline shows it). */
+export function isShown(failed: Deed, outline: string): boolean {
+  const lines = failed.what.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || bare(failed.what).length < 6) return false;
+  return lines.every((l) => {
+    const start = l.slice(0, 120);
+    for (let i = outline.indexOf(start); i >= 0; i = outline.indexOf(start, i + 1)) {
+      const after = outline[i + start.length] ?? '';
+      if (!/[\p{L}\p{N}]/u.test(outline.slice(0, i).trimEnd().at(-1) ?? '') && (start.length === 120 || !/[\p{L}\p{N}]/u.test(after))) return true;
+    }
+    return false;
+  });
+}
+/** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
+export const isKept = (d: Deed): boolean => !!d.grave || (!d.unsure && ((d.kind === 'write' && !!d.what) || d.kind === 'save'));
 
 /** Done once more, it may be there twice: how often it was wanted is not known. */
 const ADDS = (d: Deed): boolean => d.kind === 'press' || d.kind === 'keys' || d.kind === 'draw' || d.kind === 'shortcut';
@@ -282,7 +350,7 @@ const alike = (d: Deed, f: Deed): boolean => d.kind === f.kind && d.what === f.w
  * in whatever app, "Delete this item?" may be asked of the next one.
  */
 export const passedBy = (failed: readonly Deed[], sent: readonly Deed[]): Deed[] =>
-  sent.every(onlyFront) ? [...failed] : failed.map((f) => (f.passed ? f : { ...f, passed: true as const }));
+  sent.every(onlyFront) ? [...failed] : failed.map((f) => (f.passed || !f.grave || sent.some((d) => alike(d, f)) ? f : { ...f, passed: true as const }));
 
 /** `failed` without what `done` made good; the others are passed by it. */
 export function without(failed: readonly Deed[], done: readonly Deed[]): Deed[] {
@@ -293,6 +361,7 @@ export function without(failed: readonly Deed[], done: readonly Deed[]): Deed[] 
     const step = done[i + 1]?.joined ? [d, done[i + 1]] : [d];
     if (onlyFront(d) && !left.some((f) => makesGood(d, f))) return;
     left = left.flatMap((f): Deed[] => {
+      if (!f.grave) return step.some((o) => makesGood(o, f)) ? [] : [f];
       if (f.passed || !step.some((o) => makesGood(o, f))) return [{ ...f, passed: true, ...(step.some((o) => alike(o, f)) ? { again: true } : {}) }];
       return ADDS(f) && (f.times ?? 1) > 1 ? [{ ...f, times: f.times! - 1, once: true }] : [];
     });
@@ -305,7 +374,7 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
   let all = [...failed];
   for (const d of now) {
     // It was sent, whatever came of it: the ones before it have been passed.
-    if (d.unsure) all = all.map((f) => (alike(d, f) ? f : { ...f, passed: true as const }));
+    if (d.unsure) all = all.map((f) => (alike(d, f) || !f.grave ? f : { ...f, passed: true as const }));
     const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.say === d.say && (f.where === undefined || makesGood(d, f)));
     if (i < 0) all.push(d);
     else {
@@ -320,6 +389,6 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
 /** One of them in FriedLiver's words, for the agent and the person. */
 export const sayDeed = (d: Deed): string => {
   const app = plainName(d.app);
-  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', (d.times ?? 1) > 1 || d.once ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
+  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', d.grave && ((d.times ?? 1) > 1 || d.once) ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
   return `${d.say}${app ? ` in ${app}` : ''}${more ? ` (${more})` : ''}`;
 };

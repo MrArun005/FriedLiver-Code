@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, makesGood, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed } from './deeds';
+import { cameOutWrong, isKept, isShown, isWritten, makesGood, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -19,6 +19,8 @@ export interface TurnCheck {
   notDone?: { who: 'person' | 'nobody' | 'refused'; what: string; target: string; deeds: readonly Deed[]; later?: true }[];
   /** What steps that failed were to do, and no later step did (deeds.ts): never closed by a step that did something else. */
   undone?: Deed[];
+  /** The texts that were written since one failed, in order. */
+  texts?: Deed[];
   /** The agent was told what is open. */
   told?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
@@ -49,6 +51,7 @@ export interface DoneStep {
 const UNDONE_MAX = 40;
 const MORE: Deed = { app: '', kind: 'other', what: '\u0000more', say: 'more steps' };
 const undo = (turn: TurnCheck, left: readonly Deed[] | undefined): void => {
+  left = left?.filter(isKept);
   if (!left?.length) return;
   const all = withFailed(turn.undone ?? [], left);
   turn.undone = all.length > UNDONE_MAX ? [...all.filter((d) => d !== MORE).slice(0, UNDONE_MAX), MORE] : all;
@@ -82,6 +85,18 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
   for (const r of turn.notDone ?? []) if (oneApp(r.target, target)) r.later = true;
 }
 
+/** A text that failed is there once it was written in other pieces, or the window shows it. */
+function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, text: string): void {
+  if (!turn.undone?.some((f) => f.kind === 'write' && !f.grave)) {
+    delete turn.texts;
+    return;
+  }
+  const now = did?.filter((d) => d.kind === 'write') ?? [];
+  if (now.length) turn.texts = [...(turn.texts ?? []), ...now].slice(-200);
+  const window = text.slice(text.indexOf('\n\n') + 1 || text.length);
+  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, turn.texts ?? []) || isShown(f, window)));
+}
+
 export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (s.tool === 'system_ui_say') {
     if (s.text.startsWith('Shown')) turn.shown = true;
@@ -92,8 +107,9 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   const wrong = cameOutWrong(s.text);
   // One that is not known to have worked makes nothing good, and is itself still to be done (deeds.ts outcome).
   if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
-  if (turn.undone && s.sent?.length && !s.did?.length && !s.left?.length) turn.undone = passedBy(turn.undone, s.sent);
+  if (turn.undone && s.sent?.length && !s.did?.length) turn.undone = passedBy(turn.undone, s.sent);
   undo(turn, s.left);
+  seenWritten(turn, s.did, s.text);
   // The same step, allowed after all; not another one that was.
   if (s.gated) allowed(turn, s.target, s.did, s.what);
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
@@ -206,9 +222,9 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const no = turn.refused?.byPerson ? ` The person said no to a step in ${named(turn.refused.target)}: do not try that one again.` : '';
   /** With another line: what failed is never left out of it. */
   const also = missing ? ` Also, ${missing}. Look whether that is there, and say what is true of it.` : '';
-  if (turn.refused?.later) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)} once, and other steps there were allowed later. It cannot tell whether one of them did the same. Look, do not do it again, and say of each only what is so.${also}`;
+  if (turn.refused?.later && last && claimed(last, CLAIMS)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)} once, and other steps there were allowed later. It cannot tell whether one of them did the same. Look, do not do it again, and say of each only what is so.${also}`;
   // What the person refused is never pushed: only an answer that says it was done is put right.
-  if (turn.refused && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.${also}`;
+  if (turn.refused && !turn.refused.later && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.${also}`;
   // It failed, and the answer speaks of something else.
   if (open?.failed && last && !missing && !claimed(last, CLAIMS)) return undefined;
   // Looked at since, and nothing had changed when it was done: a save is said to have worked by more than that.

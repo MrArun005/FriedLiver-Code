@@ -293,7 +293,7 @@ export class BridgeRequests {
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
   private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
     const t = await target(call).catch(() => null);
-    return { ...(t && !('missing' in t) && t.url !== undefined && t.holds ? { title: t.url, around: () => JSON.stringify([t.label, t.around, t.holds]) } : {}) };
+    return { ...(t && !('missing' in t) && t.url !== undefined && t.holds ? { title: t.url, on: { role: 'button', name: t.label }, around: () => JSON.stringify([t.label, t.around, t.holds]) } : {}) };
   }
   private seenBy(call: BridgeCall): Seen {
     return this.readAs.get(call) ?? { named: () => undefined };
