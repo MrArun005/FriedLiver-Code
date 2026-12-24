@@ -4975,6 +4975,18 @@ export class SystemControl {
   /** The same for the last few whole reads, by their observation: a step may name one that is no longer the latest. */
   private readonly asRead = new Map<string, Map<string, UiNode>>();
 
+  /** One look at an app's window, for FriedLiver itself (whether a mail went out): the ids the agent holds stay as they are. */
+  async glance(name: string, signal: AbortSignal): Promise<{ window: string; title: string; nodes: UiNode[] } | undefined> {
+    const pid = this.lastPid.get(appKey(name));
+    if (pid === undefined || this.halted) return undefined;
+    try {
+      const v = await this.ui<{ window?: string; title?: string; nodes?: UiNode[] }>(['read', String(pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+      return { window: String(v.window ?? ''), title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
+    } catch {
+      return undefined;
+    }
+  }
+
   /** What the ids of a step are, as the agent read them (shared/deeds.ts): never asked of the app, which may have moved on. */
   named(call: SystemCall): AsRead {
     const app = 'app' in call && typeof call.app === 'string' ? call.app : '';

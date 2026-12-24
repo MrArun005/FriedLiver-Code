@@ -195,8 +195,15 @@ describe('no warning of what was put right, or shows nothing when it works', () 
     const ONE = `${TEXT}\nx\n`;
     for (const title of ['a.js - Editor', '● a.js - Editor', '/w/a.js', 'a.js']) expect(run([[title, 'x\n']], { '/w/a.js': ONE }), title).toBeUndefined();
     expect(run([['a.js - Editor', '']], { '/w/a.js': ONE })).toBeUndefined();
-    // Typed again as it was lost, and there once.
-    expect(run([['a.js - Editor', 'x\n'], ['a.js - Editor', 'x\n']], { '/w/a.js': ONE })).toBeUndefined();
+    // Typed twice, and there once: a copy that was lost, or a second try that worked. It is said how many there are.
+    const twice: Typed[] = [['a.js - Editor', 'x\n'], ['a.js - Editor', 'x\n']];
+    expect(run(twice, { '/w/a.js': ONE })).toMatch(/writing \d+ characters in Sheet \(the file has 1 of the 2 copies typed\)/);
+    expect(run(twice, { '/w/a.js': 'x\n' })).toMatch(/\(the file has 0 of the 2 copies typed\)/);
+    expect(run(twice, { '/w/a.js': ONE + ONE })).toBeUndefined();
+    // Saved after each: the first copy was there when the second was typed, and counts as typed, not as there before.
+    expect(run([['a.js - Editor', 'x\n'], ['a.js - Editor', ONE]], { '/w/a.js': ONE + ONE })).toBeUndefined();
+    expect(run([['a.js - Editor', 'x\n'], ['a.js - Editor', ONE]], { '/w/a.js': ONE })).toMatch(/1 of the 2 copies/);
+    expect(run([['a.js - Editor', 'x\n']], { '/w/a.js': 'x\n' })).toMatch(/\(the file it was saved to does not have it\)/);
     // It was there before; what was there is not known; the window is another file's, or it is not known whose.
     expect(run([['a.js - Editor', ONE]], { '/w/a.js': ONE })).toMatch(OPEN);
     expect(run([['a.js - Editor', ONE]], { '/w/a.js': ONE + ONE })).toBeUndefined();
@@ -379,15 +386,16 @@ describe('through a chat', () => {
     // It does it when told; it only looks; it does nothing, and then the person is told.
     await turn('Send it', tries, async () => { fails = false; await act(send); return 'It is sent now.'; });
     expect(prompts).toEqual(['Send it', expect.stringMatching(/^FriedLiver checked: a step failed, and nothing later is known to have done the same: pressing ctrl\+return in Mail\./)]);
-    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver could not confirm these steps: pressing ctrl+return in Mail (the same was done later, maybe for something else).']);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver asked Mail to send a mail, and could not confirm that it was submitted. Look for it in Sent. FriedLiver could not confirm these steps: pressing ctrl+return in Mail (the same was done later, maybe for something else).']);
     fails = true;
     await turn('Send it', tries, async () => 'Yes, it was sent.');
     expect(prompts).toHaveLength(2);
     expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toContain('FriedLiver could not confirm these steps: pressing ctrl+return in Mail.');
-    // Done at the second try: nothing is said.
+    // Done at the second try: that it failed once is not said; that nothing shows the mail to have gone is.
     fails = true;
-    await turn('Send it', async () => { await act(send).catch(() => {}); fails = false; await act({ ...send }); await act(bold); await act(read); return 'The mail was sent.'; });
-    expect(prompts).toHaveLength(1);
+    await turn('Send it', async () => { await act(send).catch(() => {}); fails = false; await act({ ...send }); await act(bold); await act(read); return 'The mail was sent.'; }, async () => 'I asked Mail to send it; that it went is not confirmed.');
+    expect(prompts[1]).toMatch(/^FriedLiver checked: The mail was asked to be sent, and nothing FriedLiver saw shows yet that it was submitted/);
+    expect(prompts[1]).not.toMatch(/a step failed/);
   });
 
   it('takes no more turns when all was confirmed, when the agent says it failed, or when app control was stopped', async () => {

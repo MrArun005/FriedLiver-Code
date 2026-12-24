@@ -44,8 +44,10 @@ export interface Deed {
   pick?: string;
   /** The field never says what it holds: it is not known that this text is there, nor that it is not. */
   hidden?: true;
-  /** With `hidden`: the file its window was called after, and how often that had the text when it was typed. */
+  /** With `hidden`: the file that document is, and how often that had the text when it was first typed. */
   doc?: { file: string; had: number };
+  /** Of so many copies typed, the file it was saved to has so many. */
+  copies?: { has: number; typed: number };
   /** The same step as the deed before it. */
   joined?: true;
   /** It was sent, and is not known to have worked. */
@@ -82,7 +84,7 @@ export interface Seen {
   /** What FriedLiver took the step to risk, once it was weighed: more than its name says ("OK" under "Send the mail?"). */
   risk?: UiRisk;
   /** What the window's fields, cells and lines hold, as last read; cut ones are left out. */
-  texts?(): readonly { role: string; name: string; value?: string; lines?: number }[];
+  texts?(): readonly { id?: string; role: string; name: string; value?: string; lines?: number }[];
   /** What the step was found to be on, once it was prepared: for a click at a point, and for what has the keyboard. */
   on?: Control;
 }
@@ -472,6 +474,7 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
     if (i < 0) all.push(d);
     else {
       const was = all[i];
+      if (d.doc && was.doc) d.doc.had = Math.min(d.doc.had, was.doc.had);
       all[i] = { ...(was.unsure && d.unsure ? was : { ...d, ...(was.once ? { once: true as const } : {}), ...(was.passed ? { passed: true as const } : {}) }), times: (was.times ?? 1) + 1 };
       if (!(was.unsure && d.unsure)) delete all[i].unsure;
     }
@@ -482,6 +485,6 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
 /** One of them in FriedLiver's words, for the agent and the person. */
 export const sayDeed = (d: Deed): string => {
   const app = plainName(d.app);
-  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', d.grave && ((d.times ?? 1) > 1 || d.once) ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
+  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', d.copies && (d.copies.typed > 1 ? `the file has ${d.copies.has} of the ${d.copies.typed} copies typed` : 'the file it was saved to does not have it'), d.grave && ((d.times ?? 1) > 1 || d.once) ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
   return `${d.say}${app ? ` in ${app}` : ''}${more ? ` (${more})` : ''}`;
 };

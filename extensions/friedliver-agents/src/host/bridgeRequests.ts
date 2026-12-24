@@ -13,8 +13,8 @@ import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
 import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
-import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
-import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
+import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode, isMail } from '../shared/appControlMode';
+import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -27,6 +27,7 @@ import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
 import { deedsOf, outcome, type Outcome, type Seen } from '../shared/deeds';
+import { mailSend, SEND_WORDS, sentNotices, settleSends, type MailSend, type Shown } from '../shared/mailSent';
 import { admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
@@ -118,6 +119,8 @@ export interface ToolHost {
 export interface SystemHost {
   /** What the ids of a step are, as the window was last read for the agent, and that window's title (shared/deeds.ts). */
   named?(call: SystemCall): Seen;
+  /** One look at an app's window that leaves the agent's own reading of it as it is. */
+  glance?(app: string, signal: AbortSignal): Promise<{ window: string; title: string; nodes: readonly Shown[] } | undefined>;
   /** App control was stopped or taken over (SystemControl.stop): why, until the person allows the next action. */
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
@@ -231,6 +234,8 @@ const writtenSince = (file: string, ms: number): boolean => {
     return false;
   }
 };
+/** A mail app says that it sent within a second or so; the one look for it waits this long. */
+const SENT_LOOK_MS = 800;
 const SAVED_TEXT_MAX = 1024 * 1024;
 /** The text of a file, to find in it what an editor does not say it holds; undefined when it is no plain text, or a long one. */
 export const savedText = (file: string): string | undefined => {
@@ -299,6 +304,7 @@ export class BridgeRequests {
       if (isBrowserCall(call)) {
         const did = this.doneAndLeft(call, said);
         if (turn) noteOther(turn, call.tool, did.did, did.left, did.sent);
+        if (turn) return note(this.pageMail(chatId, turn, call, seen, said));
       } else if (turn) noteOther(turn, call.tool);
       return note(said);
     } catch (err) {
@@ -1015,6 +1021,7 @@ export class BridgeRequests {
     const turn = this.turns.get(meterKey);
     const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
     const began = Date.now();
+    const mail = turn && this.sendsMail(call, now.target, sys.named?.(call), began);
     try {
       text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
     } catch (err) {
@@ -1023,6 +1030,7 @@ export class BridgeRequests {
       throw err;
     }
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
+    if (turn) text = await this.mailWent(turn, call, now.target, mail, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
@@ -1046,6 +1054,71 @@ export class BridgeRequests {
     if (notes.length && this.notesStand(meterKey, notes.join('\n\n'))) return { text: `(FriedLiver's notes from before still apply. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's notes: ${whose}. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
+  }
+
+  /** What each window of an app that mails said of mails sent, when FriedLiver last looked: only what is new since is of the last one. */
+  private readonly notices = new Map<string, { sent: number; not: number }>();
+
+  /**
+   * The same in the built-in browser, by what the agent itself reads of the page before and after: no look of its own, since
+   * reading that page is what lets the agent act on it.
+   */
+  private pageMail(chatId: string, turn: TurnCheck, call: BrowserCall, seen: Seen | undefined, said: string): string {
+    const app = 'the built-in browser';
+    const key = `page ${chatId}`;
+    if (call.tool === 'browser_snapshot') {
+      const nodes = said.split('\n').map((l) => ({ role: 'text', name: l.replace(/^[\s#>*-]+/, '') }));
+      const before = this.notices.get(key);
+      if (turn.sends?.length) settleSends(turn.sends, { app, nodes, ...(before ? { before } : {}) }, Date.now());
+      this.notices.set(key, sentNotices(nodes));
+      return said;
+    }
+    if (call.tool !== 'browser_click') return said;
+    const nodes = /\b(subject|betreff|objet|asunto|oggetto|assunto|onderwerp)\b/i.test(seen?.around?.() ?? '') ? [{ role: 'text field', name: 'Subject' }] : [];
+    const mail = mailSend({ app, pressed: true, on: { role: 'button', name: seen?.on?.name || call.text || '' }, what: deedsOf(call, this.seenBy(call))[0]?.what }, { web: true, title: seen?.title ?? '', nodes }, Date.now());
+    if (!mail) return said;
+    (turn.sends ??= []).push(mail);
+    return `${SEND_WORDS.asked} ${said}`;
+  }
+
+  /** The mail that a step sends, as the window with it reads before; undefined for every other step. */
+  private sendsMail(call: SystemCall, target: string, seen: Seen | undefined, at: number): MailSend | undefined {
+    if (!seen || (call.tool !== 'system_ui_act' && call.tool !== 'system_ui_keys' && call.tool !== 'system_ui_point')) return undefined;
+    const pressed = call.tool === 'system_ui_act' ? call.action === 'press' : call.tool === 'system_ui_point' && call.action === 'click';
+    const on = this.seenBy(call).on ?? (call.tool === 'system_ui_act' ? seen.named(call.id) : undefined);
+    return mailSend({ app: target.replace(/^app:/, ''), pressed, ...(on ? { on } : {}), ...(call.tool === 'system_ui_keys' ? { keys: call.keys } : {}), what: deedsOf(call, this.seenBy(call))[0]?.what }, { nodes: seen.texts?.() ?? [], ...(seen.title === undefined ? {} : { title: seen.title }), ...(seen.web ? { web: true } : {}) }, at);
+  }
+
+  /**
+   * Whether a mail went out, told by what the step's own read shows, or, for a step that sent one, by one more look a
+   * moment later. Any later look at that app in this turn may still show it. Nothing is ever sent again for this.
+   */
+  private async mailWent(turn: TurnCheck, call: SystemCall, target: string, mail: MailSend | undefined, sys: SystemHost, text: string, signal: AbortSignal): Promise<string> {
+    const app = target.startsWith('app:') ? target.slice(4) : '';
+    const seen = 'app' in call && call.app ? sys.named?.(call) : undefined;
+    if (!seen || !app || !(mail || turn.sends?.length || isMail(app) || seen.web || isBrowserApp(app))) return text;
+    if (mail) (turn.sends ??= []).push(mail);
+    const look = (window: string | undefined, title: string | undefined, nodes: readonly Shown[]) => {
+      const key = `${app.toLowerCase()} ${window ?? ''}`;
+      const before = window ? this.notices.get(key) : undefined;
+      if (turn.sends?.length) settleSends(turn.sends, { app, nodes, ...(title === undefined ? {} : { title }), ...(before ? { before } : {}) }, Date.now());
+      if (window) {
+        this.notices.delete(key);
+        this.notices.set(key, sentNotices(nodes));
+      }
+      if (this.notices.size > 200) this.notices.delete(this.notices.keys().next().value!);
+    };
+    // Without a title it was not read since the step.
+    if (seen.title !== undefined) look(seen.window, seen.title, seen.texts?.() ?? []);
+    if (!mail) return text;
+    if (mail.state === 'asked' && sys.glance && !sys.paused?.()) {
+      await new Promise((r) => setTimeout(r, SENT_LOOK_MS));
+      const now = await sys.glance('app' in call && call.app ? call.app : app, signal);
+      if (now) look(now.window, now.title, now.nodes);
+    }
+    // It is known to have gone after all: that press is no longer one that may not have worked.
+    if (mail.state === 'submitted') turn.undone = turn.undone?.filter((d) => !(d.unsure && d.what === mail.what));
+    return `${SEND_WORDS[mail.state]} ${text}`;
   }
 
   /**

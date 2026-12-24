@@ -4,7 +4,11 @@
 
 import { bare, cameOutWrong, isTitleOf, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
 
+import { SEND_WORDS, type MailSend } from './mailSent';
+
 export interface TurnCheck {
+  /** The mails asked to be sent, and what shows that each was submitted (mailSent.ts). */
+  sends?: MailSend[];
   /** The turn worked in an app or on a page of the person's own. */
   apps?: true;
   /** A reply was already shown on the screen (system_ui_say). */
@@ -33,8 +37,6 @@ export interface TurnCheck {
   files?: string[];
   /** What was typed with nothing else done between, and then Ctrl+S: what is typed next is the name its Save dialog asked for. */
   typing?: { app: string; texts: string[]; saving?: true };
-  /** Documents that had no file: what was typed in each, and the file it was then given. */
-  given?: { app: string; texts: string[]; file: string }[];
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
   file?: string;
 }
@@ -112,13 +114,15 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
  */
 export function fileThere(turn: TurnCheck, writtenSince: (file: string, ms: number) => boolean, textOf?: (file: string) => string | undefined): void {
   if (!turn.undone?.length) return;
-  // A text in an editor that never says what it holds: the file which that document is, written since the typing, has all of
-  // it, once more than before. Any other file, or the same text that was there already, says nothing of it.
-  const times = (what: string) => turn.undone!.filter((d) => d.hidden && d.what === what).reduce((n, d) => n + (d.times ?? 1), 0);
-  const has = (file: string, d: Deed, more: number) => writtenSince(file, d.at ?? Infinity) && timesIn(textOf!(file) ?? '', d.what) >= more;
-  const held = (d: Deed) =>
-    !!textOf && !!d.hidden && !d.grave && bare(d.what).length >= 12 && ((!!d.doc && has(d.doc.file, d, d.doc.had + 1)) || !!turn.given?.some((g) => g.app === d.app && g.texts.includes(d.what) && has(g.file, d, times(d.what))));
-  turn.undone = turn.undone.filter((d) => !held(d));
+  // A text in an editor that never says what it holds: the file which that document is, written since the typing, has it as
+  // often as it was typed, beyond what was there. Typed twice may be two copies or a second try: fewer are said, never passed over.
+  const times = (d: Deed) => turn.undone!.filter((o) => o.hidden && o.what === d.what && o.doc?.file === d.doc!.file).reduce((n, o) => n + (o.times ?? 1), 0);
+  turn.undone = turn.undone.flatMap((d): Deed[] => {
+    const text = textOf && d.hidden && !d.grave && d.doc && bare(d.what).length >= 12 && writtenSince(d.doc.file, d.at ?? Infinity) ? textOf(d.doc.file) : undefined;
+    if (text === undefined) return [d];
+    const copies = { has: Math.max(0, timesIn(text, d.what) - d.doc!.had), typed: times(d) };
+    return copies.has >= copies.typed ? [] : [{ ...d, copies }];
+  });
   const base = (f: string) => f.split(/[\\/]/).at(-1)!;
   const typed = turn.undone.filter((d) => d.kind === 'write' && !d.grave && FILE.test(d.what)).map((d) => d.what);
   const files = [...new Set([turn.file, ...typed, ...(turn.opened ?? [])].filter((f): f is string => !!f))];
@@ -135,7 +139,8 @@ function follow(turn: TurnCheck, s: DoneStep): void {
   if (!first || !sent.every((d) => d.app === first.app) || (typing && typing.app !== first.app) || s.tool === 'system_ui_plan') return;
   if (first.kind === 'write' && (s.tool === 'system_ui_type' || typing?.saving)) {
     if (!typing?.saving) turn.typing = { app: first.app, texts: [...(typing?.texts ?? []), first.what] };
-    else if (FILE.test(first.what)) (turn.given ??= []).push({ app: first.app, texts: typing.texts, file: first.what });
+    // It had no file until now, so nothing was in it.
+    else if (FILE.test(first.what)) turn.undone = turn.undone?.map((d) => (d.hidden && !d.doc && d.app === first.app && typing.texts.includes(d.what) ? { ...d, doc: { file: first.what, had: 0 } } : d));
   } else if (typing && !typing.saving && first.kind === 'save' && !first.button && s.did?.length) turn.typing = { ...typing, saving: true };
   else if (typing?.saving && first.kind === 'keys' && /^(ctrl|cmd)\+a$/.test(first.what)) turn.typing = typing;
 }
@@ -281,6 +286,9 @@ export const admits = (last: string): boolean => {
 /** "I did not send it", "nothing was sent", "you declined". */
 /** Says of a step like that, which FriedLiver asks for, that it was done. */
 const FINAL = /\b(sent|delivered|paid|placed|ordered|booked|submitted|posted|published|shared|transferred|deleted|removed|exported|signed|cancelled|on (its|the) way|went (out|through))\b/i;
+/** Says itself that it is not known. */
+const UNCONFIRMED = /\b(not|n['’]t|un|no|without)[ -]?(been |be |yet |able to )*confirm/i;
+const WENT = /\b(sent|delivered|submitted|e?mailed|on (its|the) way|went (out|through)|all done|done)\b/i;
 /** Whether one part of a sentence says so, with nothing before it there that denies it. */
 const claimed = (last: string, what: RegExp): boolean =>
   last.split(/[.!?;,\n]+/).some((t) => {
@@ -317,6 +325,9 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   if (open?.failed && last && !missing && !claimed(last, CLAIMS)) return undefined;
   // Looked at since, and nothing had changed when it was done: a save is said to have worked by more than that.
   if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${named(turn.still)} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.${also}`;
+  // A mail that nothing shows to have gone is not said to be sent.
+  const send = turn.sends?.findLast((s) => s.state !== 'submitted');
+  if (send && last && !UNCONFIRMED.test(last) && (claimed(last, WENT) || /\b(?:gesendet|verschickt|envoyé|enviad[oa]|inviat[oa]|verzonden)\b|भेज दि|送信しました|已发送/i.test(last))) return `FriedLiver checked: ${SEND_WORDS[send.state]}${also}`;
   const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file.replace(/[“”"]|\p{C}/gu, '')}` : open && `your last step in ${named(open.target)} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
   if (missing && (!why || !(file && why.startsWith('there is no file')) && !open?.failed)) return `FriedLiver checked: ${missing}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work.${no} ${request}`;
   return why ? `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work.${also}${no} ${request}` : undefined;
@@ -337,12 +348,17 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
   const [person, nobody, refused] = [by('person'), by('nobody'), by('refused')];
   const later = [...new Set((turn.notDone ?? []).filter((r) => r.later).map((r) => name(r.what)))].slice(0, 3).join(', ');
   // Whatever the agent was told, did or said since, in any words or language: only the same step done closes it.
-  const undone = [...new Set((turn.undone ?? []).filter((d) => !isSoft(d)).map(sayDeed))];
+  // One line for a mail that nothing shows to have gone, not two; one that failed before it is another matter.
+  const undone = [...new Set((turn.undone ?? []).filter((d) => !isSoft(d) && !(d.unsure && !d.again && turn.sends?.some((s) => s.what === d.what && oneApp(s.app, d.app)))).map(sayDeed))];
+  const mails = (state: MailSend['state']) => [...new Set((turn.sends ?? []).filter((s) => s.state === state).map((s) => app(s.app)))].join(', ');
   const lines = [
     person && `You said no to ${person}. FriedLiver did not do it.`,
     nobody && `Nobody answered the card for ${nobody}. FriedLiver did not do it.`,
     refused && `FriedLiver stopped ${refused}, because it could not tell what it would do.`,
     later && `${later} was not allowed once, and other steps there were allowed later. Look whether one of them did it.`,
+    mails('asked') && `FriedLiver asked ${mails('asked')} to send a mail, and could not confirm that it was submitted. Look for it in Sent.`,
+    mails('waiting') && `A mail is in the Outbox of ${mails('waiting')}: it was not seen to go out.`,
+    mails('failed') && `${mails('failed')} said that a mail was not sent.`,
     undone.length > 0 && `FriedLiver could not confirm these steps: ${undone.slice(0, 3).join('; ')}${undone.length > 3 ? `; and ${undone.length - 3} more` : ''}.`,
     turn.still && !turn.undone?.some((d) => d.unsure && plainName(d.app) === plainName(turn.still!.replace(/^app:/, ''))) && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
   ].filter(Boolean);
