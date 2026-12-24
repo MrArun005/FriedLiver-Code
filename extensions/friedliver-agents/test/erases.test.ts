@@ -20,6 +20,12 @@ describe('what wipes everything', () => {
     // Said to be undone where it is done: as before.
     expect(risk('menu item', 'Delete', 'reversible')).toBe('none');
   });
+  it.each(['Discard Selected', 'Discard Changes', 'Discard All Changes', 'Discard all', 'Discard 3 files', 'Discard project', 'Discard unsaved changes', 'Throw away changes', 'Abandon all edits'])('"%s" asks, whatever the agent says of it', (name) => {
+    for (const role of ['menu item', 'button', 'link']) for (const said of ['read_only', 'reversible', 'irreversible', 'unknown'] as const) expect(risk(role, name, said), `${role}, ${said}`).toBe('caution');
+  });
+  it('a draft, a card in a game and a dialog still to come are weighed as before', () => {
+    for (const name of ['Discard', 'Discard draft', 'Discard card', 'Discard pile', 'Discard Changes…', 'Keep changes']) expect(risk('button', name, 'reversible'), name).toBe('none');
+  });
   it('a part of a document is one only where a document is being edited', () => {
     const step = (name: string, editing: boolean) => decide({ effect: 'read_only', app: 'Tool', web: false, how: 'press', role: 'menu item', name, base: 'none', suspected: controlRisk(name), form: null, page: '', seen: { editing } as Step['seen'] }).risk;
     for (const name of ['Delete Row', 'Delete Layer', 'Delete Table', 'Delete Page']) {

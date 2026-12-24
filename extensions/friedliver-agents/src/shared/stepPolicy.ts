@@ -86,6 +86,12 @@ const UNMISTAKABLE =
 /** Takes away all there is of something, and says of what: "Clear all" alone is mostly of filters. */
 const TAKES_ALL =
   /^\W*(?:permanently |quickly )?(?:delete|erase|wipe|destroy|remove|clear|reset|empty|purge) (?:my |your |the |these |this )*(?:everything\b|all\s+[\p{L}\d])|^\W*(?:erase|wipe|destroy) all\W*$/iu;
+/**
+ * Throws away work, and says which: nothing keeps it afterwards, whatever the agent says ("Discard Selected" in Audacity's list
+ * of projects to recover, called reversible, got no card). A draft, a card in a game and a bare "Discard" are weighed as before.
+ */
+const DISCARDS =
+  /^\W*(?:permanently )?(?:discard|throw away|abandon) (?!.*(?:…|\.{3})\W*$)(?:(?:my|your|the|these|this|any|all|\d+|local|unsaved|uncommitted|selected|recovered) )*(?:all|everything|selected|selection|changes|edits|work|projects?|files?|documents?|recordings?|recover(?:y|ed)(?: (?:data|files?))?|sessions?|versions?)\b/i;
 /** What is only shown, marked or set aside in a view: that comes back where it was. */
 const OF_THE_VIEW = /\b(?:filters?|formatting|styles?|highlights?|highlighting|selections?|breakpoints?|guides?|tabs|notifications?|recent|search(?:es)?|markers?|outlines?|borders?|zoom|panels?|toolbars?|views?|layouts?|arrows?|split|breaks?|watches|errors?|warnings?|output|messages from (?:the )?(?:console|log|output))\W*$/i;
 /** Cleared, removed or reset, and no more: "Delete all views" deletes what somebody made. */
@@ -111,7 +117,7 @@ const ENTERS = new Set<Step['how']>(['key', 'type']);
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
 /** Leaves a page on which nothing was written, and nothing is under way. */
 const onlyLeaves = (s: Step): boolean => s.web && /^exit$/i.test(readable(s.name).trim()) && !!s.seen?.more && !s.seen.written && !ENDS_BY_LEAVING.test(readable(s.page));
-const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim()) || (TAKES_ALL.test(part.trim()) && !ofTheView(part.trim()))));
+const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim()) || DISCARDS.test(part.trim()) || (TAKES_ALL.test(part.trim()) && !ofTheView(part.trim()))));
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** A place's name is short ("How about we order it for you" is none). Money and messages only: "Unsubscribe", "Log out" and "Delete account" may be done by the link itself, "Place order now" too. */
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);
