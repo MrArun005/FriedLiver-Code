@@ -6664,7 +6664,7 @@ export class SystemControl {
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
-        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`);
+        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed);
         const wrong = (why: string): string => {
           hooks?.failed?.(why);
           return why;
@@ -6707,18 +6707,18 @@ export class SystemControl {
    * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
    * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
    */
-  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true }> {
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string, inPlan: boolean): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true }> {
     let check = checkTyped(reply.before, reply.after, call.text, reply.at);
     // An editor that keeps its text from other programs (VS Code, until a screen reader is set) says "" before and after,
     // whatever is in it: that is not read, and no sign that keys were lost. Only where lines were typed, which no one-line
-    // field takes, and never in a field that has once said what it held.
+    // field takes, and never in a field that has once said what it held. A plan stops there as before: its answer has no room for a text not read.
     if (reply.before || reply.after) this.tells.add(field);
     if (/[\r\n]./.test(call.text)) this.tookLines.add(field);
-    const hidden = check.kind === 'wrong' && reply.before === '' && reply.after === '' && reply.via !== 'message' && !this.tells.has(field) && this.tookLines.has(field);
+    const hidden = !inPlan && check.kind === 'wrong' && reply.before === '' && reply.after === '' && reply.via !== 'message' && !this.tells.has(field) && this.tookLines.has(field);
     if (hidden) check = { kind: 'unknown' };
     const sent = /[\r\n]$/.test(call.text) ? 'it ends with Return, which can send it or move on' : '';
     // The Linux helper says itself what it could not read.
-    if (check.kind === 'unknown') return { note: '', ...(hidden ? { hidden: true as const } : {}), ...(this.platform === 'linux' ? {} : { unread: sent || 'the field does not say what it holds, or holds too much to compare' }) };
+    if (check.kind === 'unknown') return { note: '', ...(hidden ? { hidden: true as const } : {}), ...(this.platform === 'linux' ? {} : { unread: sent || (hidden ? 'the field shows nothing, before the typing or after, so it may not say what it holds' : 'the field does not say what it holds, or holds too much to compare') }) };
     if (check.kind === 'ok') return { note: ', and read back: the field holds them' };
     if (check.kind === 'rewritten') return { note: wroteItsWay(reply.after!.length <= 160 ? reply.after! : check.landed) };
     // Typed as keys, a Return at the end can send the text or move on (an address bar, a chat, a terminal): what is there

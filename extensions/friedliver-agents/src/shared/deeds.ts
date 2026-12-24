@@ -40,8 +40,10 @@ export interface Deed {
   at?: number;
   /** The field's own name, for a text. */
   field?: string;
-  /** The control takes no text (a list to choose from): choosing what is called so does the same. */
-  pick?: true;
+  /** The control that takes no text (a list to choose from), as `where` says it: choosing what is called so from that one does the same (unchecked.ts). */
+  pick?: string;
+  /** The field never says what it holds: it is not known that this text is there, nor that it is not. */
+  hidden?: true;
   /** The same step as the deed before it. */
   joined?: true;
   /** It was sent, and is not known to have worked. */
@@ -252,6 +254,8 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
 const NOT_SEEN = /^Not confirmed\b|\bFriedLiver could not find “|\bsent \d+ requests?, and nothing on it changed\b|\bbut the page changes by itself\b/;
 const SAME_WINDOW = /\bThe window reads the same as before them\b/;
 /** What came of it could not be read: not known to have worked, whoever looks after. */
+/** A field that says it is empty, whatever is typed in it (system.ts typedBack). */
+const HIDDEN = /\bnot read back: the field shows nothing, before the typing or after\b/;
 const NOT_READ = /\bnot read back\b(?!: it ends with Return)|\bcould not (?:be )?read\b/;
 /** Nobody looked yet: it makes nothing good, and a look tells the agent. */
 const NOT_KNOWN = /\bnot read back: it ends with Return\b|\bNobody had read the window before them\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
@@ -298,6 +302,8 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
     if (CAME_OUT_WRONG.test(own)) return { did: [], left: deeds.map((d) => (d.kind === 'write' ? d : { ...d, unsure: true })) };
     if (NOT_SEEN.test(own)) return { did: [], left: unsure(deeds) };
     if (DREW.test(own) && deeds.every((d) => d.kind === 'draw')) return { did: deeds, left: [] };
+    // Kept until the text is seen, in the window or in the file it was saved to.
+    if (HIDDEN.test(own)) return { did: [], left: deeds.map((d) => (d.kind === 'write' ? { ...d, hidden: true } : { ...d, unsure: true })) };
     if (NOT_READ.test(own)) return { did: [], left: unsure(deeds) };
     return { did: NOT_KNOWN.test(own) ? deeds.filter((d) => sentIsEnough(d, own)) : deeds, left: [] };
   }
@@ -326,7 +332,6 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
 const ofWindow = (d: Deed): string => (d.where === undefined ? '' : ((JSON.parse(d.where) as string[])[1] ?? ''));
 /** Whether `done` does what `failed` was to do. For what is `grave`, where that is not known, it does not. */
 export function makesGood(done: Deed, failed: Deed): boolean {
-  if (failed.pick && !failed.grave && !done.grave && done.kind === 'press') return oneName(done.app, failed.app) && done.what.replace(/^\w+: /, '') === failed.what;
   if (done.kind !== failed.kind) return false;
   if (failed.grave || done.grave) {
     if (appOf(done.app) !== appOf(failed.app)) return false;
@@ -353,7 +358,7 @@ const oneName = (a: string, b: string): boolean => {
   const [x, y] = [appOf(a), appOf(b)];
   return x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `);
 };
-const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
+export const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
 /**
  * Whether these texts, written one after another, are that one: all of it in one or more whole pieces, whatever was pressed
  * between them (Return, Tab), or as whole lines of a longer one. "do not send it" has "send it" in it, and is not it. What
@@ -403,8 +408,21 @@ export const sameSave = (a: Deed, b: Deed): boolean => a.kind === 'save' && b.ki
 export const isSoft = (d: Deed): boolean => !d.grave && (!!d.soft || (d.kind === 'write' && (!d.what || (!d.field && bare(d.what).length < 6))));
 /** A copy: no window shows it, whether it worked or not. */
 export const isCopy = (d: Deed): boolean => d.kind === 'keys' && /^(ctrl|cmd)\+c$/.test(d.what);
-/** What a look at its app settles: the step's own answer said that it failed, and there is something of it to see. */
-export const isLookedAt = (d: Deed): boolean => isSoft(d) && !!d.app && d.kind !== 'keys';
+/**
+ * What a look at its window settles: a stroke, which is on the picture or is not. A button that says what it does may do it
+ * outside the window ("Export"), a drag may move a file, and a few letters or a cleared field may still be wrong there.
+ */
+export const isLookedAt = (d: Deed): boolean => d.kind === 'draw' && d.say === 'a stroke' && !d.grave;
+/** How often a file's text has that one, whole: from the start of a line to the end of one. */
+export function timesIn(file: string, text: string): number {
+  const [all, one] = [file, text].map((t) => t.normalize('NFC').replace(/\r\n?/g, '\n'));
+  let n = 0;
+  for (let i = all.indexOf(one); one && i >= 0; i = all.indexOf(one, i + one.length)) {
+    const [before, after] = [all.slice(all.lastIndexOf('\n', i - 1) + 1, i), all.slice(i + one.length).split('\n', 1)[0]];
+    if ((i === 0 || !before.trim()) && !after.trim()) n++;
+  }
+  return n;
+}
 /** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
 export const isKept = (d: Deed): boolean => !!d.grave || d.kind === 'save' || (!d.unsure && (d.kind === 'write' || !!d.soft));
 
@@ -445,7 +463,7 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
   for (const d of now) {
     // It was sent, whatever came of it: the ones before it have been passed.
     if (d.unsure) all = all.map((f) => (alike(d, f) || !f.grave ? f : { ...f, passed: true as const }));
-    const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.say === d.say && (f.where === undefined || makesGood(d, f)));
+    const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.pick === d.pick && f.say === d.say && (f.where === undefined || makesGood(d, f)));
     if (i < 0) all.push(d);
     else {
       const was = all[i];

@@ -187,7 +187,7 @@ describe('typing on Windows is read back', () => {
     const type = async (text: string) => (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text })).run(signal);
     expect(await type('<html>\n<body>\n')).toMatch(/not read back: it ends with Return/);
     const said = await type('</body>\n</html>');
-    expect(said).toMatch(/^Typed 15 characters in notepad, not read back: the field does not say what it holds/);
+    expect(said).toMatch(/^Typed 15 characters in notepad, not read back: the field shows nothing, before the typing or after, so it may not say what it holds\./);
     expect(said).not.toContain('did not arrive');
     // Lines were typed there: one more line is no different.
     expect(await type('the end')).toMatch(/not read back/);

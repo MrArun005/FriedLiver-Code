@@ -1,10 +1,11 @@
 // What FriedLiver does by itself when an agent ends its turn (shared/unchecked.ts, bridgeRequests.ts, core.ts): the
 // agent is told, once, when the last thing seen in an app says otherwise; an answer to a question is shown on screen.
+import { statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { SystemHost } from '../src/host/bridgeRequests';
+import { savedText, type SystemHost } from '../src/host/bridgeRequests';
 import type { AgentCore } from '../src/host/core';
 import type { Prepared } from '../src/host/system';
 import type { SystemCall } from '../src/bridge/protocol';
@@ -12,7 +13,7 @@ import type { BridgeItem } from '../src/shared/model';
 import { deedsOf, outcome, type Seen } from '../src/shared/deeds';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { admits, newTurn, noteFailed, noteStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
+import { admits, fileThere, newTurn, noteFailed, noteStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
 import { disposeCores, makeCore, tmpDir } from './helpers';
 
 const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
@@ -55,16 +56,28 @@ describe('no warning of what was put right, or shows nothing when it works', () 
     expect(notDoneLine(two)).toMatch(/could not confirm/);
   });
 
-  it('what a list did not take as text, chosen from it; not another choice, nor a text that a field lost', () => {
+  it('what a list did not take as text, chosen from that list just after it was opened; no other list, no other way', () => {
     const REFUSED = 'The app did not take it: that control does not take this action';
-    const turn = newTurn();
-    fails(turn, act('0.4', 'set_value', 'Spreadsheet (.ods)'), REFUSED);
-    does(turn, act('0.6', 'press'), DONE);
-    expect(notDoneLine(turn)).toMatch(/could not confirm these steps: writing 18 characters/);
-    does(turn, act('0.5', 'press'), DONE);
-    expect(notDoneLine(turn)).toBeUndefined();
+    const two = [...nodes, { id: '0.8', role: 'combo box', name: 'Kind' }];
+    const as = seen(two);
+    const run = (refused: string[], ...ids: string[]) => {
+      const turn = newTurn();
+      for (const id of refused) noteFailed(turn, 'system_ui_act', 'app:Sheet', REFUSED, '', deedsOf(act(id, 'set_value', 'Spreadsheet (.ods)'), as));
+      for (const id of ids) if (id === 'look') look(turn);
+      else does(turn, act(id, 'press'), DONE, as);
+      return notDoneLine(turn);
+    };
+    const OPEN = /could not confirm these steps: writing 18 characters/;
+    expect(run(['0.4'], '0.4', 'look', '0.5')).toBeUndefined();
+    // Another choice, another list, a list that was not opened just before, or one that nobody opened.
+    for (const ids of [['0.4', '0.6'], ['0.8', '0.5'], ['0.4', '0.3', '0.5'], ['0.5']]) expect(run(['0.4'], ...ids), ids.join()).toMatch(OPEN);
+    // Both refused it: one choice is one of them (a reviewer's: Billing and Shipping, Germany chosen once).
+    expect(run(['0.4', '0.8'], '0.4', '0.5')).toMatch(OPEN);
+    expect(run(['0.4', '0.8'], '0.4', '0.5', '0.8', '0.5')).toBeUndefined();
+    // The field lost it, and is no list.
     const lost = newTurn();
     fails(lost, act('0.4', 'set_value', 'Spreadsheet (.ods)'), 'the field does not hold that text after it was typed');
+    does(lost, act('0.4', 'press'), DONE);
     does(lost, act('0.5', 'press'), DONE);
     expect(notDoneLine(lost)).toMatch(/could not confirm/);
   });
@@ -88,26 +101,66 @@ describe('no warning of what was put right, or shows nothing when it works', () 
     expect(still([keys('ctrl+s'), NO_CHANGE], clicked)).toMatch(/could not confirm these steps: saving in Sheet/);
   });
 
-  it('a harmless step that failed is not asked about again once its app was looked at; with no look, or only at another app, it is', () => {
+  it('a stroke that failed is not asked about again once its app was looked at; anything else is', () => {
     const TIME = 'The app did not answer in time, so it may have been done or not.';
-    const after = (...looks: string[]) => {
+    const stroke: SystemCall = { tool: 'system_ui_point', app: 'Sheet', action: 'path', x: 1, y: 1, points: [[1, 1], [9, 9]] };
+    const after = (call: SystemCall, ...looks: string[]) => {
       const turn = newTurn();
-      fails(turn, act('0.3', 'press'), TIME);
+      fails(turn, call, TIME);
       for (const l of looks) look(turn, l);
       does(turn, act('0.5', 'press'), DONE);
       return asked(turn);
     };
-    expect(after('app:Sheet')).toBeUndefined();
-    expect(after()).toMatch(/a step failed/);
-    expect(after('app:Other')).toMatch(/a step failed/);
-    // What sends, a whole text, a save, and a copy (which no window shows) are asked about all the same.
-    for (const [call, say] of [[act('0.7', 'press'), /a press \(#0\.7\)/], [act('0.2', 'set_value', 'Dear Sam, hello'), /writing 15 characters/], [keys('ctrl+s'), /saving/], [keys('ctrl+c'), /pressing ctrl\+c/]] as const) {
+    expect(after(stroke, 'app:Sheet')).toBeUndefined();
+    expect(after(stroke)).toMatch(/a stroke/);
+    expect(after(stroke, 'app:Other')).toMatch(/a stroke/);
+    // A press may do something outside the window; a drag may move a file; a text or a cleared field may still be wrong.
+    for (const [call, say] of [
+      [act('0.3', 'press'), /a press \(#0\.3\)/], [act('0.7', 'press'), /a press \(#0\.7\)/], [{ tool: 'system_ui_point', app: 'Sheet', action: 'drag', x: 1, y: 1, toX: 9, toY: 9 } as SystemCall, /a drag/],
+      [{ tool: 'system_ui_type', app: 'Sheet', text: '1200' } as SystemCall, /writing 4 characters/], [act('0.2', 'set_value'), /clearing a field/], [act('0.2', 'set_value', 'Dear Sam, hello'), /writing 15 characters/],
+      [keys('ctrl+s'), /saving/], [keys('ctrl+c'), /pressing ctrl\+c/],
+    ] as const) expect(after(call, 'app:Sheet'), String(say)).toMatch(say);
+  });
+
+  it('a text in an editor that never says what it holds: open until the window or the saved file has all of it', () => {
+    const dir = tmpDir('fl-hidden-');
+    const file = path.join(dir, 'game.html');
+    const FIRST = '<html>\n<script>\n';
+    const REST = '  reset.onclick = reset;\n  reset();\n</script>\n</html>';
+    const editor = seen([{ id: '0', role: 'window', name: 'Order' }, { id: '0.2', role: 'text area', name: 'Editor', value: '' }]);
+    const typed = (text: string): SystemCall => ({ tool: 'system_ui_type', app: 'Sheet', text });
+    const HIDDEN = 'Typed 60 characters in Sheet, not read back: the field shows nothing, before the typing or after, so it may not say what it holds. Read the window again before the next step: ids change when the window does.';
+    /** As the owner's scenario does it: two texts, Ctrl+S, the path, Return; `saved` is what the file then holds. */
+    const run = (saved: string | undefined, named = file) => {
+      writeFileSync(file, saved ?? 'old');
+      const past = new Date(Date.now() - 60_000);
+      utimesSync(file, past, past);
       const turn = newTurn();
-      fails(turn, call, TIME);
-      look(turn);
-      does(turn, act('0.5', 'press'), DONE);
-      expect(asked(turn), String(say)).toMatch(say);
+      const go = (call: SystemCall, text: string, wrote: string[] = []) => noteStep(turn, { ...step(call.tool, text), ...outcome(call, text, editor), seen: editor, wrote, began: Date.now() - 1000 });
+      go(typed(FIRST), 'Typed 16 characters in Sheet, not read back: it ends with Return, which can send it or move on. Read the window again before the next step: ids change when the window does.', [FIRST]);
+      go(typed(REST), HIDDEN, [REST]);
+      go(keys('ctrl+s'), DONE);
+      go(typed(named), 'Typed 44 characters in Sheet, and read back: the field holds them. Read the window again before the next step: ids change when the window does.', [named]);
+      if (saved !== undefined) writeFileSync(file, saved);
+      go(keys('return'), DONE);
+      fileThere(turn, (f, ms) => statSync(f, { throwIfNoEntry: false })!.mtimeMs > ms, savedText);
+      return { agent: asked(turn), person: notDoneLine(turn) };
+    };
+    for (const whole of [FIRST + REST, (FIRST + REST).replace(/\n/g, '\r\n')]) expect(run(whole)).toEqual({ agent: undefined, person: undefined });
+    // A part of it, the lines run together, a file that is no text, one not written since, and another one than the turn named.
+    for (const part of [FIRST, FIRST + REST.replace('</script>\n', ''), FIRST + REST.replace(/\n/g, ''), `${FIRST}${REST}\0`, undefined]) {
+      const r = run(part);
+      expect(r.agent, String(part)).toMatch(/writing \d+ characters in Sheet/);
+      expect(r.person, String(part)).toMatch(/could not confirm these steps: writing/);
     }
+    expect(run(FIRST + REST, 'game.html').person).toMatch(/could not confirm/);
+    // Read in the window after all.
+    const turn = newTurn();
+    does(turn, typed('one line of it\nand another'), HIDDEN, editor);
+    look(turn);
+    expect(notDoneLine(turn)).toMatch(/could not confirm/);
+    noteStep(turn, { ...step('system_ui_read', 'x'), seen: seen([{ id: '0', role: 'text', name: 'one line of it' }, { id: '1', role: 'text', name: 'and another' }]) });
+    expect(notDoneLine(turn)).toBeUndefined();
   });
 });
 

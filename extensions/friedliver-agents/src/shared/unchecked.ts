@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed, type Seen } from './deeds';
+import { bare, cameOutWrong, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -27,6 +27,10 @@ export interface TurnCheck {
   texts?: Deed[];
   /** The agent was told what is open. */
   told?: true;
+  /** The control pressed just before, as `where` says it: a list, when what comes next is a choice from it. */
+  list?: string;
+  /** The files named by their whole path in this turn, typed or opened. */
+  files?: string[];
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
   file?: string;
 }
@@ -100,13 +104,25 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
  * more. That a file is there says nothing: it may have been there before. A save is of that file when it was asked for in a
  * dialog where the name was given, or in the window called so.
  */
-export function fileThere(turn: TurnCheck, writtenSince: (file: string, ms: number) => boolean): void {
+export function fileThere(turn: TurnCheck, writtenSince: (file: string, ms: number) => boolean, textOf?: (file: string) => string | undefined): void {
   if (!turn.undone?.length) return;
+  // A text in an editor that never says what it holds: a file of this turn, written since the typing, has all of it. That
+  // it was saved is not enough, and nor is a part of it.
+  const held = (d: Deed) => !!textOf && !!d.hidden && !d.grave && bare(d.what).length >= 12 && !!turn.files?.some((f) => writtenSince(f, d.at ?? Infinity) && timesIn(textOf(f) ?? '', d.what) >= (d.times ?? 1));
+  turn.undone = turn.undone.filter((d) => !held(d));
   const base = (f: string) => f.split(/[\\/]/).at(-1)!;
   const typed = turn.undone.filter((d) => d.kind === 'write' && !d.grave && FILE.test(d.what)).map((d) => d.what);
   const files = [...new Set([turn.file, ...typed, ...(turn.opened ?? [])].filter((f): f is string => !!f))];
   const saved = (d: Deed) => files.some((f) => (d.kind === 'save' ? (d.dialog && (f === turn.file || typed.includes(f))) || !!d.title?.includes(base(f)) : d.what === f || d.what === base(f)) && writtenSince(f, d.at ?? Infinity));
   turn.undone = turn.undone.filter((d) => !((d.kind === 'save' || (d.kind === 'write' && !d.grave)) && saved(d)));
+}
+/** What a list did not take as text is done once it is chosen from that very list: pressed, and then the item of that name. */
+function chosen(turn: TurnCheck, did: readonly Deed[]): void {
+  for (const d of did) {
+    const { list } = turn;
+    turn.list = d.kind === 'press' ? d.where : undefined;
+    if (list && d.kind === 'press' && !d.grave) turn.undone = turn.undone?.filter((f) => !(f.kind === 'write' && !f.grave && f.pick === list && `press: ${f.what}` === d.what));
+  }
 }
 /** A text that failed is there once it was written in other pieces, or the window shows it. */
 function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, app: string, seen: Seen | undefined): void {
@@ -130,6 +146,9 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   const wrong = cameOutWrong(s.text);
   // One that is not known to have worked makes nothing good, and is itself still to be done (deeds.ts outcome).
   if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
+  if (s.left?.length || (ACTS.has(s.tool) && !s.did?.length) || s.tool === 'system_open') delete turn.list;
+  chosen(turn, s.did ?? []);
+  for (const f of [...s.wrote, ...(s.did ?? []).filter((d) => d.kind === 'open').map((d) => d.what)]) if (FILE.test(f.trim())) turn.files = [...new Set([...(turn.files ?? []), f.trim()])].slice(-20);
   if (turn.undone && s.sent?.length && !s.did?.length) turn.undone = passedBy(turn.undone, s.sent);
   const { saved } = turn;
   if (s.did?.length || s.sent?.length) turn.saved = s.did?.at(-1)?.kind === 'save' ? s.did.at(-1) : s.left?.some((d) => d.kind === 'save') && s.sent?.length === 1 ? saved : undefined;
@@ -165,7 +184,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     if ((s.tool === 'system_apps' || s.tool === 'system_open') && !open?.seen) delete turn.open;
     return;
   }
-  // A harmless step that failed: its answer said so, and now its app was looked at. Asking at the end says nothing new.
+  // A stroke that failed: its answer said so, and now its app was looked at. Asking at the end says nothing new.
   if (LOOKS.has(s.tool)) turn.undone = turn.undone?.filter((d) => !(isLookedAt(d) && (s.tool === 'system_screen' || oneApp(d.app, s.target))));
   // A look does not do what failed; a later step that worked may have.
   if (open?.failed && LOOKS.has(s.tool)) return;
@@ -185,12 +204,13 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
     if (again >= 0) turn.notDone![again] = now;
     else (turn.notDone ??= []).push(now);
   }
+  if (ACTS.has(tool)) delete turn.list;
   if (byPerson) return;
   // A plan that broke off may have sent some of its steps.
   if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);
   // A letter or two tried on a control that holds no text: there was nowhere to write it.
   // Any more is wanted somewhere else, in a field that is not known yet.
-  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined, pick: true as const } : d));
+  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined, ...(d.where === undefined ? {} : { pick: d.where }) } : d));
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.

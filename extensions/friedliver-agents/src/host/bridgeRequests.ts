@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { ExpectTarget } from './browser';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
 import { chatRef } from '../shared/names';
@@ -229,6 +229,18 @@ const writtenSince = (file: string, ms: number): boolean => {
     return statSync(file).mtimeMs > ms;
   } catch {
     return false;
+  }
+};
+const SAVED_TEXT_MAX = 1024 * 1024;
+/** The text of a file, to find in it what an editor does not say it holds; undefined when it is no plain text, or a long one. */
+export const savedText = (file: string): string | undefined => {
+  try {
+    const s = statSync(file);
+    if (!s.isFile() || s.size > SAVED_TEXT_MAX) return undefined;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+    return text.includes('\0') ? undefined : text;
+  } catch {
+    return undefined;
   }
 };
 
@@ -1148,7 +1160,7 @@ export class BridgeRequests {
   unchecked(chatId: string, last: string): string | undefined {
     const turn = this.turns.get(chatId);
     if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
-    fileThere(turn, writtenSince);
+    fileThere(turn, writtenSince, savedText);
     const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync, last);
     if (line) wasTold(turn);
     return line;
@@ -1157,7 +1169,7 @@ export class BridgeRequests {
   /** What was not done in this turn, in FriedLiver's own words, for the person. */
   notDone(chatId: string): string | undefined {
     const turn = this.turns.get(chatId);
-    if (turn) fileThere(turn, writtenSince);
+    if (turn) fileThere(turn, writtenSince, savedText);
     return turn && notDoneLine(turn);
   }
 
