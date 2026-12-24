@@ -45,7 +45,27 @@ export interface Trace {
   usd: number | null;
   ended: string;
   steps: unknown[];
-  tools: { name: string; ms: number; chars: number; error: boolean; input: string; said?: string }[];
+  tools: { name: string; ms: number; chars: number; error: boolean; input: string; said?: string; from?: number }[];
+  /** How many sessions it is of; missing in runs before 2026-12-24, whose record held the last session only. */
+  sessions?: number;
+}
+
+/** How long FriedLiver was waited for: calls made at the same time count once (toolMs adds them all up). */
+export function waited(t: Pick<Trace, 'tools' | 'toolMs'>): number {
+  if (t.tools.some((x) => x.from === undefined)) return t.toolMs;
+  let end = -Infinity;
+  let ms = 0;
+  for (const x of [...t.tools].sort((a, b) => a.from! - b.from!)) {
+    ms += Math.max(0, x.from! + x.ms - Math.max(end, x.from!));
+    end = Math.max(end, x.from! + x.ms);
+  }
+  return ms;
+}
+
+/** Seconds of a chore that its record does not hold: an earlier session that the last one's record replaced. */
+export function unrecorded(r: { seconds: number; trace?: Trace }): number {
+  const s = r.trace && r.trace.sessions === undefined ? r.seconds - r.trace.ms / 1000 : 0;
+  return s > 3 ? s : 0;
 }
 
 interface Measured {

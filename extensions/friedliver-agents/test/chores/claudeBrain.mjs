@@ -6,7 +6,7 @@
 // whose terms allow the terminal (chores.test.ts writes them to FRIEDLIVER_CHORES_TRACE/terms.json before each one).
 // The same script is its own guard (`claudeBrain.mjs guard`), run by claude before each Read and Bash.
 import { spawn } from 'node:child_process';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -129,6 +129,34 @@ export class Tally {
   }
 }
 
+/**
+ * Two sessions of one chore as one record: FriedLiver may ask once more after the agent says it is done ("check your last
+ * step"), which is a session of its own here. Times, tokens and money are of both; the words and the end are the last one's.
+ * `apart`: how long after the first began the second did, so that each call keeps its place.
+ */
+export function joined(a, b, apart) {
+  const both = (k) => (a[k] ?? 0) + (b[k] ?? 0);
+  const calls = both('calls');
+  const shell = both('shell');
+  return {
+    ...b,
+    began: a.began,
+    sessions: (a.sessions ?? 1) + (b.sessions ?? 1),
+    models: [...new Set([...a.models, ...b.models])],
+    ...Object.fromEntries(['ms', 'startMs', 'modelMs', 'toolMs', 'cycles', 'calls', 'shell', 'input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, both(k)])),
+    how: calls && shell ? 'hybrid' : calls ? 'native' : shell ? 'terminal' : 'none',
+    usd: a.usd === null || b.usd === null ? null : a.usd + b.usd,
+    steps: [...a.steps, ...b.steps],
+    tools: [...a.tools, ...b.tools.map((t) => ({ ...t, from: t.from + apart }))],
+  };
+}
+
+/** What this chore's earlier sessions took: a record written since its terms were (chores.test.ts, just before each chore). */
+function before(file) {
+  if (!existsSync(file) || statSync(file).mtimeMs < statSync(path.join(TRACE, 'terms.json')).mtimeMs) return undefined;
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
 function agent() {
   const out = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
   const sessions = new Map();
@@ -169,8 +197,11 @@ function agent() {
     });
     child.on('error', (e) => (err = String(e)));
     child.on('close', () => {
-      const r = tally.report(Date.now());
-      writeFileSync(path.join(TRACE, `${t.id}.json`), JSON.stringify({ id: t.id, model: process.env.FRIEDLIVER_CHORES_MODEL || 'haiku', ...r, words: tally.words.join('\n').slice(-1500), ...(r.ended === 'success' ? {} : { stderr: err }) }, null, 1));
+      const file = path.join(TRACE, `${t.id}.json`);
+      const mine = { began: tally.start, sessions: 1, ...tally.report(Date.now()) };
+      const first = before(file);
+      const r = first ? joined(first, mine, mine.began - first.began) : mine;
+      writeFileSync(file, JSON.stringify({ id: t.id, model: process.env.FRIEDLIVER_CHORES_MODEL || 'haiku', ...r, words: tally.words.join('\n').slice(-1500), ...(r.ended === 'success' ? {} : { stderr: err }) }, null, 1));
       s.child = undefined;
       out({ id, result: { stopReason: s.cancelled ? 'cancelled' : 'end_turn' } });
     });
