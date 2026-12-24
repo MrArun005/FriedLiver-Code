@@ -314,6 +314,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         prepare: (call) => honest((c) => sys.prepare(c), call, 'scenario', (l) => console.log(l)),
         // The one screen, as the editor has it (extension.ts): screen steps take turns, and what was just asked for goes first.
         desktop: new DesktopLock({ spokenTo: () => run?.spokenTo() }),
+        named: (call) => sys.named(call),
         paused: () => sys.paused(),
         idle: (s) => sys.idle(s),
         resume: () => sys.resume(),

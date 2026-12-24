@@ -26,6 +26,7 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
+import { deedsOf, type Deed, type Seen } from '../shared/deeds';
 import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
@@ -115,6 +116,8 @@ export interface ToolHost {
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
 export interface SystemHost {
+  /** What the ids of a step are, as the window was last read for the agent, and that window's title (shared/deeds.ts). */
+  named?(call: SystemCall): Seen;
   /** App control was stopped or taken over (SystemControl.stop): why, until the person allows the next action. */
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
@@ -264,6 +267,9 @@ export class BridgeRequests {
 
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     const note = <T>(said: T) => (this.left.has(chatId) ? `${WENT_ON}\n\n${said}` : said);
+    // What the ids in it are, as the agent read them: the window may be read again before the step fails.
+    const seen: Seen | undefined = isSystemCall(call) ? (this.host.system?.named?.(call) ?? { named: () => undefined }) : undefined;
+    if (seen) this.readAs.set(call, seen);
     try {
       const said = await this.answered(chatId, call, signal);
       const turn = this.turns.get(chatId);
@@ -272,10 +278,25 @@ export class BridgeRequests {
     } catch (err) {
       // A step that was refused or failed is not done, whatever the turn ends with.
       const turn = this.turns.get(chatId);
-      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call));
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), isSystemCall(call) ? this.deeds(call) : []);
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }
+  }
+
+  private readonly readAs = new WeakMap<BridgeCall, Seen>();
+  /** What a step is meant to get done (shared/deeds.ts). */
+  private deeds(call: SystemCall, from?: number, to?: number): Deed[] {
+    return deedsOf(call, this.readAs.get(call) ?? { named: () => undefined }, from, to);
+  }
+
+  /** What a step that went through did, and what it did not: a plan may have stopped part way. */
+  private doneAndLeft(call: SystemCall, text: string): { did: Deed[]; left: Deed[] } {
+    const stopped = call.tool === 'system_ui_plan' ? /^Stopped at step (\d+) of \d+[^:]*: (after “)?/.exec(text) : null;
+    if (!stopped) return { did: this.deeds(call), left: [] };
+    const at = Number(stopped[1]);
+    // "after “…”, …": that step was done, and what was expected of it did not come; the ones after it were not.
+    return { did: this.deeds(call, 0, at - 1), left: this.deeds(call, stopped[2] ? at : at - 1) };
   }
 
   private async answered(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
@@ -831,6 +852,8 @@ export class BridgeRequests {
     // For the history: what it was, and who let it go (the person on its card unless something standing covered it).
     const final = cannotUndo(prepared.risk, prepared.text);
     this.words.set(call, prepared.summary);
+    const readAs = this.readAs.get(call);
+    if (readAs && prepared.on) readAs.on = { role: prepared.on.role, name: prepared.on.name };
     Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
@@ -971,7 +994,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? '') });
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text) });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);

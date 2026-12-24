@@ -19,6 +19,7 @@ import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, 
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { checkTyped } from '../shared/typedCheck';
+import type { Seen as AsRead } from '../shared/deeds';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
@@ -4232,6 +4233,12 @@ export class SystemControl {
     const known = from ? (this.known.get(app.pid) ?? new Map<string, UiNode>()) : new Map<string, UiNode>();
     for (const n of nodes) known.set(n.id, n);
     this.known.set(app.pid, known);
+    const observed = this.observed.get(app.pid)?.id;
+    if (observed) {
+      this.asRead.delete(observed);
+      this.asRead.set(observed, known);
+      if (this.asRead.size > 24) this.asRead.delete(this.asRead.keys().next().value!);
+    }
     this.noteCorrespondents(app.pid, nodes);
     if (!nodes.length) return `${app.name} has no window on screen that FriedLiver can read. (Bring it to the front with system_focus, or it may draw its own interface.)`;
     const diff = changes && before ? uiChanges(before, { title, nodes }) : undefined;
@@ -4603,6 +4610,23 @@ export class SystemControl {
 
   /** What was read of each app's window (by pid) since its last whole read, by id. */
   private readonly known = new Map<number, Map<string, UiNode>>();
+
+  /** The same for the last few whole reads, by their observation: a step may name one that is no longer the latest. */
+  private readonly asRead = new Map<string, Map<string, UiNode>>();
+
+  /** What the ids of a step are, as the agent read them (shared/deeds.ts): never asked of the app, which may have moved on. */
+  named(call: SystemCall): AsRead {
+    const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
+    const pid = this.lastPid.get(appKey(app));
+    const known = ('observation' in call && call.observation ? this.asRead.get(call.observation) : undefined) ?? (pid === undefined ? undefined : this.known.get(pid));
+    return {
+      named: (id) => {
+        const n = known?.get(id);
+        return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
+      },
+      ...(pid !== undefined && this.seen.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
+    };
+  }
 
   /** What each id a step used was at the time, the latest last (shared/savedJobs.ts keeps controls by what they are). */
   private readonly controls: { at: number; app: string; id: string; role: string; name: string }[] = [];

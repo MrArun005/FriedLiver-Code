@@ -243,6 +243,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
       system: {
         settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
         prepare: (c) => agentSys.prepare(c),
+        named: (c) => agentSys.named(c),
         paused: () => agentSys.paused(),
         idle: (s) => agentSys.idle(s),
         resume: () => agentSys.resume(),

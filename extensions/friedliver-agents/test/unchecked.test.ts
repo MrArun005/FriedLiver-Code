@@ -179,6 +179,30 @@ describe('through a chat', () => {
     expect(core.chat(chatId)!.busy).toBe(false);
   });
 
+  it('a step that failed is not forgotten because another one worked: the agent is told, in the same turn', async () => {
+    const send: SystemCall = { tool: 'system_ui_keys', app: 'Mail', keys: 'ctrl+return' };
+    const bold: SystemCall = { tool: 'system_ui_keys', app: 'Mail', keys: 'ctrl+b' };
+    const read: SystemCall = { tool: 'system_ui_read', app: 'Mail' };
+    let fails = true;
+    answers = (c) => {
+      if (c === send && fails) throw new Error('What this would act on changed after the user approved it. Ask again.');
+      return FINE;
+    };
+    const tries = async () => { await act(send).catch(() => {}); await act(bold); await act(read); return 'All done, the mail was sent.'; };
+    // It does it when told; it only looks; it does nothing, and then the person is told.
+    await turn('Send it', tries, async () => { fails = false; await act(send); return 'It is sent now.'; });
+    expect(prompts).toEqual(['Send it', expect.stringMatching(/^FriedLiver checked: a step failed, and nothing later did the same: pressing ctrl\+return in Mail\./)]);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.']);
+    fails = true;
+    await turn('Send it', tries, async () => 'Yes, it was sent.');
+    expect(prompts).toHaveLength(2);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toContain('These steps failed, and FriedLiver saw nothing later that did the same: pressing ctrl+return in Mail.');
+    // Done at the second try: nothing is said.
+    fails = true;
+    await turn('Send it', async () => { await act(send).catch(() => {}); fails = false; await act(bold); await act({ ...send }); await act(read); return 'The mail was sent.'; });
+    expect(prompts).toHaveLength(1);
+  });
+
   it('takes no more turns when all was confirmed, when the agent says it failed, or when app control was stopped', async () => {
     answers = () => FINE;
     await turn('Save it', async () => (await act(keys), 'It is saved.'));

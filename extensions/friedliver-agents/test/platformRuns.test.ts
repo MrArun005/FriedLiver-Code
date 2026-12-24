@@ -215,6 +215,18 @@ describe('a page of nothing but words, in Edge on Windows', () => {
       expect(name('500', '0.1'), app).not.toEqual(name('900', '0.1'));
       expect(name('500', '0.0.0.1.0'), app).not.toEqual(name('900', '0.0.0.1.0'));
     }
+    // A file that is called exactly what the line says, shown loose in the window (a preview, an info window): whatever is
+    // pressed is held to it, and so is a key where there are two such lines, a dialog, or the keyboard is not in the list.
+    for (const app of ['Finder', 'explorer', 'Nautilus']) {
+      const shown = (size: string, more: Seen[] = []): Seen[] => [...finder().filter((n) => n.id !== '0.0.1'), { id: '0.3', role: 'heading', name: `1 item, ${size} GB free` }, ...more];
+      const act = (size: string, button: string) => inspect({ app, browser: false, risk: 'caution', title: 't', nodes: shown(size, [{ id: '0.4', role: 'button', name: button }]), truncated: false, on: { id: '0.4', role: 'button', name: button } }).details;
+      for (const button of ['Replace', 'Delete', 'Move to Trash', 'OK']) expect(act('500', button), `${app} ${button}`).not.toEqual(act('900', button));
+      const key = (nodes: Seen[]) => inspect({ app, browser: false, risk: 'send', title: 't', nodes, truncated: false, on: { role: 'cell', name: 'Folder', keyboard: true } }).details;
+      expect(key([...finder(), ...shown('500').slice(-1)])).not.toEqual(key([...finder(), ...shown('900').slice(-1)]));
+      expect(key(shown('500', [{ id: '0.5', role: 'sheet', name: '' }]))).not.toEqual(key(shown('900', [{ id: '0.5', role: 'sheet', name: '' }])));
+      const loose = (size: string) => shown(size).map((n) => ({ ...n, focused: n.id === '0.1.3' }));
+      expect(key(loose('500'))).not.toEqual(key(loose('900')));
+    }
     const near = (app: string, room: string) => inspect({ app, browser: false, risk: 'caution', title: 't', nodes: finder([], room), truncated: false, on: { id: '0.1.3', role: 'button', name: 'Share' } }).details;
     expect(near('Notes', '1.00')).not.toEqual(near('Notes', '2.00'));
   });
