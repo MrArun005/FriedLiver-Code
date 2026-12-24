@@ -147,7 +147,6 @@ READ_DEADLINE_S = 12
 LOOK_S = 0.03
 QUIET_S = 0.12
 SLOW_READ_S = 0.2  # a read of a window that takes longer is not made twice where its picture shows that nothing moved
-LATE_S = 0.35  # how long a window that reads as before a step is watched for what the step does
 READY_LOOKS = 3
 # A blinking text cursor is a bar no wider than this.
 CURSOR_PX = 4
@@ -1988,6 +1987,9 @@ def picture(w):
         data = None
     if data:
         return g['width'], g['height'], data
+    # Of a window that closed meanwhile there is none, and `import` waits for one until it is stopped, 10 s later.
+    if lib and not geometry(w):
+        return None
     try:
         r = subprocess.run(['import', '-silent', '-window', str(w), '-depth', '8', 'rgba:-'], capture_output=True, timeout=TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
@@ -2545,44 +2547,41 @@ def launch():
     finish({'trusted': True, 'ok': True})
 
 
-def held_still(read, most_s, deadline, look=None, as_before=None):
-    """What `read` (nodes, cut short) gives once the window has held still for QUIET_S, or after `most_s`; at once for 0.
+def held_still(read, most_s, deadline, look=None):
+    """What `read` (nodes, cut short) gives once it has given the same for QUIET_S, or after `most_s`; at once for 0.
     Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one.
 
-    `look` gives the window's picture, in a few milliseconds, where a read asks the app about each of its controls (0.1 s in
-    many, half a second in Calc, one and a half in LibreCAD). So the picture tells when it holds still, and only then is it read
-    again: not at all where a read is slow and nothing was drawn since it began. Without a picture, reads alone tell it.
-
-    `as_before(nodes)`: whether the window reads as it did before the step it is read after. Then what the step does may
-    still be on its way (a dialog that takes a moment), so it is watched for LATE_S, and read once more at the end of that."""
+    Two reads tell that nothing moved, and in a big window each takes half a second (Calc) or one and a half (LibreCAD):
+    most of what a step took. `look` gives the window's picture, in a few milliseconds: where a read is slow, the picture
+    holds still for QUIET_S, the window is read, and its picture is still the same after it. A picture that changed
+    meanwhile (more than a text cursor's blink) means another read; with no picture, two reads as before."""
     began = time.time()
-    until = min(began + most_s, deadline)
+    until = began + most_s
     last = look() if most_s and look else None
     nodes, truncated = read()
     same_since = time.time()
-    slow = same_since - began > SLOW_READ_S
-    still, moved = began, False
-    while last and time.time() < until:
-        now = look()
-        if not now:
-            break
-        if drew(last, now) is not False:
-            last, still, moved = now, time.time(), True
-        elif time.time() - still >= QUIET_S:
-            if slow and not moved:
-                return nodes, truncated
-            if moved or not as_before or not as_before(nodes) or time.time() - began >= LATE_S:
-                # Read again: it moved and holds still now, and the picture must still be this one after it; or the read is a
-                # quick one, and then two of them agree, the second begun QUIET_S after the first or later.
-                last, still = now, time.time()
-                again = read()
-                same_since = time.time()
-                if again[0] == nodes and not moved:
-                    return again
-                (nodes, truncated), moved = again, False
+    if last and same_since - began > SLOW_READ_S:
+        # Nothing was drawn from before this read until after it: only the quiet before it is still to be shown.
+        while time.time() < min(until, deadline):
+            now = look()
+            if not now:
+                break
+            if drew(last, now) is False:
+                if time.time() - began >= QUIET_S:
+                    return nodes, truncated
+                time.sleep(LOOK_S)
                 continue
-        time.sleep(LOOK_S)
-    while most_s and time.time() < until:
+            # It moves: read again only once it has held still.
+            last, still = now, time.time()
+            while time.time() < min(until, deadline) and time.time() - still < QUIET_S:
+                time.sleep(LOOK_S)
+                now = look()
+                if not now or drew(last, now) is not False:
+                    last, still = now or last, time.time()
+            began = time.time()
+            nodes, truncated = read()
+        same_since = time.time()
+    while most_s and time.time() < until and time.time() < deadline:
         time.sleep(LOOK_S)
         looked = time.time()
         again = read()
@@ -2592,13 +2591,6 @@ def held_still(read, most_s, deadline, look=None, as_before=None):
         elif looked - same_since >= QUIET_S:
             break
     return nodes, truncated
-
-
-def mark_of(nodes):
-    """A window's controls as one short mark, for `as_before`: not which of them has the keyboard, which a press moves by itself."""
-    import hashlib  # noqa: PLC0415
-
-    return hashlib.sha1(json.dumps([{k: v for k, v in n.items() if k != 'focused'} for n in nodes]).encode('utf-8', 'surrogatepass')).hexdigest()[:16]
 
 
 def ready(pid, most_s):
@@ -2789,10 +2781,9 @@ def ui_main():
                     walk(root_list[1], '1', 0)
             return nodes, cut_any
 
-        was = ENV.get('FL_UI_WAS')
-        nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None, (lambda now: was == '-' or mark_of(now) == was) if was else None)
+        nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
-        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, **({'mark': mark_of(nodes)} if frm == '-' and not menus else {}), 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
+        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
 
     def described(e, name=None):
         """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
@@ -3402,6 +3393,8 @@ def window_shot(w, file):
         args = ['-window', 'root', '-crop', f'{g["width"]}x{g["height"]}+{g["x"]}+{g["y"]}', '+repage']
     elif quick_shot(w, file):
         finish({'trusted': True, 'ok': True})
+    if not geometry(w):
+        fail('noshot')
     r = x('import', '-silent', *args, file, timeout=20)
     if r.returncode != 0 or not os.path.exists(file):
         fail('noshot')

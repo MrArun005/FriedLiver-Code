@@ -3769,8 +3769,7 @@ export class SystemControl {
       return this.send(exec, signal);
     }
     const settles = cmd === 'read' && exec.args.length === 7;
-    // How long a window is watched is no part of what is asked.
-    const key = JSON.stringify([settles ? exec.args.slice(0, 6) : exec.args, exec.input ?? '', { ...exec.env, FL_UI_WAS: '' }]);
+    const key = JSON.stringify([settles ? exec.args.slice(0, 6) : exec.args, exec.input ?? '', exec.env ?? {}]);
     if (plan.sofar) {
       const had = plan.sofar.get(key);
       if (had) return had;
@@ -4589,7 +4588,7 @@ export class SystemControl {
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
     // Read inside one control (not the menu bar): its text whole, so a long report set into it can be checked back.
     const valueMax = from && !menus ? SYSTEM_LIMITS.uiReadValue : undefined;
-    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; mark?: unknown; window?: unknown; windows?: unknown }>(this.uiExec(args, undefined, valueMax), signal);
+    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(this.uiExec(args, undefined, valueMax), signal);
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
     // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again
     // until it is there, soon at first, for at most 1.4 s.
@@ -4620,8 +4619,6 @@ export class SystemControl {
     let obs = '';
     if (!from && !menus) {
       this.seen.set(app.pid, { title, nodes });
-      if (typeof v.mark === 'string' && /^[0-9a-f]{16}$/.test(v.mark)) this.marks.set(app.pid, v.mark);
-      else this.marks.delete(app.pid);
       this.stale.delete(app.pid);
       if (v.truncated || (v.nodes?.length ?? 0) > SYSTEM_LIMITS.uiNodes) this.cut.add(app.pid);
       else this.cut.delete(app.pid);
@@ -4658,8 +4655,6 @@ export class SystemControl {
 
   private observations = 0;
   private readonly observed = new Map<number, Observation>();
-  /** Linux: what each app's window last read as, whole, in one short mark from the helper (FL_UI_WAS). */
-  private readonly marks = new Map<number, string>();
 
   /** A new observation of an app's window (a whole read): the latest for that app from now on. */
   private observe(pid: number): Observation {
@@ -5256,9 +5251,8 @@ export class SystemControl {
         // The keys and clicks are done: another task may have the screen while this one reads the window (CI 50149793193:
         // a ⌘N held the screen 2 s, most of it this read, while a flight search just asked for waited).
         screenFree?.();
-        // The helper reads until the window holds still (up to 1.5 s). On Linux it watches the window's picture from the
-        // moment it is asked, and longer while the step shows nothing: no pause before it. Elsewhere a short one.
-        await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? (this.platform === 'linux' ? 0 : 80)));
+        // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
+        await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
         const before = this.seen.get(app.pid);
         const was = this.windowsOf.get(app.pid);
         try {
@@ -5785,13 +5779,8 @@ export class SystemControl {
     const known = pin?.known?.length ? pin.known.join(',') : undefined;
     if (this.platform !== 'win') {
       // A read inside one control: its whole text (FL_UI_VALUE_MAX), not the one-line start of it.
-      const long: Record<string, string> = {
-        ...(valueMax ? { FL_UI_VALUE_MAX: String(valueMax) } : {}),
-        // Read until it holds still, after a step: what the window read as before it, so that one that shows no change yet is
-        // watched a little longer. '-': never read, so nobody can tell.
-        ...(this.platform === 'linux' && args[0] === 'read' && args.length === 7 ? { FL_UI_WAS: this.marks.get(Number(args[1])) ?? '-' } : {}),
-      };
-      const env = background || pinned || Object.keys(long).length ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}), ...long } : undefined;
+      const long: Record<string, string> = valueMax ? { FL_UI_VALUE_MAX: String(valueMax) } : {};
+      const env = background || pinned || valueMax ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}), ...long } : undefined;
       const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 + typing };
       this.execPids.set(e, Number(args[1]));
       if (acting) this.actingExecs.add(e);
