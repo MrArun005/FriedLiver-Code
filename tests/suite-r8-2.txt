@@ -1,0 +1,12 @@
+
+ RUN  v5.0.5 /tmp/claude-0/s/765838129018/scratchpad/wt-next/extensions/friedliver-agents
+
+
+ Test Files  71 passed | 4 skipped (75)
+      Tests  1170 passed | 146 skipped (1316)
+   Start at  23:36:39
+   Duration  52.44s (tests 87%, import 11%, transform 1%, setup 1%)
+
+    Isolate  75 workers spawned · ~174ms startup each (spawn + environment, per file)
+             at least ~4.19s faster with isolate: false — reuses workers across files instead of one per file
+

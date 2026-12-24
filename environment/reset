@@ -1,0 +1,14 @@
+#!/bin/sh
+# Closes every app on the test desktop :98 (not its window manager or accessibility bus) and sets LibreOffice's profile aside.
+C=/tmp/claude-0/s/765838129018/scratchpad/ch
+exec 2>/dev/null
+for p in $(ls /proc | grep -E "^[0-9]+$"); do
+  n=$(cat /proc/$p/comm 2>/dev/null)
+  case "$n" in openbox|Xvfb|at-spi*|dbus*|dconf*|python3*|node*|sh|bash|run.sh|reset|gvfs*|xdg-*|MainThread|npm*|esbuild|"") continue;; esac
+  tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "DISPLAY=:98" && kill -9 $p 2>/dev/null
+done
+mkdir -p $C/oldlo; [ -d $C/home/.config/libreoffice ] && mv $C/home/.config/libreoffice $C/oldlo/$(date +%s%N)
+mkdir -p $C/oldaud; for d in /var/tmp/audacity-*; do [ -d "$d" ] && ! pgrep -x audacity >/dev/null && mv "$d" $C/oldaud/$(date +%s%N); done
+# GIMP was killed above with images open: its crash files made the next task's GIMP start behind "18 images were salvaged" (24 Dec).
+mkdir -p $C/oldgimp; for d in $C/home/.config/GIMP/*/backups; do [ -d "$d" ] && mv "$d" $C/oldgimp/$(date +%s%N); done
+exit 0

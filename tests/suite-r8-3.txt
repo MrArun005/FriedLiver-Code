@@ -1,0 +1,20 @@
+
+ RUN  v5.0.5 /tmp/claude-0/s/765838129018/scratchpad/wt-next/extensions/friedliver-agents
+
+fatal: expected 'acknowledgments', received 'packfile'
+warning: push negotiation failed; proceeding anyway with push
+fatal: expected 'acknowledgments', received 'packfile'
+warning: push negotiation failed; proceeding anyway with push
+fatal: expected 'acknowledgments', received 'packfile'
+warning: push negotiation failed; proceeding anyway with push
+fatal: expected 'acknowledgments', received 'packfile'
+warning: push negotiation failed; proceeding anyway with push
+
+ Test Files  72 passed | 3 skipped (75)
+      Tests  2555 passed | 89 skipped (2644)
+   Start at  23:37:32
+   Duration  58.73s (tests 89%, import 9%, transform 1%, setup 1%)
+
+    Isolate  75 workers spawned · ~152ms startup each (spawn + environment, per file)
+             at least ~3.64s faster with isolate: false — reuses workers across files instead of one per file
+
