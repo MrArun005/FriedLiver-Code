@@ -219,7 +219,10 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   trackpad swipe does: ⌃↑ (Mission Control), ⌃↓ (the app's windows), ⌃← and ⌃→ (the Space on either side).
 - **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
   system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
-  (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
+  (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before. Text goes into such a
+  panel without the system where the panel takes it so: as key events to the process that draws it, else put in at the
+  cursor through Accessibility (told by the first character, read back). Neither can reach another program. Only a panel
+  that takes neither, and single keys (Return, ⌘⇧G), still go through the system.
 - **Typing never goes on into a prompt**: what has the keyboard is looked at before every character that goes through
   the system (Windows and Linux: all typed as keys; the Mac: into sheets and Open or Save panels; elsewhere there the
   text is posted to the app's own process, which no other app gets, and is checked every 10 events). A password field
@@ -232,7 +235,8 @@ Start, dragging a file from one app into another) and in apps that draw themselv
     into it. A helper that freezes in that step is ended within about a second.
   - **What can still go astray**: the characters on their way in the moment something takes the keyboard. On Linux that is
     one, into a password field of the app's own window, or anywhere while the person holds a modifier key (xdotool
-    types then). On Windows and the Mac the look and the key are two steps, so one character can go to what came up between
+    types then). On Windows, and on the Mac for what goes through the
+    system, the look and the key are two steps, so one character can go to what came up between
     them, and more if the system or the app is late to say that the keyboard moved. LibreOffice's sheets are asked only
     whether the window still has the keyboard (asking about its controls while a cell is typed in crashes it).
   - **An app that answers nothing** (Linux: a GTK dialog opened from inside AT-SPI's press) is asked once more; then only

@@ -847,15 +847,51 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
     return true
 }
 
+/// How text gets into a panel another process draws, found out with its first character: key events to the process that
+/// draws it, or put in at the cursor through Accessibility. Neither can reach another program, whatever comes up. Only a
+/// panel that takes neither gets events through the system, which go to whatever has the keyboard at that moment.
+enum PanelWay {
+    case toOwner(pid_t)
+    case insert(AXUIElement)
+    case system
+}
+var panelWay: PanelWay? = nil
+
+/// For the answer of a text that was stopped: which way it went into the panel.
+func panelWayName() -> String {
+    guard let way = panelWay else { return "" }
+    switch way {
+    case .toOwner: return " (into the panel by its own process)"
+    case .insert: return " (into the panel at the cursor)"
+    case .system: return " (into the panel through the system)"
+    }
+}
+
+/// Whether what was just typed is in the field, with the cursor after it: waited for, 0.7 s at most.
+func arrived(_ element: AXUIElement, _ want: TypedField) -> Bool {
+    let soFar = want.before + want.typed
+    let end = (soFar as NSString).length
+    for _ in 0..<14 {
+        usleep(50_000)
+        let now: String = attribute(element, kAXValueAttribute as String) ?? ""
+        let raw: AXValue? = attribute(element, kAXSelectedTextRangeAttribute as String)
+        guard let spot = raw else { continue }
+        var range = CFRange()
+        if AXValueGetValue(spot, .cfRange, &range) && range.location == end && now.lowercased().hasPrefix(soFar.lowercased()) { return true }
+    }
+    return false
+}
+
 /// Text as key events to that app only: up to 20 UTF-16 units an event (the most one event carries), a
-/// newline as the Return key.
+/// newline as the Return key. `front`: into a panel (PanelWay), a character at a time.
 func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
     var chunk: [UniChar] = []
     var chunkCount = 0
     var sent = 0
     let secureBefore = IsSecureEventInputEnabled()
-    func send(_ code: CGKeyCode, _ units: [UniChar], _ count: Int) -> Bool {
+    /// Whether the next event may go.
+    func looked() -> Bool {
         // Never into another app: an event through the system goes to whatever has the keyboard at that moment, so it is
         // looked at before each one. One posted to the app cannot reach another: there every 10 events is enough. A
         // password prompt, which can be the app's own too, is looked for before every event either way.
@@ -866,6 +902,9 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
         if passwordPrompt(pid, system: front, before: secureBefore) { typingLost = "a password prompt came up"; return false }
         // FriedLiver stopped this helper: between two characters, so that no key is left down.
         if stopAsked != 0 { exit(143) }
+        return true
+    }
+    func strike(_ code: CGKeyCode, _ units: [UniChar], to: pid_t, system: Bool) -> Bool {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -874,12 +913,61 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        deliver(marked(down), to: pid, system: front)
+        deliver(marked(down), to: to, system: system)
         usleep(6_000)
-        deliver(marked(up), to: pid, system: front)
-        typedCount += count
+        deliver(marked(up), to: to, system: system)
         usleep(10_000)
         return true
+    }
+    /// The first character into a panel: true when it went in without the system, and the rest goes the same way.
+    func firstIntoPanel(_ units: [UniChar], _ text: String) -> Bool {
+        panelWay = .system
+        let focused: AXUIElement? = attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as String)
+        guard let field = focused, let want = typedField(field, text) else { return false }
+        if isSecure(field) { typingLost = "a password field has the keyboard"; return false }
+        var owner: pid_t = 0
+        if AXUIElementGetPid(field, &owner) == .success && owner > 0 {
+            if strike(0, units, to: owner, system: false) && arrived(field, want) {
+                panelWay = .toOwner(owner)
+                return true
+            }
+        }
+        if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success && arrived(field, want) {
+            panelWay = .insert(field)
+            return true
+        }
+        return false
+    }
+    func intoPanel(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
+        let isReturn = units.isEmpty
+        let text = String(decoding: units, as: UTF16.self)
+        if panelWay == nil && !isReturn {
+            if firstIntoPanel(units, text) { return true }
+            // That took a moment: what has the keyboard is looked at again before anything goes through the system.
+            if typingLost != nil || !looked() { return false }
+        }
+        if let way = panelWay {
+            if case .toOwner(let owner) = way {
+                if isReturn { panelWay = nil }
+                return strike(code, units, to: owner, system: false)
+            }
+            if case .insert(let field) = way, !isReturn {
+                let went = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+                usleep(5_000)
+                return went
+            }
+        }
+        // A Return can move the keyboard on: the way is found out again for what has it then.
+        if isReturn { panelWay = nil }
+        let went = strike(code, units, to: pid, system: true)
+        usleep(30_000)
+        return went
+    }
+    func send(_ code: CGKeyCode, _ units: [UniChar], _ count: Int) -> Bool {
+        if !looked() { return false }
+        let went = front ? intoPanel(code, units) : strike(code, units, to: pid, system: false)
+        if went { typedCount += count }
+        return went
     }
     func flush() -> Bool {
         if chunk.isEmpty { return true }
@@ -1665,7 +1753,7 @@ case "type":
     signal(SIGTERM) { _ in stopAsked = 1 }
     if !typeText(value, to: pid, system: system) {
         guard let why = typingLost else { finish(["trusted": true, "error": "the key events could not be made", "typed": typedCount, "of": value.count]) }
-        finish(["trusted": true, "error": "\(why), so typing stopped after \(typedCount) of \(value.count) characters: the text is not all typed", "typed": typedCount, "of": value.count])
+        finish(["trusted": true, "error": "\(why), so typing stopped after \(typedCount) of \(value.count) characters: the text is not all typed\(panelWayName())", "typed": typedCount, "of": value.count])
     }
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
     // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the

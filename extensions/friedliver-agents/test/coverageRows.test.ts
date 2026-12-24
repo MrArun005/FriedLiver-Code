@@ -1,6 +1,6 @@
 // The coverage suite's rows (coverageRows.ts): a task that only checked an approval card is never reported as "works".
 import { describe, expect, it } from 'vitest';
-import { askedOnly, callKey, coverageSummary, looksOnly, pointIn, rowResult } from './coverageRows';
+import { askedOnly, callKey, coverageSummary, looksOnly, pickOf, pointIn, rowResult } from './coverageRows';
 
 describe('callKey', () => {
   it('is the same whatever order the fields were written in', () => {
@@ -9,6 +9,18 @@ describe('callKey', () => {
   it('differs when a value differs', () => {
     expect(callKey({ tool: 'system_ui_point', at: 'pointer', action: 'click' })).not.toBe(callKey({ tool: 'system_ui_point', at: 'pointer', action: 'double_click' }));
     expect(callKey({ x: 1, y: 2 })).not.toBe(callKey({ x: 2, y: 1 }));
+  });
+});
+
+describe('pickOf', () => {
+  it('reads the tasks, and how many times each is run', () => {
+    expect(pickOf('')).toEqual({ times: 1 });
+    expect(pickOf('1')).toEqual({ times: 1 });
+    expect(pickOf('typing stops')).toEqual({ pick: /typing stops/i, times: 1 });
+    expect(pickOf('the Go to sheet x8')).toEqual({ pick: /the Go to sheet/i, times: 8 });
+    expect(pickOf('1 x3')).toEqual({ times: 3 });
+    expect(pickOf('Go to x500').times).toBe(20);
+    expect(pickOf('max5')).toEqual({ pick: /max5/i, times: 1 });
   });
 });
 
