@@ -235,7 +235,7 @@ Start, dragging a file from one app into another) and in apps that draw themselv
     types then). On Windows and the Mac the look and the key are two steps, so one character can go to what came up between
     them, and more if the system or the app is late to say that the keyboard moved. LibreOffice's sheets are asked only
     whether the window still has the keyboard (asking about its controls while a cell is typed in crashes it).
-  - **Read back on Linux**: the field must hold the text where it was typed, not merely a copy that was there before; a
+  - **Read back** (all systems, one rule: `src/shared/typedCheck.ts`, and the Linux helper's own copy): the field must hold the text where it was typed, not merely a copy that was there before; a
     character that is not in it fails the step, by name. What the app writes its own way (commas in a number, a spelling
     put right, a smiley) is no failure, and the answer shows it. A character on no key of the layout is given a spare
     key while the app takes it.

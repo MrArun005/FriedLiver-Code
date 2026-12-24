@@ -5,6 +5,7 @@
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { PS, PS_LOADER, SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
+import { TYPED_CASES } from './typedCases';
 import { checkTyped, flatLines, holdsTyped, missingFrom } from '../src/shared/typedCheck';
 
 const signal = new AbortController().signal;
@@ -64,6 +65,16 @@ describe('checkTyped: what a field read before and after typing says', () => {
   it('cannot tell without both reads (a field with no value or text, or a Mac helper that sends none)', () => {
     expect(checkTyped(undefined, 'x', 'x')).toEqual({ kind: 'unknown' });
     expect(checkTyped('x', null, 'x')).toEqual({ kind: 'unknown' });
+  });
+
+  it('a character lost in the middle is told; what the app writes its own way is not', () => {
+    for (const c of TYPED_CASES) {
+      const { kind } = checkTyped(c.before, c.after, c.typed, c.at);
+      // "123,456" after 56 was typed at "1,234": either word is true.
+      expect(kind === 'ok' || (kind === 'rewritten' && c.is === 'in') ? 'in' : kind, `${c.typed} in ${c.before}: ${c.after}`).toBe(c.is);
+    }
+    // Without the cursor's place too, but for a run of one letter, where a letter typed over would look the same.
+    for (const c of TYPED_CASES.filter((c) => c.is === 'wrong' && c.before !== 'aaaa')) expect(checkTyped(c.before, c.after, c.typed).kind, c.after).toBe('wrong');
   });
 
   it('the pieces', () => {
@@ -141,6 +152,19 @@ describe('typing on Windows is read back', () => {
     expect(calls.map((c) => c.call)).not.toContain('PtRetype');
   });
 
+  it('a number the field writes its own way is no error, and is not set back to what was typed', async () => {
+    const { sys, calls } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '1,234,567', at: [0, 0], settable: true }) }, () => '1,234,567');
+    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: '1234567' })).run(signal);
+    expect(said).toMatch(/^Typed 7 characters in notepad; read back, the field shows “1,234,567” there: the app changed how it is written/);
+    expect(calls.map((c) => c.call)).not.toContain('PtRetype');
+  });
+
+  it('text that ends with Return, typed as keys, is not judged by what the field holds after it was sent', async () => {
+    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '', settable: true }) }, () => 'hello');
+    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'hello\n' })).run(signal);
+    expect(said).toMatch(/^Typed 6 characters in notepad, not read back: it ends with Return/);
+  });
+
   it('a fix the field refuses (it changed since): said, not retried', async () => {
     const { sys, calls } = notepad(
       {
@@ -157,6 +181,35 @@ describe('typing on Windows is read back', () => {
   it('a field that could not be read is not checked this way (as before)', async () => {
     const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: null, after: null, settable: false }) }, () => 'Hello from Maya');
     expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal)).toMatch(/^Typed 15 characters in notepad\. Take a new screenshot/);
+  });
+});
+
+describe('typing on the Mac is read back', () => {
+  const typed = async (text: string, back: object) => {
+    const sys = new SystemControl({
+      platform: 'darwin',
+      home: '/nonexistent-home',
+      shotsBase: os.tmpdir(),
+      appDirs: [],
+      uiHelper: '/app/bin/friedliver-ui',
+      uiSettleMs: 0,
+      run: async (e): Promise<ExecResult> => {
+        if (!e.file.endsWith('friedliver-ui')) return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Applications/Notes.app' }], windows: [] }), stderr: '' };
+        const answer = e.args[0] === 'type' ? back : e.args[0] === 'read' ? { title: 'W', nodes: [{ id: '0', role: 'window', name: 'W' }, { id: '0.0', role: 'text field', name: 'To', value: 'x' }] } : { role: 'text field', name: 'To', secure: false };
+        return { code: 0, stdout: `${JSON.stringify({ trusted: true, ok: true, ...answer })}\n`, stderr: '' };
+      },
+    });
+    return (await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
+  };
+  it('a character lost in the middle is never "Typed"', async () => {
+    for (const c of TYPED_CASES.filter((c) => c.is === 'wrong')) expect(await typed(c.typed, { before: c.before, after: c.after, at: c.at }), c.after).toMatch(/^Typed \d+ characters in Notes, but read back the field shows /);
+    expect(await typed('1200.50', { before: '', after: '120.50', at: [0, 0] })).toContain('shows “120.50” where “1200.50” was typed (“0” did not arrive)');
+  });
+  it('all of it there, or written the app\'s own way, is no error', async () => {
+    expect(await typed('Dear Sam,', { before: '', after: 'Dear Sam,', at: [0, 0] })).toMatch(/^Typed 9 characters in Notes, and read back: the field holds them/);
+    expect(await typed('1234567', { before: '', after: '1,234,567', at: [0, 0] })).toMatch(/^Typed 7 characters in Notes; read back, the field shows “1,234,567” there/);
+    // A field that does not say what it holds: as before.
+    expect(await typed('hello', {})).toMatch(/^Typed 5 characters in Notes\./);
   });
 });
 

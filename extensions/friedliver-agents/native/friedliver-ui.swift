@@ -697,8 +697,8 @@ func takesText(_ e: AXUIElement) -> Bool {
     return AXUIElementIsAttributeSettable(e, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue && role != "AXCheckBox" && role != "AXSlider" && role != "AXRadioButton"
 }
 
-/// Inside a web page: its fields say what they hold late (CI: excalidraw read one character short), so typed text is not
-/// checked there.
+/// Inside a web page: its fields say what they hold late (CI: excalidraw read one character short), so nothing is typed
+/// again there, and what it holds is waited for longer.
 func inWebPage(_ e: AXUIElement) -> Bool {
     var up: AXUIElement? = e
     for _ in 0..<40 {
@@ -711,15 +711,49 @@ func inWebPage(_ e: AXUIElement) -> Bool {
 
 /// What the focused field should hold once `value` is typed: its text with the selection replaced, as the text before
 /// it, the typed text and the text after it. Nil when the field does not say (no string value or selection), the text
-/// has a newline (Return can send or move on), or the field is long.
-struct TypedField { let before: String; let typed: String; let after: String }
+/// ends with a newline or has one for a field of one line (Return can send or move on), or the field is long.
+struct TypedField { let before: String; let typed: String; let after: String; let selected: String }
 func typedField(_ element: AXUIElement?, _ value: String) -> TypedField? {
-    guard let e = element, !value.contains("\n"), let text: String = attribute(e, kAXValueAttribute as String), (text as NSString).length < 200_000,
+    guard let e = element, !value.hasSuffix("\n"), !value.hasSuffix("\r"), let text: String = attribute(e, kAXValueAttribute as String), (text as NSString).length < 200_000,
           let raw: AXValue = attribute(e, kAXSelectedTextRangeAttribute as String) else { return nil }
     var range = CFRange()
     guard AXValueGetValue(raw, .cfRange, &range), range.location >= 0, range.length >= 0, range.location + range.length <= (text as NSString).length else { return nil }
     let ns = text as NSString
-    return TypedField(before: ns.substring(to: range.location), typed: value, after: ns.substring(from: range.location + range.length))
+    return TypedField(before: ns.substring(to: range.location), typed: value, after: ns.substring(from: range.location + range.length), selected: ns.substring(with: NSRange(location: range.location, length: range.length)))
+}
+
+/// What the field held before the typing and holds now, and where it was typed, for FriedLiver to judge (typedCheck.ts):
+/// whether all of it is there, and what the field shows if not. Waits a moment for a field that is late to say (a web
+/// page's). Of a long text, what is the same well before and after that place is left out.
+func readBack(_ element: AXUIElement, _ want: TypedField, late: Bool) -> [String: Any] {
+    let soFar = (want.before + want.typed).lowercased()
+    let whole = soFar + want.after.lowercased()
+    var now: String = attribute(element, kAXValueAttribute as String) ?? ""
+    var same = 0
+    for _ in 0..<(late ? 30 : 10) {
+        let lower = now.lowercased()
+        if lower == whole { break }
+        // More after it is an address bar's completion, or a bracket closed: it has arrived.
+        if lower.hasPrefix(soFar) && lower.count >= whole.count { break }
+        // Held still for a while (a page can be late by a second), it has said its last.
+        if same >= (late ? 15 : 3) { break }
+        usleep(100_000)
+        let next: String = attribute(element, kAXValueAttribute as String) ?? ""
+        same = next == now ? same + 1 : 0
+        now = next
+    }
+    let head = want.before as NSString
+    let tail = want.after as NSString
+    let after = now as NSString
+    var cut = max(0, head.length - 1000)
+    if cut > 0 && !now.hasPrefix(head.substring(to: cut)) { cut = 0 }
+    var rest = max(0, tail.length - 1000)
+    if rest > 0 && (after.length < cut + rest || !now.hasSuffix(tail.substring(from: tail.length - rest))) { rest = 0 }
+    let start = head.length - cut
+    let kept = head.substring(from: cut) + want.selected + tail.substring(to: tail.length - rest)
+    let shown = after.substring(with: NSRange(location: cut, length: max(0, after.length - cut - rest)))
+    if (kept as NSString).length > 20_000 || (shown as NSString).length > 20_000 { return [:] }
+    return ["before": kept, "after": shown, "at": [start, start + (want.selected as NSString).length]]
 }
 
 /// What of the typed text is not in the field yet ("" when all of it is), or nil when the field holds something else
@@ -1624,7 +1658,9 @@ case "type":
         finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + movedFirst])
     }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
-    let expected = inWebPage(focused) ? nil : typedField(focused, value)
+    let kind: String = attribute(focused, kAXRoleAttribute as String) ?? ""
+    let expected: TypedField? = kind != "AXTextArea" && value.contains("\n") ? nil : typedField(focused, value)
+    let late = inWebPage(focused)
     let system = throughSystem(app, pid)
     signal(SIGTERM) { _ in stopAsked = 1 }
     if !typeText(value, to: pid, system: system) {
@@ -1638,15 +1674,18 @@ case "type":
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
-        usleep(300_000)
-        var missing = missingPart(element, want)
+        usleep(late ? 100_000 : 300_000)
+        var missing: String? = late || value.contains("\n") ? nil : missingPart(element, want)
         if let rest = missing, !rest.isEmpty {
             if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed", "typed": max(0, value.count - rest.count), "of": value.count]) }
             usleep(300_000)
             missing = missingPart(element, want)
         }
-        // nil: the app made something else of it (a completion, formatting), which cannot be judged from here.
+        // nil: something else is there (a character lost in the middle, a completion, formatting): FriedLiver judges that.
         if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end", "typed": max(0, value.count - rest.count), "of": value.count]) }
+        // Gone once typed (a field that closed, a search that moved on): nothing left to read.
+        let there: String? = attribute(element, kAXValueAttribute as String)
+        if there != nil { finish(["trusted": true, "ok": true].merging(readBack(element, want, late: late)) { $1 }) }
     }
     finish(["trusted": true, "ok": true])
 
