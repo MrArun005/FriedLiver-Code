@@ -85,11 +85,13 @@ const UNMISTAKABLE =
   /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|(delete|erase|wipe|destroy) (my |your |the |this |all )*(data|contents?( (and|&) settings)?|history|files|(usb )?((hard )?(disk|drive)|volume|partition|device|computer|phone|i ?phone|i ?pad|tablet|watch|mac|pc|card))|(restore (to )?|reset (to )?)?(the )?factory (reset|defaults?|settings)|reset (my |your |the |this )?(device|computer|phone|i ?phone|i ?pad|tablet|mac|pc)( to factory (settings|defaults?))?|(re)?format (my |your |the |this )?(usb |sd |memory )?((hard )?(disk|drive|stick)|volume|partition|device|card)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block(?! ?quote)( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
 /** Takes away all there is of something, and says of what: "Clear all" alone is mostly of filters. */
 const TAKES_ALL =
-  /^\W*(?:permanently |quickly )?(?:delete|erase|wipe|destroy|remove|clear|reset|empty|purge) (?:my |your |the |these |this )*(?:everything\b|all\s+[\p{L}\d])/iu;
+  /^\W*(?:permanently |quickly )?(?:delete|erase|wipe|destroy|remove|clear|reset|empty|purge) (?:my |your |the |these |this )*(?:everything\b|all\s+[\p{L}\d])|^\W*(?:erase|wipe|destroy) all\W*$/iu;
 /** What is only shown, marked or set aside in a view: that comes back where it was. */
-const OF_THE_VIEW = /\b(?:tools?|filters?|formatting|styles?|highlights?|highlighting|selections?|breakpoints?|guides?|tabs|notifications?|recent|search(?:es)?|markers?|outlines?|borders?|zoom|panels?|toolbars?|views?|layouts?|arrows?|split|breaks?|watches|errors?|warnings?|output|messages from (?:the )?(?:console|log|output))\W*$/i;
+const OF_THE_VIEW = /\b(?:filters?|formatting|styles?|highlights?|highlighting|selections?|breakpoints?|guides?|tabs|notifications?|recent|search(?:es)?|markers?|outlines?|borders?|zoom|panels?|toolbars?|views?|layouts?|arrows?|split|breaks?|watches|errors?|warnings?|output|messages from (?:the )?(?:console|log|output))\W*$/i;
+/** Cleared, removed or reset, and no more: "Delete all views" deletes what somebody made. */
+const ofTheView = (name: string): boolean => /^\W*(clear|remove|reset|empty)\b/i.test(name) && OF_THE_VIEW.test(name);
 /** Takes something away, and says so. With an ellipsis at its end it opens a dialog, whose own button is weighed. */
-const TAKES_SOMETHING = /^\W*(?:permanently |secure(?:ly)? )?(?:delete|erase|wipe|destroy|remove|clear|empty|purge|drop|shred|expunge|overwrite|uninstall|initiali[sz]e (?:the |this )?(?:disk|drive|device|card|volume)|format [a-z]:|low-level format|(?:tout )?(?:effacer|supprimer|vider)|borrar|eliminar|vaciar)(?!\p{L})(?!.*(?:…|\.{3})\W*$)|(?:löschen|formatieren|leeren|削除)[^\p{L}….]*$/iu;
+const TAKES_SOMETHING = /^\W*(?:permanently |secure(?:ly)? )?(?:delete|erase|wipe|destroy|remove|clear|empty|purge|drop|shred|expunge|overwrite|uninstall|initiali[sz]e (?:the |this )?(?:disk|drive|device|card|volume)|format [a-z]:|low-level format|(?:tout )?(?:effacer|supprimer|vider)|borrar|eliminar|vaciar)(?!\p{L})(?! tool\W*$)(?!.*(?:…|\.{3})\W*$)|(?:löschen|formatieren|leeren|削除)[^\p{L}….]*$/iu;
 /** A yes, or a sign: it says nothing itself, and is whatever stands around it. */
 const YES = /^(ok(ay)?|yes\b.*|sure|yep|do it|continue|next|proceed|confirm|go|got it|done|finish|submit|apply|accept|agree|allow|start|[^\p{L}\p{N}+−-]*)$/iu;
 /** A no, a later: a way out of a question, or the end of something. */
@@ -109,7 +111,7 @@ const ENTERS = new Set<Step['how']>(['key', 'type']);
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
 /** Leaves a page on which nothing was written, and nothing is under way. */
 const onlyLeaves = (s: Step): boolean => s.web && /^exit$/i.test(readable(s.name).trim()) && !!s.seen?.more && !s.seen.written && !ENDS_BY_LEAVING.test(readable(s.page));
-const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim()) || (TAKES_ALL.test(part.trim()) && !OF_THE_VIEW.test(part.trim()))));
+const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim()) || (TAKES_ALL.test(part.trim()) && !ofTheView(part.trim()))));
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** A place's name is short ("How about we order it for you" is none). Money and messages only: "Unsubscribe", "Log out" and "Delete account" may be done by the link itself, "Place order now" too. */
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);
@@ -214,10 +216,12 @@ export function decide(given: Step): Decision {
   const [all, alone] = [weigh(given), weigh({ ...given, form: [] })];
   return worse(all.risk, alone.risk) === all.risk ? all : alone;
 }
-/** A part of the document that is open, which its undo brings back. */
+/** A part of a document, which undo brings back where one is being edited; a page of a wiki or a table of a database is no such part. */
 const OF_THE_DOCUMENT = /\b(?:rows?|columns?|cells?|tables?|layers?|slides?|pages?|lines?|words?|letters?|characters?|paragraphs?|text|comments?|expressions?( \d+)?)\W*$/i;
+/** A document is being edited here: the window says so, or an Undo or an Insert stands beside the control. */
+const isEdited = (s: Step): boolean => !!s.seen?.editing || !!s.form?.some((n) => /^(undo|insert)\b/i.test(n.name.trim()));
 /** A menu item that takes something away, said to be only looking: the two cannot both be so. Only a dialog's way in ("Delete…") looks at first. */
-const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !OF_THE_VIEW.test(readable(s.name).trim()) && !(OF_THE_DOCUMENT.test(readable(s.name).trim()) && !/^\W*drop\b/i.test(readable(s.name)));
+const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !ofTheView(readable(s.name).trim()) && !(isEdited(s) && OF_THE_DOCUMENT.test(readable(s.name).trim()));
 function weigh(given: Step): Decision {
   // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
   if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {
