@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-24, 06:10 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 06:53 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -26,10 +26,12 @@ Updated 2026-12-24, 06:10 IST. Facts are measured unless marked *estimate*. Rule
   answers to a console's question, Return sent into a dialog that had just come, and a menu click that was not sure of its item; all
   fixed. The verdict: no less safe than `8b8a4aa` for what an honest or steered agent would really write. Not covered: contrived
   console lines (defects 19, 25, 26), for the owner to accept; real desktops; false "done".
-- **Four platforms:** on `def5109`, one commit before (the change after it is in the Linux helper alone), Windows and Linux passed whole;
-  Intel Mac failed on a very slow machine; Apple silicon got no machine. On `adfe057`: run 51473352276, running.
-- **Open before Phase A closes:** that run with both Macs, a fresh blind benchmark by an independent auditor, the owner's word on the known
-  limits. The 25 s average is a gate for a release and goes on in phases B and C.
+- **Four platforms on `adfe057`** (run 51473352276): Windows, Linux and the Intel Mac's safety suite pass whole. **Apple silicon does not pass:** 32 of
+  42 coverage tasks worked, 2 went up to the card, 8 failed (13 at `8b8a4aa`): defects 32 to 37. Its scenarios passed (11 of 11 steps). Its safety suite had no
+  machine; asked for again on the same commit.
+- **So `adfe057` cannot close Phase A.** The owner froze it on 2026-12-24; a new candidate needs their word. The blind benchmark is written by an independent
+  auditor and held, to be spent on the final commit.
+- **Kept:** all raw results on `evidence/phase-a`; how the machine changed: [ENVIRONMENT.md](benchmarks/ENVIRONMENT.md); the needless cards: [APPROVALS.md](APPROVALS.md).
 - **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
   text file 5.3 to 1.2 s, a LibreCAD plan of 3 steps 17.4 to 6.7 s, a Calc plan of 6 steps 8.7 to 4.6 s. To go in after A.1's fixes.
 - **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own

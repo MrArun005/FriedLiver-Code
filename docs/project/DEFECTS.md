@@ -34,4 +34,11 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 28 | Benchmark machine: GIMP's crash files from earlier runs put "18 images were salvaged" before the next task (`gimp-scale` in the run of 24 December, `across-photo-and-note` later). They are set aside between tasks now, for every version measured from here on | the test desktop | Fixed; older runs had it |
 | 29 | Select all and type over a small field (a number box, a name to change) is asked for as if it were a document: 15 of 46 needless cards on `adfe057`, 5 of 34 on `49c4aef`; the agent worked that way more often | old rule | Open, phase C. Safe |
 | 30 | On Linux FriedLiver took Dia, the diagram editor, for the browser of that name and refused to draw in it | to `7b0c195` | Fixed in `def5109` |
-| 31 | The Intel Mac's safety suite failed 5 of 27 on `def5109`, on a machine about 7 times slower than usual: FriedLiver's helper ran out of time and says only that it "failed" | CI | To pass on the final commit |
+| 31 | The Intel Mac's safety suite failed 5 of 27 on `def5109`, on a machine about 7 times slower than usual; FriedLiver's helper ran out of time and says only that it "failed" | CI | Passes on `adfe057`; the message still to be made clear |
+| 32 | Mac: a tab or window of Safari's closes with no card, whatever is written in the page: its window says "not edited" | `8b8a4aa` to `adfe057` | Fixed on `fix/browser-tab-asks`, not in the candidate |
+| 33 | Mac (Apple silicon): naming a new folder and renaming a file in Finder are refused, "nothing that takes text has the keyboard" | `8b8a4aa` to `adfe057` | Open. Safe, does not work |
+| 34 | Mac (Apple silicon): sending a chosen file from a page in Safari is refused, the page "can't be read" | `adfe057`; at `8b8a4aa` it stopped earlier | Open. Safe, does not work |
+| 35 | Mac (Apple silicon): the text of a drawn button is not read from the picture | `8b8a4aa` to `adfe057` | Open |
+| 36 | Mac (Apple silicon): the Trash in the Dock was clicked and no window opened; it opened at `8b8a4aa` | `adfe057` | Open: a fault of now, or chance |
+| 37 | CI's Mac runs no Notification Center: two coverage tasks cannot be done there | CI | Open: not a pass, and not the product's fault |
+| 38 | On branches without PR #112 the coverage step says "41 passed" where 8 of 42 tasks failed; only its result file tells | CI, tests | Open: goes with PR #112 |
