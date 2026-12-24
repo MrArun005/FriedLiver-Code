@@ -358,8 +358,6 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
     refused && `FriedLiver stopped ${refused}, because it could not tell what it would do.`,
     later && `${later} was not allowed once, and other steps there were allowed later. Look whether one of them did it.`,
     mails('asked') && `FriedLiver asked ${mails('asked')} to send a mail, and could not confirm that it was submitted. Look for it in Sent.`,
-    mails('waiting') && `A mail is in the Outbox of ${mails('waiting')}: it was not seen to go out.`,
-    mails('failed') && `${mails('failed')} said that a mail was not sent.`,
     undone.length > 0 && `FriedLiver could not confirm these steps: ${undone.slice(0, 3).join('; ')}${undone.length > 3 ? `; and ${undone.length - 3} more` : ''}.`,
     turn.still && !turn.undone?.some((d) => d.unsure && plainName(d.app) === plainName(turn.still!.replace(/^app:/, ''))) && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
   ].filter(Boolean);
