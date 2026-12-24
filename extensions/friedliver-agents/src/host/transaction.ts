@@ -66,6 +66,8 @@ const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (orde
 const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b/i;
 /** A page's file box, once a file is in it: "Choose file: report.pdf". */
 const CHOSEN = /^(?:choose|browse|select|upload)(?: (?:an?|the|your))? ?files?\b[^:]*:\s*(\S.*\.\w{1,8})\s*$/i;
+/** The file a page's file box holds, by its button's name: Safari calls it by the file's name alone ("report.pdf"). */
+const fileIn = (name: string, safari: boolean): string | undefined => (CHOSEN.exec(name)?.[1] ?? (safari ? /^\s*([^/\\:]{1,150}\.[a-z0-9]{1,8})\s*$/i.exec(name)?.[1] : undefined))?.trim();
 /** What browsers put after a page's title. */
 const BROWSER_NAME = /\s[-–—|]\s(google chrome|chromium|mozilla firefox|firefox|microsoft edge|brave|safari|opera|vivaldi)$/i;
 /** Who a form goes to, where only words say it. */
@@ -208,9 +210,11 @@ export function settled(was: readonly string[], now: readonly string[]): string[
   }, out);
 }
 
+/** The browser's own field for the address: "Address and search bar", and Safari's "smart search field". */
+const ADDRESS_BAR = /\baddress\b|^smart search field$/i;
 function addressOf(nodes: readonly Seen[]): string {
   const page = nodes.find(isPage);
-  const bar = page && nodes.find((n) => !within(n.id, page.id) && /\baddress\b/i.test(n.name) && n.value);
+  const bar = page && nodes.find((n) => !within(n.id, page.id) && ADDRESS_BAR.test(n.name) && n.value);
   return bar ? bar.value!.split(/[?#]/)[0] : '';
 }
 
@@ -421,10 +425,12 @@ export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
  */
 function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string): { to: string; shows: string[] } | undefined {
   const to = addressOf(nodes);
-  const bar = nodes.find((n) => !within(n.id, page.id) && /\baddress\b/i.test(n.name) && n.value)?.value ?? '';
+  const field = nodes.find((n) => !within(n.id, page.id) && ADDRESS_BAR.test(n.name) && n.value);
+  const bar = field?.value ?? '';
+  const safari = /^smart search field$/i.test(field?.name ?? '');
   if (!to || /[?@#]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my )?file)?\W*$/i.test(send.name)) return undefined;
   const inPage = nodes.filter((n) => n !== page && within(n.id, page.id));
-  const chosen = inPage.filter((n) => /button$/.test(n.role) && CHOSEN.test(n.name));
+  const chosen = inPage.filter((n) => /button$/.test(n.role) && fileIn(n.name, safari));
   if (chosen.length !== 1 || !within(send.id, page.id)) return undefined;
   const called = [...new Set([title, page.name].map((t) => oneLine(bareTitle(t)).replace(BROWSER_NAME, '')).filter(Boolean))];
   if (called.some((t) => t.length > 150 || cutShort(t, 160))) return undefined;
@@ -443,8 +449,11 @@ function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string): 
     // Something with no name that is no plain part of a page may be a box the page draws itself.
     else if (!/^(group|section|form|paragraph|list|list item|table|row|cell|separator|pane|region|article|text|heading|static text|label)$/.test(n.role)) return undefined;
   }
+  // Safari can show the site alone, and a password box is never read on the Mac: what is not known of either is said.
+  if (safari && !bar.replace(/^\w+:\/\//, '').includes('/')) words.push('Safari shows only the site, not the whole address of the page');
+  if (safari && !inPage.some((n) => FIELD.test(n.role)) && inPage.some((n) => /\b(password|passcode|pin)\b/i.test(n.name))) words.push('There may be a password box: FriedLiver never reads one, so it can’t say if it is empty');
   const shown = [...new Set(words)];
-  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, `File: ${CHOSEN.exec(chosen[0].name)![1].trim()}`, ...shown] };
+  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, `File: ${fileIn(chosen[0].name, safari)}`, ...shown] };
 }
 
 function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {

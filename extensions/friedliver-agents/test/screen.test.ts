@@ -289,9 +289,9 @@ describe('OCR inside a named control', () => {
 
 describe('a button drawn in a page that is only a picture', () => {
   /** Edge with a page that shows a canvas alone: the page is named, nothing in it is. */
-  function drawn(first: string[], effect?: 'reversible', more: object[] = []) {
+  function drawn(first: string[], effect?: 'reversible', more: object[] = [], there: object = { role: 'text area', name: 'FL canvas', area: false }, page: object[] = [{ id: '0.2', role: 'text area', name: 'FL canvas', value: 'https://game.example/canvas' }]) {
     const state = { lines: first, clicks: 0 };
-    const nodes = [{ id: '0', role: 'window', name: 'FL canvas - Edge' }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'game.example/canvas' }, { id: '0.2', role: 'text area', name: 'FL canvas', value: 'https://game.example/canvas' }, ...more];
+    const nodes = [{ id: '0', role: 'window', name: 'FL canvas - Edge' }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'game.example/canvas' }, ...page, ...more];
     const sys = new SystemControl({
       platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, appControl: () => 'doit',
       run: async (e): Promise<ExecResult> => {
@@ -299,7 +299,7 @@ describe('a button drawn in a page that is only a picture', () => {
         if (e.file === SCREEN) return say(e.args[0] === 'ocr' ? { width: 800, height: 600, lines: state.lines.map((text, i) => ({ text, x: 100, y: 40 + 100 * i, width: 80, height: 24 })) } : {});
         if (e.file === UI) {
           if (e.args[0] === 'read') return say({ title: 'FL canvas - Edge', nodes });
-          if (e.args[0] === 'point') return say({ window: 91, width: 800, height: 600, scale: 1, role: 'text area', name: 'FL canvas', area: false, secure: false });
+          if (e.args[0] === 'point') return say({ window: 91, width: 800, height: 600, scale: 1, secure: false, ...there });
           if (e.args[0] === 'pointer') state.clicks++;
           return say({ ok: true });
         }
@@ -334,6 +334,20 @@ describe('a button drawn in a page that is only a picture', () => {
     d.state.lines = ['Click me', 'Delete the account'];
     await expect(late.run(signal)).rejects.toThrow();
     expect(d.state.clicks).toBe(1);
+  });
+  it('on the Mac, where nothing at all is named there (Chrome’s canvas): the same, but only where the page itself is known and shows nothing', async () => {
+    const nothing = { role: '', name: '', area: true };
+    const web = [{ id: '0.2', role: 'web page', name: 'FL canvas' }];
+    const d = drawn(['Click me', 'Level 3'], 'reversible', [], nothing, web);
+    const p = await d.click();
+    expect(p.risk).toBe('caution');
+    expect(p.shows).toEqual(['FriedLiver can’t read this page, only its picture.', 'The picture says there: Click me', 'All it says: Click me · Level 3']);
+    await expect(p.run(signal)).rejects.toThrow();
+    expect(d.state.clicks).toBe(0);
+    // No page in what is read (not built yet, or kept back), or one with no name: refused, as before.
+    for (const page of [[], [{ id: '0.2', role: 'web page', name: '' }]]) await expect(drawn(['Click me'], 'reversible', [], nothing, page).click()).rejects.toThrow(/can.t be approved/);
+    // Words of money, or two that say the same, stay refused.
+    for (const lines of [['Pay £20'], ['Continue', 'Total due: £49.00'], ['Confirm', 'Boat', 'Confirm']]) await expect(drawn(lines, 'reversible', [], nothing, web).click(), lines[0]).rejects.toThrow(/can.t be approved/);
   });
   it('beside a link that can be read: its picture’s words are on the card, and what cannot be shown whole is refused too', async () => {
     const link = [{ id: '0.2.0', role: 'link', name: 'Help' }];

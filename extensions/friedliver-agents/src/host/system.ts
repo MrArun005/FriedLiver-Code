@@ -5724,7 +5724,8 @@ export class SystemControl {
     const onPage = appRisk(app.name) === 'browser' && /^(web page|web area|document|text area)$/.test(role);
     const looked = presses && mayHide !== 'none' && !at.blind && (!label.trim() || onPage) ? await this.look(app) : undefined;
     // Named only as the page is ("FL canvas"): no more is known of it than of a place with no name, but what is drawn there.
-    const itself = onPage && !!label.trim() && looked?.name === label.trim();
+    // The Mac names nothing at all there, where the page itself is known and shows nothing else (Chrome's canvas): the same.
+    const itself = onPage ? !!label.trim() && looked?.name === label.trim() : this.platform === 'mac' && !!at.area && !label.trim() && !!looked?.name && !looked.told;
     const sight = !label.trim() || itself ? looked : undefined;
     const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said))) ? mayHide : 'none';
     // A vaguely named button takes the risk of the words around it, however it is pressed (system_ui_act does the same):

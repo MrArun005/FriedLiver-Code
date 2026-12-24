@@ -518,6 +518,24 @@ struct Under {
     let secure: Bool
 }
 
+/// A menu's item an app names at a point where no such item is shown. Chrome does at times, of its closed menus (CI
+/// 51473352276 and 51512752913: "Create QR Code for this Page" in the middle of a drawing page). An item that is shown
+/// has a place with the point in it; one of the menu bar is in an open menu, which is a window of its own there.
+func isClosedMenus(_ element: AXUIElement, _ point: CGPoint) -> Bool {
+    guard (attribute(element, kAXRoleAttribute as String) as String?) == (kAXMenuItemRole as String) else { return false }
+    guard let place = rectOf(element), place.insetBy(dx: -2, dy: -2).contains(point) else { return true }
+    var up: AXUIElement? = attribute(element, kAXParentAttribute as String)
+    var ofBar = false
+    for _ in 0..<12 {
+        guard let current = up else { break }
+        if (attribute(current, kAXRoleAttribute as String) as String?) == (kAXMenuBarRole as String) { ofBar = true; break }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    if !ofBar { return false }
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return !list.contains { ($0[kCGWindowLayer as String] as? Int ?? 0) >= Int(CGWindowLevelForKey(.popUpMenuWindow)) && visible($0) && (boundsOf($0)?.contains(point) ?? false) }
+}
+
 /// What is under a point in that app, as describe names it. Asked of the app itself, so it answers even
 /// while another window covers it; the act checks what is really on top.
 func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
@@ -525,6 +543,7 @@ func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else {
         return Under(role: "", name: "", area: true, secure: false)
     }
+    if isClosedMenus(element, point) { return Under(role: "", name: "", area: true, secure: false) }
     var secure = isSecure(element)
     var role = roleWord(element)
     var up = element
