@@ -1844,7 +1844,14 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// Typing as key events (a field that is no Win32 text box: a browser's, a XAML app's, a terminal's), one character
   /// at a time, each waited for by the window's thread and by the thread of the window that has the keyboard.
+  [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t);
+  static long Us() { long t; GetSystemTimePreciseAsFileTime(out t); return t / 10; }
   static string Keyed(int pid, IntPtr taker, string text) {
+    var keys = new StringBuilder();
+    try { return KeyedNow(pid, taker, text, keys); }
+    finally { try { if (System.IO.Directory.Exists("C:\\fl-probe")) System.IO.File.AppendAllText("C:\\fl-probe\\keys.log", keys.ToString()); } catch (Exception) { } }
+  }
+  static string KeyedNow(int pid, IntPtr taker, string text, StringBuilder keys) {
     uint owner;
     uint takerThread = GetWindowThreadProcessId(taker, out owner);
     var clock = Stopwatch.StartNew();
@@ -1868,8 +1875,12 @@ const PS_UI_POINTER_CS = String.raw`
       if (password < 0) return Untold + ", so typing stopped after " + at + " characters";
       if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
       // Never into another app, nor what it puts in front: the last look before the key.
+      long looks = Us();
       if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
+      long looked = Us();
       if (!TypeOne(text[i])) return "the key events could not be made";
+      long sent = Us();
+      keys.Append(i).Append(' ').Append(looks).Append(' ').Append(looked).Append(' ').Append(sent).Append(' ').Append(Ours(pid) ? "ours" : "other").Append('\n');
       Sent = i + 1;
       Caught(taker);
       var box = KeyFocus();

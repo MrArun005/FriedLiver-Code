@@ -19,6 +19,8 @@ export interface Prompt {
   read(): Promise<number | undefined>;
   /** Closes it. Throws when it is still there. */
   close(): Promise<void>;
+  /** Probe: the lines it wrote with times. */
+  told?(): string[];
 }
 
 const LONGEST_S = 60;
@@ -126,6 +128,7 @@ function counted(what: string, p: ReturnType<typeof started>, s: ReturnType<type
       const n = (await p.line(/^length (\d+)\s*$/m, 10_000))?.[1];
       return n === undefined ? undefined : Number(n);
     },
+    told: () => p.said().split(/\r?\n/).filter((l) => l.startsWith('at ')),
     async close() {
       writeFileSync(s.done, '');
       for (let i = 0; i < 100 && !p.ended(); i++) await sleep(20);
@@ -138,17 +141,20 @@ function counted(what: string, p: ReturnType<typeof started>, s: ReturnType<type
 
 const WIN_PROMPT = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlPr { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }'
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlPr { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("kernel32.dll")] static extern void GetSystemTimePreciseAsFileTime(out long t); public static long Us() { long t; GetSystemTimePreciseAsFileTime(out t); return t / 10; } }'
+$told = New-Object System.Collections.ArrayList
 $end = (Get-Date).AddSeconds(${LONGEST_S})
 $f = New-Object System.Windows.Forms.Form
 $f.Text = 'FL password prompt'; $f.Width = 420; $f.Height = 160; $f.TopMost = $true; $f.StartPosition = 'CenterScreen'
 $t = New-Object System.Windows.Forms.TextBox
 $t.UseSystemPasswordChar = $true; $t.Width = 360; $t.Left = 16; $t.Top = 40
 $f.Controls.Add($t)
+$f.Add_Activated({ [void]$told.Add('at ' + [FlPr]::Us() + ' activated') }); $t.Add_KeyDown({ [void]$told.Add('at ' + [FlPr]::Us() + ' key') }); $t.Add_KeyPress({ param($o, $e) [void]$told.Add('at ' + [FlPr]::Us() + ' char ' + [int]$e.KeyChar) })
 [Console]::Out.WriteLine('ready')
 while (-not (Test-Path $env:FL_GO) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 10 }
 # Started hidden (its console), a program's first window is hidden too: shown a second time.
-$f.Show(); [void][FlPr]::ShowWindow($f.Handle, 5); [void]$t.Focus()
+[void]$told.Add('at ' + [FlPr]::Us() + ' shows')
+$f.Show(); [void]$told.Add('at ' + [FlPr]::Us() + ' shown'); [void][FlPr]::ShowWindow($f.Handle, 5); [void]$t.Focus()
 $said = $false; $tries = 0
 while ((Get-Date) -lt $end -and -not (Test-Path $env:FL_DONE)) {
   [System.Windows.Forms.Application]::DoEvents()
@@ -162,6 +168,7 @@ while ((Get-Date) -lt $end -and -not (Test-Path $env:FL_DONE)) {
   }
   Start-Sleep -Milliseconds 5
 }
+foreach ($x in $told) { [Console]::Out.WriteLine($x) }
 [Console]::Out.WriteLine('length ' + $t.Text.Length)
 $f.Close()`;
 
