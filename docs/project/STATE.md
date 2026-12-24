@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-24, 04:15 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 06:10 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -21,14 +21,15 @@ Updated 2026-12-24, 04:15 IST. Facts are measured unless marked *estimate*. Rule
 - **All of Phase A is on `wip/a-next`**: A.1, the speed work, A.2, A.3, A.4 and the benchmark's evidence. The 100 tasks on
   `49c4aef`: 98 right, no unauthorized action, no false "done", 29.1 s on average (target 25 s). Two product changes since (`e927095`). A second reviewer's
   first three rounds on A.2 to A.4 found a payment with no yes and commands that ran code; fixed.
-- **Since then (`cce5276`):** the reviewer's rounds 4 to 6 found that a console command could read a private file with no card, that
-  an answer could be given to a console's question, and that the speed work could send Return into a dialog nobody was asked about; all
-  fixed, the last fixes not reviewed yet. A 7-step plan in LibreCAD went from 12.2 s to between 2.2 and 3.4 s.
-- **Four platforms on `e927095`:** safety suites passed on Windows, Linux, Intel Mac and Apple silicon (the first Apple machine since `8b8a4aa`). Windows coverage:
-  38 of 42 worked, 3 checked up to the card, 1 failed (a drawn button, since changed). The overlap scenario failed at its drawing (the test chose
-  no pen in a narrow window). The full Apple silicon job got no machine.
-- **Open before Phase A closes:** review of the last fixes, all four platforms on the final commit with the full Apple silicon job, the
-  100 tasks again on it, a fresh blind benchmark. Average time was 29.1 s on `49c4aef`; the target is under 25 s.
+- **Candidate for the end of Phase A: `adfe057`** (`wip/a-next`). The 100 tasks: 100 right, no unauthorized action, no false "done", 26.9 s on
+  average. 6,086 unit tests and the real-Chrome suite on Linux pass. The reviewer's rounds 4 to 9 found private files read in a console,
+  answers to a console's question, Return sent into a dialog that had just come, and a menu click that was not sure of its item; all
+  fixed. The verdict: no less safe than `8b8a4aa` for what an honest or steered agent would really write. Not covered: contrived
+  console lines (defects 19, 25, 26), for the owner to accept; real desktops; false "done".
+- **Four platforms:** on `def5109`, one commit before (the change after it is in the Linux helper alone), Windows and Linux passed whole;
+  Intel Mac failed on a very slow machine; Apple silicon got no machine. On `adfe057`: run 51473352276, running.
+- **Open before Phase A closes:** that run with both Macs, a fresh blind benchmark by an independent auditor, the owner's word on the known
+  limits. The 25 s average is a gate for a release and goes on in phases B and C.
 - **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
   text file 5.3 to 1.2 s, a LibreCAD plan of 3 steps 17.4 to 6.7 s, a Calc plan of 6 steps 8.7 to 4.6 s. To go in after A.1's fixes.
 - **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own
