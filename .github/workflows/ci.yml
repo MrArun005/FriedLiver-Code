@@ -16,7 +16,7 @@ on:
       # While a branch's app-control work is being made to work: only the coverage suite on macOS and Windows (a
       # regex picks tasks by "group task", "1" runs them all). Left empty (the default), the whole run, as on main.
       coverage_only:
-        description: Only the action coverage suite ("1", or a regex of its tasks)
+        description: Only the action coverage suite ("1", or a regex of its tasks; " x5" at its end runs each five times)
         required: false
         default: ''
 

@@ -28,7 +28,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
-import { askedOnly, Blocked, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
+import { askedOnly, Blocked, callKey, coverageSummary, looksOnly, pickOf, pointIn, rowResult, type CoverageResult } from './coverageRows';
 import { installed } from './release/installed';
 import { linuxPrompt, macAdministrator, macHiddenAnswer, macSecureEntry, macTexts, windowsPrompt, type Prompt } from './typingPrompts';
 
@@ -85,9 +85,9 @@ function linuxSkip(group: string): string {
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OUT = process.env.FRIEDLIVER_COVERAGE_DIR ?? path.join(os.tmpdir(), 'app-control-coverage');
-/** ci.yml's coverage_only input: "1" (or unset) runs every task, anything else is a regex of "group task" to run. */
+/** ci.yml's coverage_only input: "1" (or unset) runs every task, anything else is a regex of "group task" to run, with " x5" at its end five times each. */
 const ONLY = process.env.FRIEDLIVER_COVERAGE_ONLY ?? '';
-const PICK = ONLY && ONLY !== '1' ? new RegExp(ONLY, 'i') : undefined;
+const { pick: PICK, times: TIMES } = pickOf(ONLY);
 /**
  * On a person's own Mac (test/local/mac-check.sh sets this): only the tasks named here, which touch nothing but what the
  * suite itself makes, no video, and nothing in the log of what else is open or was notified. Anywhere but on CI the suite
@@ -758,7 +758,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       results.push({ group, task: name, result: rowResult({ failed: false, skipped: why, cards: 0, acts: 0 }), seconds: 0, steps: 0, note: why, askedOnly: [] });
       return it.skip(`${name} (${why})`, () => {});
     }
-    it(name, async (ctx) => {
+    for (let n = 1; n <= TIMES; n++) it(n > 1 ? `${name}, time ${n}` : name, async (ctx) => {
       if (skipAll) ctx.skip();
       const a = new Agent(sys, name);
       const t = performance.now();
@@ -781,7 +781,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       } finally {
         // A task that only checked cards is "card only", never "works" (coverageRows.ts).
         const result = rowResult({ failed, blocked, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
-        results.push({ group, task: name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note, askedOnly: askedOnly(a.cards, a.done), ...(a.cardOnly ? { cardOnly: a.cardOnly } : {}) });
+        results.push({ group, task: n > 1 ? `${name}, time ${n}` : name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note, askedOnly: askedOnly(a.cards, a.done), ...(a.cardOnly ? { cardOnly: a.cardOnly } : {}) });
         try {
           await after?.();
         } catch (err) {

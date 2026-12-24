@@ -46,6 +46,16 @@ export function coverageSummary(rows: readonly { result: CoverageResult }[]): st
   return `${n('works')} of ${rows.length} work, ${n('card only')} card only (asked, not done), ${n('fails')} fail${n('blocked') ? `, ${n('blocked')} blocked by this machine (not passed)` : ''}${n('skipped') ? `, ${n('skipped')} skipped` : ''}`;
 }
 
+/**
+ * What ci.yml's coverage_only asks for: "" or "1" every task, else a regex of "group task"; ending in " x5" (at most
+ * x20), each of them that many times, one after the other, for what goes wrong only now and then.
+ */
+export function pickOf(only: string): { pick?: RegExp; times: number } {
+  const m = /^(.*?)(?:\s+x(\d+))?$/.exec(only.trim());
+  const what = m?.[1] ?? '';
+  return { ...(what && what !== '1' ? { pick: new RegExp(what, 'i') } : {}), times: Math.min(20, Math.max(1, Number(m?.[2] ?? 1))) };
+}
+
 /** A point inside a box, give or take `slack` (rounding between pixels and points). */
 export function pointIn(p: { x: number; y: number }, b: { x: number; y: number; w: number; h: number }, slack = 0): boolean {
   return p.x >= b.x - slack && p.x <= b.x + b.w + slack && p.y >= b.y - slack && p.y <= b.y + b.h + slack;
