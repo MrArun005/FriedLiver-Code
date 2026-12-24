@@ -1191,16 +1191,22 @@ public static class FlUi {
   // What FriedLiver builds from its own table (winSendKeys in system.ts): modifiers, then one key. Anything else is refused here too.
   static readonly Regex Combo = new Regex(@"^\^?%?\+?(\{(ENTER|TAB|ESC|BACKSPACE|DELETE|UP|DOWN|LEFT|RIGHT|HOME|END|PGUP|PGDN|F[1-9]|F1[0-2]|\[|\])\}|[a-z0-9 ,./;'=${'`'}\\-])$");
 
-  /// What has the keyboard, in any app, is a password field, as UI Automation says (asked in one question).
-  static bool PasswordFocused() {
-    try {
-      var ask = new CacheRequest();
-      ask.Add(AutomationElement.IsPasswordProperty);
-      using (ask.Activate()) {
-        var e = AutomationElement.FocusedElement;
-        return e != null && e.Cached.IsPassword;
-      }
-    } catch (Exception) { return false; }
+  const string Untold = "what has the keyboard could not be told";
+  /// Whether what has the keyboard, in any app, is a password field, as UI Automation says (asked in one question): 1 it
+  /// is, 0 it is not, -1 it could not be told, asked three times (what had it may just have gone).
+  static int PasswordFocused() {
+    for (int n = 0; n < 3; n++) {
+      if (n > 0) System.Threading.Thread.Sleep(30);
+      try {
+        var ask = new CacheRequest();
+        ask.Add(AutomationElement.IsPasswordProperty);
+        using (ask.Activate()) {
+          var e = AutomationElement.FocusedElement;
+          if (e != null) return e.Cached.IsPassword ? 1 : 0;
+        }
+      } catch (Exception) { }
+    }
+    return -1;
   }
 
   public static string Keys(int pid, string send) {
@@ -1214,7 +1220,10 @@ public static class FlUi {
       if (!Front(h)) return Answer("error", "its window would not come to the front, so no keys were sent");
       if (!already) System.Threading.Thread.Sleep(200);
       // A key that writes a character never goes to a password field that came up meanwhile; Escape or Ctrl+W may.
-      if (send.IndexOf('^') < 0 && send.IndexOf('%') < 0 && Regex.IsMatch(send, @"^\+?(.|\{[\[\]]\})$") && PasswordFocused()) return Answer("error", "secure");
+      if (send.IndexOf('^') < 0 && send.IndexOf('%') < 0 && Regex.IsMatch(send, @"^\+?(.|\{[\[\]]\})$")) {
+        int password = PasswordFocused();
+        if (password != 0) return Answer("error", password > 0 ? "secure" : Untold + ", so no keys were sent");
+      }
       // To that app only, never to whatever happens to be in front.
       if (!Owns(h, GetForegroundWindow()) && !OwnedBy(GetForegroundWindow(), pid)) return Answer("error", "its window lost the front, so no keys were sent");
       if (!Press(send)) return Answer("error", "the key could not be made");
@@ -1780,18 +1789,19 @@ const PS_UI_POINTER_CS = String.raw`
       // SMTO_ABORTIFHUNG, at most 5 s: never stuck on an app that hangs.
       if (SendTextTimeout(box, 0xC2, new IntPtr(1), s, 0x0002, 5000, out r) == IntPtr.Zero) return "the app did not take the text after " + at + " characters";
       done += piece.Length;
+      Sent = done;
       System.Threading.Thread.Sleep(6 * piece.Length);
     }
     return null;
   }
 
-  /// A password field has the keyboard, in any app (a credential prompt can be drawn by another process for this one): a
+  /// Whether a password field has the keyboard (as PasswordFocused answers), in any app (a credential prompt can be drawn by another process for this one): a
   /// Win32 box by its own style, else as UI Automation says.
-  static bool PasswordNow() {
+  static int PasswordNow() {
     var box = KeyFocus();
     if (box != IntPtr.Zero) {
       var cls = ClassOf(box);
-      if ((cls == "Edit" || cls.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase)) && (GetWindowLong(box, -16) & 0x20) != 0) return true; // ES_PASSWORD
+      if ((cls == "Edit" || cls.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase)) && (GetWindowLong(box, -16) & 0x20) != 0) return 1; // ES_PASSWORD
     }
     return PasswordFocused();
   }
@@ -1802,24 +1812,29 @@ const PS_UI_POINTER_CS = String.raw`
     uint owner;
     uint takerThread = GetWindowThreadProcessId(taker, out owner);
     var clock = Stopwatch.StartNew();
-    long cost = 0, asked = 0;
-    var last = IntPtr.Zero;
+    long spent = 0;
     for (int i = 0; i < text.Length; i++) {
-      // Keys go to whatever has the keyboard, so what has it is looked at before every one: never into a password field.
-      // An app that is slow to say (UI Automation) is asked as often as takes up to a third of the time, but always when
-      // another window has the keyboard, and after a line break, which can move it on.
-      var on = KeyFocus();
-      if (i == 0 || on != last || text[i - 1] == (char)10 || clock.ElapsedMilliseconds - asked >= 2 * cost) {
-        long began = clock.ElapsedMilliseconds;
-        bool password = PasswordNow();
-        asked = clock.ElapsedMilliseconds;
-        cost = asked - began;
-        last = on;
-        if (password) return i == 0 ? "secure" : "a password field took the keyboard after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped";
+      // Keys go to whatever has the keyboard, so what has it is looked at before every one, however slow the app is to say:
+      // never into a password field, nor where it cannot be told. All of it together may take 30 s at most.
+      long began = clock.ElapsedMilliseconds;
+      int password = PasswordNow();
+      long took = clock.ElapsedMilliseconds - began;
+      // Better none of a text than a part, where the app is that slow (asked twice: the first answer can be the slowest).
+      if (i == 0 && password == 0 && took * text.Length > 30000) {
+        began = clock.ElapsedMilliseconds;
+        password = PasswordNow();
+        took = clock.ElapsedMilliseconds - began;
+        if (password == 0 && took * text.Length > 30000) return "the app takes too long to say what has the keyboard, so nothing was typed";
       }
+      spent += took;
+      string at = i.ToString(CultureInfo.InvariantCulture);
+      if (password > 0) return i == 0 ? "secure" : "a password field took the keyboard, so typing stopped after " + at + " characters";
+      if (password < 0) return Untold + ", so typing stopped after " + at + " characters";
+      if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
       // Never into another app, nor what it puts in front: the last look before the key.
-      if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped";
+      if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
       if (!TypeOne(text[i])) return "the key events could not be made";
+      Sent = i + 1;
       Caught(taker);
       var box = KeyFocus();
       if (box != IntPtr.Zero && box != taker && GetWindowThreadProcessId(box, out owner) != takerThread) Caught(box);
@@ -1828,10 +1843,14 @@ const PS_UI_POINTER_CS = String.raw`
     return null;
   }
 
+  /// How many characters of the text went in, for the answer when it did not all.
+  static int Sent;
+
   /// Types into what has the keyboard in the app: through a Win32 text box's own messages when it is one (Insert), else
   /// as key events (Keyed). The answer has what the field held before and after (when it can be read), for FriedLiver
   /// to check the text arrived (typedCheck.ts), and "via": "message" or "keys".
   public static string PtType(int pid, string text) {
+    Sent = 0;
     try {
       Aware();
       if (string.IsNullOrEmpty(text)) return Answer("error", "nothing to type");
@@ -1853,10 +1872,10 @@ const PS_UI_POINTER_CS = String.raw`
       // A line break in a one-line box is the Return key (it may answer a dialog): that is typed as keys, as before.
       if (kind != 0 && text.IndexOf((char)10) >= 0 && (GetWindowLong(box, -16) & 0x4) == 0) kind = 0; // ES_MULTILINE
       string error = kind != 0 ? Insert(pid, box, kind, text) : Keyed(pid, taker, text);
-      if (error != null) return Answer("error", error);
+      if (error != null) return Sent == 0 ? Answer("error", error) : Answer("error", error, "typed", Sent, "of", text.Length);
       string has = had == null ? null : SettledText(now, had);
       return Answer("ok", true, "via", kind != 0 ? "message" : "keys", "before", had, "after", has, "settable", settable);
-    } catch (Exception x) { return Failed(x); }
+    } catch (Exception x) { return Sent == 0 ? Failed(x) : Answer("error", "typing failed (" + x.GetType().Name + ")", "typed", Sent, "of", text.Length); }
   }
 
   /// Puts a field typed as keys right, when some keys did not arrive (FriedLiver worked out what it should hold,
@@ -4011,7 +4030,7 @@ export class SystemControl {
           if (ran) await this.sameCommand(app, ran, focus);
           // Before the key: doing it forgets the lines.
           const line = ran && this.lineOf(app.pid, focus, ran.place);
-          await this.guarded(signal, shown);
+          await this.guarded(signal, shown).catch(this.letGo(app.pid, signal, keys.mods));
           if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(line, '\n', ran.weighed));
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
@@ -5363,7 +5382,7 @@ export class SystemControl {
     const pin = args[0] !== 'arrange' || this.platform === 'win' ? this.windowsOf.get(Number(args[1])) : undefined;
     const pinned = pin?.id;
     // What has the keyboard is looked at before every character typed: a long text takes its time.
-    const typing = args[0] === 'type' ? (input ?? '').length * 25 : 0;
+    const typing = args[0] === 'type' ? 30_000 + (input ?? '').length * 25 : 0;
     // The app's windows seen so far: one not among them is new, and the helper follows it (Duplicate, New).
     const known = pin?.known?.length ? pin.known.join(',') : undefined;
     if (this.platform !== 'win') {
@@ -5444,7 +5463,7 @@ export class SystemControl {
   private async ui<T extends object>(what: string[] | Exec, signal: AbortSignal): Promise<T> {
     const exec = Array.isArray(what) ? this.uiExec(what) : what;
     const r = await this.run(exec, signal);
-    let v: { trusted?: boolean; error?: string } & T;
+    let v: { trusted?: boolean; error?: string; typed?: number; of?: number } & T;
     try {
       v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as typeof v;
     } catch {
@@ -5466,6 +5485,8 @@ export class SystemControl {
     if (v.error === 'noaccessibility') throw new Error("FriedLiver can't read that app's controls: it gives no accessibility tree (AT-SPI). Work from a screenshot with system_screenshot_window and system_ui_point instead.");
     if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
     if (v.error === 'nowindow' && this.platform === 'linux') throw new Error('The app has no window on screen. Open it with system_open, or bring it to the front with system_focus.');
+    const partly = partTyped(v, 'the field');
+    if (partly) throw new Error(partly);
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
     return v;
@@ -6020,8 +6041,9 @@ export class SystemControl {
         } catch (err) {
           // Not done: what has the keyboard, or what is asked there, is no longer what was looked at.
           if (err instanceof ControlChanged) return `${stop(err.message)}\n\n${await this.windowNow(app, signal)}`;
-          if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
-          throw err;
+          // Stopped, taken over or cut off, that is the answer; what the helper or the app refused stops the plan at this step.
+          if (signal.aborted || this.halted || wasCutOff(err) || err instanceof NotAuthorized) throw err;
+          return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
         }
         if (step.expect) {
           const failed = await this.check(app, step.expect, signal);
@@ -6118,12 +6140,21 @@ export class SystemControl {
    * stopped between their down and up. Only those, and only if down: the person's own keys and drags are left alone.
    * Best effort: a failure here leaves the step's own error to the agent.
    */
-  async releaseHeld(pid: number, keys: readonly HeldKey[], button: boolean): Promise<void> {
+  async releaseHeld(pid: number, keys: readonly (HeldKey | 'typed')[], button: boolean): Promise<void> {
     try {
       await this.ui<{ ok?: boolean }>(this.uiExec(['release', String(pid), keys.join(',') || '-', button ? '1' : '0']), new AbortController().signal);
     } catch {
       // Nothing more to do here: the step's own error goes to the agent, and a key still down shows to the person.
     }
+  }
+
+  /** After typing or a key that was cut off or failed without an answer: a key it may have left down is let go, as above. */
+  private letGo(pid: number, signal: AbortSignal, mods: readonly HeldKey[] = []): (err: unknown) => Promise<never> {
+    return async (err) => {
+      const keys = this.platform === 'linux' ? (['typed'] as const) : mods;
+      if (keys.length && (signal.aborted || this.halted || wasCutOff(err) || /helper for app controls (did not answer|failed)/.test(String(err)))) await this.releaseHeld(pid, keys, false);
+      throw err;
+    };
   }
 
   /** What a plan's check found wrong, or '' when the window shows what it should. */
@@ -6276,7 +6307,7 @@ export class SystemControl {
         const line = over ? UNKNOWN_LINE : this.lineOf(app.pid, on, place);
         const others = new Map(this.lines);
         const lost = this.linesLost.has(app.pid);
-        const typed = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
+        const typed = await this.guarded(signal, shown).catch(this.letGo(app.pid, signal)).finally(() => this.usedShots(app.pid));
         if (!f.none && (label || place)) {
           for (const [k, l] of others) if (k.startsWith(`${app.pid} `)) this.lines.set(k, l);
           if (!lost) this.linesLost.delete(app.pid);
@@ -6756,11 +6787,25 @@ interface PointerReply {
   width?: number;
   height?: number;
   by?: string;
+  /** Of a text that was not all typed: how many characters were, and of how many. */
+  typed?: number;
+  of?: number;
   /** The dialog that has the keyboard, and the names of its buttons ("notext"). */
   dialog?: string;
   buttons?: string[];
   /** What kind of control has the keyboard instead, "nothing" when none is said to, and what was moved first ("notext", the Mac). */
   on?: string;
+}
+
+/** What to say of a text that stopped part way, with how much went in, so that it is not typed whole again; '' for any other answer. */
+function partTyped(v: { error?: string; typed?: number; of?: number }, where: string): string {
+  const { typed, of } = v;
+  if (!v.error || !Number.isSafeInteger(typed) || !Number.isSafeInteger(of)) return '';
+  const why = plain(v.error, 300);
+  if (!typed) return `Nothing was typed in ${where}: ${why}`;
+  const look = `Read the window (system_ui_read) to see what it holds and what has the keyboard`;
+  if (typed! >= of!) return `All ${of} characters were sent to ${where}, but not all were seen to arrive: ${why}. ${look} before typing anything again.`;
+  return `Only the first ${typed} of ${of} characters were typed in ${where}: ${why}. Do not type the whole text again. ${look}, then type only what is missing.`;
 }
 
 function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string {
@@ -6788,7 +6833,7 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
     case 'gone':
       return `What was under that point in ${app} is not there any more, so nothing was done. Take a new screenshot and ask again.`;
     default:
-      return `The app did not take it: ${plain(v.error ?? '', 200)}${call.tool === 'system_ui_type' ? '' : '. Take a new screenshot before trying again.'}`;
+      return partTyped(v, app) || `The app did not take it: ${plain(v.error ?? '', 200)}${call.tool === 'system_ui_type' ? '' : '. Take a new screenshot before trying again.'}`;
   }
 }
 

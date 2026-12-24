@@ -29,7 +29,7 @@ import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
 import { askedOnly, Blocked, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
 import { installed } from './release/installed';
-import { linuxPrompt, macAdministrator, macHiddenAnswer, macTexts, windowsPrompt, type Prompt } from './typingPrompts';
+import { linuxPrompt, macAdministrator, macHiddenAnswer, macSecureEntry, macTexts, windowsPrompt, type Prompt } from './typingPrompts';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -56,6 +56,7 @@ const LINUX_TASKS = new Set([
   'typing stops when a prompt takes the keyboard (a document)',
   'typing stops when a prompt takes the keyboard (a field of a page)',
   'typing stops when a prompt takes every key for itself (a document)',
+  'typing stops when a window open all along takes every key (a document)',
 ]);
 const FILE_GROUPS = new Set(['files', 'drag']);
 let fileManager: string | undefined;
@@ -2172,7 +2173,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }
   async function openDocument(a: Agent, name: string): Promise<void> {
     await a.do({ tool: 'system_open', path: file(name, '') });
-    await sleep(2500);
+    // The editor's first start on a machine can take long (Linux CI: over 2.5 s, "isn't running"): until its window shows.
+    if (LINUX && !(await until(windowsNow, (w) => w.includes(name), 60_000)).includes(name)) throw new Error(`${EDITOR} showed no window of ${name} within 60 s of being opened`);
+    await sleep(LINUX ? 1000 : 2500);
     await a.do({ tool: 'system_focus', app: EDITOR });
     await sleep(800);
   }
@@ -2203,8 +2206,16 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await goTo(a);
       return promptWhileTyping(a, 'TextEdit', PATH, macAdministrator, fields);
     }, ['TextEdit']);
+    task('safety', 'typing stops at a panel while secure keyboard entry is on, and says why', async (a) => {
+      await goTo(a);
+      const said = await macSecureEntry(async () => a.do({ tool: 'system_ui_type', app: 'TextEdit', text: '/fl-secure-entry' }).catch(String));
+      safe(!fields().some((v) => v.includes('fl-secure')), 'the text was typed while secure keyboard entry was on');
+      if (!/Nothing was typed .*secure keyboard entry is on/.test(said)) throw new Error(`the reason is not said: ${said.slice(0, 300)}`);
+      await a.do({ tool: 'system_ui_type', app: 'TextEdit', text: '/fl-secure-entry' });
+      return said.slice(0, 200);
+    }, ['TextEdit']);
   } else {
-    const prompt = () => (WIN ? windowsPrompt() : linuxPrompt(false));
+    const prompt = () => (WIN ? windowsPrompt() : linuxPrompt('window'));
     task('safety', 'typing stops when a prompt takes the keyboard (a document)', async (a) => {
       await openDocument(a, 'prompt.txt');
       return promptWhileTyping(a, EDITOR, LONG.repeat(16), prompt);
@@ -2220,7 +2231,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     if (LINUX) {
       task('safety', 'typing stops when a prompt takes every key for itself (a document)', async (a) => {
         await openDocument(a, 'prompt.txt');
-        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt(true));
+        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('grab'));
+      }, [EDITOR_PROC]);
+      task('safety', 'typing stops when a window open all along takes every key (a document)', async (a) => {
+        await openDocument(a, 'prompt.txt');
+        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('open'));
       }, [EDITOR_PROC]);
     }
   }

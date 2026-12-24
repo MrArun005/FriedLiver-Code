@@ -9,7 +9,7 @@ const UI = '/app/bin/friedliver-ui';
 type Control = { role: string; name: string; value?: string; dialog?: string };
 
 /** A calculator as the helper sees it: `press` lists what was really pressed. */
-function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void; notifies?: boolean; answer?: (cmd: string, e: Exec) => object | undefined } = {}) {
+function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void; notifies?: boolean; answer?: (cmd: string, e: Exec) => object | undefined; cut?: string } = {}) {
   /** `gone`: the window worked in closed; the app's other one answers once it is not asked for by number. */
   const state = { gone: false, card: 'ok' as 'ok' | 'nocard', controls, pressed: [] as string[], runs: [] as Exec[], start: '100', apps: [{ name: over.app ?? 'Calc', pid: 701, path: '/usr/bin/calc' }] };
   const described = (id: string) => {
@@ -47,6 +47,8 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
     run: async (e): Promise<ExecResult> => {
       state.runs.push(e);
       if (e.file.endsWith('notify-send')) return { code: over.notifies ? 0 : 1, stdout: '', stderr: '' };
+      // `cut`: the helper is ended while it does this, so it says nothing.
+      if (over.cut && e.args[0] === over.cut) return { code: null, stdout: '', stderr: '' };
       return { code: 0, stdout: `${JSON.stringify(answer(e))}\n`, stderr: '' };
     },
   });
@@ -271,14 +273,39 @@ describe('a plan that types, on Linux', () => {
     };
     expect(await reads({ held: true, whole: true })).toBeLessThan(await reads({ held: true }));
   });
-  it('says a text cut off by a prompt is not done, and does nothing after it', async () => {
+  it('says how much of a text cut off by a prompt was typed, at which step, and does nothing after it', async () => {
     const error = 'a password field took the keyboard, so typing stopped after 3 of 5 characters: the text is not all typed';
-    const d = typing({ ok: undefined, error });
+    const part = 'Only the first 3 of 5 characters were typed in Calc: a password field took the keyboard';
+    let texts = 0;
+    const answer = { ok: true, held: true } as Record<string, unknown>;
+    const d = typing(answer);
+    Object.defineProperty(answer, 'error', { enumerable: true, get: () => (++texts > 1 ? error : undefined) });
+    Object.assign(answer, { typed: 3, of: 5 });
     await d.read();
-    await expect((await d.make('hello', 'b')).run(d.signal)).rejects.toThrow(error);
-    expect(d.count('type')).toBe(1);
-    expect(d.count('keys')).toBe(0);
-    await expect((await d.sys.prepare({ tool: 'system_ui_type', app: 'Calc', text: 'hello' })).run(d.signal)).rejects.toThrow(error);
+    const said = await (await d.make('a', 'hello', 'b')).run(d.signal);
+    expect(said).toContain(`Stopped at step 3 of 6 (steps 1–2 were done): ${part}`);
+    expect(said).toMatch(/Do not type the whole text again/);
+    // The window as it is now comes with it, as with the other stops.
+    expect(said).toMatch(/Calc's window now:/);
+    expect(d.count('type')).toBe(2);
+    expect(d.count('keys')).toBe(1);
+    const alone = (await d.sys.prepare({ tool: 'system_ui_type', app: 'Calc', text: 'hello' })).run(d.signal);
+    await expect(alone).rejects.toThrow(part);
+    await expect(alone).rejects.not.toThrow(/did not take it/);
+  });
+  it('lets go of the keys typing or a key may have left down when the helper was ended part way, and only then', async () => {
+    for (const cut of ['type', 'keys', '']) {
+      const d = desk({ '0.1': { role: 'text field', name: 'Command', value: 'old' } }, { cut, answer: (cmd) => (cmd === 'focused' || cmd === 'describe' ? { ...field, disabled: false, dialog: '', default: '' } : cmd === 'type' ? { trusted: true, error: 'another window took the keyboard', typed: 2, of: 5 } : undefined) });
+      await d.read();
+      const call = cut === 'keys' ? { tool: 'system_ui_keys' as const, app: 'Calc', keys: 'ctrl+b' } : { tool: 'system_ui_type' as const, app: 'Calc', text: 'hello' };
+      await expect((await d.sys.prepare(call)).run(d.signal)).rejects.toThrow(cut ? /did not answer|failed/ : /Only the first 2 of 5/);
+      expect(d.state.runs.filter((r) => r.args[0] === 'release').map((r) => r.args.slice(2)), cut).toEqual(cut ? [['typed', '0']] : []);
+    }
+  });
+  it('says a text that was stopped before its first character was not typed', async () => {
+    const d = typing({ ok: undefined, error: 'another window took the keyboard, so typing stopped after 0 of 5 characters: the text is not all typed', typed: 0, of: 5 });
+    await d.read();
+    await expect((await d.sys.prepare({ tool: 'system_ui_type', app: 'Calc', text: 'hello' })).run(d.signal)).rejects.toThrow(/^Nothing was typed in Calc: another window took the keyboard/);
   });
   it('stops where nothing took the text', async () => {
     const d = typing({ unchecked: true, drew: false });

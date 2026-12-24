@@ -1,0 +1,99 @@
+// Typing as keys on Windows (FlUi.Keyed in src/host/system.ts): the C# itself, compiled with Windows and UI Automation stood
+// in for, so that what has the keyboard can be a password field, slow to say or impossible to tell. By PowerShell on
+// Windows, by Mono where it is installed; skipped elsewhere.
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { PS, winPowerShell } from '../src/host/system';
+
+const WIN = process.platform === 'win32';
+const MONO = !WIN && spawnSync('mcs', ['--version']).status === 0 && spawnSync('mono', ['--version']).status === 0;
+
+/** The source between two lines of it. */
+function part(from: string, to: string): string {
+  const a = PS.uiType.indexOf(from);
+  const b = PS.uiType.indexOf(to, a);
+  if (a < 0 || b < 0) throw new Error(`the typing code changed shape: ${from}`);
+  return PS.uiType.slice(a, b);
+}
+
+const source = () => `using System; using System.Diagnostics; using System.Globalization; using System.Runtime.InteropServices; using System.Text; using System.Windows.Automation;
+namespace System.Windows.Automation {
+  public class CacheRequest { public void Add(object o) { } public IDisposable Activate() { return new Off(); } class Off : IDisposable { public void Dispose() { } } }
+  public class AutomationElement {
+    public static readonly object IsPasswordProperty = new object();
+    public struct Info { public bool IsPassword; }
+    public Info Cached;
+    /// By how many characters were typed: "password", "slow", "untold" or "flicker" from "From" on.
+    public static AutomationElement FocusedElement { get {
+      bool now = FlUi.Typed.Length >= FlUi.From;
+      if (FlUi.How == "slow") System.Threading.Thread.Sleep(FlUi.Ms);
+      if (now && FlUi.How == "untold") throw new COMException("no answer");
+      if (now && FlUi.How == "none") return null;
+      if (now && FlUi.How == "flicker" && FlUi.Asked++ % 2 == 0) throw new COMException("just gone");
+      var e = new AutomationElement(); e.Cached.IsPassword = now && (FlUi.How == "password" || FlUi.How == "slow"); return e;
+    } }
+  }
+}
+public static class FlUi {
+  public static StringBuilder Typed = new StringBuilder(); public static string How = ""; public static int From = 0, Asked = 0, Ms = 0;
+  static IntPtr KeyFocus() { return new IntPtr(5); }
+  static string ClassOf(IntPtr h) { return "Chrome_RenderWidgetHostHWND"; }
+  static int GetWindowLong(IntPtr h, int i) { return 0; }
+  static uint GetWindowThreadProcessId(IntPtr h, out uint p) { p = 1; return 1; }
+  static bool Ours(int pid) { return true; }
+  static bool TypeOne(char c) { Typed.Append(c); return true; }
+  static void Caught(IntPtr h) { }
+  static int Sent;
+${part('  const string Untold', '  public static string Keys(')}
+${part('  static int PasswordNow()', '  /// How many characters of the text went in')}
+  public static string Try(string how, int from, int ms, string text) {
+    How = how; From = from; Ms = ms; Asked = 0; Typed.Length = 0; Sent = 0;
+    var why = Keyed(1, new IntPtr(5), text);
+    return how + "|" + Typed.ToString() + "|" + Sent + "|" + why;
+  }
+  public static void Main() { foreach (var line in Lines()) Console.WriteLine(line); }
+  public static string[] Lines() { return new string[] {
+    Try("", 0, 0, "hello"), Try("password", 3, 0, "hello"), Try("password", 0, 0, "hello"), Try("untold", 2, 0, "hello"), Try("none", 0, 0, "hello"),
+    Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200))
+  }; }
+}
+`;
+
+function lines(): string[] {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-wintyping-'));
+  try {
+    const cs = path.join(dir, 't.cs');
+    writeFileSync(cs, source());
+    const run = (file: string, args: string[]) => {
+      const r = spawnSync(file, args, { encoding: 'utf8', timeout: 100_000, windowsHide: true, env: { ...process.env, FL_CS: cs } });
+      if (r.status !== 0) throw new Error(`${r.stdout}${r.stderr}`);
+      return r.stdout;
+    };
+    const out = WIN
+      ? run(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; Add-Type -IgnoreWarnings -TypeDefinition ([IO.File]::ReadAllText($env:FL_CS)); [FlUi]::Lines()"])
+      : (run('mcs', ['-langversion:5', `-out:${path.join(dir, 't.exe')}`, cs]), run('mono', [path.join(dir, 't.exe')]));
+    return out.trim().split(/\r?\n/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
+  it('looks at what has the keyboard before every character, and stops where it is a password field or cannot be told', () => {
+    expect(lines()).toEqual([
+      '|hello|5|',
+      'password|hel|3|a password field took the keyboard, so typing stopped after 3 characters',
+      'password||0|secure',
+      'untold|he|2|what has the keyboard could not be told, so typing stopped after 2 characters',
+      'none||0|what has the keyboard could not be told, so typing stopped after 0 characters',
+      // What had it was just gone, and the next answer says.
+      'flicker|hello|5|',
+      // Slow to say, it is asked before every one all the same.
+      'slow|hel|3|a password field took the keyboard, so typing stopped after 3 characters',
+      'slow||0|the app takes too long to say what has the keyboard, so nothing was typed',
+    ]);
+  }, 120_000);
+});

@@ -200,18 +200,20 @@ print(json.dumps(h.menus_over(5)))
 const typed = (text: string, at: string, setup = '') =>
   py(`
 import io, contextlib
-now = {'active': 5, 'focus': [51, 5, 90], 'up': [], 'grab': False, 'within': '', 'mods': False, 'slip': None}
+now = {'active': 5, 'focus': [51, 5, 90], 'popup': False, 'grab': False, 'mine': False, 'within': '', 'mods': False, 'slip': None}
 pids = {5: 7, 6: 7, 51: None, 90: None, 8: 9}
 sent, asked = [], []
 class Lib:
     root = 1
-    def watch_mapped(self): pass
-    def children(self, w): return (0, [90])
+    def children(self, w): return (0, [90, *([6] if now['popup'] else [])])
     def focus_chain(self): return now['focus']
-    def mapped(self):
-        up, now['up'] = now['up'], []
-        return up
-    def grabbed(self): return now['grab']
+    # X says only that some program has every key; whether it is the app's own (its open list) is told by a key that reaches it.
+    def grabbed(self, w=None): return now['grab']
+    def listen(self, w): return {'to': w}
+    def reaches(self, ear): return now['mine']
+    # As the helper had them before (21b5d24), so that these tests can be run on it.
+    def watch_mapped(self): pass
+    def mapped(self): return []
     def prop(self, w, name): return ('WINDOW', 32, [now['active']])
     def keyboard(self): return {**{ord(c): (ord(c), False) for c in 'abcdefghijklmnopqrstuvwxyz '}, 0xFFE1: (50, False), ord('A'): (ord('a'), True)}
     def unmodified(self): return not now['mods']
@@ -220,7 +222,7 @@ class Lib:
         if yes and now['slip']:
             now['slip'], change = None, now['slip']
             now.update(change)
-    def strike(self, codes, down):
+    def strike(self, codes, down=True):
         if down:
             sent.append(''.join('⇧' if c == 50 else chr(c) for c in codes))
             after()
@@ -246,26 +248,30 @@ const stopped = (why: string, n: number, of: number) => `${why}, so typing stopp
 
 describe.skipIf(!python)('a prompt that comes up while text is typed on Linux', () => {
   it('gets none of it: what has the keyboard is looked at before every character', () => {
-    expect(typed('hello', '')).toMatchObject({ sent: [...'hello'], asked: 5, error: '' });
+    expect(typed('hello', '')).toMatchObject({ sent: [...'hello'], error: '' });
     const other = stopped('another window took the keyboard', 2, 5);
     expect(typed('hello', "if n == 2: now['active'] = 8"), 'another window in front').toMatchObject({ sent: ['h', 'e'], error: other });
     expect(typed('hello', "if n == 2: now['active'] = 6"), "another window of the app's own").toMatchObject({ sent: ['h', 'e'], error: other });
     expect(typed('hello', "if n == 2: now['focus'] = [8]"), 'the keyboard alone, with the window still the active one').toMatchObject({ sent: ['h', 'e'], error: other });
     expect(typed('hello', "if n == 2: now['focus'] = []"), 'nothing').toMatchObject({ sent: ['h', 'e'], error: other });
-    expect(typed('hello', "if n == 2: now.update(up=[8], grab=True)"), 'every key taken by a grab').toMatchObject({ sent: ['h', 'e'], error: other });
+    expect(typed('hello', "if n == 2: now['grab'] = True"), 'every key taken by a grab, by a window that was there before').toMatchObject({ sent: ['h', 'e'], error: other });
     expect(typed('hello', "if n == 2: now['within'] = kb.PASSWORD"), 'a password field of the same window').toMatchObject({ sent: ['h', 'e'], error: stopped('a password field took the keyboard', 2, 5) });
     expect(typed('hello', '', "now['grab'] = True"), 'taken before the first').toMatchObject({ sent: [], error: stopped('another window took the keyboard', 0, 5) });
   });
 
   it('that comes up after the last look, before the key, gets none of it either', () => {
-    for (const change of ["{'active': 8, 'focus': [8]}", "{'focus': [8]}", "{'up': [8], 'grab': True}"]) {
+    for (const change of ["{'active': 8, 'focus': [8]}", "{'focus': [8]}", "{'grab': True}"]) {
+      // The app is asked once more first, so the change comes after that look too.
       expect(typed('hello', `if n == 2: now['slip'] = ${change}`), change).toMatchObject({ sent: ['h', 'e'], error: stopped('another window took the keyboard', 2, 5) });
     }
   });
 
-  it('does not stop it for a notification, or the app\'s own list of completions', () => {
-    expect(typed('hello', "if n == 2: now['up'] = [8]")).toMatchObject({ sent: [...'hello'], error: '' });
-    expect(typed('hello', "if n == 2: now.update(up=[6], grab=True)")).toMatchObject({ sent: [...'hello'], error: '' });
+  it("goes on into the app's own open list, but not where a tooltip of the app hides that another program has the keys", () => {
+    expect(typed('hello', "if n == 2: now.update(popup=True, grab=True, mine=True)")).toMatchObject({ sent: [...'hello'], error: '' });
+    const none = { sent: [], error: stopped('another window took the keyboard', 0, 5) };
+    expect(typed('hello', '', 'now.update(popup=True, grab=True)'), 'there before').toMatchObject(none);
+    expect(typed('hello', '', 'now.update(popup=True, grab=True)\nLib.listen = lambda self, w: None'), 'X cannot say who').toMatchObject(none);
+    expect(typed('hello', "if n == 2: now.update(popup=True, grab=True)")).toMatchObject({ sent: ['h', 'e'] });
   });
 
   it('stops it where what has the keyboard cannot be told', () => {
@@ -278,15 +284,68 @@ describe.skipIf(!python)('a prompt that comes up while text is typed on Linux', 
     expect(typed('éüß', "if n == 2: now['active'] = 8")).toMatchObject({ sent: ['xdotool é', 'xdotool ü'], error: stopped('another window took the keyboard', 2, 3) });
   });
 
-  it('is not asked of a slow app before every key, but the windows still are', () => {
-    const slow = "own = h.Keyboard.lost\ndef lost(kb):\n    kb.within = lambda: asked.append(1) or time.sleep(0.05) or now['within']\n    return own(kb)\nh.Keyboard.lost = lost";
-    expect(typed('hello', '', slow)).toMatchObject({ sent: [...'hello'], asked: 1, error: '' });
-    expect(typed('hello', "if n == 3: now['active'] = 8", slow)).toMatchObject({ sent: [...'hel'], asked: 1 });
+  /** `within` answers only after `s` seconds. */
+  const slow = (s: number, most = 30) => `own = h.Keyboard.lost\ndef lost(kb):\n    kb.within, kb.most = lambda: time.sleep(${s}) or now['within'], ${most}\n    return own(kb)\nh.Keyboard.lost = lost`;
+  it('is asked of a slow app before every character too', () => {
+    expect(typed('hello', '', slow(0.03))).toMatchObject({ sent: [...'hello'], error: '' });
+    expect(typed('hello there', "if n == 2: now['within'] = kb.PASSWORD", slow(0.03))).toMatchObject({ sent: ['h', 'e'], error: stopped('a password field took the keyboard', 2, 11) });
+  });
+
+  it('is typed nothing into, or no more, where the app takes too long to say', () => {
+    const late = 'the app takes too long to say what has the keyboard';
+    expect(typed('hello there', '', slow(0.05, 0.2)), 'before the first').toMatchObject({ sent: [], error: stopped(late, 0, 11) });
+    const later = typed('hello there', "if n == 2: kb.spent = 99", slow(0.001));
+    expect(later).toMatchObject({ sent: ['h', 'e'], error: stopped(late, 2, 11) });
   });
 
   it('gets no single key', () => {
     const key = (change: string) => (typed('', '', `kb = h.Keyboard(7)\nnow.update(${change})\nlib.l = type('L', (), {'XStringToKeysym': type('F', (), {'__call__': lambda s, n: ord('a')})()})()\nlib.c = __import__('ctypes')\nsent.append(repr(kb.key('a')))`) as { sent: string[] }).sent;
     expect(key('')).toEqual(['a', "('', True)"]);
     expect(key('active=8')).toEqual(["('another window took the keyboard', False)"]);
+  });
+});
+
+/** The helper's whole `type` for an app whose field `a` has the keyboard until `n` steps (lines, Returns) were sent, and `b` after. */
+const typeSteps = (text: string, after: number, b: { secure?: boolean }) =>
+  py(`
+import io, contextlib, os
+sent = []
+class F:
+    def __init__(self, name, secure): self.name, self.secure = name, secure
+    def clear_cache_single(self): pass
+a, b = F('a', False), F('b', ${b.secure ? 'True' : 'False'})
+at = lambda: b if len(sent) >= ${after} else a
+class K:
+    WINDOW, PASSWORD = 'another window took the keyboard', 'a password field took the keyboard'
+    def __init__(self, pid, within=None): self.within = None
+    def lost(self): return self.within() if self.within else ''
+    def key(self, combo):
+        why = self.lost()
+        if not why: sent.append(combo)
+        return why, not why
+def type_text(text, kb, delay, done=0, of=0):
+    h.stop_if(kb.lost(), done, of)
+    sent.append(text)
+h.Keyboard, h.type_text, h.WORKER, h.MODE = K, type_text, True, 'ui'
+h.ARGS = ['type', str(os.getpid())]
+h.INPUT = {'ui': ()}
+h.read_stdin = lambda: ${JSON.stringify(text)}
+h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F('front', False), None], lambda w: False
+h.bring_to_front, h.focused_in, h.is_secure, h.takes_text = lambda p, w: True, lambda f: at(), lambda e: e.secure, lambda e: True
+h.has = lambda e, name, st=None: name == 'FOCUSED' and e is at()
+h.text_of, h.picture, h.line_arrived, h.focused_pid = lambda e: None, lambda w: None, lambda f, l: True, lambda: os.getpid()
+said = io.StringIO()
+try:
+    with contextlib.redirect_stdout(said): h.ui_main()
+except h.Finished: pass
+print(json.dumps({'sent': sent, 'said': json.loads(said.getvalue())}))
+`) as { sent: string[]; said: { error?: string; typed?: number; of?: number; ok?: boolean } };
+
+describe.skipIf(!python)('a Return that moves the keyboard on to a password field', () => {
+  it('ends the typing, and how much was typed before is said', () => {
+    // After the Return, and after the next line, before its own Return.
+    expect(typeSteps('sam\nhello\n', 2, { secure: true })).toEqual({ sent: ['sam', 'Return'], said: { trusted: true, error: stopped('a password field took the keyboard', 4, 10), typed: 4, of: 10 } });
+    expect(typeSteps('sam\nhello\n', 3, { secure: true })).toEqual({ sent: ['sam', 'Return', 'hello'], said: { trusted: true, error: stopped('a password field took the keyboard', 9, 10), typed: 9, of: 10 } });
+    expect(typeSteps('sam\nhello\n', 2, {})).toMatchObject({ sent: ['sam', 'Return', 'hello', 'Return'], said: { ok: true } });
   });
 });

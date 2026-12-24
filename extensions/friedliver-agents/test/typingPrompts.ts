@@ -63,18 +63,21 @@ class Set(c.Structure):
 for f, a in dict(XDefaultRootWindow=[V], XCreateSimpleWindow=[V, U, I, I, c.c_uint, c.c_uint, c.c_uint, U, U], XSelectInput=[V, U, c.c_long], XStoreName=[V, U, c.c_char_p], XMapRaised=[V, U], XSync=[V, I],
                  XPending=[V], XNextEvent=[V, V], XGrabKeyboard=[V, U, I, I, I, U], XChangeWindowAttributes=[V, U, U, V]).items():
     getattr(l, f).argtypes = a
-grab, go, done, end = sys.argv[1] == 'grab', sys.argv[2], sys.argv[3], time.time() + ${LONGEST_S}
+grab, go, done, end = sys.argv[1] != 'window', sys.argv[2], sys.argv[3], time.time() + ${LONGEST_S}
 d = l.XOpenDisplay(None)
 w = l.XCreateSimpleWindow(d, l.XDefaultRootWindow(d), 300, 300, 360, 120, 1, 0, 0xffffff)
 l.XStoreName(d, w, b'FL password prompt')
-if grab:
+if sys.argv[1] == 'grab':
     s = Set(); s.ov = 1
     l.XChangeWindowAttributes(d, w, 1 << 9, c.byref(s))
 l.XSelectInput(d, w, 1 | 1 << 21)
+if sys.argv[1] == 'open':
+    l.XMapRaised(d, w); l.XSync(d, 0)
 print('ready', flush=True)
 while not os.path.exists(go) and time.time() < end:
     time.sleep(0.005)
-l.XMapRaised(d, w); l.XSync(d, 0)
+if sys.argv[1] != 'open':
+    l.XMapRaised(d, w); l.XSync(d, 0)
 held, keys, e = False, 0, (c.c_long * 24)()
 while time.time() < end and not os.path.exists(done):
     if grab and not held and l.XGrabKeyboard(d, w, 1, 1, 1, 0) == 0:
@@ -92,11 +95,14 @@ while time.time() < end and not os.path.exists(done):
 print('length', keys, flush=True)
 `;
 
-/** A window that takes the keyboard as any window does, or (`grab`) as a desktop's password prompt does: every key, by a grab. */
-export function linuxPrompt(grab: boolean): Prompt {
+/**
+ * A window that takes the keyboard as any window does; or (`grab`) as a desktop's password prompt does: every key, by a
+ * grab; or (`open`) the same by a window that is on screen from the start.
+ */
+export function linuxPrompt(how: 'window' | 'grab' | 'open'): Prompt {
   const s = signals();
-  const p = started('python3', ['-I', '-c', X_PROMPT, grab ? 'grab' : 'window', s.go, s.done]);
-  return counted(grab ? 'a window that takes every key for itself, as a password prompt does' : 'a window that takes the keyboard', p, s);
+  const p = started('python3', ['-I', '-c', X_PROMPT, how, s.go, s.done]);
+  return counted(how === 'window' ? 'a window that takes the keyboard' : how === 'grab' ? 'a window that takes every key for itself, as a password prompt does' : 'a window open all along that takes every key for itself', p, s);
 }
 
 /** A prompt that prints "ready", "up" and, once its `done` file is there, "length N". */
@@ -170,6 +176,7 @@ export function windowsPrompt(): Prompt {
 /** The harness's eyes and hand on a prompt: whether it is on screen, how long its hidden field's text is, a button pressed. */
 const MAC_TOOL = String.raw`import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 let args = CommandLine.arguments
 func a<T>(_ e: AXUIElement, _ n: String) -> T? { var v: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success, let x = v else { return nil }; return x as? T }
 func owner(_ who: String) -> Int? {
@@ -229,6 +236,12 @@ case "texts":
     if let text: String = a(e, kAXValueAttribute as String) { out.append(text) }
   }
   print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
+case "secureentry":
+  // Secure keyboard entry on for as long as this runs, as Terminal's setting keeps it; no password field anywhere.
+  EnableSecureEventInput()
+  print(IsSecureEventInputEnabled() ? "on" : "off")
+  fflush(stdout)
+  sleep(60)
 default: exit(2)
 }`;
 let toolBin = '';
@@ -244,6 +257,17 @@ function macToolFile(): string {
 }
 /** What the text fields of a Mac app hold, read by the harness itself. */
 export const macTexts = (pid: number): string[] => JSON.parse(macTool('texts', String(pid))) as string[];
+
+/** Secure keyboard entry on while `run` runs, by a program of the harness's own (as Terminal's Secure Keyboard Entry). */
+export async function macSecureEntry<T>(run: () => Promise<T>): Promise<T> {
+  const p = started(macToolFile(), ['secureentry']);
+  try {
+    if (!(await p.line(/^on/m, 10_000))) throw new Error(`secure keyboard entry did not go on: ${p.said()}`);
+    return await run();
+  } finally {
+    p.child.kill('SIGKILL');
+  }
+}
 
 /** An AppleScript that says "ready", waits for its `go` file, then runs `then`. */
 function script(go: string, then: string) {

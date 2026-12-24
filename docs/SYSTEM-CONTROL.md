@@ -219,9 +219,20 @@ Start, dragging a file from one app into another) and in apps that draw themselv
 - **Typing never goes on into a prompt**: what has the keyboard is looked at before every character that goes through
   the system (Windows and Linux: all typed as keys; the Mac: into sheets and Open or Save panels; elsewhere there the
   text is posted to the app's own process, which no other app gets, and is checked every 10 events). A password field
-  that takes the keyboard stops it too, the app's own included (the Mac: secure keyboard entry turned on). On Linux the
-  look and the key are one step to the X server, so no other program's window can come between. The step then fails and
-  says how many characters were typed. At most the one character on its way can still go to what came up in that moment.
+  that takes the keyboard stops it too, the app's own included, however slow the app is to say so (where asking would
+  take over 30 s for the text, none of it is typed), and so does not being told. The step then fails and says how many
+  characters were typed, so that the whole text is not typed again.
+  - **Linux**: the look and the key are one step to the X server, which takes nothing from any other program between them:
+    a window that takes every key, one that was open all along too, gets none of a text the keyboard's layout has. An
+    app's own open menu or list takes every key as well; X is asked whether a key reaches the app before anything goes
+    into it. A helper that freezes in that step is ended within about a second.
+  - **What can still go astray**: the characters on their way in the moment something takes the keyboard. On Linux that is
+    one, into a password field of the app's own window, or for a character that is on no key of the layout (xdotool
+    types it). On Windows and the Mac the look and the key are two steps, so one character can go to what came up between
+    them, and more if the system or the app is late to say that the keyboard moved. LibreOffice's sheets are asked only
+    whether the window still has the keyboard (asking about its controls while a cell is typed in crashes it).
+  - **The Mac's secure keyboard entry** (a password prompt; also Terminal's setting, some password managers) on before the
+    typing: nothing is typed into a sheet or an Open or Save panel until it is off, and the step says why.
 - **Typing stops loudly** (Mac): typing stops with an error rather than sending text on to whatever took the
   keyboard. Where the field says what it
   holds (never a password field), it is read back after typing: text that plainly stopped short is typed once more

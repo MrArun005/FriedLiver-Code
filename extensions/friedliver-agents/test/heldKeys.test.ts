@@ -73,6 +73,12 @@ describe('system_ui_point with keys held', () => {
     expect(click.helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'shift,cmd', '0']);
   });
 
+  it('a key that was cut off is followed by a release of what it may have left down', async () => {
+    const key = mac((e) => (e.args[0] === 'keys' ? 'killed' : e.args[0] === 'release' ? { ok: true } : { ...AREA, role: 'text area' }) as object);
+    await expect(letGo(await key.sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+shift+n' })).run(signal)).rejects.toThrow(/did not answer|failed/);
+    expect(key.helper().filter((e) => e.args[0] === 'release').map((e) => e.args)).toEqual([['release', '501', 'cmd,shift', '0']]);
+  });
+
   it('a clean refusal (pressed nothing, or let go itself) is not followed by a release; nor is a step that held nothing', async () => {
     for (const error of ['changed', 'covered', 'outside', 'the mouse event could not be made']) {
       const c = mac((e) => (e.args[0] === 'pointer' ? { error } : AREA));

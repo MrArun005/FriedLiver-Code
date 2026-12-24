@@ -738,6 +738,11 @@ func missingPart(_ element: AXUIElement, _ want: TypedField) -> String? {
 /// Why typing stopped part way (the app lost the keyboard, a password prompt came up), and how many characters were sent.
 var typingLost: String? = nil
 var typedCount = 0
+/// Set when FriedLiver stops this helper while it types (SIGTERM).
+var stopAsked: sig_atomic_t = 0
+/// Why nothing is typed into a panel another process draws while secure entry is on, from before: a password prompt cannot be
+/// told from a setting that leaves it on.
+let SECURE_ENTRY = "secure keyboard entry is on (a password prompt, or a setting of Terminal or of a password manager), and until it is off nothing is typed into a panel or a sheet"
 
 func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
@@ -823,7 +828,10 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
         let look = front || sent % 10 == 0
         sent += 1
         if look && !hasKeyboard(pid, system: front) { typingLost = "it lost the keyboard"; return false }
+        if front && secureBefore && IsSecureEventInputEnabled() { typingLost = SECURE_ENTRY; return false }
         if passwordPrompt(pid, system: front, before: secureBefore) { typingLost = "a password prompt came up"; return false }
+        // FriedLiver stopped this helper: between two characters, so that no key is left down.
+        if stopAsked != 0 { exit(143) }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -1305,6 +1313,8 @@ case "keys":
         if let element = own, isSecure(element) { return writes }
         return system
     }
+    // Stopped by FriedLiver from here on, it still lets the keys go: a few hundredths of a second.
+    signal(SIGTERM, SIG_IGN)
     var lost = keyLost()
     if system && !lost {
         for (flag, key) in modifierKeys where flags.contains(flag) {
@@ -1324,7 +1334,11 @@ case "keys":
             if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
         }
     }
-    if lost { finish(["trusted": true, "error": "another app or a password prompt has the keyboard, so the key was not sent"]) }
+    signal(SIGTERM, SIG_DFL)
+    if lost {
+        let secure = system && focusedPid() == pid && IsSecureEventInputEnabled()
+        finish(["trusted": true, "error": secure ? "\(SECURE_ENTRY). The key was not sent" : "another app or a password prompt has the keyboard, so the key was not sent"])
+    }
     finish(["trusted": true, "ok": true])
 
 case "window":
@@ -1600,26 +1614,27 @@ case "type":
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
     let expected = inWebPage(focused) ? nil : typedField(focused, value)
     let system = throughSystem(app, pid)
+    signal(SIGTERM) { _ in stopAsked = 1 }
     if !typeText(value, to: pid, system: system) {
-        guard let why = typingLost else { finish(["trusted": true, "error": "the key events could not be made"]) }
-        finish(["trusted": true, "error": "\(why), so typing stopped after \(typedCount) of \(value.count) characters: the text is not all typed"])
+        guard let why = typingLost else { finish(["trusted": true, "error": "the key events could not be made", "typed": typedCount, "of": value.count]) }
+        finish(["trusted": true, "error": "\(why), so typing stopped after \(typedCount) of \(value.count) characters: the text is not all typed", "typed": typedCount, "of": value.count])
     }
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
     // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the
     // front by itself once the text is all in (CI: Chrome's address bar with "file:///…/tictactoe.html" and Return).
-    guard hasKeyboard(pid, system: system) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    guard hasKeyboard(pid, system: system) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived", "typed": value.count, "of": value.count]) }
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
         usleep(300_000)
         var missing = missingPart(element, want)
         if let rest = missing, !rest.isEmpty {
-            if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed", "typed": max(0, value.count - rest.count), "of": value.count]) }
             usleep(300_000)
             missing = missingPart(element, want)
         }
         // nil: the app made something else of it (a completion, formatting), which cannot be judged from here.
-        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end"]) }
+        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end", "typed": max(0, value.count - rest.count), "of": value.count]) }
     }
     finish(["trusted": true, "ok": true])
 
