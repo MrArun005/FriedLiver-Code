@@ -176,10 +176,11 @@ const DIRTY_TITLE = /^\s*\*|\*\s*[-–—]\s|[●•]|[-–—]\s*edited\b|\bedi
 const MARKS_IN_TITLE = /^(notepad|notepad\+\+|code|code - insiders|cursor|windsurf|antigravity|sublime_text|sublime text)$/i;
 
 /** Whether a window shows unsaved changes: what the app tells Accessibility first, then its title's mark; else unknown. */
-export function unsavedState(o: { app: string; title?: string; edited?: boolean }): Unsaved {
+export function unsavedState(o: { app: string; title?: string; edited?: boolean; browser?: boolean }): Unsaved {
   if (o.edited === true) return 'dirty';
   if (o.title !== undefined && DIRTY_TITLE.test(o.title)) return 'dirty';
-  if (o.edited === false) return 'clean';
+  // A browser says that of its own window, not of what is written in the page (Safari, a Mac on 2026-12-24).
+  if (o.edited === false && !o.browser) return 'clean';
   if (o.title && MARKS_IN_TITLE.test(o.app.trim())) return 'clean';
   return 'unknown';
 }

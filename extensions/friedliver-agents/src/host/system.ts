@@ -4127,7 +4127,7 @@ export class SystemControl {
         // Unknown: it asks.
       }
     }
-    return unsavedState({ app: app.name, ...(typeof c.edited === 'boolean' ? { edited: c.edited } : {}), ...(title !== undefined ? { title } : {}) });
+    return unsavedState({ app: app.name, browser: appRisk(app.name) === 'browser', ...(typeof c.edited === 'boolean' ? { edited: c.edited } : {}), ...(title !== undefined ? { title } : {}) });
   }
 
   // ---- system_window: tile, full screen, maximize, restore, minimize ----

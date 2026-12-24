@@ -573,6 +573,9 @@ describe('closing: which controls close, and whether the window shows unsaved ch
     expect(unsavedState({ app: 'notepad', title: '' })).toBe('unknown');
     expect(unsavedState({ app: 'Code', title: '● app.ts - FriedLiver - Visual Studio Code' })).toBe('dirty');
     expect(unsavedState({ app: 'chrome', title: 'Inbox - Gmail' })).toBe('unknown');
+    // Safari's window says "nothing edited" whatever is written in its page.
+    expect(unsavedState({ app: 'Safari', edited: false, title: 'A form', browser: true })).toBe('unknown');
+    expect(unsavedState({ app: 'Safari', edited: true, browser: true })).toBe('dirty');
   });
 });
 
