@@ -347,7 +347,12 @@ function filePanel(root: UiNode, nodes: readonly UiNode[]): boolean {
   return nodes.some((n) => n.role === 'cell' && /^go to:$/i.test(n.name.trim()) && inTable(n)) && nodes.some((n) => n.role === 'list' && /^path$/i.test(n.name.trim()) && inTable(n)) && nodes.every((n) => !/button$/.test(n.role) || /^close$/i.test(n.name.trim()));
 }
 
-export function inspect(given: Parameters<typeof about>[0]): Inspected {
+/** Finder's and Explorer's line of how much room is left: it ticks by itself, and is no part of what is approved. */
+const ROOM_LEFT = /(?<![\d.,])\d[\d.,]*\s?(bytes|[KMGTP]B) (available|free)\b/gi;
+const roomless = (n: Seen): Seen => (TEXT.test(n.role) && `${n.name} ${n.value ?? ''}`.search(ROOM_LEFT) >= 0 ? { ...n, name: n.name.replace(ROOM_LEFT, 'room left'), ...(n.value === undefined ? {} : { value: n.value.replace(ROOM_LEFT, 'room left') }) } : n);
+
+export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
+  const given = isFileManager(asGiven.app) ? { ...asGiven, nodes: asGiven.nodes.map(roomless) } : asGiven;
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
   const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;
   // The system's own Open or Save dialog over a browser: a window of its own, with no page in it to read.

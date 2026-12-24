@@ -137,12 +137,20 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     // What the panel says is on the card, as in any window.
     expect(inspect({ ...o, nodes: open, on: upload }).details.join()).toContain('Upload');
   });
-  it("a name written in Finder beside its Forward button is no message; one beside a Send there still is", () => {
-    const finder = (...more: Seen[]): Seen[] => [{ id: '0', role: 'window', name: 'rename' }, { id: '0.0', role: 'outline', name: 'list view' }, { id: '0.0.0', role: 'text field', name: '', value: '', focused: true }, { id: '0.1', role: 'button', name: 'Back' }, { id: '0.2', role: 'button', name: 'Forward' }, { id: '0.3', role: 'button', name: 'Share' }, ...more];
-    const enter = (app: string, nodes: Seen[]) => inspect({ app, browser: false, risk: 'send', title: 'rename', nodes, truncated: false, on: { role: 'text field', name: '', keyboard: true } });
+  it("Return after a name written in Finder is no message for its Forward button; beside a Send it still is one", () => {
+    // As read on the Mac (CI 51507015749): the box the name is in is outside the window, so the keyboard seems to be in the last cell.
+    const finder = (more: Seen[] = [], room = '103.29'): Seen[] => [{ id: '0', role: 'window', name: 'newfolder' }, { id: '0.0.0', role: 'outline', name: 'list view' }, { id: '0.0.0.0', role: 'row', name: '' }, { id: '0.0.0.0.0', role: 'text field', name: '', value: 'untitled folder' }, { id: '0.0.0.0.1', role: 'cell', name: 'Folder', focused: true }, { id: '0.0.1', role: 'text', name: `1 of 1 selected, ${room} GB available` }, { id: '0.1.0', role: 'button', name: 'back' }, { id: '0.1.1', role: 'button', name: 'forward' }, { id: '0.1.3', role: 'button', name: 'Share' }, ...more];
+    const enter = (app: string, nodes: Seen[]) => inspect({ app, browser: false, risk: 'send', title: 'newfolder', nodes, truncated: false, on: { role: 'text field', name: '', keyboard: true } });
+    const isMessage = (i: ReturnType<typeof enter>) => i.details.some((d) => d.startsWith('To = ')) || /message|who it goes to/.test(i.missing ?? '');
     expect(enter('Finder', finder()).missing).toBeUndefined();
-    expect(enter('Finder', finder({ id: '0.4', role: 'button', name: 'Send' })).missing).toBe('what the message says (it reads as empty)');
-    expect(enter('Mail', finder()).missing).toBeDefined();
+    expect(isMessage(enter('Finder', finder()))).toBe(false);
+    for (const [app, more] of [['Finder', [{ id: '0.0.0.0.2', role: 'button', name: 'Send' }]], ['Mail', []]] as [string, Seen[]][]) expect(isMessage(enter(app, finder(more))), app).toBe(true);
+    // The room left ticks by itself; how many are selected does not, and in no other app is such a number left out.
+    expect(enter('Finder', finder([], '103.28')).details).toEqual(enter('Finder', finder()).details);
+    const other = finder().map((n) => (n.name.startsWith('1 of 1') ? { ...n, name: '2 of 2 selected, 103.29 GB available' } : n));
+    expect(enter('Finder', other).details).not.toEqual(enter('Finder', finder()).details);
+    const near = (app: string, room: string) => inspect({ app, browser: false, risk: 'caution', title: 't', nodes: finder([], room), truncated: false, on: { id: '0.1.3', role: 'button', name: 'Share' } }).details;
+    expect(near('Notes', '1.00')).not.toEqual(near('Notes', '2.00'));
   });
   it('one that shows nothing to read (a canvas), or a lone field that holds an address, is still refused', () => {
     for (const page of [[{ id: at, role: 'text area', name: 'FL canvas', value: 'http://127.0.0.1:49388/canvas.html' }], [{ id: at, role: 'text area', name: 'Link', value: 'https://example.com' }], [{ id: at, role: 'text area', name: 'Notes', value: 'some words' }, { id: `${at}.0`, role: 'text', name: 'some words' }], []]) expect(close(window(page)).missing).toBe('what the page shows');
