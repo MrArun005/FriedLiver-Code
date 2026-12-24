@@ -22,6 +22,7 @@ two or three GIMP tasks are easier for it. Phase A was run alone on 2026-12-24, 
 rather too long than too short. Its two failures were said to be failures by the agent (GIMP behind its crash dialog, Audacity frozen).
 A second model, never told the verdict, found no false "done". `e11365b` is not the code before Phase A alone: A.1 to A.4 and the speed
 work lie between them.
+What changed on the machine between runs, and how to compare them: [ENVIRONMENT.md](benchmarks/ENVIRONMENT.md).
 Reports: [final](benchmarks/2026-12-24-phase-a-adfe057.md), [Phase A](benchmarks/2026-12-24-phase-a-49c4aef.md), [old and new](benchmarks/2026-12-23-development-old-vs-new.md),
 [old and latest](benchmarks/2026-12-23-development-old-vs-latest.md). Each task's trace (113 MB) is not in the repository.
 
