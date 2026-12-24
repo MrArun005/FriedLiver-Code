@@ -21,12 +21,13 @@ for app in Safari "Script Editor"; do
 done
 [ -d node_modules ] || npm ci --no-audit --no-fund
 out=$(mktemp -d)
+trap 'rm -rf "$out"; exit 130' INT TERM
 echo "Please do not touch the mouse or the keyboard for about three minutes."
 code=0
 FRIEDLIVER_COVERAGE=1 FRIEDLIVER_COVERAGE_OWN_MAC=1 FRIEDLIVER_COVERAGE_DIR="$out" npx vitest run test/appControlCoverage.test.ts 2>&1 | tee "$out/log.txt" || code=$?
 file="$out/app-control-coverage-macos.json"
 [ -f "$file" ] || stop "no result was written. The log is $out/log.txt (delete it when you are done)"
-[ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tasks.length' "$file")" = 5 ] || stop "not all five checks ran, so there is no result to send. The log is $out/log.txt (delete it when you are done)"
+[ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tasks.length' "$file")" = 5 ] || stop "not all five checks ran, so there is no result to send. Is Terminal turned on under Accessibility and Screen Recording (step 2 of docs/MAC-LOCAL-CHECK.md)? The log is $out/log.txt (delete it when you are done)"
 result="$HOME/Desktop/friedliver-mac-check-${want:0:7}.json"
 node -e '
 const fs = require("fs");

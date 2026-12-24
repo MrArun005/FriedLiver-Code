@@ -349,6 +349,18 @@ function filePanel(root: UiNode, nodes: readonly UiNode[]): boolean {
   return nodes.some((n) => n.role === 'cell' && /^go to:$/i.test(n.name.trim()) && inTable(n)) && nodes.some((n) => n.role === 'list' && /^path$/i.test(n.name.trim()) && inTable(n)) && nodes.every((n) => !/button$/.test(n.role) || /^close$/i.test(n.name.trim()));
 }
 
+/** The names of what is selected in a file panel, outside its sidebar: a row's own, else the field its name is in, else its first words; never an icon's. */
+function chosenIn(nodes: readonly Seen[]): string[] {
+  const side = nodes.filter((n) => n.role === 'outline' && /^sidebar$/i.test(n.name.trim()));
+  const name = (row: Seen): string => {
+    if (row.name || row.value) return row.name || row.value!;
+    const parts = nodes.filter((n) => n.id.startsWith(`${row.id}.`) && (n.name || n.value) && !/^(image|picture|icon)$/.test(n.role));
+    const part = parts.find((n) => FIELD.test(n.role) && n.value) ?? parts.find((n) => FIELD.test(n.role)) ?? parts[0];
+    return part ? part.value || part.name : '';
+  };
+  return [...new Set(nodes.filter((n) => n.selected && !side.some((o) => within(n.id, o.id))).map((n) => oneLine(name(n))).filter(Boolean))];
+}
+
 /**
  * The status line of Finder and Explorer ("1 of 1 selected, 103.28 GB available"): the room left ticks by itself, and is no
  * part of what is approved. Only that line, whole; never a file's name, nor anything a dialog says (a reviewer, 2026-12-24:
@@ -374,9 +386,12 @@ export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
   // page's confirm() as a sheet too). A key goes to it as well: while it is open, the page behind takes none.
   if (pageless && (!!own || !!given.on?.keyboard) && root && filePanel(root, given.nodes)) {
     const seen = inspect({ ...given, browser: false });
-    // Its button hands over the file that is chosen there: which one is what there is to approve.
-    const files = [...new Set(given.nodes.filter((n) => n.selected && !given.nodes.some((o) => o.role === 'outline' && /^sidebar$/i.test(o.name.trim()) && within(n.id, o.id))).map((n) => oneLine(n.name || n.value || given.nodes.filter((k) => k.id.startsWith(`${n.id}.`) && (k.name || k.value)).map((k) => k.value || k.name)[0] || '')).filter(Boolean))];
-    return own ? { ...seen, details: [...seen.details, `chosen = ${files.join(', ')}`], shows: [files.length ? `Chosen: ${cut(files.join(', '), 400)}` : 'FriedLiver can’t read which file is chosen. Look at the panel before you allow this.', ...seen.shows] } : seen;
+    // Its button, or Return, hands over the file that is chosen there: which one is what there is to approve. The sheet that
+    // asks for a path shows the path itself.
+    if (!root.name.trim()) return seen;
+    const files = chosenIn(given.nodes);
+    const told = files.length > 1 ? `Chosen: ${files.length} (${cut(files.join(', '), 400)})` : `Chosen: ${files[0]}`;
+    return { ...seen, details: [...seen.details, `chosen = ${files.join(', ')}`], shows: [files.length ? told : 'FriedLiver can’t read which file is chosen. Look at the panel before you allow this.', ...seen.shows] };
   }
   const wordy = pagesNamed(given.nodes, given.browser, !!own);
   const page = own ? wordy.find(isPage) : undefined;

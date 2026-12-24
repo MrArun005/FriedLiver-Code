@@ -141,6 +141,11 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(press(picked('report.pdf')).shows[0]).toBe('Chosen: report.pdf');
     expect(press(picked('report.pdf')).details).not.toEqual(press(picked('salary.pdf')).details);
     expect(press(open).shows[0]).toContain('can’t read which file is chosen');
+    // Return hands it over as the button does; an icon or a date before the name is not it; many are counted.
+    expect(inspect({ ...o, nodes: picked('report.pdf'), on: key }).shows[0]).toBe('Chosen: report.pdf');
+    const row = (i: number, name: string): Seen[] => [{ id: `0.0.1.${i}`, role: 'row', name: '', selected: true }, { id: `0.0.1.${i}.0`, role: 'image', name: 'document' }, { id: `0.0.1.${i}.1`, role: 'text', name: 'Yesterday' }, { id: `0.0.1.${i}.2`, role: 'text field', name: '', value: name }];
+    expect(press([...open, ...row(0, 'id_rsa')]).shows[0]).toBe('Chosen: id_rsa');
+    expect(press([...open, ...Array.from({ length: 60 }, (_, i) => row(i, `a rather long name ${i}.txt`)).flat()]).shows[0]).toContain('Chosen: 60 (');
     // What the panel says is on the card, as in any window.
     expect(inspect({ ...o, nodes: open, on: upload }).details.join()).toContain('Upload');
   });
