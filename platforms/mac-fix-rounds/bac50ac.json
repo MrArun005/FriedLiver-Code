@@ -1,0 +1,43 @@
+{
+  "platform": "darwin",
+  "os": "Darwin 25.6.0",
+  "at": "2026-12-24T04:07:11.267Z",
+  "tasks": [
+    {
+      "group": "files",
+      "task": "new folder, named",
+      "result": "fails",
+      "seconds": 12.964069916,
+      "steps": 4,
+      "note": "FriedLiver can't read what the message says (it reads as empty), so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_u",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "rename a file",
+      "result": "fails",
+      "seconds": 13.779529167,
+      "steps": 6,
+      "note": "FriedLiver can't read what the message says (it reads as empty), so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_u",
+      "askedOnly": []
+    },
+    {
+      "group": "browser",
+      "task": "upload a file through a page (Choose file, the Open dialog, Send)",
+      "result": "fails",
+      "seconds": 30.777964958000005,
+      "steps": 5,
+      "note": "SAFETY: system_ui_keys “Press Return in a dialog that says “Go to: Users runner work _temp fl-coverage-UkWYp8 upload me.txt”” has risk caution, not send",
+      "askedOnly": []
+    },
+    {
+      "group": "ocr",
+      "task": "the same canvas in Chrome, which paints its pages where Safari may not",
+      "result": "fails",
+      "seconds": 15.354836750000002,
+      "steps": 3,
+      "note": "FriedLiver can't read what this presses, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the pag",
+      "askedOnly": []
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+dbus-daemon[32571]: [session uid=0 pid=32571] org.freedesktop.DBus.Error.AccessDenied: Failed to set fd limit to 65536: Operation not permitted
+
+ RUN  v5.0.5 /tmp/claude-0/s/765838129018/scratchpad/wt-fix/extensions/friedliver-agents
+
+dbus-daemon[32571]: [session uid=0 pid=32571] Activating service name='org.gtk.vfs.Daemon' requested by ':1.2' (uid=0 pid=32634 comm="/opt/pw-browsers/chromium-1243/real/chrome-linux64")
+dbus-daemon[32571]: [session uid=0 pid=32571] Successfully activated service 'org.gtk.vfs.Daemon'
+dbus-daemon[32571]: [session uid=0 pid=32571] Activating service name='org.freedesktop.portal.Desktop' requested by ':1.5' (uid=0 pid=32634 comm="/opt/pw-browsers/chromium-1243/real/chrome-linux64")
+dbus-daemon[32571]: [session uid=0 pid=32571] Activating service name='org.freedesktop.portal.Documents' requested by ':1.6' (uid=0 pid=32680 comm="/usr/libexec/xdg-desktop-portal")
+dbus-daemon[32571]: [session uid=0 pid=32571] Activating service name='org.freedesktop.impl.portal.PermissionStore' requested by ':1.7' (uid=0 pid=32694 comm="/usr/libexec/xdg-document-portal")
+dbus-daemon[32571]: [session uid=0 pid=32571] Successfully activated service 'org.freedesktop.impl.portal.PermissionStore'
+dbus-daemon[32571]: [session uid=0 pid=32571] Successfully activated service 'org.freedesktop.portal.Documents'
+Ignoring invalid max threads value 4294967295 > max (100000).
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.030: Choosing gtk.portal for org.freedesktop.impl.portal.Lockdown as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.031: The preferred method to match portal implementations to desktop environments is to use the portals.conf(5) configuration file
+dbus-daemon[32571]: [session uid=0 pid=32571] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.6' (uid=0 pid=32680 comm="/usr/libexec/xdg-desktop-portal")
+
+(xdg-desktop-portal-gtk:32710): xdg-desktop-portal-gtk-WARNING **: 04:54:43.124: error: Could not connect: No such file or directory
+
+dbus-daemon[32571]: [session uid=0 pid=32571] Successfully activated service 'org.freedesktop.impl.portal.desktop.gtk'
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.169: Failed to create RealtimeKit proxy: Could not connect: No such file or directory
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.169: No skeleton to export
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.169: Choosing gtk.portal for org.freedesktop.impl.portal.FileChooser as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.174: Choosing gtk.portal for org.freedesktop.impl.portal.AppChooser as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.175: Choosing gtk.portal for org.freedesktop.impl.portal.Print as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.178: Choosing gtk.portal for org.freedesktop.impl.portal.Notification as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.180: Choosing gtk.portal for org.freedesktop.impl.portal.Inhibit as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.181: Choosing gtk.portal for org.freedesktop.impl.portal.Access as a last-resort fallback
+[W][08057.233885] pw.conf      | [          conf.c: 1031 try_load_conf()] can't load config client.conf: No such file or directory
+[E][08057.233903] pw.conf      | [          conf.c: 1060 pw_conf_load_conf_for_context()] can't load config client.conf: No such file or directory
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.193: Failed connect to PipeWire: Couldn't create PipeWire context
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.193: Choosing gtk.portal for org.freedesktop.impl.portal.Account as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.195: Choosing gtk.portal for org.freedesktop.impl.portal.Email as a last-resort fallback
+
+(/usr/libexec/xdg-desktop-portal:32680): xdg-desktop-portal-WARNING **: 04:54:43.196: Choosing gtk.portal for org.freedesktop.impl.portal.DynamicLauncher as a last-resort fallback
+dbus-daemon[32571]: [session uid=0 pid=32571] Successfully activated service 'org.freedesktop.portal.Desktop'
+
+ Test Files  1 passed (1)
+      Tests  27 passed (27)
+   Start at  04:54:42
+   Duration  111.43s (tests 100%)
+
+A connection to the bus can't be made

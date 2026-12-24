@@ -1,0 +1,61 @@
+{
+  "platform": "darwin",
+  "os": "Darwin 25.6.0",
+  "at": "2026-12-24T03:47:10.147Z",
+  "tasks": [
+    {
+      "group": "dock",
+      "task": "click the Trash in the Dock (asked as caution): its window opens",
+      "result": "works",
+      "seconds": 7.819388249999997,
+      "steps": 1,
+      "note": "Click dock item “Trash” in Dock at (968, 731) on display 0: the Trash window opened",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "new folder, named",
+      "result": "fails",
+      "seconds": 10.180137958,
+      "steps": 3,
+      "note": "Nothing that takes text has the keyboard in Finder (it is on: outline after its window was raised (no window was focused; on top its 55, its 52, its 51; wanted 5…), so nothing was typed. Click into th",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "rename a file",
+      "result": "fails",
+      "seconds": 12.027948292000001,
+      "steps": 5,
+      "note": "Nothing that takes text has the keyboard in Finder (it is on: outline after its window was raised (no window was focused; on top its 60, its 58, its 52; wanted 5…), so nothing was typed. Click into th",
+      "askedOnly": []
+    },
+    {
+      "group": "browser",
+      "task": "upload a file through a page (Choose file, the Open dialog, Send)",
+      "result": "fails",
+      "seconds": 32.15128908300001,
+      "steps": 6,
+      "note": "FriedLiver can't read what the page shows, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the p",
+      "askedOnly": []
+    },
+    {
+      "group": "ocr",
+      "task": "the same canvas in Chrome, which paints its pages where Safari may not",
+      "result": "fails",
+      "seconds": 16.885394207999997,
+      "steps": 1,
+      "note": "FriedLiver can't read what this presses, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the pag",
+      "askedOnly": []
+    },
+    {
+      "group": "browser",
+      "task": "tabs: open one, switch back, close it (closing asked)",
+      "result": "works",
+      "seconds": 34.62328225,
+      "steps": 19,
+      "note": "new tab, switched back, closed (“Close Tab” asked as caution)",
+      "askedOnly": []
+    }
+  ]
+}
