@@ -123,6 +123,10 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     // In any language, since the box itself is counted; none, and nothing is said; not told, and it may be there.
     expect(send(safari({ box: true }), 0).shows.join()).not.toContain('password box');
     expect(send(safari({ box: true })).shows.join()).toContain('There may be a password box');
+    // A password box that comes after the yes voids it; an empty box in another language is shown as what the box says.
+    expect(send(safari(), 1).details).not.toEqual(send(safari(), 0).details);
+    expect(send(safari({ file: 'Keine Datei ausgewählt' })).shows[1]).toBe('The file box says: Keine Datei ausgewählt');
+    expect(send(safari({ address: 'münchen.de/upload' })).shows[0]).toBe('To: münchen.de/upload');
     // Not said to be a file box: only a plain file's name is taken for one, and the card says so.
     expect(send(safari({ file: 'holiday plan.pdf', box: false })).shows[1]).toBe('A button named “holiday plan.pdf”, which FriedLiver takes for the chosen file');
     for (const name of ['Eve.Jones', 'Mr.Smith', 'bob@evil.com', 'evil.com', '£49.00', 'Pay 20.00', 'Delete old.pdf', 'Open report.pdf', 'a.pdf, b.pdf', 'to boss.pdf', 'x/y.pdf', 'upload me.txt']) expect(send(safari({ file: name, box: false })).shows.join(), name).not.toMatch(/File: |takes for the chosen file/);

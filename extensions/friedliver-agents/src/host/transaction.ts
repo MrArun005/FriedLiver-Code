@@ -229,7 +229,7 @@ function addressOf(nodes: readonly Seen[]): string {
   const bar = page && nodes.find((n) => !within(n.id, page.id) && ADDRESS_BAR.test(n.name) && n.value);
   const address = bar ? bar.value!.split(/[?#]/)[0].trim() : '';
   // Safari's field holds search words and its own hint too: only what can be a site is an address.
-  return bar && /^smart search field$/i.test(bar.name) && !/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:localhost|[\w-]+(?:\.[\w-]+)+|\[[0-9a-f:]+\])(?::\d+)?(?:\/\S*)?$/i.test(address) ? '' : address;
+  return bar && /^smart search field$/i.test(bar.name) && !/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:localhost|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+|\[[0-9a-f:]+\])(?::\d+)?(?:\/\S*)?$/iu.test(address) ? '' : address;
 }
 
 /** A long name is cut shorter where one control is described than where the window is read whole. */
@@ -468,7 +468,7 @@ function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string, s
   if (safari && secrets !== 0) words.push(`${secrets ? 'There is a password box' : 'There may be a password box'}: FriedLiver never reads one, so it can’t say if it is empty`);
   const held = fileIn(chosen[0], safari)!;
   const shown = [...new Set(words)];
-  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, held.sure ? `File: ${held.name}` : `A button named “${held.name}”, which FriedLiver takes for the chosen file`, ...shown] };
+  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, held.sure ? (/\.\w{1,8}$/.test(held.name) ? `File: ${held.name}` : `The file box says: ${held.name}`) : `A button named “${held.name}”, which FriedLiver takes for the chosen file`, ...shown] };
 }
 
 function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string; /** How many password boxes there are, where the helper tells: they are never read. */ secrets?: number }): Inspected {
@@ -501,7 +501,7 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
     const page = browser && message && !on?.keyboard ? nodes.find(isPage) : undefined;
     const file = page && at && !o.truncated ? fileOf(nodes, page, at, title, o.secrets) : undefined;
-    if (file) return { details: [`To = ${file.to}`, ...all], shows: file.shows };
+    if (file) return { details: [`To = ${file.to}`, ...(o.secrets === undefined ? [] : [`password boxes = ${o.secrets}`]), ...all], shows: file.shows };
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
       return { details: [...keyboard, ...all], shows: fields(all), ...(o.truncated ? { missing: 'all of the window' } : {}) };
