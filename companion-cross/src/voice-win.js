@@ -919,8 +919,10 @@ class WhisperListener {
   }
 
   done(text) {
+    // When the last word ended, by the sound itself: what the times are counted from (timing.js).
+    const wordEndAt = this.ep && this.ep.heardSpeech ? Date.now() - (this.ep.nowMs - this.ep.speechEndMs) : undefined;
     this.end();
-    this.onEvent(corrected({ kind: 'final', text, ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
+    this.onEvent(corrected({ kind: 'final', text, ...(wordEndAt ? { wordEndAt } : {}), ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
   }
 
   end() {

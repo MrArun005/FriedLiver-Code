@@ -274,7 +274,7 @@ module.exports = (async () => {
     assert.ok(!/settings\.wakeWord &&|!settings\.wakeWord \|\|/.test(main), 'the wake word counts only where there is one (wakeWordOn)');
     // The page: the raw microphone (as the endpointing was tuned on), audio only, nothing else.
     const page = fs.readFileSync(path.join(__dirname, '..', 'src', 'mic.html'), 'utf8');
-    assert.ok(page.includes('getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false })'));
+    assert.ok(page.includes('getUserMedia({ audio: { channelCount: 1, echoCancellation: echo, noiseSuppression: false, autoGainControl: false }, video: false })'));
     assert.ok(!/fetch\(|XMLHttpRequest|WebSocket|MediaRecorder|indexedDB|localStorage/.test(page), 'it records nothing and sends nothing but to the app');
     const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload-mic.js'), 'utf8');
     assert.deepStrictEqual([...preload.matchAll(/ipcRenderer\.(?:send|on)\('([^']+)'/g)].map((x) => x[1]).sort(), ['mic:audio', 'mic:error', 'mic:start', 'mic:started', 'mic:stop']);

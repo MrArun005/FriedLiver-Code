@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('companion', {
   onMaya: (fn) => ipcRenderer.on('maya', (_e, p) => { if (p && p.samples instanceof Float32Array && Number.isFinite(p.rate)) fn({ id: Number(p.id), samples: p.samples, rate: p.rate, last: !!p.last }); }),
   // An answer was said in full (not cut off): Keep Listening may listen for more.
   spoke: () => ipcRenderer.send('spoke'),
+  // Her sound begins, or was cut off (timing.js: from the last word to her first sound, and to silence).
+  sound: (on) => ipcRenderer.send('sound', !!on),
   // A click on a bubble that leads somewhere (to the editor, for an agent that waits).
   bubble: (action) => ipcRenderer.send('bubble', action),
   onPower: (fn) => ipcRenderer.on('power', () => fn()),

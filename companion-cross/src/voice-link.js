@@ -37,6 +37,8 @@ class VoiceLink {
     this.acks = undefined;
     /** Typed lines written and waiting for their `got`: id -> { answer, timer }. */
     this.awaiting = new Map();
+    /** The windows talked to since the start: a stop goes to each, not only to the one in front now. */
+    this.used = new Map();
   }
 
   /** Connected to the window most recently in front (reconnecting when that changed). Resolves false when none listens. */
@@ -55,6 +57,7 @@ class VoiceLink {
         socket.on('error', () => { if (this.socket === socket) this.close(); });
         this.socket = socket;
         this.link = link;
+        this.used.set(link.address, link);
         this.acks = undefined;
         socket.write(voice.wire.hello(link.token));
         resolve(true);
@@ -141,6 +144,24 @@ class VoiceLink {
     this.heldDone = [];
     for (const answer of answers) if (answer) answer('stopped');
     return n;
+  }
+
+  /**
+   * Stop, now: on the connection there is, and to every other window still running that was talked to before (the
+   * person may have brought another window forward since a task began). Never starts or waits for FriedLiver.
+   */
+  stopAll() {
+    this.dropHeld();
+    const told = this.write(voice.wire.stop());
+    for (const link of this.used.values()) {
+      if (told && this.link && this.link.address === link.address) continue;
+      if (!runs(link.pid)) { this.used.delete(link.address); continue; }
+      const s = net.connect(link.address, () => s.end(voice.wire.hello(link.token) + voice.wire.stop()));
+      s.on('error', () => {});
+      s.resume();
+      s.setTimeout(3000, () => s.destroy());
+    }
+    return told;
   }
 
   get open() { return !!(this.socket && !this.socket.destroyed); }

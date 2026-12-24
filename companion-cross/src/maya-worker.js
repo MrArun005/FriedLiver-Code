@@ -1,6 +1,6 @@
 // Maya's voice in its own process (Electron's utilityProcess): the model's memory and threads stay out of the app,
 // and ending the process gives all of it back. The app sends { kind: 'say', id, text }, { kind: 'cancel', id } or
-// { kind: 'warm' }; this answers { kind: 'piece', id, samples, rate, last }, { kind: 'done', id },
+// { kind: 'warm' }; this answers { kind: 'piece', id, samples, rate, text, last }, { kind: 'done', id },
 // { kind: 'error', id, message } and { kind: 'ready' }.
 const { Maya } = require('./maya.js');
 
@@ -22,7 +22,7 @@ port.on('message', async ({ data }) => {
   try {
     await maya.say(data.text, {
       cancelled: () => cancelled.has(id),
-      onPiece: ({ samples, rate, last }) => port.postMessage({ kind: 'piece', id, samples, rate, last }),
+      onPiece: ({ samples, rate, text, last }) => port.postMessage({ kind: 'piece', id, samples, rate, text, last }),
     });
     port.postMessage({ kind: 'done', id, cancelled: cancelled.has(id) });
   } catch (e) {

@@ -107,6 +107,9 @@
     color: #89efcf; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
   .waiting #act { color: #ffca75; }
   .acts #act { display: block; }
+  /* The microphone is open for "stop" and "wait" (ears.js). */
+  #ears { display: none; flex: none; width: 9px; height: 12px; color: #89efcf; }
+  .ears #ears { display: block; }
   #dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--dot, #8b8d93); }
   #say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
@@ -135,7 +138,7 @@
       <svg width="7" height="7" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
   </div>
-  <div id="chip"><i id="dot"></i><span id="label">Maya</span><b id="act"></b></div>
+  <div id="chip"><i id="dot"></i><span id="label">Maya</span><svg id="ears" viewBox="0 0 12 16" role="img"><path d="M6 1a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 6 1ZM1.5 7.5a4.5 4.5 0 0 0 9 0M6 12v3M3.5 15h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><b id="act"></b></div>
   <div id="say" role="status" aria-live="polite"></div>
 </div>
 <script>
@@ -179,7 +182,7 @@ const IslandLogic = (() => {
     const cls = [listen ? 'listen' : '', m === 'hearing' ? 'hearing' : '', work ? (m === 'working' ? 'work' : m) : '', m === 'done' ? 'done' : '',
       busy ? 'busy' : '', stops ? 'stops' : '', ui.typing ? 'typing' : '', ui.over ? 'over' : '', box ? 'boxed' : '',
       ui.over || ui.focus || ui.typing || busy ? 'xshow' : '', text ? 'chip' : '', opens ? 'opens' : '', act ? 'acts' : '',
-      ui.sending ? 'sending' : '', m === 'muted' || m === 'off' ? 'dim' : ''].filter(Boolean);
+      s && s.ears ? 'ears' : '', ui.sending ? 'sending' : '', m === 'muted' || m === 'off' ? 'dim' : ''].filter(Boolean);
     return {
       cls, text, act, opens, box, stops, busy,
       dot: DOT[m] || DOT.ready,
@@ -187,6 +190,8 @@ const IslandLogic = (() => {
       orbLabel: stops ? 'Stop Maya' : ui.typing ? 'Talk instead' : (s && s.micLabel) || 'Start Maya',
       // Ready, the orb's tooltip says how to start her (her name, or a click).
       orbTitle: s && m === 'ready' && !ui.typing ? String(s.label || '') : '',
+      // The microphone is open without her name: said, not only drawn.
+      earsLabel: s && s.ears ? 'Microphone on, only for “stop” and “wait”' : '',
       chipLabel: opens ? `${text}. ${act || 'Open'} in FriedLiver` : text,
       // Mid-task, what is typed goes to the running request (the editor adds it, or queues it after this step).
       placeholder: m === 'paused' ? 'Say how to go on…' : m === 'working' || m === 'waiting' || m === 'speaking' ? 'Add to it or correct it…' : 'Ask Maya…',
@@ -309,6 +314,7 @@ const IslandLogic = (() => {
     document.body.className = v.cls.join(' ');
     $('label').textContent = s ? v.text : 'Maya';
     $('act').textContent = v.act;
+    if (v.earsLabel) $('ears').setAttribute('aria-label', v.earsLabel); else $('ears').removeAttribute('aria-label');
     $('chip').style.setProperty('--dot', v.dot);
     $('chip').setAttribute('aria-hidden', v.text ? 'false' : 'true');
     $('chip').tabIndex = v.opens ? 0 : -1;

@@ -194,10 +194,11 @@ class LinuxMic {
  * default session's refusal of all permissions (main.js). The window is made on first use and kept, idle, for the
  * next request; the microphone itself is open only between `open` and `close`.
  * electron: { BrowserWindow, session, ipcMain }; dir: where mic.html and preload-mic.js are.
+ * echo: with the browser's echo cancelling, for hearing the person while Maya speaks (ears.js; on Windows too).
  * Returns { open, dispose }: open as LinuxMic takes it.
  */
 const PARTITION = 'companion-mic';
-function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 8000, partition = PARTITION } = {}) {
+function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 8000, partition = PARTITION, echo = false } = {}) {
   let win = null;
   let loaded = null;
   let current = null; // { id, onAudio, onError, resolve, reject, timer, started }
@@ -244,7 +245,7 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
       loaded = null;
       settle((c) => { current = null; if (c.started) c.onError('the microphone window closed'); else c.reject(new Error('the microphone window closed')); });
     });
-    loaded = win.loadFile(path.join(dir, 'mic.html'));
+    loaded = win.loadFile(path.join(dir, 'mic.html'), ...(echo ? [{ hash: 'echo' }] : []));
     return loaded;
   }
 

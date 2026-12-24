@@ -33,6 +33,9 @@ const wire = {
   typed: (text, id) => line({ type: 'typed', text: clean(text), ...(ackId(id) ? { id } : {}) }),
   /** The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does. */
   stop: () => line({ type: 'stop' }),
+  /** "Wait" and "go on" (ears.js): no new step begins until the second. Only to an editor whose `ready` says `holds`. */
+  hold: () => line({ type: 'hold' }),
+  go: () => line({ type: 'go' }),
   /** A call's transcript (text only), for the editor's agent to make notes of. */
   notes: (id, partial, started, ended, segments) => line({ type: 'notes', id, partial: !!partial, started, ended, segments: segments.map((g) => ({ who: g.who, at: g.at, text: clean(g.text) })) }),
 };
@@ -50,11 +53,15 @@ function parseReply(text) {
   const s = (k) => clean(typeof o[k] === 'string' ? o[k] : '');
   switch (o.type) {
     // `acks`: this editor answers `got` for a typed line with an id; an older one leaves it out and never answers.
-    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true };
+    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true, ...(o.holds === true ? { holds: true } : {}) };
     case 'got': return id ? { type: 'got', id } : null;
     case 'started': return { type: 'started', agent: s('agent'), text: s('text') };
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
-    case 'stopped': return { type: 'stopped' };
+    // `telling`: what was already done comes next, as `said`.
+    case 'stopped': return { type: 'stopped', ...(o.telling === true ? { telling: true } : {}) };
+    case 'held': return { type: 'held', on: o.on === true };
+    // The request's first step in an app was done (timing.js).
+    case 'acted': return { type: 'acted' };
     case 'done': return { type: 'done' };
     case 'said': return { type: 'said', agent: s('agent').slice(0, 30), text: s('text').slice(0, 300) };
     case 'error': return { type: 'error', message: s('message').slice(0, 300) };
@@ -76,6 +83,7 @@ function sayReply(r) {
     case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
     case 'stopped': return 'Stopped';
     case 'done': return 'Done';
+    case 'held': return r.on ? 'Waiting: say “go on”, or “stop”' : 'Going on';
     case 'said': return r.text;
     case 'error': return r.message || 'FriedLiver could not take that';
     default: return '';
@@ -89,7 +97,8 @@ function sayReply(r) {
 function spokenReply(r) {
   switch (r.type) {
     case 'started': return r.agent ? `${r.agent} is on it.` : 'On it.';
-    case 'stopped': return 'Stopped.';
+    case 'stopped': return r.telling ? '' : 'Stopped.';
+    case 'held': return r.on ? 'Waiting.' : 'Going on.';
     case 'said': return clean(r.text || '').slice(0, 300);
     case 'error': return sayReply(r);
     default: return '';

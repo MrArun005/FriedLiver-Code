@@ -1,0 +1,160 @@
+// "Stop" and "wait" without her name (src/ears.js, required by test/run.js): which words count, that nothing else ever
+// does, that her own voice is told from the person's, and how the times are counted. The real recognizer is run over
+// spoken clips by test/ears-bench.js.
+const assert = require('assert');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const ears = require('../src/ears.js');
+const { Timing } = require('../src/timing.js');
+const { VoiceLink } = require('../src/voice-link.js');
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+/** Speech-like sound: bursts whose loudness changes, from a seed. */
+function speech(ms, seed = 1, gain = 6000) {
+  const n = ms * 16;
+  const b = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const t = i / 16000;
+    const loud = 0.55 + 0.45 * Math.sin(2 * Math.PI * (2.3 + seed) * t + seed * 2) * Math.sin(2 * Math.PI * (1.1 + seed / 3) * t);
+    b.writeInt16LE(Math.round(gain * loud * Math.sin(2 * Math.PI * (180 + 40 * seed) * t)), i * 2);
+  }
+  return b;
+}
+const quiet = (ms) => Buffer.alloc(ms * 32);
+
+module.exports = (async () => {
+  // ---- which words ----
+  const is = (want, list, only) => { for (const t of list) assert.strictEqual(ears.controlWord(t, only), want, `${JSON.stringify(t)} → ${want}`); };
+  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.']);
+  is('wait', ['Wait.', 'Hold on.', 'Hang on!', 'Maya, wait.', 'Okay, hold on.', 'Wait a second.', 'Wait. Wait.']);
+  is('go', ['Go on.', 'Okay, go on.', 'Continue.', 'Carry on.']);
+  is(null, ["Don't stop.", 'Don’t stop.', 'There is a bus stop.', 'A bus stop', 'Stop the music.', 'Stop the server.', 'Cancel my subscription email.', 'Wait for the bus.', 'Hold on to it.', 'He told me to stop.', 'Nonstop.', 'stop and then open notes', '', 'um', 'Okay.', 'Maya.', 'Wait. Open Notes.', 'Go on. Delete it.', 'Go on, wait.',
+    // Words that allow something are none of these: they never reach anything from here.
+    'Yes.', 'Go ahead.', 'Allow it.', 'Do it.', 'Okay, go ahead.', 'Yes, 47.', 'Send it.', 'Open Notes.']);
+  is(null, ['Stop. Open Notes instead.'], true);
+  is('stop', ['No, stop.', 'Stop! Stop it!'], true);
+  // The editor's own stops are all stops here (shared/voice.ts STOPS).
+  const ts = fs.readFileSync(path.join(__dirname, '..', '..', 'extensions', 'friedliver-agents', 'src', 'shared', 'voice.ts'), 'utf8');
+  const theirs = [...ts.slice(ts.indexOf('const STOPS = new Set(['), ts.indexOf(']);', ts.indexOf('const STOPS = new Set(['))).matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(theirs.length > 10 && theirs.every((s) => ears.controlWord(s) === 'stop'), 'every stop the editor knows');
+
+  // ---- the ears: short, at a pause, one of the words or nothing ----
+  let clock = 100_000;
+  let says = 'Stop.';
+  const run = async (sounds, over = {}) => {
+    const got = [];
+    const looked = [];
+    const e = new ears.ControlEars({ now: () => clock, onControl: (c) => got.push(c), transcribe: async (pcm) => { looked.push(pcm.length / 32); return { text: typeof says === 'function' ? says(looked.length) : says }; }, ...over });
+    e.start();
+    for (const s of sounds) for (let i = 0; i < s.length; i += 640) { clock += 20; e.push(s.subarray(i, i + 640)); await null; if (i % 6400 === 0) await tick(); }
+    for (let i = 0; i < 5; i++) await tick();
+    return { got, looked, e };
+  };
+  let r = await run([quiet(300), speech(400), quiet(600)]);
+  assert.strictEqual(r.got.length, 1);
+  assert.strictEqual(r.got[0].means, 'stop');
+  assert.ok(r.got[0].at - r.got[0].wordEndAt >= 200 && r.got[0].at - r.got[0].wordEndAt <= 260, `the quiet waited: ${r.got[0].at - r.got[0].wordEndAt} ms`);
+  // The same word again at once is one stop; "wait" then "stop" are two.
+  r = await run([quiet(300), speech(400), quiet(300), speech(400), quiet(300)]);
+  assert.strictEqual(r.got.length, 1, 'stop, stop');
+  says = (n) => (n === 1 ? 'Wait.' : 'Stop.');
+  r = await run([quiet(300), speech(400), quiet(300), speech(400), quiet(300)]);
+  assert.deepStrictEqual(r.got.map((g) => g.means), ['wait', 'stop']);
+  // A click is nothing; silence runs no recognizer.
+  says = 'Stop.';
+  assert.strictEqual((await run([quiet(300), speech(60), quiet(3000)])).looked.length, 0);
+  // Talk with no pause (a television): looked at in pieces of at most 2.5 s that overlap, and nothing kept beyond.
+  says = (n) => (n === 3 ? 'and then stop. Please' : 'and so the match goes');
+  r = await run([quiet(300), speech(9000), quiet(400)]);
+  assert.ok(r.looked.length >= 4 && r.looked.every((ms) => ms <= 2500), r.looked.join());
+  assert.deepStrictEqual(r.got.map((g) => g.means), [], '"then stop" in a sentence is not one');
+  says = (n) => (n === 3 ? 'no. Stop!' : 'and so the match goes');
+  assert.deepStrictEqual((await run([quiet(300), speech(9000), quiet(400)])).got.map((g) => g.means), ['stop']);
+  // Not while something else listens; not once closed, even when the words come later.
+  says = 'Stop.';
+  assert.strictEqual((await run([quiet(300), speech(400), quiet(600)], { allowed: () => false })).got.length, 0);
+  let late = () => {};
+  const closed = await run([quiet(300), speech(400), quiet(600)], { transcribe: () => new Promise((ok) => (late = ok)) });
+  closed.e.stop();
+  late({ text: 'Stop.' });
+  await tick();
+  assert.strictEqual(closed.got.length, 0, 'closed: what was still being heard is dropped');
+  // Recognition that fails says so and goes on.
+  let failed = 0;
+  r = await run([quiet(300), speech(400), quiet(300), speech(400), quiet(300)], { transcribe: async () => { if (!failed) throw new Error('x'); return { text: 'Stop.' }; }, onFailure: () => failed++ });
+  assert.deepStrictEqual([failed, r.got.length], [1, 1]);
+
+  // ---- her own voice ----
+  const asHers = (pcm) => { const f = new Float32Array(Math.floor((pcm.length / 2) * 1.5)); for (let i = 0; i < f.length; i++) f[i] = pcm.readInt16LE(Math.min(pcm.length - 2, Math.floor(i / 1.5) * 2)) / 32768; return f; };
+  const mine = speech(900, 2);
+  const whose = async (text, sound, extra = {}) => {
+    const her = new ears.HerVoice({ now: () => clock });
+    her.said({ text, ...(extra.noSound ? {} : { samples: asHers(mine), rate: 24000 }) });
+    return (await run([quiet(160), sound, quiet(600)], { her })).got.length;
+  };
+  assert.strictEqual(await whose('Stop.', mine), 0, 'her own "stop", 160 ms later in the room: not a stop');
+  assert.strictEqual(await whose('Stop.', speech(500, 5)), 1, "the person's, while she says the same word: a stop");
+  assert.strictEqual(await whose('The report is ready.', mine), 1, 'she says no such word: whoever it was, it stops');
+  assert.strictEqual(await whose('Say stop to end it.', mine, { noSound: true }), 0, "the system's voice says it, with no sound to compare: hers");
+  assert.strictEqual(await whose('It is saved.', mine, { noSound: true }), 1);
+  // Silenced: what she would have said later no longer counts.
+  const her = new ears.HerVoice({ now: () => clock });
+  her.said({ text: 'First.', samples: asHers(mine), rate: 24000 });
+  her.said({ text: 'Stop.', samples: asHers(mine), rate: 24000 });
+  her.cut();
+  clock += 1500;
+  assert.strictEqual(her.spoke('stop', mine, clock - 900, clock).hers, false);
+
+  // ---- the times ----
+  let t = 0;
+  const lines = [];
+  const timing = new Timing({ now: () => t, print: (l) => lines.push(l) });
+  t = 850; timing.heard(0);
+  t = 1500; timing.mark('taken'); timing.mark('sound');
+  t = 1900; timing.mark('sound');
+  t = 3000; timing.mark('action');
+  t = 9000; timing.mark('result'); timing.mark('action');
+  assert.deepStrictEqual(timing.done, [{ what: 'request', words: 850, taken: 1500, sound: 1500, action: 3000, result: 9000 }]);
+  t = 10_700; timing.stopping('stop', 10_000, true);
+  t = 10_710; timing.stopped('silent');
+  t = 10_760; timing.stopped('stopped');
+  assert.deepStrictEqual(timing.done[1], { what: 'stop', taken: 700, silent: 710, stopped: 760 });
+  assert.ok(lines.length === 2 && lines.every((l) => l.startsWith('timing: {')));
+
+  // ---- a stop reaches every window that was talked to ----
+  if (process.platform !== 'win32') {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ears-link-'));
+    const got = { a: '', b: '' };
+    const servers = {};
+    const window = async (name, focusedAt) => {
+      const address = path.join(dir, `voice-${name === 'a' ? 1 : 2}.sock`);
+      if (!servers[name]) { servers[name] = net.createServer((s) => { s.setEncoding('utf8'); s.on('data', (d) => (got[name] += d)); s.on('error', () => {}); }); await new Promise((ok) => servers[name].listen(address, ok)); }
+      fs.writeFileSync(path.join(dir, `voice-${name === 'a' ? 1 : 2}.json`), JSON.stringify({ version: 1, pid: process.pid, address, token: name.repeat(32), focusedAt }));
+    };
+    await window('a', 1);
+    const link = new VoiceLink(() => {}, dir);
+    assert.ok(await link.connect());
+    await window('b', 2);
+    assert.ok(await link.connect(), 'the other window came to the front');
+    assert.strictEqual(link.stopAll(), true);
+    for (let i = 0; i < 50 && !(got.a.split('"stop"').length > 1 && got.b.includes('"stop"')); i++) await tick(10);
+    assert.ok(got.a.includes('"stop"') && got.b.includes('"stop"'), 'both were told');
+    assert.strictEqual(new VoiceLink(() => {}, path.join(dir, 'none')).stopAll(), false, 'none to tell');
+    link.close();
+    for (const s of Object.values(servers)) s.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- main.js: what is heard here only ends, holds or lets go ----
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  const part = mainJs.slice(mainJs.indexOf('function earsWanted()'), mainJs.indexOf("/** What the editor's reply changes for the ears"));
+  assert.ok(part.length > 500);
+  assert.deepStrictEqual([...new Set([...part.matchAll(/voice\.wire\.(\w+)/g)].map((m) => m[1]))].sort(), ['cancel', 'go', 'hold'], 'and stop, by stopAll');
+  assert.ok(!/voiceStart|voiceType|wire\.(final|typed|partial)|startEditor/.test(part), 'never a request');
+  assert.ok(part.includes('!settings.wakeMuted') && part.includes('Date.now() < speakingUntil || taskRuns()'), 'muted: closed; else only while she speaks or a task runs');
+  assert.ok(mainJs.includes("partition: 'companion-ears-mic', echo: true"), 'with the echo cancelled');
+  assert.ok(mainJs.includes('held, ears: !!earsOpen,'), 'and the orb shows it');
+  console.log('"stop" and "wait" without her name: ok');
+})();

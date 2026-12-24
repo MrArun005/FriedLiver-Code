@@ -70,7 +70,7 @@ class MayaHost {
     if (m.kind === 'error' && m.id == null) { this.broken = m.message; return; }
     const c = this.current;
     if (!c || m.id !== c.id) return;
-    if (m.kind === 'piece') { c.pieces++; c.onPiece?.({ samples: m.samples, rate: m.rate, last: !!m.last }); return; }
+    if (m.kind === 'piece') { c.pieces++; c.onPiece?.({ samples: m.samples, rate: m.rate, text: String(m.text || ''), last: !!m.last }); return; }
     if (m.kind === 'done') { this.current = null; c.onDone?.(); return; }
     if (m.kind === 'error') { this.current = null; this.broken = this.broken || (c.pieces ? null : m.message); c.onError?.(new Error(m.message), c.pieces); }
   }

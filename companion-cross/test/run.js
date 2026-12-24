@@ -52,6 +52,17 @@ fs.unlinkSync(file);
   assert.strictEqual(g2p.phonemize(L, 'Hello, Maya!'), 'həlˈO, mˈIə!');
   assert.strictEqual(g2p.phonemize(L, 'the answer'), 'ði ˈænsəɹ');
   assert.strictEqual(g2p.phonemize(L, 'the tips'), 'ðə tˈɪps');
+  // "Hi, I'm Maya": the greeting is a piece of its own, with a clear pause after it; no other sentence is cut there.
+  for (const t of ["Hi, I'm Maya.", 'Hi, I am Maya.', 'Hi I’m Maya.']) assert.deepStrictEqual(g2p.chunks(L, t).map((c) => [c.text, !!c.greeting]), [['Hi,', true], [t.replace(/^Hi,? /, '').replace('’', "'"), false]], t);
+  for (const t of ['Hi, please open it.', 'Hi.', 'He said hi, I think.', 'Hidden, I am sure.']) assert.ok(!g2p.chunks(L, t).some((c) => c.greeting), t);
+  {
+    const { trimmed, RATE: HZ } = require('../src/maya.js');
+    const sound = new Float32Array(HZ * 2);
+    sound.fill(0.5, HZ * 0.5, HZ);
+    assert.strictEqual(trimmed(sound, { tail: 100 }).length, 26400);
+    assert.strictEqual(trimmed(sound, { head: 250 }).length, 42000);
+    assert.strictEqual(trimmed(new Float32Array(10), { head: 0 }).length, 10);
+  }
   // Stems: "saved" from "save", "opened" from "open"; a flap is written T, as Kokoro v1.0 reads it.
   assert.strictEqual(g2p.phonemize(L, 'saved'), 'sˈAvd');
   assert.ok(g2p.phonemize(L, 'Calculator').includes('T'), 'the flap in "calculator" is written T');
@@ -1164,6 +1175,7 @@ require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode 
 // One request is never sent twice: whisper's late words after main.js ended a request itself.
 require('./voice-twice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // Maya never hears herself: her voice is silence to every listener while she speaks.
+require('./ears.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./her-voice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // A failure is said in plain words, never silent (a Linux run): the model download, whisper failing twice, a
 // follow-up dropped while only the orb shows.
@@ -1423,7 +1435,8 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.ok(/async function voiceType\(text\) \{ return \(await voiceTypeHow\(text\)\) === 'sent'; \}/.test(mainJs));
   // Stop: what is held while FriedLiver starts is dropped before anything else, so it never runs after the stop.
   assert.ok(/async function islandStop\(\) \{\r?\n\s*islandStoppedAt = Date\.now\(\);\r?\n(\s*\/\/.*\r?\n)*\s*voiceLink\?\.dropHeld\(\);/.test(mainJs), 'the orb, ×, Escape twice');
-  assert.ok(/voiceLink\?\.dropHeld\(\);\r?\n\s*voiceLink\?\.send\(voice\.wire\.stop\(\)\);/.test(mainJs), 'the session shortcut');
+  assert.ok(/recent\.add\(`session: \$\{action\}`\);[\s\S]{0,300}voiceLink\?\.stopAll\(\);/.test(mainJs), 'the session shortcut');
+  assert.ok(/stopAll\(\) \{\r?\n\s*this\.dropHeld\(\);/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'voice-link.js'), 'utf8')), 'which drops what is held first');
   assert.ok(mainJs.includes('const at = island.clampTo(want, area);'), 'a drag stays on a screen');
   assert.ok(mainJs.includes("if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);"), 'Linux: cut to shape, not deaf to the mouse');
   assert.ok(mainJs.includes("ipcMain.on('island:shape', (e, rects) => {"));
