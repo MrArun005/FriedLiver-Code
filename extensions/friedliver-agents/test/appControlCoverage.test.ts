@@ -1335,6 +1335,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     await a.do({ tool: 'system_ui_keys', app: FILES, keys: MAC ? 'cmd+shift+n' : 'ctrl+shift+n' });
     await sleep(1500);
     await a.do({ tool: 'system_ui_type', app: FILES, text: 'Made by agent' });
+    a.log(`while the name is written:\n${(await a.do({ tool: 'system_ui_read', app: FILES })).slice(0, 6000)}\n${MAC ? axDump(macPid('com.apple.finder')).split('\n').filter((l) => /Text|Made by|Window/.test(l)).slice(0, 40).join('\n') : ''}`);
     await a.do({ tool: 'system_ui_keys', app: FILES, keys: 'return' }, 'send');
     const has = await until(() => readdirSync(f), (l) => l.includes('Made by agent'), 6000);
     if (!has.includes('Made by agent')) throw new Error(`folder holds: ${has.join(', ')}`);
