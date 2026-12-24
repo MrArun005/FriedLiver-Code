@@ -4962,7 +4962,8 @@ export class SystemControl {
         return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
       },
       place: (on) => (known ? placeOf([...known.values()], on) : undefined),
-      dialog: [...(known?.values() ?? [])].some((n) => !n.id.includes('.') && /^(dialog|sheet|alert)$/.test(n.role)),
+      // One that gives a file its name; Preferences has a Save too.
+      dialog: ((all) => all.some((n) => !n.id.includes('.') && /^(dialog|sheet|alert)$/.test(n.role)) && all.some((n) => /^(text field|text area|entry|combo box)$/.test(n.role) && (/\b(name|save as|nom|nombre|nome|dateiname|naam|navn|namn)\b|名|имя|назв/i.test(n.name) || /\.\w{1,8}$/.test(n.value ?? ''))))([...(known?.values() ?? [])]),
       texts: () => [...(known?.values() ?? [])].filter((n) => !n.value?.endsWith('…') && !(n.name.length >= 150 && n.name.endsWith('…'))),
       around: (on, writes) => (known && whole ? markOf([...known.values()], on, writes) : undefined),
       // Not since the last step was done there: which window is in front is then not known.

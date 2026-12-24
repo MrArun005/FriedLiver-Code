@@ -7,7 +7,7 @@ import type { BrowserCall, SystemCall } from '../src/bridge/protocol';
 import { markOf, placeOf } from '../src/host/system';
 import { type Control, deedsOf, makesGood, outcome, type Seen, without } from '../src/shared/deeds';
 import type { PlanStep, UiNode } from '../src/shared/system';
-import { newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../src/shared/unchecked';
+import { fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../src/shared/unchecked';
 
 const n = (id: string, role: string, name: string): UiNode => ({ id, role, name });
 /** A window: a few controls, and a list whose rows each have a Delete. */
@@ -295,26 +295,49 @@ describe('a text and a save, where nothing is sent', () => {
     const inApp = (call: SystemCall, name: string) => ({ ...call, app: name }) as SystemCall;
     for (const [call, as] of [
       [inApp(keys('return'), 'Finder'), on('button', 'Delete')], [inApp(keys('return'), 'Google Chrome'), on('button', 'Pay now')], [inApp(keys('space'), 'Notes'), on('button', 'Send')],
-      [inApp(keys('cmd+shift+d'), 'Mail'), on('text area', 'x')], [inApp(keys('alt+s'), 'Outlook'), on('text area', 'x')], [inApp(press('1'), 'Notes'), on('button', 'OK', 'send')],
+      [inApp(keys('cmd+shift+d'), 'Mail'), on('text area', 'x')], [inApp(keys('alt+s'), 'Outlook'), on('text area', 'x')], [inApp(press('1'), 'Notes'), on('button', 'OK', 'send')], ...['Confirm', 'Accept', 'Approve', 'Löschen', '削除', 'Cancel subscription'].map((name) => [inApp(press('1'), 'Calendar'), on('button', name, 'caution')]),
       ...['OK', 'Yes', 'Continue', 'Upload', 'Archive', 'Sign', 'Everyone with the link'].map((name) => [inApp(press('1'), 'Google Chrome'), on('button', name)]),
       ...['Upload', 'Sign', 'Delete', 'Pay now', 'Share'].map((name) => [inApp(press('1'), 'Notes'), on('button', name)]),
     ] as [SystemCall, Seen][]) expect(grave(call, as), JSON.stringify([call, as.on])).toBe(true);
     for (const [call, as] of [[inApp(keys('return'), 'LibreOffice Calc'), on('cell', 'B7')], [inApp(press('1'), 'LibreOffice Writer'), on('button', 'Replace All', 'caution')], [inApp(press('1'), 'LibreOffice Calc'), on('button', 'OK')]] as [SystemCall, Seen][]) expect(grave(call, as), JSON.stringify([call, as.on])).toBe(false);
   });
-  it('a file that is there was saved, and its name was typed', () => {
-    const failed = (...calls: SystemCall[]) => { const turn = newTurn(); for (const c of calls) step(turn, [calc(c), 'fails']); return turn; };
-    for (const there of [true, false]) {
-      const turn = failed(type('/w/plate.dxf'), press('0.6'));
-      expect(!unchecked(turn, 'x', (f) => there || !f.endsWith('.dxf'), 'It is saved.')?.includes('writing'), String(there)).toBe(there);
-      expect(!notDoneLine(turn), String(there)).toBe(there);
-    }
-    for (const [path, open] of [['/w/photo-small.png', false], ['/w/photo.png', true]] as const) {
-      const turn = failed(type('photo-small.png'));
-      step(turn, [{ tool: 'system_open', path }]);
-      expect(!!notDoneLine(turn), path).toBe(open);
-    }
+  it('a file written since was saved, and its name was typed; one that was there before says nothing', () => {
+    const left = (calls: Go[], file: string, written: boolean) => {
+      const turn = newTurn();
+      for (const c of calls) step(turn, c);
+      fileThere(turn, (f, ms) => written && f === file && ms <= Date.now());
+      return notDoneLine(turn);
+    };
+    const inDialog = { ...read('Save as'), dialog: true };
+    const saveAs: Go[] = [[calc(type('/w/plate.dxf')), 'fails'], [calc(press('0.6')), 'fails', inDialog]];
+    expect(left(saveAs, '/w/plate.dxf', true)).toBeUndefined();
+    expect(left(saveAs, '/w/plate.dxf', false)).toMatch(/writing 12 characters.*saving/);
+    // A.txt opened by its path, and its save failed; B.txt written meanwhile is another.
+    const opened: Go[] = [[{ tool: 'system_open', path: '/w/A.txt' }], [calc(keys('ctrl+s')), 'fails', read('A.txt')], [{ tool: 'system_open', path: '/w/B.txt' }]];
+    expect(left(opened, '/w/A.txt', false)).toMatch(/saving/);
+    expect(left(opened, '/w/B.txt', true)).toMatch(/saving/);
+    // Its short name typed, and the file opened after.
+    const named: Go[] = [[calc(type('photo-small.png')), 'fails'], [{ tool: 'system_open', path: '/w/photo-small.png' }]];
+    expect(left(named, '/w/photo-small.png', true)).toBeUndefined();
+    expect(left(named, '/w/photo-small.png', false)).toMatch(/writing 15/);
     // A few letters, not known where: asked of the agent, and no warning.
     asked([calc(type('Total')), 'fails'], [calc(type('Total'))]);
+  });
+  it('two fields of one name in a window are two', () => {
+    const form = (billing: string, shipping: string, at: string): Seen => read('Order', { role: 'text field', name: 'Country', id: at }, [
+      n('0', 'window', 'Order'), n('0.1', 'group', ''), n('0.1.0', 'text', 'Billing'), { ...n('0.1.1', 'text field', 'Country'), value: billing }, n('0.2', 'group', ''), n('0.2.0', 'text', 'Shipping'), { ...n('0.2.1', 'text field', 'Country'), value: shipping },
+    ]);
+    told([calc(type('India')), 'fails', form('', '', '0.2.1')], [calc(type('India')), 'done', form('', '', '0.1.1')]);
+    quiet([calc(type('India')), 'fails', form('', '', '0.2.1')], [calc(type('India')), 'done', form('', '', '0.2.1')]);
+    const turn = newTurn();
+    step(turn, [calc(type('India')), 'fails', form('India', '', '0.2.1')]);
+    noteStep(turn, { tool: 'system_ui_read', target: 'app:LibreOffice Calc', text: 'What the window shows', wrote: [], seen: form('India', '', '0.2.1') });
+    expect(notDoneLine(turn)).toMatch(/writing 5 characters/);
+  });
+  it('a copy that failed, and a field that was not cleared, are asked of the agent', () => {
+    asked([calc(keys('ctrl+c')), 'fails'], [calc(keys('ctrl+v'))]);
+    asked([calc(set('0.8', '')), 'fails'], [calc(press('0.2'))]);
+    quiet([calc(set('0.8', '')), 'fails'], [calc(set('0.8', ''))]);
   });
   it('one app by two names, and a letter tried where no text can be', () => {
     quiet([{ ...type('Average of all'), app: 'LibreOffice' } as SystemCall, 'fails'], [calc(type('Average of all'))]);

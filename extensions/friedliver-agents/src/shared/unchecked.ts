@@ -19,6 +19,8 @@ export interface TurnCheck {
   notDone?: { who: 'person' | 'nobody' | 'refused'; what: string; target: string; deeds: readonly Deed[]; later?: true }[];
   /** What steps that failed were to do, and no later step did (deeds.ts): never closed by a step that did something else. */
   undone?: Deed[];
+  /** Files opened since a step failed. */
+  opened?: string[];
   /** The texts that were written since one failed, in order. */
   texts?: Deed[];
   /** The agent was told what is open. */
@@ -53,7 +55,7 @@ export interface DoneStep {
 const UNDONE_MAX = 40;
 const MORE: Deed = { app: '', kind: 'other', what: '\u0000more', say: 'more steps' };
 const undo = (turn: TurnCheck, left: readonly Deed[] | undefined): void => {
-  left = left?.filter(isKept).map((d) => (d.kind === 'write' ? { ...d, from: turn.texts?.length ?? 0 } : d));
+  left = left?.filter(isKept).map((d) => (d.kind === 'write' || d.kind === 'save' ? { ...d, at: Date.now(), ...(d.kind === 'write' ? { from: turn.texts?.length ?? 0 } : {}) } : d));
   if (!left?.length) return;
   const all = withFailed(turn.undone ?? [], left);
   turn.undone = all.length > UNDONE_MAX ? [...all.filter((d) => d !== MORE).slice(0, UNDONE_MAX), MORE] : all;
@@ -87,10 +89,18 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
   for (const r of turn.notDone ?? []) if (oneApp(r.target, target)) r.later = true;
 }
 
-/** A file that is there was saved, whatever step did it; and its name, typed for that, needs no more. */
-export function fileThere(turn: TurnCheck, exists: (file: string) => boolean): void {
-  const named = [turn.file, ...(turn.undone ?? []).filter((d) => d.kind === 'write' && !d.grave && FILE.test(d.what)).map((d) => d.what)].filter((f): f is string => !!f && exists(f));
-  if (named.length) turn.undone = turn.undone?.filter((d) => d.kind !== 'save' && !(d.kind === 'write' && named.includes(d.what)));
+/**
+ * A file that was written since the save of it failed was saved, whatever step did it; and its name, typed for that, needs no
+ * more. That a file is there says nothing: it may have been there before. A save is of that file when it was asked for in a
+ * dialog where the name was given, or in the window called so.
+ */
+export function fileThere(turn: TurnCheck, writtenSince: (file: string, ms: number) => boolean): void {
+  if (!turn.undone?.length) return;
+  const base = (f: string) => f.split(/[\\/]/).at(-1)!;
+  const typed = turn.undone.filter((d) => d.kind === 'write' && !d.grave && FILE.test(d.what)).map((d) => d.what);
+  const files = [...new Set([turn.file, ...typed, ...(turn.opened ?? [])].filter((f): f is string => !!f))];
+  const saved = (d: Deed) => files.some((f) => (d.kind === 'save' ? (d.dialog && (f === turn.file || typed.includes(f))) || !!d.title?.includes(base(f)) : d.what === f || d.what === base(f)) && writtenSince(f, d.at ?? Infinity));
+  turn.undone = turn.undone.filter((d) => !((d.kind === 'save' || (d.kind === 'write' && !d.grave)) && saved(d)));
 }
 /** A text that failed is there once it was written in other pieces, or the window shows it. */
 function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, app: string, seen: Seen | undefined): void {
@@ -99,11 +109,9 @@ function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, app: str
     return;
   }
   const now = did?.filter((d) => d.kind === 'write') ?? [];
-  // The name of a file that was opened since.
-  const opened = did?.filter((d) => d.kind === 'open').map((d) => d.what) ?? [];
   // Past so many, none more is looked at: what failed then stays open.
   if (now.length && (turn.texts?.length ?? 0) < 400) turn.texts = [...(turn.texts ?? []), ...now];
-  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, (turn.texts ?? []).slice(f.from ?? 0)) || (!!seen && isShown(f, app, seen)) || (/\.\w{1,8}$/.test(f.what) && opened.some((o) => o === f.what || o.endsWith(`/${f.what}`) || o.endsWith(`\\${f.what}`)))));
+  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, (turn.texts ?? []).slice(f.from ?? 0)) || (!!seen && isShown(f, app, seen))));
 }
 
 export function noteStep(turn: TurnCheck, s: DoneStep): void {
@@ -118,6 +126,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
   if (turn.undone && s.sent?.length && !s.did?.length) turn.undone = passedBy(turn.undone, s.sent);
   undo(turn, s.left);
+  for (const d of s.did ?? []) if (d.kind === 'open' && turn.undone?.length) (turn.opened ??= []).push(d.what);
   seenWritten(turn, s.did, s.target.replace(/^app:/, ''), s.seen);
   // The same step, allowed after all; not another one that was.
   if (s.gated) allowed(turn, s.target, s.did, s.what);
@@ -226,7 +235,6 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const { file, open } = turn;
   const named = (target: string) => plainName(target.replace(/^app:/, '')) || 'the app';
   const request = `The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
-  fileThere(turn, exists);
   // Whatever it answers, in any language: the host has seen whether it admits it.
   const undone = turn.undone?.length ? turn.undone : undefined;
   const says = [...new Set((undone ?? []).map(sayDeed))];

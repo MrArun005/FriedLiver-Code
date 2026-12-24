@@ -35,8 +35,9 @@ export interface Deed {
   dialog?: true;
   /** The window's title then, for a text and a save. */
   title?: string;
-  /** How many texts had been written when this one failed (unchecked.ts). */
+  /** How many texts had been written when this one failed, and when that was (unchecked.ts). */
   from?: number;
+  at?: number;
   /** The field's own name, for a text. */
   field?: string;
   /** The same step as the deed before it. */
@@ -110,6 +111,8 @@ const final = (name: string, app: string): boolean => /^(money|send)$/.test(cont
 const finalClick = (name: string): boolean => !name || final(name, BROWSER);
 /** It was weighed as one that sends, pays or cannot be undone, whatever its name. */
 const weighed = (seen: Seen, app: string): boolean => seen.risk === 'money' || seen.risk === 'send' || (seen.risk === 'caution' && risky(app));
+/** What an editor warns of and can undo; any other button weighed as one that cannot be taken back is held to that. */
+const EDITS = /\b(replace|overwrite|clear|cut|sort|reset|revert|discard)\b/i;
 /** "OK" and "Yes" where a page, a mail or a list of files asks. */
 const AGREES = /^(ok|okay|yes|continue|confirm|allow|accept|agree|proceed|next|done|finish|apply|open|choose|select)$/i;
 const titleOf = (seen: Seen): { title?: string } => (seen.title === undefined ? {} : { title: titled(seen.title) });
@@ -123,7 +126,9 @@ function ofKeys(app: string, text: string, seen: Seen): Deed[] {
   // Return sends a message; Delete, in a list of files or mails, deletes.
   const presses = !!k && (k.key === 'return' || k.key === 'space') && !!seen.on && /button|item|link/.test(seen.on.role) && final(seen.on.name, app);
   const is = !k || presses || (weighed(seen, app) && (k.key === 'return' || k.key === 'space' || !!k.mods.length)) || sendsByKey(k, app) || (isMail(app) && sendsByKey(k, 'WhatsApp')) || (k.key === 'return' && talks(app, seen.on)) || (/^(delete|forwarddelete|backspace)$/.test(k.key) && (isFileManager(app) || isMail(app)));
-  return [deed({ app, kind: 'keys', what, ...grave(is), say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
+  // A copy that failed leaves the old text to be pasted.
+  const copies = !!k && /^[cxv]$/.test(k.key) && /^(ctrl|cmd)$/.test(mods.join());
+  return [deed({ app, kind: 'keys', what, ...grave(is), ...(copies && !is ? { soft: true as const } : {}), say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
 }
 
 function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, say: string): Deed[] {
@@ -133,7 +138,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
     const place = on && seen.place?.(on);
     return [deed({ app, kind: 'save', what: 'save', button: true, ...(seen.dialog ? { dialog: true } : {}), ...titleOf(seen), say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
   }
-  const is = weighed(seen, app) || final(name, app) || (risky(app) && (!name || AGREES.test(name)));
+  const is = weighed(seen, app) || (seen.risk === 'caution' && !EDITS.test(name)) || final(name, app) || (risky(app) && (!name || AGREES.test(name)));
   const says = /^(button|menu item)$/.test(on?.role ?? '') && !!name && !AGREES.test(name) && !backsOut(name) && !/^(close|back|forward|minimi[sz]e|maximi[sz]e|restore)$/i.test(name);
   return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
 }
@@ -220,7 +225,7 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
     case 'system_window':
       return [deed({ app: call.app, kind: 'other', what: JSON.stringify(call.action), say: 'changing a window' }, inWindow(seen))];
     case 'system_clipboard_write':
-      return [{ app: '', kind: 'other', what: `copy: ${call.text}`, where: '', say: 'copying to the clipboard' }];
+      return [{ app: '', kind: 'other', what: `copy: ${call.text}`, where: '', soft: true, say: 'copying to the clipboard' }];
     case 'system_notify':
       return [{ app: '', kind: 'other', what: `notify: ${call.title}\n${call.body}`, where: '', say: 'showing a notification' }];
     case 'system_volume':
@@ -352,11 +357,13 @@ const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
 export function isWritten(failed: Deed, done: readonly Deed[]): boolean {
   const all = bare(failed.what);
   if (!all) return done.some((d) => !d.what);
-  // In another window, or in another field or cell as far as that is told, it is another text.
+  // In another window, or in another field or cell as far as that is told ("Country" of the other address), it is another text.
+  const placed = (d: Deed) => (d.where === undefined ? undefined : (JSON.parse(d.where) as string[])[4]);
+  const apart = (d: Deed) => placed(d) !== undefined && placed(failed) !== undefined && placed(d) !== placed(failed);
   const elsewhere = (d: Deed) => (!!d.title && !!failed.title && d.title !== failed.title) || (d.field ?? '') !== (failed.field ?? '') ? !(d.field === undefined || failed.field === undefined) || (!!d.title && !!failed.title && d.title !== failed.title) : !failed.field && d.where !== undefined && failed.where !== undefined && d.where !== failed.where;
   // A few letters or digits, and not known where: another cell may hold the same.
   const short = all.length < 6;
-  const texts = done.filter((d) => oneName(d.app, failed.app) && !elsewhere(d) && !(short && (d.field === undefined || failed.field === undefined) && (d.where === undefined || d.where !== failed.where))).map((d) => d.what);
+  const texts = done.filter((d) => oneName(d.app, failed.app) && !elsewhere(d) && !apart(d) && !(short && (d.field === undefined || failed.field === undefined) && (d.where === undefined || d.where !== failed.where))).map((d) => d.what);
   if (texts.some((t) => `\n${t}\n`.includes(`\n${failed.what}\n`))) return true;
   const pieces = texts.map(bare);
   return pieces.some((_, i) => {
@@ -378,14 +385,14 @@ export function isShown(failed: Deed, app: string, seen: Seen): boolean {
   const all = seen.texts?.() ?? [];
   const lines = failed.what.split(/\n+/).map(spaced).filter(Boolean);
   if (!lines.length) return false;
-  if (failed.field && all.some((n) => same(n.name) === failed.field && spaced(n.value ?? '') === spaced(failed.what) && (n.lines ?? 1) === (failed.what.split('\n').length))) return true;
+  if (failed.field && all.filter((n) => same(n.name) === failed.field).length === 1 && all.some((n) => same(n.name) === failed.field && spaced(n.value ?? '') === spaced(failed.what) && (n.lines ?? 1) === (failed.what.split('\n').length))) return true;
   const inLines = all.filter((n) => /^(text|paragraph|heading|static text|document text|label)$/.test(n.role)).map((n) => spaced(n.name || n.value || ''));
   return bare(failed.what).length >= 12 && lines.every((l) => inLines.includes(l));
 }
 /** Kept till the end, for the agent alone or for the person too. A few letters, not known where, were mostly typed again. */
-export const isSoft = (d: Deed): boolean => !d.grave && (!!d.soft || (d.kind === 'write' && !d.field && bare(d.what).length < 6));
+export const isSoft = (d: Deed): boolean => !d.grave && (!!d.soft || (d.kind === 'write' && (!d.what || (!d.field && bare(d.what).length < 6))));
 /** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
-export const isKept = (d: Deed): boolean => !!d.grave || d.kind === 'save' || (!d.unsure && ((d.kind === 'write' && !!d.what) || !!d.soft));
+export const isKept = (d: Deed): boolean => !!d.grave || d.kind === 'save' || (!d.unsure && (d.kind === 'write' || !!d.soft));
 
 /** Done once more, it may be there twice: how often it was wanted is not known. */
 const ADDS = (d: Deed): boolean => d.kind === 'press' || d.kind === 'keys' || d.kind === 'draw' || d.kind === 'shortcut';

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import type { ExpectTarget } from './browser';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
 import { chatRef } from '../shared/names';
@@ -222,6 +222,15 @@ const onThisComputer = (url: string): boolean => {
   }
 };
 const OPENS_TO_DO = 'Opening this address may do something that cannot be taken back: asked every time.';
+
+/** Whether a file was written after that moment. */
+const writtenSince = (file: string, ms: number): boolean => {
+  try {
+    return statSync(file).mtimeMs > ms;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Requests agents make through the FriedLiver tools. Listing agents and chats
@@ -1138,6 +1147,7 @@ export class BridgeRequests {
   unchecked(chatId: string, last: string): string | undefined {
     const turn = this.turns.get(chatId);
     if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
+    fileThere(turn, writtenSince);
     const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync, last);
     if (line) wasTold(turn);
     return line;
@@ -1146,7 +1156,7 @@ export class BridgeRequests {
   /** What was not done in this turn, in FriedLiver's own words, for the person. */
   notDone(chatId: string): string | undefined {
     const turn = this.turns.get(chatId);
-    if (turn) fileThere(turn, existsSync);
+    if (turn) fileThere(turn, writtenSince);
     return turn && notDoneLine(turn);
   }
 
