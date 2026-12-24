@@ -1717,10 +1717,12 @@ const PS_UI_POINTER_CS = String.raw`
   }
 
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  /// A Chromium program's window, or the one inside it that has the keyboard once a program reads its page, as FriedLiver does.
+  static bool Chromium(IntPtr h) { var c = ClassOf(h); return c == "Chrome_WidgetWin_1" || c == "Chrome_RenderWidgetHostHWND"; }
   /// The window of a Chromium program of this process that has the keyboard, else zero: it takes keys addressed to it.
   static IntPtr Addressed(int pid) {
     var box = KeyFocus();
-    if (box == IntPtr.Zero || ClassOf(box) != "Chrome_WidgetWin_1") return IntPtr.Zero;
+    if (box == IntPtr.Zero || !Chromium(box)) return IntPtr.Zero;
     uint owner;
     GetWindowThreadProcessId(box, out owner);
     return owner == (uint)pid ? box : IntPtr.Zero;
@@ -1734,7 +1736,7 @@ const PS_UI_POINTER_CS = String.raw`
     }
   }
   /// One character to that very window. SendInput has no address: a password window that came up between the last look and
-  /// the key took it (CI 51639666360: 3 of 60 tries, within 0.35 ms). The character waits in the window's queue when the key
+  /// the key took it (CI 51639666360 and later: 10 of 800 tries, within 0.35 ms). The character waits in the window's queue when the key
   /// down of an injected one (VK_PACKET) is sent, as after TranslateMessage: a page gets the same events, in the same order
   /// (CI 51642748500). The key down posted instead would add a stray character. Return has a key of its own.
   static bool TypeTo(IntPtr box, char ch) {
@@ -1881,11 +1883,15 @@ const PS_UI_POINTER_CS = String.raw`
     var clock = Stopwatch.StartNew();
     long spent = 0;
     // Told once: a text that is addressed to a window never goes on as input for whatever has the keyboard. While another
-    // window comes up, for a moment none has it, and the app still seems to be in front (CI 51643799008: 1 of 140 tries).
+    // window comes up, for a moment none has it, and the app still seems to be in front.
     bool direct = Addressee(pid) != IntPtr.Zero;
+    if (!direct && KeyFocus() == IntPtr.Zero && Chromium(taker)) return "background";
     for (int i = 0; i < text.Length; i++) {
       // Keys go to whatever has the keyboard, so what has it is looked at before every one, however slow the app is to say:
       // never into a password field, nor where it cannot be told. All of it together may take 30 s at most.
+      // The window it is addressed to is looked up first, and has to be the one still after the check: what was checked is
+      // where the character goes.
+      var to = direct ? Addressee(pid) : IntPtr.Zero;
       long began = clock.ElapsedMilliseconds;
       int password = PasswordNow();
       long took = clock.ElapsedMilliseconds - began;
@@ -1903,9 +1909,8 @@ const PS_UI_POINTER_CS = String.raw`
       if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
       // Never into another app, nor what it puts in front: the last look before the key. To a browser's window it is
       // addressed, so that nothing that comes up after this look can take it.
-      var to = direct ? Addressee(pid) : IntPtr.Zero;
       if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
-      if (direct && to == IntPtr.Zero) return i == 0 ? "background" : "the keyboard left its window after " + at + " characters, so typing stopped";
+      if (direct && (to == IntPtr.Zero || KeyFocus() != to)) return i == 0 ? "background" : "the keyboard left its window after " + at + " characters, so typing stopped";
       if (!(direct ? TypeTo(to, text[i]) : TypeOne(text[i]))) return "the key events could not be made";
       Sent = i + 1;
       Caught(taker);

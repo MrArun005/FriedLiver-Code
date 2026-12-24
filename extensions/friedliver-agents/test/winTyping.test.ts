@@ -51,7 +51,7 @@ public static class FlUi {
   static void Caught(IntPtr h) { }
   static bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l) { Sends.Append("post " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); if (m == 0x102 || w.ToInt64() == 0x0D && m == 0x100) Typed.Append((char)w.ToInt64()); return true; }
   static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
-${part('  static IntPtr Addressed(', '  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]')}
+${part('  static bool Chromium(', '  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]')}
   /// By which way it went: to the window itself, or as input for whatever has the keyboard.
   public static string Way(string cls, uint owner, string text, int gone) {
     Cls = cls; Owner = owner; Sends.Length = 0; Gone = gone;
@@ -71,7 +71,8 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
   public static string[] Lines() { return new string[] {
     Try("", 0, 0, "hello"), Try("password", 3, 0, "hello"), Try("password", 0, 0, "hello"), Try("untold", 2, 0, "hello"), Try("none", 0, 0, "hello"),
     Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
-    Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2)
+    Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
+    Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0)
   }; }
 }
 `;
@@ -115,6 +116,10 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       '|h|1||input',
       // The keyboard is nowhere for a moment: a text that was addressed does not go on as input, which has no address.
       '|he|2|the keyboard left its window after 2 characters, so typing stopped|post 5 102 68;send 5 100 e7;send 5 101 e7;post 5 102 65;send 5 100 e7;send 5 101 e7;',
+      // The window inside, which has the keyboard while the page is read.
+      '|h|1||post 5 102 68;send 5 100 e7;send 5 101 e7;',
+      // Nowhere from the start: nothing is typed.
+      '||0|background|input',
     ]);
   }, 120_000);
 });
