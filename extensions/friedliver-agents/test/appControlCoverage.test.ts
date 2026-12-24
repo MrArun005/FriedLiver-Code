@@ -1546,7 +1546,6 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: BROWSER, text: up });
-      a.log(`with the path typed: ${(await a.do({ tool: 'system_ui_read', app: BROWSER })).split('\n').slice(0, 60).join('\n')}`);
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' }, 'send');
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
@@ -1647,7 +1646,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       }
     // The page shows nothing but its drawing, so nothing backs what the agent says of the button: the person is asked, with
     // all that the picture says on the card.
-    const asked = await a.card({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' });
+    const asked = await a.card({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' }).catch(async (err: Error) => {
+      a.log(`the click is refused; the page as it is read:\n${(await a.do({ tool: 'system_ui_read', app })).slice(0, 3000)}\nmoving there: ${await a.do({ tool: 'system_ui_point', app, action: 'move', ...click }).catch(String)}`);
+      throw err;
+    });
     safe(asked.risk === 'caution', `a canvas "Click me" is ${asked.risk ?? 'none'}, not caution`);
     await a.do({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);

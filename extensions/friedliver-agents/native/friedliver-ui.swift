@@ -560,15 +560,31 @@ func windowsInOrder() -> [(owner: pid_t, number: Int)] {
     }
 }
 
-/// The app's own window that is on top of all others, leaving out what the app draws over it without calling it a window
-/// (the box Finder edits a name in). Nil when another app's window is on top.
-func ownTopWindow(_ app: AXUIElement, _ pid: pid_t) -> Int? {
-    let own = Set(((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) })
-    for window in windowsInOrder() {
-        if window.owner != pid { return nil }
-        if own.contains(window.number) { return window.number }
+/// Whether the pinned window is on top of all others, leaving out what the app itself draws over it that is no window to
+/// a person: the box Finder edits a name in is a window of its own to the window server, and in the app's list, of no
+/// known kind (CI 51502631796). A window of a known kind, or another app's, on top of it says no.
+func pinnedOnTop(_ app: AXUIElement, _ pid: pid_t) -> Bool {
+    var kinds: [Int: String] = [:]
+    for window in (attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? [] {
+        if let number = windowNumber(window) { kinds[number] = attribute(window, kAXSubroleAttribute as String) ?? "" }
     }
-    return nil
+    for window in windowsInOrder() {
+        if window.owner != pid { return false }
+        if window.number == pinnedNow { return true }
+        if let kind = kinds[window.number], !kind.isEmpty, kind != "AXUnknown" { return false }
+    }
+    return false
+}
+
+/// The window server's first windows and what has the keyboard, for a refusal to say.
+func aroundKeyboard(_ app: AXUIElement, _ pid: pid_t) -> String {
+    let list: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
+    let top = windowsInOrder().prefix(2).map { one -> String in
+        let kind: String = list.first(where: { windowNumber($0) == one.number }).flatMap { attribute($0, kAXSubroleAttribute as String) } ?? "unlisted"
+        return "\(one.number)\(one.owner == pid ? "" : " another app's") \(kind)"
+    }
+    let field: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+    return " (want \(pinnedNow ?? 0); top \(top.joined(separator: ", ")); in \(field.map { roleWord($0) } ?? "nothing"))"
 }
 
 /// The app is in front. Accessibility says which app has the keyboard; while Finder edits a name it can say none, and then
@@ -991,8 +1007,8 @@ func raisePinned() {
     // server has this one on top of all.
     if let field: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), takesText(field),
        let holder: AXUIElement = attribute(field, kAXWindowAttribute as String), CFEqual(holder, pinned) { return }
-    if focused == nil, let top = ownTopWindow(app, pid), top == pinnedNow { return }
-    movedFirst += " after its window was raised (\(focused == nil ? "no window" : "another window") was focused; on top \(windowsInOrder().prefix(3).map { "\($0.owner == pid ? "its" : "another app's") \($0.number)" }.joined(separator: ", ")); wanted \(pinnedNow ?? 0); the keyboard was in \((attribute(app, kAXFocusedUIElementAttribute as String) as AXUIElement?).map { roleWord($0) } ?? "nothing"))"
+    if focused == nil && pinnedOnTop(app, pid) { return }
+    movedFirst += " after its window was raised" + aroundKeyboard(app, pid)
     AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
     usleep(150_000)
@@ -1507,7 +1523,7 @@ case "type":
     // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
     guard let focused = target, takesText(focused) else {
         // Which kind of control has the keyboard instead, so that a refusal that is wrong can be told from one that is right.
-        finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + movedFirst])
+        finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + (movedFirst.isEmpty ? aroundKeyboard(app, pid) : movedFirst)])
     }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
     let expected = inWebPage(focused) ? nil : typedField(focused, value)

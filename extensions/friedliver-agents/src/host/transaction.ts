@@ -334,8 +334,18 @@ export const tellsControls = (all: readonly UiNode[], browser: boolean): boolean
 /** What a browser's page itself is called: a click that names only this is on something the page does not tell. */
 export const pageName = (nodes: readonly UiNode[]): string | undefined => (nodes.find(isPage) ?? pagesNamed(nodes, true).find(isPage) ?? nodes.find((n) => /^(text area|document)$/.test(n.role) && /^(https?|file):\/\/\S+$/i.test(n.value ?? '')))?.name;
 
-/** The Mac's own Open or Save panel, as the whole of what is read: never one that is only part of a window. */
-const filePanel = (root: UiNode, nodes: readonly UiNode[]) => root.role === 'sheet' && /^(open|save)$/i.test(root.name.trim()) && nodes.some((n) => n.role === 'outline' && /^sidebar$/i.test(n.name.trim()));
+/**
+ * The Mac's own Open or Save panel, as the whole of what is read: never one that is only part of a window. Or the sheet over
+ * it that asks for a path (⌘⇧G), which has no name: one field, "Go to:" and the path's parts as a list in a table, and no
+ * button but its Close. A question a page asks has its own buttons, and no table.
+ */
+function filePanel(root: UiNode, nodes: readonly UiNode[]): boolean {
+  if (root.role !== 'sheet') return false;
+  if (/^(open|save)$/i.test(root.name.trim())) return nodes.some((n) => n.role === 'outline' && /^sidebar$/i.test(n.name.trim()));
+  if (root.name.trim() || nodes.filter((n) => FIELD.test(n.role)).length !== 1) return false;
+  const inTable = (n: UiNode) => nodes.some((t) => t.role === 'table' && n.id.startsWith(`${t.id}.`));
+  return nodes.some((n) => n.role === 'cell' && /^go to:$/i.test(n.name.trim()) && inTable(n)) && nodes.some((n) => n.role === 'list' && /^path$/i.test(n.name.trim()) && inTable(n)) && nodes.every((n) => !/button$/.test(n.role) || /^close$/i.test(n.name.trim()));
+}
 
 export function inspect(given: Parameters<typeof about>[0]): Inspected {
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.

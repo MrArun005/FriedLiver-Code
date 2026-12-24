@@ -127,6 +127,13 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(inspect({ ...o, nodes: open, on: { role: '', name: '' } }).missing).toBe('what the page shows');
     const asks: Seen[] = [{ id: '0', role: 'sheet', name: 'alert' }, { id: '0.0', role: 'text', name: 'Delete your account?' }, { id: '0.1', role: 'button', name: 'OK' }];
     for (const nodes of [asks, asks.map((n) => (n.id === '0' ? { ...n, name: 'open' } : n)), open.map((n) => (n.id === '0' ? { ...n, role: 'window' } : n))]) for (const on of [key, { id: '0.1', role: 'button', name: 'OK' }]) expect(inspect({ ...o, nodes, on }).missing).toBe('what the page shows');
+    // The path asked for over it (CI 51502631796, as read there); not a page's prompt() that says the same words.
+    const goTo: Seen[] = [{ id: '0', role: 'sheet', name: '' }, { id: '0.1', role: 'button', name: 'Close' }, { id: '0.2', role: 'text field', name: '', value: '/tmp/upload me.txt' }, { id: '0.3.0', role: 'table', name: '' }, { id: '0.3.0.0', role: 'row', name: '' }, { id: '0.3.0.0.0', role: 'cell', name: 'Go to:' }, { id: '0.3.0.0.0.0', role: 'text', name: 'Go to:' }, { id: '0.3.0.1', role: 'row', name: '' }, { id: '0.3.0.1.0.0', role: 'list', name: 'path' }, { id: '0.3.0.1.0.0.0', role: 'text', name: 'tmp' }, { id: '0.3.0.1.0.0.1', role: 'text', name: 'upload me.txt' }];
+    const enter = { role: 'text field', name: '', keyboard: true };
+    expect(inspect({ ...o, risk: 'send', title: '', nodes: goTo, on: enter }).missing).toBeUndefined();
+    expect(inspect({ ...o, risk: 'send', title: '', nodes: goTo, on: enter }).details.join('\n')).toContain('upload me.txt');
+    const prompt: Seen[] = [{ id: '0', role: 'sheet', name: '' }, { id: '0.0', role: 'text', name: 'Go to:' }, { id: '0.1', role: 'text', name: 'path' }, { id: '0.2', role: 'text field', name: '', value: 'x' }, { id: '0.3', role: 'button', name: 'OK' }, { id: '0.4', role: 'button', name: 'Cancel' }];
+    for (const nodes of [prompt, [...goTo, { id: '0.4', role: 'button', name: 'OK' }], [...goTo, { id: '0.4', role: 'text field', name: 'Amount' }], goTo.filter((n) => n.role !== 'list'), goTo.filter((n) => n.role !== 'table')] as Seen[][]) expect(inspect({ ...o, risk: 'send', title: '', nodes, on: enter }).missing).toBe('what the page shows');
     // What the panel says is on the card, as in any window.
     expect(inspect({ ...o, nodes: open, on: upload }).details.join()).toContain('Upload');
   });
