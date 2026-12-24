@@ -19,6 +19,9 @@ function desk(o: Scene) {
   const turn = () => { if (o.later && !turned) { turned = true; all.splice(1, all.length - 1, ...o.later); } };
   const of = (id?: string) => all.find((n) => n.id === id);
   const run = async (e: Exec) => {
+    // What was copied is text, and no file (host/handsFiles.ts asks before a paste into a site).
+    if (/xclip$/.test(e.file)) return { code: 0, stderr: '', stdout: 'TARGETS\nUTF8_STRING\n' };
+    if (/osascript$/.test(e.file)) return { code: 0, stderr: '', stdout: '{"files":[],"more":false}' };
     const [cmd, , id, how] = e.args;
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: o.app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app: o.app, title: o.title ?? 'W' }] };

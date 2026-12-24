@@ -18,6 +18,8 @@ export interface DialogWindow {
   /** The app whose window it stands over, and its process. */
   over?: string;
   overPid?: number;
+  /** The program that process runs. */
+  overPath?: string;
 }
 export interface Panel {
   nodes: readonly Seen[];
@@ -218,7 +220,7 @@ function isSave(parts: Parts, root: Seen, gtk: boolean): boolean {
 }
 
 /** The Open dialog in a window as read, or one that may be it; undefined where there is none, or it is known to save. */
-export function findPanel(nodes: readonly Seen[], os: System, says?: DialogWindow): Panel | undefined {
+export function findPanel(nodes: readonly Seen[], os: System, says?: DialogWindow, certainly = false): Panel | undefined {
   if (says && !says.seen) return { nodes, root: '', sure: says.kind === 'file', unread: true, os };
   const pages = nodes.filter((n) => isPage(n, nodes));
   const root = nodes.find((n) => !n.id.includes('.'));
@@ -242,7 +244,9 @@ export function findPanel(nodes: readonly Seen[], os: System, says?: DialogWindo
     if (!named && parts.own.some((n) => NO_FILES.test(n.role))) continue;
     const looks = parts.lists.length > 0 || parts.own.some((n) => n.role === 'search field');
     if (!looks || (!named && parts.buttons().length < 2)) continue;
-    return { ...p, sure: named || parts.lists.length > 1 || (parts.lists.length > 0 && parts.fields().length > 0) };
+    const sure = named || parts.lists.length > 1 || (parts.lists.length > 0 && parts.fields().length > 0);
+    if (certainly && !(sure && parts.own.some((n) => BUTTON.test(n.role) && cancels(n.name)))) continue;
+    return { ...p, sure };
   }
   return undefined;
 }

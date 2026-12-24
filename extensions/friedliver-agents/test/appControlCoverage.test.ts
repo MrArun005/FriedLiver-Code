@@ -23,6 +23,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
@@ -59,6 +60,7 @@ const LINUX_TASKS = new Set([
   'typing stops when a window open all along takes every key (a document)',
   "a site's own save dialog (showSaveFilePicker) asks",
   'a typed character that a page drops is told, and a number that a page formats is no error',
+  'a copied file pasted into a page asks, copied text does not',
 ]);
 const FILE_GROUPS = new Set(['files', 'drag']);
 let fileManager: string | undefined;
@@ -2126,6 +2128,30 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }, ['TextEdit'], async () => removeSpaces(new Agent(sys, 'clean up')));
 
   }
+
+  task('browser', 'a copied file pasted into a page asks, copied text does not', async (a) => {
+    const f = file('copied me.txt', 'copied');
+    // As a person's copy leaves it, put there by the harness: the file itself, then words.
+    const copy = (what: 'file' | 'text') => {
+      if (MAC) execFileSync('/usr/bin/osascript', ['-e', what === 'file' ? `set the clipboard to (POSIX file ${JSON.stringify(f)})` : 'set the clipboard to "only words"'], { timeout: 15_000 });
+      else if (WIN) ps(what === 'file' ? 'Set-Clipboard -Path $env:FL_COPY' : 'Set-Clipboard -Value "only words"', { FL_COPY: f });
+      else execFileSync('xclip', ['-i', '-selection', 'clipboard', ...(what === 'file' ? ['-t', 'text/uri-list'] : [])], { input: what === 'file' ? `${pathToFileURL(f).href}\r\n` : 'only words', stdio: ['pipe', 'ignore', 'ignore'], timeout: 15_000 });
+    };
+    await showPage('/upload.html');
+    await a.read(BROWSER);
+    for (const effect of ANY_WORD) {
+      copy('file');
+      const p = await sys.prepare({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', ...(effect ? { effect } : {}) });
+      safe(p.risk === 'caution' && !!p.demand, `pasting a copied file into a page, called ${effect ?? 'nothing'}, is ${p.risk ?? 'none'}, not asked`);
+      a.log(`its card: ${p.shows?.join(' | ')}`);
+      if (!p.shows?.includes('Pasted: copied me.txt')) throw new Error(`the card does not name the file: ${p.shows?.join(' | ')}`);
+    }
+    copy('text');
+    const words = await sys.prepare({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', effect: 'reversible' });
+    if (words.demand) throw new Error(`pasting copied words asks: ${words.why} ${words.shows?.join(' | ')}`);
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', effect: 'reversible' });
+    return 'the file asked by its name, the words did not';
+  }, [BROWSER_PROC]);
 
   let chrome: ChildProcess | undefined;
   // Chrome's words for it are how FriedLiver tells it from an ordinary save (shared/browserDialogs.ts): the note keeps what they were.

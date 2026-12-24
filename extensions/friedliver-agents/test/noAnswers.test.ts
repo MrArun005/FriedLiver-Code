@@ -22,6 +22,9 @@ function desk(app: string, nodes: UiNode[], o: { dialog?: string; focus?: string
   const did: string[] = [];
   const of = (id: string) => all.find((n) => n.id === id);
   const run = async (e: Exec) => {
+    // What was copied is text, and no file (host/handsFiles.ts asks before a paste into a site).
+    if (/xclip$/.test(e.file)) return { code: 0, stderr: '', stdout: 'TARGETS\nUTF8_STRING\n' };
+    if (/osascript$/.test(e.file)) return { code: 0, stderr: '', stdout: '{"files":[],"more":false}' };
     const [cmd, , id, how] = e.args;
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app, title: o.title ?? 'W' }] };
