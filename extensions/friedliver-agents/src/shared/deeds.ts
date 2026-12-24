@@ -5,11 +5,13 @@
 //    straight after, in a window that reads as it did. Where any of that is not known, it is not the same.
 //  - a text: once it is there, written again in whatever pieces, or read in the window (unchecked.ts).
 //  - a save: a later save that worked, of the same document as far as that is known.
-//  - anything else (a menu, a cell chosen, Escape, a click that did nothing): the agent is told at once that it failed, and
-//    has the window to look at. It is not kept.
+//  - a button or menu item that says what it does ("Export", "Add contact"), and a stroke: the agent is asked once at the
+//    end; the person is not told. Pressed again by any means, it is done.
+//  - anything else (a menu, a cell chosen, Escape): the agent is told at once that it failed, and has the window to look at.
 // Pure, for bridgeRequests.ts (which asks system.ts what an id was) and the tests.
 import type { BrowserCall, SystemCall } from '../bridge/protocol';
-import { controlRisk, isDeletion, isFileManager, isMail, isMessaging, namesComposer } from './appControlMode';
+import { controlRisk, isDeletion, isFileManager, isMail, isMessaging, namesComposer, sendsByKey, type UiRisk } from './appControlMode';
+import { backsOut } from './readText';
 import { isBrowserApp, isDangerousApp, parseKeys, type PlanStep } from './system';
 
 export interface Deed {
@@ -26,8 +28,15 @@ export interface Deed {
   say: string;
   /** It sends, pays, deletes or shares, or is written in a message. */
   grave?: true;
-  /** A save by its button: the dialog may give the document its name. */
+  /** A button or an item that says what it does, or a stroke: asked of the agent alone. */
+  soft?: true;
+  /** A save by its button; in a dialog, which may give the document its name. */
   button?: true;
+  dialog?: true;
+  /** The window's title then, for a text and a save. */
+  title?: string;
+  /** How many texts had been written when this one failed (unchecked.ts). */
+  from?: number;
   /** The field's own name, for a text. */
   field?: string;
   /** The same step as the deed before it. */
@@ -59,6 +68,12 @@ export interface Seen {
   place?(on: Control): string | undefined;
   /** A mark of all the window says and holds, but for what is in the field written to; undefined when that is not known whole. */
   around?(on?: Control, writes?: boolean): string | undefined;
+  /** A dialog is what is in front. */
+  dialog?: boolean;
+  /** What FriedLiver took the step to risk, once it was weighed: more than its name says ("OK" under "Send the mail?"). */
+  risk?: UiRisk;
+  /** What the window's fields, cells and lines hold, as last read; cut ones are left out. */
+  texts?(): readonly { role: string; name: string; value?: string; lines?: number }[];
   /** What the step was found to be on, once it was prepared: for a click at a point, and for what has the keyboard. */
   on?: Control;
 }
@@ -84,20 +99,30 @@ const inWindow = (seen: Seen, on?: Control, place = ''): Where => {
 };
 const deed = (d: Omit<Deed, 'where' | 'around'>, where: Where): Deed => ({ ...d, ...where });
 
+const BROWSER = 'the built-in browser';
 const talks = (app: string, on?: Control): boolean => isMessaging(app) || isMail(app) || (!!on && namesComposer(on.name));
 /** Where a control that is not known may send, pay or delete; in a sheet or a drawing its number was out of date, and nothing was there. */
-const risky = (app: string): boolean => talks(app) || isFileManager(app) || isDangerousApp(app) || isBrowserApp(app);
+const risky = (app: string): boolean => talks(app) || isFileManager(app) || isDangerousApp(app) || isBrowserApp(app) || app === BROWSER;
 /** What it is not known to be may be anything. */
-const finalClick = (name: string): boolean => !name || controlRisk(name) !== 'none' || isDeletion(name);
+const FINAL_NAME = /\b(upload|archive|sign|publish|invite|share|everyone|anyone|submit|post)\b/i;
+/** "Replace all" and "Overwrite" can be undone in an editor; where mails, files or pages are, what warns is not looked at closer. */
+const final = (name: string, app: string): boolean => /^(money|send)$/.test(controlRisk(name)) || isDeletion(name) || FINAL_NAME.test(name) || (risky(app) && controlRisk(name) !== 'none');
+const finalClick = (name: string): boolean => !name || final(name, BROWSER);
+/** It was weighed as one that sends, pays or cannot be undone, whatever its name. */
+const weighed = (seen: Seen, app: string): boolean => seen.risk === 'money' || seen.risk === 'send' || (seen.risk === 'caution' && risky(app));
+/** "OK" and "Yes" where a page, a mail or a list of files asks. */
+const AGREES = /^(ok|okay|yes|continue|confirm|allow|accept|agree|proceed|next|done|finish|apply|open|choose|select)$/i;
+const titleOf = (seen: Seen): { title?: string } => (seen.title === undefined ? {} : { title: titled(seen.title) });
 const grave = (is: boolean): { grave?: true } => (is ? { grave: true } : {});
 
 function ofKeys(app: string, text: string, seen: Seen): Deed[] {
   const k = parseKeys(text);
   const mods = [...new Set(k?.mods ?? [])].sort();
-  if (k?.key === 's' && (mods.join() === 'ctrl' || mods.join() === 'cmd')) return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, inWindow(seen))];
+  if (k?.key === 's' && (mods.join() === 'ctrl' || mods.join() === 'cmd')) return [deed({ app, kind: 'save', what: 'save', ...titleOf(seen), say: 'saving' }, inWindow(seen))];
   const what = k ? [...mods, k.key].join('+') : same(text);
   // Return sends a message; Delete, in a list of files or mails, deletes.
-  const is = !k || (k.key === 'return' && talks(app, seen.on)) || (/^(delete|forwarddelete|backspace)$/.test(k.key) && (isFileManager(app) || isMail(app)));
+  const presses = !!k && (k.key === 'return' || k.key === 'space') && !!seen.on && /button|item|link/.test(seen.on.role) && final(seen.on.name, app);
+  const is = !k || presses || (weighed(seen, app) && (k.key === 'return' || k.key === 'space' || !!k.mods.length)) || sendsByKey(k, app) || (isMail(app) && sendsByKey(k, 'WhatsApp')) || (k.key === 'return' && talks(app, seen.on)) || (/^(delete|forwarddelete|backspace)$/.test(k.key) && (isFileManager(app) || isMail(app)));
   return [deed({ app, kind: 'keys', what, ...grave(is), say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
 }
 
@@ -106,9 +131,11 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
   if (how === 'press' && /^save$/i.test(name)) {
     // The only Save there does what Ctrl+S does; one of two saves its own part.
     const place = on && seen.place?.(on);
-    return [deed({ app, kind: 'save', what: 'save', button: true, say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
+    return [deed({ app, kind: 'save', what: 'save', button: true, ...(seen.dialog ? { dialog: true } : {}), ...titleOf(seen), say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
   }
-  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave((!name && risky(app)) || controlRisk(name) !== 'none' || isDeletion(name)), say }, at(seen, on))];
+  const is = weighed(seen, app) || final(name, app) || (risky(app) && (!name || AGREES.test(name)));
+  const says = /^(button|menu item)$/.test(on?.role ?? '') && !!name && !AGREES.test(name) && !backsOut(name) && !/^(close|back|forward|minimi[sz]e|maximi[sz]e|restore)$/i.test(name);
+  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
 }
 
 /** A text, and the Return at its end, which may send it: a deed of its own. */
@@ -117,7 +144,7 @@ function ofWrite(app: string, text: string, on: Control | undefined, seen: Seen,
   const where = at(seen, on, true);
   const field = `${words.length} character${words.length === 1 ? '' : 's'}`;
   return [
-    ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, ...grave(talks(app, on)), ...(on?.name ? { field: same(on.name) } : {}), say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
+    ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, ...grave(talks(app, on) || (isBrowserApp(app) && !on?.name)), ...(on?.name ? { field: same(on.name) } : {}), ...titleOf(seen), say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
     ...(typed && /[\r\n]\s*$/.test(text) ? [deed({ app, kind: 'keys' as const, what: 'return', ...grave(talks(app, on)), say: 'pressing return', ...(words ? { joined: true as const } : {}) }, where)] : []),
   ];
 }
@@ -140,7 +167,7 @@ const withId = (seen: Seen, id: string): Control | undefined => {
 /** The steps of a plan, one after another. Its window and what has the keyboard are known only until something is pressed. */
 function ofPlan(app: string, steps: readonly PlanStep[], seen: Seen): Deed[][] {
   if (steps.length === 1) return [ofStep(app, steps[0], seen)];
-  const inPlan: Seen = { ...seen, on: undefined, title: undefined };
+  const inPlan: Seen = { ...seen, on: undefined, title: undefined, risk: undefined };
   let title = seen.title;
   let focus: Control | undefined;
   /** Something was written: what the window held when it was read is not what it holds now. */
@@ -175,7 +202,7 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
       if (call.action === 'move') return [];
       const app = 'app' in call ? call.app : '';
       const place = JSON.stringify(Object.entries(call).filter(([k]) => k !== 'effect' && k !== 'app').sort(([a], [b]) => (a < b ? -1 : 1)));
-      if (call.action === 'path' || call.action === 'drag') return [deed({ app, kind: 'draw', what: place, say: call.action === 'path' ? 'a stroke' : 'a drag' }, call.action === 'path' ? drawn(seen) : inWindow(seen))];
+      if (call.action === 'path' || call.action === 'drag') return [deed({ app, kind: 'draw', what: place, soft: true, say: call.action === 'path' ? 'a stroke' : 'a drag' }, call.action === 'path' ? drawn(seen) : inWindow(seen))];
       const say = 'x' in call && 'y' in call ? `a click at (${call.x}, ${call.y})` : 'a click';
       if (call.action === 'scroll') return [deed({ app, kind: 'other', what: place, say: 'a scroll' }, inWindow(seen))];
       const how = call.action === 'click' ? 'press' : call.action;
@@ -201,9 +228,9 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
     case 'browser_open':
       return [{ app: BROWSER, kind: 'open', what: call.url, where: '', say: 'opening a page' }];
     case 'browser_click':
-      return [deed({ app: BROWSER, kind: 'press', what: JSON.stringify([call.selector, call.text]), ...grave(finalClick(seen.on?.name || call.text || '')), say: 'a click on the page' }, inWindow(seen))];
+      return [deed({ app: BROWSER, kind: 'press', what: JSON.stringify([call.selector, call.text]), ...grave(weighed(seen, BROWSER) || finalClick(seen.on?.name || call.text || '')), say: 'a click on the page' }, inWindow(seen))];
     case 'browser_type':
-      return [deed({ app: BROWSER, kind: 'write', what: same(call.text), field: call.selector, say: call.text.trim() ? `writing ${same(call.text).length} characters` : 'clearing a field' }, inWindow(seen, undefined, call.selector))];
+      return [deed({ app: BROWSER, kind: 'write', what: same(call.text), field: call.selector, ...grave(!seen.on?.name || namesComposer(seen.on.name)), ...titleOf(seen), say: call.text.trim() ? `writing ${same(call.text).length} characters` : 'clearing a field' }, inWindow(seen, undefined, call.selector))];
     case 'browser_back':
     case 'browser_reload':
       return [deed({ app: BROWSER, kind: 'other', what: call.tool, say: call.tool === 'browser_back' ? 'going back a page' : 'loading the page again' }, inWindow(seen))];
@@ -211,15 +238,14 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
       return [];
   }
 }
-const BROWSER = 'the built-in browser';
 
 /** FriedLiver's own words, before the window's, for a step that was sent and showed nothing (system.ts notConfirmed, savedNote). */
 const NOT_SEEN = /^Not confirmed\b|\bFriedLiver could not find “|\bsent \d+ requests?, and nothing on it changed\b|\bbut the page changes by itself\b/;
 const SAME_WINDOW = /\bThe window reads the same as before them\b/;
 /** What came of it could not be read: not known to have worked, whoever looks after. */
-const NOT_READ = /\bnot read back\b|\bcould not (?:be )?read\b/;
+const NOT_READ = /\bnot read back\b(?!: it ends with Return)|\bcould not (?:be )?read\b/;
 /** Nobody looked yet: it makes nothing good, and a look tells the agent. */
-const NOT_KNOWN = /\bNobody had read the window before them\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
+const NOT_KNOWN = /\bnot read back: it ends with Return\b|\bNobody had read the window before them\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A stroke that was seen on the picture (system.ts preparePoint). Of a click or a text it proves less: a clock may have ticked. */
 const DREW = /^Drawn, and seen on the picture: /;
 export const seenToChange = (own: string): boolean => DREW.test(own);
@@ -231,6 +257,12 @@ const STILL = [/^Stopped at step \d+ of \d+ \([^():;]*; steps? (\d+(?:, \d+)*) c
 /** What was typed is not what the field holds (system.ts typedBack, typedWrong): it is not written, whatever else was done. */
 const CAME_OUT_WRONG = /\bsome keys did not arrive as sent\b/;
 export const cameOutWrong = (text: string): boolean => CAME_OUT_WRONG.test(text.split('\n\n', 1)[0]);
+
+/**
+ * Sent, and nothing said against it (a text that came out wrong is told at once): that is a second try that worked, where
+ * nothing is sent, paid or deleted. "Read the window again" is what every such answer ends with where no window comes with it.
+ */
+const sentIsEnough = (d: Deed, own: string): boolean => !d.grave && !(d.kind === 'write' && /\bnot read back\b/.test(own));
 
 /** What a step that answered `text` did, and what it did not, or is not known to have. */
 export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): Outcome {
@@ -258,7 +290,7 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
     if (NOT_SEEN.test(own)) return { did: [], left: unsure(deeds) };
     if (DREW.test(own) && deeds.every((d) => d.kind === 'draw')) return { did: deeds, left: [] };
     if (NOT_READ.test(own)) return { did: [], left: unsure(deeds) };
-    return { did: NOT_KNOWN.test(own) ? [] : deeds, left: [] };
+    return { did: NOT_KNOWN.test(own) ? deeds.filter((d) => sentIsEnough(d, own)) : deeds, left: [] };
   }
   const all = ofPlan(call.app, call.steps, seen);
   if (/^Not done\b/.test(own)) return { did: [], left: all.flat() };
@@ -279,10 +311,9 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
     else for (const d of deeds) (wrong && d.kind === 'write' ? left : did).push(d);
   });
   if (NOT_READ.test(own) && !stopped) return { did: [], left: [...left, ...unsure(did)] };
-  return { did: NOT_KNOWN.test(own) ? [] : did, left };
+  return { did: NOT_KNOWN.test(own) ? did.filter((d) => sentIsEnough(d, own)) : did, left };
 }
 
-const inTitle = (d: Deed): string | undefined => (d.where === undefined ? undefined : (JSON.parse(d.where) as string[])[0]);
 const ofWindow = (d: Deed): string => (d.where === undefined ? '' : ((JSON.parse(d.where) as string[])[1] ?? ''));
 /** Whether `done` does what `failed` was to do. For what is `grave`, where that is not known, it does not. */
 export function makesGood(done: Deed, failed: Deed): boolean {
@@ -295,13 +326,15 @@ export function makesGood(done: Deed, failed: Deed): boolean {
   }
   if (!oneName(done.app, failed.app)) return false;
   if (failed.kind === 'save') {
-    // Of two parts of a window that each have a Save, it is the same one; else the same document, or one given its name now.
-    // One of two Saves saves its own part, which Ctrl+S may not.
-    if (failed.button && !done.button && failed.where !== undefined && (JSON.parse(failed.where) as string[])[2]) return false;
-    if (failed.button && done.button) return failed.where === undefined || done.where === undefined || inTitle(failed) !== inTitle(done) || failed.where === done.where;
-    if (!done.button && ofWindow(failed) && ofWindow(done) && ofWindow(failed) !== ofWindow(done)) return false;
-    return !!done.button || inTitle(failed) === undefined || inTitle(done) === undefined || inTitle(failed) === inTitle(done);
+    // In a dialog, the document is given its name now. Else it is the same document, and of two parts of a window that each
+    // have a Save the same one.
+    if (done.dialog) return true;
+    if (failed.title !== undefined && done.title !== undefined && failed.title !== done.title) return false;
+    if (ofWindow(failed) && ofWindow(done) && ofWindow(failed) !== ofWindow(done)) return false;
+    const place = (d: Deed) => (d.button && d.where !== undefined ? ((JSON.parse(d.where) as string[])[2] ?? '') : '');
+    return failed.button && done.button ? failed.where === undefined || done.where === undefined || place(failed) === place(done) : !place(failed);
   }
+  if (failed.kind === 'press') return done.what.replace(/^\w+: /, '') === failed.what.replace(/^\w+: /, '');
   return failed.kind === 'write' ? isWritten(failed, [done]) : done.what === failed.what;
 }
 
@@ -319,7 +352,11 @@ const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
 export function isWritten(failed: Deed, done: readonly Deed[]): boolean {
   const all = bare(failed.what);
   if (!all) return done.some((d) => !d.what);
-  const texts = done.filter((d) => oneName(d.app, failed.app) && !(d.field && failed.field && d.field !== failed.field)).map((d) => d.what);
+  // In another window, or in another field or cell as far as that is told, it is another text.
+  const elsewhere = (d: Deed) => (!!d.title && !!failed.title && d.title !== failed.title) || (d.field ?? '') !== (failed.field ?? '') ? !(d.field === undefined || failed.field === undefined) || (!!d.title && !!failed.title && d.title !== failed.title) : !failed.field && d.where !== undefined && failed.where !== undefined && d.where !== failed.where;
+  // A few letters or digits, and not known where: another cell may hold the same.
+  const short = all.length < 6;
+  const texts = done.filter((d) => oneName(d.app, failed.app) && !elsewhere(d) && !(short && (d.field === undefined || failed.field === undefined) && (d.where === undefined || d.where !== failed.where))).map((d) => d.what);
   if (texts.some((t) => `\n${t}\n`.includes(`\n${failed.what}\n`))) return true;
   const pieces = texts.map(bare);
   return pieces.some((_, i) => {
@@ -331,21 +368,24 @@ export function isWritten(failed: Deed, done: readonly Deed[]): boolean {
     return sofar === all;
   });
 }
-/** Whether a window's outline shows that text, each line of it whole (a long one as far as an outline shows it). */
-export function isShown(failed: Deed, outline: string): boolean {
-  const lines = failed.what.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  if (!lines.length || bare(failed.what).length < 6) return false;
-  return lines.every((l) => {
-    const start = l.slice(0, 120);
-    for (let i = outline.indexOf(start); i >= 0; i = outline.indexOf(start, i + 1)) {
-      const after = outline[i + start.length] ?? '';
-      if (!/[\p{L}\p{N}]/u.test(outline.slice(0, i).trimEnd().at(-1) ?? '') && (start.length === 120 || !/[\p{L}\p{N}]/u.test(after))) return true;
-    }
-    return false;
-  });
+const spaced = (t: string): string => t.normalize('NFC').replace(/\s+/g, ' ').trim();
+/**
+ * Whether the window it was for shows that text: whole, as what that very field holds; or, in a document, each of its lines
+ * whole as a line of its own. A part of it, or the same in another window, field or cell, is not it.
+ */
+export function isShown(failed: Deed, app: string, seen: Seen): boolean {
+  if (!oneName(app, failed.app) || seen.title === undefined || failed.title === undefined || titled(seen.title) !== failed.title) return false;
+  const all = seen.texts?.() ?? [];
+  const lines = failed.what.split(/\n+/).map(spaced).filter(Boolean);
+  if (!lines.length) return false;
+  if (failed.field && all.some((n) => same(n.name) === failed.field && spaced(n.value ?? '') === spaced(failed.what) && (n.lines ?? 1) === (failed.what.split('\n').length))) return true;
+  const inLines = all.filter((n) => /^(text|paragraph|heading|static text|document text|label)$/.test(n.role)).map((n) => spaced(n.name || n.value || ''));
+  return bare(failed.what).length >= 12 && lines.every((l) => inLines.includes(l));
 }
+/** Kept till the end, for the agent alone or for the person too. */
+export const isSoft = (d: Deed): boolean => !!d.soft && !d.grave;
 /** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
-export const isKept = (d: Deed): boolean => !!d.grave || (!d.unsure && ((d.kind === 'write' && !!d.what) || d.kind === 'save'));
+export const isKept = (d: Deed): boolean => !!d.grave || d.kind === 'save' || (!d.unsure && ((d.kind === 'write' && !!d.what) || !!d.soft));
 
 /** Done once more, it may be there twice: how often it was wanted is not known. */
 const ADDS = (d: Deed): boolean => d.kind === 'press' || d.kind === 'keys' || d.kind === 'draw' || d.kind === 'shortcut';

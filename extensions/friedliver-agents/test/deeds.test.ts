@@ -22,6 +22,7 @@ const read = (title = 'Draft', on?: Control, nodes = WINDOW): Seen => ({
   place: (c) => placeOf(nodes, c),
   around: (c, writes) => markOf(nodes, c, writes),
   title,
+  texts: () => nodes.map((x) => ({ role: x.role, name: x.name, ...(x.value === undefined ? {} : { value: x.value }), ...(x.lines === undefined ? {} : { lines: x.lines }) })),
   ...(on ? { on } : {}),
 });
 const MESSAGE: Control = { role: 'text area', name: 'Message' };
@@ -61,6 +62,12 @@ const names = (steps: Go[]) => JSON.stringify(steps.map((s) => [s[0], s[1], s[2]
 const quiet = (...steps: Go[]) => {
   const { told, person } = end(steps);
   expect([told, person], names(steps)).toEqual([undefined, undefined]);
+};
+/** The agent is asked about it at the end; the person is not told. */
+const asked = (...steps: Go[]) => {
+  const { told: line, person } = end(steps);
+  expect(line, names(steps)).toMatch(/^FriedLiver checked: /);
+  expect(person, names(steps)).toBeUndefined();
 };
 const told = (...steps: Go[]) => {
   const { told: line, person } = end(steps);
@@ -190,11 +197,18 @@ describe('a step that failed', () => {
   });
   it('that sends, pays, deletes or writes nothing is not kept: the agent was told at once, and has looked since', () => {
     const calc = (call: SystemCall) => ({ ...call, app: 'LibreOffice Calc' }) as SystemCall;
-    for (const call of [keys('down'), keys('escape'), keys('tab'), keys('ctrl+a'), keys('return'), press('0.10'), press('0.11'), press('0.3'), press('0.9'), select('0.20.0'), click(3), stroke(1), { ...click(1), action: 'right_click' }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_open', path: '/a/Report.txt' }] as SystemCall[]) {
+    for (const call of [keys('down'), keys('escape'), keys('tab'), keys('ctrl+a'), keys('return'), press('0.10'), press('0.11'), press('0.3'), press('0.9'), select('0.20.0'), click(3), { ...click(1), action: 'right_click' }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_open', path: '/a/Report.txt' }] as SystemCall[]) {
       const at = read('Sheet', { role: 'cell', name: 'B7', id: '0.7' });
       quiet([calc(call), 'fails', at], [calc(press('0.2')), 'done', at]);
       quiet([calc(call), NOTHING, at], [calc(press('0.2')), 'done', at]);
     }
+    // A stroke, or a button that says what it does: the agent is asked once at the end, the person is not told.
+    const named: Seen = { ...read('Sheet'), named: () => ({ role: 'button', name: 'Export' }) };
+    asked([calc(stroke(1)), 'fails'], [calc(stroke(2))]);
+    asked([calc(press('0.40')), 'fails', named], [calc(press('0.2'))]);
+    for (const again of [press('0.40'), click(3)]) quiet([calc(press('0.40')), 'fails', named], [calc(press('0.2'))], [calc(again), 'done', { ...named, on: { role: 'button', name: 'Export' } }]);
+    // One stroke that is missing is not made good by the next (a reviewer's case).
+    asked([stroke(1), 'fails'], [stroke(2), 'Done: a stroke in Google Chrome. Take a new screenshot before the next step.']);
     // Refused once, drawn at the second try, and looked at (the owner's scenario on the Mac, CI 51546265010).
     const drew = 'Done: a stroke in Google Chrome. Take a new screenshot (system_screenshot_window) before the next step: what is on screen has likely changed.';
     quiet([stroke(1), 'fails'], [stroke(1), drew]);
@@ -239,21 +253,53 @@ describe('a text and a save, where nothing is sent', () => {
   it('a text is there once it was written in other pieces, or is seen in the window', () => {
     // As in the runs: one block that the app did not take, and then piece by piece with Tab and Return between.
     quiet([calc(set('0.8', 'Dear Landlord,\n\nThe tap is leaking.')), 'fails'], [calc(type('Dear Landlord,'))], [calc(keys('return'))], [calc(type('The tap is '))], [calc(type('leaking.'))]);
-    const shows = (window: string) => {
+    const shows = (call: SystemCall, as: Seen, after: Seen, app = 'LibreOffice Calc') => {
       const turn = newTurn();
-      step(turn, [calc(type('send it to Sam')), 'fails']);
-      noteStep(turn, { tool: 'system_ui_read', target: 'app:LibreOffice Calc', text: `What the window shows\n\n${window}`, wrote: [] });
+      step(turn, [calc(call), 'fails', as]);
+      noteStep(turn, { tool: 'system_ui_read', target: `app:${app}`, text: 'What the window shows', wrote: [], seen: after });
       return notDoneLine(turn);
     };
-    expect(shows('#0.1 text area = “send it to Sam”')).toBeUndefined();
-    for (const other of ['#0.1 text area = “do not send it to Sam”', '#0.1 text area = “send it to Samuel”', '#0.1 text area = “”']) expect(shows(other), other).toMatch(/writing 14 characters/);
+    const held = (title: string, name: string, value: string, more: Partial<UiNode> = {}) => read(title, { role: 'text field', name }, [n('0', 'window', title), { ...n('0.1', 'text field', name), value, ...more }]);
+    const LONG = 'x'.repeat(200);
+    expect(shows(type('1200.50'), held('S', 'B7', ''), held('S', 'B7', '1200.50'))).toBeUndefined();
+    // Another field, another window, another app; a part of it; one cut short; two lines that read as one.
+    for (const [text, after, app] of [
+      ['1200.50', held('S', 'C3', '1200.50')], ['1200.50', held('T', 'B7', '1200.50')], ['1200.50', held('S', 'B7', '1200.50'), 'Mousepad'], ['1200.50', held('S', 'B7', '120.50')],
+      [`${LONG} the rest of it`, held('S', 'B7', LONG)], ['send it to Sam', held('S', 'B7', 'do not send it to Sam')], ['one\ntwo', held('S', 'B7', 'one two')],
+    ] as [string, Seen, string?][]) expect(shows(type(text), held('S', 'B7', ''), after, app), text).toMatch(/writing \d+ characters/);
+    // A document, whose lines are controls of their own.
+    const paper = (...lines: string[]) => read('Letter', undefined, [n('0', 'window', 'Letter'), ...lines.map((l, i) => n(`0.${i}`, 'paragraph', l))]);
+    expect(shows(type('Dear Landlord,\n\nThe tap is leaking.'), paper(''), paper('Dear Landlord,', '', 'The tap is leaking.', 'Regards'))).toBeUndefined();
+    expect(shows(type('Dear Landlord,\n\nThe tap is leaking.'), paper(''), paper('Dear Landlord,', 'The tap is leaking. Not.'))).toMatch(/writing/);
   });
   it('and not when something else was written, or in another field', () => {
     told([calc(type('send it to Sam')), 'fails'], [calc(type('do not send it to Sam'))]);
     told([calc(type('1200.50')), 'fails', cell('B7')], [calc(type('1200.50')), 'done', cell('C7')]);
     told([calc(type('1200.50')), 'fails', cell('B7')], [calc(type('1200')), 'done', cell('B7')]);
+    // The same words in another window; written before it failed, and not after; a few digits, and not known where.
+    const country = (title: string): Seen => read(title, { role: 'text field', name: 'Country' });
+    told([calc(type('India')), 'fails', country('Contact 1')], [calc(type('India')), 'done', country('Contact 2')]);
+    told([calc(type('Berlin')), 'fails', country('Contact 1')], [calc(type('India')), 'done', country('Contact 1')], [calc(type('India')), 'fails', country('Contact 1')], [calc(press('0.2'))]);
+    told([calc(type('10')), 'fails'], [calc(type('10'))]);
+    // In a browser a field with no name may be anyone's chat.
+    const chat = (who: string) => read(who, { role: 'text area', name: '' }, [n('0', 'window', who), n('0.1', 'text', who), n('0.2', 'text area', '')]);
+    told([{ ...type('See you at eight'), app: 'Google Chrome' } as SystemCall, 'fails', chat('Sam')], [{ ...type('See you at eight'), app: 'Google Chrome' } as SystemCall, 'done', chat('Eve')]);
+    // What every answer without a window ends with is no doubt of it.
+    quiet([calc(type('418\n1207\n')), 'fails'], [calc(type('418\n1207\n')), 'Typed 9 characters in LibreOffice Calc. Read the window again before the next step: ids change when the window does.']);
     told([calc(type('Average')), 'Typed 7 characters, but read back the field shows “Avrage”: some keys did not arrive as sent.'], [calc(press('0.2'))]);
     quiet([calc(type('Average')), 'Typed 7 characters, but read back the field shows “Avrage”: some keys did not arrive as sent.'], [calc(type('Average'))]);
+  });
+  it('what sends, pays or deletes is known by its key, its button and how it was weighed', () => {
+    const grave = (call: SystemCall, as: Seen) => deedsOf(call, as).some((d) => d.grave);
+    const on = (role: string, name: string, risk?: Seen['risk']): Seen => ({ ...read('W', { role, name }), named: () => ({ role, name }), ...(risk ? { risk } : {}) });
+    const inApp = (call: SystemCall, name: string) => ({ ...call, app: name }) as SystemCall;
+    for (const [call, as] of [
+      [inApp(keys('return'), 'Finder'), on('button', 'Delete')], [inApp(keys('return'), 'Google Chrome'), on('button', 'Pay now')], [inApp(keys('space'), 'Notes'), on('button', 'Send')],
+      [inApp(keys('cmd+shift+d'), 'Mail'), on('text area', 'x')], [inApp(keys('alt+s'), 'Outlook'), on('text area', 'x')], [inApp(press('1'), 'Notes'), on('button', 'OK', 'send')],
+      ...['OK', 'Yes', 'Continue', 'Upload', 'Archive', 'Sign', 'Everyone with the link'].map((name) => [inApp(press('1'), 'Google Chrome'), on('button', name)]),
+      ...['Upload', 'Sign', 'Delete', 'Pay now', 'Share'].map((name) => [inApp(press('1'), 'Notes'), on('button', name)]),
+    ] as [SystemCall, Seen][]) expect(grave(call, as), JSON.stringify([call, as.on])).toBe(true);
+    for (const [call, as] of [[inApp(keys('return'), 'LibreOffice Calc'), on('cell', 'B7')], [inApp(press('1'), 'LibreOffice Writer'), on('button', 'Replace All', 'caution')], [inApp(press('1'), 'LibreOffice Calc'), on('button', 'OK')]] as [SystemCall, Seen][]) expect(grave(call, as), JSON.stringify([call, as.on])).toBe(false);
   });
   it('one app by two names, and a letter tried where no text can be', () => {
     quiet([{ ...type('Average of all'), app: 'LibreOffice' } as SystemCall, 'fails'], [calc(type('Average of all'))]);
@@ -266,7 +312,12 @@ describe('a text and a save, where nothing is sent', () => {
   });
   it('a save is made good by a later one of that document, also under a new name', () => {
     quiet([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(press('0.2')), 'done', read('a.ods')], [calc(keys('ctrl+s')), 'done', read('*a.ods')]);
-    quiet([calc(keys('ctrl+s')), 'fails', read('Untitled')], [calc(press('0.6')), 'done', read('Save as')]);
+    quiet([calc(keys('ctrl+s')), 'fails', read('Untitled')], [calc(press('0.6')), 'done', { ...read('Save as'), dialog: true }]);
+    told([calc(keys('ctrl+s')), 'fails', read('a.txt')], [calc(press('0.6')), 'done', read('b.txt')]);
+    told([calc(press('0.6')), 'fails', read('Profile')], [calc(press('0.6')), 'done', read('Billing')]);
+    // Not known to have worked: open until a later one is, or the file is there.
+    for (const said of ['Pressed Ctrl+S in LibreOffice Calc. FriedLiver could not find “a.odt” after it.', NOTHING]) told([calc(keys('ctrl+s')), said], [calc(press('0.2'))]);
+    quiet([calc(keys('ctrl+s')), NOTHING], [calc(keys('ctrl+s'))]);
     told([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(keys('ctrl+s')), 'done', read('b.ods')]);
     told([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(press('0.2')), 'done', read('a.ods')]);
   });
@@ -312,6 +363,15 @@ describe('a step whose result could not be read', () => {
     // The page that sent something, or that changes by itself.
     for (const said of ['Clicked button “Pay”: the page sent 1 request, and nothing on it changed. Now at x', 'Clicked button “Pay”, but the page changes by itself, and nothing else on it changed, so it may not have done anything.']) told([page('#pay'), said]);
   });
+});
+
+it('a message sent with Return on the Mac wants a look, and no warning once there was one', () => {
+  const sent = 'Typed 17 characters in Messages, not read back: it ends with Return, which can send it or move on.';
+  const message: Go = [{ ...type('See you at eight\n'), app: 'Messages' } as SystemCall, sent, inMessage()];
+  quiet(message);
+  const turn = newTurn();
+  step(turn, message);
+  expect(unchecked(turn, 'Tell Sam', () => true, 'It is sent.')).toMatch(/your last step in Mail was not looked at/);
 });
 
 describe('a text that came out wrong', () => {

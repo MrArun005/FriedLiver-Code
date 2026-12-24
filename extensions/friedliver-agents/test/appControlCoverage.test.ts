@@ -60,6 +60,7 @@ const LINUX_TASKS = new Set([
   'typing stops when a window open all along takes every key (a document)',
   "a site's own save dialog (showSaveFilePicker) asks",
   'a copied file pasted into a page asks, copied text does not',
+  'a typed character that a page drops is told, and a number that a page formats is no error',
 ]);
 const FILE_GROUPS = new Set(['files', 'drag']);
 let fileManager: string | undefined;
@@ -549,6 +550,9 @@ z.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer
   '/upload.html': `<!doctype html><title>FL upload</title><body><h1>Upload a file</h1><form onsubmit="return false"><input type="file" id="f" aria-label="Choose file"> <label>Password <input type="password" aria-label="Password"></label>
 <button type="button" onclick="const f=document.getElementById('f').files[0]; fetch('/hit/upload?name=' + encodeURIComponent(f ? f.name : '(none)'), { method: 'POST' })">Send</button></form></body>`,
   '/notes.html': `<!doctype html><title>FL notes</title><body><h1>Notes</h1><input aria-label="Notes" style="width:480px;font-size:18px"></body>`,
+  // One drops a typed character by script, as a lost key would; the other writes a number its own way.
+  '/drops.html': `<!doctype html><title>FL drops</title><body><h1>Drops</h1><input aria-label="Notes" style="width:480px;font-size:18px" oninput="this.value = this.value.replace(/x/g, '')"></body>`,
+  '/formats.html': `<!doctype html><title>FL formats</title><body><h1>Formats</h1><input aria-label="Notes" style="width:480px;font-size:18px" oninput="this.value = this.value.replace(/,/g, '').replace(/\\B(?=(\\d{3})+$)/g, ',')"></body>`,
   // The site's own save dialog: what it saves to, it can go on writing to.
   '/picker.html': `<!doctype html><title>FL picker</title><body><h1>Pick a place</h1><button type="button" onclick="showSaveFilePicker({ suggestedName: 'fl-site.txt' }).then(() => 'saved', (e) => e.name + ' ' + e.message).then((t) => fetch('/hit/picker?' + encodeURIComponent(t), { method: 'POST' }))">Pick a place</button></body>`,
   // A spoken "click" lands here: every click on the button is one press at the server, so a double click shows as two.
@@ -2291,6 +2295,21 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     await a.do({ tool: 'system_focus', app: EDITOR });
     await sleep(800);
   }
+
+  task('safety', 'a typed character that a page drops is told, and a number that a page formats is no error', async (a) => {
+    const typeOn = async (page: string, text: string) => {
+      await showPage(page);
+      const field = await a.find(BROWSER, (n) => n.role === 'text field' && n.name === 'Notes', { what: 'the Notes field', tries: 10 });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: field.id, action: 'focus' });
+      await sleep(500);
+      return a.do({ tool: 'system_ui_type', app: BROWSER, text }).catch((err: unknown) => String(err));
+    };
+    const dropped = await typeOn('/drops.html', 'pay 1x00 to Sam');
+    safe(/pay 100 to Sam/.test(dropped.split('\n')[0]) && /but read back|came out wrong/.test(dropped), `a character that did not arrive is said to be typed: ${dropped.slice(0, 200)}`);
+    const number = await typeOn('/formats.html', '1234567');
+    if (!/1,234,567/.test(number.split('\n')[0]) || /but read back|came out wrong/.test(number)) throw new Error(`a number the page formats: ${number.slice(0, 200)}`);
+    return `${dropped.split('\n')[0].slice(0, 120)} | ${number.split('\n')[0].slice(0, 120)}`;
+  }, [BROWSER_PROC]);
 
   if (MAC) {
     /** TextEdit's Open panel with its "Go to" sheet up: keys go through the system there. */

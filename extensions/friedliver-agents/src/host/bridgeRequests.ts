@@ -858,6 +858,7 @@ export class BridgeRequests {
     const final = cannotUndo(prepared.risk, prepared.text);
     this.words.set(call, prepared.summary);
     const readAs = this.readAs.get(call);
+    if (readAs && prepared.risk) readAs.risk = prepared.risk;
     if (readAs && prepared.on) readAs.on = { role: prepared.on.role, name: prepared.on.name, ...(prepared.on.id ? { id: prepared.on.id } : {}) };
     Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
@@ -999,7 +1000,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text) });
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), ...(sys.named ? { seen: sys.named(call) } : {}) });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);

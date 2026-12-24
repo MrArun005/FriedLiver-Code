@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, isKept, isShown, isWritten, makesGood, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed } from './deeds';
+import { cameOutWrong, isKept, isShown, isSoft, isWritten, makesGood, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed, type Seen } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -10,7 +10,7 @@ export interface TurnCheck {
   /** A reply was already shown on the screen (system_ui_say). */
   shown?: true;
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
-  open?: { target: string; seen: boolean; failed?: true; tool?: string };
+  open?: { target: string; seen: boolean; failed?: true; tool?: string; deeds?: readonly Deed[] };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
   refused?: { target: string; byPerson: boolean; since?: true; deeds?: readonly Deed[]; later?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
@@ -46,12 +46,14 @@ export interface DoneStep {
   left?: readonly Deed[];
   /** What went to the app, whatever is known of it. */
   sent?: readonly Deed[];
+  /** What the window of that app shows since. */
+  seen?: Seen;
 }
 /** So many are told apart; any more are kept as one that nothing makes good. */
 const UNDONE_MAX = 40;
 const MORE: Deed = { app: '', kind: 'other', what: '\u0000more', say: 'more steps' };
 const undo = (turn: TurnCheck, left: readonly Deed[] | undefined): void => {
-  left = left?.filter(isKept);
+  left = left?.filter(isKept).map((d) => (d.kind === 'write' ? { ...d, from: turn.texts?.length ?? 0 } : d));
   if (!left?.length) return;
   const all = withFailed(turn.undone ?? [], left);
   turn.undone = all.length > UNDONE_MAX ? [...all.filter((d) => d !== MORE).slice(0, UNDONE_MAX), MORE] : all;
@@ -61,7 +63,7 @@ const LOOKS = new Set(['system_ui_read', 'system_screenshot_window', 'system_scr
 const ACTS = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
 /** FriedLiver's own words, before the window's (system.ts notConfirmed, preparePlan, prepareType, savedNote). */
 const NOT_SEEN = /^Not (?:confirmed|done)\b|^Stopped at step \d|\bThe window reads the same as before them\b|\bFriedLiver could not find “/;
-const NOT_LOOKED = /\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
+const NOT_LOOKED = /\bnot read back: it ends with Return\b|\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A file by its whole path, on one line, with an extension: what a Save box is given. */
 const FILE = /^(?:\/|[A-Za-z]:\\)[^\r\n]{1,400}\.[A-Za-z0-9]{1,8}$/;
 
@@ -86,15 +88,15 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
 }
 
 /** A text that failed is there once it was written in other pieces, or the window shows it. */
-function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, text: string): void {
+function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, app: string, seen: Seen | undefined): void {
   if (!turn.undone?.some((f) => f.kind === 'write' && !f.grave)) {
     delete turn.texts;
     return;
   }
   const now = did?.filter((d) => d.kind === 'write') ?? [];
-  if (now.length) turn.texts = [...(turn.texts ?? []), ...now].slice(-200);
-  const window = text.slice(text.indexOf('\n\n') + 1 || text.length);
-  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, turn.texts ?? []) || isShown(f, window)));
+  // Past so many, none more is looked at: what failed then stays open.
+  if (now.length && (turn.texts?.length ?? 0) < 400) turn.texts = [...(turn.texts ?? []), ...now];
+  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, (turn.texts ?? []).slice(f.from ?? 0)) || (!!seen && isShown(f, app, seen))));
 }
 
 export function noteStep(turn: TurnCheck, s: DoneStep): void {
@@ -109,7 +111,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
   if (turn.undone && s.sent?.length && !s.did?.length) turn.undone = passedBy(turn.undone, s.sent);
   undo(turn, s.left);
-  seenWritten(turn, s.did, s.text);
+  seenWritten(turn, s.did, s.target.replace(/^app:/, ''), s.seen);
   // The same step, allowed after all; not another one that was.
   if (s.gated) allowed(turn, s.target, s.did, s.what);
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
@@ -121,7 +123,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     const seen = NOT_SEEN.test(said) || wrong;
     if (seen || (NOT_LOOKED.test(said) && !seenToChange(said))) {
       // One that failed there and was done again since (a stroke, a click at a point) waits for a look, like any such step.
-      if (seen || !open?.seen || (open.failed && open.target === s.target)) turn.open = { target: s.target, seen };
+      if (seen || !open?.seen || (open.failed && open.target === s.target && !!open.deeds?.length && open.deeds.every((d) => s.sent?.some((o) => o.kind === d.kind && o.what === d.what)))) turn.open = { target: s.target, seen };
       if (seen) turn.still = s.target;
       return;
     }
@@ -155,13 +157,13 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   // A plan that broke off may have sent some of its steps.
   if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);
   // A letter or two tried on a control that holds no text: there was nowhere to write it.
-  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.grave || d.kind !== 'write' || d.what.length > 5);
+  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5);
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.
   if (!turn.refused || !/can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) undo(turn, left);
   if (ACTS.has(tool)) turn.apps = true;
-  turn.open = { target, seen: true, failed: true, tool };
+  turn.open = { target, seen: true, failed: true, tool, ...(left.length ? { deeds: left } : {}) };
 }
 const IN_BROWSER = 'app:the built-in browser';
 /** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
@@ -217,6 +219,8 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const { file, open } = turn;
   const named = (target: string) => plainName(target.replace(/^app:/, '')) || 'the app';
   const request = `The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
+  // The file is there after all.
+  if (file && exists(file)) turn.undone = turn.undone?.filter((d) => d.kind !== 'save');
   // Whatever it answers, in any language: the host has seen whether it admits it.
   const undone = turn.undone?.length ? turn.undone : undefined;
   const says = [...new Set((undone ?? []).map(sayDeed))];
@@ -252,7 +256,7 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
   const [person, nobody, refused] = [by('person'), by('nobody'), by('refused')];
   const later = [...new Set((turn.notDone ?? []).filter((r) => r.later).map((r) => name(r.what)))].slice(0, 3).join(', ');
   // Whatever the agent was told, did or said since, in any words or language: only the same step done closes it.
-  const undone = [...new Set((turn.undone ?? []).map(sayDeed))];
+  const undone = [...new Set((turn.undone ?? []).filter((d) => !isSoft(d)).map(sayDeed))];
   const lines = [
     person && `You said no to ${person}. FriedLiver did not do it.`,
     nobody && `Nobody answered the card for ${nobody}. FriedLiver did not do it.`,

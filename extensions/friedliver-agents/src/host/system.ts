@@ -1767,6 +1767,21 @@ const PS_UI_POINTER_CS = String.raw`
     return null;
   }
 
+  /// Where the cursor is in the field's text, or from where to where it is selected; null when it does not say.
+  static int[] SpotIn(AutomationElement e, string text) {
+    try {
+      object p;
+      if (e == null || text == null || !e.TryGetCurrentPattern(TextPattern.Pattern, out p)) return null;
+      var tp = (TextPattern)p;
+      var chosen = tp.GetSelection();
+      if (chosen == null || chosen.Length != 1) return null;
+      var head = tp.DocumentRange.Clone();
+      head.MoveEndpointByRange(System.Windows.Automation.Text.TextPatternRangeEndpoint.End, chosen[0], System.Windows.Automation.Text.TextPatternRangeEndpoint.Start);
+      int from = head.GetText(TypedMost + 1).Length, to = from + chosen[0].GetText(TypedMost + 1).Length;
+      return tp.DocumentRange.GetText(TypedMost + 1) == text && to <= text.Length ? new int[] { from, to } : null;
+    } catch (Exception) { return null; }
+  }
+
   /// The field read again until it holds still (the same twice, 100 ms apart, and changed from before), at most 1.5 s:
   /// an app can take a moment to show the last keys.
   static string SettledText(AutomationElement e, string before) {
@@ -1887,6 +1902,7 @@ const PS_UI_POINTER_CS = String.raw`
       if (now != null && Secure(now)) return Answer("error", "secure");
       bool settable;
       string had = FieldText(now, out settable);
+      var spot = SpotIn(now, had);
       var taker = Handle(window);
       var box = KeyFocus();
       int kind = EditKind(box);
@@ -1895,7 +1911,7 @@ const PS_UI_POINTER_CS = String.raw`
       string error = kind != 0 ? Insert(pid, box, kind, text) : Keyed(pid, taker, text);
       if (error != null) return Sent == 0 ? Answer("error", error) : Answer("error", error, "typed", Sent, "of", text.Length);
       string has = had == null ? null : SettledText(now, had);
-      return Answer("ok", true, "via", kind != 0 ? "message" : "keys", "before", had, "after", has, "settable", settable);
+      return Answer("ok", true, "via", kind != 0 ? "message" : "keys", "before", had, "after", has, "at", spot, "settable", settable);
     } catch (Exception x) { return Sent == 0 ? Failed(x) : Answer("error", "typing failed (" + x.GetType().Name + ")", "typed", Sent, "of", text.Length); }
   }
 
@@ -4946,6 +4962,8 @@ export class SystemControl {
         return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
       },
       place: (on) => (known ? placeOf([...known.values()], on) : undefined),
+      dialog: [...(known?.values() ?? [])].some((n) => !n.id.includes('.') && /^(dialog|sheet|alert)$/.test(n.role)),
+      texts: () => [...(known?.values() ?? [])].filter((n) => !n.value?.endsWith('…') && !(n.name.length >= 150 && n.name.endsWith('…'))),
       around: (on, writes) => (known && whole ? markOf([...known.values()], on, writes) : undefined),
       // Not since the last step was done there: which window is in front is then not known.
       ...(pid !== undefined && this.seen.has(pid) && !this.stale.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
@@ -6594,8 +6612,10 @@ export class SystemControl {
         // Typing over all of its own document again (select all first): checked the same way.
         const redo = this.selectedAll.has(app.pid) && this.ownDocument(app.pid);
         const pinned = this.windowsOf.get(app.pid)?.id ?? '';
+        let looked = false;
         const own = (nodes: UiNode[]) => {
           if (!blank && !onlyTyped(nodes, call.text)) return undefined;
+          looked = showsWhole(nodes);
           this.ownDocs.set(app.pid, pinned);
           return typedWrong(nodes, call.text);
         };
@@ -6626,7 +6646,7 @@ export class SystemControl {
           this.expireObservations('the window changed after the last step', app.pid);
           return wrong(`Not done: ${call.text.length} characters were typed in ${app.name}, but nothing in its window changed, so most likely nothing there takes text now. Look at the window (system_screenshot_window), put the cursor where the text goes or open a document, then type again.`);
         }
-        const other = typed.rewritten ? `; read back, the field shows ${quote(plain(typed.rewritten, 160), 160)} there: the app changed how it is written, so check that it says what it should` : '';
+        const other = typed.rewritten ? wroteItsWay(typed.rewritten) : '';
         const did = `Typed ${call.text.length} characters in ${app.name}${back.note}${other}.`;
         const said = typed.unchecked
           ? `Typed ${call.text.length} characters in ${app.name}, not read back: it does not say what it holds${typed.drew ? '; its window did change' : ''}. Check with a new screenshot (system_screenshot_window) that they are where they should be.`
@@ -6641,32 +6661,40 @@ export class SystemControl {
           return said;
         }
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        return this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
+        const result = await this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
           const why = own(nodes);
           if (why) hooks?.failed?.(`${did} ${why}`);
           return why;
         } : undefined, typed.drew === true);
+        // Neither the field nor the window's one document told whether it all arrived: the answer says so.
+        return back.unread && !looked ? result.replace(did, () => `${did.slice(0, -1)}, not read back: ${back.unread}.`) : result;
       },
     };
   }
 
   /**
-   * What typing left in the field, from the helper's reads of it before and after (Windows; the Mac helper sends
-   * none, and nothing changes there). `note` adds to "Typed N characters" when it was checked; `wrong` is the whole
+   * What typing left in the field, from the helper's reads of it before and after (Windows and the Mac; the
+   * Linux helper judges by the same rule itself). `note` adds to "Typed N characters" when it was checked; `wrong` is the whole
    * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
    * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
    */
-  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal): Promise<{ note: string; wrong?: string }> {
-    let check = checkTyped(reply.before, reply.after, call.text);
-    if (check.kind === 'unknown') return { note: '' };
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal): Promise<{ note: string; wrong?: string; unread?: string }> {
+    let check = checkTyped(reply.before, reply.after, call.text, reply.at);
+    const sent = /[\r\n]$/.test(call.text) ? 'it ends with Return, which can send it or move on' : '';
+    // The Linux helper says itself what it could not read.
+    if (check.kind === 'unknown') return { note: '', ...(this.platform === 'linux' ? {} : { unread: sent || 'the field does not say what it holds, or holds too much to compare' }) };
     if (check.kind === 'ok') return { note: ', and read back: the field holds them' };
+    if (check.kind === 'rewritten') return { note: wroteItsWay(reply.after!.length <= 160 ? reply.after! : check.landed) };
+    // Typed as keys, a Return at the end can send the text or move on (an address bar, a chat, a terminal): what is there
+    // then is no longer what was typed.
+    if (sent && reply.via !== 'message') return { note: '', unread: sent };
     const first = check;
     // Only typing as keys can lose a key; a text box's own messages insert the text whole.
     const fixed = check.fixed;
     if (fixed !== undefined && reply.via === 'keys' && reply.settable === true && !hasLineBreak(fixed)) {
       try {
         const again = await this.guarded(signal, (s) => this.pointer<TypedReply>(this.uiExec(['retype', String(app.pid)], JSON.stringify({ expected: reply.after, value: fixed })), app.name, call, s));
-        check = checkTyped(reply.before, again.after, call.text);
+        check = checkTyped(reply.before, again.after, call.text, reply.at);
       } catch (err) {
         // Stopped or taken over: that is the answer. Otherwise the field is left as it is and said so below.
         if (signal.aborted || this.halted) throw err;
@@ -6865,6 +6893,12 @@ export function typedWrong(nodes: UiNode[], typed: string): string | undefined {
   const cut = n.endsWith('...') ? n.slice(0, -3) : undefined;
   if (cut !== undefined && w.startsWith(cut)) return undefined;
   return `But read back, the text area holds ${now ? quote(plain(now, 160), 160) : 'nothing'}, not what was typed: some keys did not arrive as sent. Fix the text (for example select all and type it again), then read the window to check it before saying it is done.`;
+}
+
+/** The window's one text area is read whole, not cut short: what typedWrong finds there goes for all of the text. */
+function showsWhole(nodes: UiNode[]): boolean {
+  const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
+  return areas.length === 1 && !/(…|\.\.\.)$/.test(areas[0].value ?? '');
 }
 
 function holds(now: string, want: string): boolean {
@@ -7071,6 +7105,8 @@ interface TypedReply extends PointerReply {
   via?: 'message' | 'keys';
   before?: string | null;
   after?: string | null;
+  /** Where the cursor was in `before`, or from where to where it was selected (UTF-16 units), when that could be told. */
+  at?: [number, number];
   /** Its value can be set: a field typed as keys can be put right (uiRetype). */
   settable?: boolean;
   /** Linux: the app does not say what it holds, so nothing could be read back. `drew`: whether its window's picture changed, looked at when the text could not be read back. */
@@ -7100,6 +7136,9 @@ interface PointerReply {
   /** What kind of control has the keyboard instead, "nothing" when none is said to, and what was moved first ("notext", the Mac). */
   on?: string;
 }
+
+/** Added to "Typed N characters" when all of them are in the field, written the app's own way. */
+const wroteItsWay = (shows: string): string => `; read back, the field shows ${quote(plain(shows, 160), 160)} there: the app changed how it is written, so check that it says what it should`;
 
 /** What to say of a text that stopped part way, with how much went in, so that it is not typed whole again; '' for any other answer. */
 function partTyped(v: { error?: string; typed?: number; of?: number }, where: string): string {

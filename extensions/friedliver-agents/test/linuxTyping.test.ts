@@ -4,9 +4,13 @@
 // module by python3 (no X display, no AT-SPI) with the field's text stood in for; skipped where there is no python3.
 import { describe, expect, it } from 'vitest';
 import { py, python } from './linuxPy';
+import { TYPED_CASES } from './typedCases';
 
 // The clock and sleeps are only as fine as the system's timer (about 16 ms on Windows).
 const SLACK = 0.04;
+
+/** The app's process is there (its /proc entry, which only Linux has), so that the helper's whole `type` runs on any system. */
+const THERE = "there = os.path.exists\nos.path.exists = lambda p: str(p) == f'/proc/{os.getpid()}' or there(p)";
 
 describe.skipIf(!python)('typing on Linux: into what is no text field', () => {
   it('goes to a cell, a canvas or a plain window, and never to a button, a menu, a list or a dialog', () => {
@@ -312,6 +316,7 @@ describe.skipIf(!python)('a prompt that comes up while text is typed on Linux', 
 const typeSteps = (text: string, after: number, b: { secure?: boolean }) =>
   py(`
 import io, contextlib, os
+${THERE}
 sent = []
 class F:
     def __init__(self, name, secure): self.name, self.secure = name, secure
@@ -358,6 +363,7 @@ const typedInto = (before: string, at: number | [number, number], value: string,
   const [a, b] = typeof at === 'number' ? [at, at] : at;
   return py(`
 import io, contextlib, os
+${THERE}
 sent = []
 class F:
     def clear_cache_single(self): pass
@@ -400,6 +406,14 @@ describe.skipIf(!python)('typed text read back on Linux', () => {
     expect(typedInto('', 0, 'é漢', '漢漢').error).toContain("without 'é'");
     // Over what was selected.
     expect(typedInto('old é text', [0, 10], 'new é text', 'new  text').error).toContain("without 'é'");
+  });
+
+  it('is judged by the same rule as on Windows and the Mac', () => {
+    for (const c of TYPED_CASES) {
+      const r = typedInto(c.before, c.at, c.typed, c.after);
+      const is = r.error ? 'wrong' : r.rewritten ? 'rewritten' : r.held ? 'in' : '';
+      expect(is, `${c.typed} in ${c.before}: ${c.after}`).toBe(c.is);
+    }
   });
 
   it('one that arrived is held: at the end, in the middle, over the same text, composed another way, with a capital', () => {
