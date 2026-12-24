@@ -2521,6 +2521,27 @@ else { [FlProbe]::Each(@('SendInput', 'queued'), @('a', 'A', [string][char]0xE9,
       writeFileSync(path.join(OUT, 'wintype-events.json'), JSON.stringify(report, null, 1));
       return 'see the log';
     }, [BROWSER_PROC]);
+    task('probe', 'wintype built: what a page gets from system_ui_type itself', async (a) => {
+      for (const field of ['plain', 'editor', 'react']) {
+        await showPage(`/probe-${field}.html`);
+        await inFront(a);
+        await a.do({ tool: 'system_ui_read', app: BROWSER });
+        keyLog();
+        const from = site.hits.length;
+        const said = await a.do({ tool: 'system_ui_type', app: BROWSER, text: 'The quick brown fox, \u00e9\u6f22 42 jumps over it' }).catch((err) => String(err));
+        await sleep(800);
+        const batches = site.hits.slice(from).filter((h) => h.startsWith('ev?')).map((h) => JSON.parse(h.slice(3)) as { q: { e: string; k?: string; kc?: number; d?: string | null }[]; text: string });
+        const events = batches.flatMap((x) => x.q);
+        // Each character's own five events, in SendInput's order; what differs is listed.
+        const order = events.filter((e) => /^(keydown|input|keyup)$/.test(e.e)).map((e) => (e.e === 'input' ? `=${e.d}` : e.e === 'keydown' ? `v${e.k}` : '^')).join(' ');
+        const late = events.filter((e, i) => e.e === 'keydown' && events.slice(i + 1).find((x) => x.e === 'input' || x.e === 'keydown')?.e !== 'input').length;
+        a.log(`BUILT ${field} ${keyLog()[0]} | late key downs ${late} of ${events.filter((e) => e.e === 'keydown').length} | text ${batches.at(-1)?.text} | ${said.slice(0, 120)}`);
+        a.log(`BUILT ${field} events ${order}`);
+        quit([BROWSER_PROC]);
+        await sleep(1000);
+      }
+      return 'see the log';
+    }, [BROWSER_PROC]);
     task('probe', 'wintype takeover: the prompt comes up under keys addressed to the page', async (a) => {
       await showPage('/probe-count.html');
       const len = () => Number(site.hits.filter((h) => h.startsWith('len?')).at(-1)?.slice(4) ?? 0);

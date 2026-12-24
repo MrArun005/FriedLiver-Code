@@ -17,23 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include: 
-          - { name: events, only: 'wintype events' }
+          - { name: built, only: 'wintype built x5' }
+          - { name: desktop, only: 'move a window to another desktop x8' }
           - { name: whole, only: '1' }
-          - { name: page-1, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-2, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-3, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-4, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-5, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-6, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-7, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-8, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-9, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-10, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-11, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-12, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-13, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-14, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-15, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45
