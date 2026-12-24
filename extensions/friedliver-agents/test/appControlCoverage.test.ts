@@ -2288,6 +2288,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }
   }
   async function openDocument(a: Agent, name: string): Promise<void> {
+    // The suite ends the editor between tasks with text not saved: Mousepad then asks at its next start whether to restore it,
+    // and opens no file until that is answered (CI 51606027204). Only on a CI machine: it is a setting of the person's own.
+    if (LINUX && process.env.CI) execFileSync('gsettings', ['set', 'org.xfce.mousepad.preferences.file', 'session-restore', 'never'], { stdio: 'ignore' });
     // On Linux a file is of the kind its content shows: an empty one, or one of a single line break, opened in Firefox (CI 51598549089).
     await a.do({ tool: 'system_open', path: file(name, LINUX ? 'notes\n' : '') });
     // The editor's first start on a machine can take long (Linux CI: over 2.5 s, "isn't running"): until its window shows.
