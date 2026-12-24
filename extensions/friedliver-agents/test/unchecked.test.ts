@@ -135,8 +135,10 @@ describe('through a chat', () => {
   const system: SystemHost = {
     settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
     paused: () => paused,
+    // One window, with one field that has the keyboard.
+    named: () => ({ named: () => undefined, title: 'Draft', place: () => '' }),
     prepare: async (call): Promise<Prepared> => ({
-      tool: call.tool, target: 'app' in call ? `app:${call.app}` : '', text: call.tool === 'system_ui_say' ? `Show on the screen: “${call.text}”` : 'x', summary: `Do ${call.tool}`, risk: 'none',
+      tool: call.tool, target: 'app' in call ? `app:${call.app}` : '', text: call.tool === 'system_ui_say' ? `Show on the screen: “${call.text}”` : 'x', summary: `Do ${call.tool}`, risk: 'none', on: { role: 'text area', name: 'Message', keyboard: true },
       run: async () => (call.tool === 'system_ui_say' && shown.push(call.text), answers(call)),
     }),
     audit: () => {},
@@ -174,8 +176,8 @@ describe('through a chat', () => {
   it('tells the agent once, in the same turn, and says so in the chat', async () => {
     answers = () => NOTHING;
     await turn('Save it', async () => (await act(keys), 'It is saved.'), async () => (await act(keys), 'It is saved now.'));
-    expect(prompts).toEqual(['Save it', expect.stringMatching(/^FriedLiver checked: your last step in Sheet had no effect/)]);
-    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver saw no change after the last step in Sheet. It may not have worked.']);
+    expect(prompts).toEqual(['Save it', expect.stringMatching(/^FriedLiver checked: a step showed no effect, and nothing later is known to have done the same: saving in Sheet \(may not have worked\)\./)]);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver could not confirm these steps: saving in Sheet (may not have worked; 2 times).']);
     expect(core.chat(chatId)!.busy).toBe(false);
   });
 
@@ -191,12 +193,12 @@ describe('through a chat', () => {
     const tries = async () => { await act(send).catch(() => {}); await act(bold); await act(read); return 'All done, the mail was sent.'; };
     // It does it when told; it only looks; it does nothing, and then the person is told.
     await turn('Send it', tries, async () => { fails = false; await act(send); return 'It is sent now.'; });
-    expect(prompts).toEqual(['Send it', expect.stringMatching(/^FriedLiver checked: a step failed, and nothing later did the same: pressing ctrl\+return in Mail\./)]);
+    expect(prompts).toEqual(['Send it', expect.stringMatching(/^FriedLiver checked: a step failed, and nothing later is known to have done the same: pressing ctrl\+return in Mail\./)]);
     expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.']);
     fails = true;
     await turn('Send it', tries, async () => 'Yes, it was sent.');
     expect(prompts).toHaveLength(2);
-    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toContain('These steps failed, and FriedLiver saw nothing later that did the same: pressing ctrl+return in Mail.');
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toContain('FriedLiver could not confirm these steps: pressing ctrl+return in Mail.');
     // Done at the second try: nothing is said.
     fails = true;
     await turn('Send it', async () => { await act(send).catch(() => {}); fails = false; await act(bold); await act({ ...send }); await act(read); return 'The mail was sent.'; });

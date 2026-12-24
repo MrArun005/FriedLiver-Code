@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { without, type Deed } from './deeds';
+import { cameOutWrong, makesGood, plainName, sayDeed, withFailed, without, type Deed } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -12,7 +12,7 @@ export interface TurnCheck {
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
   open?: { target: string; seen: boolean; failed?: true; tool?: string };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
-  refused?: { target: string; byPerson: boolean; since?: true };
+  refused?: { target: string; byPerson: boolean; since?: true; deeds?: readonly Deed[] };
   /** The app where the last step had no effect that could be seen, until one there has. */
   still?: string;
   /** Steps that were not done, for the person's own line at the end, whatever the agent says of them: by their words on the card, else by app. */
@@ -21,8 +21,6 @@ export interface TurnCheck {
   undone?: Deed[];
   /** The agent was told what is open. */
   told?: true;
-  /** It did or looked at something after it was told. */
-  went?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
   file?: string;
 }
@@ -47,23 +45,17 @@ export interface DoneStep {
 }
 /** So many are told apart; any more are kept as one that nothing makes good. */
 const UNDONE_MAX = 40;
-const MORE: Deed = { app: '', kind: 'shortcut', what: '\u0000more', say: 'more steps' };
+const MORE: Deed = { app: '', kind: 'other', what: '\u0000more', say: 'more steps' };
 const undo = (turn: TurnCheck, left: readonly Deed[] | undefined): void => {
   if (!left?.length) return;
-  // The same one failing again is one.
-  const all = [...without(turn.undone ?? [], left), ...left];
+  const all = withFailed(turn.undone ?? [], left);
   turn.undone = all.length > UNDONE_MAX ? [...all.filter((d) => d !== MORE).slice(0, UNDONE_MAX), MORE] : all;
 };
 
-/** A step that is not known to have worked at all: a plan that stopped tells which of its steps did. */
-const NOT_CONFIRMED = /^Not (?:confirmed|done)\b|\bThe window reads the same as before them\b/;
 const LOOKS = new Set(['system_ui_read', 'system_screenshot_window', 'system_screen']);
 const ACTS = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
 /** FriedLiver's own words, before the window's (system.ts notConfirmed, preparePlan, prepareType, savedNote). */
 const NOT_SEEN = /^Not (?:confirmed|done)\b|^Stopped at step \d|\bThe window reads the same as before them\b|\bFriedLiver could not find “/;
-/** What was typed is not what the field holds (system.ts typedBack, typedWrong): it is not written, whatever else was done. */
-const CAME_OUT_WRONG = /\bsome keys did not arrive as sent\b/;
-export const cameOutWrong = (text: string): boolean => CAME_OUT_WRONG.test(text.split('\n\n', 1)[0]);
 const NOT_LOOKED = /\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A file by its whole path, on one line, with an extension: what a Save box is given. */
 const FILE = /^(?:\/|[A-Za-z]:\\)[^\r\n]{1,400}\.[A-Za-z0-9]{1,8}$/;
@@ -75,13 +67,12 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   }
   // What was shown before another step was not the answer it ends with.
   delete turn.shown;
-  if (turn.told) turn.went = true;
-  const own = s.text.split('\n\n', 1)[0];
   const wrong = cameOutWrong(s.text);
-  // One that is not known to have worked makes nothing good.
-  if (turn.undone && s.did?.length && !wrong && !NOT_CONFIRMED.test(own)) turn.undone = without(turn.undone, s.did);
-  undo(turn, wrong ? s.did : s.left);
-  if (s.gated && turn.refused?.target === s.target) delete turn.refused;
+  // One that is not known to have worked makes nothing good, and is itself still to be done (deeds.ts outcome).
+  if (turn.undone && s.did?.length) turn.undone = without(turn.undone, s.did);
+  undo(turn, s.left);
+  // The same step, allowed after all; not another one that was.
+  if (s.gated && turn.refused?.target === s.target && (!turn.refused.deeds?.length || turn.refused.deeds.some((r) => s.did?.some((d) => makesGood(d, r))))) delete turn.refused;
   if (s.what) turn.notDone?.delete(s.what);
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
@@ -112,11 +103,11 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
 export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', left: readonly Deed[] = []): void {
-  if (!ACTS.has(tool) && !OTHERS.test(tool)) return;
+  if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
   if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
-    turn.refused = { target, byPerson };
+    turn.refused = { target, byPerson, ...(left.length ? { deeds: left } : {}) };
     (turn.notDone ??= new Map()).set(what || target, byPerson ? 'person' : /Nobody answered/.test(why) ? 'nobody' : 'refused');
   }
   if (byPerson) return;
@@ -127,8 +118,10 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
 }
 /** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
 const OTHERS = /^(browser_(click|type|press|select|navigate|open)|system_(open|shortcut\w*|focus))$/;
-/** One of those was done after all. */
-export function noteOther(turn: TurnCheck, tool: string): void {
+/** One of those was done after all, and what it did. */
+export function noteOther(turn: TurnCheck, tool: string, did: readonly Deed[] = [], left: readonly Deed[] = []): void {
+  if (turn.undone && did.length) turn.undone = without(turn.undone, did);
+  undo(turn, left);
   if (OTHERS.test(tool) && turn.open?.failed && turn.open.tool === tool) delete turn.open;
 }
 
@@ -168,21 +161,24 @@ const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|unti
  */
 export function unchecked(turn: TurnCheck, asked: string, exists: (file: string) => boolean, last = ''): string | undefined {
   const { file, open } = turn;
+  const named = (target: string) => plainName(target.replace(/^app:/, '')) || 'the app';
+  const request = `The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
+  const undone = turn.undone?.length && (!last || claimed(last, CLAIMS)) ? turn.undone : undefined;
+  const says = [...new Set((undone ?? []).map(sayDeed))];
+  const list = says.length > 5 ? `${says.slice(0, 5).join('; ')}; and ${says.length - 5} more` : says.join('; ');
+  const missing = undone && `${undone.length === 1 ? 'a step' : 'some steps'} ${undone.every((d) => d.unsure) ? 'showed no effect' : 'failed'}, and nothing later is known to have done the same: ${list}`;
+  /** With another line: what failed is never left out of it. */
+  const also = missing ? ` Also, ${missing}. Look whether that is there, and say what is true of it.` : '';
   // What the person refused is never pushed: only an answer that says it was done is put right.
-  if (turn.refused && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${turn.refused.target.replace(/^app:/, '') || 'the app'}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.`;
-  if (turn.refused?.byPerson) return undefined;
+  if (turn.refused && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.${also}`;
+  if (turn.refused?.byPerson && !missing) return undefined;
   // It failed, and the answer speaks of something else.
   if (open?.failed && last && !claimed(last, CLAIMS)) return undefined;
   // Looked at since, and nothing had changed when it was done: a save is said to have worked by more than that.
-  if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${turn.still.replace(/^app:/, '')} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.`;
-  const undone = turn.undone?.length && (!last || claimed(last, CLAIMS)) ? turn.undone : undefined;
-  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file}` : open && `your last step in ${open.target.replace(/^app:/, '') || 'the app'} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
-  if (undone && !(file && why) && !open?.failed) {
-    const says = [...new Set(undone.map((d) => `${d.say}${d.app ? ` in ${d.app}` : ''}`))];
-    const list = says.length > 5 ? `${says.slice(0, 5).join('; ')}; and ${says.length - 5} more` : says.join('; ');
-    return `FriedLiver checked: ${undone.length === 1 ? 'a step' : 'some steps'} failed, and nothing later did the same: ${list}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work. The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
-  }
-  return why && `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
+  if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${named(turn.still)} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.${also}`;
+  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file.replace(/[“”"]|\p{C}/gu, '')}` : open && !turn.refused?.byPerson && `your last step in ${named(open.target)} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
+  if (missing && (!why || !(file && why.startsWith('there is no file')) && !open?.failed)) return `FriedLiver checked: ${missing}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work.${turn.refused?.byPerson ? ` The person said no to a step in ${named(turn.refused.target)}: do not try that one again.` : ''} ${request}`;
+  return why ? `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work.${also} ${request}` : undefined;
 }
 
 /**
@@ -191,21 +187,21 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
  * seen. Only what is so whatever came after it: a step that was stopped may have been done later in another way.
  */
 export function notDoneLine(turn: TurnCheck): string | undefined {
-  const app = (target: string) => target.replace(/^app:/, '') || 'an app';
+  const app = (target: string) => plainName(target.replace(/^app:/, '')) || 'an app';
   const name = (key: string) => (!key || key.startsWith('app:') ? `a step in ${app(key)}` : `“${key.length > 120 ? `${key.slice(0, 120)}…` : key}”`);
   const by = (who: 'person' | 'nobody' | 'refused') => {
     const all = [...(turn.notDone ?? [])].filter(([, w]) => w === who).map(([k]) => name(k));
     return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ');
   };
   const [person, nobody, refused] = [by('person'), by('nobody'), by('refused')];
-  // Told of it, the agent neither did it nor looked: then the person is.
-  const undone = turn.told && !turn.went ? [...new Set((turn.undone ?? []).map((d) => `${d.say}${d.app ? ` in ${d.app}` : ''}`))] : [];
+  // Whatever the agent was told, did or said since, in any words or language: only the same step done closes it.
+  const undone = [...new Set((turn.undone ?? []).map(sayDeed))];
   const lines = [
     person && `You said no to ${person}. FriedLiver did not do it.`,
     nobody && `Nobody answered the card for ${nobody}. FriedLiver did not do it.`,
     refused && `FriedLiver stopped ${refused}, because it could not tell what it would do.`,
-    undone.length > 0 && `These steps failed, and FriedLiver saw nothing later that did the same: ${undone.slice(0, 3).join('; ')}${undone.length > 3 ? `; and ${undone.length - 3} more` : ''}.`,
-    turn.still && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
+    undone.length > 0 && `FriedLiver could not confirm these steps: ${undone.slice(0, 3).join('; ')}${undone.length > 3 ? `; and ${undone.length - 3} more` : ''}.`,
+    turn.still && !turn.undone?.some((d) => d.unsure && plainName(d.app) === plainName(turn.still!.replace(/^app:/, ''))) && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
   ].filter(Boolean);
   return lines.length ? lines.join(' ') : undefined;
 }

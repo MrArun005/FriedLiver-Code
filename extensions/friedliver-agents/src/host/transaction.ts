@@ -379,29 +379,7 @@ function chosenIn(nodes: readonly Seen[]): string[] {
   return [...new Set(nodes.filter((n) => n.selected && !side.some((o) => within(n.id, o.id))).map((n) => oneLine(name(n))).filter(Boolean))];
 }
 
-/**
- * Return or another key in a list of files goes to what has the keyboard there: the file, or the name being written. The
- * room left in the status line under the list ("1 of 1 selected, 103.28 GB available") is no part of that, and ticks by itself.
- * It is left out for such a key alone, where the keyboard is seen to be in the list and no dialog is open. Whatever is pressed ("Replace",
- * "Delete") is held to every word in the window, this line too: a file can be called what such a line says (a reviewer's
- * case, 2026-12-24), and a tick then costs one more question.
- */
-const STATUS_LINE = /^(\d[\d.,]* (?:of \d[\d.,]* )?(?:items?|selected), )\d[\d.,]*\s?(?:bytes|[KMGTP]B) (?:available|free)$/i;
-const LISTS = /^(outline|table|list|grid|tree|browser)$/;
-function withoutStatus(nodes: readonly Seen[], on: ActedOn | undefined): readonly Seen[] {
-  if (!on?.keyboard || nodes.some((n) => /^(dialog|sheet|alert|alert dialog)$/.test(n.role))) return nodes;
-  const lists = nodes.filter((n) => LISTS.test(n.role) && !/^sidebar$/i.test(n.name.trim()));
-  const at = find(nodes, on);
-  if (!at || !lists.some((l) => at.id.startsWith(`${l.id}.`) || at.id === l.id)) return nodes;
-  const lines = nodes.filter((n) => TEXT.test(n.role) && STATUS_LINE.test(n.value ?? n.name) && !lists.some((l) => n.id.startsWith(`${l.id}.`)));
-  // The window has one such line; with two, one of them is something else. How many are selected stays held.
-  if (lines.length !== 1) return nodes;
-  const told = (t: string) => t.replace(STATUS_LINE, '$1room left');
-  return nodes.map((n) => (n === lines[0] ? { ...n, name: told(n.name), ...(n.value === undefined ? {} : { value: told(n.value) }) } : n));
-}
-
-export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
-  const given = isFileManager(asGiven.app) ? { ...asGiven, nodes: withoutStatus(asGiven.nodes, asGiven.on) } : asGiven;
+export function inspect(given: Parameters<typeof about>[0]): Inspected {
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
   const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;
   // The system's own Open or Save dialog over a browser: a window of its own, with no page in it to read.

@@ -201,10 +201,9 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(enter('Finder', finder()).missing).toBeUndefined();
     expect(isMessage(enter('Finder', finder()))).toBe(false);
     for (const [app, more] of [['Finder', [{ id: '0.0.0.0.2', role: 'button', name: 'Send' }]], ['Mail', []]] as [string, Seen[]][]) expect(isMessage(enter(app, finder(more))), app).toBe(true);
-    // The room left ticks by itself; how many are selected does not, and in no other app is such a number left out.
-    expect(enter('Finder', finder([], '103.28')).details).toEqual(enter('Finder', finder()).details);
-    const other = finder().map((n) => (n.name.startsWith('1 of 1') ? { ...n, name: '2 of 2 selected, 103.29 GB available' } : n));
-    expect(enter('Finder', other).details).not.toEqual(enter('Finder', finder()).details);
+    // Every number in the window is held to, the room left too: a file can be called what such a line says (a reviewer's
+    // case; the owner, 2026-12-24). That it ticks by itself costs one more question.
+    for (const app of ['Finder', 'explorer', 'Nautilus']) expect(enter(app, finder([], '103.28')).details, app).not.toEqual(enter(app, finder()).details);
     // A size in a file's name, or in what a dialog asks, is no status line (a reviewer's case).
     const asks = (size: string): Seen[] => [{ id: '0', role: 'dialog', name: '' }, { id: '0.0', role: 'text', name: `An item named “Disk ${size} GB free” already exists. Do you want to replace it?` }, { id: '0.2', role: 'text', name: `1 item, ${size} GB available` }, { id: '0.1', role: 'button', name: 'Replace' }];
     const replace = (nodes: Seen[], app: string) => inspect({ app, browser: false, risk: 'caution', title: 't', nodes, truncated: false, on: { id: '0.1', role: 'button', name: 'Replace' } }).details;

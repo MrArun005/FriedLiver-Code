@@ -2636,6 +2636,32 @@ const typesNothing = (mods: string, key: string): boolean => /\b(cmd|ctrl)\b/.te
 /** Why a command is asked for. */
 const commandWhy = (w: Weighed): string => `This command ${w.why}: you decide.`;
 /** A control as the helper read it, its text whole: no control or direction characters. */
+/**
+ * What tells a control from the others of its name and kind in a window: '' when it is the only one, else what is beside it
+ * ("Delete" in the row of one file). undefined when that does not tell them apart, or the window was not read whole.
+ * The window's headings are in it: "Reply" under one message is not "Reply" under the next.
+ */
+export function placeOf(nodes: readonly UiNode[], on: { role: string; name: string; id?: string }): string | undefined {
+  const is = (n: UiNode) => plain(n.role, 40) === on.role && plain(n.name, 120) === on.name;
+  const alike = nodes.filter(is);
+  const heads = nodes.filter((n) => n.role === 'heading').slice(0, 6).map((n) => plain(n.name, 80));
+  if (!alike.length) return undefined;
+  if (alike.length === 1) return JSON.stringify(heads);
+  const me = alike.find((n) => n.id === on.id);
+  if (!me) return undefined;
+  const beside = (id: string): string | undefined => {
+    for (let up = id; up.includes('.'); ) {
+      up = up.slice(0, up.lastIndexOf('.'));
+      const inside = nodes.filter((n) => n.id.startsWith(`${up}.`));
+      if (inside.filter(is).length > 1) return undefined;
+      const words = inside.filter((n) => !is(n) && !n.focused).map((n) => plain(n.name || n.value || '', 80)).filter(Boolean);
+      if (words.length) return JSON.stringify([...heads, ...words.slice(0, 8)]);
+    }
+    return undefined;
+  };
+  const mine = beside(me.id);
+  return mine !== undefined && alike.every((n) => n === me || beside(n.id) !== mine) ? mine : undefined;
+}
 const seenNode = (n: UiNode & { selected?: unknown; file?: unknown }): Seen => ({
   id: String(n.id),
   role: plain(n.role ?? '', 40) || 'control',
@@ -4624,6 +4650,7 @@ export class SystemControl {
         const n = known?.get(id);
         return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
       },
+      place: (on) => (known ? placeOf([...known.values()], on) : undefined),
       ...(pid !== undefined && this.seen.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
     };
   }
@@ -5909,6 +5936,13 @@ export class SystemControl {
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       // What the window read as before the first step, for the last word: steps that left it the same are not plain "Done".
       let unmoved = false;
+      /** The steps that showed nothing: each is told, not the last alone (shared/deeds.ts). */
+      const still: number[] = [];
+      const stillWords = () => (still.length ? `step${still.length > 1 ? 's' : ''} ${still.join(', ')} changed nothing FriedLiver could see` : '');
+      const looked = (said: string, i: number) => {
+        unmoved = /^Not confirmed\b/.test(said);
+        if (unmoved) still.push(i + 1);
+      };
       const began = this.seen.get(app.pid);
       const wrote = (upTo: number) => call.steps.slice(0, upTo).flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : []));
       const pressed = (upTo: number) => call.steps.slice(0, upTo).some((s) => s.do === 'press' || s.do === 'select' || s.do === 'keys');
@@ -5927,7 +5961,7 @@ export class SystemControl {
         return '';
       };
       for (const [i, step] of call.steps.entries()) {
-        const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
+        const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done${still.length ? `; ${stillWords()}` : ''})` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
         if (step.do === 'wait') {
@@ -5943,7 +5977,7 @@ export class SystemControl {
           if (unlike) return `${stop(unlike)}\n\n${await this.windowNow(app, signal)}`;
           try {
             const said = await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
-            unmoved = /^Not confirmed\b/.test(said);
+            looked(said, i);
             const failed = step.expect ? await this.check(app, step.expect, signal) : '';
             if (failed) return `${stop(`after “${card.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
             continue;
@@ -5996,7 +6030,7 @@ export class SystemControl {
             if (next.text !== p.text || next.risk !== p.risk || next.on?.role !== p.on?.role || (await letsGo(next, was))) throw err;
             return next.run(signal, how);
           });
-          unmoved = /^Not confirmed\b/.test(said);
+          looked(said, i);
           // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
           if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
         } catch (err) {
@@ -6019,7 +6053,7 @@ export class SystemControl {
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
       const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}\n\n${now}`;
+      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
