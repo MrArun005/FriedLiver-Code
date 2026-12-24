@@ -636,8 +636,8 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     const restored = await newTab(`${base}/checkout`);
     const ctx = context();
     const panel = new BrowserPanel(ctx as never, () => {});
-    await new Promise((r) => setTimeout(r, 200));
-    expect(fake.state.tabs).not.toContain(restored);
+    // Closed as soon as the machine gets to it: a fixed 200 ms was too short on a busy one.
+    await vi.waitFor(() => expect(fake.state.tabs).not.toContain(restored), { timeout: 5000 });
     expect(ctx.store.has('friedliver.browser.lastUrl')).toBe(false);
     // A tab the person opens themselves right after start is theirs: never closed.
     const mine = await newTab(`${base}/account`);
