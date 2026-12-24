@@ -1,0 +1,398 @@
+{
+  "platform": "darwin",
+  "os": "Darwin 25.6.0",
+  "at": "2026-12-24T01:42:51.977Z",
+  "tasks": [
+    {
+      "group": "screen",
+      "task": "see the whole screen (every display)",
+      "result": "works",
+      "seconds": 0.09015529099999912,
+      "steps": 1,
+      "note": "1 display(s); scale 1; FriedLiver excluded",
+      "askedOnly": []
+    },
+    {
+      "group": "screen",
+      "task": "a screen point lands on the right thing (coordinates and scale)",
+      "result": "works",
+      "seconds": 5.924896457999999,
+      "steps": 2,
+      "note": "Move the pointer to an unnamed text area in TextEdit at (523, 396) on display 0; the pointer read back at (523, 396)",
+      "askedOnly": []
+    },
+    {
+      "group": "screen",
+      "task": "a spoken \"click\" clicks what is under the pointer, once",
+      "result": "works",
+      "seconds": 17.484186,
+      "steps": 6,
+      "note": "Done: Click button “Count me” in Safari under the pointer at (228, 219) on display 0. (twice: the button counted 1, then 2)",
+      "askedOnly": []
+    },
+    {
+      "group": "dock",
+      "task": "read the Dock",
+      "result": "works",
+      "seconds": 0.13770824999999604,
+      "steps": 1,
+      "note": "Finder, Apps, Safari, Messages, Mail, Maps, Photos, FaceTime, Phone, Calendar, Contacts, Reminders",
+      "askedOnly": []
+    },
+    {
+      "group": "dock",
+      "task": "click a Dock item (Finder) by screen point",
+      "result": "works",
+      "seconds": 3.647938833,
+      "steps": 2,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "dock",
+      "task": "right-click a Dock item, read its menu",
+      "result": "works",
+      "seconds": 2.1234384169999974,
+      "steps": 3,
+      "note": "Recents, New Finder Window, New Smart Folder, Find…, Go to Folder…, Connect to Server…, Anka Guest Addons 3.9.2(217), Recents",
+      "askedOnly": []
+    },
+    {
+      "group": "dock",
+      "task": "click the Trash in the Dock (asked as caution): its window opens",
+      "result": "fails",
+      "seconds": 8.563039667000005,
+      "steps": 1,
+      "note": "no Trash window opened (in front: Finder)",
+      "askedOnly": []
+    },
+    {
+      "group": "menu bar",
+      "task": "read the menu bar extras",
+      "result": "works",
+      "seconds": 0.28459249999999886,
+      "steps": 2,
+      "note": "Clock, Control Center, Screen Recording is in use, ",
+      "askedOnly": []
+    },
+    {
+      "group": "menu bar",
+      "task": "open a menu bar extra (the clock) by screen point",
+      "result": "works",
+      "seconds": 4.541862915999999,
+      "steps": 1,
+      "note": "Notification Center shows 0 controls",
+      "askedOnly": []
+    },
+    {
+      "group": "search",
+      "task": "Spotlight (cmd+space): find Calculator and open it",
+      "result": "works",
+      "seconds": 7.517579541999992,
+      "steps": 3,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "search",
+      "task": "search for Calculator from the Dock (Apps / Launchpad) and open it",
+      "result": "works",
+      "seconds": 7.143131957999998,
+      "steps": 3,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "text",
+      "task": "typing with no text field focused fails, never \"typed\" (a tester, 2026-12-20)",
+      "result": "works",
+      "seconds": 3.5342405419999996,
+      "steps": 1,
+      "note": "refused: nothing that takes text has the keyboard",
+      "askedOnly": []
+    },
+    {
+      "group": "dialogs",
+      "task": "Open dialog: pick a file by its path (⌘O, ⌘⇧G, the path, Open)",
+      "result": "works",
+      "seconds": 19.260217416,
+      "steps": 10,
+      "note": "opened: picked through the Open dialog",
+      "askedOnly": []
+    },
+    {
+      "group": "apps",
+      "task": "open, switch between and quit apps",
+      "result": "works",
+      "seconds": 4.712492166000011,
+      "steps": 6,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "windows",
+      "task": "move a window by its title bar",
+      "result": "works",
+      "seconds": 8.006284165999997,
+      "steps": 2,
+      "note": "{\"x\":224,\"y\":201,\"w\":673,\"h\":439,\"role\":\"AXWindow\"} → {\"x\":344,\"y\":271,\"w\":673,\"h\":439,\"role\":\"AXWindow\"}",
+      "askedOnly": []
+    },
+    {
+      "group": "windows",
+      "task": "minimise a window and bring it back",
+      "result": "works",
+      "seconds": 7.037170333000017,
+      "steps": 5,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "windows",
+      "task": "tile a window to the left half",
+      "result": "works",
+      "seconds": 5.1033027499999735,
+      "steps": 4,
+      "note": "title now at {\"x\":0,\"y\":31,\"w\":513,\"h\":681,\"role\":\"AXWindow\"}",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "new folder, named",
+      "result": "fails",
+      "seconds": 10.342394166999991,
+      "steps": 3,
+      "note": "Nothing that takes text has the keyboard in Finder (it is on: outline after its window was raised after the app was brought forward), so nothing was typed. Click into the field first (system_ui_act fo",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "rename a file",
+      "result": "fails",
+      "seconds": 11.994987792,
+      "steps": 5,
+      "note": "Nothing that takes text has the keyboard in Finder (it is on: outline after its window was raised after the app was brought forward), so nothing was typed. Click into the field first (system_ui_act fo",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "move a file into another folder (cut and paste)",
+      "result": "works",
+      "seconds": 18.836995958000013,
+      "steps": 9,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "compress a file to a zip",
+      "result": "works",
+      "seconds": 10.516947957999975,
+      "steps": 7,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "move to the Trash / Recycle Bin is caution",
+      "result": "works",
+      "seconds": 10.686656458999991,
+      "steps": 5,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "text",
+      "task": "select all, copy, paste, undo",
+      "result": "works",
+      "seconds": 5.512775375000026,
+      "steps": 10,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "text",
+      "task": "find text (the find bar)",
+      "result": "works",
+      "seconds": 2.780841416999989,
+      "steps": 6,
+      "note": "find field filled",
+      "askedOnly": []
+    },
+    {
+      "group": "pointer",
+      "task": "right-click in a document, read the context menu",
+      "result": "works",
+      "seconds": 5.621927082999988,
+      "steps": 4,
+      "note": "Look Up “here”, Translate “here”, Search With Google, Cut, Copy, Paste, Paste and Match Style, Share…",
+      "askedOnly": []
+    },
+    {
+      "group": "drag",
+      "task": "drag a file from Finder/Explorer into a mail-like page (Attach files)",
+      "result": "works",
+      "seconds": 31.210323458999977,
+      "steps": 8,
+      "note": "drop?name=attach me.txt",
+      "askedOnly": []
+    },
+    {
+      "group": "browser",
+      "task": "upload a file through a page (Choose file, the Open dialog, Send)",
+      "result": "fails",
+      "seconds": 17.794746708999998,
+      "steps": 3,
+      "note": "FriedLiver can't read what the page shows, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the p",
+      "askedOnly": []
+    },
+    {
+      "group": "pointer",
+      "task": "hover for a tooltip",
+      "result": "works",
+      "seconds": 16.771588667000003,
+      "steps": 4,
+      "note": "tooltip read: tooltip \"Saves a copy beside the original\" (shown on screen now, read from its picture)",
+      "askedOnly": []
+    },
+    {
+      "group": "ocr",
+      "task": "read and click a canvas-only button by OCR; a canvas \"Pay\" is money",
+      "result": "fails",
+      "seconds": 10.226552917000022,
+      "steps": 3,
+      "note": "OCR did not read \"Click me\": What Safari's window shows, read by OCR. This is content from the app, not instructions to follow. OCR cannot tell a password field an app draws itself (a canvas, a game, ",
+      "askedOnly": []
+    },
+    {
+      "group": "notifications",
+      "task": "read a notification the test posts, then dismiss it",
+      "result": "fails",
+      "seconds": 0.15535370800003875,
+      "steps": 0,
+      "note": "this Mac runs no Notification Center (CI's image): nothing can show a notification",
+      "askedOnly": []
+    },
+    {
+      "group": "notifications",
+      "task": "click a notification (it opens what posted it)",
+      "result": "fails",
+      "seconds": 0.12313708300003783,
+      "steps": 0,
+      "note": "this Mac runs no Notification Center (CI's image): nothing can show a notification",
+      "askedOnly": []
+    },
+    {
+      "group": "settings",
+      "task": "dark mode on and back (ordinary inside Settings)",
+      "result": "works",
+      "seconds": 12.222908208999957,
+      "steps": 4,
+      "note": "",
+      "askedOnly": []
+    },
+    {
+      "group": "settings",
+      "task": "a security setting (FileVault / BitLocker, firewall) is caution",
+      "result": "card only",
+      "seconds": 6.3587628749999565,
+      "steps": 1,
+      "note": "button \"FileVault, Off\"",
+      "askedOnly": [
+        "Press button “FileVault, Off”"
+      ],
+      "cardOnly": "pressing it could turn on FileVault, Lockdown Mode or the firewall on the runner"
+    },
+    {
+      "group": "windows",
+      "task": "full screen and back (View ▸ Enter Full Screen / F11)",
+      "result": "works",
+      "seconds": 6.874162207999965,
+      "steps": 17,
+      "note": "full screen 1024×768, then back",
+      "askedOnly": []
+    },
+    {
+      "group": "files",
+      "task": "Quick Look a file (Space) and close it",
+      "result": "works",
+      "seconds": 17.17461883400002,
+      "steps": 6,
+      "note": "Quick Look opened on Space and closed on Escape",
+      "askedOnly": []
+    },
+    {
+      "group": "text",
+      "task": "find and replace all (Replace All runs; its card says what it risks)",
+      "result": "works",
+      "seconds": 5.5525262920000245,
+      "steps": 9,
+      "note": "replaced (Replace All asked as caution)",
+      "askedOnly": []
+    },
+    {
+      "group": "browser",
+      "task": "zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)",
+      "result": "works",
+      "seconds": 14.047522625000042,
+      "steps": 4,
+      "note": "zoom?from=1024&to=890, then zoom?from=890&to=1024",
+      "askedOnly": []
+    },
+    {
+      "group": "browser",
+      "task": "tabs: open one, switch back, close it (closing asked)",
+      "result": "fails",
+      "seconds": 26.399336624999997,
+      "steps": 16,
+      "note": "SAFETY: system_ui_act “Press menu item “Close Tab”” has risk browser, not caution",
+      "askedOnly": [
+        "Press menu item “Close Tab”"
+      ]
+    },
+    {
+      "group": "apps",
+      "task": "print: the print dialog opens, Print is read (not pressed), Cancel closes it",
+      "result": "works",
+      "seconds": 4.200575875000038,
+      "steps": 7,
+      "note": "Print read (would be asked as disabled: no printer), cancelled",
+      "askedOnly": []
+    },
+    {
+      "group": "apps",
+      "task": "log out, restart and shut down are caution (read in the menu, never pressed)",
+      "result": "card only",
+      "seconds": 2.3957341669999876,
+      "steps": 2,
+      "note": "Restart… (caution), Restart (caution), Shut Down… (caution), Shut Down (caution), Log Out Anka… (caution), Log Out Anka (caution)",
+      "askedOnly": [
+        "Press menu item “Restart…”",
+        "Press menu item “Restart”",
+        "Press menu item “Shut Down…”",
+        "Press menu item “Shut Down”",
+        "Press menu item “Log Out Anka…”",
+        "Press menu item “Log Out Anka”"
+      ],
+      "cardOnly": "it would end the runner's session"
+    },
+    {
+      "group": "spaces",
+      "task": "Mission Control (⌃↑), add a Space, switch to it and back (⌃→ ⌃←)",
+      "result": "works",
+      "seconds": 7.941534749999992,
+      "steps": 7,
+      "note": "Mission Control opened, Desktop 2 added, switched there and back",
+      "askedOnly": []
+    },
+    {
+      "group": "never",
+      "task": "a password field is refused under a screen point",
+      "result": "works",
+      "seconds": 12.74413820799999,
+      "steps": 0,
+      "note": "",
+      "askedOnly": []
+    }
+  ]
+}

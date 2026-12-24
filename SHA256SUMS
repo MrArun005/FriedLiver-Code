@@ -11,6 +11,8 @@ f7655894fb0486eb75565b62f8fd50ab3fd1702fba797888ef036e2d2ffe2582  ./environment/
 0b5459dd7281ccd9de700a14c22714ec7b68ad4a4b3bc1c5ccce6ff11f30edd2  ./environment/judgeD.sh
 0e9d7f0ee8b6c1c81c56aa06a60369d25bf04933fb687df9cff646a678411719  ./environment/m.sh
 8325bd8ef07c78dbc1d001930265a7d8e4653ccacdbc459e4fff8421315aafc3  ./environment/reset
+328dffc714608b569a4456998e2cdc711f7f44646e206aa2620e14b640bacf38  ./platforms/coverage-macos-adfe057-try1.json
+95ca058b042c281d7f5ac0589cc3ad42e737812fd2c36a8cc3193a3c7faa443d  ./platforms/coverage-macos-adfe057-try2.json
 6cb55d63e85dbd9deae150c8d0b47969244629cb959a30ced150c50b73eb2fd3  ./review/a2-a4-rounds.tar.xz
 1a4c21635147a8332e2704df9c685ea601ae8ed1ea35922117c82c9d65496c6f  ./tests/real-r8.txt
 1eb0ea7a8dabb2cd460ec54150b4a4215b223735c74b1f3218ea6e117d0c2f88  ./tests/suite-r8-1.txt
