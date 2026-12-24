@@ -10,7 +10,7 @@
 // Pure, for bridgeRequests.ts (which asks system.ts what an id was) and the tests.
 import type { BrowserCall, SystemCall } from '../bridge/protocol';
 import { controlRisk, isDeletion, isFileManager, isMail, isMessaging, namesComposer } from './appControlMode';
-import { parseKeys, type PlanStep } from './system';
+import { isBrowserApp, isDangerousApp, parseKeys, type PlanStep } from './system';
 
 export interface Deed {
   /** The app, as the call names it. */
@@ -85,6 +85,8 @@ const inWindow = (seen: Seen, on?: Control, place = ''): Where => {
 const deed = (d: Omit<Deed, 'where' | 'around'>, where: Where): Deed => ({ ...d, ...where });
 
 const talks = (app: string, on?: Control): boolean => isMessaging(app) || isMail(app) || (!!on && namesComposer(on.name));
+/** Where a control that is not known may send, pay or delete; in a sheet or a drawing its number was out of date, and nothing was there. */
+const risky = (app: string): boolean => talks(app) || isFileManager(app) || isDangerousApp(app) || isBrowserApp(app);
 /** What it is not known to be may be anything. */
 const finalClick = (name: string): boolean => !name || controlRisk(name) !== 'none' || isDeletion(name);
 const grave = (is: boolean): { grave?: true } => (is ? { grave: true } : {});
@@ -106,7 +108,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
     const place = on && seen.place?.(on);
     return [deed({ app, kind: 'save', what: 'save', button: true, say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
   }
-  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(!on || controlRisk(name) !== 'none' || isDeletion(name) || (!name && talks(app))), say }, at(seen, on))];
+  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave((!name && risky(app)) || controlRisk(name) !== 'none' || isDeletion(name)), say }, at(seen, on))];
 }
 
 /** A text, and the Return at its end, which may send it: a deed of its own. */
@@ -178,7 +180,7 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
       if (call.action === 'scroll') return [deed({ app, kind: 'other', what: place, say: 'a scroll' }, inWindow(seen))];
       const how = call.action === 'click' ? 'press' : call.action;
       // With no name there, only the very same place of the same window is the same.
-      return seen.on?.name ? ofPress(app, how, seen.on, seen, say) : [deed({ app, kind: 'press', what: place, ...grave(talks(app)), say }, inWindow(seen))];
+      return seen.on?.name ? ofPress(app, how, seen.on, seen, say) : [deed({ app, kind: 'press', what: place, ...grave(risky(app)), say }, inWindow(seen))];
     }
     case 'system_open':
       // A file's name may be another's but for its case.
@@ -284,12 +286,14 @@ const inTitle = (d: Deed): string | undefined => (d.where === undefined ? undefi
 const ofWindow = (d: Deed): string => (d.where === undefined ? '' : ((JSON.parse(d.where) as string[])[1] ?? ''));
 /** Whether `done` does what `failed` was to do. For what is `grave`, where that is not known, it does not. */
 export function makesGood(done: Deed, failed: Deed): boolean {
-  if (done.kind !== failed.kind || appOf(done.app) !== appOf(failed.app)) return false;
+  if (done.kind !== failed.kind) return false;
   if (failed.grave || done.grave) {
+    if (appOf(done.app) !== appOf(failed.app)) return false;
     // All that stood there then stands there still, and nothing else ("To = Sam", "Delete “a.pdf”?", what is selected).
     if (failed.where === undefined || failed.where !== done.where || failed.around !== done.around) return false;
     return done.what === failed.what || (failed.kind === 'write' && !!failed.what && `\n${done.what}\n`.includes(`\n${failed.what}\n`));
   }
+  if (!oneName(done.app, failed.app)) return false;
   if (failed.kind === 'save') {
     // Of two parts of a window that each have a Save, it is the same one; else the same document, or one given its name now.
     // One of two Saves saves its own part, which Ctrl+S may not.
@@ -301,6 +305,11 @@ export function makesGood(done: Deed, failed: Deed): boolean {
   return failed.kind === 'write' ? isWritten(failed, [done]) : done.what === failed.what;
 }
 
+/** "LibreOffice" and "LibreOffice Calc" are one app by two names; Calc and Writer are not. */
+const oneName = (a: string, b: string): boolean => {
+  const [x, y] = [appOf(a), appOf(b)];
+  return x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `);
+};
 const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
 /**
  * Whether these texts, written one after another, are that one: all of it in one or more whole pieces, whatever was pressed
@@ -310,7 +319,7 @@ const bare = (t: string): string => t.normalize('NFC').replace(/\s+/g, '');
 export function isWritten(failed: Deed, done: readonly Deed[]): boolean {
   const all = bare(failed.what);
   if (!all) return done.some((d) => !d.what);
-  const texts = done.filter((d) => appOf(d.app) === appOf(failed.app) && !(d.field && failed.field && d.field !== failed.field)).map((d) => d.what);
+  const texts = done.filter((d) => oneName(d.app, failed.app) && !(d.field && failed.field && d.field !== failed.field)).map((d) => d.what);
   if (texts.some((t) => `\n${t}\n`.includes(`\n${failed.what}\n`))) return true;
   const pieces = texts.map(bare);
   return pieces.some((_, i) => {

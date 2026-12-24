@@ -154,6 +154,8 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   if (byPerson) return;
   // A plan that broke off may have sent some of its steps.
   if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);
+  // A letter or two tried on a control that holds no text: there was nowhere to write it.
+  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.grave || d.kind !== 'write' || d.what.length > 5);
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.

@@ -198,8 +198,9 @@ describe('a step that failed', () => {
     // Refused once, drawn at the second try, and looked at (the owner's scenario on the Mac, CI 51546265010).
     const drew = 'Done: a stroke in Google Chrome. Take a new screenshot (system_screenshot_window) before the next step: what is on screen has likely changed.';
     quiet([stroke(1), 'fails'], [stroke(1), drew]);
-    // What it is on is not known: then it may be anything.
-    told([calc(press('0.99')), 'fails'], [calc(press('0.2'))]);
+    // What it is on is not known: in a mail, a browser or a list of files it may be anything; in a sheet the number was old.
+    quiet([calc(press('0.99')), 'fails'], [calc(press('0.2'))]);
+    for (const name of ['Mail', 'Google Chrome', 'Files']) told([{ ...press('0.99'), app: name } as SystemCall, 'fails'], [press('0.2')]);
     told([click(3), 'fails'], [press('0.2')]);
   });
   it('is not made good by a second try that did not work either, or is not known to have', () => {
@@ -253,6 +254,15 @@ describe('a text and a save, where nothing is sent', () => {
     told([calc(type('1200.50')), 'fails', cell('B7')], [calc(type('1200')), 'done', cell('B7')]);
     told([calc(type('Average')), 'Typed 7 characters, but read back the field shows “Avrage”: some keys did not arrive as sent.'], [calc(press('0.2'))]);
     quiet([calc(type('Average')), 'Typed 7 characters, but read back the field shows “Avrage”: some keys did not arrive as sent.'], [calc(type('Average'))]);
+  });
+  it('one app by two names, and a letter tried where no text can be', () => {
+    quiet([{ ...type('Average of all'), app: 'LibreOffice' } as SystemCall, 'fails'], [calc(type('Average of all'))]);
+    told([{ ...type('Average of all'), app: 'LibreOffice Writer' } as SystemCall, 'fails'], [calc(type('Average of all'))]);
+    for (const [value, open] of [['x', false], ['Saturday', true]] as const) {
+      const turn = newTurn();
+      noteFailed(turn, 'system_ui_act', 'app:LibreOffice Calc', 'The app did not take it: that control does not take this action', '', deedsOf(calc(set('0.8', value)), read()));
+      expect(!!notDoneLine(turn), value).toBe(open);
+    }
   });
   it('a save is made good by a later one of that document, also under a new name', () => {
     quiet([calc(keys('ctrl+s')), 'fails', read('a.ods')], [calc(press('0.2')), 'done', read('a.ods')], [calc(keys('ctrl+s')), 'done', read('*a.ods')]);
@@ -429,7 +439,7 @@ describe('at the end of the turn', () => {
 });
 
 it('where it is not known, nothing is the same', () => {
-  const [a] = deedsOf(press('0.1'), { named: () => undefined });
+  const [a] = deedsOf(press('0.1'), { named: () => ({ role: 'button', name: 'Send' }) });
   expect(a.grave).toBe(true);
   expect(makesGood(a, a)).toBe(false);
   expect(without([a], [a])).toEqual([{ ...a, passed: true, again: true }]);
