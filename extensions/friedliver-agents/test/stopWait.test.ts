@@ -169,6 +169,23 @@ describe('what was already done is said', () => {
   });
 });
 
+describe('the first step of a request', () => {
+  it('is told once a request, and only for what voice asked for', async () => {
+    const { run, replies } = setup();
+    const at = Date.now() + 5;
+    const done = (chatId: string, ended: EndedStep['ended'] = 'done') => run.stepped({ at, chatId, what: 'Open Notes', ended, final: false });
+    done('chat-1');
+    await run.take(typed('open notes'));
+    done('chat-9');
+    done('chat-1', 'cut');
+    expect(replies.filter((r) => r.type === 'acted')).toHaveLength(0);
+    done('chat-1');
+    done('chat-1');
+    run.dispose();
+    expect(replies.filter((r) => r.type === 'acted')).toHaveLength(1);
+  });
+});
+
 describe('"wait" and "go on"', () => {
   it('hold what runs and let it go; a stop refuses what waited, a new request lets it go', async () => {
     const { run, calls, replies } = setup();

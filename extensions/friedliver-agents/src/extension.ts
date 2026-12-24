@@ -242,7 +242,7 @@ export class Controller {
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
   /** The steps agents just did in apps: what a spoken "stop" says was already done. */
-  private readonly stepLog = new StepLog();
+  private readonly stepLog = new StepLog((s) => this.voiceRun?.stepped(s));
   /** Fires when a Companion links to this window's voice link or goes: Maya's status-bar item follows. */
   private readonly mayaLinked = new vscode.EventEmitter<void>();
   /** Maya in the status bar, and FriedLiver: Open Maya (host/mayaButton.ts). */

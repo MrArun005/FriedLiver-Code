@@ -170,6 +170,8 @@ export class VoiceRun {
 
   /** When each chat's request that runs now (or ran last) began: a stop tells what was done since. */
   private readonly askedAt = new Map<string, number>();
+  /** Requests whose first step in an app was already told (`acted`). */
+  private readonly acting = new Set<string>();
   /** The named agents' chats voice gave work to: a plain "stop" stops them too. */
   private readonly given = new Set<string>();
   /** The person said "wait" (hold): nothing new begins until they say to go on, stop, or ask for something. */
@@ -365,7 +367,7 @@ export class VoiceRun {
     try {
       const id = await this.chatFor(job.name);
       if (stop.signal.aborted) return;
-      this.askedAt.set(id, Date.now());
+      this.began(id, Date.now());
       await core.repeatJob!(id, job, stop.signal);
       const ms = this.now() - began;
       await jobs.set(jobs.all().map((j) => (j.name === job.name ? { ...j, runs: (j.runs ?? 0) + 1, lastMs: ms } : j)));
@@ -388,7 +390,7 @@ export class VoiceRun {
     try {
       id = await this.chatFor(text);
       if (stop.signal.aborted) return;
-      this.askedAt.set(id, Date.now());
+      this.began(id, Date.now());
       const done = await core.bridgeCall!(id, plan.call, stop.signal);
       this.lastInstant = plan.did;
       this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
@@ -468,6 +470,19 @@ export class VoiceRun {
       });
     }
     return this.work;
+  }
+
+  private began(chatId: string, at: number): void {
+    this.askedAt.set(chatId, at);
+    this.acting.delete(chatId);
+  }
+
+  /** A step in an app ended (host/stepLog.ts): the first one done of a request voice gave is told, for the times. */
+  stepped(s: EndedStep): void {
+    const since = this.askedAt.get(s.chatId);
+    if (s.ended !== 'done' || since === undefined || s.at < since || this.acting.has(s.chatId)) return;
+    this.acting.add(s.chatId);
+    this.deps.reply({ type: 'acted' });
   }
 
   /** `then`, unless the person said stop between now and its turn. */
@@ -609,7 +624,7 @@ export class VoiceRun {
     this.letGo();
     this.asked++;
     const { chatId, into } = await this.deps.crew!.assign(m.id, text);
-    if (into === 'new' || into === 'next' || !this.askedAt.has(chatId)) this.askedAt.set(chatId, Date.now());
+    if (into === 'new' || into === 'next' || !this.askedAt.has(chatId)) this.began(chatId, Date.now());
     this.given.add(chatId);
     if (into === 'new') {
       this.deps.show(chatId);
@@ -655,7 +670,7 @@ export class VoiceRun {
       if (!stopped()) await core.lookFirst?.(chat.id, this.front);
       // Said "stop" while the chat was made: the request never goes.
       if (stopped()) return;
-      this.askedAt.set(id, Date.now());
+      this.began(id, Date.now());
       core.send(chat.id, action.text).then(() => this.finished(chat.id, began), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
@@ -663,7 +678,7 @@ export class VoiceRun {
     this.lastAt = this.now();
     if (!core.chat(id)?.busy) await core.lookFirst?.(id, this.front);
     if (stopped()) return;
-    if (!core.chat(id)?.busy) this.askedAt.set(id, Date.now());
+    if (!core.chat(id)?.busy) this.began(id, Date.now());
     const { into, done } = await core.followUp(id, action.text);
     const chatId = id;
     done.then(() => this.finished(chatId, began), failed);
@@ -728,7 +743,7 @@ export class VoiceRun {
       card.at = now;
       remember(to);
       if (this.stops !== began) return;
-      if (!core.chat(to)?.busy) this.askedAt.set(to, Date.now());
+      if (!core.chat(to)?.busy) this.began(to, Date.now());
       const { into, done } = await core.followUp(to, text);
       done.then(() => this.finished(to, began), failed);
       this.deps.reply({ type: 'sent', text, into });
@@ -739,7 +754,7 @@ export class VoiceRun {
     const chat = await core.createChat(agent, { title: text, messageFollows: true, noFolder: true, ...this.newChat(agent, text) });
     await this.deps.started?.(chat.id);
     if (this.stops !== began) return;
-    this.askedAt.set(chat.id, Date.now());
+    this.began(chat.id, Date.now());
     this.cards.push({ chatId: chat.id, asked: text, at: now });
     if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);
     remember(chat.id);

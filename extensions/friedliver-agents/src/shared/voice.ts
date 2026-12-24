@@ -73,6 +73,8 @@ export type VoiceOut =
   | { type: 'sent'; text: string; into: 'turn' | 'queue' | 'next' }
   /** `telling`: what was already done follows as `said`, so the Companion need not say "Stopped" first. */
   | { type: 'stopped'; telling?: boolean }
+  /** The first step in an app of a request voice gave was done: how long that took is measured there (timing.js). */
+  | { type: 'acted' }
   /** Work waits for the person's "go on" (`on`), or goes on. */
   | { type: 'held'; on: boolean }
   /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */

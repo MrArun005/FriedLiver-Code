@@ -25,9 +25,13 @@ export function endedStep(e: Pick<SystemRecord, 'at' | 'chatId' | 'call' | 'summ
 export class StepLog {
   private steps: EndedStep[] = [];
 
+  constructor(private readonly onStep: (s: EndedStep) => void = () => {}) {}
+
   add(e: Parameters<typeof endedStep>[0]): void {
     const s = endedStep(e);
-    if (s) this.steps = [...this.steps, s].slice(-KEPT);
+    if (!s) return;
+    this.steps = [...this.steps, s].slice(-KEPT);
+    this.onStep(s);
   }
 
   /** The steps of these chats that ended since `since`, oldest first. */
