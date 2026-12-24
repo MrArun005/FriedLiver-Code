@@ -495,8 +495,18 @@ class XLib:
         shown = {0: 'IsUnMapped', 1: 'IsUnviewable', 2: 'IsViewable'}.get(at.map_state, '')
         return f'  Absolute upper-left X:  {gx.value}\n  Absolute upper-left Y:  {gy.value}\n  Width: {at.width}\n  Height: {at.height}\n  Map State: {shown}\n'
 
-    def pixels(self, w, width, height):
-        """The window's pixels, 4 bytes each, or None."""
+    def depth(self, w):
+        """How many bits a pixel of the window has, or 0."""
+        c = self.c
+        root, x_, y_, wide, high, border, deep = c.c_ulong(), c.c_int(), c.c_int(), c.c_uint(), c.c_uint(), c.c_uint(), c.c_uint()
+        self.l.XGetGeometry.argtypes = [c.c_void_p, c.c_ulong] + [c.c_void_p] * 7
+        self.failed = False
+        ok = self.l.XGetGeometry(self.d, w, *(c.byref(q) for q in (root, x_, y_, wide, high, border, deep)))
+        return deep.value if ok and not self.failed else 0
+
+    def pixels(self, w, width, height, left=0, top=0):
+        """The window's pixels, 4 bytes each, or None: this much of it from (left, top). X gives none of them when any is off
+        the screen."""
         c = self.c
 
         class Image(c.Structure):
@@ -3314,12 +3324,57 @@ def menus_over(w):
     return own
 
 
+# A picture that comes out larger than this without PNG's filters (a photo) is left to ImageMagick, which uses them.
+PLAIN_PNG_MOST = 1024 * 1024
+
+
+def png_of(width, height, data):
+    """Pixels as X gives them (blue, green, red, unused; 4 bytes each) as a PNG: the same picture `import` makes, in a third
+    of its time (0.03 to 0.04 s for 0.11 to 0.15), as no program is started."""
+    import struct  # noqa: PLC0415
+    import zlib  # noqa: PLC0415
+
+    rgb = bytearray(width * height * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = data[2::4], data[1::4], data[0::4]
+    row = width * 3
+    body = zlib.compress(b''.join(b'\0' + rgb[y * row:(y + 1) * row] for y in range(height)), 4)
+
+    def chunk(kind, what):
+        return struct.pack('>I', len(what)) + kind + what + struct.pack('>I', zlib.crc32(kind + what))
+
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', body) + chunk(b'IEND', b'')
+
+
+def quick_shot(w, file):
+    """The window's picture through this process's own connection to X. False: `import` takes it as before."""
+    lib, g = xlib(), geometry(w)
+    # Only where a pixel is plainly 8 bits of red, green and blue (a 24-bit screen on a little-endian machine).
+    if not lib or not g or sys.byteorder != 'little' or lib.depth(w) != 24:
+        return False
+    try:
+        # (Not all of it on the screen: none; `import` takes the part that shows.)
+        data = lib.pixels(w, g['width'], g['height'])
+        if not data:
+            return False
+        png = png_of(g['width'], g['height'], data)
+        if len(png) > PLAIN_PNG_MOST:
+            return False
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(png)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def window_shot(w, file):
     args = ['-window', str(w)]
     if menus_over(w):
         # The window alone has a black hole where its menu is: the same place is cut from the whole screen.
         g = geometry(w)
         args = ['-window', 'root', '-crop', f'{g["width"]}x{g["height"]}+{g["x"]}+{g["y"]}', '+repage']
+    elif quick_shot(w, file):
+        finish({'trusted': True, 'ok': True})
     r = x('import', '-silent', *args, file, timeout=20)
     if r.returncode != 0 or not os.path.exists(file):
         fail('noshot')

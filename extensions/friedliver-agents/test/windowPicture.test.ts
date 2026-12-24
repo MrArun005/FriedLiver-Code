@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { toolAnswer } from '../src/bridge/mcp';
 import { parseCall } from '../src/bridge/protocol';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { py, python } from './linuxPy';
 
 const PNG = Buffer.from('\x89PNG\r\n\x1a\npicture', 'latin1');
 const SAID = 'Screenshot of Kate — a.txt\nSaved to /tmp/x/window-1.png. Read that file to see it now: it is deleted after a while.';
@@ -50,5 +51,27 @@ describe('a window screenshot', () => {
     expect(await title()).toBe('Kate — b.txt');
     windows = [{ id: 12, pid: 701, app: 'Kate', title: 'Save As' }, ...windows];
     expect(await title()).toBe('Kate — Save As');
+  });
+});
+
+describe.runIf(python)("the Linux helper's own picture of a window", () => {
+  it('is a PNG of exactly the pixels X gave', () => {
+    expect(py(`
+import struct, zlib
+data = bytes(range(3 * 2 * 4))
+png = h.png_of(3, 2, data)
+at, parts = 8, {}
+while at < len(png):
+    n, kind = struct.unpack('>I4s', png[at:at + 8])
+    body = png[at + 8:at + 8 + n]
+    parts[kind.decode()] = body
+    assert struct.unpack('>I', png[at + 8 + n:at + 12 + n])[0] == zlib.crc32(kind + body)
+    at += 12 + n
+print(json.dumps([png[:8].hex(), list(struct.unpack('>IIBBBBB', parts['IHDR'])), list(zlib.decompress(parts['IDAT']))]))`)).toEqual([
+      '89504e470d0a1a0a',
+      [3, 2, 8, 2, 0, 0, 0],
+      // No filter, then red, green and blue of each pixel: X gives blue, green, red and one more.
+      [0, 2, 1, 0, 6, 5, 4, 10, 9, 8, 0, 14, 13, 12, 18, 17, 16, 22, 21, 20],
+    ]);
   });
 });
