@@ -2671,7 +2671,7 @@ const SAYS = /^(text|heading|static text|label|row|cell|list item|tree item|imag
  * is not known whole: a part was left out or cut short, nothing but controls is named, or what is chosen in a list is not told.
  */
 export function markOf(nodes: readonly (UiNode & { selected?: unknown })[], on?: { role: string; name: string; id?: string }, writes = false): string | undefined {
-  if (nodes.some((n) => n.more || (n.name.length >= 150 && n.name.endsWith('…')) || ((n.value?.length ?? 0) >= 290 && n.value!.endsWith('…')))) return undefined;
+  if (nodes.some((n) => n.more || (n.name.length >= 150 && n.name.endsWith('…')) || !!n.value?.endsWith('…'))) return undefined;
   if (!nodes.some((n) => (SAYS.test(n.role) && (n.name || n.value)) || (WRITTEN.test(n.role) && n.value))) return undefined;
   const is = (n: UiNode) => !!on && plain(n.role, 40) === on.role && plain(n.name, 120) === on.name;
   const alike = nodes.filter(is);
@@ -2681,7 +2681,7 @@ export function markOf(nodes: readonly (UiNode & { selected?: unknown })[], on?:
   // A button in the row itself, and a field being written in, are for that; any other is for what is chosen.
   const inRow = !!me && nodes.some((n) => CHOSEN.test(n.role) && (me.id === n.id || me.id.startsWith(`${n.id}.`)));
   if (!inRow && !(on && WRITTEN.test(on.role)) && nodes.some((n) => CHOSEN.test(n.role)) && !nodes.some(chosen)) return undefined;
-  return createHash('sha256').update(JSON.stringify(nodes.map((n) => [n.role, n.name, writes && n === me ? '' : (n.value ?? ''), n.lines ?? 0, chosen(n)]))).digest('hex');
+  return createHash('sha256').update(JSON.stringify(nodes.map((n) => [n.id, n.role, n.name, !!n.disabled, writes && n === me ? '' : (n.value ?? ''), n.lines ?? 0, chosen(n)]))).digest('hex');
 }
 const seenNode = (n: UiNode & { selected?: unknown; file?: unknown }): Seen => ({
   id: String(n.id),

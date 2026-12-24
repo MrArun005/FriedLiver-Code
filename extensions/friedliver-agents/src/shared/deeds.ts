@@ -23,6 +23,8 @@ export interface Deed {
   /** How often it failed, where doing it once may not be all that was wanted ("Add row"), and that it was done since. */
   times?: number;
   once?: true;
+  /** Something else was done in that app since: what reads the same by now may be another thing, and nothing makes it good. */
+  passed?: true;
 }
 
 export interface Control {
@@ -254,24 +256,36 @@ export function makesGood(done: Deed, failed: Deed): boolean {
 /** Done once more, it may be there twice: how often it was wanted is not known. */
 const ADDS = (d: Deed): boolean => d.kind === 'press' || d.kind === 'keys' || d.kind === 'draw' || d.kind === 'shortcut';
 
-/** `failed` without what `done` made good. */
+/** Done in no app of its own (a file opened): it may have changed any. Bringing an app to the front changes nothing in it. */
+const touches = (d: Deed, f: Deed): boolean => !(d.kind === 'other' && d.what.startsWith('["front","')) && (!d.app || !f.app || appOf(d.app) === appOf(f.app));
+
+/**
+ * `failed` without what `done` made good. A second try comes straight after the first, or after the second try of another
+ * that failed later than it: once anything else was done in that app, "Delete this item?" may be asked of the next one.
+ */
 export function without(failed: readonly Deed[], done: readonly Deed[]): Deed[] {
   let left = [...failed];
   for (const d of done) {
-    left = left.flatMap((f) => (!makesGood(d, f) ? [f] : ADDS(f) && (f.times ?? 1) > 1 ? [{ ...f, times: f.times! - 1, once: true as const }] : []));
+    const first = left.findIndex((f) => !f.passed && makesGood(d, f));
+    left = left.flatMap((f, i) => {
+      if (!f.passed && makesGood(d, f)) return ADDS(f) && (f.times ?? 1) > 1 ? [{ ...f, times: f.times! - 1, once: true as const }] : [];
+      return touches(d, f) && (first < 0 || i < first) ? [{ ...f, passed: true as const }] : [f];
+    });
   }
   return left;
 }
 
 /** `failed` with what failed now: the very same one again is one, and how often is kept. */
 export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[] {
-  const all = [...failed];
+  let all = [...failed];
   for (const d of now) {
+    // It was sent, whatever came of it: the ones before it have been passed.
+    if (d.unsure) all = all.map((f) => (touches(d, f) && !(makesGood(d, f) || f.what === d.what) ? { ...f, passed: true as const } : f));
     const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.say === d.say && (f.where === undefined || makesGood(d, f)));
     if (i < 0) all.push(d);
     else {
       const was = all[i];
-      all[i] = { ...(was.unsure && d.unsure ? was : { ...d, ...(was.once ? { once: true as const } : {}) }), times: (was.times ?? 1) + 1 };
+      all[i] = { ...(was.unsure && d.unsure ? was : { ...d, ...(was.once ? { once: true as const } : {}), ...(was.passed ? { passed: true as const } : {}) }), times: (was.times ?? 1) + 1 };
       if (!(was.unsure && d.unsure)) delete all[i].unsure;
     }
   }

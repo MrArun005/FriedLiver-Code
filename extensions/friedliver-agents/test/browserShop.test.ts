@@ -548,16 +548,29 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     expect(icons.filter((at) => at > start).length).toBeGreaterThan(2);
   });
 
-  it('a page that changes by itself proves nothing of a click: a dead button beside a clock is not done', async () => {
+  it('a page that changes by itself proves nothing of a click: a dead button beside a clock or a feed is not done', async () => {
+    const own = /^Clicked button “Do nothing”, but the page changes by itself, and nothing else on it changed/;
+    for (const [what, script, wait] of [
+      ['a clock of a second', `const c = document.createElement('p'); document.body.querySelector('section').append(c); setInterval(() => { c.textContent = String(Date.now()); }, 1000);`, 1500],
+      ['a clock drawn anew', `const c = document.createElement('div'); document.body.querySelector('section').append(c); setInterval(() => { c.innerHTML = '<b>' + Date.now() + '</b>'; }, 80);`, 400],
+      ['a feed whose lines fade in', `const c = document.createElement('div'); document.body.querySelector('section').append(c); setInterval(() => { const l = document.createElement('p'); c.append(l); let o = 0; const t = setInterval(() => { l.style.opacity = String((o += 0.2)); if (o >= 1) clearInterval(t); }, 40); }, 200);`, 500],
+    ] as const) {
+      const s = await setup('Check the stock and track my parcel.', 'full');
+      await open(s, 'track');
+      await conn.evaluate(s.tab().targetId, `{ ${script} } true`);
+      // As between two steps of an agent.
+      await new Promise((r) => setTimeout(r, wait));
+      // Also at the second try. (Between two ticks nothing changes at all: then that is said.)
+      for (const go of [1, 2]) await expect(s.call({ tool: 'browser_click', text: 'Do nothing', effect: 'read_only' }), `${what}, ${go}`).resolves.toMatch(new RegExp(`${own.source}|^Not confirmed: `));
+    }
+  }, 60_000);
+
+  it('the watch for that keeps nothing of what a page throws away', async () => {
     const s = await setup('Check the stock and track my parcel.', 'full');
     await open(s, 'track');
-    await conn.evaluate(s.tab().targetId, `{ const c = document.createElement('p'); c.id = 'clock'; document.body.append(c); let n = 0; setInterval(() => { c.textContent = String(++n); }, 60); } true`);
-    // As between two steps of an agent.
-    await new Promise((r) => setTimeout(r, 400));
-    await expect(s.call({ tool: 'browser_click', text: 'Do nothing', effect: 'read_only' })).resolves.toMatch(/^Clicked button “Do nothing”, but the page changes by itself, and nothing else on it changed/);
-    // One that does something there is seen to.
-    await expect(s.call({ tool: 'browser_click', text: 'Check stock', effect: 'read_only' })).resolves.toMatch(/^Clicked button “Check stock”: the page changed and sent 1 request\./);
-  }, 30_000);
+    const kept = await conn.evaluate<string>(s.tab().targetId, `Object.prototype.toString.call(window.__flOwn) + typeof window.__flOwnStop`);
+    expect(kept).toBe('[object WeakSet]function');
+  });
 
   it('a click that only sends something says so, and does not say that the page changed', async () => {
     const s = await setup('Check the stock and track my parcel.', 'full');

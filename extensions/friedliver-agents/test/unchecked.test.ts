@@ -201,7 +201,7 @@ describe('through a chat', () => {
     expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toContain('FriedLiver could not confirm these steps: pressing ctrl+return in Mail.');
     // Done at the second try: nothing is said.
     fails = true;
-    await turn('Send it', async () => { await act(send).catch(() => {}); fails = false; await act(bold); await act({ ...send }); await act(read); return 'The mail was sent.'; });
+    await turn('Send it', async () => { await act(send).catch(() => {}); fails = false; await act({ ...send }); await act(bold); await act(read); return 'The mail was sent.'; });
     expect(prompts).toHaveLength(1);
   });
 
@@ -250,8 +250,10 @@ describe('what FriedLiver tells the person itself', () => {
     const turn = newTurn();
     expect(notDoneLine(turn)).toBeUndefined();
     noteFailed(turn, 'system_ui_act', 'app:Mail', no, send);
-    noteStep(turn, did('Press button “Bold” in Mail', { gated: true }));
+    noteStep(turn, did('Press button “Bold” in Mail'));
     expect(notDoneLine(turn)).toBe(`You said no to “${send}”. FriedLiver did not do it.`);
+    noteStep(turn, did('Press button “Bold” in Mail', { gated: true }));
+    expect(notDoneLine(turn)).toBe(`“${send}” was not allowed once, and other steps there were allowed later. Look whether one of them did it.`);
     noteStep(turn, did(send, { gated: true }));
     expect(notDoneLine(turn)).toBeUndefined();
   });

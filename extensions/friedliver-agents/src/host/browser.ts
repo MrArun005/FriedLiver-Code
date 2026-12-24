@@ -767,24 +767,29 @@ const PROBE = (x: number, y: number) => `((x, y) => {
   const onClick = (e) => { if (e.target === el || el.contains(e.target)) probe.hit = true; };
   window.addEventListener('click', onClick, true);
   // What changed by itself between the steps goes on doing so: that is no effect of this one.
-  const own = window.__flOwn ? window.__flOwn.stop() : new Set();
-  const obs = new MutationObserver((m) => { for (const r of m) own.has(r.target.nodeType === 1 ? r.target : r.target.parentElement) ? probe.own++ : probe.muts++; });
+  // So does what stands in it: a new line of a feed, a clock drawn anew.
+  if (window.__flOwnStop) window.__flOwnStop();
+  const byItself = (e) => { for (; e; e = e.parentNode) if (window.__flOwn && window.__flOwn.has(e)) return true; return false; };
+  const obs = new MutationObserver((m) => { for (const r of m) byItself(r.target) ? probe.own++ : probe.muts++; });
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.__flProbe = probe;
   window.__flProbeStop = () => { window.removeEventListener('click', onClick, true); obs.disconnect(); window.__flProbeStop = undefined; };
   return 'ok';
 })(${x}, ${y})`;
 
+/** How long a page is watched between two steps. */
+const OWN_MS = 15_000;
 /**
- * Between two steps: which elements of the page change by themselves, twice or more (a clock, a counter, a feed). Costs no
- * time: it runs while the agent thinks. The first step on a page has none of it yet.
+ * Between two steps: which elements of the page change by themselves, once or more (a clock, a counter, a feed), kept for
+ * the page's life without holding any of them. Costs no time: it runs while the agent thinks, for OWN_MS at the most.
  */
 const WATCH_OWN = `(() => {
-  if (window.__flOwn) window.__flOwn.stop();
-  const times = new Map();
-  const obs = new MutationObserver((m) => { for (const e of new Set(m.map((r) => (r.target.nodeType === 1 ? r.target : r.target.parentElement)))) times.set(e, (times.get(e) || 0) + 1); });
+  if (window.__flOwnStop) window.__flOwnStop();
+  const own = (window.__flOwn = window.__flOwn || new WeakSet());
+  const obs = new MutationObserver((m) => { for (const r of m) own.add(r.target); });
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-  window.__flOwn = { stop: () => { obs.disconnect(); window.__flOwn = undefined; return new Set([...times].filter(([, n]) => n > 1).map(([e]) => e)); } };
+  const t = setTimeout(() => window.__flOwnStop && window.__flOwnStop(), ${OWN_MS});
+  window.__flOwnStop = () => { clearTimeout(t); obs.disconnect(); window.__flOwnStop = undefined; };
 })()`;
 
 /** The value of the field just typed into (null when it is gone). */

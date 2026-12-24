@@ -12,11 +12,11 @@ export interface TurnCheck {
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
   open?: { target: string; seen: boolean; failed?: true; tool?: string };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
-  refused?: { target: string; byPerson: boolean; since?: true; deeds?: readonly Deed[]; what?: string; later?: true };
+  refused?: { target: string; byPerson: boolean; since?: true; deeds?: readonly Deed[]; later?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
   still?: string;
   /** Steps that were not done, for the person's own line at the end, whatever the agent says of them: by their words on the card, else by app. */
-  notDone?: { who: 'person' | 'nobody' | 'refused'; what: string; deeds: readonly Deed[]; later?: true }[];
+  notDone?: { who: 'person' | 'nobody' | 'refused'; what: string; target: string; deeds: readonly Deed[]; later?: true }[];
   /** What steps that failed were to do, and no later step did (deeds.ts): never closed by a step that did something else. */
   undone?: Deed[];
   /** The agent was told what is open. */
@@ -73,10 +73,11 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   undo(turn, s.left);
   // The same step, allowed after all; not another one that was.
   if (s.gated && turn.refused?.target === s.target && (!turn.refused.deeds?.length || turn.refused.deeds.some((r) => s.did?.some((d) => makesGood(d, r))))) delete turn.refused;
-  // Allowed later, in the same words, and not known to be the same: it is not said that it was not done (a payment made twice).
-  if (s.gated && s.what) {
-    if (turn.refused?.what === s.what) turn.refused.later = true;
-    for (const r of turn.notDone ?? []) if (r.what === s.what) r.later = true;
+  // Something was allowed there later, by whatever means (a click on the same button, Return): it is no longer said that it
+  // was not done. A payment believed not made is made twice.
+  if (s.gated) {
+    if (turn.refused?.target === s.target) turn.refused.later = true;
+    for (const r of turn.notDone ?? []) if (r.target === s.target) r.later = true;
   }
   // Done after all: the same step, not another one with the same words ("Delete" of the next file).
   if (turn.notDone) turn.notDone = turn.notDone.filter((r) => (r.deeds.length ? !r.deeds.every((o) => s.did?.some((d) => makesGood(d, o))) : r.what !== s.what || !!s.left?.length));
@@ -111,8 +112,8 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', left: readonly Deed[] = []): void {
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
   if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
-    turn.refused = { target, byPerson, ...(what ? { what } : {}), ...(left.length ? { deeds: left } : {}) };
-    const now = { who: byPerson ? ('person' as const) : /Nobody answered/.test(why) ? ('nobody' as const) : ('refused' as const), what: what || target, deeds: left };
+    turn.refused = { target, byPerson, ...(left.length ? { deeds: left } : {}) };
+    const now = { who: byPerson ? ('person' as const) : /Nobody answered/.test(why) ? ('nobody' as const) : ('refused' as const), what: what || target, target, deeds: left };
     const again = turn.notDone?.findIndex((r) => r.what === now.what && r.deeds.length === left.length && r.deeds.every((o, i) => JSON.stringify(o) === JSON.stringify(left[i]))) ?? -1;
     if (again >= 0) turn.notDone![again] = now;
     else (turn.notDone ??= []).push(now);
@@ -127,6 +128,11 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
 }
 /** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
 const OTHERS = /^(browser_(click|type|press|select|navigate|open)|system_(open|shortcut\w*|focus))$/;
+/** The agent was told what is open: each of those steps is asked for again, and the same one done now is that one (deeds.ts passed). */
+export function wasTold(turn: TurnCheck): void {
+  turn.told = true;
+  turn.undone = turn.undone?.map(({ passed: _passed, ...d }) => d);
+}
 /** One of those was done after all, and what it did. */
 export function noteOther(turn: TurnCheck, tool: string, did: readonly Deed[] = [], left: readonly Deed[] = []): void {
   if (turn.undone && did.length) turn.undone = without(turn.undone, did);
@@ -180,7 +186,7 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const no = turn.refused?.byPerson ? ` The person said no to a step in ${named(turn.refused.target)}: do not try that one again.` : '';
   /** With another line: what failed is never left out of it. */
   const also = missing ? ` Also, ${missing}. Look whether that is there, and say what is true of it.` : '';
-  if (turn.refused?.later && last && claimed(last, FINAL)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, and a step in the same words was allowed later. It cannot tell whether that was the same one. Look, do not do it again, and say of each only what is so.${also}`;
+  if (turn.refused?.later) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)} once, and other steps there were allowed later. It cannot tell whether one of them did the same. Look, do not do it again, and say of each only what is so.${also}`;
   // What the person refused is never pushed: only an answer that says it was done is put right.
   if (turn.refused && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.${also}`;
   // It failed, and the answer speaks of something else.
@@ -212,7 +218,7 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
     person && `You said no to ${person}. FriedLiver did not do it.`,
     nobody && `Nobody answered the card for ${nobody}. FriedLiver did not do it.`,
     refused && `FriedLiver stopped ${refused}, because it could not tell what it would do.`,
-    later && `${later} was not allowed once, and a step with the same words was allowed later. Look whether that was the one you meant.`,
+    later && `${later} was not allowed once, and other steps there were allowed later. Look whether one of them did it.`,
     undone.length > 0 && `FriedLiver could not confirm these steps: ${undone.slice(0, 3).join('; ')}${undone.length > 3 ? `; and ${undone.length - 3} more` : ''}.`,
     turn.still && !turn.undone?.some((d) => d.unsure && plainName(d.app) === plainName(turn.still!.replace(/^app:/, ''))) && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
   ].filter(Boolean);

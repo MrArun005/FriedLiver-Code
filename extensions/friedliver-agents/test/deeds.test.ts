@@ -6,7 +6,7 @@ import type { BrowserCall, SystemCall } from '../src/bridge/protocol';
 import { markOf, placeOf } from '../src/host/system';
 import { type Control, deedsOf, makesGood, outcome, type Seen, without } from '../src/shared/deeds';
 import type { PlanStep, UiNode } from '../src/shared/system';
-import { newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, type TurnCheck } from '../src/shared/unchecked';
+import { newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../src/shared/unchecked';
 
 const n = (id: string, role: string, name: string): UiNode => ({ id, role, name });
 /** A window: a few controls, and a list whose rows each have a Delete. */
@@ -79,7 +79,14 @@ describe('a step that failed', () => {
   });
   it('is made good by the same thing, by whatever means', () => {
     quiet([press('0.1'), 'fails'], [press('0.1')]);
-    quiet([press('0.1'), 'fails'], [press('0.2')], [press('0.1')], [press('0.2')]);
+    // Straight after, or among the second tries of others: once anything else was done there, it may be another thing.
+    told([press('0.1'), 'fails'], [press('0.2')], [press('0.1')]);
+    quiet([type('Dear Sam,'), 'fails', inMessage()], [press('0.1'), 'fails'], [type('Dear Sam,'), 'done', inMessage()], [press('0.1')]);
+    told([press('0.2'), 'fails'], [keys('down'), 'fails', inMessage()], [keys('down'), 'done', inMessage()], [press('0.2')]);
+    told([press('0.3'), 'fails'], [press('0.2'), NOTHING], [press('0.3')], [press('0.2')]);
+    told([press('0.3'), 'fails'], [{ tool: 'system_open', path: '/a/b' }], [press('0.3')]);
+    quiet([press('0.3'), 'fails'], [{ tool: 'system_focus', app }], [press('0.3')]);
+    quiet([press('0.3'), 'fails'], [{ ...press('0.2'), app: 'Notes' } as SystemCall], [press('0.3')]);
     quiet([press('0.1'), 'fails'], [click(3), 'done', read('Draft', { role: 'button', name: 'Send', id: '0.1' })]);
     quiet([press('0.20.0.1'), 'fails'], [press('0.20.0.1')]);
     quiet([keys('ctrl+s'), 'fails'], [press('0.6')]);
@@ -280,12 +287,16 @@ describe('at the end of the turn', () => {
   });
   it('and also when the agent was told, and then looked or did something else', () => {
     const { turn } = end(failed);
-    turn.told = true;
+    wasTold(turn);
     look(turn);
     step(turn, [press('0.2')]);
     expect(notDoneLine(turn)).toContain('a press (#0.1) in Mail');
-    step(turn, [press('0.1')]);
-    expect(notDoneLine(turn)).toBeUndefined();
+    // Told, it does what was missing: then it is done.
+    const { turn: does } = end(failed);
+    wasTold(does);
+    look(does);
+    step(does, [press('0.1')]);
+    expect(notDoneLine(does)).toBeUndefined();
   });
   it('the agent is told of every step that failed, not of the last alone', () => {
     const { told: line } = end([[press('0.1'), 'fails'], [press('0.2'), 'fails']]);
@@ -328,9 +339,17 @@ describe('at the end of the turn', () => {
       noteStep(turn, { tool: 'system_ui_act', target: 'app:Mail', what: words, text: FINE, wrote: [], gated: true, did: deedsOf(press(id), read()) });
       expect(!!notDoneLine(turn), id).toBe(stands);
       // Never that it was not done: a payment believed not made is made twice.
-      if (stands) expect(notDoneLine(turn)).toBe(`“${words}” was not allowed once, and a step with the same words was allowed later. Look whether that was the one you meant.`);
-      if (stands) expect(unchecked(turn, 'x', () => true, 'It was deleted.')).toMatch(/a step in the same words was allowed later.*do not do it again/);
+      if (stands) expect(notDoneLine(turn)).toBe(`“${words}” was not allowed once, and other steps there were allowed later. Look whether one of them did it.`);
+      if (stands) for (const last of ['It was deleted.', 'All done.']) expect(unchecked(turn, 'x', () => true, last)).toMatch(/other steps there were allowed later.*do not do it again/);
     }
+  });
+  it('a no, and then a yes to the same by another way: never said not to be done', () => {
+    const turn = newTurn();
+    noteFailed(turn, 'system_ui_act', 'app:Mail', 'The user did not allow this.', 'Press button “Pay now”', deedsOf(press('0.1'), read()));
+    noteStep(turn, { tool: 'system_ui_point', target: 'app:Mail', what: 'Click button “Pay now”', text: FINE, wrote: [], gated: true, did: deedsOf(click(3), read()) });
+    look(turn);
+    expect(notDoneLine(turn)).not.toMatch(/did not do it/);
+    expect(unchecked(turn, 'x', () => true, 'All done.')).not.toMatch(/not done/);
   });
   it('a step that was refused is not done when another one is allowed', () => {
     const after = (id: string) => {
@@ -339,7 +358,7 @@ describe('at the end of the turn', () => {
       noteStep(turn, { tool: 'system_ui_act', target: 'app:Mail', text: FINE, wrote: [], gated: true, did: deedsOf(press(id), read()) });
       return unchecked(turn, 'x', () => true, 'It was sent.');
     };
-    expect(after('0.2')).toMatch(/^FriedLiver checked: FriedLiver refused a step in Mail/);
+    expect(after('0.2')).toMatch(/^FriedLiver checked: FriedLiver refused a step in Mail once, and other steps there were allowed later/);
     expect(after('0.1')).toBeUndefined();
   });
   it('nothing that was typed, or that an app or a page says, is in the lines', () => {
@@ -364,5 +383,5 @@ describe('at the end of the turn', () => {
 it('where it is not known, nothing is the same', () => {
   const [a] = deedsOf(press('0.1'), { named: () => undefined });
   expect(makesGood(a, a)).toBe(false);
-  expect(without([a], [a])).toEqual([a]);
+  expect(without([a], [a])).toEqual([{ ...a, passed: true }]);
 });

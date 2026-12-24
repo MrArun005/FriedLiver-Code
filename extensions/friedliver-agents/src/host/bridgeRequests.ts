@@ -27,7 +27,7 @@ import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
 import { deedsOf, outcome, type Deed, type Seen } from '../shared/deeds';
-import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, type TurnCheck } from '../shared/unchecked';
+import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -1138,7 +1138,7 @@ export class BridgeRequests {
     const turn = this.turns.get(chatId);
     if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
     const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync, last);
-    if (line) turn.told = true;
+    if (line) wasTold(turn);
     return line;
   }
 
