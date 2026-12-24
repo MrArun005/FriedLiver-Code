@@ -293,13 +293,17 @@ jobs:
           [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
           for app in Antigravity "Visual Studio Code" "Google Chrome"; do
             [ -d "/Applications/$app.app" ] || continue
-            xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
+            # The mark of a download, or macOS asks "Are you sure you want to open it?" over the whole scenario (run 51556240391).
+            xattr -dr com.apple.quarantine "/Applications/$app.app" || sudo xattr -dr com.apple.quarantine "/Applications/$app.app" || true
+            if xattr -p com.apple.quarantine "/Applications/$app.app" 2>/dev/null; then echo "::warning title=$app::still marked as downloaded: macOS will ask before it opens"; fi
             open -a "$app" && sleep 12
             osascript -e "quit app \"$app\"" || true
             sleep 3
             pkill -x "$app" 2>/dev/null || true
             echo "launched once: $app"
           done
+          # A question of macOS's own that was left open here would lie over the scenario's windows: closed, unanswered.
+          pkill -x CoreServicesUIAgent && echo "closed a question macOS had left open" || true
       - name: Apps for the owner's scenario (Windows)
         if: always() && runner.os == 'Windows' && !inputs.coverage_only
         continue-on-error: true
