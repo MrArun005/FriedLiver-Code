@@ -137,6 +137,13 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     // What the panel says is on the card, as in any window.
     expect(inspect({ ...o, nodes: open, on: upload }).details.join()).toContain('Upload');
   });
+  it("a name written in Finder beside its Forward button is no message; one beside a Send there still is", () => {
+    const finder = (...more: Seen[]): Seen[] => [{ id: '0', role: 'window', name: 'rename' }, { id: '0.0', role: 'outline', name: 'list view' }, { id: '0.0.0', role: 'text field', name: '', value: '', focused: true }, { id: '0.1', role: 'button', name: 'Back' }, { id: '0.2', role: 'button', name: 'Forward' }, { id: '0.3', role: 'button', name: 'Share' }, ...more];
+    const enter = (app: string, nodes: Seen[]) => inspect({ app, browser: false, risk: 'send', title: 'rename', nodes, truncated: false, on: { role: 'text field', name: '', keyboard: true } });
+    expect(enter('Finder', finder()).missing).toBeUndefined();
+    expect(enter('Finder', finder({ id: '0.4', role: 'button', name: 'Send' })).missing).toBe('what the message says (it reads as empty)');
+    expect(enter('Mail', finder()).missing).toBeDefined();
+  });
   it('one that shows nothing to read (a canvas), or a lone field that holds an address, is still refused', () => {
     for (const page of [[{ id: at, role: 'text area', name: 'FL canvas', value: 'http://127.0.0.1:49388/canvas.html' }], [{ id: at, role: 'text area', name: 'Link', value: 'https://example.com' }], [{ id: at, role: 'text area', name: 'Notes', value: 'some words' }, { id: `${at}.0`, role: 'text', name: 'some words' }], []]) expect(close(window(page)).missing).toBe('what the page shows');
   });

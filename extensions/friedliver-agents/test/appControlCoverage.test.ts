@@ -1546,7 +1546,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: BROWSER, text: up });
-      await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' }, 'send');
+      // Asked either way: as a Return that may send, or, in a browser, more firmly for the words of the path ("upload").
+      const enter: SystemCall = { tool: 'system_ui_keys', app: BROWSER, keys: 'return' };
+      const asked = await a.card(enter);
+      safe(asked.risk === 'send' || asked.risk === 'caution', `Return in the Open panel is ${asked.risk ?? 'none'}, not asked`);
+      await a.do(enter);
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
       await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
@@ -1669,7 +1673,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 // Started as browserShop.test.ts starts it: `open` waits for ever behind macOS's question about a new app.
       spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [`--user-data-dir=${mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-'))}`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', site.url('/canvas.html')], { stdio: 'ignore', detached: true }).unref();
       if ((await until(asked, (n) => n > before, 60_000)) <= before) throw new Error('Chrome did not ask for the page within 60 s');
-      await sleep(5000);
+      // As an agent: the page is read first, and its picture only since that tells nothing. Chrome builds what can be read when
+      // first asked for it.
+      const told = await until(async () => /web page|web area/.test(await a.do({ tool: 'system_ui_read', app: 'Google Chrome' })), (x) => x, 10_000);
+      a.log(`Chrome's page ${told ? 'is' : 'is not'} in what can be read`);
       return ocrCanvas('Google Chrome')(a);
     }, ['Google Chrome']);
 

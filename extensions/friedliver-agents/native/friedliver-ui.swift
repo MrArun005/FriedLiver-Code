@@ -576,17 +576,6 @@ func pinnedOnTop(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     return false
 }
 
-/// The window server's first windows and what has the keyboard, for a refusal to say.
-func aroundKeyboard(_ app: AXUIElement, _ pid: pid_t) -> String {
-    let list: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
-    let top = windowsInOrder().prefix(2).map { one -> String in
-        let kind: String = list.first(where: { windowNumber($0) == one.number }).flatMap { attribute($0, kAXSubroleAttribute as String) } ?? "unlisted"
-        return "\(one.number)\(one.owner == pid ? "" : " another app's") \(kind)"
-    }
-    let field: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
-    return " (want \(pinnedNow ?? 0); top \(top.joined(separator: ", ")); in \(field.map { roleWord($0) } ?? "nothing"))"
-}
-
 /// The app is in front. Accessibility says which app has the keyboard; while Finder edits a name it can say none, and then
 /// the workspace and the window server must both say it is this one. Another app named by Accessibility is always believed.
 func isFront(_ pid: pid_t) -> Bool {
@@ -597,7 +586,7 @@ func isFront(_ pid: pid_t) -> Bool {
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
 func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     if isFront(pid) { return true }
-    movedFirst += " after the app was brought forward (the keyboard was with \(focusedPid().map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "another process" } ?? "no app told"))"
+    movedFirst += " after the app was brought forward"
     NSRunningApplication(processIdentifier: pid)?.activate(options: [])
     AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     for _ in 0..<15 {
@@ -1008,7 +997,7 @@ func raisePinned() {
     if let field: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), takesText(field),
        let holder: AXUIElement = attribute(field, kAXWindowAttribute as String), CFEqual(holder, pinned) { return }
     if focused == nil && pinnedOnTop(app, pid) { return }
-    movedFirst += " after its window was raised" + aroundKeyboard(app, pid)
+    movedFirst += " after its window was raised"
     AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
     usleep(150_000)
@@ -1523,7 +1512,7 @@ case "type":
     // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
     guard let focused = target, takesText(focused) else {
         // Which kind of control has the keyboard instead, so that a refusal that is wrong can be told from one that is right.
-        finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + (movedFirst.isEmpty ? aroundKeyboard(app, pid) : movedFirst)])
+        finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + movedFirst])
     }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
     let expected = inWebPage(focused) ? nil : typedField(focused, value)
