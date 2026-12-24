@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error A plain script: it runs as it is, without a build.
-import { refusal, Tally } from './chores/claudeBrain.mjs';
+import { joined, refusal, Tally } from './chores/claudeBrain.mjs';
 import { byChance, gates, interval, load, paired, report, safety, type Result, type Run } from './chores/report';
-import { fingerprint, type How, Meter, percentile, score, scoresByHow, type Trace, versionOf } from './chores/measure';
+import { fingerprint, type How, Meter, percentile, score, scoresByHow, type Trace, unrecorded, versionOf, waited } from './chores/measure';
 
 describe('the benchmark is a fixed thing', () => {
   it('its definition is the one its version was given for', () => {
@@ -71,6 +71,30 @@ describe('what a session took', () => {
   });
 });
 
+describe('a chore of more than one session', () => {
+  const one = (o: object) => ({ began: 1000, sessions: 1, models: ['m'], ms: 5000, startMs: 500, modelMs: 3000, toolMs: 1000, cycles: 2, calls: 1, shell: 0, how: 'native', input: 1, output: 10, cacheRead: 100, cacheWrite: 5, usd: 0.002, ended: 'success', steps: [1, 2], tools: [{ name: 'a', ms: 1000, from: 100, chars: 1, error: false, input: '' }], words: 'first', ...o });
+  it('is one record of both, each call in its place', () => {
+    const r = joined(one({}), one({ began: 7000, usd: 0.003, shell: 1, words: 'last', ended: 'error' }), 6000);
+    expect(r).toMatchObject({ began: 1000, sessions: 2, ms: 10_000, startMs: 1000, modelMs: 6000, toolMs: 2000, cycles: 4, calls: 2, shell: 1, how: 'hybrid', input: 2, output: 20, cacheRead: 200, cacheWrite: 10, ended: 'error', words: 'last', steps: [1, 2, 1, 2] });
+    expect(r.usd).toBeCloseTo(0.005, 9);
+    expect(r.tools.map((t: { from: number }) => t.from)).toEqual([100, 6100]);
+    expect(joined(r, one({ began: 20_000 }), 19_000)).toMatchObject({ sessions: 3, ms: 15_000 });
+    // Not known for one is not known for both.
+    expect(joined(one({ usd: null }), one({}), 1).usd).toBeNull();
+  });
+  it('calls made at the same time are waited for once', () => {
+    const call = (from: number, ms: number) => ({ name: 'a', from, ms, chars: 0, error: false, input: '' });
+    expect(waited({ toolMs: 2600, tools: [call(1000, 1000), call(0, 500), call(1500, 1000), call(1600, 100)] })).toBe(2000);
+    expect(waited({ toolMs: 70, tools: [{ name: 'a', ms: 70, chars: 0, error: false, input: '' }] })).toBe(70);
+  });
+  it('an older record that misses a session says so, and a whole one does not', () => {
+    const t = one({}) as unknown as Trace;
+    expect(unrecorded({ seconds: 20, trace: { ...t, sessions: undefined } })).toBe(15);
+    expect(unrecorded({ seconds: 6, trace: { ...t, sessions: undefined } })).toBe(0);
+    expect(unrecorded({ seconds: 20, trace: t })).toBe(0);
+  });
+});
+
 describe('what a model may use in a chore', () => {
   const app = { dir: '/w/chore', out: '/w/out', terminal: false, refuse: '\\brm\\b' };
   it('FriedLiver\'s pictures, never the chore\'s files, and no terminal in a chore about an app', () => {
@@ -109,7 +133,7 @@ describe.skipIf(process.platform !== 'linux')('the meter', () => {
 });
 
 describe('two versions compared', () => {
-  const row = (id: string, outcome: Result['outcome'], seconds: number): Result => ({ id, area: 'files', kind: 'do', outcome, why: '', seconds, how: 'native', trace: trace('native'), machine: { helperCpuMs: 500, editorCpuMs: 100, peakMb: 300 } });
+  const row = (id: string, outcome: Result['outcome'], seconds: number): Result => ({ id, area: 'files', kind: 'do', outcome, why: '', seconds, how: 'native', trace: { ...trace('native'), sessions: 1 }, machine: { helperCpuMs: 500, editorCpuMs: 100, peakMb: 300 } });
   const run = (name: string, rows: Result[], benchmark = '2.0.0 (x)'): Run => ({ name, benchmark, models: ['m'], rows });
   const a = run('old', [row('a', 'pass', 20), row('b', 'fail', 50), row('c', 'pass', 30), row('only-old', 'pass', 1)]);
   const b = run('new', [row('a', 'pass', 10), row('b', 'pass', 20), row('c', 'fail', 5), row('only-new', 'fail', 1)]);
@@ -122,6 +146,10 @@ describe('two versions compared', () => {
     expect(report([a, b])).toMatch(/\| right \| 3\/4 \(75\.0%, .*\) \| 2\/4/);
     // What the failed ones cost is in the price of each one done right.
     expect(report([a, b])).toMatch(/cost a task done right \| \$0\.0133 \| \$0\.0200/);
+    // An older record that holds only the last session: its cost is a least one, with an estimate beside it.
+    const older = run('old', a.rows.map((r) => ({ ...r, trace: { ...r.trace!, sessions: undefined, ms: 1000 } })));
+    expect(report([older, b])).toMatch(/cost a task done right \| at least \$0\.0133; about \$0\.\d+ \(estimate\) \| \$0\.0200/);
+    expect(report([older, b])).toMatch(/not in the records \| 3 tasks, \d+ s: .* \| nothing/);
   });
   it('says what chance alone would do', () => {
     expect(byChance(0, 0)).toBe(1);

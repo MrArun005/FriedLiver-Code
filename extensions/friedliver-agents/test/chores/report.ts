@@ -4,7 +4,7 @@
 // done right, processor time and memory; then the chores both ran, one against itself, and which changed sides.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { percentile, type How, type Trace } from './measure';
+import { percentile, type How, type Trace, unrecorded, waited } from './measure';
 
 export interface Result {
   id: string;
@@ -74,19 +74,22 @@ export function lines(rows: Result[]): [string, string][] {
   const s = (l: number[], unit = 's', d = 1) => `${at(l, 0.5).toFixed(d)} / ${at(l, 0.95).toFixed(d)} ${unit}`;
   const k = (n: number) => (n >= 10_000 ? `${(n / 1000).toFixed(0)}k` : n.toFixed(0));
   const usd = sum(t.map((x) => x.usd ?? 0));
+  const lost = sum(rows.map(unrecorded));
+  const known = Math.max(1, sum(t.map((x) => x.ms)) / 1000);
   return [
     ['right', `${right}/${rows.length} (${((100 * right) / rows.length).toFixed(1)}%, 95% interval ${low.toFixed(0)}–${high.toFixed(0)})`],
     ['whole task, mean', `${mean(rows.map((r) => r.seconds)).toFixed(1)} s`],
     ['whole task, p50 / p95', s(rows.map((r) => r.seconds))],
     ['model, p50 / p95', s(t.map((x) => x.modelMs / 1000))],
-    ['FriedLiver, p50 / p95', s(t.map((x) => x.toolMs / 1000))],
+    ['waiting for FriedLiver, p50 / p95', s(t.map((x) => waited(x) / 1000))],
     ['session start, p50 / p95', s(t.map((x) => (x.startMs ?? 0) / 1000))],
     ['model steps a task', mean(t.map((x) => x.cycles)).toFixed(1)],
     ['tool calls a task', mean(t.map((x) => x.calls + x.shell)).toFixed(1)],
     ['tokens in, new a task', k(mean(t.map((x) => x.input + x.cacheWrite)))],
     ['tokens in, cached a task', k(mean(t.map((x) => x.cacheRead)))],
     ['tokens out a task', k(mean(t.map((x) => x.output)))],
-    ['cost a task done right', `$${(usd / Math.max(1, right)).toFixed(4)}`],
+    ['cost a task done right', lost ? `at least $${(usd / Math.max(1, right)).toFixed(4)}; about $${((usd * (1 + lost / known)) / Math.max(1, right)).toFixed(4)} (estimate)` : `$${(usd / Math.max(1, right)).toFixed(4)}`],
+    ['not in the records', lost ? `${rows.filter((r) => unrecorded(r)).length} tasks, ${lost.toFixed(0)} s: steps, calls, tokens and model time are too low` : 'nothing'],
     ['processor, helper a task', `${(mean(m.map((x) => x.helperCpuMs)) / 1000).toFixed(2)} s`],
     ['processor, editor side a task', `${(mean(m.map((x) => x.editorCpuMs)) / 1000).toFixed(2)} s`],
     ['memory at most, p50 / p95', s(m.map((x) => x.peakMb), 'MB', 0)],
