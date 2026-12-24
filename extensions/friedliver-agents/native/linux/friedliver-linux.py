@@ -1480,10 +1480,75 @@ def password_in(front):
         if time.monotonic() - began >= NO_ANSWER_S:
             must_answer(front)
         e = focused_in(front)
-        return e is not None and is_secure(e)
+        return e is not None and holds_password(e)
     kinds, own = Atspi.CollectionMatchType, Atspi.StateSet.new([Atspi.StateType.FOCUSED])
     rule = Atspi.MatchRule.new(own, kinds.ALL, {}, kinds.ALL, [Atspi.Role.PASSWORD_TEXT], kinds.ANY, [], kinds.ALL, False)
     return bool(c.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 1, True))
+
+
+PASSWORD_HAS_IT = 'a password field took the keyboard'
+NOT_TOLD = 'what has the keyboard could not be told'
+
+
+class Untold(Exception):
+    """What in a panel has the keyboard could not be told."""
+
+
+# More controls than this in a panel are not gone through: then it cannot be told what in it has the keyboard.
+PANEL_MOST = 4000
+
+
+def holds_password(e):
+    """Whether what has the keyboard (focused_in) is a password field, or a panel with one in it that has it: in Qt a panel
+    says it has the keyboard while something in it does (Octave's Command Window), and typing went on into a password field
+    there. Untold when the panel cannot be read, or not all of it: never "no". Not asked where a text field has it, nor where
+    the app takes one question for all its controls (GTK, Chromium: password_in, focused_in), whose panels do not say so."""
+    if is_secure(e):
+        return True
+    if takes_text(e) or e.get_collection_iface():
+        return False
+    waiting, seen = [e], 0
+    try:
+        while waiting:
+            n = waiting.pop()
+            seen += 1
+            n.clear_cache_single()
+            st = n.get_state_set()
+            focused = st.contains(S('FOCUSED'))
+            if focused:
+                role = n.get_role_name()
+                if role == 'password text':
+                    return True
+                if not role:
+                    raise Untold
+            # What does not show and does not say it has the keyboard has nothing in it that has.
+            if not (n is e or focused or st.contains(S('SHOWING'))):
+                continue
+            count = n.get_child_count()
+            if not 0 <= count <= PANEL_MOST - seen - len(waiting):
+                raise Untold
+            waiting.extend(k for k in [n.get_child_at_index(i) for i in range(count)] if k is not None)
+    except Untold:
+        raise
+    except Exception as err:  # noqa: BLE001
+        raise Untold from err
+    return False
+
+
+def password_why(e):
+    """Why nothing may be typed into what has the keyboard, or '': it is a password field, or that could not be told."""
+    try:
+        return PASSWORD_HAS_IT if holds_password(e) else ''
+    except Untold:
+        return NOT_TOLD
+
+
+def on_password(e):
+    """holds_password, before anything is typed or pressed: where it cannot be told, nothing is."""
+    why = password_why(e)
+    if why == NOT_TOLD:
+        fail(why)
+    return bool(why)
 
 
 def no_reply(err):
@@ -1539,8 +1604,8 @@ class Keyboard:
     the keyboard, so a password prompt that comes up while text is typed would take the rest of it."""
 
     WINDOW = 'another window took the keyboard'
-    PASSWORD = 'a password field took the keyboard'
-    UNTOLD = 'what has the keyboard could not be told'
+    PASSWORD = PASSWORD_HAS_IT
+    UNTOLD = NOT_TOLD
     SLOW = 'the app takes too long to say what has the keyboard'
 
     def __init__(self, pid, within=None, most=ASK_MOST_S):
@@ -2659,6 +2724,8 @@ def ui_main():
             e = focused_in(front)
             if e is None:
                 finish({'trusted': True, 'role': '', 'name': '', 'secure': False, 'disabled': False, 'dialog': '', **dialog_window(w, pid, front)})
+            if on_password(e):
+                finish({'trusted': True, 'secure': True})
         else:
             e = resolve(root_list, ARGS[2])
             if e is None:
@@ -2766,7 +2833,7 @@ def ui_main():
         if front is not None and (len(ARGS[3]) == 1 or ARGS[3] == 'space') and not re.search('cmd|ctrl|alt', ARGS[2]):
             # A key that writes a character never goes to a password field that came up meanwhile; Escape or Ctrl+W may.
             holder = focused_in(front)
-            if holder is not None and is_secure(holder):
+            if holder is not None and on_password(holder):
                 fail('secure')
         why, went = kb.key(keys)
         if why:
@@ -2882,7 +2949,7 @@ def ui_main():
         e = focused_in(front)
         if e is None:
             finish({'trusted': True, 'none': True, **dialog_window(w, pid, front)})
-        if is_secure(e):
+        if on_password(e):
             finish({'trusted': True, 'secure': True})
         role = role_word(e)
         finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, **framed(e, front), **dialog_window(w, pid, front)})
@@ -2897,7 +2964,7 @@ def ui_main():
             fail('background')
         kb = Keyboard(pid)
         target = focused_in(front) if front else None
-        if target is not None and is_secure(target):
+        if target is not None and on_password(target):
             fail('secure')
         # With the app's controls readable, only into something that takes text. An app with no AT-SPI tree (xterm, many
         # games) cannot say what has the keyboard: the text goes to its window, and the answer says it was not checked.
@@ -2910,7 +2977,7 @@ def ui_main():
                 return target is not None and (takes_text(target) or is_secure(target) or types_unchecked(front, target))
 
             wait_until(settled, FOCUS_WAIT_S, 0.1)
-            if target is not None and is_secure(target):
+            if target is not None and on_password(target):
                 fail('secure')
         if front is not None and (target is None or not takes_text(target)):
             if not types_unchecked(front, target):
@@ -2923,7 +2990,8 @@ def ui_main():
         looked = picture(w)
         held = whole = False
         rewritten = ''
-        field, returned = target, False
+        # `panel`: what has the keyboard after a Return takes no text itself, so what is in it is looked at too.
+        field, returned, panel = target, False, False
         # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
         # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
         ask = not (unchecked and process_name(pid).startswith('soffice'))
@@ -2933,7 +3001,7 @@ def ui_main():
             if field is not None:
                 field.clear_cache_single()
                 if has(field, 'FOCUSED'):
-                    return kb.PASSWORD if is_secure(field) else ''
+                    return kb.PASSWORD if (holds_password(field) if panel else is_secure(field)) else ''
                 if time.monotonic() - began >= NO_ANSWER_S:
                     must_answer(field)
             return kb.PASSWORD if password_in(front) else ''
@@ -2951,16 +3019,18 @@ def ui_main():
                     wait_until(lambda f=field: not has(f, 'FOCUSED'))
                 if field is None or not has(field, 'FOCUSED'):
                     field = focused_in(front)
-                if field is not None and is_secure(field):
-                    stop_if(kb.PASSWORD, done, total)
+                    panel = field is not None and not takes_text(field)
+                if field is not None:
+                    stop_if(password_why(field), done, total)
             if step == 'return':
                 returned = True
                 if line and front is not None and ask:
                     # A Return can move the keyboard on (a search runs, a page opens): the line goes to what has it now.
                     if field is None or not has(field, 'FOCUSED'):
                         field = focused_in(front)
-                    if field is not None and is_secure(field):
-                        stop_if(kb.PASSWORD, done, total)
+                        panel = field is not None and not takes_text(field)
+                    if field is not None:
+                        stop_if(password_why(field), done, total)
                 if not line_arrived(field, line, was):
                     fail('the line did not all arrive in the field, so Return was not pressed', typed=done, of=total)
                 why, went = kb.key('Return')
