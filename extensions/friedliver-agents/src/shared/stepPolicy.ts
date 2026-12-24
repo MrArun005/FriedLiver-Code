@@ -83,9 +83,9 @@ const A_PRICE = /[$€£₹¥₩]\s?\d|\d\s?[€£₹¥₩](?!\w)|\b(rs\.?|inr|u
 /** Names that can mean one thing only. */
 const UNMISTAKABLE =
   /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|(delete|erase|wipe|destroy) (my |your |the |this |all )*(data|contents?( (and|&) settings)?|history|files|(usb )?((hard )?(disk|drive)|volume|partition|device|computer|phone|i ?phone|i ?pad|tablet|watch|mac|pc|card))|(restore (to )?|reset (to )?)?(the )?factory (reset|defaults?|settings)|reset (my |your |the |this )?(device|computer|phone|i ?phone|i ?pad|tablet|mac|pc)( to factory (settings|defaults?))?|(re)?format (my |your |the |this )?(usb |sd |memory )?((hard )?(disk|drive|stick)|volume|partition|device|card)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block(?! ?quote)( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
-/** Takes away all there is of something. */
+/** Takes away all there is of something, and says of what: "Clear all" alone is mostly of filters. */
 const TAKES_ALL =
-  /^\W*(?:permanently |quickly )?(?:delete|erase|wipe|destroy|remove|clear|reset|empty|purge) (?:my |your |the |these |this )*(?:all|everything)\b/i;
+  /^\W*(?:permanently |quickly )?(?:delete|erase|wipe|destroy|remove|clear|reset|empty|purge) (?:my |your |the |these |this )*(?:everything\b|all\s+[\p{L}\d])/iu;
 /** What is only shown, marked or set aside in a view: that comes back where it was. */
 const OF_THE_VIEW = /\b(?:tools?|filters?|formatting|styles?|highlights?|highlighting|selections?|breakpoints?|guides?|tabs|notifications?|recent|search(?:es)?|markers?|outlines?|borders?|zoom|panels?|toolbars?|views?|layouts?|arrows?|split|breaks?|watches|errors?|warnings?|output|messages from (?:the )?(?:console|log|output))\W*$/i;
 /** Takes something away, and says so. With an ellipsis at its end it opens a dialog, whose own button is weighed. */
@@ -214,8 +214,10 @@ export function decide(given: Step): Decision {
   const [all, alone] = [weigh(given), weigh({ ...given, form: [] })];
   return worse(all.risk, alone.risk) === all.risk ? all : alone;
 }
+/** A part of the document that is open, which its undo brings back. */
+const OF_THE_DOCUMENT = /\b(?:rows?|columns?|cells?|tables?|layers?|slides?|pages?|lines?|words?|letters?|characters?|paragraphs?|text|comments?|expressions?( \d+)?)\W*$/i;
 /** A menu item that takes something away, said to be only looking: the two cannot both be so. Only a dialog's way in ("Delete…") looks at first. */
-const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !OF_THE_VIEW.test(readable(s.name).trim());
+const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !OF_THE_VIEW.test(readable(s.name).trim()) && !(OF_THE_DOCUMENT.test(readable(s.name).trim()) && !/^\W*drop\b/i.test(readable(s.name)));
 function weigh(given: Step): Decision {
   // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
   if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {

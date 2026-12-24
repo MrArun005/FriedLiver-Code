@@ -15,8 +15,8 @@ describe('what wipes everything', () => {
     expect(risk('menu item', name, 'read_only')).toBe('none');
   });
   it('a menu item that takes something away is not only looking, unless it opens a dialog first', () => {
-    for (const name of ['Delete', 'Delete Project', 'Remove Account', 'Clear Browsing Data', 'Empty Spam', 'Drop Table', 'Uninstall App', 'Purge deleted', 'Expunge', 'Initialize Disk', 'Format C:', 'Alles löschen', 'Tout effacer', 'Borrar todo', 'すべて削除']) expect(risk('menu item', name, 'read_only'), name).toBe('caution');
-    for (const name of ['Delete…', 'Delete Project...', 'Remove Account…', 'Clear Formatting', 'Clear Highlights', 'Löschen…', 'Format Cells']) expect(risk('menu item', name, 'read_only'), name).toBe('none');
+    for (const name of ['Delete', 'Delete Project', 'Remove Account', 'Clear Browsing Data', 'Empty Spam', 'Drop Table', 'Uninstall App', 'Purge deleted', 'Expunge', 'Initialize Disk', 'Format C:', 'Alles löschen', 'Tout effacer', 'Borrar todo', 'すべて削除', 'Clear All']) expect(risk('menu item', name, 'read_only'), name).toBe('caution');
+    for (const name of ['Delete…', 'Delete Project...', 'Remove Account…', 'Clear Formatting', 'Clear Highlights', 'Löschen…', 'Format Cells', 'Delete Row', 'Delete Layer']) expect(risk('menu item', name, 'read_only'), name).toBe('none');
     // Said to be undone where it is done: as before.
     expect(risk('menu item', 'Delete', 'reversible')).toBe('none');
   });
