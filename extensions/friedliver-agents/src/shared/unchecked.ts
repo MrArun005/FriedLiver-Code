@@ -120,7 +120,8 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     turn.file = s.wrote.map((w) => w.trim()).findLast((w) => FILE.test(w)) ?? turn.file;
     const seen = NOT_SEEN.test(said) || wrong;
     if (seen || (NOT_LOOKED.test(said) && !seenToChange(said))) {
-      if (seen || !open?.seen) turn.open = { target: s.target, seen };
+      // One that failed there and was done again since (a stroke, a click at a point) waits for a look, like any such step.
+      if (seen || !open?.seen || (open.failed && open.target === s.target)) turn.open = { target: s.target, seen };
       if (seen) turn.still = s.target;
       return;
     }

@@ -195,6 +195,9 @@ describe('a step that failed', () => {
       quiet([calc(call), 'fails', at], [calc(press('0.2')), 'done', at]);
       quiet([calc(call), NOTHING, at], [calc(press('0.2')), 'done', at]);
     }
+    // Refused once, drawn at the second try, and looked at (the owner's scenario on the Mac, CI 51546265010).
+    const drew = 'Done: a stroke in Google Chrome. Take a new screenshot (system_screenshot_window) before the next step: what is on screen has likely changed.';
+    quiet([stroke(1), 'fails'], [stroke(1), drew]);
     // What it is on is not known: then it may be anything.
     told([calc(press('0.99')), 'fails'], [calc(press('0.2'))]);
     told([click(3), 'fails'], [press('0.2')]);

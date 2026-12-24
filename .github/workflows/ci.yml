@@ -74,6 +74,13 @@ jobs:
       - name: A screen recorder for the app-control tasks (macOS)
         if: runner.os == 'macOS'
         run: command -v ffmpeg || brew install ffmpeg
+      # On a Mac that somebody has logged in to, Spotlight runs; on a slow fresh runner it had not started after a minute
+      # (run 51546265010). Waited for, so the task that opens an app with it has it; the task itself asks for what it did.
+      - name: Spotlight has started (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for i in $(seq 90); do pgrep -x Spotlight >/dev/null && { echo "after $i s"; exit 0; }; [ $i = 5 ] && { launchctl kickstart "gui/$(id -u)/com.apple.Spotlight" || true; }; sleep 1; done
+          echo "::warning title=Spotlight::it did not start within 90 s"
       - name: System control tests
         if: '!inputs.coverage_only'
         timeout-minutes: 40
