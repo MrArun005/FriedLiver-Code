@@ -287,13 +287,19 @@ const sentIsEnough = (d: Deed, own: string): boolean => !d.grave && !(d.kind ===
 const AS_KEY = /^(?:Not confirmed: )?Pressed “(.{1,2})” in [^“”]*: no text field had the keyboard\b/u;
 /** Such a key, a letter or a digit: it may switch a tool on a page, but nothing is paid by it. */
 export const letterKey = (text: string): boolean => /^[\p{L}\p{N}]$/u.test(AS_KEY.exec(text)?.[1] ?? '');
+/** Why a step certainly was not done: it was refused, or stopped before it was sent. After anything else (no answer in time) it may have been. */
+const NEVER_RAN = /\bnothing (?:was|is|has been) \w+|\bno keys were sent\b|\bnot there any more\b|\bchanged after\b|\bnot the latest read\b|\bdoes not take this action\b|(?:\bnot|n['’]t) running\b|\bwas not (?:done|approved)\b|\bneeds its own approval\b|\bwere not run\b|\bdid not reach it\b|\bcharacters were typed\b|\bnot all typed\b|\b(?:said no|declined|denied|did not allow|didn['’]t allow)\b|\bNobody answered\b|\bcan['’]t (?:tell|be approved)\b|\bturned off\b|^Step \d+\b/i;
+/** It sends, pays, deletes or shares, and it is not known whether it did: never said to be missing, and never to be done again. */
+export const mayBeDone = (d: Deed): boolean => !!d.grave && !!d.unsure && d.kind !== 'write';
+/** Steps that ended in an error, or that a plan stopped at for one. */
+export const afterError = (deeds: readonly Deed[], why: string): Deed[] => (NEVER_RAN.test(why) ? [...deeds] : deeds.map((d) => (d.grave && d.kind !== 'write' ? { ...d, unsure: true as const } : d)));
 /** What a step that answered `text` did, and what it did not, or is not known to have. */
 export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): Outcome {
   const { did, left } = sorted(call, text, seen);
   const own = text.split('\n\n', 1)[0];
   // A plan that stopped at its first step sent nothing; which of the others were is not looked at closer.
   const none = /^Not done\b/.test(own) || (/^Stopped at step 1 of \d+: (?!after “)/.test(own) && !CAME_OUT_WRONG.test(own));
-  return { did, left, sent: none ? [] : [...did, ...left.filter((d) => d.unsure || d.hidden), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
+  return { did, left, sent: none && !left.some(mayBeDone) ? [] : [...did, ...left.filter((d) => d.unsure || d.hidden), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
 }
 export interface Outcome {
   did: Deed[];
@@ -332,7 +338,8 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
   const did: Deed[] = [];
   const left: Deed[] = [];
   all.forEach((deeds, i) => {
-    if (i >= end) left.push(...deeds);
+    // The one it stopped at may have been sent all the same.
+    if (i >= end) left.push(...(i === end && stopped && !stopped[2] ? afterError(deeds, own.slice(stopped[0].length)) : deeds));
     else if (still.has(i) || (/\bcould not find “/.test(own) && deeds.some((d) => d.kind === 'save'))) left.push(...unsure(deeds));
     else for (const d of deeds) (wrong && d.kind === 'write' ? left : did).push(d);
   });

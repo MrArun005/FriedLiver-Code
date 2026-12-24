@@ -71,8 +71,8 @@ const asked = (...steps: Go[]) => {
 };
 const told = (...steps: Go[]) => {
   const { told: line, person } = end(steps);
-  expect(line, names(steps)).toMatch(/^FriedLiver checked: .*(failed|showed no effect), and nothing later is known to have done the same/);
-  expect(person, names(steps)).toMatch(/FriedLiver could not confirm these steps: /);
+  expect(line, names(steps)).toMatch(/^FriedLiver checked: .*((failed|showed no effect), and nothing later is known to have done the same|may have been done, and nothing FriedLiver saw shows whether)/);
+  expect(person, names(steps)).toMatch(/FriedLiver could not confirm these steps: |This may have been done, and FriedLiver could not see whether: /);
 };
 
 describe('a step that failed', () => {
@@ -434,7 +434,7 @@ it('a message sent with Return on the Mac wants a look, and no warning once ther
   quiet(message);
   const turn = newTurn();
   step(turn, message);
-  expect(unchecked(turn, 'Tell Sam', () => true, 'It is sent.')).toMatch(/your last step in Mail was not looked at/);
+  expect(unchecked(turn, 'Tell Sam', () => true, 'It is sent.')).toMatch(/your last step in Mail may have been done, and was not looked at\. Do not do it again/);
 });
 
 describe('a text that came out wrong', () => {
