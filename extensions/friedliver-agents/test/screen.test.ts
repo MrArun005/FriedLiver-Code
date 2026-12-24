@@ -111,6 +111,9 @@ describe('the risks outside one app (screenRisk.ts)', () => {
   it('a drop into another app that uploads or attaches is caution; within one app it is the words', () => {
     expect(dropRisk('Finder', 'Mail', 'group Attach files', false)).toBe('caution');
     expect(dropRisk('Finder', 'Safari', 'button Upload', true)).toBe('caution');
+    // Dropped on a page, a file is the site's at once, whatever the page calls the spot; within the browser nothing is handed over.
+    for (const spot of ['text Hello', 'web page FL compose', 'group Cat pictures', 'image', 'heading Preview']) for (const app of ['Safari', 'msedge', 'Google Chrome']) expect(dropRisk('Finder', app, spot, true), `${app} ${spot}`).toBe('caution');
+    expect(dropRisk('Safari', 'Safari', 'web page FL compose', true)).toBe('none');
     // A browser or mail target that names nothing: what the drop does there is unknown.
     expect(dropRisk('Finder', 'msedge', '', true)).toBe('caution');
     expect(dropRisk('explorer', 'Mail', '', false)).toBe('caution');

@@ -67,16 +67,16 @@ const DROP_SENDS = /\b(upload\w*|attach\w*|drop (files?|here|to)|send|share|post
 
 /**
  * Dragging from one app into another can attach or upload what is dragged (a file into an email, an image onto a
- * page): caution when the target's words say it sends or uploads, or the target app is a browser or a mail app and
- * nothing says what it is; the second check cannot see what a file is, so it cannot ground it. Within one app, the
- * words of both ends as for any control.
+ * page): caution when the target's words say it sends or uploads, when it is a mail app and nothing says what it is, and for
+ * a browser always: the site has the file the moment it is dropped, whatever the page calls the spot. The second check cannot
+ * see what a file is, so it cannot ground it. Within one app, the words of both ends as for any control.
  */
 export function dropRisk(fromApp: string, toApp: string, toWords: string, toIsBrowser: boolean): UiRisk {
   const words = controlRisk(toWords);
   if (shellKey(fromApp) === shellKey(toApp)) return words;
   const mail = /^(mail|outlook|olk|thunderbird|spark|airmail|hey|superhuman|mimestream|hxoutlook)$/i.test(toApp.replace(/\.(app|exe)$/i, '').trim());
-  if (DROP_SENDS.test(toWords) || ((toIsBrowser || mail) && !toWords.trim())) return worse('caution', words);
-  return worse(toIsBrowser ? 'browser' : 'none', words);
+  if (DROP_SENDS.test(toWords) || toIsBrowser || (mail && !toWords.trim())) return worse('caution', words);
+  return words;
 }
 
 /** One line of text read from a window by OCR, in that window's screenshot pixels. */

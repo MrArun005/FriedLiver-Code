@@ -7,7 +7,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
@@ -28,6 +28,7 @@ import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from '
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { afterTyping, commandAt, consoleAt, mayAnswer, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
+import { accepts, dragged, drawsFor, dropping, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -752,7 +753,18 @@ public static class FlUi {
     long which = Followed != 0 ? Followed : Pin != 0 ? Pin : Handle(window).ToInt64();
     var all = new List<string>();
     foreach (var h in TopWindows(pid)) if (!PopupWindow(h)) all.Add(h.ToInt64().ToString(CultureInfo.InvariantCulture));
-    return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture), "windows", all);
+    return Answer("title", title, "nodes", nodes, "truncated", truncated, "oneClick", ValueMax > ValueShort ? OneClick() : null, "window", which.ToString(CultureInfo.InvariantCulture), "windows", all);
+  }
+
+  [DllImport("shell32.dll")] static extern void SHGetSetSettings(byte[] state, uint mask, bool set);
+  /// "Single-click to open an item" (Explorer's options), which its file dialogs go by too: SHELLSTATE's
+  /// fDoubleClickInWebView is off. Null when it cannot be read.
+  static object OneClick() {
+    try {
+      var state = new byte[64];
+      SHGetSetSettings(state, 0x80, false);
+      return (state[0] & 0x20) == 0;
+    } catch (Exception) { return null; }
   }
 
   /// How Chromium and Firefox name a web dialog's kind (role dialog, alertdialog) to UI Automation.
@@ -2414,6 +2426,10 @@ export interface Prepared {
   authorize?(by: By): void;
   /** Typing: the control that has the keyboard, by its kind and place (RunHooks.approvedSpot). */
   spot?: string;
+  /** Inside SystemControl: it accepts a file dialog over a browser; what that hands over, read now (filePanel.ts). */
+  hands?(): Promise<Inspected>;
+  /** Inside SystemControl: the app a drag on the whole screen ends in, when that is another. */
+  ends?: { app: string; pid: number; onto: string };
   /** Inside SystemControl: the control it presses, or that has the keyboard: what of the window it is about (transaction.ts). */
   on?: ActedOn & { console?: Place };
   /** Typing or Return in a console: what stands at its prompt once this is done. */
@@ -2689,6 +2705,9 @@ const unlooked = (step: PlanStep | undefined): boolean => {
 const PLAN_READ_MS = 300;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
+const HANDS_FILE = 'This hands the chosen file to the website, and some sites send it at once: check that it is the right one. You decide.';
+const SITE_WRITES_FILE = 'This lets the website go on writing to what is chosen, not only save it once: check what it is and that you trust the site. You decide.';
+const MAY_HAND_FILE = 'This may hand a file to the website, which can send it at once: FriedLiver can’t tell what this dialog is for. You decide.';
 const HANDS_IN = 'This hands in the form: check what it says, and that it costs nothing you did not expect. You decide.';
 /** A shortcut that neither types, pastes nor recalls anything at a prompt: Ctrl+` (an editor's terminal), Ctrl+Shift+P. Ctrl and a letter alone may (Ctrl+R, Ctrl+Y). */
 const typesNothing = (mods: string, key: string): boolean => /\b(cmd|ctrl)\b/.test(mods) && (/^[`,\-=0-9]$/.test(key) || (/\bshift\b/.test(mods) && /^[a-uw-z]$/.test(key)));
@@ -3307,9 +3326,21 @@ export class SystemControl {
   /** The site each browser (by app name) last showed in its address bar, from its last whole read. */
   private readonly sites = new Map<string, string | undefined>();
 
+  /** What the helper said of the window a step is worked out for, while it is (handsOver). One for all: each is kept by every promise. */
+  private static readonly looks = new AsyncLocalStorage<Looked>();
+  private noteLook(pid: number | undefined, answer: object): void {
+    const l = SystemControl.looks.getStore();
+    if (!l) return;
+    const v = answer as { panel?: DialogWindow; dialog?: unknown };
+    if (pid !== undefined) l.pid = pid;
+    if (v.panel) l.panel = v.panel;
+    if (v.dialog) l.dialog = true;
+  }
+
   async prepare(call: SystemCall): Promise<Prepared> {
-    const raw = await this.prepareCall(call);
-    let prepared = this.working(call, raw);
+    const looked: Looked = {};
+    const raw = await SystemControl.looks.run(looked, () => this.prepareCall(call));
+    let prepared = await this.handsOver(call, this.working(call, raw), looked);
     // In a browser, the site its window shows, for Do it's per-site list (doitSites.ts); undefined when unknown.
     if (prepared.risk === 'browser' && 'app' in call && typeof call.app === 'string') prepared = { ...prepared, site: this.sites.get(call.app.toLowerCase()) };
     const unchanged = raw.unchanged;
@@ -3327,6 +3358,99 @@ export class SystemControl {
           : undefined;
     }
     return this.gated(call, prepared);
+  }
+
+  /** The site each browser's window (by process) last showed, kept while a dialog is over it. */
+  private readonly sitesBehind = new Map<number, string>();
+
+  /**
+   * A step that accepts the system's Open dialog over a browser hands the chosen file to the website (filePanel.ts): it is
+   * asked for, bound to the file, however it is made and whatever the agent says of it. Every way to act comes through here.
+   */
+  private async handsOver(call: SystemCall, prepared: Prepared, looked: Looked): Promise<Prepared> {
+    const os = this.platform;
+    const step = os && prepared.risk !== 'secrets' ? panelStep(call, prepared) : undefined;
+    if (!os || !step || !mayAccept(step, os, /^(text field|text area|search field|combo box)$/.test(prepared.on?.role ?? ''))) return prepared;
+    const name = prepared.ends?.app ?? prepared.target.replace(/^app:/, '');
+    const other = drawsFor(name);
+    const browser = isBrowserApp(name, process.platform);
+    const none = new AbortController().signal;
+    const pidOf = async () => prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid ?? (await this.uiApp(name)).pid;
+    // Dropped on a browser from another app, a file is the site's at once, wherever in its window it lands.
+    const drop = prepared.ends;
+    if (drop && browser && shellKey(drop.app) !== shellKey(prepared.target.replace(/^app:/, ''))) return this.dropsOn(prepared, drop);
+    let says = looked.panel;
+    // Linux' helper says it with every look at a window; where there was none (a point of the screen), it is asked.
+    const asked = os === 'linux' && !says && (other || (browser && (looked.pid === undefined || !!prepared.ends))) ? await this.ui<{ panel?: DialogWindow; role?: string }>(['describe', String(await pidOf()), '0'], none) : undefined;
+    says ??= asked?.panel;
+    const over = says?.over;
+    if (over ? !isBrowserApp(over, process.platform) : !browser && !other) return prepared;
+    if (!says && !other && !looked.dialog && (os === 'linux' ? asked?.role !== 'dialog' : await this.pageInFront(await pidOf()))) return prepared;
+    // Another window of the browser itself that is no file chooser, and cannot be read: what is known of it stands.
+    if (says && !says.seen && says.kind !== 'file' && !other) return prepared;
+    const pid = await pidOf();
+    const site = this.sitesBehind.get(says?.overPid ?? pid);
+    const look = async (): Promise<{ sure: boolean; takes: boolean; writes: boolean; seen: Inspected }> => {
+      const v = await this.ui<{ title?: string; nodes?: UiNode[]; panel?: DialogWindow; oneClick?: unknown }>(this.uiExec(['read', String(pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), none).catch((err: unknown) => {
+        // The dialog's window can be told, and nothing in it be read.
+        if (says && !(err instanceof WindowGone)) return { title: '', nodes: [] as UiNode[], panel: { ...says, seen: false }, oneClick: undefined };
+        throw err;
+      });
+      const nodes = (v.nodes ?? []).map(seenNode);
+      const now = v.panel ?? says;
+      let panel = findPanel(nodes, os, now);
+      // Two Returns typed into the Mac's box for a path: the first leaves the box, the second accepts the panel under it.
+      if (!panel && os === 'mac' && step.how === 'type' && nodes[0]?.role === 'sheet' && (step.text.match(/\r\n|[\n\r]/g)?.length ?? 0) > 1) panel = { nodes, root: nodes[0].id, sure: true, os };
+      // Not known counts as on.
+      if (panel && os === 'win') panel = { ...panel, oneClick: v.oneClick !== false };
+      const how = panel ? accepts(panel, step, (file) => onlyFolder(folderOf(panel), file)) : undefined;
+      const app = other ? (now?.over ?? '') : name;
+      return { sure: !!panel?.sure, takes: !!how, writes: !!panel?.writes, seen: panel && how ? handing(panel, how, { title: plain(v.title ?? '', 200), app, site, on: prepared.on }) : { details: ['the file dialog is not there any more, or this no longer accepts it'], shows: [] } };
+    };
+    const first = await look().catch((err: unknown) => {
+      // A window that cannot be read: a step that is asked for anyway is refused where its card is made, saying so.
+      if (GATED.has(prepared.risk ?? 'none') && !(err instanceof WindowGone)) return undefined;
+      throw err;
+    });
+    if (!first) return prepared;
+    // Told for certain, its own card says more than what its words were taken for (a file named "Pay £20").
+    if (!first.takes || (!first.sure && prepared.risk === 'money')) return prepared;
+    let held: Inspected | undefined = first.seen;
+    return {
+      ...prepared,
+      moneyLine: undefined,
+      price: undefined,
+      drawn: undefined,
+      // Known to be this dialog, a place in it that has no name is asked for, with that on its card.
+      blind: first.sure ? undefined : prepared.blind,
+      risk: 'caution',
+      once: true,
+      why: first.writes ? SITE_WRITES_FILE : first.sure ? HANDS_FILE : MAY_HAND_FILE,
+      hands: async () => {
+        const seen = held ?? (await look()).seen;
+        held = undefined;
+        return seen;
+      },
+    };
+  }
+
+  /** A drag from another app that ends in a browser: asked for with the files it takes, as they are selected where it begins. */
+  private dropsOn(prepared: Prepared, drop: { app: string; pid: number; onto: string }): Prepared {
+    const from = prepared.target.replace(/^app:/, '');
+    const site = this.sitesBehind.get(drop.pid);
+    const hands = async (): Promise<Inspected> => {
+      const v = await this.ui<{ nodes?: UiNode[] }>(this.uiExec(['read', String(prepared.on!.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal).catch(() => undefined);
+      return dropping(dragged((v?.nodes ?? []).map(seenNode), prepared.on!), { from, app: drop.app, onto: drop.onto, site });
+    };
+    return { ...prepared, risk: 'caution', once: true, why: HANDS_FILE, moneyLine: undefined, price: undefined, hands };
+  }
+
+  /** Whether the page the agent read is still what the browser shows in front: then no dialog of the system's is. */
+  private async pageInFront(pid: number): Promise<boolean> {
+    const page = [...(this.known.get(pid)?.values() ?? [])].find((n) => /^(web page|web area|document|text area)$/.test(n.role) && n.id.includes('.'));
+    if (!page) return false;
+    const now = await this.ui<{ role?: string; name?: string }>(['describe', String(pid), page.id], new AbortController().signal).catch(() => undefined);
+    return !!now && now.role === page.role && (/^web /.test(page.role) || (!!page.name && plain(now.name ?? '', 160) === page.name));
   }
 
   /** What was let go and what was refused here, since the start. */
@@ -3362,6 +3486,7 @@ export class SystemControl {
     const reads = call.tool !== 'system_ui_plan' && call.tool !== 'system_shortcut' && call.tool !== 'system_open' && risk !== 'secrets' && (!!on || call.tool === 'system_ui_point');
     const strict = GATED.has(risk);
     const look = async (scope?: string, keyboard = false): Promise<Inspected> => {
+      if (prepared.hands && !prepared.blind) return prepared.hands();
       if (!reads) return { details: [], shows: [] };
       if (prepared.blind) return { details: [], shows: [], missing: 'what this presses' };
       const seen = await this.inspectWindow(name, risk, on, scope, keyboard);
@@ -4334,7 +4459,13 @@ export class SystemControl {
       this.stale.delete(app.pid);
       if (v.truncated || (v.nodes?.length ?? 0) > SYSTEM_LIMITS.uiNodes) this.cut.add(app.pid);
       else this.cut.delete(app.pid);
-      if (appRisk(app.name) === 'browser') this.sites.set(app.name.toLowerCase(), siteFromOutline(nodes));
+      if (appRisk(app.name) === 'browser') {
+        const site = siteFromOutline(nodes);
+        this.sites.set(app.name.toLowerCase(), site);
+        // A dialog over the page has no address: the page's own is still the one behind it.
+        if (site) this.sitesBehind.set(app.pid, site);
+        else if (nodes.some((n) => /^web (page|area)$/.test(n.role))) this.sitesBehind.delete(app.pid);
+      }
       if (nodes.length) obs = `observation ${this.observe(app.pid).id}`;
     }
     // Everything read of this window since its last whole read, by id: what is around a control, for its risk.
@@ -5550,6 +5681,7 @@ export class SystemControl {
     } catch {
       throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
     }
+    this.noteLook(this.execPids.get(exec), v);
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'changed') throw new ControlChanged('That control is not what it was when this was approved. Nothing was done.');
     if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
@@ -5971,7 +6103,9 @@ export class SystemControl {
 
   private takeDescribed(pid: number, id: string): object | undefined {
     const held = this.planApp.getStore();
-    return held?.app.pid === pid ? held.described?.get(id) : undefined;
+    const v = held?.app.pid === pid ? held.described?.get(id) : undefined;
+    if (v) this.noteLook(pid, v);
+    return v;
   }
 
   private async preparePlanIn(app: RunningApp, call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
@@ -6587,6 +6721,7 @@ export class SystemControl {
     } catch {
       throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
     }
+    this.noteLook(this.execPids.get(exec), v);
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'window-gone') throw this.windowGone(exec, v);
     if (v.error === 'window-new') throw new Error(NEW_FOLDER);
@@ -6930,6 +7065,31 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
 
 /** As many controls of one name as are looked at one by one. */
 const MANY = 40;
+/** What a look at a window said of it, for one step (SystemControl.looks). */
+interface Looked { pid?: number; panel?: DialogWindow; dialog?: true }
+/** A step as something that may accept a file dialog. */
+function panelStep(call: SystemCall, { on, ends }: Prepared): PanelStep | undefined {
+  if (call.tool === 'system_ui_act') return call.action === 'set_value' ? { how: 'set_value', id: call.id, value: call.value } : call.action === 'focus' ? undefined : { how: call.action, id: call.id };
+  if (call.tool === 'system_ui_type') return { how: 'type', text: call.text };
+  if (call.tool === 'system_ui_keys') {
+    const keys = parseKeys(call.keys);
+    return keys && { how: 'keys', ...keys };
+  }
+  if (call.tool !== 'system_ui_point' || /^(move|scroll|right_click)$/.test(call.action)) return undefined;
+  if (ends) return { how: 'drop' };
+  // A stroke or a drag that ends where it began is a click.
+  return { how: call.action === 'double_click' ? 'double_click' : 'click', ...(on?.id ? { id: on.id } : {}), role: on?.role ?? '', name: on?.name ?? '' };
+}
+/** Whether a name in a folder is a folder, and no file goes by it (Windows may leave a file's ending out). */
+function onlyFolder(dir: string | undefined, name: string): boolean {
+  if (!dir || !name || /[\\/:]/.test(name)) return false;
+  try {
+    const low = name.toLowerCase();
+    return statSync(path.win32.join(dir, name)).isDirectory() && !readdirSync(dir).some((f) => f.toLowerCase().startsWith(`${low}.`));
+  } catch {
+    return false;
+  }
+}
 interface UiWindow { nodes?: UiNode[]; truncated?: boolean }
 /** Deletes what is selected, by its name, in an app that has a trash: "Trash" itself, and what brings back, do not. */
 const deletesHere = (app: string, name: string): boolean => (isFileManager(app) || isMessaging(app) || appRisk(app) === 'browser') && (/\b(delete|erase|remove|shred|wipe)\b/i.test(name) || OTHER_LANGUAGES.caution.test(name));

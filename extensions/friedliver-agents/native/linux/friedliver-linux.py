@@ -1235,6 +1235,82 @@ def dialog_default(e):
     return ''
 
 
+def dialog_window(w, pid, front):
+    """What the window itself says of being a dialog, as FriedLiver must know it before a file is handed to a website: a
+    file chooser may be drawn by the browser with none of its controls to read (Chrome's GTK one, 24 Dec: the page behind it
+    is all AT-SPI has), or by the desktop's portal, another process, whose window says over which one it stands. {} for any
+    other window. A page can say none of this: the role, the type and the window under it are set by the toolkit."""
+    raw = role_name(front) if front else ''
+    role = prop(w, 'WM_WINDOW_ROLE').lower() if w else ''
+    chooser = 'filechooser' in role or raw == 'file chooser' or (raw == 'dialog' and any(role_name(k) == 'file chooser' for k in kids(front, 5)))
+    m = re.search(r'0x[0-9a-f]+', prop(w, 'WM_TRANSIENT_FOR').lower()) if w else None
+    under = int(m.group(0), 16) if m else 0
+    owner = window_pid(under) if under else None
+    if not chooser and not (under and 'DIALOG' in prop(w, '_NET_WM_WINDOW_TYPE')) and not (owner and owner != pid):
+        return {}
+    # Read, if the tree's front window is this one: a dialog there too, and by the same title.
+    seen = bool(front) and role_word(front) == 'dialog' and (not w or clean(front.get_name() or '', 400) == clean(window_title(w), 400))
+    return {'panel': {'kind': 'file' if chooser else 'dialog', 'seen': seen, **({'over': app_name(owner, under), 'overPid': owner} if owner else {})}}
+
+
+def selected_cells(e, after):
+    """The places, among a table's children, of the cells of its selected rows (the first 20) that come at `after` or later."""
+    try:
+        t = e.get_table_iface()
+        rows = list(t.get_selected_rows() or [])[:20] if t else []
+        cols = min(t.get_n_columns(), 12) if rows else 0
+        return [i for i in (t.get_index_at(r, c) for r in rows for c in range(cols)) if i >= after]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def select_item(e):
+    """Selects a control where its list, or the table it is a cell of, selects it. A GTK table says no to its cells one by one
+    and takes a row."""
+    try:
+        parent = e.get_parent()
+        sel = parent.get_selection_iface() if parent else None
+        if sel and sel.select_child(e.get_index_in_parent()):
+            return True
+        node = e
+        for _ in range(4):
+            up = node.get_parent()
+            if up is None:
+                return False
+            table = up.get_table_iface() if role_name(up) in ('table', 'tree table') else None
+            if table:
+                row = table.get_row_at_index(node.get_index_in_parent())
+                if row < 0:
+                    return False
+                # That one alone, as a click selects it.
+                for other in list(table.get_selected_rows() or []):
+                    if other != row:
+                        table.remove_row_selection(other)
+                return bool(table.is_row_selected(row) or (table.add_row_selection(row) and table.is_row_selected(row)))
+            node = up
+    except Exception as err:  # noqa: BLE001
+        if app_went(err) and 'Did not receive a reply' in str(err):
+            raise
+    return False
+
+
+def row_ready(e):
+    """Before a table's cell is opened by its own action: GTK's apps then take the row that is selected, whichever cell was
+    asked (a real file dialog, 24 Dec), so its own row is selected first. False where another one stays selected."""
+    if role_name(e) != 'table cell' or from_chromium(e) or select_item(e):
+        return True
+    node = e
+    try:
+        for _ in range(4):
+            node = node.get_parent()
+            table = node.get_table_iface() if node is not None and role_name(node) in ('table', 'tree table') else None
+            if table:
+                return not list(table.get_selected_rows() or [])
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 def framed(e, front):
     r = extents(e)
     if not r:
@@ -2477,6 +2553,12 @@ def ui_main():
                     return
                 for i, k in enumerate(ks):
                     walk(k, f'{ident}.{i}', depth + 1)
+                # Past the first of a long table, the rows that are selected in it are read too: a file far down a full folder.
+                if value_max() > VALUE_SHORT and n > len(ks) and kind in ('table', 'tree table'):
+                    for i in selected_cells(e, len(ks)):
+                        k = e.get_child_at_index(i)
+                        if k is not None:
+                            walk(k, f'{ident}.{i}', depth + 1)
 
             if frm != '-':
                 start = resolve(root_list, frm)
@@ -2493,7 +2575,7 @@ def ui_main():
 
         nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
-        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen})
+        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
 
     def described(e):
         """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
@@ -2501,7 +2583,7 @@ def ui_main():
             return {'trusted': True, 'secure': True}
         role = role_word(e)
         return {'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
-                'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front)}
+                'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front), **dialog_window(w, pid, front)}
 
     if cmd == 'describe':
         if len(ARGS) < 3:
@@ -2517,7 +2599,7 @@ def ui_main():
         if ARGS[2] == '-':
             e = focused_in(front)
             if e is None:
-                finish({'trusted': True, 'role': '', 'name': '', 'secure': False, 'disabled': False, 'dialog': ''})
+                finish({'trusted': True, 'role': '', 'name': '', 'secure': False, 'disabled': False, 'dialog': '', **dialog_window(w, pid, front)})
         else:
             e = resolve(root_list, ARGS[2])
             if e is None:
@@ -2545,10 +2627,11 @@ def ui_main():
         try:
             if how in ('press', 'select'):
                 if how == 'select':
-                    parent = e.get_parent()
-                    sel = parent.get_selection_iface() if parent else None
-                    if sel:
-                        ok = sel.select_child(e.get_index_in_parent())
+                    ok = select_item(e)
+                    # A row's own action opens it, and in GTK the row that is selected, not this one: a file went to a website
+                    # that way (24 Dec). In a browser's page a row is chosen by its click, as it always was.
+                    if not ok and role_word(e) in ('row', 'cell', 'image') and not from_chromium(e):
+                        fail('it cannot be selected this way, and nothing was done: click it once, or use the arrow keys')
                 if not ok and how == 'press' and not ENV.get('FL_UI_BACKGROUND'):
                     ok = click_menu_item(e, pid)
                     if ok is None:
@@ -2560,6 +2643,8 @@ def ui_main():
                     if index is None and names and not all(n in FOCUS_ONLY for n in names):
                         index = 0
                     if index is not None:
+                        if names[index] == 'activate' and not row_ready(e):
+                            fail('another row is selected and would be opened instead, so nothing was done: select this row first, or double-click it')
                         spent_by(e, w)
                         ok = act.do_action(index)
                     elif w:
@@ -2655,7 +2740,7 @@ def ui_main():
         if found.get('secure'):
             finish({**size_of(g), 'trusted': True, 'secure': True})
         # Of a window that says nothing, what is drawn there: an approval of a click is for that, and no other button.
-        finish({**size_of(g), 'trusted': True, **found, **({'mark': spot_mark(w, int(ARGS[2]), int(ARGS[3]))} if found.get('blind') else {})})
+        finish({**size_of(g), 'trusted': True, **found, **dialog_window(w, pid, front), **({'mark': spot_mark(w, int(ARGS[2]), int(ARGS[3]))} if found.get('blind') else {})})
 
     if cmd == 'pointer':
         if len(ARGS) != 7 or not all(re.fullmatch(r'-?\d+', a) for a in ARGS[3:7]):
@@ -2732,15 +2817,15 @@ def ui_main():
         # An app that shows no controls cannot say what has the keyboard: text goes to its window, and typing says that it
         # was not read back.
         if Atspi and not front and w and not WAYLAND:
-            finish({'trusted': True, 'none': True, 'blind': True})
+            finish({'trusted': True, 'none': True, 'blind': True, **dialog_window(w, pid, front)})
         need_tree()
         e = focused_in(front)
         if e is None:
-            finish({'trusted': True, 'none': True})
+            finish({'trusted': True, 'none': True, **dialog_window(w, pid, front)})
         if is_secure(e):
             finish({'trusted': True, 'secure': True})
         role = role_word(e)
-        finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, **framed(e, front)})
+        finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, **framed(e, front), **dialog_window(w, pid, front)})
 
     if cmd == 'type':
         value = read_stdin()

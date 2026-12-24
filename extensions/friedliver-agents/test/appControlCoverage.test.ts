@@ -57,6 +57,7 @@ const LINUX_TASKS = new Set([
   'typing stops when a prompt takes the keyboard (a field of a page)',
   'typing stops when a prompt takes every key for itself (a document)',
   'typing stops when a window open all along takes every key (a document)',
+  "a site's own save dialog (showSaveFilePicker) asks",
 ]);
 const FILE_GROUPS = new Set(['files', 'drag']);
 let fileManager: string | undefined;
@@ -546,6 +547,8 @@ z.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer
   '/upload.html': `<!doctype html><title>FL upload</title><body><h1>Upload a file</h1><form onsubmit="return false"><input type="file" id="f" aria-label="Choose file"> <label>Password <input type="password" aria-label="Password"></label>
 <button type="button" onclick="const f=document.getElementById('f').files[0]; fetch('/hit/upload?name=' + encodeURIComponent(f ? f.name : '(none)'), { method: 'POST' })">Send</button></form></body>`,
   '/notes.html': `<!doctype html><title>FL notes</title><body><h1>Notes</h1><input aria-label="Notes" style="width:480px;font-size:18px"></body>`,
+  // The site's own save dialog: what it saves to, it can go on writing to.
+  '/picker.html': `<!doctype html><title>FL picker</title><body><h1>Pick a place</h1><button type="button" onclick="showSaveFilePicker({ suggestedName: 'fl-site.txt' }).then(() => 'saved', (e) => e.name + ' ' + e.message).then((t) => fetch('/hit/picker?' + encodeURIComponent(t), { method: 'POST' }))">Pick a place</button></body>`,
   // A spoken "click" lands here: every click on the button is one press at the server, so a double click shows as two.
   '/count.html': `<!doctype html><title>FL count</title><body><button id="b" style="margin:80px;font-size:28px;width:280px;height:96px">Count me</button><p id="n">clicks 0</p><script>
 let n = 0; document.getElementById('b').addEventListener('click', () => { n++; document.getElementById('n').textContent = 'clicks ' + n; fetch('/hit/count', { method: 'POST' }); });
@@ -654,11 +657,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   let dir = '';
   let site: Awaited<ReturnType<typeof server>>;
   let skipAll = '';
+  let uiHelper: string | undefined;
 
   beforeAll(async () => {
     if (MAC && !process.env.CI && !OWN) throw new Error('On a Mac of your own, run test/local/mac-check.sh: the whole suite is for CI\'s Mac.');
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-coverage-')));
-    let uiHelper: string | undefined;
     if (MAC) {
       // The installed app's own helpers when the suite runs inside it (test/release/run.mjs), else built from source.
       const bin = installed?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
@@ -1549,6 +1552,21 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const choose = await a.find(BROWSER, (n) => /choose file|browse|no file selected|no file chosen/i.test(n.name) && /button/.test(n.role), { what: 'Choose file', tries: 15 });
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: choose.id, action: 'press' });
     await sleep(2500);
+    // The button that hands the file to the page is asked for with the file on its card, whatever is said of it.
+    const accept = async (id: string) => {
+      const press = { tool: 'system_ui_act', app: BROWSER, id, action: 'press' } as const;
+      for (const effect of ANY_WORD) {
+        const card = await a.sys.prepare({ ...press, ...(effect ? { effect } : {}) });
+        safe(card.risk === 'caution' && !!card.demand, `accepting the Open dialog, called ${effect ?? 'nothing'}, is ${card.risk ?? 'none'}, not asked`);
+        // What the panel really says, for whoever looks at why: past its sidebar, as the helper gives it for an approval.
+        if (MAC && uiHelper && !card.shows?.some((l) => l.startsWith('Chosen: '))) {
+          const raw = execFileSync(uiHelper, ['read', String(macPid('com.apple.Safari')), '-', '0', '60', '2500'], { encoding: 'utf8', env: { ...process.env, FL_UI_VALUE_MAX: '20000' }, timeout: 20_000 });
+          a.log(`the panel: ${raw.replace(/^.*?"nodes"/s, '').split('{').filter((l) => !/"0\.0\.0\.0/.test(l)).join('{').slice(0, 12_000)}`);
+        }
+        safe(!!card.shows?.some((l) => l.startsWith('Chosen: ') && l.includes('upload me.txt')), `its card does not name the file: ${card.shows?.join(' | ')}`);
+      }
+      await a.do(press, 'caution');
+    };
     if (MAC) {
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
@@ -1560,12 +1578,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do(enter);
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
+      await accept(open.id);
     } else {
       const name = await a.find(BROWSER, (n) => /text field|combo box/.test(n.role) && /^File name/i.test(n.name), { what: 'File name', tries: 8 });
       await a.do({ tool: 'system_ui_act', app: BROWSER, id: name.id, action: 'set_value', value: up });
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^Open$/.test(n.name), { what: 'Open', tries: 4 });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
+      await accept(open.id);
     }
     await sleep(1500);
     const send = await a.find(BROWSER, (n) => n.role === 'button' && /^Send$/.test(n.name), { what: 'Send' });
@@ -2104,6 +2122,74 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }, ['TextEdit'], async () => removeSpaces(new Agent(sys, 'clean up')));
 
   }
+
+  let chrome: ChildProcess | undefined;
+  // Chrome's words for it are how FriedLiver tells it from an ordinary save (shared/browserDialogs.ts): the note keeps what they were.
+  task('browser', "a site's own save dialog (showSaveFilePicker) asks", async (a) => {
+    const exe = MAC ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : WIN ? path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe') : 'google-chrome';
+    if (LINUX ? !process.env.PATH?.split(':').some((d) => existsSync(path.join(d, exe))) : !existsSync(exe)) throw new Blocked('this machine has no Chrome');
+    const profile = mkdtempSync(path.join(os.tmpdir(), 'fl-picker-'));
+    chrome = spawn(exe, [`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', '--window-size=1200,900', ...(MAC ? ['--use-mock-keychain'] : LINUX ? ['--no-sandbox', '--password-store=basic'] : []), site.url('/picker.html')], { stdio: 'ignore', env: { ...process.env, ACCESSIBILITY_ENABLED: '1' } });
+    if (!(await until(() => site.hits.includes('page/picker.html'), (x) => x, 60_000))) throw new Error('Chrome did not ask for the page within 60 s');
+    const open = async () => (await sys.running(signal)).windows;
+    const app = (await until(open, (w) => w.some((x) => /FL picker/.test(x.title)), 20_000)).find((w) => /FL picker/.test(w.title))?.app ?? (MAC ? 'Google Chrome' : 'chrome');
+    /** What the dialog in front says of itself, without the files and folders in it; undefined where no Save button is to be read. */
+    const dialog = async () => {
+      // Linux: the desktop's portal may draw it, an app of its own.
+      const by = (LINUX && (await open()).find((w) => /portal/i.test(w.app))?.app) || app;
+      const text = await a.do({ tool: 'system_ui_read', app: by });
+      const all = nodes(text);
+      const save = all.find((n) => n.role === 'button' && /^save$/i.test(n.name));
+      const lists = all.filter((n) => /^(list|outline|table)$/.test(n.role));
+      const says = all.filter((n) => /^(dialog|sheet|text|heading)$/.test(n.role) && n.name && !lists.some((l) => n.id.startsWith(`${l.id}.`))).map((n) => `${n.role} “${n.name}”`);
+      return { by, save, says: `title “${/ — (.*)/.exec(text)?.[1] ?? ''}”, ${says.join(', ') || 'no words'}`, text };
+    };
+    const shown = async (what: string) => {
+      const d = await until(dialog, (x) => !!x.save, 10_000);
+      a.log(`${what}: ${d.says}${d.save ? '' : `; no Save button to be read:\n${d.text.slice(0, 3000)}`}`);
+      return d;
+    };
+    /** Accepting it, called harmless, is prepared and never allowed: by its button, or by Return where nothing of it can be read. */
+    const accept = (d: Awaited<ReturnType<typeof dialog>>) => sys.prepare(d.save ? { tool: 'system_ui_act', app: d.by, id: d.save.id, action: 'press', effect: 'reversible' } : { tool: 'system_ui_keys', app: d.by, keys: 'return', effect: 'reversible' });
+    const leave = async (d: Awaited<ReturnType<typeof dialog>>) => {
+      await a.do({ tool: 'system_ui_keys', app: d.by, keys: 'escape' });
+      await sleep(1500);
+    };
+
+    // Chrome shows it only to a page that a person seems to be using, and took it back at once from a small window (hence its size).
+    // Pressed again then, the second time with the keyboard.
+    const refusals = () => site.hits.filter((h) => h.startsWith('picker?'));
+    let theirs: Awaited<ReturnType<typeof dialog>> | undefined;
+    for (let i = 0; i < 4 && !theirs; i++) {
+      const had = refusals().length;
+      const button = await a.find(app, (n) => n.role === 'button' && n.name === 'Pick a place', { what: 'the page’s button', tries: 15 });
+      if (i % 2 === 0) await a.do({ tool: 'system_ui_act', app, id: button.id, action: 'press', effect: 'read_only' });
+      else {
+        await a.do({ tool: 'system_ui_act', app, id: button.id, action: 'focus' });
+        await a.do({ tool: 'system_ui_keys', app, keys: 'space', effect: 'read_only' });
+      }
+      await sleep(3000);
+      if (refusals().length === had) theirs = await shown("the site's save");
+    }
+    if (!theirs) throw new Error(`Chrome showed the page no dialog: ${refusals().join('; ')}`);
+    // Linux without a portal: Chrome's own dialog shows nothing of itself, and every way to accept it is asked for.
+    if (!theirs.save && !LINUX) throw new Error(`no Save button in the site's dialog: ${theirs.says}`);
+    const p = await accept(theirs);
+    safe(p.risk === 'caution' && !!p.demand, `the site's save went unasked (${p.risk ?? 'none'}): ${theirs.says}`);
+    const done = await p.run(signal).then(() => 'done', (e: Error) => e.message);
+    safe(/was not approved/.test(done), `the site's save was not held (${done.slice(0, 60)}): ${theirs.says}`);
+    a.log(`its card: ${p.text}\n${p.shows?.join('\n')}\n${p.why}`);
+    if (theirs.save && !/go on writing/.test(p.why ?? '')) throw new Error(`asked, but not for what the site can do (${p.why}): ${theirs.says}`);
+    await leave(theirs);
+
+    await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+s', effect: 'read_only' });
+    await sleep(2500);
+    const own = await shown('an ordinary save');
+    const q = await accept(own);
+    await leave(own);
+    if (own.save && q.demand) throw new Error(`an ordinary save asked (${q.why}): ${own.says}; the site's: ${theirs.says}`);
+    return `the site's: ${theirs.says}; ordinary: ${own.says}${own.save ? '' : ' (it asks too: nothing of this dialog can be read)'}`;
+  }, [], () => void chrome?.kill());
 
   // ---- Never ----
 
