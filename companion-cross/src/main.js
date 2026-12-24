@@ -1323,10 +1323,15 @@ function earsWanted() {
   return VOICE.ok && settings.stopByVoice !== false && !settings.wakeMuted && !notesNow.id && whisperNow.state === 'ready' && whisperNow.failed < 2 && earsFailed < 3
     && Date.now() - earsRefusedAt > 30_000 && (Date.now() < speakingUntil || taskRuns());
 }
+/** Closed while she was paused for a voice: she does not stay paused. */
+function earsOff() {
+  earsNow?.stop();
+  if (hushedAt) { her.goOn(); herSoundHeld(false); }
+}
 function earsUpdate() {
   if (!earsWanted()) {
     if (!earsOpen) return;
-    earsNow?.stop();
+    earsOff();
     if (earsOpen !== 'opening') earsOpen.close();
     earsOpen = null;
     islandUpdate();
@@ -1341,7 +1346,7 @@ function earsUpdate() {
       // While the person talks to her in a request of their own, that listener hears "stop" too (voiceEvent); in the
       // open conversation while a task runs, these are sooner.
       allowed: () => !voiceNow.utterance || Date.now() < speakingUntil || (!!voiceNow.followUp && taskRuns()),
-      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: ears.threads(), timeoutMs: 2500 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
+      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: ears.threads(), timeoutMs: 4000 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
       onControl: (e) => { controlSaid(e.means, e.wordEndAt, true); },
       onHush: () => herSoundHeld(true),
       onGoOn: () => herSoundHeld(false),
@@ -1357,7 +1362,7 @@ function earsUpdate() {
     console.error('ears microphone', message);
     if (src && earsOpen !== src) return;
     earsRefusedAt = Date.now();
-    earsNow.stop();
+    earsOff();
     earsOpen = null;
     islandUpdate();
     wakeShown();
@@ -1380,11 +1385,16 @@ function earsUpdate() {
 }
 /** Somebody speaks over her: her sound pauses at once; it goes on when that was nothing (ears.js). */
 let hushedAt = 0;
+let waitingReply = null;
 function herSoundHeld(on) {
   if (on) { hushedAt = Date.now(); speakingUntil = Math.max(speakingUntil, Date.now() + 10_000); }
   else if (hushedAt) { speakingUntil += Date.now() - hushedAt; hushedAt = 0; }
   timing.hushed(on);
   characterWin?.webContents.send('maya-hold', on);
+  if (on || !waitingReply) return;
+  const r = waitingReply;
+  waitingReply = null;
+  speakReply(r);
 }
 /**
  * Words over her that are no "stop" or "wait": she stays silent. Where a conversation goes on without her name (Keep
@@ -1874,6 +1884,8 @@ function speakReply(r) {
   if (settings.speakReplies === false) return;
   const words = voice.spokenReply(r);
   if (!words) return;
+  // Somebody speaks over her and it is not known yet what they say: shown now, and said only if that was nothing.
+  if (hushedAt) { waitingReply = r; return; }
   // The ears took "stop" from what is being heard now: said once that has ended (controlEnds).
   if (voiceNow.listening && voiceNow.controlled) { controlReply = r; return; }
   if (voiceNow.listening) {
@@ -1895,7 +1907,7 @@ function speakReply(r) {
     onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) { her.said({ text: words }); characterWin?.webContents.send('speak', words); } },
   });
 }
-function hush() { hushedAt = 0; her.cut(); speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
+function hush() { hushedAt = 0; waitingReply = null; her.cut(); speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
 /**
  * Maya, the Companion's own voice (maya.js): on by default where this copy carries her model, made in her own process
  * (maya-worker.js) so the app's memory stays small; the process ends after a quiet spell.
@@ -1938,7 +1950,13 @@ function mayaFetch() {
 function mayaHost() {
   if (!mayaNow) {
     const { utilityProcess } = require('electron');
-    mayaNow = new MayaHost({ fork: () => utilityProcess.fork(path.join(__dirname, 'maya-worker.js'), [`--maya-dir=${mayaDir()}`], { serviceName: 'Companion: Maya voice', stdio: 'ignore' }) });
+    mayaNow = new MayaHost({ fork: () => {
+      const child = utilityProcess.fork(path.join(__dirname, 'maya-worker.js'), [`--maya-dir=${mayaDir()}`], { serviceName: 'Companion: Maya voice', stdio: 'ignore' });
+      // Making her next sentences gives way to hearing "stop" over this one: both use every core (without this the words
+      // came 1.3 to 2.5 s after a look instead of 0.7 to 0.9 s, measured on 4 cores).
+      child.on('spawn', () => { try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* as before */ } });
+      return child;
+    } });
   }
   return mayaNow;
 }

@@ -105,7 +105,7 @@ function speechStart(file) {
       await sleep(1500 + 130 * (k++ % 7));
       const early = since(at, 'stop');
       const p = play(c);
-      const got = await wait(() => since(p.wordEnd - 400, 'stop'), 4000);
+      const got = await wait(() => since(p.wordEnd - 400, 'stop'), 6000);
       const silent = await wait(() => log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l)), 200);
       const paused = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
       row({ case: 'stop over her', fromVoiceMs: paused && paused.at - p.began, voice: c.voice, text: c.text, ok: !!got && !early, ...(early ? { early: true } : {}), silentMs: silent && silent.at - p.wordEnd, stopMs: got && got.at - p.wordEnd });
@@ -132,7 +132,7 @@ function speechStart(file) {
       await sleep(1500);
       const p = play(c);
       await p.over;
-      await sleep(1800);
+      await sleep(4500);
       const off = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
       const back = off && log.find((e) => e.at > off.at && /^maya: sound on/.test(e.l));
       // Silent and staying so; what was sent on, if anything (an open conversation's own rule, followUp.js), is shown.

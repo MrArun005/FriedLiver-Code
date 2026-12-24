@@ -20,7 +20,7 @@ const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
 /**
  * After this much quiet the words so far are looked at: short, since she must be silent within a second of the word.
  * When the speech goes on, the whole is looked at again at the next quiet; a "stop" or "wait" found in the first part
- * counts all the same while she speaks (what goes on may be what is left of her own voice). Else only the whole counts:
+ * counts all the same while her sound goes on (what goes on may be what is left of it). Else only the whole counts:
  * "Stop" may have been the start of "Stop the music".
  */
 const PAUSE_MS = 100;
@@ -40,8 +40,14 @@ const AGAIN_MS = 1500;
 const BARGE_MS = 160;
 /** Paused this long and still nothing that is a word: she goes on. */
 const BARGE_WAIT_MS = 4000;
+/** Called by name over her own voice: this long for what comes next, then she listens as after "Hey Maya". */
+const NAMED_MS = 1500;
 /** Paused for nothing this often in one answer (a loud room, an echo that is not taken out): then only words stop her. */
 const MISFIRES = 2;
+/** What a look holds before and after the voice itself (vad.js preroll, audio(100)). */
+const EDGES_MS = 400;
+/** A voice over hers this long, of which whisper makes only one of its stock phrases ("Thank you."), still stops her. */
+const UNHEARD_MS = 250;
 /** The sound kept while she speaks, so that what was said over her is heard from its first word. */
 const RECENT_MS = 8000;
 /** After a word was taken, the same one is not taken again this soon (its echo, or "stop, stop"). */
@@ -253,7 +259,7 @@ class ControlEars {
         this.fresh();
         this.part = part;
         // Over, and nobody looks at it (too short), or nothing came of it.
-        if (this.barge && !this.busy) this.goOn();
+        if (this.barge && !this.barge.named && !this.busy) this.goOn();
         return;
       }
     }
@@ -262,7 +268,11 @@ class ControlEars {
       this.her.hold();
       this.onHush();
     }
-    if (this.barge && !this.busy && this.now() - this.barge.at > BARGE_WAIT_MS) this.goOn();
+    if (this.barge && !this.busy) {
+      const { at, named } = this.barge;
+      if (named && !ep.heardSpeech && this.now() - named.at > NAMED_MS) this.words('', named.from);
+      else if (!named && this.now() - at > BARGE_WAIT_MS) this.goOn();
+    }
     if (ep.heardSpeech && ep.nowMs - this.lookedMs >= this.maxMs) {
       // Still going: its last maxMs, and again after againMs more. A sound that never pauses raises the room's quiet.
       this.look(Buffer.concat(ep.kept), 0, null);
@@ -326,14 +336,16 @@ class ControlEars {
       const means = controlWord(text);
       if (!means) {
         if (!this.her?.talking() || !this.her.known() && !this.barge) { this.onDropped('other words', text); return; }
-        if (!realWords(text).length) { this.onDropped('no words', text); return; }
-        // Only "Maya" or "okay" so far: what she is told comes next ("Maya … stop").
-        if (words(text).every((w) => AROUND.has(w)) && this.ep?.heardSpeech) { this.onDropped('goes on', text); return; }
+        // A noise, or a voice too short to tell: she goes on. A longer voice that was not understood is somebody all the same.
+        const voiceMs = job.pcm.length / BYTES_PER_MS - EDGES_MS;
+        if (!realWords(text).length && !(this.barge && words(text).length > 1 && voiceMs >= UNHEARD_MS)) { this.onDropped('no words', text); return; }
+        // Only "Maya" or "okay" so far: she stays silent, and what she is told comes next ("Maya … stop"; push).
+        if (this.barge && words(text).every((w) => AROUND.has(w))) { this.barge.named ??= { at: this.now(), from: job.from }; this.onDropped('goes on', text); return; }
         if (this.her.echoes(text, job.pcm, job.from, job.to)) { this.onDropped('her own words', text); return; }
         this.words(text, job.from);
         return;
       }
-      if (job.part !== null && job.part !== this.part && (means === 'go' || !this.her?.talking())) { this.onDropped('they went on', text); return; }
+      if (job.part !== null && job.part !== this.part && (means === 'go' || !this.her?.talking() || this.barge)) { this.onDropped('they went on', text); return; }
       const whose = this.her ? this.her.spoke(means, job.pcm, job.from, job.to) : { hers: false, alike: 0 };
       if (whose.hers) { this.onDropped(`her own voice (${whose.alike})`, text); return; }
       if (this.took.means === means && this.now() - this.took.at < SAME_MS) return;
@@ -341,7 +353,11 @@ class ControlEars {
       this.barge = null;
       this.onControl({ means, heard: text, wordEndAt: job.wordEndAt, at: this.now() });
     } catch (err) {
-      if (gen === this.gen) this.onFailure(err);
+      if (gen === this.gen) {
+        this.onFailure(err);
+        // Not known what it was: she stays silent, and the open conversation's listener hears it again.
+        if (this.barge) this.words('', job.from);
+      }
     } finally {
       job.pcm.fill(0);
       this.busy = false;
@@ -351,7 +367,7 @@ class ControlEars {
       else {
         next?.pcm.fill(0);
         // Nothing came of it and the voice is over.
-        if (this.on && this.barge && (!this.ep || !this.ep.heardSpeech)) this.goOn();
+        if (this.on && this.barge && !this.barge.named && (!this.ep || !this.ep.heardSpeech)) this.goOn();
       }
     }
   }

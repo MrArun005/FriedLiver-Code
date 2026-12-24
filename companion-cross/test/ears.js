@@ -158,9 +158,16 @@ module.exports = (async () => {
   o = await over('Stop.', [speech(400, 5)]);
   assert.deepStrictEqual([o.log.map((l) => l[0]), o.got.map((g) => g.means)], [['hush'], ['stop']]);
   // A cough, a hum, whisper's "Thank you." for a noise: she goes on where she was, and after two such only words stop her.
-  for (const text of ['', 'Hmm.', 'Thank you.']) assert.deepStrictEqual((await over(text, [speech(400, 5)])).log.map((l) => l[0]), ['hush', 'go on'], JSON.stringify(text));
+  for (const text of ['', 'Hmm.', 'Thank you.']) assert.deepStrictEqual((await over(text, [speech(220, 5)])).log.map((l) => l[0]), ['hush', 'go on'], JSON.stringify(text));
   o = await over('', [speech(300, 5), quiet(700), speech(300, 5), quiet(700), speech(300, 5), quiet(700), speech(300, 5)]);
   assert.strictEqual(o.log.filter((l) => l[0] === 'hush').length, 2, 'a loud room does not keep pausing her');
+  // A longer voice whisper only makes "Thank you." of: somebody all the same.
+  assert.deepStrictEqual((await over('Thank you.', [speech(700, 5)])).log.map((l) => l[0]), ['hush', 'words']);
+  // Her name, then the stop: she stays silent in between, and it is a stop. Her name alone: she listens.
+  let nth = 0;
+  o = await over('', [speech(400, 5), quiet(700), speech(400, 5)], { more: { transcribe: async () => ({ text: nth++ ? 'Stop.' : 'Maya.' }) } });
+  assert.deepStrictEqual([o.log.map((l) => l[0]), o.got.map((g) => g.means)], [['hush'], ['stop']]);
+  assert.deepStrictEqual((await over('Maya.', [speech(400, 5)], { then: 2600 })).log.map((l) => l[0]), ['hush', 'words']);
   // A click does not pause her; the system's voice, which no echo cancelling takes out, is never paused by sound alone.
   assert.deepStrictEqual((await over('', [speech(80, 5)])).log, []);
   {
@@ -173,9 +180,9 @@ module.exports = (async () => {
   // Her own words coming back are nobody's: she goes on.
   o = await over('The report is ready and saved.', [speech(900, 5)]);
   assert.deepStrictEqual(o.log.map((l) => l[0]), ['hush', 'go on']);
-  // A recognizer that never answers does not leave her paused.
+  // A recognizer that fails: not known what it was, so she stays silent and it is heard again.
   o = await over('', [speech(400, 5)], { then: 6000, more: { transcribe: async () => { throw new Error('x'); } } });
-  assert.deepStrictEqual(o.log.map((l) => l[0]), ['hush', 'go on']);
+  assert.deepStrictEqual(o.log.map((l) => l[0]), ['hush', 'words']);
   // Paused and going on: what she says later comes that much later.
   {
     const h = new ears.HerVoice({ now: () => clock });
