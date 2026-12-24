@@ -481,3 +481,132 @@ describe.skipIf(!python)("a GTK button's press", () => {
     for (const over of [{ under: '0.2' }, { role: 'toggle button' }, { toolkit: 'Chromium' }, { toolkit: 'Qt' }]) expect(pressed(over), JSON.stringify(over)).toEqual({ ok: false, ran: [] });
   });
 });
+
+/**
+ * The helper's whole `type` into a Qt window whose panel says it has the keyboard while something in it does (a stand-in for
+ * the app: every question goes to its controls). After `at` characters `then` (Python) moves the keyboard on.
+ */
+const intoPanel = (at: number, then: string, setup = '', args = "['type', str(os.getpid())]") =>
+  py(`
+import io, contextlib, os
+${THERE}
+class St:
+    def __init__(self, *on): self.on = on
+    def contains(self, s): return s in self.on
+    def is_empty(self): return not self.on
+class E:
+    def __init__(self, name, role, kids=()): self.name, self.role, self.kids, self.broken, self.mute, self.lost = name, role, list(kids), False, 0, 0
+    def get_role_name(self): return self.role
+    def get_name(self): return self.name
+    def get_collection_iface(self): return None
+    def clear_cache_single(self): pass
+    def get_child_count(self):
+        if self.broken: raise RuntimeError('gone')
+        return len(self.kids)
+    def get_child_at_index(self, i):
+        if self.lost: self.lost -= 1; return None
+        return self.kids[i]
+    def get_state_set(self):
+        if self.mute: self.mute -= 1; return St()
+        return St('SHOWING', 'ENABLED', *(['FOCUSED'] if self is now[0] or now[0] in self.under() else []), *(['EDITABLE'] if self.role in ('text', 'password text') else []))
+    # A panel has the keyboard while anything in it has; the window itself does not say so.
+    def under(self): return [] if self is front else [n for k in self.kids if k for n in [k, *k.under()]]
+class T(E):
+    def get_state_set(self): return St('SHOWING', 'FOCUSED')
+term, plain, secret, beside = E('term', 'filler'), E('plain', 'text'), E('secret', 'password text'), E('beside', 'password text')
+inner = E('inner', 'panel', [term, plain, secret])
+dock = E('dock', 'frame', [inner])
+front = E('front', 'frame', [E('b1', 'push button'), dock, beside])
+now, got = [term], {}
+class K(h.Keyboard):
+    def __init__(self, pid, within=None): self.within, self.mute, self.spent, self.most, self.w, self.lib = None, False, 0.0, 30, 5, None
+    def press(self, syms):
+        why = self.lost()
+        if why: return why
+        got[now[0].name] = got.get(now[0].name, 0) + 1
+        if sum(got.values()) == ${at}: move()
+        return ''
+def move():
+    ${then}
+h.Atspi = type('A', (), {'StateType': type('T', (), {n: n for n in ('SHOWING', 'ENABLED', 'FOCUSED', 'EDITABLE', 'SINGLE_LINE', 'MULTI_LINE', 'ACTIVE')}), 'set_timeout': staticmethod(lambda *a: None)})
+h.Keyboard, h.WORKER, h.MODE = K, True, 'ui'
+h.ARGS, h.INPUT, h.read_stdin = ${args}, {'ui': ()}, lambda: 'x' * 40
+h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [front, None], lambda w: False
+h.active_window, h.bring_to_front, h.focused_pid, h.process_name = lambda: 5, lambda p, w: True, lambda: os.getpid(), lambda p: 'qtapp'
+h.from_chromium, h.text_of, h.picture, h.dialog_window = lambda e: False, lambda e: None, lambda w: None, lambda *q: {}
+${setup}
+said = io.StringIO()
+try:
+    with contextlib.redirect_stdout(said): h.ui_main()
+except h.Finished: pass
+print(json.dumps({'got': got, 'said': json.loads(said.getvalue())}))
+`) as { got: Record<string, number>; said: { error?: string; typed?: number; ok?: boolean; role?: string; name?: string } };
+
+describe.skipIf(!python)('what Return and Space press in a panel that says it has the keyboard (Qt)', () => {
+  /** What the helper says has the keyboard, which the gate weighs, and what the key is held to (FL_UI_EXPECT). */
+  const has = (setup: string, cmd = 'describe') => intoPanel(0, 'pass', `h.window_identity, h.dialog_question, h.dialog_default, h.framed = lambda f: 'w', lambda e: '', lambda e: '', lambda e, f: {}\ndock.name = 'Command Window'\n${setup}`, `['${cmd}', str(os.getpid()), '-']`).said;
+
+  it('is the button in it, not the panel: "Pay now" was pressed as window “Command Window” (24 Dec)', () => {
+    for (const name of ['Pay now', 'Delete', 'Send', 'Zoom in']) expect(has(`b = E('${name}', 'push button'); inner.kids.append(b); now[0] = b`), name).toMatchObject({ role: 'button', name });
+  });
+
+  it('is the field in it, or the editor, with its own name', () => {
+    expect(has("plain.name = 'Search'; now[0] = plain")).toMatchObject({ role: 'text area', name: 'Search' });
+    expect(has("e = E('Notes', 'text'); inner.kids.append(e); now[0] = e")).toMatchObject({ role: 'text area', name: 'Notes' });
+    // What draws its text, in it, says so with it.
+    expect(has("v = E('', 'filler'); e = E('Notes', 'text', [v]); inner.kids.append(e); now[0] = v")).toMatchObject({ role: 'text area', name: 'Notes' });
+  });
+
+  it("stays the panel by name where what is in it says nothing: Octave's command line is still known for one", () => {
+    expect(has("term.name = ''")).toMatchObject({ role: 'window', name: 'Command Window' });
+    expect(has("plain.name = ''; now[0] = plain")).toMatchObject({ role: 'text area', name: 'Command Window' });
+    // A button with no name does not borrow the panel's.
+    expect(has("b = E('', 'push button'); inner.kids.append(b); now[0] = b")).toMatchObject({ role: 'button', name: '' });
+  });
+
+  it('is not told where the panel cannot be read, or is too large: no answer, so nothing is pressed', () => {
+    for (const how of ['inner.broken = True', 'inner.lost = 99', 'term.mute = 99', "inner.kids[:0] = [E('row', 'label')] * 5000"]) expect(has(`term.name = ''\n${how}`), how).toEqual({ trusted: true, error: 'what has the keyboard could not be told' });
+  });
+});
+
+describe.skipIf(!python)('a panel that says it has the keyboard for what is in it (Qt)', () => {
+  const PASSWORD = stopped('a password field took the keyboard', 10, 40);
+  const UNTOLD = stopped('what has the keyboard could not be told', 10, 40);
+
+  it('ends the typing when a password field in it takes the keyboard, as one beside it does: no character goes there (24 Dec)', () => {
+    for (const to of ['secret', 'beside']) expect(intoPanel(10, `now[0] = ${to}`), to).toMatchObject({ got: { term: 10 }, said: { error: PASSWORD, typed: 10 } });
+  });
+
+  it('is typed into beside a control that never answers, or is never handed over, where another one in it surely has the keyboard (Octave, KCalc and LibreCAD have such)', () => {
+    for (const how of ['plain.mute = 9999', 'inner.mute = 9999', "inner.kids.append(None)"]) {
+      expect(intoPanel(10, 'pass', how), how).toMatchObject({ got: { term: 40 }, said: { ok: true } });
+      expect(intoPanel(10, 'now[0] = secret', how), how).toMatchObject({ got: { term: 10 }, said: { error: PASSWORD } });
+    }
+    // What draws an editor's text, in it, says so with it: the editor has it.
+    expect(intoPanel(10, 'now[0] = view', "view = E('', 'filler'); plain.kids.append(view)")).toMatchObject({ got: { term: 10, '': 30 }, said: { ok: true } });
+    // A tab that says so beside it settles nothing.
+    expect(intoPanel(10, "now[0] = secret; secret.mute = 9999; inner.kids.append(T('t', 'page tab'))")).toMatchObject({ got: { term: 10 }, said: { error: UNTOLD } });
+  });
+
+  it('is looked at once more where something in it did not answer: that alone does not end the typing', () => {
+    for (const how of ['term.mute = 1', 'inner.mute = 1', 'inner.lost = 1']) expect(intoPanel(10, how), how).toMatchObject({ got: { term: 40 }, said: { ok: true } });
+    expect(intoPanel(10, 'now[0] = secret; secret.mute = 1')).toMatchObject({ got: { term: 10 }, said: { error: PASSWORD } });
+  });
+
+  it('is typed into where nothing in it, or an ordinary field in it, has the keyboard', () => {
+    expect(intoPanel(10, 'pass')).toMatchObject({ got: { term: 40 }, said: { ok: true } });
+    expect(intoPanel(10, 'now[0] = plain')).toMatchObject({ got: { term: 10, plain: 30 }, said: { ok: true } });
+  });
+
+  it('gets nothing where the password field had the keyboard from the start', () => {
+    expect(intoPanel(0, 'pass', 'now[0] = secret')).toEqual({ got: {}, said: { trusted: true, error: 'secure' } });
+  });
+
+  it('that cannot be read, or is too large to go through, cannot be told, so the typing ends; it is never "no password"', () => {
+    expect(intoPanel(10, 'inner.broken = True')).toMatchObject({ got: { term: 10 }, said: { error: UNTOLD, typed: 10 } });
+    expect(intoPanel(10, "inner.kids[:0] = [E('row', 'label')] * 5000; now[0] = secret")).toMatchObject({ got: { term: 10 }, said: { error: UNTOLD, typed: 10 } });
+    // A control that answers with no state at all, or that is not handed over, may be the password field.
+    for (const how of ['secret.mute = 99', 'inner.lost = 99']) expect(intoPanel(10, `now[0] = secret; ${how}`), how).toMatchObject({ got: { term: 10 }, said: { error: UNTOLD, typed: 10 } });
+    for (const setup of ['inner.broken = True', 'term.mute = 99', 'inner.lost = 99', "inner.kids[:0] = [E('row', 'label')] * 5000"]) expect(intoPanel(0, 'pass', setup), setup).toEqual({ got: {}, said: { trusted: true, error: 'what has the keyboard could not be told' } });
+  });
+});

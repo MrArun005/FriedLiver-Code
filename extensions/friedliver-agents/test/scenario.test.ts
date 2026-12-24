@@ -1183,20 +1183,34 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
     // A row names Delhi, its airport (Indira Gandhi) or DEL, or is a flight by its stops.
     const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && priced(n) && /delhi|\bDEL\b|indira gandhi|\bnonstop\b|\b\d stops?\b/i.test(n.name);
-    const row =
+    const choose = async () =>
       (await find(chrome, flightRow, { reads: 40, tries: 2, wait: 2000, what: 'a flight to choose' })) ??
       (flightRow(shown) ? shown : undefined) ??
       // A search's flight box can name no airport or stops: then the first result with a price that can be pressed.
       (await find(chrome, (n) => /^(button|link)$/.test(n.role) && priced(n), { reads: 20, tries: 1, what: 'a priced result to choose' }));
+    let row = await choose();
     if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
-    const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
+    const weighed = (id: string) => sys.prepare(parseCall('system_ui_act', { app: chrome, id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
+    let peek: Awaited<ReturnType<typeof weighed>>;
+    try {
+      peek = await weighed(row.id);
+    } catch (err) {
+      // Google's live page changed between the look and this (CI 51653789517). The answer says to read the window again, and
+      // so does this, once, as an agent does; a second time it fails.
+      if (!/not there any more/.test(String(err))) throw err;
+      mark('page-changed', { was: row.name.slice(0, 120) });
+      row = await choose();
+      if (!row) throw err;
+      peek = await weighed(row.id);
+    }
     mark('money-check', { text: peek.text.slice(0, 200), risk: peek.risk });
     let stopped = 'no booking or pay control was pressed; results only';
     if (peek.risk === 'money') {
       denyMoney = true;
       const before = await title(chrome);
       let ran = false;
-      await tool('system_ui_act', { app: chrome, id: row.id, action: 'press' }).then(() => (ran = true), (err) => mark('money-stop', { refused: String(err).slice(0, 200) }));
+      const { id } = row;
+      await tool('system_ui_act', { app: chrome, id, action: 'press' }).then(() => (ran = true), (err) => mark('money-stop', { refused: String(err).slice(0, 200) }));
       denyMoney = false;
       expect(ran, 'pressing a flight with a price ran without the person').toBe(false);
       expect(await title(chrome)).toBe(before);

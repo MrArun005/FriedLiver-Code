@@ -13,8 +13,8 @@ import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
 import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
-import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
-import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
+import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode, isMail } from '../shared/appControlMode';
+import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -26,7 +26,8 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
-import { deedsOf, outcome, type Outcome, type Seen } from '../shared/deeds';
+import { deedsOf, outcome, type Deed, type Outcome, type Seen } from '../shared/deeds';
+import { isSentFolder, isSubject, mailSteps, sameSite, SEND_WORDS, sentNotices, settleSent, type MailSend, type Shown } from '../shared/mailSent';
 import { admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
@@ -125,6 +126,8 @@ export interface ToolHost {
 export interface SystemHost {
   /** What the ids of a step are, as the window was last read for the agent, and that window's title (shared/deeds.ts). */
   named?(call: SystemCall): Seen;
+  /** One look at an app's window that leaves the agent's own reading of it as it is. */
+  glance?(app: string, signal: AbortSignal): Promise<{ window: string; title: string; nodes: readonly Shown[] } | undefined>;
   /** App control was stopped or taken over (SystemControl.stop): why, until the person allows the next action. */
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
@@ -238,6 +241,8 @@ const writtenSince = (file: string, ms: number): boolean => {
     return false;
   }
 };
+/** A mail app says that it sent within a second or so; the one look for it waits this long. */
+const SENT_LOOK_MS = 800;
 const SAVED_TEXT_MAX = 1024 * 1024;
 /** The text of a file, to find in it what an editor does not say it holds; undefined when it is no plain text, or a long one. */
 export const savedText = (file: string): string | undefined => {
@@ -306,18 +311,21 @@ export class BridgeRequests {
       if (isBrowserCall(call)) {
         const did = this.doneAndLeft(call, said);
         if (turn) noteOther(turn, call.tool, did.did, did.left, did.sent);
+        if (turn) return note(this.pageMail(turn, call, seen, said));
       } else if (turn) noteOther(turn, call.tool);
       return note(said);
     } catch (err) {
       // A step that was refused or failed is not done, whatever the turn ends with.
       const turn = this.turns.get(chatId);
-      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), isSystemCall(call) || isBrowserCall(call) ? deedsOf(call, this.seenBy(call)) : []);
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), isSystemCall(call) || isBrowserCall(call) ? deedsOf(call, this.seenBy(call)) : [], this.begun.has(call));
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }
   }
 
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
+  /** Steps that were begun: weighed, allowed, and handed to the app. */
+  private readonly begun = new WeakSet<BridgeCall>();
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
   private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
     const t = await target(call).catch(() => null);
@@ -538,6 +546,7 @@ export class BridgeRequests {
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
     if (web && !auto) web.expect.approved = true;
     if (web) await this.sameWeb(call, web);
+    this.begun.add(call);
     return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
   }
 
@@ -1038,6 +1047,10 @@ export class BridgeRequests {
     const turn = this.turns.get(meterKey);
     const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
     const began = Date.now();
+    const was = turn && sys.named?.(call);
+    // As it is now: what the window holds is read anew by the step.
+    const nodes = [...(was?.texts?.() ?? [])];
+    this.begun.add(call);
     try {
       text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected: () => redirected() || !!this.host.holding?.(), ...approved });
     } catch (err) {
@@ -1046,6 +1059,7 @@ export class BridgeRequests {
       throw err;
     }
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
+    if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(call, text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     else if (call.tool === 'system_ui_plan' && !!this.host.holding?.()) text += HELD_PLAN;
@@ -1070,6 +1084,65 @@ export class BridgeRequests {
     if (notes.length && this.notesStand(meterKey, notes.join('\n\n'))) return { text: `(FriedLiver's notes from before still apply. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's notes: ${whose}. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
+  }
+
+  /** How often each window of an app that mails said that one was sent, at most, at any look but the ones right after a send. */
+  private readonly notices = new Map<string, number>();
+  /** For each chat and app: what Sent held when it was last looked at, and the mails sent since. */
+  private readonly outgoing = new Map<string, { sent?: readonly Shown[]; since: MailSend[] }>();
+
+  /** In the built-in browser nothing tells the site's own words from a mail's: a Send there is asked for, and never confirmed. */
+  private pageMail(turn: TurnCheck, call: BrowserCall, seen: Seen | undefined, said: string): string {
+    if (call.tool !== 'browser_click') return said;
+    const app = 'the built-in browser';
+    const nodes = /\b(subject|betreff|objet|asunto|oggetto|assunto|onderwerp)\b/i.test(seen?.around?.() ?? '') ? [{ role: 'text field', name: 'Subject' }] : [];
+    const press: Deed = { app, kind: 'press', what: `press: ${seen?.on?.name || call.text || ''}`, say: '' };
+    if (!mailSteps(app, [press], { web: true, title: seen?.title ?? '', nodes }).length) return said;
+    (turn.sends ??= []).push({ app, what: deedsOf(call, this.seenBy(call))[0]?.what, at: Date.now(), state: 'asked' });
+    return `${SEND_WORDS.asked} ${said}`;
+  }
+
+  /**
+   * Whether a mail went out. After a step or a plan that sent one: what its own read shows, or else one more look a moment
+   * later. Later, only the Sent folder says so, when it is looked at. Nothing is ever sent again for this.
+   */
+  private async mailWent(chatId: string, turn: TurnCheck, call: SystemCall, step: { target: string; was?: Seen; nodes: readonly Shown[]; sent: readonly Deed[]; gated: boolean; began: number }, sys: SystemHost, text: string, signal: AbortSignal): Promise<string> {
+    const app = step.target.startsWith('app:') ? step.target.slice(4) : '';
+    const seen = 'app' in call && call.app ? sys.named?.(call) : undefined;
+    if (!seen || !app || !(isMail(app) || seen.web || isBrowserApp(app))) return text;
+    const { was } = step;
+    const sent = mailSteps(app, step.sent, { nodes: step.nodes, gated: step.gated, ...(was?.web ? { web: true } : {}), ...(was?.title === undefined ? {} : { title: was.title }), nameOf: (id) => was?.named(id)?.name || sys.controlSince?.('app' in call && call.app ? call.app : app, id, step.began)?.name });
+    const filled = call.tool === 'system_ui_plan' ? call.steps.findLast((s) => s.do === 'set_value' && isSubject(was?.named(s.id))) : undefined;
+    const subject = ((filled && 'value' in filled ? filled.value : undefined) ?? step.nodes.find(isSubject)?.value ?? '').trim();
+    const mails = sent.map((d): MailSend => ({ app, what: d.what, at: step.began, state: 'asked', ...(was?.window ? { window: was.window } : {}), ...(subject ? { subject } : {}) }));
+    const key = `${chatId} ${app}`;
+    const out = this.outgoing.get(key) ?? { since: [] };
+    if (mails.length || seen.title !== undefined) this.outgoing.set(key, out);
+    out.since.push(...mails);
+    if (mails.length) (turn.sends ??= []).push(...mails);
+    const look = (window: string | undefined, title: string, nodes: readonly Shown[]) => {
+      const said = window ? sentNotices(nodes, app) : 0;
+      const [last] = mails.slice(-1);
+      if (last) {
+        if (mails.length === 1 && window && window === last.window && (isMail(app) || sameSite(was?.title ?? '', title)) && said > (this.notices.get(window) ?? Infinity)) last.state = 'submitted';
+      } else if (window) this.notices.set(window, Math.max(said, this.notices.get(window) ?? 0));
+      if (!isSentFolder(title)) return;
+      settleSent(out.since, nodes, out.sent, Date.now());
+      out.sent = nodes;
+      out.since = out.since.filter((s) => s.state === 'asked');
+    };
+    // Without a title it was not read since the step.
+    if (seen.title !== undefined) look(seen.window, seen.title, [...(seen.texts?.() ?? [])]);
+    if (!mails.length) return text;
+    if (mails.some((m) => m.state === 'asked') && sys.glance && !sys.paused?.()) {
+      await new Promise((r) => setTimeout(r, SENT_LOOK_MS));
+      const now = await sys.glance('app' in call && call.app ? call.app : app, signal);
+      if (now) look(now.window, now.title, now.nodes);
+    }
+    const all = mails.every((m) => m.state === 'submitted');
+    // It is known to have gone after all: that press is no longer one that may not have worked.
+    if (all) turn.undone = turn.undone?.filter((d) => !(d.unsure && mails.some((m) => m.what === d.what)));
+    return `${SEND_WORDS[all ? 'submitted' : 'asked']} ${text}`;
   }
 
   /**
