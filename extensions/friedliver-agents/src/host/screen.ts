@@ -35,6 +35,8 @@ export interface ScreenDeps {
   look?(app: RunningApp): Promise<{ told: boolean; page: string }>;
   /** A click on a named control weighed as a press of it in its app's window (system.ts's `weighSpot`). */
   weigh?(app: RunningApp, o: { role: string; label: string; effect: Effect; suspected: UiRisk; page: string; opens?: boolean }): Promise<Decision & { question?: string }>;
+  /** Whether what runs under that name is a page of a browser's (system.ts's `asWeb`). */
+  web?(name: string, pid: number): Promise<boolean>;
   /** Where the pictures go: a fresh 0700 folder under it (the system's temp folder when not given). */
   base?: string;
   /** FriedLiver's own helper processes with windows (the pointer overlay): left out of pictures, refused as targets. */
@@ -51,7 +53,7 @@ const plain = (s: unknown, max: number): string => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
-const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name, process.platform) ? 'browser' : 'none');
+const appRisk = (name: string, web = false): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : web || isBrowserApp(name, process.platform) ? 'browser' : 'none');
 const isOurs = (name: string): boolean => /^friedliver\b/i.test(name.trim());
 
 export interface DisplayInfo {
@@ -81,7 +83,7 @@ interface ScreenUnder {
 }
 
 /** What is under a screen point once named, when FriedLiver may act there. */
-type Named = Required<Pick<ScreenUnder, 'pid' | 'app' | 'role' | 'name'>> & { area: boolean };
+type Named = Required<Pick<ScreenUnder, 'pid' | 'app' | 'role' | 'name'>> & { area: boolean; /** A page that a browser runs under a name of its own. */ web?: true };
 
 const PASSWORD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
@@ -229,7 +231,8 @@ export class ScreenControl {
     if (v.error) throw new Error(`The point could not be named: ${plain(v.error, 100)}`);
     if (v.secure) throw new Error(PASSWORD);
     if (!v.pid) throw new Error('Nothing FriedLiver can name is at that point (no app owns it). Take a new system_screen and point at something.');
-    return { pid: v.pid, app: plain(v.app ?? '', 80) || `process ${v.pid}`, role: plain(v.role ?? '', 40), name: plain(v.name ?? '', 120), area: v.area === true || !v.role };
+    const app = plain(v.app ?? '', 80) || `process ${v.pid}`;
+    return { pid: v.pid, app, ...((await this.d.web?.(app, v.pid)) ? { web: true as const } : {}), role: plain(v.role ?? '', 40), name: plain(v.name ?? '', 120), area: v.area === true || !v.role };
   }
 
   async preparePoint(call: ScreenPointerCall): Promise<Prepared> {
@@ -320,14 +323,14 @@ export class ScreenControl {
     // The risk: the app's own (secrets, a browser), the words of what is pressed, a security setting, and for a drag
     // into another app what the drop does there (an upload, an attachment). Moving the pointer presses nothing.
     const press = call.action === 'move' || call.action === 'scroll' ? 'none' : worse(controlRisk(at.name), settingsRisk(at.app, at.name));
-    let risk = worse(appRisk(at.app), press);
+    let risk = worse(appRisk(at.app, at.web), press);
     // An unnamed spot of a browser, a messaging app, the settings or a file manager that cannot be read: it may be the
     // button that pays, sends or deletes. Refused (system.ts gated).
-    const sight = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app, process.platform), isSettingsApp(at.app)) !== 'none' ? await this.d.look?.({ name: at.app, pid: at.pid }) : undefined;
+    const sight = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, appRisk(at.app, at.web) === 'browser', isSettingsApp(at.app)) !== 'none' ? await this.d.look?.({ name: at.app, pid: at.pid }) : undefined;
     const blind = sight?.told === false;
     if (blind) risk = worse(risk, 'caution');
     // On a page about paying or a loss, such a place may be the button that does it (system.ts has the same for a window).
-    const nameless = sight && !blind && isBrowserApp(at.app, process.platform) ? spotRisk(sight.page) : 'none';
+    const nameless = sight && !blind && appRisk(at.app, at.web) === 'browser' ? spotRisk(sight.page) : 'none';
     if (nameless !== 'none') {
       risk = worse(risk, nameless);
       text += ` on a page that says “${plain(sight!.page, 200)}”`;
@@ -339,15 +342,15 @@ export class ScreenControl {
     if (/^(click|double_click|drag)$/.test(call.action) && !blind && nameless === 'none' && this.d.weigh) {
       const w = await this.d.weigh({ name: at.app, pid: at.pid } as RunningApp, { role: at.role, label: at.name, effect: effectOf(call.effect), suspected: risk, page: '', opens: call.action === 'double_click' });
       if (!(w.unsaid && pointer)) {
-        risk = worse(risk === 'secrets' ? risk : appRisk(at.app), w.risk);
+        risk = worse(risk === 'secrets' ? risk : appRisk(at.app, at.web), w.risk);
         if (w.question) text += ` in a dialog that says “${plain(w.question, 200)}”`;
         if (w.said) why = 'The agent says this step cannot be taken back: you decide.';
         else if (w.unsaid) why = 'Nothing says what this step does: you decide.';
       }
     }
     if (end) {
-      const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), isBrowserApp(end.app, process.platform));
-      risk = worse(worse(risk, appRisk(end.app)), drop);
+      const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), appRisk(end.app, end.web) === 'browser');
+      risk = worse(worse(risk, appRisk(end.app, end.web)), drop);
       if (drop === 'caution' && shellKey(at.app) !== shellKey(end.app)) why = `Dropping into ${end.app} can attach or upload what is dragged, which FriedLiver cannot check against what you asked: you decide.`;
     }
     const expected = JSON.stringify({ pid: at.pid, role: at.role, name: at.name, ...(end ? { endPid: end.pid, endRole: end.role, endName: end.name } : {}) });
@@ -464,7 +467,7 @@ export class ScreenControl {
   }
 
   prepareOcr(app: RunningApp): Prepared {
-    const risk = appRisk(app.name);
+    const risk = appRisk(app.name, app.web);
     return {
       tool: 'system_ui_read',
       target: `app:${app.name}`,

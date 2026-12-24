@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isBrowserApp, type KeyCombo } from '../shared/system';
-import type { ActedOn, Inspected } from './transaction';
+import type { ActedOn, Inspected, Seen } from './transaction';
 
 // ---- Websites under a name of their own ----
 
@@ -88,4 +88,26 @@ export function pasting(copied: Copied | undefined, o: { app: string; site?: str
       ...(o.site ? [`Last site FriedLiver saw there: ${o.site}`] : []),
     ],
   };
+}
+
+// ---- A downloaded file dragged onto a page of the same browser ----
+
+const FILE_NAME = /[^\s/\\.][^/\\]*\.(pdf|docx?|xlsx?|pptx?|od[tsp]|pages|numbers|key|rtf|txt|md|csv|tsv|json|xml|ya?ml|log|png|jpe?g|gif|webp|heic|svg|bmp|tiff?|psd|mp[34]|m4[av]|mov|avi|mkv|wav|flac|zip|gz|tgz|tar|7z|rar|dmg|pkg|exe|msi|apk|deb|rpm|iso|epub|ics|vcf|eml|p12|pfx|pem|kdbx|sqlite|db|py|js|ts|sh|html?)(?![\w.])/i;
+/**
+ * Whether a drag that begins in a browser takes a file along: an entry of its downloads, in its own window or on its downloads
+ * page. What a page shows is its own (a card on a board, a slider), whatever it is called; where the start is not told, only
+ * what is named like a file. `apart`: it may end in another of the browser's windows.
+ */
+export function dragsDownload(nodes: readonly Seen[], on: ActedOn, apart: boolean): boolean {
+  if (/^(tab|tabs|slider|scroll ?bar|window)$/.test(on.role)) return false;
+  const name = on.name.trim();
+  const all = nodes.filter((n) => (on.id ? n.id === on.id && n.role === on.role : !!name && n.role === on.role && n.name.trim() === name));
+  const page = nodes.find((n) => /^(web page|web area)$/.test(n.role));
+  const within = (n: Seen, top: Seen) => n.id.startsWith(`${top.id}.`);
+  if (page && all.length && all.every((n) => n === page || within(n, page))) {
+    // The browser's own list of downloads is a page too, at an address no site has: from there a file goes to another window.
+    return apart && nodes.some((n) => !within(n, page) && /^(chrome|edge|brave|vivaldi|opera|about|arc):\/{0,2}downloads\b/i.test((n.value ?? '').trim()));
+  }
+  const listed = all.some((n) => nodes.some((k) => within(n, k) && /\bdownloads?\b/i.test(k.name)) || /\bdownload(s|ed)?\b/i.test(n.name));
+  return FILE_NAME.test(name) || (listed && !/^(button|link|menu item)$/.test(on.role));
 }

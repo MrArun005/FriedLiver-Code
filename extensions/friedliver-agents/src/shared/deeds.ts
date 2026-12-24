@@ -68,6 +68,8 @@ export interface Seen {
   place?(on: Control): string | undefined;
   /** A mark of all the window says and holds, but for what is in the field written to; undefined when that is not known whole. */
   around?(on?: Control, writes?: boolean): string | undefined;
+  /** The app is a page that a browser runs under a name of its own. */
+  web?: boolean;
   /** A dialog is what is in front. */
   dialog?: boolean;
   /** What FriedLiver took the step to risk, once it was weighed: more than its name says ("OK" under "Send the mail?"). */
@@ -102,14 +104,14 @@ const deed = (d: Omit<Deed, 'where' | 'around'>, where: Where): Deed => ({ ...d,
 const BROWSER = 'the built-in browser';
 const talks = (app: string, on?: Control): boolean => isMessaging(app) || isMail(app) || (!!on && namesComposer(on.name));
 /** Where a control that is not known may send, pay or delete; in a sheet or a drawing its number was out of date, and nothing was there. */
-const risky = (app: string): boolean => talks(app) || isFileManager(app) || isDangerousApp(app) || isBrowserApp(app) || app === BROWSER;
+const risky = (app: string, web = false): boolean => web || talks(app) || isFileManager(app) || isDangerousApp(app) || isBrowserApp(app) || app === BROWSER;
 /** What it is not known to be may be anything. */
 const FINAL_NAME = /\b(upload|archive|sign|publish|invite|share|everyone|anyone|submit|post)\b/i;
 /** "Replace all" and "Overwrite" can be undone in an editor; where mails, files or pages are, what warns is not looked at closer. */
-const final = (name: string, app: string): boolean => /^(money|send)$/.test(controlRisk(name)) || isDeletion(name) || FINAL_NAME.test(name) || (risky(app) && controlRisk(name) !== 'none');
+const final = (name: string, app: string, web = false): boolean => /^(money|send)$/.test(controlRisk(name)) || isDeletion(name) || FINAL_NAME.test(name) || (risky(app, web) && controlRisk(name) !== 'none');
 const finalClick = (name: string): boolean => !name || final(name, BROWSER);
 /** It was weighed as one that sends, pays or cannot be undone, whatever its name. */
-const weighed = (seen: Seen, app: string): boolean => seen.risk === 'money' || seen.risk === 'send' || (seen.risk === 'caution' && risky(app));
+const weighed = (seen: Seen, app: string): boolean => seen.risk === 'money' || seen.risk === 'send' || (seen.risk === 'caution' && risky(app, seen.web));
 /** "OK" and "Yes" where a page, a mail or a list of files asks. */
 const AGREES = /^(ok|okay|yes|continue|confirm|allow|accept|agree|proceed|next|done|finish|apply|open|choose|select)$/i;
 const titleOf = (seen: Seen): { title?: string } => (seen.title === undefined ? {} : { title: titled(seen.title) });
@@ -121,7 +123,7 @@ function ofKeys(app: string, text: string, seen: Seen): Deed[] {
   if (k?.key === 's' && (mods.join() === 'ctrl' || mods.join() === 'cmd')) return [deed({ app, kind: 'save', what: 'save', ...titleOf(seen), say: 'saving' }, inWindow(seen))];
   const what = k ? [...mods, k.key].join('+') : same(text);
   // Return sends a message; Delete, in a list of files or mails, deletes.
-  const presses = !!k && (k.key === 'return' || k.key === 'space') && !!seen.on && /button|item|link/.test(seen.on.role) && final(seen.on.name, app);
+  const presses = !!k && (k.key === 'return' || k.key === 'space') && !!seen.on && /button|item|link/.test(seen.on.role) && final(seen.on.name, app, seen.web);
   const is = !k || presses || (weighed(seen, app) && (k.key === 'return' || k.key === 'space' || !!k.mods.length)) || sendsByKey(k, app) || (isMail(app) && sendsByKey(k, 'WhatsApp')) || (k.key === 'return' && talks(app, seen.on)) || (/^(delete|forwarddelete|backspace)$/.test(k.key) && (isFileManager(app) || isMail(app)));
   return [deed({ app, kind: 'keys', what, ...grave(is), say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
 }
@@ -133,7 +135,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
     const place = on && seen.place?.(on);
     return [deed({ app, kind: 'save', what: 'save', button: true, ...(seen.dialog ? { dialog: true } : {}), ...titleOf(seen), say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
   }
-  const is = weighed(seen, app) || final(name, app) || (risky(app) && (!name || AGREES.test(name)));
+  const is = weighed(seen, app) || final(name, app, seen.web) || (risky(app, seen.web) && (!name || AGREES.test(name)));
   const says = /^(button|menu item)$/.test(on?.role ?? '') && !!name && !AGREES.test(name) && !backsOut(name) && !/^(close|back|forward|minimi[sz]e|maximi[sz]e|restore)$/i.test(name);
   return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
 }
@@ -144,7 +146,7 @@ function ofWrite(app: string, text: string, on: Control | undefined, seen: Seen,
   const where = at(seen, on, true);
   const field = `${words.length} character${words.length === 1 ? '' : 's'}`;
   return [
-    ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, ...grave(talks(app, on) || (isBrowserApp(app) && !on?.name)), ...(on?.name ? { field: same(on.name) } : {}), ...titleOf(seen), say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
+    ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, ...grave(talks(app, on) || ((seen.web || isBrowserApp(app)) && !on?.name)), ...(on?.name ? { field: same(on.name) } : {}), ...titleOf(seen), say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
     ...(typed && /[\r\n]\s*$/.test(text) ? [deed({ app, kind: 'keys' as const, what: 'return', ...grave(talks(app, on)), say: 'pressing return', ...(words ? { joined: true as const } : {}) }, where)] : []),
   ];
 }
@@ -207,7 +209,7 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
       if (call.action === 'scroll') return [deed({ app, kind: 'other', what: place, say: 'a scroll' }, inWindow(seen))];
       const how = call.action === 'click' ? 'press' : call.action;
       // With no name there, only the very same place of the same window is the same.
-      return seen.on?.name ? ofPress(app, how, seen.on, seen, say) : [deed({ app, kind: 'press', what: place, ...grave(risky(app)), say }, inWindow(seen))];
+      return seen.on?.name ? ofPress(app, how, seen.on, seen, say) : [deed({ app, kind: 'press', what: place, ...grave(risky(app, seen.web)), say }, inWindow(seen))];
     }
     case 'system_open':
       // A file's name may be another's but for its case.
