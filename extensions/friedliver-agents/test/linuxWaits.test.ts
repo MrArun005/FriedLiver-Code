@@ -319,3 +319,37 @@ print(json.dumps(h.spent()))`);
     expect(spent('')).toBe(false);
   });
 });
+
+describe.runIf(python)('a window that reads as it did before the step', () => {
+  /** `held_still` with a still picture; the step's effect shows in the controls after `late` seconds. */
+  const after = (late: number, asBefore: string) =>
+    py(`
+began = time.time()
+def read():
+    time.sleep(0.02)
+    return (['dialog'] if time.time() - began > ${late} else ['same']), False
+h.drew = lambda a, b: a != b
+nodes, cut = h.held_still(read, 1.5, time.time() + 12, lambda: (1,), ${asBefore})
+print(json.dumps({'nodes': nodes, 's': time.time() - began}))`) as { nodes: string[]; s: number };
+
+  it('is watched a little longer, as what the step does may still be on its way', () => {
+    expect(after(0.25, "lambda now: now == ['same']").nodes).toEqual(['dialog']);
+    const r = after(9, "lambda now: now == ['same']");
+    expect(r.nodes).toEqual(['same']);
+    expect(r.s).toBeGreaterThanOrEqual(0.35);
+    expect(r.s).toBeLessThan(0.7);
+  });
+
+  it('is not waited for so once it reads differently: it held still, and two reads agree', () => {
+    const r = after(-1, "lambda now: now == ['same']");
+    expect(r.nodes).toEqual(['dialog']);
+    expect(r.s).toBeGreaterThanOrEqual(0.12);
+    expect(r.s).toBeLessThan(0.34);
+  });
+
+  it('is told by all its controls but for which of them has the keyboard', () => {
+    expect(py(`
+a = [{'id': '0', 'role': 'button', 'name': 'OK'}]
+print(json.dumps([h.mark_of(a) == h.mark_of([{**a[0], 'focused': True}]), h.mark_of(a) == h.mark_of([{**a[0], 'disabled': True}]), h.mark_of(a) == h.mark_of([{**a[0], 'name': 'Ok'}])]))`)).toEqual([true, false, false]);
+  });
+});
