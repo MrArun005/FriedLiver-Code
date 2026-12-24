@@ -532,7 +532,27 @@ async function until<T>(get: () => T | Promise<T>, ok: (v: T) => boolean, ms = 1
 
 // ---- Test pages, served on 127.0.0.1: every press reaches the server ----
 
+/** As React keeps a controlled field: listens at the root, takes an input only when the value differs from the one it tracks, and writes its own state back. */
+const PROBE_REACT = `const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); let tracked = '';
+Object.defineProperty(f, 'value', { configurable: true, get() { return own.get.call(this); }, set(v) { tracked = '' + v; own.set.call(this, v); } });
+document.body.addEventListener('input', () => { const v = own.get.call(f); if (v === tracked) return; tracked = v; q.push({ t: Date.now(), e: 'onChange' }); f.value = v; });`;
+/** A field that has the keyboard and tells the server every key and input event it gets. */
+function probePage(field: string, more = ''): string {
+  return `<!doctype html><meta charset="utf-8"><title>FL probe</title><body>${field}<script>
+const f = document.getElementById('f'), q = []; f.focus(); addEventListener('focus', () => f.focus());
+for (const n of ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionend']) document.addEventListener(n, (e) => q.push({ t: Date.now(), e: n, k: e.key, c: e.code, kc: e.keyCode, d: e.data, i: e.inputType }), true);
+${more}
+setInterval(() => { if (q.length) fetch('/hit/ev?' + encodeURIComponent(JSON.stringify({ q: q.splice(0, 30), text: 'value' in f ? f.value : f.textContent })), { method: 'POST' }); }, 100);
+</script></body>`;
+}
 const PAGES: Record<string, string> = {
+  '/probe-plain.html': probePage('<input id="f" aria-label="Probe" style="width:480px">'),
+  '/probe-editor.html': probePage('<div id="f" contenteditable="true" aria-label="Probe" style="width:480px;min-height:60px;border:1px solid"></div>'),
+  '/probe-react.html': probePage('<input id="f" aria-label="Probe" style="width:480px">', PROBE_REACT),
+  '/probe-count.html': `<!doctype html><title>FL probe</title><body><input id="f" aria-label="Probe" style="width:480px"><script>
+const f = document.getElementById('f'); f.focus(); addEventListener('focus', () => f.focus()); let was = -1;
+setInterval(() => { if (f.value.length !== was) { was = f.value.length; fetch('/hit/len?' + was, { method: 'POST' }); } }, 100);
+</script></body>`,
   '/canvas.html': `<!doctype html><title>FL canvas</title><body style="margin:0;background:#fff"><canvas id="c" width="640" height="360" aria-hidden="true"></canvas><script>
 const c = document.getElementById('c'), g = c.getContext('2d');
 function button(x, y, w, h, text) { g.fillStyle = '#2b6cb0'; g.fillRect(x, y, w, h); g.fillStyle = '#fff'; g.font = 'bold 30px Arial'; g.fillText(text, x + 24, y + 42); }
@@ -2373,5 +2393,139 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
         return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('open'));
       }, [EDITOR_PROC]);
     }
+  }
+
+  // ---- A probe, never merged: keys addressed to Edge's own window beside SendInput's ----
+
+  if (WIN) {
+    const PROBE = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public static class FlProbe {
+  [StructLayout(LayoutKind.Sequential)] public struct Ki { public ushort Vk, Scan; public uint Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct Mi { public int Dx, Dy; public uint Data, Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct Un { [FieldOffset(0)] public Mi Mouse; [FieldOffset(0)] public Ki Key; }
+  [StructLayout(LayoutKind.Sequential)] public struct In { public uint Type; public Un U; }
+  [StructLayout(LayoutKind.Sequential)] public struct Rc { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] public struct Gui { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public Rc Rect; }
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, In[] i, int size);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref Gui g);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char c);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint c, uint t);
+  static long Now() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
+  static IntPtr target;
+  public static string Target() {
+    var fg = GetForegroundWindow(); uint p; uint t = GetWindowThreadProcessId(fg, out p);
+    var g = new Gui(); g.Size = Marshal.SizeOf(typeof(Gui)); GetGUIThreadInfo(t, ref g); target = g.Focus;
+    var c = new StringBuilder(128); GetClassNameW(target, c, 128); var top = new StringBuilder(128); GetClassNameW(fg, top, 128);
+    return "target|" + Process.GetProcessById((int)p).ProcessName + "|" + top + "|" + c + "|" + (target == fg ? "the window itself" : "a child");
+  }
+  static void Post(uint m, int w, long l) { PostMessageW(target, m, new IntPtr(w), new IntPtr(l)); }
+  public static void One(string mode, char ch) {
+    if (mode == "SendInput") {
+      var i = new In[2]; i[0].Type = 1; i[1].Type = 1; i[0].U.Key.Scan = ch; i[0].U.Key.Flags = 4; i[1].U.Key.Scan = ch; i[1].U.Key.Flags = 6;
+      SendInput(2, i, Marshal.SizeOf(typeof(In))); return;
+    }
+    short vk = mode == "vk" ? VkKeyScanW(ch) : (short)-1;
+    if (vk != -1 && (vk & 0xFF00) == 0) { long scan = (long)MapVirtualKeyW((uint)vk, 0) << 16; Post(0x100, vk, 1 | scan); Post(0x101, vk, 0xC0000001L | scan); return; }
+    if (mode != "char") Post(0x100, 0xE7, 1);
+    Post(0x102, ch, 1);
+    if (mode != "char") Post(0x101, 0xE7, 0xC0000001L);
+  }
+  public static void Each(string[] modes, string[] texts) {
+    foreach (var m in modes) foreach (var x in texts) {
+      Console.WriteLine("did|" + m + "|" + x + "|" + Now()); foreach (char c in x) One(m, c); Thread.Sleep(450);
+    }
+    Console.WriteLine("end|" + Now());
+  }
+  public static void Many(string mode, int n) {
+    Console.WriteLine("start|" + Now()); for (int i = 0; i < n; i++) { One(mode, (char)('a' + i % 26)); Thread.Sleep(10); } Console.WriteLine("end|" + Now());
+  }
+}
+'@
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$t = [FlProbe]::Target(); [Console]::WriteLine($t)
+if ($t -notmatch '\|msedge\|') { exit 0 }
+if ($env:FL_MANY) { [FlProbe]::Many($env:FL_MODE, [int]$env:FL_MANY) }
+else { [FlProbe]::Each(@('SendInput', 'char', 'packet', 'vk'), @('a', [string][char]0xE9, [string][char]0x6F22, [char]::ConvertFromUtf32(0x1F600))) }`;
+    // Not ps(): the page's reports and the prompt need this process free meanwhile.
+    const probe = (env: Record<string, string> = {}) =>
+      new Promise<string>((done, failed) => {
+        const child = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(PROBE)], { env: { ...process.env, ...env }, windowsHide: true });
+        const parts: Buffer[] = [];
+        child.stdout.on('data', (d: Buffer) => parts.push(d));
+        child.stderr.on('data', (d: Buffer) => parts.push(d));
+        child.on('error', failed);
+        child.on('close', () => {
+          const out = Buffer.concat(parts).toString('utf8');
+          if (/^\W*target\|msedge\|/m.test(out) && /^end\|/m.test(out)) done(out);
+          else failed(new Error(`the probe did not run: ${out.slice(0, 600)}`));
+        });
+      });
+    const inFront = async (a: Agent) => {
+      await a.do({ tool: 'system_focus', app: BROWSER });
+      await until(front, (f) => /msedge/i.test(f), 5000);
+      await sleep(500);
+    };
+    task('probe', 'wintype probe: keys addressed to the page beside SendInput', async (a) => {
+      const report: Record<string, unknown> = {};
+      for (const field of ['plain', 'editor', 'react']) {
+        await showPage(`/probe-${field}.html`);
+        await inFront(a);
+        const from = site.hits.length;
+        const out = await probe();
+        await sleep(800);
+        const batches = site.hits.slice(from).filter((h) => h.startsWith('ev?')).map((h) => JSON.parse(h.slice(3)) as { q: { t: number; e: string; k?: string; c?: string; kc?: number; d?: string | null; i?: string }[]; text: string });
+        const events = batches.flatMap((b) => b.q);
+        const did = [...out.matchAll(/^did\|(.+?)\|(.+?)\|(\d+)/gm)].map((m) => ({ mode: m[1], ch: m[2], t: Number(m[3]) }));
+        const target = /target\|.*/.exec(out)?.[0].trim();
+        a.log(`PROBE ${field} ${target}`);
+        const rows = did.map((d, i) => {
+          const mine = events.filter((e) => e.t >= d.t && e.t < (did[i + 1]?.t ?? Infinity));
+          const said = mine.map((e) => e.e + (e.e.startsWith('key') ? `(${e.k},${e.c || '-'},${e.kc})` : e.d !== undefined && e.d !== null ? `(${e.d},${e.i ?? ''})` : '')).join(' ');
+          a.log(`PROBE ${field} | ${d.mode} | ${d.ch} | ${said || 'nothing'}`);
+          return { ...d, said };
+        });
+        a.log(`PROBE ${field} text at the end: ${batches.at(-1)?.text}`);
+        report[field] = { target, rows, text: batches.at(-1)?.text };
+        quit([BROWSER_PROC]);
+        await sleep(1000);
+      }
+      await showPage('/probe-count.html');
+      const len = () => Number(site.hits.filter((h) => h.startsWith('len?')).at(-1)?.slice(4) ?? 0);
+      const tries: string[] = [];
+      for (let n = 0; n < 8; n++) {
+        await inFront(a);
+        const mode = ['packet', 'char', 'vk'][n % 3];
+        const prompt = windowsPrompt();
+        try {
+          await prompt.ready;
+          const before = len();
+          const typing = probe({ FL_MODE: mode, FL_MANY: '400' });
+          typing.catch(() => undefined);
+          // Under way: the page has some of it (or the probe is over, for keys that never arrive).
+          await Promise.race([until(len, (l) => l > before + 20, 8000), typing.catch(() => '')]);
+          const atShow = len();
+          prompt.show();
+          const up = await prompt.up;
+          const out = await typing;
+          await sleep(700);
+          const [start, end] = [/^start\|(\d+)/m, /^end\|(\d+)/m].map((re) => Number(re.exec(out)?.[1] ?? 0));
+          const got = await prompt.read();
+          tries.push(`${mode}: ${got} in the prompt; up ${up ? up - start : 'never'} ms after the start of ${end - start} ms; the page has ${len() - before} of 400 (${atShow - before} when the prompt was asked for)`);
+        } catch (err) {
+          tries.push(`${mode}: not measured in the prompt; ${String(err).slice(0, 200)}`);
+        } finally {
+          await prompt.close();
+        }
+        a.log(`PROBE takeover ${n + 1} ${tries.at(-1)}`);
+      }
+      writeFileSync(path.join(OUT, 'probe-wintype.json'), JSON.stringify({ ...report, tries }, null, 1));
+      return `takeover: ${tries.map((t) => t.split(' in the')[0]).join(', ')}`;
+    }, [BROWSER_PROC]);
   }
 });
