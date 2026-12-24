@@ -2288,7 +2288,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }
   }
   async function openDocument(a: Agent, name: string): Promise<void> {
-    await a.do({ tool: 'system_open', path: file(name, '') });
+    // An empty file is of no kind on Linux (application/x-zerosize), and no editor opens it (CI 51594087275).
+    await a.do({ tool: 'system_open', path: file(name, LINUX ? '\n' : '') });
     // The editor's first start on a machine can take long (Linux CI: over 2.5 s, "isn't running"): until its window shows.
     if (LINUX && !(await until(windowsNow, (w) => w.includes(name), 60_000)).includes(name)) throw new Error(`${EDITOR} showed no window of ${name} within 60 s of being opened`);
     await sleep(LINUX ? 1000 : 2500);
