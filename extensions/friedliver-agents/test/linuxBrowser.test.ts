@@ -81,12 +81,16 @@ class C:
     def grab_focus(self): held['focus'] = True; return True
 class E:
     def get_component_iface(self): return C()
+    def clear_cache_single(self): pass
 def x(*args, **k):
+    if args[1] == 'getactivewindow': return subprocess.CompletedProcess(args, 0, '5', '')
     ran.append(' '.join(args))
-    if args[1] == 'type': held['text'] = args[-1]
-    if args[-1] == 'Delete': held['text'] = ''
+    if args[-1] in ('ctrl+a', 'Delete'): held['text'] = ''
     return subprocess.CompletedProcess(args, 0, '', '')
-h.x, h.WORKER = x, True
+class T:
+    def type(self, ch, delay): ran.append('type ' + ch); held['text'] += ch; return True
+    def close(self): pass
+h.x, h.WORKER, h.Typist, h.xlib, h.window_pid = x, True, T, lambda: None, lambda w: 7
 h.has = lambda e, name, st=None: held['focus']
 h.text_of = lambda e: held['text']
 ${over}
@@ -103,13 +107,20 @@ describe.skipIf(!python)("a page's field filled by keys", () => {
     const r = fill('Mia Li');
     expect(r).toMatchObject({ ok: true, error: '' });
     expect(r.ran[0]).toMatch(/ctrl\+a$/);
-    expect(r.ran[1]).toMatch(/type .* -- Mia Li$/);
+    // One character at a time: the keyboard is looked at before each.
+    expect(r.ran.slice(1)).toEqual([...'Mia Li'].map((ch) => `type ${ch}`));
     expect(fill('').ok).toBe(true);
   });
 
   it('gets no key when it does not have the keyboard, nor for a text with a line break (Return may send)', () => {
     expect(fill('a\nb')).toMatchObject({ ok: false, ran: [], error: expect.stringMatching(/Return/) });
     expect(fill('a', 'h.has = lambda e, name, st=None: False')).toMatchObject({ ok: false, ran: [], error: expect.stringMatching(/did not take the keyboard/) });
+  });
+
+  it('gets no more keys once another field has the keyboard', () => {
+    const r = fill('Mia Li', "h.has = lambda e, name, st=None: held['focus'] and 'type a' not in ran");
+    expect(r).toMatchObject({ ok: false, error: 'another field took the keyboard, so typing stopped after 3 of 6 characters: the text is not all typed' });
+    expect(r.ran.slice(1)).toEqual(['type M', 'type i', 'type a']);
   });
 
   it('is not said to be filled when it holds something else afterwards', () => {

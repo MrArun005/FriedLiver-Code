@@ -192,3 +192,234 @@ print(json.dumps(h.menus_over(5)))
     expect(over([9, 701, 50, false], [10, 702, 50, true]), 'another window over it').toBe(false);
   });
 });
+
+/**
+ * Typing with the desktop stood in for: window 5 (process 7) has the keyboard, and `at` (Python, run after each key with
+ * `n`, how many were sent) changes what has it. `lib`: libX11's answers, which `Keyboard` asks directly.
+ */
+const typed = (text: string, at: string, setup = '') =>
+  py(`
+import io, contextlib
+now = {'active': 5, 'focus': [51, 5, 90], 'popup': False, 'grab': False, 'mine': False, 'within': '', 'mods': False, 'slip': None}
+pids = {5: 7, 6: 7, 51: None, 90: None, 8: 9}
+sent, asked = [], []
+class Lib:
+    root = 1
+    def children(self, w): return (0, [90, *([6] if now['popup'] else [])])
+    def focus_chain(self): return now['focus']
+    # X says only that some program has every key; whether it is the app's own (its open list) is told by a key that reaches it.
+    def grabbed(self, w=None): return now['grab']
+    def listen(self, w): return {'to': w}
+    def reaches(self, ear): return now['mine']
+    # As the helper had them before (21b5d24), so that these tests can be run on it.
+    def watch_mapped(self): pass
+    def mapped(self): return []
+    def prop(self, w, name): return ('WINDOW', 32, [now['active']])
+    def keyboard(self): return {**{ord(c): (ord(c), False) for c in 'abcdefghijklmnopqrstuvwxyz '}, 0xFFE1: (50, False), ord('A'): (ord('a'), True)}
+    # No key to spare for a character on none, unless now['spare']: then xdotool types it.
+    def bind(self, sym): return sym if now.get('spare') else None
+    def unmodified(self): return not now['mods']
+    def alone(self, yes):
+        # What another program did between the last look and the server being held.
+        if yes and now['slip']:
+            now['slip'], change = None, now['slip']
+            now.update(change)
+    def strike(self, codes, down=True):
+        if down:
+            sent.append(''.join('⇧' if c == 50 else chr(c) for c in codes))
+            after()
+class T:
+    def type(self, ch, delay): sent.append('xdotool ' + ch); after(); return True
+    def close(self): pass
+def after():
+    n = len(sent)
+    ${at || 'pass'}
+lib = Lib()
+h.WORKER, h.Typist, h.xlib = True, T, lambda: lib
+h.active_window, h.window_pid, h.stacking = lambda: now['active'], lambda w: pids.get(w), lambda: [5]
+h.geometry = lambda w: {'x': 0, 'y': 0, 'width': 9, 'height': 9}
+${setup}
+kb = h.Keyboard(7, lambda: asked.append(1) or now['within'])
+said = io.StringIO()
+try:
+    with contextlib.redirect_stdout(said): h.type_text(${JSON.stringify(text)}, kb, 0)
+except h.Finished: pass
+print(json.dumps({'sent': sent, 'asked': len(asked), 'error': json.loads(said.getvalue() or '{}').get('error', '')}))
+`) as { sent: string[]; asked: number; error: string };
+const stopped = (why: string, n: number, of: number) => `${why}, so typing stopped after ${n} of ${of} characters: the text is not all typed`;
+
+describe.skipIf(!python)('a prompt that comes up while text is typed on Linux', () => {
+  it('gets none of it: what has the keyboard is looked at before every character', () => {
+    expect(typed('hello', '')).toMatchObject({ sent: [...'hello'], error: '' });
+    const other = stopped('another window took the keyboard', 2, 5);
+    expect(typed('hello', "if n == 2: now['active'] = 8"), 'another window in front').toMatchObject({ sent: ['h', 'e'], error: other });
+    expect(typed('hello', "if n == 2: now['active'] = 6"), "another window of the app's own").toMatchObject({ sent: ['h', 'e'], error: other });
+    expect(typed('hello', "if n == 2: now['focus'] = [8]"), 'the keyboard alone, with the window still the active one').toMatchObject({ sent: ['h', 'e'], error: other });
+    expect(typed('hello', "if n == 2: now['focus'] = []"), 'nothing').toMatchObject({ sent: ['h', 'e'], error: other });
+    expect(typed('hello', "if n == 2: now['grab'] = True"), 'every key taken by a grab, by a window that was there before').toMatchObject({ sent: ['h', 'e'], error: other });
+    expect(typed('hello', "if n == 2: now['within'] = kb.PASSWORD"), 'a password field of the same window').toMatchObject({ sent: ['h', 'e'], error: stopped('a password field took the keyboard', 2, 5) });
+    expect(typed('hello', '', "now['grab'] = True"), 'taken before the first').toMatchObject({ sent: [], error: stopped('another window took the keyboard', 0, 5) });
+  });
+
+  it('that comes up after the last look, before the key, gets none of it either', () => {
+    for (const change of ["{'active': 8, 'focus': [8]}", "{'focus': [8]}", "{'grab': True}"]) {
+      // The app is asked once more first, so the change comes after that look too.
+      expect(typed('hello', `if n == 2: now['slip'] = ${change}`), change).toMatchObject({ sent: ['h', 'e'], error: stopped('another window took the keyboard', 2, 5) });
+    }
+  });
+
+  it("goes on into the app's own open list, but not where a tooltip of the app hides that another program has the keys", () => {
+    expect(typed('hello', "if n == 2: now.update(popup=True, grab=True, mine=True)")).toMatchObject({ sent: [...'hello'], error: '' });
+    const none = { sent: [], error: stopped('another window took the keyboard', 0, 5) };
+    expect(typed('hello', '', 'now.update(popup=True, grab=True)'), 'there before').toMatchObject(none);
+    expect(typed('hello', '', 'now.update(popup=True, grab=True)\nLib.listen = lambda self, w: None'), 'X cannot say who').toMatchObject(none);
+    expect(typed('hello', "if n == 2: now.update(popup=True, grab=True)")).toMatchObject({ sent: ['h', 'e'] });
+  });
+
+  it('stops it where what has the keyboard cannot be told', () => {
+    expect(typed('hello', "if n == 2: del now['active']")).toMatchObject({ sent: ['h', 'e'], error: stopped('what has the keyboard could not be told', 2, 5) });
+  });
+
+  it('is looked for the same way before what only xdotool can type', () => {
+    expect(typed('aAé', '')).toMatchObject({ sent: ['a', '⇧a', 'xdotool é'], error: '' });
+    expect(typed('aé', '', "now['spare'] = True")).toMatchObject({ sent: ['a', String.fromCharCode(0xe9)], error: '' });
+    expect(typed('ab', '', "now['mods'] = True"), 'a key held down').toMatchObject({ sent: ['xdotool a', 'xdotool b'], error: '' });
+    expect(typed('éüß', "if n == 2: now['active'] = 8")).toMatchObject({ sent: ['xdotool é', 'xdotool ü'], error: stopped('another window took the keyboard', 2, 3) });
+  });
+
+  /** `within` answers only after `s` seconds. */
+  const slow = (s: number, most = 30) => `own = h.Keyboard.lost\ndef lost(kb):\n    kb.within, kb.most = lambda: time.sleep(${s}) or now['within'], ${most}\n    return own(kb)\nh.Keyboard.lost = lost`;
+  it('is asked of a slow app before every character too', () => {
+    expect(typed('hello', '', slow(0.03))).toMatchObject({ sent: [...'hello'], error: '' });
+    expect(typed('hello there', "if n == 2: now['within'] = kb.PASSWORD", slow(0.03))).toMatchObject({ sent: ['h', 'e'], error: stopped('a password field took the keyboard', 2, 11) });
+  });
+
+  it('is typed nothing into, or no more, where the app takes too long to say', () => {
+    const late = 'the app takes too long to say what has the keyboard';
+    expect(typed('hello there', '', slow(0.05, 0.2)), 'before the first').toMatchObject({ sent: [], error: stopped(late, 0, 11) });
+    const later = typed('hello there', "if n == 2: kb.spent = 99", slow(0.001));
+    expect(later).toMatchObject({ sent: ['h', 'e'], error: stopped(late, 2, 11) });
+  });
+
+  it('gets no single key', () => {
+    const key = (change: string) => (typed('', '', `kb = h.Keyboard(7)\nnow.update(${change})\nlib.l = type('L', (), {'XStringToKeysym': type('F', (), {'__call__': lambda s, n: ord('a')})()})()\nlib.c = __import__('ctypes')\nsent.append(repr(kb.key('a')))`) as { sent: string[] }).sent;
+    expect(key('')).toEqual(['a', "('', True)"]);
+    expect(key('active=8')).toEqual(["('another window took the keyboard', False)"]);
+  });
+});
+
+/** The helper's whole `type` for an app whose field `a` has the keyboard until `n` steps (lines, Returns) were sent, and `b` after. */
+const typeSteps = (text: string, after: number, b: { secure?: boolean }) =>
+  py(`
+import io, contextlib, os
+sent = []
+class F:
+    def __init__(self, name, secure): self.name, self.secure = name, secure
+    def clear_cache_single(self): pass
+a, b = F('a', False), F('b', ${b.secure ? 'True' : 'False'})
+at = lambda: b if len(sent) >= ${after} else a
+class K:
+    WINDOW, PASSWORD = 'another window took the keyboard', 'a password field took the keyboard'
+    def __init__(self, pid, within=None): self.within = None
+    def lost(self): return self.within() if self.within else ''
+    def key(self, combo):
+        why = self.lost()
+        if not why: sent.append(combo)
+        return why, not why
+def type_text(text, kb, delay, done=0, of=0):
+    h.stop_if(kb.lost(), done, of)
+    sent.append(text)
+h.Keyboard, h.type_text, h.WORKER, h.MODE = K, type_text, True, 'ui'
+h.ARGS = ['type', str(os.getpid())]
+h.INPUT = {'ui': ()}
+h.read_stdin = lambda: ${JSON.stringify(text)}
+h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F('front', False), None], lambda w: False
+h.bring_to_front, h.focused_in, h.is_secure, h.takes_text = lambda p, w: True, lambda f: at(), lambda e: e.secure, lambda e: True
+h.has = lambda e, name, st=None: name == 'FOCUSED' and e is at()
+h.text_of, h.picture, h.line_arrived, h.focused_pid = lambda e: None, lambda w: None, lambda *q: True, lambda: os.getpid()
+said = io.StringIO()
+try:
+    with contextlib.redirect_stdout(said): h.ui_main()
+except h.Finished: pass
+print(json.dumps({'sent': sent, 'said': json.loads(said.getvalue())}))
+`) as { sent: string[]; said: { error?: string; typed?: number; of?: number; ok?: boolean } };
+
+describe.skipIf(!python)('a Return that moves the keyboard on to a password field', () => {
+  it('ends the typing, and how much was typed before is said', () => {
+    // After the Return, and after the next line, before its own Return.
+    expect(typeSteps('sam\nhello\n', 2, { secure: true })).toEqual({ sent: ['sam', 'Return'], said: { trusted: true, error: stopped('a password field took the keyboard', 4, 10), typed: 4, of: 10 } });
+    expect(typeSteps('sam\nhello\n', 3, { secure: true })).toEqual({ sent: ['sam', 'Return', 'hello'], said: { trusted: true, error: stopped('a password field took the keyboard', 9, 10), typed: 9, of: 10 } });
+    expect(typeSteps('sam\nhello\n', 2, {})).toMatchObject({ sent: ['sam', 'Return', 'hello', 'Return'], said: { ok: true } });
+  });
+});
+
+/** The helper's whole `type` into a field that held `before`, with the cursor at `at` (or [from, to] selected), and holds `after` once it was typed. */
+const typedInto = (before: string, at: number | [number, number], value: string, after: string) => {
+  const [a, b] = typeof at === 'number' ? [at, at] : at;
+  return py(`
+import io, contextlib, os
+sent = []
+class F:
+    def clear_cache_single(self): pass
+f = F()
+class K:
+    PASSWORD = ''
+    def __init__(self, pid, within=None): self.within = None
+class Text:
+    @staticmethod
+    def get_n_selections(e): return ${a === b ? 0 : 1}
+    @staticmethod
+    def get_selection(e, n): return type('R', (), {'start_offset': ${a}, 'end_offset': ${b}})
+    @staticmethod
+    def get_caret_offset(e): return ${a}
+h.Atspi = type('A', (), {'Text': Text})
+h.Keyboard, h.type_text, h.WORKER, h.MODE, h.ARRIVE_S = K, lambda *q: sent.append(q[0]), True, 'ui', 0.1
+h.ARGS, h.INPUT, h.read_stdin = ['type', str(os.getpid())], {'ui': ()}, lambda: ${JSON.stringify(value)}
+h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F(), None], lambda w: False
+h.bring_to_front, h.focused_in, h.is_secure, h.takes_text, h.has = lambda p, w: True, lambda g: f, lambda e: False, lambda e: True, lambda e, name, st=None: name == 'FOCUSED'
+h.text_of, h.picture, h.focused_pid = lambda e: ${JSON.stringify(after)} if sent else ${JSON.stringify(before)}, lambda w: None, lambda: os.getpid()
+said = io.StringIO()
+try:
+    with contextlib.redirect_stdout(said): h.ui_main()
+except h.Finished: pass
+print(json.dumps(json.loads(said.getvalue())))
+`) as { ok?: boolean; held?: boolean; rewritten?: string; error?: string; typed?: number };
+};
+
+describe.skipIf(!python)('typed text read back on Linux', () => {
+  it('a character that did not arrive is said, also where the field held the same text before', () => {
+    const was = 'quick é end ';
+    for (const [value, came, lacks] of [['quick é end ', 'quick  end ', 'é'], ['漢字 ok', '字 ok', '漢'], ['ok 😀', 'ok ', '😀'], ['aaa', 'aa', 'a'], ['hello world', 'helloworld', ' ']] as const) {
+      const before = value + was;
+      const r = typedInto(before, before.length, value, before + came);
+      expect(r.error, value).toContain('came out wrong');
+      expect(r.error, value).toMatch(new RegExp(`without '${lacks}'$`, 'u'));
+      expect(r).not.toHaveProperty('ok');
+    }
+    // One taken for another key.
+    expect(typedInto('', 0, 'é漢', '漢漢').error).toContain("without 'é'");
+    // Over what was selected.
+    expect(typedInto('old é text', [0, 10], 'new é text', 'new  text').error).toContain("without 'é'");
+  });
+
+  it('one that arrived is held: at the end, in the middle, over the same text, composed another way, with a capital', () => {
+    const was = 'quick é end ';
+    expect(typedInto(was, was.length, was, was + was)).toMatchObject({ ok: true, held: true });
+    expect(typedInto('ab', 1, '漢😀', 'a漢😀b')).toMatchObject({ ok: true, held: true });
+    expect(typedInto(was, [0, was.length], was, was)).toMatchObject({ ok: true, held: true });
+    expect(typedInto('', 0, 'cafe\u0301', 'caf\u00e9')).toMatchObject({ ok: true, held: true });
+    expect(typedInto('', 0, 'hello', 'Hello')).toMatchObject({ ok: true, held: true });
+    // Into a number that is written anew.
+    expect(typedInto('1,234', 5, '5', '12,345')).toMatchObject({ ok: true });
+    // An address bar's completion, an editor's bracket.
+    expect(typedInto('', 0, 'goo', 'google.com')).toMatchObject({ ok: true });
+  });
+
+  it('is no error where the app writes it its own way, and what it shows is told', () => {
+    for (const [before, value, after] of [['', '1234567', '1,234,567'], ['', '3/4/2026', '03/04/2026'], ['', 'teh cat', 'the cat'], ['', 'so :) then', 'so 🙂 then'], ['', 'a -- b', 'a — b'], ['x = ', 'f(1)', 'x = f( 1 )']] as const) {
+      const r = typedInto(before, before.length, value, after);
+      expect(r, value).toMatchObject({ ok: true, rewritten: after });
+      expect(r).not.toHaveProperty('error');
+    }
+  });
+});

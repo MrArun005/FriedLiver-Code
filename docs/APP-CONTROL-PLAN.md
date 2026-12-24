@@ -315,8 +315,8 @@ How it differs from the Mac:
 - **What is under a point** is UI Automation's `FromPoint`, walked up to a control a person points at; when
   another window covers it, the app's own tree is searched instead, as the Mac asks the app.
 - **Never through to another app**: the top-level window at the point (`WindowFromPoint`, its root) must be the
-  app's, and so must the foreground window just before the mouse moves; typing checks the foreground every 20
-  characters and stops if it is lost.
+  app's, and so must the foreground window just before the mouse moves; typing checks the foreground before
+  every character and stops if it is lost.
 - **Scrolling is in wheel notches**, not lines.
 - **The focus** is the app's only while it is in front (Windows has one focus): before that the card says
   "where the keyboard focus is", and the password check happens once it is in front.

@@ -216,8 +216,29 @@ Start, dragging a file from one app into another) and in apps that draw themselv
 - **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
   system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
   (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
-- **Typing stops loudly** (Mac): the app is checked to still have the keyboard every 10 key events and after, and
-  typing stops with an error rather than sending text on to whatever took the keyboard. Where the field says what it
+- **Typing never goes on into a prompt**: what has the keyboard is looked at before every character that goes through
+  the system (Windows and Linux: all typed as keys; the Mac: into sheets and Open or Save panels; elsewhere there the
+  text is posted to the app's own process, which no other app gets, and is checked every 10 events). A password field
+  that takes the keyboard stops it too, the app's own included, however slow the app is to say so (where asking would
+  take over 30 s for the text, none of it is typed), and so does not being told. The step then fails and says how many
+  characters were typed, so that the whole text is not typed again.
+  - **Linux**: the look and the key are one step to the X server, which takes nothing from any other program between them:
+    a window that takes every key, one that was open all along too, gets none of a text the keyboard's layout has. An
+    app's own open menu or list takes every key as well; X is asked whether a key reaches the app before anything goes
+    into it. A helper that freezes in that step is ended within about a second.
+  - **What can still go astray**: the characters on their way in the moment something takes the keyboard. On Linux that is
+    one, into a password field of the app's own window, or anywhere while the person holds a modifier key (xdotool
+    types then). On Windows and the Mac the look and the key are two steps, so one character can go to what came up between
+    them, and more if the system or the app is late to say that the keyboard moved. LibreOffice's sheets are asked only
+    whether the window still has the keyboard (asking about its controls while a cell is typed in crashes it).
+  - **Read back on Linux**: the field must hold the text where it was typed, not merely a copy that was there before; a
+    character that is not in it fails the step, by name. What the app writes its own way (commas in a number, a spelling
+    put right, a smiley) is no failure, and the answer shows it. A character on no key of the layout is given a spare
+    key while the app takes it.
+  - **The Mac's secure keyboard entry** (a password prompt; also Terminal's setting, some password managers) on before the
+    typing: nothing is typed into a sheet or an Open or Save panel until it is off, and the step says why.
+- **Typing stops loudly** (Mac): typing stops with an error rather than sending text on to whatever took the
+  keyboard. Where the field says what it
   holds (never a password field), it is read back after typing: text that plainly stopped short is typed once more
   from where it stopped, and if it still is short the step fails, never a silent success (CI: TextEdit kept "Replaced"
   and dropped " typed by pointer").
@@ -535,7 +556,7 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   **Skip**. Afterwards the app that was in front, what had its
   keyboard focus, and the pointer are put back. It never types into a window you are typing in: "When I'm idle"
   waits until you have left keys and mouse alone, "Go now" is your own click in FriedLiver, and on Windows typing
-  checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
+  checks before every character that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
   agent is told it works in the background, so it plans steps that need no screen first.
 - **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
   safe point (typing between characters) and the agent is told "the person took over". Esc twice within 600 ms

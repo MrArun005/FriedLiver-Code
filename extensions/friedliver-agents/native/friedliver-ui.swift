@@ -41,6 +41,7 @@
 
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 /// Set when FriedLiver works in the background (FL_UI_RESTORE): puts the person's app, focus and pointer back
 /// before the answer, however the command ends.
@@ -625,6 +626,17 @@ func isFront(_ pid: pid_t) -> Bool {
 /// app alone cannot reach another.
 func hasKeyboard(_ pid: pid_t, system: Bool) -> Bool { system ? focusedPid() == pid : isFront(pid) }
 
+/// A password prompt may take the next key. macOS turns secure entry on, for the whole session, while a password field has
+/// the keyboard, in any app. On since before the typing (`before`), it may be another program's that never turns it off, or
+/// a terminal's: keys posted to the app alone still go on then, unless its own password field has the keyboard.
+func passwordPrompt(_ pid: pid_t, system: Bool, before: Bool) -> Bool {
+    if !IsSecureEventInputEnabled() { return false }
+    if system || !before { return true }
+    let own: AXUIElement? = attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as String)
+    guard let element = own else { return false }
+    return isSecure(element)
+}
+
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
 func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     if isFront(pid) { return true }
@@ -723,8 +735,14 @@ func missingPart(_ element: AXUIElement, _ want: TypedField) -> String? {
     return String(want.typed.dropFirst(middle.count))
 }
 
-/// Set when typing stopped because the app lost the keyboard part way.
-var typingLost = false
+/// Why typing stopped part way (the app lost the keyboard, a password prompt came up), and how many characters were sent.
+var typingLost: String? = nil
+var typedCount = 0
+/// Set when FriedLiver stops this helper while it types (SIGTERM).
+var stopAsked: sig_atomic_t = 0
+/// Why nothing is typed into a panel another process draws while secure entry is on, from before: a password prompt cannot be
+/// told from a setting that leaves it on.
+let SECURE_ENTRY = "secure keyboard entry is on (a password prompt, or a setting of Terminal or of a password manager), and until it is off nothing is typed into a panel or a sheet"
 
 func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
@@ -800,11 +818,20 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
 func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
     var chunk: [UniChar] = []
+    var chunkCount = 0
     var sent = 0
-    func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
-        // Never into another app: the app is checked to still have the keyboard every 10 events, and typing stops.
+    let secureBefore = IsSecureEventInputEnabled()
+    func send(_ code: CGKeyCode, _ units: [UniChar], _ count: Int) -> Bool {
+        // Never into another app: an event through the system goes to whatever has the keyboard at that moment, so it is
+        // looked at before each one. One posted to the app cannot reach another: there every 10 events is enough. A
+        // password prompt, which can be the app's own too, is looked for before every event either way.
+        let look = front || sent % 10 == 0
         sent += 1
-        if sent % 10 == 0 && !hasKeyboard(pid, system: front) { typingLost = true; return false }
+        if look && !hasKeyboard(pid, system: front) { typingLost = "it lost the keyboard"; return false }
+        if front && secureBefore && IsSecureEventInputEnabled() { typingLost = SECURE_ENTRY; return false }
+        if passwordPrompt(pid, system: front, before: secureBefore) { typingLost = "a password prompt came up"; return false }
+        // FriedLiver stopped this helper: between two characters, so that no key is left down.
+        if stopAsked != 0 { exit(143) }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -816,23 +843,25 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
         deliver(marked(down), to: pid, system: front)
         usleep(6_000)
         deliver(marked(up), to: pid, system: front)
+        typedCount += count
         usleep(10_000)
         return true
     }
     func flush() -> Bool {
         if chunk.isEmpty { return true }
-        defer { chunk.removeAll() }
-        return send(0, chunk)
+        defer { chunk.removeAll(); chunkCount = 0 }
+        return send(0, chunk, chunkCount)
     }
     for character in value {
         if character == "\n" {
-            guard flush(), send(36, []) else { return false }
+            guard flush(), send(36, [], 1) else { return false }
             continue
         }
         let units = Array(String(character).utf16)
         // Through the system, one character an event: what a keyboard sends, whatever layout is on.
         if !chunk.isEmpty && (front || chunk.count + units.count > 20) { guard flush() else { return false } }
         chunk.append(contentsOf: units)
+        chunkCount += 1
     }
     return flush()
 }
@@ -1274,20 +1303,41 @@ case "keys":
     let system = throughSystem(app, pid)
     let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59)]
     var held: CGEventFlags = []
-    if system {
+    let writes = (arguments[4].count == 1 || arguments[4] == "space") && !flags.contains(.maskCommand) && !flags.contains(.maskControl)
+    /// Looked at just before the key: another app has the keyboard, or a password prompt. In a password field of the app's
+    /// own a key that writes nothing (Escape, ⌘W) is still sent.
+    func keyLost() -> Bool {
+        if system && focusedPid() != pid { return true }
+        if !IsSecureEventInputEnabled() { return false }
+        let own: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+        if let element = own, isSecure(element) { return writes }
+        return system
+    }
+    // Stopped by FriedLiver from here on, it still lets the keys go: a few hundredths of a second.
+    signal(SIGTERM, SIG_IGN)
+    var lost = keyLost()
+    if system && !lost {
         for (flag, key) in modifierKeys where flags.contains(flag) {
             held.insert(flag)
             if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
         }
+        lost = keyLost()
     }
-    deliver(down, to: pid, system: system)
-    usleep(20_000)
-    deliver(up, to: pid, system: system)
+    if !lost {
+        deliver(down, to: pid, system: system)
+        usleep(20_000)
+        deliver(up, to: pid, system: system)
+    }
     if system {
-        for (flag, key) in modifierKeys.reversed() where flags.contains(flag) {
+        for (flag, key) in modifierKeys.reversed() where held.contains(flag) {
             held.remove(flag)
             if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
         }
+    }
+    signal(SIGTERM, SIG_DFL)
+    if lost {
+        let secure = system && focusedPid() == pid && IsSecureEventInputEnabled()
+        finish(["trusted": true, "error": secure ? "\(SECURE_ENTRY). The key was not sent" : "another app or a password prompt has the keyboard, so the key was not sent"])
     }
     finish(["trusted": true, "ok": true])
 
@@ -1564,25 +1614,27 @@ case "type":
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
     let expected = inWebPage(focused) ? nil : typedField(focused, value)
     let system = throughSystem(app, pid)
+    signal(SIGTERM) { _ in stopAsked = 1 }
     if !typeText(value, to: pid, system: system) {
-        finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
+        guard let why = typingLost else { finish(["trusted": true, "error": "the key events could not be made", "typed": typedCount, "of": value.count]) }
+        finish(["trusted": true, "error": "\(why), so typing stopped after \(typedCount) of \(value.count) characters: the text is not all typed", "typed": typedCount, "of": value.count])
     }
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
     // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the
     // front by itself once the text is all in (CI: Chrome's address bar with "file:///…/tictactoe.html" and Return).
-    guard hasKeyboard(pid, system: system) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    guard hasKeyboard(pid, system: system) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived", "typed": value.count, "of": value.count]) }
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
         usleep(300_000)
         var missing = missingPart(element, want)
         if let rest = missing, !rest.isEmpty {
-            if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed", "typed": max(0, value.count - rest.count), "of": value.count]) }
             usleep(300_000)
             missing = missingPart(element, want)
         }
         // nil: the app made something else of it (a completion, formatting), which cannot be judged from here.
-        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end"]) }
+        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end", "typed": max(0, value.count - rest.count), "of": value.count]) }
     }
     finish(["trusted": true, "ok": true])
 
