@@ -44,10 +44,6 @@ const INSTRUCTIONS = {
     'When the person names an app ("KCalc"), use exactly that one; when they name a kind ("the calculator", "a spreadsheet"), pick an installed one of that kind and go on, without asking which. ' +
     'With no file tool, write files in an editor app. ' +
     "Save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
-  // Two thirds of what a model wrote in 100 tasks was thinking nobody saw, most of it before plain steps.
-  pace:
-    'Work briskly in apps: before a plain step (open, look, type, press, save) do not deliberate, take it. Think longer only after a step failed or was not confirmed, ' +
-    'or before one that cannot be taken back. End with one or two short sentences: what you did and where it is, and anything that was not done or not checked.',
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
   // The flow should be: open a whiteboard and start drawing."
@@ -94,7 +90,7 @@ export function instructionsFor(tools: readonly { name: string }[], livePanel = 
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
   const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
   const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, start && INSTRUCTIONS.start, has('system_ui_') && INSTRUCTIONS.pace, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
