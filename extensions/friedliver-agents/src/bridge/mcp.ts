@@ -746,6 +746,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
         // Refused for what they do, not their form: said, or a model tries the same again.
         if (isObj(args) && !why.length) {
+          if (tool.name === 'system_open' && args.app !== undefined && (args.path !== undefined || args.url !== undefined)) why.push('to open a file or a link in an app, give `path` or `url`, and the app as `in` instead of `app`');
           const asked = tool.name === 'system_ui_keys' ? [args.keys] : tool.name === 'system_ui_plan' && Array.isArray(args.steps) ? (args.steps as unknown[]).map((s) => (isObj(s) && s.do === 'keys' ? s.keys : undefined)) : [];
           const bad = asked.find((k): k is string => typeof k === 'string' && !!keysRefusal(k));
           if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);

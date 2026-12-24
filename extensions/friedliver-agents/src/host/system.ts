@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
+import { isFileType, keptLine, type KeptLine, offersTypes, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
@@ -3175,6 +3176,8 @@ export class SystemControl {
     if (this.workMode() === 'pause') this.watchInput();
     const stopper = this.stopper.signal;
     this.acting++;
+    // Known of the window until the next step in any app.
+    this.typeList = undefined;
     try {
       return await run(AbortSignal.any([signal, stopper]));
     } catch (err) {
@@ -4061,8 +4064,8 @@ export class SystemControl {
         const role = plain(movedOn ? movedOn.role : (c.role ?? 'control'), 40);
         const label = plain(movedOn ? movedOn.name : (c.name ?? ''), 120);
         // A menu's item is chosen by pressing it: "selected" there it was only marked, the menu stayed open, and it was said
-        // to be done (a file type in a Save dialog, 24 Dec). Weighed, shown and asked for as the press it is.
-        if (p === 'linux' && call.action === 'select' && role === 'menu item') return this.prepareCall({ ...call, action: 'press' });
+        // to be done (a file type in a Save dialog, 24 Dec). Only where the press is weighed no more severely than the choice.
+        let chosenByPress = p === 'linux' && call.action === 'select' && role === 'menu item';
         // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
@@ -4103,7 +4106,7 @@ export class SystemControl {
         // turned off first.
         const saving = call.action === 'set_value' && isSaveNameField(role, label) ? askedFile(call.value) : undefined;
         const fill = saving && p === 'win' ? 'savename' : 'set';
-        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, fill, ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
+        let exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, fill, ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
         if (call.action === 'press' && role === 'tab' && this.intoConsole(app, '', label)) this.keepsLine.add(exec);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
         // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
@@ -4121,10 +4124,13 @@ export class SystemControl {
         const act = async (signal: AbortSignal, asDescribed = false) => {
           expecting = asDescribed;
           this.selectedAll.delete(app.pid);
+          // The list of file types of a dialog that saves, opened by this very press.
+          const opensTypes = call.action === 'press' && role === 'combo box' && !!question && isFileType(label) && savesFile([...(this.known.get(app.pid)?.values() ?? [])]);
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
           const at = Date.now();
           await this.guarded(signal, shown);
+          if (opensTypes) this.typeList = { pid: app.pid, question };
           const before = await reading;
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           if (saving && (p === 'mac' || answer.save)) {
@@ -4150,9 +4156,11 @@ export class SystemControl {
         const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
         // Putting words in a field named "Reply" or "Post" sends nothing: what sends is pressed after, and asked then.
         const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
-        const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
+        // A kind of file in the list of a dialog that saves ("Rich Text Format (.rtf)"): what the list asks is not what is chosen.
+        const type = role === 'menu item' && (call.action === 'press' || chosenByPress) && appRisk(app) === 'none' && (await this.choosesType(app, label, question));
+        const nameRisk: UiRisk = type ? 'none' : closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, type ? 'none' : dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         // What the rules suspect, what the agent says the step does, and where it stands: stepPolicy.ts decides. A dialog's
         // answer, a window being closed and a security setting keep what they were found to be.
         const effect = effectOf(call.effect);
@@ -4162,7 +4170,7 @@ export class SystemControl {
         // A list or a slider given a value has something chosen in it, which a page may take at once: no field that is written in.
         const chooses = call.action === 'set_value' && !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(role);
         // A file manager's "Open" and "Run" open what is selected.
-        const opensMenu = isFileManager(app.name) && call.action === 'press' && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.name ?? '', 120) || 'something' : '';
+        const opensMenu = isFileManager(app.name) && (call.action === 'press' || chosenByPress) && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.name ?? '', 120) || 'something' : '';
         // From the trash itself nothing comes back, and a trade that is closed stays closed, whatever the agent says.
         const forGood = call.action !== 'set_value' && call.action !== 'focus' && deletesHere(app, label) && (await this.inTrash(app, c.windowTitle));
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
@@ -4170,9 +4178,12 @@ export class SystemControl {
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
         const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
-        const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
+        const weigh = (how: 'press' | 'select' | 'set_value'): Decision => settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
-          : decide({ effect, app: app.name, web, forGood, how: call.action === 'focus' ? 'press' : chooses ? 'select' : call.action, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question, opens: call.action === 'press' && (!!opensMenu || role !== 'menu item'), ...stands });
+          : decide({ effect, app: app.name, web, forGood, how, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question, opens: (call.action === 'press' || chosenByPress) && (!!opensMenu || role !== 'menu item'), ...stands });
+        const decided = weigh(call.action === 'focus' ? 'press' : chooses ? 'select' : call.action);
+        chosenByPress &&= worse(decided.risk, weigh('press').risk) === decided.risk;
+        if (chosenByPress) exec = this.uiExec(['act', String(app.pid), call.id, 'press', ...expect]);
         const risk = decided.risk;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
@@ -6605,7 +6616,10 @@ export class SystemControl {
     const fileBox = /\b(save as|open( file)?|file name|folder path|address)\b/i.test(label);
     const oneLine = !f.none && (f.dialog === true || fileBox) && (role === 'text field' || role === 'combo box');
     // Whether it holds words is read afresh (emptyNow): the last read can be of a document since closed or left.
-    const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.ownDocument(app.pid) && !(await this.emptyNow(app));
+    const over = this.selectedAll.has(app.pid) && !oneLine && !this.ownDocument(app.pid) && !(await this.emptyNow(app));
+    // A field of one line whose words were read whole and are kept for "Undo last action" (shared/kept.ts) loses nothing.
+    const kept = over && !enters && !f.none ? await this.keptField(app, role, label) : undefined;
+    const overwrite = over && !kept;
     // The check again just before acting: what has the keyboard asked again. After select all, what the document holds
     // was read too (emptyNow): then it is prepared again in full.
     const unchanged = this.selectedAll.has(app.pid) ? undefined : this.unchangedBy(app, memo, ['focused', pid], f);
@@ -6651,6 +6665,11 @@ export class SystemControl {
           return typedWrong(nodes, call.text);
         };
         if (ran) await this.sameCommand(app, ran, on, call.text);
+        if (kept) {
+          // Not asked for because of what it held: the same field, still holding that, or nothing is typed.
+          const now = await this.keptField(app, role, label);
+          if (now?.id !== kept.id || now.value !== kept.value) throw new Error(`The field that has the keyboard in ${app.name} changed since it was read. Nothing was typed. Read the window again.`);
+        }
         this.noteWritten(app.pid, call.text);
         // Typed into a console, its prompt holds that too (not over what was selected); typed elsewhere, the prompts stay as they were.
         const at = `${app.pid} ${SystemControl.place(on)}`;
@@ -6664,7 +6683,7 @@ export class SystemControl {
           if (!lost) this.linesLost.delete(app.pid);
         }
         if (place) this.lines.set(at, afterTyping(line, call.text, ran?.weighed));
-        this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
+        this.noteUndo(app, kept ? { kind: 'value', id: kept.id, before: kept.value, after: call.text, what: label ? `${role} ${quote(label)}` : `the ${role}` } : { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
         const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed);
@@ -6786,6 +6805,36 @@ export class SystemControl {
       return allEmpty(tidyNodes(v.nodes ?? []));
     } catch {
       return this.emptyDocument(app.pid);
+    }
+  }
+
+  /**
+   * The one-line field that has the keyboard, with what it holds (shared/kept.ts), where typing over it can be taken back.
+   * Linux only: there the toolkit says itself that a field has one line. Never in a browser, a page that runs as an app, an
+   * app for messages or one that holds secrets.
+   */
+  private async keptField(app: RunningApp, role: string, label: string): Promise<KeptLine | undefined> {
+    if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || (await this.runsPage(app.name, app.pid))) return undefined;
+    try {
+      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal);
+      const k = keptLine(v.nodes ?? []);
+      return k && k.role === role && plain(k.name, 120) === label ? k : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The dialog that saves a file whose list of file types the last step opened (shared/kept.ts). */
+  private typeList?: { pid: number; question: string };
+
+  /** Whether a menu's item is a kind of file in that list, open now and holding nothing else: chosen again, it is taken back. Saving is weighed when Save is pressed. */
+  private async choosesType(app: RunningApp, label: string, question: string): Promise<boolean> {
+    if (!question || this.typeList?.pid !== app.pid || this.typeList.question !== question || !isFileType(label)) return false;
+    try {
+      const v = await this.wholeWindow(app.pid);
+      return !v.truncated && offersTypes((v.nodes ?? []).map((n) => tidyNode(n)), label);
+    } catch {
+      return false;
     }
   }
 

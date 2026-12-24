@@ -39,17 +39,9 @@ describe('opening', () => {
     expect(instructionsFor([{ name: 'system_open' }])).not.toMatch(/system_apps/);
   });
 
-  it('takes a file or a link with the app beside it as what it says: exactly that app', () => {
-    expect(parseCall('system_open', { path: '/d/a.csv', app: 'Notes App' })).toEqual({ tool: 'system_open', path: '/d/a.csv', in: 'Notes App' });
-    expect(parseCall('system_open', { path: '/d/a.csv', app: 'Notes App', in: 'Notes App', effect: 'read_only' })).toMatchObject({ path: '/d/a.csv', in: 'Notes App' });
-    expect(parseCall('system_open', { url: 'https://example.com', app: 'Some Browser' })).toEqual({ tool: 'system_open', url: 'https://example.com', in: 'Some Browser' });
-  });
-
-  it('still takes nothing that says two things', () => {
-    expect(parseCall('system_open', { path: '/d/a.csv', app: 'One', in: 'Two' })).toBeNull();
-    expect(parseCall('system_open', { path: '/d/a.csv', url: 'https://example.com', app: 'One' })).toBeNull();
-    expect(parseCall('system_open', { path: '/d/a.csv', app: 7 })).toBeNull();
-    expect(parseCall('system_open', { app: 'One', in: 'One' })).toBeNull();
+  it('a file and an app given as two things to open is refused with what to give instead', () => {
+    const r = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_open', arguments: { app: 'Notes App', path: '/d/a.csv' } } });
+    expect(JSON.stringify(r)).toMatch(/give `path` or `url`, and the app as `in` instead of `app`/);
   });
 });
 
@@ -81,19 +73,25 @@ describe('choosing in a menu on Linux', () => {
   it('is pressing: marking it alone left the menu open and was said to be done', async () => {
     const d = desk({ role: 'menu item', name: 'Landscape' });
     const p = await d.act('select');
-    expect(p.text).toBe('Press menu item “Landscape”');
+    expect(p.text).toBe('Select menu item “Landscape”');
     await p.run(new AbortController().signal);
     expect(d.acts).toEqual([['0.1', 'press']]);
   });
 
-  it('is weighed as the press it is', async () => {
-    // Refused, asked or let go: the same words either way.
-    const of = (p: Promise<{ risk?: string; text: string; once?: boolean }>) => p.then((x) => [x.risk, x.text, x.once], (e: Error) => e.message);
-    for (const name of ['Delete account', 'Pay now', 'Empty Trash', 'Landscape']) {
+  it('is never a way round what the press would ask', async () => {
+    const run = async (name: string, action: 'select' | 'press') => {
       const d = desk({ role: 'menu item', name });
-      const [chosen, pressed] = [await of(d.act('select')), await of(d.act('press'))];
-      expect(chosen, name).toEqual(pressed);
-      if (name !== 'Landscape') expect(JSON.stringify(chosen), name).toMatch(/caution|money|can't be approved/);
+      try {
+        const p = await d.act(action);
+        if (p.risk === 'none') await p.run(new AbortController().signal);
+        return { risk: p.risk, acts: d.acts };
+      } catch {
+        return { risk: 'refused', acts: d.acts };
+      }
+    };
+    for (const name of ['Delete account', 'Pay now', 'Empty Trash', 'Bank transfer', 'Send now']) {
+      expect((await run(name, 'press')).risk, name).not.toBe('none');
+      expect((await run(name, 'select')).acts.map((a) => a[1]), name).not.toContain('press');
     }
   });
 

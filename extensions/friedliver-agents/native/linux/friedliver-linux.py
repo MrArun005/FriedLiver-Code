@@ -2598,6 +2598,9 @@ def ui_main():
                         node['disabled'] = True
                     if st and st.contains(S('FOCUSED')):
                         node['focused'] = True
+                        # Said by the toolkit itself: typing over all of it replaces one line that was read, not a document.
+                        if st.contains(S('SINGLE_LINE')) and st.contains(S('EDITABLE')) and not st.contains(S('MULTI_LINE')):
+                            node['oneLine'] = True
                     # Which files, rows or messages are selected: said when a step is weighed (its whole text asked for).
                     if value_max() > VALUE_SHORT and st and st.contains(S('SELECTED')) and role not in ('tab', 'menu', 'menu item'):
                         node['selected'] = True

@@ -151,11 +151,6 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     const call = parseCall(tool, rest);
     return call && ({ ...call, effect: effectOf(effect) } as BridgeCall);
   }
-  // A file or a link and the app for it, called `app`: that is what `in` says, and as exact.
-  if (tool === 'system_open' && a.app !== undefined && (a.path !== undefined) !== (a.url !== undefined) && (a.in === undefined || a.in === a.app)) {
-    const { app, ...rest } = a;
-    return parseCall(tool, { ...rest, in: app });
-  }
   // No window has the id 0: beside an app's name it says that none is meant.
   if (tool === 'system_screenshot_window' && a.window === 0 && a.app !== undefined) {
     return parseCall(tool, Object.fromEntries(Object.entries(a).filter(([k]) => k !== 'window')));
