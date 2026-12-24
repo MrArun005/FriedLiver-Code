@@ -791,6 +791,7 @@ class WhisperListener {
   /**
    * names, apps, recent: for whisper's prompt (whisper.prompt), asked each time; recent is what was said lately.
    * hearing: the Hearing choice's { beam, timeoutMs } (whisper.hearingOptions), asked each time.
+   * pauseMs: the quiet after which the words so far are transcribed (a number, or asked at each start).
    * endMs: the quiet that ends a request; longEndMs: the quiet that ends one whose words stop mid-thought.
    */
   constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper, muted = () => false } = {}) {
@@ -851,6 +852,9 @@ class WhisperListener {
       else if (ev.type === 'end' && !this.hold) this.quiet();
     }
   }
+
+  /** Speech heard just before this listening began (over Maya: main.js bargeIn): the start of the request. */
+  before(pcm) { if (this.active) this.feed(pcm); }
 
   /** Whether speech was heard in this utterance: from then on it ends itself (`endsItself`). */
   get speaking() { return !!(this.active && this.ep && this.ep.heardSpeech); }
@@ -952,7 +956,7 @@ class WhisperListener {
     this.namedText = null;
     this.passing = null;
     this.quietCame = null;
-    this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs });
+    this.ep = new vad.Endpointer({ pauseMs: typeof this.pauseMs === 'function' ? this.pauseMs() : this.pauseMs, endMs: this.endMs });
     this.helper.send('wake-off');
     // The stop sent capture-off; the helper may not have said so yet. Asking again is harmless (both helpers ignore it).
     if (!this.capturing || stale) this.helper.send('capture-on');

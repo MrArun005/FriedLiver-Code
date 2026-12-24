@@ -1235,6 +1235,7 @@ function makeListener() {
       onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; say(`Voice is off: ${linuxNotReady()}`, { sticky: true }); wakeShown(); } },
       helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),
       muted: herVoice,
+      pauseMs: listenerPause,
     });
   }
   if (whisperNow.state === 'ready' && whisperNow.failed < 2 && settings.accurateSpeech !== false) {
@@ -1245,6 +1246,7 @@ function makeListener() {
       hearing: () => whisper.hearingOptions(settings.hearing),
       onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; say("Accurate speech stopped: the speech engine failed twice. Windows' recognizer listens instead; Settings › Hearing tries it again.", { sticky: true }); } },
       muted: herVoice,
+      pauseMs: listenerPause,
     });
   }
   return new voiceWin.WinListener(voiceEvent);
@@ -1304,6 +1306,11 @@ let sentAt = 0;
 let runningAt = 0;
 let stopTelling = null;
 const SENT_WAIT_MS = 15_000;
+/**
+ * How soon the open conversation's listener looks at the words. While a task runs the ears look at the same sound first,
+ * for "stop": two recognizers at once made each take twice as long (measured on 4 cores), so this one waits for them.
+ */
+function listenerPause() { return voiceNow.followUp && earsOpen && taskRuns() ? 700 : 300; }
 /** Something voice started runs, waits, or is on its way: what "stop" is for. */
 function taskRuns() {
   if (voiceLink?.starting && (voiceLink.held || []).length) return true;
@@ -1334,8 +1341,11 @@ function earsUpdate() {
       // While the person talks to her in a request of their own, that listener hears "stop" too (voiceEvent); in the
       // open conversation while a task runs, these are sooner.
       allowed: () => !voiceNow.utterance || Date.now() < speakingUntil || (!!voiceNow.followUp && taskRuns()),
-      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: ears.threads(), timeoutMs: 2500 }).then((r) => { earsFailed = 0; return r; }),
+      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: ears.threads(), timeoutMs: 2500 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
       onControl: (e) => { controlSaid(e.means, e.wordEndAt, true); },
+      onHush: () => herSoundHeld(true),
+      onGoOn: () => herSoundHeld(false),
+      onWords: ({ text, sound }) => bargeIn(text, sound),
       onDropped: (why, text) => { if (process.env.COMPANION_DEBUG) console.log(`ears: ${why}${text ? ` "${text}"` : ''}`); },
       onFailure: (err) => { earsFailed++; console.error('whisper (stop)', err); if (earsFailed >= 3) say('I can’t hear “stop” while I talk or work now: click me to stop.', { sticky: true }); },
     });
@@ -1367,6 +1377,30 @@ function earsUpdate() {
     islandUpdate();
     wakeShown();
   }, (err) => { if (earsOpen === opening) lost(err.message); });
+}
+/** Somebody speaks over her: her sound pauses at once; it goes on when that was nothing (ears.js). */
+let hushedAt = 0;
+function herSoundHeld(on) {
+  if (on) { hushedAt = Date.now(); speakingUntil = Math.max(speakingUntil, Date.now() + 10_000); }
+  else if (hushedAt) { speakingUntil += Date.now() - hushedAt; hushedAt = 0; }
+  timing.hushed(on);
+  characterWin?.webContents.send('maya-hold', on);
+}
+/**
+ * Words over her that are no "stop" or "wait": she stays silent. Where a conversation goes on without her name (Keep
+ * Listening), what was said is heard as the next words of it, from its first word, under the same rule as any there:
+ * only what reads as a request to her goes on (followUp.js). It answers no card. Else she is only silent.
+ */
+async function bargeIn(text, sound) {
+  recent.add('voice: spoken over');
+  if (process.env.COMPANION_DEBUG) console.log(`ears: spoken over "${text}"`);
+  hush();
+  if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
+  listener?.wakeOff();
+  wakeListening = false;
+  await voiceStart('toggle', null, true);
+  if (voiceNow.utterance && voiceNow.followUp) listener?.before?.(sound);
+  sound.fill(0);
 }
 /** The request being heard was only one of these words: it ends, and what the editor said of it meanwhile is said. */
 function controlEnds() {
@@ -1851,17 +1885,17 @@ function speakReply(r) {
     voiceStopped();
   }
   speakingUntil = Date.now() + Math.min(60_000, 3000 + words.length * 90);
-  her.cut();
+  her.next();
   setTimeout(earsUpdate, 0);
   if (!mayaOn()) { mayaFetch(); her.said({ text: words }); characterWin?.webContents.send('speak', words); return; }
   const host = mayaHost();
   const id = host.say(words, {
-    onPiece: (p) => { speakingUntil = Math.max(speakingUntil, Date.now() + 15_000); her.said({ text: p.text, samples: p.samples, rate: p.rate }); characterWin?.webContents.send('maya', { id, samples: p.samples, rate: p.rate, last: p.last }); },
+    onPiece: (p) => { speakingUntil = Math.max(speakingUntil, Date.now() + 15_000 + (hushedAt ? 5000 : 0)); her.said({ text: p.text, samples: p.samples, rate: p.rate }); characterWin?.webContents.send('maya', { id, samples: p.samples, rate: p.rate, last: p.last }); },
     // Nothing said yet: the system's voice says it instead; cut off midway, the rest is only shown.
     onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) { her.said({ text: words }); characterWin?.webContents.send('speak', words); } },
   });
 }
-function hush() { her.cut(); speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
+function hush() { hushedAt = 0; her.cut(); speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
 /**
  * Maya, the Companion's own voice (maya.js): on by default where this copy carries her model, made in her own process
  * (maya-worker.js) so the app's memory stays small; the process ends after a quiet spell.

@@ -34,6 +34,13 @@ function speechEnd(file) {
   return last / 16;
 }
 
+/** And where it starts. */
+function speechStart(file) {
+  const pcm = vad.readWav(fs.readFileSync(file));
+  for (let i = 0; i + 320 <= pcm.length / 2; i += 320) if (vad.rms(pcm, i, i + 320) > 200) return i / 16;
+  return 0;
+}
+
 (async () => {
   fs.mkdirSync(USER_DATA, { recursive: true });
   fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ setupDone: true, wakeWord: true, wakeMuted: false, wakeSensitivity: 'high', accurateSpeech: true, hearing: 'fast', speakReplies: true, voice: 'maya', autoUpdate: false }));
@@ -67,14 +74,14 @@ function speechEnd(file) {
   const app = spawn(require('electron'), ['.', '--no-sandbox'], { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, COMPANION_DEBUG: '1' } });
   for (const from of [app.stdout, app.stderr]) { from.setEncoding('utf8'); from.on('data', (d) => { for (const l of d.split('\n')) if (l.trim()) log.push({ at: Date.now(), l }); }); }
   /** Plays a clip; resolves when its last word ended, by this clock. */
-  const play = (c) => { const at = Date.now() + speechEnd(c.file); const p = spawn('paplay', [`--device=${sink}`, c.file]); return { wordEnd: at, over: new Promise((r) => p.on('exit', r)) }; };
+  const play = (c) => { const now = Date.now(); const at = now + speechEnd(c.file); const p = spawn('paplay', [`--device=${sink}`, c.file]); return { began: now + speechStart(c.file), wordEnd: at, over: new Promise((r) => p.on('exit', r)) }; };
   const since = (at, type) => seen.find((m) => m.at >= at && m.type === type);
   const logged = (at, re) => log.find((e) => e.at >= at && re.test(e.l));
   const wait = async (f, ms) => { for (const until = Date.now() + ms; Date.now() < until; await sleep(15)) { const v = f(); if (v) return v; } return undefined; };
   const of = (kind) => clips.filter((c) => c.kind === kind);
   const rows = [];
   const row = (r) => { rows.push(r); console.log(JSON.stringify(r)); };
-  const quietNow = async () => { say({ type: 'stopped' }); await sleep(1800); };
+  const quietNow = async () => { say({ type: 'stopped' }); await sleep(2600); };
   try {
     await sleep(12_000);
     for (const c of [...of('hey'), ...of('hey')]) { if (peer) break; play(c); await wait(() => peer, 12_000); }
@@ -99,8 +106,9 @@ function speechEnd(file) {
       const early = since(at, 'stop');
       const p = play(c);
       const got = await wait(() => since(p.wordEnd - 400, 'stop'), 4000);
-      const silent = await wait(() => logged(p.wordEnd - 400, /^maya: sound off/), 200);
-      row({ case: 'stop over her', voice: c.voice, text: c.text, ok: !!got && !early, ...(early ? { early: true } : {}), silentMs: silent && silent.at - p.wordEnd, stopMs: got && got.at - p.wordEnd });
+      const silent = await wait(() => log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l)), 200);
+      const paused = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
+      row({ case: 'stop over her', fromVoiceMs: paused && paused.at - p.began, voice: c.voice, text: c.text, ok: !!got && !early, ...(early ? { early: true } : {}), silentMs: silent && silent.at - p.wordEnd, stopMs: got && got.at - p.wordEnd });
       await p.over;
       await quietNow();
     }
@@ -111,7 +119,7 @@ function speechEnd(file) {
       const at = Date.now();
       await began(i % 4 === 3 ? LONG[0] : WORDY);
       const end = await wait(() => logged(at, /^maya: said in full/), 30_000);
-      row({ case: i % 4 === 3 ? 'only her' : 'only her, saying the words', ok: !!end && !since(at, 'stop') && !since(at, 'hold'), stopped: !!since(at, 'stop'), held: !!since(at, 'hold') });
+      row({ case: i % 4 === 3 ? 'only her' : 'only her, saying the words', ok: !!end && !since(at, 'stop') && !since(at, 'hold'), stopped: !!since(at, 'stop'), held: !!since(at, 'hold'), pauses: log.filter((e) => e.at >= at && /^maya: sound off/.test(e.l)).length });
       await quietNow();
     }
     // 3. Sentences that only hold the words, over her.
@@ -125,7 +133,10 @@ function speechEnd(file) {
       const p = play(c);
       await p.over;
       await sleep(1800);
-      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !since(at, 'stop') && !since(at, 'hold') && !seen.some((m) => m.at >= at && (m.type === 'final' || m.type === 'typed')) });
+      const off = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
+      const back = off && log.find((e) => e.at > off.at && /^maya: sound on/.test(e.l));
+      // Silent and staying so; what was sent on, if anything (an open conversation's own rule, followUp.js), is shown.
+      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !!off && !back && !since(at, 'stop') && !since(at, 'hold'), fromVoiceMs: off && off.at - p.began, sent: seen.filter((m) => m.at >= at && m.type === 'final' && m.text).map((m) => m.text) });
       await quietNow();
     }
     // 4. A task at work, nobody talking: stop; and wait, then go on.
@@ -152,6 +163,6 @@ function speechEnd(file) {
   for (const name of [...new Set(rows.map((r) => r.case))]) {
     const some = rows.filter((r) => r.case === name);
     const times = (f) => { const a = some.map((r) => r[f]).filter(Number.isFinite); return a.length ? `, ${f} p50 ${pct(a, 0.5)} p95 ${pct(a, 0.95)} max ${Math.max(...a)}` : ''; };
-    console.log(`${name}: ${some.filter((r) => r.ok).length}/${some.length}${times('silentMs')}${times('stopMs')}`);
+    console.log(`${name}: ${some.filter((r) => r.ok).length}/${some.length}${times('fromVoiceMs')}${times('silentMs')}${times('stopMs')}`);
   }
 })().catch((err) => { console.error(err); process.exitCode = 1; });

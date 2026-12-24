@@ -430,8 +430,17 @@ window.companion.onSpeak((words) => {
 });
 // Maya's voice: each piece plays right after the one before, with no gap; when the last ends, the answer was said
 // in full. A new answer, or words to stop, cut the one playing.
+let mayaHeld = false; // somebody speaks over her: paused, not cut
+window.companion.onMayaHold((on) => {
+  mayaHeld = on;
+  const ctx = window.mayaCtx;
+  if (!ctx || !mayaAudio) return;
+  (on ? ctx.suspend() : ctx.resume()).catch(() => {});
+  window.companion.sound(!on);
+});
 let mayaAudio = null; // { id, ctx, at, sources }
 function mayaStop() {
+  mayaHeld = false;
   if (!mayaAudio) return;
   window.companion.sound(false);
   for (const s of mayaAudio.sources) { s.onended = null; try { s.stop(); } catch { /* not started */ } }
@@ -448,7 +457,7 @@ window.companion.onMaya(({ id, samples, rate, last }) => {
     window.companion.sound(true);
   }
   const { ctx } = mayaAudio;
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  if (ctx.state === 'suspended' && !mayaHeld) ctx.resume().catch(() => {});
   const buf = ctx.createBuffer(1, samples.length, rate);
   buf.copyToChannel(samples, 0);
   const src = ctx.createBufferSource();

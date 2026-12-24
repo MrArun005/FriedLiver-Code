@@ -22,13 +22,19 @@ class Timing {
     if (name === 'result') this.finish();
   }
 
+  /** Her sound paused or was cut because somebody spoke: her silence after a "stop" counts from there. */
+  hushed(on) { this.hushedAt = on ? this.now() : null; }
+
   finish() { if (this.open) this.keep(this.open); this.open = null; }
 
   /** "Stop" (or "wait") was taken: the word ended at wordEndAt. `speaking`: she was, so her silence is waited for. */
   stopping(means, wordEndAt, speaking) {
     if (means === 'stop') this.finish();
     if (this.stop) this.keep(this.stop);
-    this.stop = { what: means, from: wordEndAt, taken: Math.round(this.now() - wordEndAt), wants: [...(speaking ? ['silent'] : []), 'stopped'] };
+    // Already silent since she was spoken over: usually before the word ended, so below 0.
+    const silent = speaking && this.hushedAt ? { silent: Math.round(this.hushedAt - wordEndAt) } : {};
+    this.hushedAt = null;
+    this.stop = { what: means, from: wordEndAt, taken: Math.round(this.now() - wordEndAt), ...silent, wants: [...(speaking ? ['silent'] : []), 'stopped'] };
   }
 
   /** silent: her sound was cut; stopped: the editor said it stopped (or holds). */

@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('companion', {
   onSpeak: (fn) => ipcRenderer.on('speak', (_e, words) => fn(typeof words === 'string' ? words : '')),
   // Maya's voice: one piece of a reply's sound at a time (24 kHz samples), in order; the last one says so.
   onMaya: (fn) => ipcRenderer.on('maya', (_e, p) => { if (p && p.samples instanceof Float32Array && Number.isFinite(p.rate)) fn({ id: Number(p.id), samples: p.samples, rate: p.rate, last: !!p.last }); }),
+  // Somebody speaks over her: her sound pauses (true), or goes on where it was (false).
+  onMayaHold: (fn) => ipcRenderer.on('maya-hold', (_e, on) => fn(!!on)),
   // An answer was said in full (not cut off): Keep Listening may listen for more.
   spoke: () => ipcRenderer.send('spoke'),
   // Her sound begins, or was cut off (timing.js: from the last word to her first sound, and to silence).

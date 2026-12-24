@@ -73,7 +73,7 @@ module.exports = (async () => {
     assert.strictEqual(waits.length, 2);
     assert.strictEqual(e.got.length, 0);
     says = 'Stop.';
-    const talks = { talking: () => true, spoke: () => ({ hers: false }) };
+    const talks = { talking: () => true, known: () => false, spoke: () => ({ hers: false }) };
     const s = await run([quiet(300), speech(400), quiet(160), speech(900, 3), quiet(500)], { transcribe: () => new Promise((ok) => setTimeout(() => ok({ text: 'Stop.' }), 5)), her: talks });
     await tick(20);
     assert.strictEqual(s.got.length, 1, 'while she speaks');
@@ -138,6 +138,56 @@ module.exports = (async () => {
   clock += 1500;
   assert.strictEqual(her.spoke('stop', mine, clock - 900, clock).hers, false);
 
+  // ---- somebody speaks over her: she pauses at once; words keep her silent, anything else and she goes on ----
+  const over = async (text, person, { answer = 'The report is ready and saved.', then = 900, more = {} } = {}) => {
+    const h = new ears.HerVoice({ now: () => clock });
+    h.next();
+    h.said({ text: answer, samples: asHers(Buffer.concat([speech(3000, 2), speech(3000, 1)])), rate: 24000 });
+    const log = [];
+    const began = clock;
+    let handed = null;
+    const { got } = await run([quiet(500), ...person, quiet(then)], { her: h, transcribe: async () => ({ text }), onHush: () => log.push(['hush', clock - began]), onGoOn: () => log.push(['go on', clock - began]), onWords: (w) => { handed = w; h.cut(); log.push(['words', clock - began]); }, ...more });
+    return { got, log, handed, h };
+  };
+  let o = await over('Actually the other file.', [speech(900, 5)]);
+  assert.deepStrictEqual(o.log.map((l) => l[0]), ['hush', 'words']);
+  assert.ok(o.log[0][1] >= 500 + ears.BARGE_MS && o.log[0][1] <= 500 + 260, `silent ${o.log[0][1] - 500} ms after the voice began`);
+  assert.ok(o.handed.sound.length / 32 >= 900 && o.handed.sound.length / 32 <= 1500, 'from its first word');
+  assert.strictEqual(o.got.length, 0);
+  // A stop: paused, then stopped; not gone on in between.
+  o = await over('Stop.', [speech(400, 5)]);
+  assert.deepStrictEqual([o.log.map((l) => l[0]), o.got.map((g) => g.means)], [['hush'], ['stop']]);
+  // A cough, a hum, whisper's "Thank you." for a noise: she goes on where she was, and after two such only words stop her.
+  for (const text of ['', 'Hmm.', 'Thank you.']) assert.deepStrictEqual((await over(text, [speech(400, 5)])).log.map((l) => l[0]), ['hush', 'go on'], JSON.stringify(text));
+  o = await over('', [speech(300, 5), quiet(700), speech(300, 5), quiet(700), speech(300, 5), quiet(700), speech(300, 5)]);
+  assert.strictEqual(o.log.filter((l) => l[0] === 'hush').length, 2, 'a loud room does not keep pausing her');
+  // A click does not pause her; the system's voice, which no echo cancelling takes out, is never paused by sound alone.
+  assert.deepStrictEqual((await over('', [speech(80, 5)])).log, []);
+  {
+    const h = new ears.HerVoice({ now: () => clock });
+    h.said({ text: 'The report is ready and it is saved in your folder now.' });
+    const log = [];
+    await run([quiet(300), speech(900, 5), quiet(600)], { her: h, transcribe: async () => ({ text: 'something else' }), onHush: () => log.push('hush'), onWords: () => log.push('words') });
+    assert.deepStrictEqual(log, []);
+  }
+  // Her own words coming back are nobody's: she goes on.
+  o = await over('The report is ready and saved.', [speech(900, 5)]);
+  assert.deepStrictEqual(o.log.map((l) => l[0]), ['hush', 'go on']);
+  // A recognizer that never answers does not leave her paused.
+  o = await over('', [speech(400, 5)], { then: 6000, more: { transcribe: async () => { throw new Error('x'); } } });
+  assert.deepStrictEqual(o.log.map((l) => l[0]), ['hush', 'go on']);
+  // Paused and going on: what she says later comes that much later.
+  {
+    const h = new ears.HerVoice({ now: () => clock });
+    const at = clock;
+    h.said({ text: 'One.', samples: new Float32Array(24000).fill(0.1) });
+    h.said({ text: 'Stop.', samples: new Float32Array(24000).fill(0.1) });
+    clock = at + 500; h.hold();
+    clock = at + 2500; h.goOn();
+    assert.deepStrictEqual(h.pieces.map((p) => [p.at - at, p.end - at]), [[2500, 3000], [3000, 4000]]);
+    assert.strictEqual(h.until - at, 4000);
+  }
+
   // ---- the times ----
   let t = 0;
   const lines = [];
@@ -152,7 +202,11 @@ module.exports = (async () => {
   t = 10_710; timing.stopped('silent');
   t = 10_760; timing.stopped('stopped');
   assert.deepStrictEqual(timing.done[1], { what: 'stop', taken: 700, silent: 710, stopped: 760 });
-  assert.ok(lines.length === 2 && lines.every((l) => l.startsWith('timing: {')));
+  timing.hushed(true);
+  t = 11_000; timing.stopping('stop', 10_900, true);
+  t = 11_050; timing.stopped('stopped');
+  assert.deepStrictEqual(timing.done[2], { what: 'stop', taken: 100, silent: -140, stopped: 150 }, 'silent before the word had ended');
+  assert.ok(lines.length === 3 && lines.every((l) => l.startsWith('timing: {')));
 
   // ---- a stop reaches every window that was talked to ----
   if (process.platform !== 'win32') {
@@ -180,12 +234,17 @@ module.exports = (async () => {
 
   // ---- main.js: what is heard here only ends, holds or lets go ----
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
-  const part = mainJs.slice(mainJs.indexOf('function earsWanted()'), mainJs.indexOf("/** What the editor's reply changes for the ears"));
+  const cutOut = (from, to) => { const i = mainJs.indexOf(from), j = mainJs.indexOf(to); assert.ok(i > 0 && j > i, from); return mainJs.slice(i, j); };
+  // (Words over her that are none of these are bargeIn's, below.)
+  const part = cutOut('function earsWanted()', '/** Somebody speaks over her: her sound') + cutOut('/** The request being heard was only one', "/** What the editor's reply changes for the ears");
   assert.ok(part.length > 500);
   assert.deepStrictEqual([...new Set([...part.matchAll(/voice\.wire\.(\w+)/g)].map((m) => m[1]))].sort(), ['cancel', 'go', 'hold'], 'and stop, by stopAll');
   assert.ok(!/voiceStart|voiceType|wire\.(final|typed|partial)|startEditor/.test(part), 'never a request');
   assert.ok(part.includes('!settings.wakeMuted') && part.includes('Date.now() < speakingUntil || taskRuns()'), 'muted: closed; else only while she speaks or a task runs');
   assert.ok(mainJs.includes("partition: 'companion-ears-mic', echo: true"), 'with the echo cancelled');
   assert.ok(mainJs.includes('held, ears: !!earsOpen,'), 'and the orb shows it');
+  const barge = mainJs.slice(mainJs.indexOf('async function bargeIn('), mainJs.indexOf('/** The request being heard was only one'));
+  assert.ok(barge.includes("await voiceStart('toggle', null, true);"), 'spoken over: heard as an open conversation is, which followUp.js judges');
+  assert.ok(!/wire\.(final|typed|partial)|voiceType/.test(barge), 'and never sent from here');
   console.log('"stop" and "wait" without her name: ok');
 })();
