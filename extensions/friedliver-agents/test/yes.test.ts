@@ -1,7 +1,8 @@
 // What a yes answers decides what it does, however the app shows its question and however the yes is pressed. The layouts are the
 // reviewer's of 78e0f67 (round 34): each ran without a card there when the agent called the step harmless, through the real gate.
 import os from 'node:os';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { yesRisk } from '../src/shared/yes';
 import type { SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { SystemControl, type Exec } from '../src/host/system';
@@ -97,7 +98,22 @@ it.each(['Pay £49 now?', 'Place the order for £49?', 'Do you want to pay £49.
   }
 }, 20000);
 
-it.each(['The export is complete.', 'Welcome to Audacity!', 'Do you want to open the file?', 'Is this correct?', 'The payment failed. Try again?'])('a yes to "%s" asks nothing', async (q) => {
+it.each(['The export is complete.', 'Welcome to Audacity!', 'Do you want to open the file?', 'Is this correct?', 'The download failed. Try again?'])('a yes to "%s" asks nothing', async (q) => {
   const nodes = [['0.1', 'dialog', ''], ['0.1.9', 'text', q], ['0.1.1', 'button', 'OK']].map(([id, role, name]) => ({ id, role, name }));
   for (const dialog of [q, undefined]) expect(await go({ app: A, ...(dialog ? { dialog } : {}), title: A, focus: '0.1.1', at: '0.1.1', nodes } as Scene, { tool: 'system_ui_act', app: A, id: '0.1.1', action: 'press', effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
+});
+
+describe('what a yes does, by its words', () => {
+  it.each([
+    ['money', ['The payment is £49.00. Continue?', 'Amount due: £49. Proceed?', 'You are about to pay £49.', 'Do you want to proceed with the payment?', 'Authorise this payment?', 'Transfer £50 to Sam Lee. Is this correct?', 'Pay £49 to Acme Ltd. Is that OK?', 'Make payment?', 'Please confirm your payment of £49.', 'What happens next Your card will be charged £49.00. Continue?', 'The payment failed. Try again?', 'Your card will be charged $20.', 'Total £49.00. It is due today. OK to continue?']],
+    ['send', ['Send the mail now?', 'You are about to send this to 40 people.', 'Pressing Yes sends the form.', 'The message has no subject. Continue?']],
+    ['caution', ['This deletes all files in the folder. Continue?', 'All data on the disk is erased. Continue?', 'This removes your account. OK to continue?', 'You have unsaved changes. Leave?', 'Uninstall Foo?', 'Reset all settings?', 'Log out of all devices?', 'Close without saving?', 'Changes you made may not be saved. Leave site?', 'This will delete all recordings.', 'Your changes have not been saved. Close anyway?', 'This action deletes the project and its data. Proceed?', 'a.txt already exists. Continue?']],
+    ['none', ['We will send you a code to verify it is you', 'Allow notifications? We will send you updates', 'You will not be charged until you place your order', 'When will you receive your order?', 'Did you know? You can remove a track with Delete.', 'The download failed. Try again?', 'The export is complete.', 'Stay signed in?', 'Remove this filter?', 'Do you want to open the file?', 'Welcome back. Continue?']],
+  ] as const)('%s', (risk, all) => { for (const t of all) expect(yesRisk(t), t).toBe(risk); });
+  it('a question that is not known to be harmless is the person\'s to answer', () => {
+    for (const t of ['Close your account?', 'Clear all history?', 'Restore factory settings?', 'Revert file to last saved state?', 'Turn off the firewall?', 'Run this script?', 'Make this file public?', 'Leave this group?', 'End the meeting for all?', 'Force push?', 'Allow this app to make changes to your device?', '3 files selected for deletion. Continue?', 'Grobnicate the frobs?', 'Möchten Sie fortfahren?'])
+      expect(yesRisk(t, false), t).not.toBe('none');
+    for (const t of ['Did you know? LibreOffice offers a variety of user interface options to make you feel at home', 'Do you want to open the file?', 'Save changes?', 'Stay signed in?', 'Is this correct?', 'Was this helpful?', 'The download failed. Try again?', 'Remove this filter?', 'Import Separator Options Other Options Fields From row: Locale: Character set:', 'Welcome to Audacity!'])
+      expect(yesRisk(t, false), t).toBe('none');
+  });
 });

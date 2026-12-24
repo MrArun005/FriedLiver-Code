@@ -9,7 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
-import { isYes, yesRisk } from './yes';
+import { isYes, saysYes, yesRisk } from './yes';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -43,6 +43,10 @@ export interface Step {
   question?: string;
   /** The words around a bare yes that say what it answers, where the app reports no dialog (yes.ts). */
   asks?: string;
+  /** Those words are a dialog's own. */
+  boxed?: boolean;
+  /** The window around a yes could not be read (whole): what it answers is not known. */
+  unread?: boolean;
   /** It says yes to something that pays, sends or loses: found by weigh() itself. */
   yes?: boolean;
   /** Return or Space hands in the form of the control that has the keyboard: what its button does. */
@@ -249,7 +253,10 @@ function weigh(given: Step): Decision {
   const entered = ENTERS.has(given.how);
   const says = isYes(readable(given.name)) || (entered && !given.name && !!given.question);
   const asked = !says || given.newline ? '' : given.question || given.asks || (given.form ?? []).filter((n) => /^(text|static text|heading|label|group|alert|dialog)$/.test(n.role)).map((n) => n.name).join(' ');
-  const yes = asked ? yesRisk(readable(asked)) : 'none';
+  // On a page "Continue" may stand beside any question ("New here?"): there only a dialog's, or one that is answered with a yes, need be known.
+  const onlyKnown = given.web && !given.question && !given.boxed && !saysYes(readable(given.name));
+  const yes = asked ? yesRisk(readable(asked), onlyKnown) : 'none';
+  if (given.unread && isYes(readable(given.name)) && !given.question) return { risk: GATED.has(given.suspected) ? given.suspected : 'caution', unsaid: true };
   const step: Step = yes !== 'none' ? { ...given, question: given.question || asked, yes: true, suspected: yes === 'caution' && GATED.has(given.suspected) ? given.suspected : worse(given.suspected, yes) } : beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
   // What is written in a dialog that says it counts at once: its own words are evidence, like a question's.
   const s: Step = (step.forGood || runs(step) || (step.how === 'set_value' && !!step.question && warnsOfWriting(step.question, step.name, step.form ?? []))) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
