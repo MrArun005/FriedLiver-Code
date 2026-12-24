@@ -28,6 +28,7 @@ import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from '
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { afterTyping, commandAt, consoleAt, mayAnswer, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
+import { copiedOf, isAssistant, isWebApp, LINUX_FILES, mayPaste, pasting, urisOf, type Copied } from './handsFiles';
 import { accepts, dragged, drawsFor, dropping, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
@@ -168,6 +169,13 @@ const tips = all
   .filter((w) => w.kCGWindowLayer >= 100 && w.kCGWindowLayer < 1000 && w.kCGWindowBounds && w.kCGWindowBounds.Height <= 120 && w.kCGWindowBounds.Width >= 16)
   .map((w) => ({ id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID }));
 JSON.stringify({ apps, windows, tips });`,
+  /** The files on the clipboard, by path; `more`: files with none (promised by the app that copied them). Never what they hold. */
+  clipboardFiles: `ObjC.import('AppKit');
+const b = $.NSPasteboard.generalPasteboard, types = ObjC.deepUnwrap(b.types) || [];
+const named = b.propertyListForType('NSFilenamesPboardType');
+let files = named.isNil() ? [] : [].concat(ObjC.deepUnwrap(named) || []);
+if (!files.length) files = (ObjC.unwrap(b.pasteboardItems) || []).map((i) => i.stringForType('public.file-url')).filter((s) => !s.isNil()).map((s) => ObjC.unwrap($.NSURL.URLWithString(s).path));
+JSON.stringify({ files, more: !files.length && types.some((t) => /file-url|filenames|promised-file/i.test(t)) });`,
   notify: `const app = Application.currentApplication(); app.includeStandardAdditions = true;
 app.displayNotification(String(d.body), { withTitle: String(d.title) }); 'ok';`,
   volume: `const app = Application.currentApplication(); app.includeStandardAdditions = true;
@@ -2157,6 +2165,14 @@ Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $i
   clipboardRead: String.raw`$t = Get-Clipboard -Raw
 if ($null -eq $t) { $t = '' }
 ConvertTo-Json -Compress -InputObject ([string]$t)`,
+  /** The files on the clipboard, by path; `more`: files with none (a mail's attachment). A picture or text alone is neither. */
+  clipboardFiles: String.raw`Add-Type -AssemblyName System.Windows.Forms
+$o = [System.Windows.Forms.Clipboard]::GetDataObject()
+$f = @(); $m = $false
+if ($null -ne $o) {
+  if ($o.GetDataPresent('FileDrop')) { $f = @($o.GetData('FileDrop')) } elseif ($o.GetDataPresent('FileGroupDescriptorW') -or $o.GetDataPresent('FileGroupDescriptor')) { $m = $true }
+}
+ConvertTo-Json -Compress -InputObject @{ files = [string[]]$f; more = [bool]$m }`,
   clipboardWrite: String.raw`Set-Clipboard -Value ([string]$d.text)`,
   notify: String.raw`[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
@@ -2707,6 +2723,8 @@ const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
 const HANDS_FILE = 'This hands the chosen file to the website, and some sites send it at once: check that it is the right one. You decide.';
 const SITE_WRITES_FILE = 'This lets the website go on writing to what is chosen, not only save it once: check what it is and that you trust the site. You decide.';
+const PASTES_FILE = 'This pastes the copied file into the website, and some sites send it at once: check that it is the right one. You decide.';
+const MAY_PASTE_FILE = 'This may paste a copied file into the website, which can send it at once. You decide.';
 const MAY_HAND_FILE = 'This may hand a file to the website, which can send it at once: FriedLiver can’t tell what this dialog is for. You decide.';
 const HANDS_IN = 'This hands in the form: check what it says, and that it costs nothing you did not expect. You decide.';
 /** A shortcut that neither types, pastes nor recalls anything at a prompt: Ctrl+` (an editor's terminal), Ctrl+Shift+P. Ctrl and a letter alone may (Ctrl+R, Ctrl+Y). */
@@ -3343,7 +3361,7 @@ export class SystemControl {
     let prepared = await this.handsOver(call, this.working(call, raw), looked);
     // In a browser, the site its window shows, for Do it's per-site list (doitSites.ts); undefined when unknown.
     if (prepared.risk === 'browser' && 'app' in call && typeof call.app === 'string') prepared = { ...prepared, site: this.sites.get(call.app.toLowerCase()) };
-    const unchanged = raw.unchanged;
+    const unchanged = looked.afresh ? undefined : raw.unchanged;
     delete prepared.unchanged;
     if (unchanged) {
       const out = prepared;
@@ -3370,12 +3388,19 @@ export class SystemControl {
   private async handsOver(call: SystemCall, prepared: Prepared, looked: Looked): Promise<Prepared> {
     const os = this.platform;
     const step = os && prepared.risk !== 'secrets' ? panelStep(call, prepared) : undefined;
+    const paste = os && step ? mayPaste(step, prepared.on) : undefined;
+    if (paste) {
+      const pasted = await this.pastesFiles(prepared, looked, paste);
+      if (pasted) return pasted;
+    }
     if (!os || !step || !mayAccept(step, os, /^(text field|text area|search field|combo box)$/.test(prepared.on?.role ?? ''))) return prepared;
     const name = prepared.ends?.app ?? prepared.target.replace(/^app:/, '');
     const other = drawsFor(name);
-    const browser = isBrowserApp(name, process.platform);
     const none = new AbortController().signal;
     const pidOf = async () => prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid ?? (await this.uiApp(name)).pid;
+    // A page under a name of its own, or an assistant's app, takes the file as a site does.
+    const known = isBrowserApp(name, process.platform);
+    const browser = known || (!other && (await this.isSite(name, prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid)));
     // Dropped on a browser from another app, a file is the site's at once, wherever in its window it lands.
     const drop = prepared.ends;
     if (drop && browser && shellKey(drop.app) !== shellKey(prepared.target.replace(/^app:/, ''))) return this.dropsOn(prepared, drop);
@@ -3384,7 +3409,7 @@ export class SystemControl {
     const asked = os === 'linux' && !says && (other || (browser && (looked.pid === undefined || !!prepared.ends))) ? await this.ui<{ panel?: DialogWindow; role?: string }>(['describe', String(await pidOf()), '0'], none) : undefined;
     says ??= asked?.panel;
     const over = says?.over;
-    if (over ? !isBrowserApp(over, process.platform) : !browser && !other) return prepared;
+    if (over ? !(isBrowserApp(over, process.platform) || isAssistant(over) || isWebApp(says?.overPath, process.platform)) : !browser && !other) return prepared;
     if (!says && !other && !looked.dialog && (os === 'linux' ? asked?.role !== 'dialog' : await this.pageInFront(await pidOf()))) return prepared;
     // Another window of the browser itself that is no file chooser, and cannot be read: what is known of it stands.
     if (says && !says.seen && says.kind !== 'file' && !other) return prepared;
@@ -3398,7 +3423,8 @@ export class SystemControl {
       });
       const nodes = (v.nodes ?? []).map(seenNode);
       const now = v.panel ?? says;
-      let panel = findPanel(nodes, os, now);
+      // Another app's windows have lists and buttons too: there only what is certainly a file dialog, with a way out of it.
+      let panel = findPanel(nodes, os, now, !known && !other && !over);
       // Two Returns typed into the Mac's box for a path: the first leaves the box, the second accepts the panel under it.
       if (!panel && os === 'mac' && step.how === 'type' && nodes[0]?.role === 'sheet' && (step.text.match(/\r\n|[\n\r]/g)?.length ?? 0) > 1) panel = { nodes, root: nodes[0].id, sure: true, os };
       // Not known counts as on.
@@ -3432,6 +3458,58 @@ export class SystemControl {
         return seen;
       },
     };
+  }
+
+  /** Whether an app hands what it is given to a site: a browser, a page that a browser runs under another name, an assistant's own app. */
+  private async isSite(name: string, pid: number | undefined): Promise<boolean> {
+    if (isBrowserApp(name, process.platform) || isAssistant(name)) return true;
+    const of = (all: readonly RunningApp[] | undefined) => all?.find((a) => (pid === undefined ? a.name === name : a.pid === pid));
+    const app = of(this.lastRunning?.value.apps) ?? of((await this.runningBefore(new AbortController().signal))?.apps);
+    return isWebApp(app?.path, process.platform);
+  }
+
+  /** What files the clipboard holds, read now; undefined where that cannot be told. */
+  private async copiedFiles(): Promise<Copied | undefined> {
+    const none = new AbortController().signal;
+    try {
+      if (this.platform !== 'linux') {
+        const r = await this.run(this.platform === 'mac' ? jxa(JXA.clipboardFiles) : powershell(PS.clipboardFiles, {}, this.env), none);
+        return r.code === 0 ? copiedOf(r.stdout) : undefined;
+      }
+      const as = (type: string) => this.run({ file: LINUX_BIN.xclip, args: ['-o', '-selection', 'clipboard', '-t', type] }, none);
+      const types = await as('TARGETS');
+      // Nothing was copied: xclip says so with an error.
+      if (types.code !== 0) return /not available/i.test(types.stderr) ? { files: [], more: false } : undefined;
+      const kind = LINUX_FILES.exec(types.stdout)?.[0];
+      if (!kind) return /^(TARGETS|[A-Z_]+STRING|text\/|image\/)/m.test(types.stdout) ? { files: [], more: false } : undefined;
+      const said = await as(/^text\/uri-list$/m.test(types.stdout) ? 'text/uri-list' : kind);
+      const files = urisOf(said.stdout);
+      // A link copied from a page is a list of addresses too: none of a file.
+      return said.code !== 0 ? undefined : { files, more: !files.length && !/^\s*https?:/im.test(said.stdout) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A paste into a site while the clipboard holds files, or may: asked for with which, and held to them. */
+  private async pastesFiles(prepared: Prepared, looked: Looked, how: 'paste' | 'maybe'): Promise<Prepared | undefined> {
+    const app = prepared.target.replace(/^app:/, '');
+    const pid = prepared.on?.pid ?? looked.pid;
+    if (!(await this.isSite(app, pid))) return undefined;
+    let copied = await this.copiedFiles();
+    // Free as it stands: looked at in full again just before it is done, since any app may copy meanwhile.
+    looked.afresh = true;
+    delete prepared.still;
+    // A key that only may be one: asked for where there is a file to paste, not where that is not known either.
+    if (copied ? !copied.files.length && !copied.more : how === 'maybe') return undefined;
+    const site = pid === undefined ? undefined : this.sitesBehind.get(pid);
+    let first = true;
+    const hands = async (): Promise<Inspected> => {
+      if (!first) copied = await this.copiedFiles();
+      first = false;
+      return pasting(copied, { app, site });
+    };
+    return { ...prepared, risk: 'caution', once: true, why: copied ? PASTES_FILE : MAY_PASTE_FILE, moneyLine: undefined, price: undefined, drawn: undefined, blind: undefined, hands };
   }
 
   /** A drag from another app that ends in a browser: asked for with the files it takes, as they are selected where it begins. */
@@ -7066,7 +7144,7 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
 /** As many controls of one name as are looked at one by one. */
 const MANY = 40;
 /** What a look at a window said of it, for one step (SystemControl.looks). */
-interface Looked { pid?: number; panel?: DialogWindow; dialog?: true }
+interface Looked { pid?: number; panel?: DialogWindow; dialog?: true; /** What it was worked out from is not all in its window: never the cheap second look. */ afresh?: true }
 /** A step as something that may accept a file dialog. */
 function panelStep(call: SystemCall, { on, ends }: Prepared): PanelStep | undefined {
   if (call.tool === 'system_ui_act') return call.action === 'set_value' ? { how: 'set_value', id: call.id, value: call.value } : call.action === 'focus' ? undefined : { how: call.action, id: call.id };

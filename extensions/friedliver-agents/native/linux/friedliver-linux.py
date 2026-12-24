@@ -1235,6 +1235,14 @@ def dialog_default(e):
     return ''
 
 
+def exe_of(pid):
+    """The program a process runs, or '' where it is not told."""
+    try:
+        return os.path.realpath(f'/proc/{pid}/exe', strict=True)
+    except OSError:
+        return ''
+
+
 def dialog_window(w, pid, front):
     """What the window itself says of being a dialog, as FriedLiver must know it before a file is handed to a website: a
     file chooser may be drawn by the browser with none of its controls to read (Chrome's GTK one, 24 Dec: the page behind it
@@ -1250,7 +1258,7 @@ def dialog_window(w, pid, front):
         return {}
     # Read, if the tree's front window is this one: a dialog there too, and by the same title.
     seen = bool(front) and role_word(front) == 'dialog' and (not w or clean(front.get_name() or '', 400) == clean(window_title(w), 400))
-    return {'panel': {'kind': 'file' if chooser else 'dialog', 'seen': seen, **({'over': app_name(owner, under), 'overPid': owner} if owner else {})}}
+    return {'panel': {'kind': 'file' if chooser else 'dialog', 'seen': seen, **({'over': app_name(owner, under), 'overPid': owner, 'overPath': exe_of(owner)} if owner else {})}}
 
 
 def selected_cells(e, after):

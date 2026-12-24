@@ -27,7 +27,7 @@ function asHelper(e: Exec): string[] {
   const script = parts.length > 1 ? text(parts[0], 'utf8') : text(e.args.at(-1)!, 'utf16le');
   const d = JSON.parse(text(parts.at(-1)!, 'utf8') || '{}') as Record<string, string>;
   const op = (Object.keys(PS) as (keyof typeof PS)[]).find((k) => typeof PS[k] === 'string' && script.endsWith(PS[k])) ?? '';
-  const is: Record<string, string[]> = { running: ['apps'], uiRead: ['read', '', String(d.from)], uiDescribe: ['describe', '', String(d.id)], uiAct: ['act', '', String(d.id)], uiKeys: ['keys'], uiPoint: ['point'], uiPointer: ['pointer'], uiFocused: ['focused'], uiType: ['type'], focus: ['focus'] };
+  const is: Record<string, string[]> = { running: ['apps'], uiRead: ['read', '', String(d.from)], uiDescribe: ['describe', '', String(d.id)], uiAct: ['act', '', String(d.id)], uiKeys: ['keys'], uiPoint: ['point'], uiPointer: ['pointer'], uiFocused: ['focused'], uiType: ['type'], focus: ['focus'], clipboardFiles: ['clipboard'] };
   return is[op] ?? (/PtUnder|ScPoint|under/i.test(script) ? ['point'] : ['other']);
 }
 interface World { app?: string; nodes: Seen[]; at?: { id?: string; role: string; name: string }; panel?: DialogWindow; title?: string; /** Windows: whether one click opens a file; null: it could not be read. */ oneClick?: boolean | null; /** Where a drag begins, on the whole screen: another app. */ from?: { app: string; pid: number; role: string; name: string } }
@@ -55,6 +55,9 @@ function desk(system: OS, w: World) {
       if (/^(act|keys|type|pointer)$/.test(cmd)) acts.push(cmd);
       return { ok: true };
     };
+    // The clipboard: text, and no file.
+    if (/xclip$/.test(e.file)) return { code: 0, stderr: '', stdout: 'TARGETS\nUTF8_STRING\n' };
+    if (cmd === 'clipboard' || /osascript$/.test(e.file)) return { code: 0, stderr: '', stdout: '{"files":[],"more":false}' };
     if (cmd === 'apps' && system === 'win32') return { code: 0, stderr: '', stdout: JSON.stringify([{ id: 7, name: app, title: w.title ?? 'Open' }]) };
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say() })}\n` };
   };
