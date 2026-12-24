@@ -1018,6 +1018,7 @@ public static class FlUi {
   }
 
   public static string Act(int pid, string id, string action, string value, bool background, string role, string name) {
+    bool invoked = false;
     try {
       var e = Resolve(pid, id);
       if (e == null) return Answer("error", "gone");
@@ -1038,20 +1039,21 @@ public static class FlUi {
         if (!already) System.Threading.Thread.Sleep(120);
       }
       object p;
+      // Pressed, a button may take its window with it (Send) and be gone before it answers: it may have been done.
       if (action == "press") {
         // A menu item that opens a submenu ("Compress to", "Send to") is opened: invoking it can close the whole menu.
         bool submenu = false;
         p = null;
         try { submenu = e.Current.ControlType == ControlType.MenuItem && e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p) && ((ExpandCollapsePattern)p).Current.ExpandCollapseState != ExpandCollapseState.LeafNode; } catch (Exception) { submenu = false; }
         if (submenu) ((ExpandCollapsePattern)p).Expand();
-        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { invoked = true; ((InvokePattern)p).Invoke(); }
         else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) ((TogglePattern)p).Toggle();
         else if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
         else if (e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) ((ExpandCollapsePattern)p).Expand();
         else return Answer("error", "that control does not take this action");
       } else if (action == "select") {
         if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
-        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { invoked = true; ((InvokePattern)p).Invoke(); }
         else return Answer("error", "that control does not take this action");
       } else if (action == "focus") {
         // Right after the window came forward, Windows may still refuse the focus: a moment, then again.
@@ -1073,7 +1075,7 @@ public static class FlUi {
         return Answer("error", "not an action FriedLiver takes");
       }
       return Answer("ok", true);
-    } catch (Exception x) { return Failed(x); }
+    } catch (Exception x) { return invoked && x is ElementNotAvailableException ? Answer("error", "noreply") : Failed(x); }
   }
 
   /// The file name typed into a Save dialog's "File name", saved exactly as asked: Notepad (and others) add ".txt" to
@@ -1716,6 +1718,39 @@ const PS_UI_POINTER_CS = String.raw`
     return SendInput(2, i, Marshal.SizeOf(typeof(PtInput))) == 2;
   }
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  /// A Chromium program's window, or the one inside it that has the keyboard once a program reads its page, as FriedLiver does.
+  static bool Chromium(IntPtr h) { var c = ClassOf(h); return c == "Chrome_WidgetWin_1" || c == "Chrome_RenderWidgetHostHWND"; }
+  /// The window of a Chromium program of this process that has the keyboard, else zero: it takes keys addressed to it.
+  static IntPtr Addressed(int pid) {
+    var box = KeyFocus();
+    if (box == IntPtr.Zero || !Chromium(box)) return IntPtr.Zero;
+    uint owner;
+    GetWindowThreadProcessId(box, out owner);
+    return owner == (uint)pid ? box : IntPtr.Zero;
+  }
+  /// The same, asked again for a moment when no window has the keyboard: it may be on its way between two of the app's own.
+  static IntPtr Addressee(int pid) {
+    for (int n = 0; ; n++) {
+      var to = Addressed(pid);
+      if (to != IntPtr.Zero || n == 5 || KeyFocus() != IntPtr.Zero) return to;
+      System.Threading.Thread.Sleep(20);
+    }
+  }
+  /// One character to that very window. SendInput has no address: a password window that came up between the last look and
+  /// the key took it (CI 51639666360 and later: 10 of 800 tries, within 0.35 ms). The character waits in the window's queue when the key
+  /// down of an injected one (VK_PACKET) is sent, as after TranslateMessage: a page gets the same events, in the same order
+  /// (CI 51642748500). The key down posted instead would add a stray character. Return has a key of its own.
+  static bool TypeTo(IntPtr box, char ch) {
+    if (ch == (char)10) return PostMessageW(box, 0x100, new IntPtr(0x0D), new IntPtr(0x1C0001)) && PostMessageW(box, 0x101, new IntPtr(0x0D), new IntPtr(unchecked((int)0xC01C0001)));
+    if (!PostMessageW(box, 0x102, new IntPtr(ch), new IntPtr(1))) return false;
+    // The character is on its way: whatever becomes of the other two, it is not typed a second time.
+    IntPtr r;
+    SendMessageTimeout(box, 0x100, new IntPtr(0xE7), new IntPtr(1), 0x0002, 500, out r);
+    SendMessageTimeout(box, 0x101, new IntPtr(0xE7), new IntPtr(unchecked((int)0xC0000001)), 0x0002, 500, out r);
+    return true;
+  }
+
   [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendTextTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr result);
 
   /// The window that has the keyboard now: the foreground thread's own focus (a Win32 child, such as Notepad's text).
@@ -1849,9 +1884,16 @@ const PS_UI_POINTER_CS = String.raw`
     uint takerThread = GetWindowThreadProcessId(taker, out owner);
     var clock = Stopwatch.StartNew();
     long spent = 0;
+    // Told once: a text that is addressed to a window never goes on as input for whatever has the keyboard. While another
+    // window comes up, for a moment none has it, and the app still seems to be in front.
+    bool direct = Addressee(pid) != IntPtr.Zero;
+    if (!direct && KeyFocus() == IntPtr.Zero && Chromium(taker)) return "background";
     for (int i = 0; i < text.Length; i++) {
       // Keys go to whatever has the keyboard, so what has it is looked at before every one, however slow the app is to say:
       // never into a password field, nor where it cannot be told. All of it together may take 30 s at most.
+      // The window it is addressed to is looked up first, and has to be the one still after the check: what was checked is
+      // where the character goes.
+      var to = direct ? Addressee(pid) : IntPtr.Zero;
       long began = clock.ElapsedMilliseconds;
       int password = PasswordNow();
       long took = clock.ElapsedMilliseconds - began;
@@ -1867,9 +1909,11 @@ const PS_UI_POINTER_CS = String.raw`
       if (password > 0) return i == 0 ? "secure" : "a password field took the keyboard, so typing stopped after " + at + " characters";
       if (password < 0) return Untold + ", so typing stopped after " + at + " characters";
       if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
-      // Never into another app, nor what it puts in front: the last look before the key.
+      // Never into another app, nor what it puts in front: the last look before the key. To a browser's window it is
+      // addressed, so that nothing that comes up after this look can take it.
       if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
-      if (!TypeOne(text[i])) return "the key events could not be made";
+      if (direct && (to == IntPtr.Zero || KeyFocus() != to)) return i == 0 ? "background" : "the keyboard left its window after " + at + " characters, so typing stopped";
+      if (!(direct ? TypeTo(to, text[i]) : TypeOne(text[i]))) return "the key events could not be made";
       Sent = i + 1;
       Caught(taker);
       var box = KeyFocus();
@@ -4980,6 +5024,18 @@ export class SystemControl {
   /** The same for the last few whole reads, by their observation: a step may name one that is no longer the latest. */
   private readonly asRead = new Map<string, Map<string, UiNode>>();
 
+  /** One look at an app's window, for FriedLiver itself (whether a mail went out): the ids the agent holds stay as they are. */
+  async glance(name: string, signal: AbortSignal): Promise<{ window: string; title: string; nodes: UiNode[] } | undefined> {
+    const pid = this.lastPid.get(appKey(name));
+    if (pid === undefined || this.halted) return undefined;
+    try {
+      const v = await this.ui<{ window?: string; title?: string; nodes?: UiNode[] }>(['read', String(pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+      return { window: String(v.window ?? ''), title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
+    } catch {
+      return undefined;
+    }
+  }
+
   /** What the ids of a step are, as the agent read them (shared/deeds.ts): never asked of the app, which may have moved on. */
   named(call: SystemCall): AsRead {
     const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
@@ -6360,7 +6416,7 @@ export class SystemControl {
           }
         } catch (err) {
           const late = i > 0 && /not there any more/.test(String(err)) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
-          if (!late) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
           p = late;
         }
         if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);
@@ -6675,7 +6731,7 @@ export class SystemControl {
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
-        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed);
+        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed, !writes && KEYS_ONLY.test(role));
         const wrong = (why: string): string => {
           hooks?.failed?.(why);
           return why;
@@ -6686,7 +6742,7 @@ export class SystemControl {
           return wrong(`Not done: ${call.text.length} characters were typed in ${app.name}, but nothing in its window changed, so most likely nothing there takes text now. Look at the window (system_screenshot_window), put the cursor where the text goes or open a document, then type again.`);
         }
         const other = typed.rewritten ? wroteItsWay(typed.rewritten) : '';
-        const did = `Typed ${call.text.length} characters in ${app.name}${back.note}${other}.`;
+        const did = back.key ? `Pressed ${quote(call.text)} in ${app.name}: no text field had the keyboard (${role ? `it was in a ${role}` : 'nothing said it had it'}), so it went to the window as a key, and nothing was written.` : `Typed ${call.text.length} characters in ${app.name}${back.note}${other}.`;
         const said = typed.unchecked
           ? `Typed ${call.text.length} characters in ${app.name}, not read back: it does not say what it holds${typed.drew ? '; its window did change' : ''}. Check with a new screenshot (system_screenshot_window) that they are where they should be.`
           : `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
@@ -6718,13 +6774,17 @@ export class SystemControl {
    * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
    * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
    */
-  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string, inPlan: boolean): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true }> {
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string, inPlan: boolean, keysOnly: boolean): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true; key?: true }> {
     let check = checkTyped(reply.before, reply.after, call.text, reply.at);
     // An editor that keeps its text from other programs (VS Code, until a screen reader is set) says "" before and after,
     // whatever is in it: that is not read, and no sign that keys were lost. Only where lines were typed, which no one-line
     // field takes, and never in a field that has once said what it held. A plan stops there as before: its answer has no room for a text not read.
     if (reply.before || reply.after) this.tells.add(field);
     if (/[\r\n]./.test(call.text)) this.tookLines.add(field);
+    // One letter where nothing takes text (a page's canvas, a list): a shortcut. The page's body gives "" for its text, which
+    // is no field that lost a letter (excalidraw's Q, CI 51625593449). Longer words that went nowhere are told as lost. The
+    // Linux helper says of such a place that it does not say what it holds, and whether its picture changed.
+    if (this.platform !== 'linux' && (check.kind === 'wrong' || check.kind === 'unknown') && keysOnly && [...call.text].length === 1 && !reply.before && !reply.after && reply.via !== 'message' && !reply.settable && !reply.editable && !this.tells.has(field)) return { note: '', key: true };
     const hidden = !inPlan && check.kind === 'wrong' && reply.before === '' && reply.after === '' && reply.via !== 'message' && !this.tells.has(field) && this.tookLines.has(field);
     if (hidden) check = { kind: 'unknown' };
     const sent = /[\r\n]$/.test(call.text) ? 'it ends with Return, which can send it or move on' : '';
@@ -7164,6 +7224,8 @@ interface TypedReply extends PointerReply {
   at?: [number, number];
   /** Its value can be set: a field typed as keys can be put right (uiRetype). */
   settable?: boolean;
+  /** The Mac: what has the keyboard is written in, whatever its kind is called. */
+  editable?: boolean;
   /** Linux: the app does not say what it holds, so nothing could be read back. `drew`: whether its window's picture changed, looked at when the text could not be read back. */
   unchecked?: boolean;
   drew?: boolean;
@@ -7192,6 +7254,8 @@ interface PointerReply {
   on?: string;
 }
 
+/** What takes keys and holds no text. Never a cell of a sheet, which takes a digit and may not say so. */
+const KEYS_ONLY = /^(group|web page|web area|window|image|toolbar|tabs|tab|list|button|checkbox|radio button|link)$/;
 /** Added to "Typed N characters" when all of them are in the field, written the app's own way. */
 const wroteItsWay = (shows: string): string => `; read back, the field shows ${quote(plain(shows, 160), 160)} there: the app changed how it is written, so check that it says what it should`;
 
