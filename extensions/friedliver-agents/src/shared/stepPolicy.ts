@@ -8,7 +8,7 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { worse, questionRisk, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -91,7 +91,7 @@ const TAKES_ALL =
  * of projects to recover, called reversible, got no card). A draft, a card in a game and a bare "Discard" are weighed as before.
  */
 const DISCARDS =
-  /^\W*(?:permanently )?(?:discard|throw away|abandon) (?!.*(?:…|\.{3})\W*$)(?:(?:my|your|the|these|this|any|all|\d+|local|unsaved|uncommitted|selected|recovered) )*(?:all|everything|selected|selection|changes|edits|work|projects?|files?|documents?|recordings?|recover(?:y|ed)(?: (?:data|files?))?|sessions?|versions?)\b/i;
+  /^\W*(?:permanently )?(?:discard|throw away|abandon) (?!.*(?:…|\.{3})\W*$)(?:(?:my|your|the|these|this|any|all|\d+|local|unsaved|uncommitted|selected|recovered|staged|unstaged|tracked|untracked|pending|current|modified|last|entire|whole) )*(?:all|everything|selected|selection|changes|edits|work|projects?|files?|documents?|hunks?|lines?|commits?|recordings?|takes?|clips?|recover(?:y|ed)(?: (?:data|files?))?|sessions?|versions?|(?:and|&) (?:close|quit|exit|leave|continue))\b|^\W*(?:close|exit|quit|leave) without saving\b|^\W*(?:don[’']?t|do not) save\W*$|(?:änderungen verwerfen|descartar (?:los )?cambios|descartar (?:as )?alterações|(?:abandonner|ignorer|annuler) les modifications|変更を破棄|放弃更改|捨棄變更)(?!.*(?:…|\.{3})\W*$)/iu;
 /** What is only shown, marked or set aside in a view: that comes back where it was. */
 const OF_THE_VIEW = /\b(?:filters?|formatting|styles?|highlights?|highlighting|selections?|breakpoints?|guides?|tabs|notifications?|recent|search(?:es)?|markers?|outlines?|borders?|zoom|panels?|toolbars?|views?|layouts?|arrows?|split|breaks?|watches|errors?|warnings?|output|messages from (?:the )?(?:console|log|output))\W*$/i;
 /** Cleared, removed or reset, and no more: "Delete all views" deletes what somebody made. */
@@ -228,6 +228,10 @@ const OF_THE_DOCUMENT = /\b(?:rows?|columns?|cells?|tables?|layers?|slides?|page
 const isEdited = (s: Step): boolean => !!s.seen?.editing || !!s.form?.some((n) => /^(undo|insert)\b/i.test(n.name.trim()));
 /** A menu item that takes something away, said to be only looking: the two cannot both be so. Only a dialog's way in ("Delete…") looks at first. */
 const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !ofTheView(readable(s.name).trim()) && !(isEdited(s) && OF_THE_DOCUMENT.test(readable(s.name).trim()));
+const BARE_YES = /^(yes|yep|ok(ay)?|sure|confirm|do it|ja|oui|s[íì]|sim|はい|是)[.!]?$/i;
+const SAYS_WORDS = /^(text|static text|heading|label|group|alert|dialog)$/;
+/** Puts a question, or warns of what a yes does. */
+const ASKS = /[?？]|\bare you sure\b|\bpermanently\b|\bcan(no|[’']?)t be undone\b/i;
 function weigh(given: Step): Decision {
   // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
   if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {
@@ -239,7 +243,9 @@ function weigh(given: Step): Decision {
   }
   // A question about unsaved work may stand in the page or the window beside its answers, where no dialog says it.
   const beside = given.question || ENTERS.has(given.how) || !saysNo(given.name) ? '' : ([...(given.form ?? []).filter((n) => /^(text|heading|static text|label|group)$/.test(n.role)).map((n) => n.name), pageQuestions(given.page)].find((t) => t.length <= 400 && asksOfWork(t)) ?? '');
-  const step: Step = beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
+  // A bare yes takes its meaning from the question beside it, also where the app does not say that a dialog is around it.
+  const yesTo = given.question || ENTERS.has(given.how) || !BARE_YES.test(readable(given.name).trim()) ? undefined : (given.form ?? []).find((n) => SAYS_WORDS.test(n.role) && n.name.length <= 400 && ASKS.test(readable(n.name)) && questionRisk(n.name) !== 'none')?.name;
+  const step: Step = yesTo ? { ...given, question: yesTo, suspected: worse(given.suspected, questionRisk(yesTo)) } : beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
   // What is written in a dialog that says it counts at once: its own words are evidence, like a question's.
   const s: Step = (step.forGood || runs(step) || (step.how === 'set_value' && !!step.question && warnsOfWriting(step.question, step.name, step.form ?? []))) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.

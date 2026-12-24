@@ -20,11 +20,18 @@ describe('what wipes everything', () => {
     // Said to be undone where it is done: as before.
     expect(risk('menu item', 'Delete', 'reversible')).toBe('none');
   });
-  it.each(['Discard Selected', 'Discard Changes', 'Discard All Changes', 'Discard all', 'Discard 3 files', 'Discard project', 'Discard unsaved changes', 'Throw away changes', 'Abandon all edits'])('"%s" asks, whatever the agent says of it', (name) => {
+  it.each(['Discard Selected', 'Discard Changes', 'Discard All Changes', 'Discard all', 'Discard 3 files', 'Discard project', 'Discard unsaved changes', 'Throw away changes', 'Abandon all edits', 'Discard Staged Changes', 'Discard Hunk', 'Discard last recording', 'Discard and Close', 'Close without saving', 'Don’t Save', "Don't Save", 'Änderungen verwerfen', 'Descartar cambios', '変更を破棄'])('"%s" asks, whatever the agent says of it', (name) => {
     for (const role of ['menu item', 'button', 'link']) for (const said of ['read_only', 'reversible', 'irreversible', 'unknown'] as const) expect(risk(role, name, said), `${role}, ${said}`).toBe('caution');
   });
   it('a draft, a card in a game and a dialog still to come are weighed as before', () => {
     for (const name of ['Discard', 'Discard draft', 'Discard card', 'Discard pile', 'Discard Changes…', 'Keep changes']) expect(risk('button', name, 'reversible'), name).toBe('none');
+  });
+  it('a yes beside a question it answers asks as if the app had said that it is a dialog', () => {
+    const yes = (name: string, text: string, effect: Effect) => decide({ effect, app: 'Audacity', web: false, how: 'press', role: 'button', name, base: 'none', suspected: controlRisk(name), form: [{ role: 'text', name: text }, { role: 'button', name: 'No' }], page: '' } satisfies Step).risk;
+    const lost = 'Are you sure you want to discard the selected projects? Choosing "Yes" permanently deletes the selected projects immediately.';
+    for (const name of ['Yes', 'OK', 'Confirm']) for (const said of ['read_only', 'reversible', 'unknown', 'irreversible'] as const) expect(yes(name, lost, said), `${name}, ${said}`).toBe('caution');
+    for (const text of ['Did you know? LibreOffice offers a variety of icons.', 'Welcome to Audacity!', 'The export is complete.']) expect(yes('OK', text, 'reversible'), text).toBe('none');
+    expect(yes('No', lost, 'reversible')).toBe('none');
   });
   it('a part of a document is one only where a document is being edited', () => {
     const step = (name: string, editing: boolean) => decide({ effect: 'read_only', app: 'Tool', web: false, how: 'press', role: 'menu item', name, base: 'none', suspected: controlRisk(name), form: null, page: '', seen: { editing } as Step['seen'] }).risk;
