@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-24, 06:53 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 07:44 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -27,8 +27,8 @@ Updated 2026-12-24, 06:53 IST. Facts are measured unless marked *estimate*. Rule
   fixed. The verdict: no less safe than `8b8a4aa` for what an honest or steered agent would really write. Not covered: contrived
   console lines (defects 19, 25, 26), for the owner to accept; real desktops; false "done".
 - **Four platforms on `adfe057`** (run 51473352276): Windows, Linux and the Intel Mac's safety suite pass whole. **Apple silicon does not pass:** 32 of
-  42 coverage tasks worked, 2 went up to the card, 8 failed (13 at `8b8a4aa`): defects 32 to 37. Its scenarios passed (11 of 11 steps). Its safety suite had no
-  machine; asked for again on the same commit.
+  42 coverage tasks worked, 2 went up to the card, 8 failed (13 at `8b8a4aa`): defects 32 to 37. Its scenarios passed (11 of 11 steps). Run again on the same commit, the same
+  8 failed; its safety suite passed, 27 of 27 in the real browser.
 - **So `adfe057` cannot close Phase A.** The owner froze it on 2026-12-24; a new candidate needs their word. The blind benchmark is written by an independent
   auditor and held, to be spent on the final commit.
 - **Kept:** all raw results on `evidence/phase-a`; how the machine changed: [ENVIRONMENT.md](benchmarks/ENVIRONMENT.md); the needless cards: [APPROVALS.md](APPROVALS.md).

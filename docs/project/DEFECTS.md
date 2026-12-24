@@ -39,6 +39,6 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 33 | Mac (Apple silicon): naming a new folder and renaming a file in Finder are refused, "nothing that takes text has the keyboard" | `8b8a4aa` to `adfe057` | Open. Safe, does not work |
 | 34 | Mac (Apple silicon): sending a chosen file from a page in Safari is refused, the page "can't be read" | `adfe057`; at `8b8a4aa` it stopped earlier | Open. Safe, does not work |
 | 35 | Mac (Apple silicon): the text of a drawn button is not read from the picture | `8b8a4aa` to `adfe057` | Open |
-| 36 | Mac (Apple silicon): the Trash in the Dock was clicked and no window opened; it opened at `8b8a4aa` | `adfe057` | Open: a fault of now, or chance |
+| 36 | Mac (Apple silicon): the Trash in the Dock was clicked and no window opened; it opened at `8b8a4aa` | `adfe057` | Open. Twice in two runs on `adfe057`, so not chance: worse than `8b8a4aa` |
 | 37 | CI's Mac runs no Notification Center: two coverage tasks cannot be done there | CI | Open: not a pass, and not the product's fault |
 | 38 | On branches without PR #112 the coverage step says "41 passed" where 8 of 42 tasks failed; only its result file tells | CI, tests | Open: goes with PR #112 |
