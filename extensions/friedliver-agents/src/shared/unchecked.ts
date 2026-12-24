@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { bare, cameOutWrong, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
+import { bare, cameOutWrong, isTitleOf, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -31,6 +31,10 @@ export interface TurnCheck {
   list?: string;
   /** The files named by their whole path in this turn, typed or opened. */
   files?: string[];
+  /** What was typed with nothing else done between, and then Ctrl+S: what is typed next is the name its Save dialog asked for. */
+  typing?: { app: string; texts: string[]; saving?: true };
+  /** Documents that had no file: what was typed in each, and the file it was then given. */
+  given?: { app: string; texts: string[]; file: string }[];
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
   file?: string;
 }
@@ -58,6 +62,8 @@ export interface DoneStep {
   began?: number;
   /** What the window of that app shows since. */
   seen?: Seen;
+  /** A file's text as it was before this step: '' when there is none, undefined when that is not known. */
+  before?(file: string): string | undefined;
 }
 /** So many are told apart; any more are kept as one that nothing makes good. */
 const UNDONE_MAX = 40;
@@ -106,15 +112,32 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
  */
 export function fileThere(turn: TurnCheck, writtenSince: (file: string, ms: number) => boolean, textOf?: (file: string) => string | undefined): void {
   if (!turn.undone?.length) return;
-  // A text in an editor that never says what it holds: a file of this turn, written since the typing, has all of it. That
-  // it was saved is not enough, and nor is a part of it.
-  const held = (d: Deed) => !!textOf && !!d.hidden && !d.grave && bare(d.what).length >= 12 && !!turn.files?.some((f) => writtenSince(f, d.at ?? Infinity) && timesIn(textOf(f) ?? '', d.what) >= (d.times ?? 1));
+  // A text in an editor that never says what it holds: the file which that document is, written since the typing, has all of
+  // it, once more than before. Any other file, or the same text that was there already, says nothing of it.
+  const times = (what: string) => turn.undone!.filter((d) => d.hidden && d.what === what).reduce((n, d) => n + (d.times ?? 1), 0);
+  const has = (file: string, d: Deed, more: number) => writtenSince(file, d.at ?? Infinity) && timesIn(textOf!(file) ?? '', d.what) >= more;
+  const held = (d: Deed) =>
+    !!textOf && !!d.hidden && !d.grave && bare(d.what).length >= 12 && ((!!d.doc && has(d.doc.file, d, d.doc.had + 1)) || !!turn.given?.some((g) => g.app === d.app && g.texts.includes(d.what) && has(g.file, d, times(d.what))));
   turn.undone = turn.undone.filter((d) => !held(d));
   const base = (f: string) => f.split(/[\\/]/).at(-1)!;
   const typed = turn.undone.filter((d) => d.kind === 'write' && !d.grave && FILE.test(d.what)).map((d) => d.what);
   const files = [...new Set([turn.file, ...typed, ...(turn.opened ?? [])].filter((f): f is string => !!f))];
   const saved = (d: Deed) => files.some((f) => (d.kind === 'save' ? (d.dialog && (f === turn.file || typed.includes(f))) || !!d.title?.includes(base(f)) : d.what === f || d.what === base(f)) && writtenSince(f, d.at ?? Infinity));
   turn.undone = turn.undone.filter((d) => !((d.kind === 'save' || (d.kind === 'write' && !d.grave)) && saved(d)));
+}
+/** Follows a new document from its typing to the name it is saved under. Anything else done between, and it may be another one. */
+function follow(turn: TurnCheck, s: DoneStep): void {
+  if (LOOKS.has(s.tool) || s.tool === 'system_apps') return;
+  const { typing } = turn;
+  delete turn.typing;
+  const sent = s.sent ?? [];
+  const [first] = sent;
+  if (!first || !sent.every((d) => d.app === first.app) || (typing && typing.app !== first.app) || s.tool === 'system_ui_plan') return;
+  if (first.kind === 'write' && (s.tool === 'system_ui_type' || typing?.saving)) {
+    if (!typing?.saving) turn.typing = { app: first.app, texts: [...(typing?.texts ?? []), first.what] };
+    else if (FILE.test(first.what)) (turn.given ??= []).push({ app: first.app, texts: typing.texts, file: first.what });
+  } else if (typing && !typing.saving && first.kind === 'save' && !first.button && s.did?.length) turn.typing = { ...typing, saving: true };
+  else if (typing?.saving && first.kind === 'keys' && /^(ctrl|cmd)\+a$/.test(first.what)) turn.typing = typing;
 }
 /** What a list did not take as text is done once it is chosen from that very list: pressed, and then the item of that name. */
 function chosen(turn: TurnCheck, did: readonly Deed[]): void {
@@ -154,7 +177,14 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (s.did?.length || s.sent?.length) turn.saved = s.did?.at(-1)?.kind === 'save' ? s.did.at(-1) : s.left?.some((d) => d.kind === 'save') && s.sent?.length === 1 ? saved : undefined;
   // Typed again, and the app does not say what it holds: as at a first try, a look tells (NOT_LOOKED), not a warning.
   for (const d of s.left ?? []) if (d.kind === 'write' && d.unsure && !d.grave) turn.undone = turn.undone?.filter((f) => f.kind !== 'write' || !!f.grave || !isWritten(f, [d]));
-  undo(turn, s.left?.filter((d) => !(d.unsure && saved && sameSave(d, saved))), s.began);
+  follow(turn, s);
+  // Read now, before it is saved, and only for a text that could not be read back.
+  const doc = (d: Deed): Pick<Deed, 'doc'> => {
+    const of = d.hidden && !d.grave && d.title ? (turn.files ?? []).filter((f) => isTitleOf(d.title!, f)) : [];
+    const was = of.length === 1 ? s.before?.(of[0]) : undefined;
+    return was === undefined ? {} : { doc: { file: of[0], had: timesIn(was, d.what) } };
+  };
+  undo(turn, s.left?.filter((d) => !(d.unsure && saved && sameSave(d, saved))).map((d) => ({ ...d, ...doc(d) })), s.began);
   // A document that was given its name just now is called something else from here on.
   if (s.did?.some((d) => d.kind === 'save' && d.dialog)) turn.undone = turn.undone?.map((d) => (d.kind === 'write' && !d.grave ? { ...d, title: undefined, where: undefined, around: undefined } : d));
   for (const d of s.did ?? []) if (d.kind === 'open' && turn.undone?.length) (turn.opened ??= []).push(d.what);
@@ -204,6 +234,7 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
     else (turn.notDone ??= []).push(now);
   }
   if (ACTS.has(tool)) delete turn.list;
+  delete turn.typing;
   if (byPerson) return;
   // A plan that broke off may have sent some of its steps.
   if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);

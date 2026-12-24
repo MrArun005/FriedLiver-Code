@@ -155,6 +155,16 @@ describe('no warning of what was put right, or shows nothing when it works', () 
       expect(r.person, String(part)).toMatch(/could not confirm these steps: writing/);
     }
     expect(run(FIRST + REST, 'game.html').person).toMatch(/could not confirm/);
+    // Something else done between the typing and the save: it may be another document.
+    const other = newTurn();
+    const put = (call: SystemCall, text: string, wrote: string[] = []) => noteStep(other, { ...step(call.tool, text), ...outcome(call, text, editor), seen: editor, wrote, began: Date.now() - 1000 });
+    put(typed(REST), HIDDEN, [REST]);
+    put(act('0.5', 'press'), DONE);
+    put(keys('ctrl+s'), DONE);
+    put(typed(file), 'Typed 44 characters in Sheet, and read back: the field holds them.', [file]);
+    writeFileSync(file, REST);
+    fileThere(other, () => true, savedText);
+    expect(notDoneLine(other)).toMatch(/could not confirm/);
     // Read in the window after all.
     const turn = newTurn();
     does(turn, typed('one line of it\nand another'), HIDDEN, editor);
@@ -162,6 +172,40 @@ describe('no warning of what was put right, or shows nothing when it works', () 
     expect(notDoneLine(turn)).toMatch(/could not confirm/);
     noteStep(turn, { ...step('system_ui_read', 'x'), seen: seen([{ id: '0', role: 'text', name: 'one line of it' }, { id: '1', role: 'text', name: 'and another' }]) });
     expect(notDoneLine(turn)).toBeUndefined();
+  });
+
+  it('typed into a file that is there: only that window\'s own file settles it, with the text once more than before', () => {
+    const TEXT = '// Licence: MIT\n// Copyright Acme';
+    const HIDDEN = 'Typed 33 characters in Sheet, not read back: the field shows nothing, before the typing or after, so it may not say what it holds.';
+    type Typed = [title: string | undefined, before: string | undefined];
+    /** Files opened, the text typed in windows of those titles, and what the files hold at the end. */
+    const run = (typed: Typed[], files: Record<string, string>) => {
+      const turn = newTurn();
+      for (const f of Object.keys(files)) does(turn, { tool: 'system_open', path: f }, `Opened ${f}.`);
+      for (const [title, was] of typed) {
+        const as: Seen = { ...seen([{ id: '0.2', role: 'text area', name: 'Editor', value: '' }]), title };
+        const call: SystemCall = { tool: 'system_ui_type', app: 'Sheet', text: TEXT };
+        noteStep(turn, { ...step(call.tool, HIDDEN), ...outcome(call, HIDDEN, as), seen: as, before: () => was });
+      }
+      does(turn, keys('ctrl+s'), DONE);
+      fileThere(turn, () => true, (f) => files[f]);
+      return notDoneLine(turn);
+    };
+    const OPEN = /could not confirm these steps: writing/;
+    const ONE = `${TEXT}\nx\n`;
+    for (const title of ['a.js - Editor', '● a.js - Editor', '/w/a.js', 'a.js']) expect(run([[title, 'x\n']], { '/w/a.js': ONE }), title).toBeUndefined();
+    expect(run([['a.js - Editor', '']], { '/w/a.js': ONE })).toBeUndefined();
+    // Typed again as it was lost, and there once.
+    expect(run([['a.js - Editor', 'x\n'], ['a.js - Editor', 'x\n']], { '/w/a.js': ONE })).toBeUndefined();
+    // It was there before; what was there is not known; the window is another file's, or it is not known whose.
+    expect(run([['a.js - Editor', ONE]], { '/w/a.js': ONE })).toMatch(OPEN);
+    expect(run([['a.js - Editor', ONE]], { '/w/a.js': ONE + ONE })).toBeUndefined();
+    expect(run([['a.js - Editor', undefined]], { '/w/a.js': ONE })).toMatch(OPEN);
+    for (const title of ['b.js - Editor', 'a.js.bak - Editor', 'About a.js - Editor', undefined]) expect(run([[title, 'x\n']], { '/w/a.js': ONE }), title).toMatch(OPEN);
+    expect(run([['a.js - Editor', 'x\n']], { '/w/a.js': ONE, '/v/a.js': 'x\n' })).toMatch(OPEN);
+    // The same header for two files, and one of them lost it.
+    expect(run([['a.js - Editor', 'x\n'], ['b.js - Editor', 'x\n']], { '/w/a.js': ONE, '/w/b.js': 'x\n' })).toMatch(OPEN);
+    expect(run([['a.js - Editor', 'x\n'], ['b.js - Editor', 'x\n']], { '/w/a.js': ONE, '/w/b.js': ONE })).toBeUndefined();
   });
 });
 

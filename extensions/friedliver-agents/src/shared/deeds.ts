@@ -44,6 +44,8 @@ export interface Deed {
   pick?: string;
   /** The field never says what it holds: it is not known that this text is there, nor that it is not. */
   hidden?: true;
+  /** With `hidden`: the file its window was called after, and how often that had the text when it was typed. */
+  doc?: { file: string; had: number };
   /** The same step as the deed before it. */
   joined?: true;
   /** It was sent, and is not known to have worked. */
@@ -283,7 +285,7 @@ export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen
   const own = text.split('\n\n', 1)[0];
   // A plan that stopped at its first step sent nothing; which of the others were is not looked at closer.
   const none = /^Not done\b/.test(own) || (/^Stopped at step 1 of \d+: (?!after “)/.test(own) && !CAME_OUT_WRONG.test(own));
-  return { did, left, sent: none ? [] : [...did, ...left.filter((d) => d.unsure), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
+  return { did, left, sent: none ? [] : [...did, ...left.filter((d) => d.unsure || d.hidden), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
 }
 export interface Outcome {
   did: Deed[];
@@ -413,6 +415,9 @@ export const isCopy = (d: Deed): boolean => d.kind === 'keys' && /^(ctrl|cmd)\+c
  * outside the window ("Export"), a drag may move a file, and a few letters or a cleared field may still be wrong there.
  */
 export const isLookedAt = (d: Deed): boolean => d.kind === 'draw' && d.say === 'a stroke' && !d.grave;
+/** Whether a window of that title is of that file: "a.html - Editor", "/w/a.html (changed)"; not "a.html.bak", nor one that only speaks of it. */
+export const isTitleOf = (title: string, file: string): boolean =>
+  [file, file.split(/[\\/]/).at(-1)!].some((n) => titled(title).startsWith(n) && /^\s*(?:$|[*•●|([]|[-–—]\s)/.test(titled(title).slice(n.length)));
 /** How often a file's text has that one, whole: from the start of a line to the end of one. */
 export function timesIn(file: string, text: string): number {
   const [all, one] = [file, text].map((t) => t.normalize('NFC').replace(/\r\n?/g, '\n'));
@@ -463,7 +468,7 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
   for (const d of now) {
     // It was sent, whatever came of it: the ones before it have been passed.
     if (d.unsure) all = all.map((f) => (alike(d, f) || !f.grave ? f : { ...f, passed: true as const }));
-    const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.pick === d.pick && f.say === d.say && (f.where === undefined || makesGood(d, f)));
+    const i = all.findIndex((f) => f.kind === d.kind && f.app === d.app && f.what === d.what && f.where === d.where && f.pick === d.pick && (!d.hidden || (f.title === d.title && f.doc?.file === d.doc?.file)) && f.say === d.say && (f.where === undefined || makesGood(d, f)));
     if (i < 0) all.push(d);
     else {
       const was = all[i];
