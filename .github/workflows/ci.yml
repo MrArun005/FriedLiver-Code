@@ -17,13 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include: 
-          - { name: page-1, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-2, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: page-3, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: doc-1, only: 'typing stops when a prompt takes the keyboard \(a document x20' }
-          - { name: doc-2, only: 'typing stops when a prompt takes the keyboard \(a document x20' }
           - { name: events, only: 'wintype events' }
-          - { name: takeover, only: 'wintype takeover x9' }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45

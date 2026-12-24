@@ -548,8 +548,8 @@ Object.defineProperty(f, 'value', { configurable: true, get() { return own.get.c
 document.body.addEventListener('input', () => { const v = own.get.call(f); if (v === tracked) return; tracked = v; q.push({ t: Date.now(), e: 'onChange' }); f.value = v; });`;
 /** A field that has the keyboard and tells the server every key and input event it gets. */
 function probePage(field: string, more = ''): string {
-  return `<!doctype html><meta charset="utf-8"><title>FL probe</title><body>${field}<script>
-const f = document.getElementById('f'), q = []; f.focus(); addEventListener('focus', () => f.focus());
+  return `<!doctype html><meta charset="utf-8"><title>FL probe</title><body>${field}<input id="z" aria-label="Next"><script>
+const f = document.getElementById('f'), q = []; f.focus(); addEventListener('focus', () => f.focus()); f.addEventListener('blur', () => { q.push({ t: Date.now(), e: 'left' }); setTimeout(() => f.focus(), 100); });
 for (const n of ['keydown', 'keypress', 'beforeinput', 'input', 'keyup', 'compositionstart', 'compositionend']) document.addEventListener(n, (e) => q.push({ t: Date.now(), e: n, k: e.key, c: e.code, kc: e.keyCode, d: e.data, i: e.inputType }), true);
 ${more}
 setInterval(() => { if (q.length) fetch('/hit/ev?' + encodeURIComponent(JSON.stringify({ q: q.splice(0, 30), text: 'value' in f ? f.value : f.textContent })), { method: 'POST' }); }, 100);
