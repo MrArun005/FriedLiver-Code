@@ -268,8 +268,10 @@ export class BridgeRequests {
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     const note = <T>(said: T) => (this.left.has(chatId) ? `${WENT_ON}\n\n${said}` : said);
     // What the ids in it are, as the agent read them: the window may be read again before the step fails.
-    const seen: Seen | undefined = isSystemCall(call) ? (this.host.system?.named?.(call) ?? { named: () => undefined }) : isBrowserCall(call) ? await this.onPage(call) : undefined;
+    const seen: Seen | undefined = isSystemCall(call) ? (this.host.system?.named?.(call) ?? { named: () => undefined }) : isBrowserCall(call) ? { named: () => undefined } : undefined;
     if (seen) this.readAs.set(call, seen);
+    // Read before anything is done to the page; nothing waits where there is no page to read.
+    if (seen && this.host.browserTarget && (call.tool === 'browser_click' || call.tool === 'browser_type')) Object.assign(seen, await this.onPage(call, this.host.browserTarget.bind(this.host)));
     try {
       const said = await this.answered(chatId, call, signal);
       const turn = this.turns.get(chatId);
@@ -289,9 +291,9 @@ export class BridgeRequests {
 
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
-  private async onPage(call: BrowserCall): Promise<Seen> {
-    const t = call.tool === 'browser_click' || call.tool === 'browser_type' ? await this.host.browserTarget?.(call).catch(() => null) : null;
-    return { named: () => undefined, ...(t && !('missing' in t) && t.url !== undefined && t.holds ? { title: t.url, around: () => [`on: ${t.label}`, ...t.holds!] } : {}) };
+  private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
+    const t = await target(call).catch(() => null);
+    return { ...(t && !('missing' in t) && t.url !== undefined && t.holds ? { title: t.url, around: () => [`on: ${t.label}`, ...t.holds!] } : {}) };
   }
   private seenBy(call: BridgeCall): Seen {
     return this.readAs.get(call) ?? { named: () => undefined };
