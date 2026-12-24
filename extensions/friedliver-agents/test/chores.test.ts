@@ -97,6 +97,7 @@ interface Row {
   /** The agent's last words (for reading the log; never scored). */
   lastWords: string;
   errors: string[];
+  notices?: string[];
 }
 const rows: Row[] = [];
 /**
@@ -523,6 +524,8 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         if (usage.length) row.tokens = usage.reduce((a, u) => ({ input: a.input + u.input + u.cacheRead + u.cacheWrite, output: a.output + u.output }), { input: 0, output: 0 });
         row.lastWords = items.filter((i) => i.kind === 'agent').map((i) => (i as { text: string }).text).join(' ').replace(/\s+/g, ' ').slice(-500);
         row.errors.push(...items.filter((i) => i.kind === 'notice' && i.tone === 'error').map((i) => (i as { text: string }).text.slice(0, 300)));
+        // What FriedLiver itself told the person at the end: how often the check speaks is measured too.
+        row.notices = items.filter((i) => i.kind === 'notice' && i.tone !== 'error').map((i) => (i as { text: string }).text.slice(0, 400));
         c.steps = items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'allowed').map((b) => ({ tool: b.tool, text: b.text }));
         current = undefined;
         // Let the last step land (a file written, a page posted) before the end state is read.
