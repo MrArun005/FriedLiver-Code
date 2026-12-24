@@ -133,6 +133,7 @@ SAME_KEY_PAUSE_S = 0.28
 TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
 HOLD_MOST_S = 1.0  # the X server is held for a key (a millisecond or so); past this, this helper is ended
+NO_ANSWER_S = 0.8  # for one answer of an app while text is typed into it; AT-SPI's own limit
 ASK_MOST_S = 30  # for all of a text, what asking the app what has the keyboard before each character may take
 BOUND_S = 0.3  # a character given a key of its own keeps it at least this long after it was typed
 RETURN_PAUSE_S = 0.1  # before Return, where the field cannot be read
@@ -815,6 +816,19 @@ def click_menu_item(e, pid):
     return None if r.returncode == 127 else r.returncode == 0
 
 
+def click_button(e, w, front, ident):
+    """A button of a GTK window pressed by a real click, for the reason click_menu_item has: a dialog that opens from inside
+    AT-SPI's press (Xournal++'s Save) leaves the app answering nobody, and the first key typed into it stops it for good.
+    Only where the button is the control at its own centre, shown and enabled; else False, and it is pressed the old way."""
+    try:
+        if WAYLAND or not w or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_name(e) != 'push button' or not has(e, 'SHOWING') or not has(e, 'ENABLED'):
+            return False
+        box = extents(e)
+        return bool(box) and under(front, int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)).get('id') == ident and click_centre(e, w, reveal=False)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def chosen(item):
     """Whether this item of its menu is the chosen one, and none beside it: asked of the app anew. None when it does not say:
     the item is not among what it answers, or some of the menu is missing from the answer."""
@@ -878,7 +892,11 @@ def click_centre(e, w, reveal=True):
         if at is None or not c.contains(*at, Atspi.CoordType.SCREEN) or owner_at(*at)[1] != w:
             return False
         cx, cy = at
-        x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
+        # Not "--sync": where the pointer is there already (the same button again) it waits for a move that never comes.
+        there = lambda: dict(re.findall(r'(\w+):(-?\d+)', x('xdotool', 'getmouselocation').stdout))  # noqa: E731
+        if x('xdotool', 'mousemove', str(cx), str(cy), timeout=4).returncode != 0 or not wait_until(lambda: (there().get('x'), there().get('y')) == (str(cx), str(cy)), 0.4):
+            return False
+        x('xdotool', 'click', '1', timeout=4)
         time.sleep(SETTLE_S)
         return True
     finally:
@@ -1453,6 +1471,32 @@ def all_focused(front):
     return front.get_collection_iface().get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 50, True) or []
 
 
+def password_in(front):
+    """Whether a password field of this window has the keyboard, asked before every key typed where no field is known to have
+    it: in one question where the app takes one (GTK: 3 ms; going through Xournal++'s window took 100 to 150)."""
+    began = time.monotonic()
+    c = front.get_collection_iface()
+    if not c:
+        if time.monotonic() - began >= NO_ANSWER_S:
+            must_answer(front)
+        e = focused_in(front)
+        return e is not None and is_secure(e)
+    kinds, own = Atspi.CollectionMatchType, Atspi.StateSet.new([Atspi.StateType.FOCUSED])
+    rule = Atspi.MatchRule.new(own, kinds.ALL, {}, kinds.ALL, [Atspi.Role.PASSWORD_TEXT], kinds.ANY, [], kinds.ALL, False)
+    return bool(c.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 1, True))
+
+
+def no_reply(err):
+    return app_went(err) and any(t in str(err) for t in ('Did not receive a reply', 'timeout from dbind'))
+
+
+def must_answer(e):
+    """An error (no_reply) when the app does not answer at all: to most questions the library then says "no" or "nothing",
+    after a second or two, as if the app had said so."""
+    e.clear_cache_single()
+    e.get_role_name()
+
+
 def foremost(focused):
     """Which of several focused controls has the keyboard: a password field, else a field, else a button or the like, else
     the page, else what is left."""
@@ -1504,6 +1548,8 @@ class Keyboard:
         why no key may go there, or ''; `most`: how long all its answers together may take."""
         self.pid, self.within, self.most = pid, within, most
         self.w, self.lib = active_window(), xlib()
+        # The app does not answer at all (`within` says so by its error): it is not asked again, X still is.
+        self.mute = False
         self.spent, self.settled, self.at, self.map, self.ear = 0.0, False, None, None, None
 
     def own_popup(self):
@@ -1542,7 +1588,12 @@ class Keyboard:
                 if self.spent > self.most:
                     return self.SLOW
                 began = time.monotonic()
-                why = self.within()
+                try:
+                    why = self.within()
+                except Exception as err:  # noqa: BLE001
+                    if not no_reply(err):
+                        raise
+                    why, self.within, self.mute = '', None, True
                 self.spent += time.monotonic() - began
                 if why:
                     return why
@@ -2644,6 +2695,7 @@ def ui_main():
                     ok = click_menu_item(e, pid)
                     if ok is None:
                         fail('noreply')
+                    ok = ok or click_button(e, w, front, ARGS[2])
                 if not ok:
                     act = e.get_action_iface()
                     names = [(act.get_action_name(i) or '').lower() for i in range(act.get_n_actions())] if act else []
@@ -2682,7 +2734,7 @@ def ui_main():
             else:
                 usage()
         except Exception as err:  # noqa: BLE001
-            if app_went(err) and 'Did not receive a reply' in str(err):
+            if no_reply(err):
                 fail('noreply')
             fail(f'the app refused ({clean(str(err), 80)})')
         if ok:
@@ -2868,7 +2920,7 @@ def ui_main():
         base, spot = (typing_spot(target, before) if before is not None else None) or (before or '', None)
         # Not read back when the app does not say what it holds, nor when the text ends in Return (it left the field).
         unread = unchecked or before is None or value.endswith(('\n', '\r'))
-        looked = picture(w) if unread else None
+        looked = picture(w)
         held = whole = False
         rewritten = ''
         field, returned = target, False
@@ -2877,13 +2929,17 @@ def ui_main():
         ask = not (unchecked and process_name(pid).startswith('soffice'))
 
         def in_password():
+            began = time.monotonic()
             if field is not None:
                 field.clear_cache_single()
                 if has(field, 'FOCUSED'):
                     return kb.PASSWORD if is_secure(field) else ''
-            now = focused_in(front)
-            return kb.PASSWORD if now is not None and is_secure(now) else ''
+                if time.monotonic() - began >= NO_ANSWER_S:
+                    must_answer(field)
+            return kb.PASSWORD if password_in(front) else ''
 
+        # An app just started is given 15 s for each answer: not between two keys.
+        Atspi.set_timeout(int(NO_ANSWER_S * 1000), 0) if Atspi else None
         kb.within = in_password if front is not None and ask else None
         done, total = 0, len(value.replace('\r\n', '\n'))
         was, steps = None, typing_steps(value)
@@ -2924,7 +2980,10 @@ def ui_main():
                     done += len(piece)
         if focused_pid() != pid and not value.endswith(('\n', '\r')):
             fail('its window left the front while typing: the text may not all have arrived', typed=done, of=total)
-        if target is not None and before is not None and not value.endswith(('\n', '\r')):
+        if kb.mute:
+            # It stopped answering: what it holds is not known, only whether its window drew anything.
+            unread = unchecked = True
+        elif target is not None and before is not None and not value.endswith(('\n', '\r')):
             # As soon as the field holds it. An app that is slow to answer (LibreCAD: 0.2 to 0.5 s for one question) had not
             # taken the last letters yet after 0.3 s, and was said to have lost them; only a text that is missing waits this long.
             flat = value.replace('\r\n', '\n').replace('\r', '\n')
@@ -3426,6 +3485,8 @@ def worker_run(op, args, env, given):
     except BaseException:  # noqa: BLE001
         traceback.print_exc()
         code = 1
+    if Atspi:
+        Atspi.set_timeout(800, 15000)
     for ear in list(_XLIB.ears) if _XLIB else []:
         _XLIB.deaf(ear)
     return code, sys.stdout.getvalue(), sys.stderr.getvalue()

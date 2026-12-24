@@ -305,6 +305,16 @@ describe.skipIf(!python)('a prompt that comes up while text is typed on Linux', 
     expect(later).toMatchObject({ sent: ['h', 'e'], error: stopped(late, 2, 11) });
   });
 
+  it('is not asked after of an app that answers nothing at all: once, then only X says where the keys go', () => {
+    // As the library raises it when the app does not reply in time.
+    const silent = "class GError(Exception): pass\ndef within():\n    asked.append(1)\n    raise GError('atspi_error: timeout from dbind (1)')\nown = h.Keyboard.__init__\ndef init(kb, pid, w=None): own(kb, pid, within)\nh.Keyboard.__init__ = init";
+    expect(typed('hello there', '', silent)).toMatchObject({ sent: [...'hello there'], asked: 1, error: '' });
+    expect(typed('hello there', "if n == 2: now['active'] = 8", silent), 'another window').toMatchObject({ sent: ['h', 'e'], asked: 1, error: stopped('another window took the keyboard', 2, 11) });
+    expect(typed('hello there', "if n == 2: now['grab'] = True", silent), 'every key taken').toMatchObject({ sent: ['h', 'e'], error: stopped('another window took the keyboard', 2, 11) });
+    // Any other error is not taken for silence.
+    expect(typed('hello', '', silent.replace('timeout from dbind', 'something else'))).toMatchObject({ sent: [], error: stopped('what has the keyboard could not be told', 0, 5) });
+  });
+
   it('gets no single key', () => {
     const key = (change: string) => (typed('', '', `kb = h.Keyboard(7)\nnow.update(${change})\nlib.l = type('L', (), {'XStringToKeysym': type('F', (), {'__call__': lambda s, n: ord('a')})()})()\nlib.c = __import__('ctypes')\nsent.append(repr(kb.key('a')))`) as { sent: string[] }).sent;
     expect(key('')).toEqual(['a', "('', True)"]);
@@ -321,10 +331,11 @@ sent = []
 class F:
     def __init__(self, name, secure): self.name, self.secure = name, secure
     def clear_cache_single(self): pass
+    def get_collection_iface(self): return None
 a, b = F('a', False), F('b', ${b.secure ? 'True' : 'False'})
 at = lambda: b if len(sent) >= ${after} else a
 class K:
-    WINDOW, PASSWORD = 'another window took the keyboard', 'a password field took the keyboard'
+    WINDOW, PASSWORD, mute = 'another window took the keyboard', 'a password field took the keyboard', False
     def __init__(self, pid, within=None): self.within = None
     def lost(self): return self.within() if self.within else ''
     def key(self, combo):
@@ -369,7 +380,7 @@ class F:
     def clear_cache_single(self): pass
 f = F()
 class K:
-    PASSWORD = ''
+    PASSWORD, mute = '', False
     def __init__(self, pid, within=None): self.within = None
 class Text:
     @staticmethod
@@ -378,7 +389,7 @@ class Text:
     def get_selection(e, n): return type('R', (), {'start_offset': ${a}, 'end_offset': ${b}})
     @staticmethod
     def get_caret_offset(e): return ${a}
-h.Atspi = type('A', (), {'Text': Text})
+h.Atspi = type('A', (), {'Text': Text, 'set_timeout': lambda *q: None})
 h.Keyboard, h.type_text, h.WORKER, h.MODE, h.ARRIVE_S = K, lambda *q: sent.append(q[0]), True, 'ui', 0.1
 h.ARGS, h.INPUT, h.read_stdin = ['type', str(os.getpid())], {'ui': ()}, lambda: ${JSON.stringify(value)}
 h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F(), None], lambda w: False
@@ -435,5 +446,38 @@ describe.skipIf(!python)('typed text read back on Linux', () => {
       expect(r, value).toMatchObject({ ok: true, rewritten: after });
       expect(r).not.toHaveProperty('error');
     }
+  });
+});
+
+/** `act … press` on a GTK button: whether a real click was made, with the pointer at `at` before, and what the app says is at the button's centre. */
+const pressed = (over: { role?: string; toolkit?: string; under?: string; at?: string } = {}) =>
+  py(`
+class C:
+    def get_extents(self, kind): return type('B', (), {'x': 10, 'y': 10, 'width': 20, 'height': 20})
+    def contains(self, x, y, kind): return True
+class E:
+    def get_toolkit_name(self): return ${JSON.stringify(over.toolkit ?? 'gtk')}
+    def get_component_iface(self): return C()
+ran, at = [], [${JSON.stringify(over.at ?? 'x:1 y:1')}]
+def x(*args, **k):
+    r = type('R', (), {'returncode': 0, 'stdout': at[0] if args[1] == 'getmouselocation' else ''})
+    if args[1] == 'mousemove': at[0] = f'x:{args[2]} y:{args[3]}'
+    if args[1] in ('mousemove', 'click'): ran.append(' '.join(args[1:]))
+    return r
+h.Atspi = type('A', (), {'CoordType': type('T', (), {'SCREEN': 0})})
+h.x, h.SETTLE_S, h.role_name, h.has = x, 0, lambda e: ${JSON.stringify(over.role ?? 'push button')}, lambda e, s: True
+h.extents, h.active_window, h.geometry, h.owner_at = lambda e: (10, 10, 20, 20), lambda: 5, lambda w: {'x': 0, 'y': 0, 'width': 99, 'height': 99}, lambda x, y: (7, 5)
+h.under = lambda front, x, y: {'id': ${JSON.stringify(over.under ?? '0.1')}}
+print(json.dumps({'ok': h.click_button(E(), 5, None, '0.1'), 'ran': ran}))
+`) as { ok: boolean; ran: string[] };
+
+describe.skipIf(!python)("a GTK button's press", () => {
+  it('is a real click, so that a dialog it opens is not opened from inside an AT-SPI call (Xournal++ Save: it then hung at the first key)', () => {
+    expect(pressed()).toEqual({ ok: true, ran: ['mousemove 20 20', 'click 1'] });
+    // The same button again, with the pointer there already.
+    expect(pressed({ at: 'x:20 y:20' })).toEqual({ ok: true, ran: ['mousemove 20 20', 'click 1'] });
+  });
+  it('is left to AT-SPI where the button is not what is there, for other controls and other toolkits', () => {
+    for (const over of [{ under: '0.2' }, { role: 'toggle button' }, { toolkit: 'Chromium' }, { toolkit: 'Qt' }]) expect(pressed(over), JSON.stringify(over)).toEqual({ ok: false, ran: [] });
   });
 });

@@ -235,6 +235,9 @@ Start, dragging a file from one app into another) and in apps that draw themselv
     types then). On Windows and the Mac the look and the key are two steps, so one character can go to what came up between
     them, and more if the system or the app is late to say that the keyboard moved. LibreOffice's sheets are asked only
     whether the window still has the keyboard (asking about its controls while a cell is typed in crashes it).
+  - **An app that answers nothing** (Linux: a GTK dialog opened from inside AT-SPI's press) is asked once more; then only
+    the X server says where the keys go, and the answer says the text was not read back. GTK buttons are pressed by a real
+    click where that is possible, so that such a dialog does not come about.
   - **Read back** (all systems, one rule: `src/shared/typedCheck.ts`, and the Linux helper's own copy): the field must hold the text where it was typed, not merely a copy that was there before; a
     character that is not in it fails the step, by name. What the app writes its own way (commas in a number, a spelling
     put right, a smiley) is no failure, and the answer shows it. A character on no key of the layout is given a spare
