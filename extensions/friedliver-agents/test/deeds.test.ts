@@ -3,7 +3,7 @@
 // 2026-12-24: that some other step worked says nothing. Most cases are a reviewer's (round 20): each ended silent.
 import { describe, expect, it } from 'vitest';
 import type { BrowserCall, SystemCall } from '../src/bridge/protocol';
-import { placeOf } from '../src/host/system';
+import { placeOf, wordsAround } from '../src/host/system';
 import { type Control, deedsOf, makesGood, outcome, type Seen, without } from '../src/shared/deeds';
 import type { PlanStep, UiNode } from '../src/shared/system';
 import { newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, type TurnCheck } from '../src/shared/unchecked';
@@ -19,6 +19,7 @@ const WINDOW: UiNode[] = [
 const read = (title = 'Draft', on?: Control, nodes = WINDOW): Seen => ({
   named: (id) => nodes.find((x) => x.id === id),
   place: (c) => placeOf(nodes, c),
+  around: (c) => wordsAround(nodes, c),
   title,
   ...(on ? { on } : {}),
 });
@@ -92,6 +93,8 @@ describe('a step that failed', () => {
     quiet([press('0.1'), 'fails'], [plan({ do: 'set_value', id: '0.4', value: 'Hi' }, { do: 'press', id: '0.1' })]);
     quiet([type('Dear Sam,'), 'fails', inMessage()], [plan({ do: 'focus', id: '0.5' }, { do: 'type', text: 'Dear Sam,' }, { do: 'press', id: '0.2' })]);
     told([press('0.1'), 'fails'], [plan({ do: 'press', id: '0.2' }, { do: 'press', id: '0.1' })]);
+    // A value set does not move the keyboard: the text goes where it was.
+    told([type('Dear Sam,'), 'fails', inMessage()], [plan({ do: 'focus', id: '0.4' }, { do: 'set_value', id: '0.5', value: 'x' }, { do: 'type', text: 'Dear Sam,' })]);
   });
   it('is not made good by the same name on another thing', () => {
     told([press('0.20.0.1'), 'fails'], [press('0.20.1.1')]);
@@ -107,6 +110,25 @@ describe('a step that failed', () => {
     told([click(3), 'fails', at('Send')], [click(3), 'done', at('Cancel')]);
     told([click(3), 'fails', at('Send')], [click(3)]);
     told([click(3), 'fails'], [click(4)]);
+    // The same window, about something else: who it goes to, the file a dialog asks about, the only row there is.
+    const win = (...more: UiNode[]) => [n('0', 'window', 'Chat'), n('0.1', 'button', 'Send'), n('0.2', 'button', 'Delete'), n('0.3', 'text area', 'Message'), ...more];
+    const about = (a: UiNode, b: UiNode, calls: SystemCall[] = [press('0.1'), press('0.2')], where?: Control) => calls.forEach((c) => told([c, 'fails', read('Chat', where, win(a))], [c, 'done', read('Chat', where, win(b))]));
+    about(n('0.9', 'heading', 'Sam'), n('0.9', 'heading', 'Eve'));
+    about(n('0.9', 'text', 'Sam'), n('0.9', 'text', 'Eve'), [type('See you at eight'), keys('return')], MESSAGE);
+    about({ ...n('0.9', 'text field', 'To'), value: 'Sam' }, { ...n('0.9', 'text field', 'To'), value: 'Eve' });
+    about(n('0.9', 'text', 'Delete “a.pdf”?'), n('0.9', 'text', 'Delete “b.pdf”?'));
+    about(n('0.9', 'text', `${'x'.repeat(200)} a`), n('0.9', 'text', `${'x'.repeat(200)} b`));
+    // A field filled in since then changes nothing of what it is.
+    quiet([press('0.1'), 'fails', read('Chat', undefined, win(n('0.9', 'text field', 'To')))], [press('0.1'), 'done', read('Chat', undefined, win(n('0.9', 'text field', 'To'), n('0.10', 'text', 'Sam')))]);
+    // Two windows with one title; a read that was cut short.
+    told([keys('ctrl+s'), 'fails', { ...read('Untitled'), window: '7' }], [keys('ctrl+s'), 'done', { ...read('Untitled'), window: '8' }]);
+    const short: Seen = { ...read(), around: () => undefined };
+    told([press('0.1'), 'fails', short], [press('0.1'), 'done', short]);
+    // Two parts of one window, each with its Save.
+    const parts = read('Settings', undefined, [n('0', 'window', 'Settings'), n('0.1', 'group', ''), n('0.1.0', 'heading', 'Profile'), n('0.1.1', 'button', 'Save'), n('0.2', 'group', ''), n('0.2.0', 'heading', 'Billing'), n('0.2.1', 'button', 'Save')]);
+    told([press('0.1.1'), 'fails', parts], [press('0.2.1'), 'done', parts]);
+    told([press('0.1.1'), 'fails', parts], [keys('ctrl+s'), 'done', parts]);
+    quiet([press('0.1.1'), 'fails', parts], [press('0.1.1'), 'done', parts]);
     // Another app's; one of the same maker.
     const inApp = (name: string, call = press('0.1')) => ({ ...call, app: name }) as SystemCall;
     told([press('0.1'), 'fails'], [inApp('Chat')]);
@@ -130,12 +152,12 @@ describe('a step that failed', () => {
     told([keys('return'), 'fails', inMessage()], [keys('return'), 'done', read('Draft', { role: 'search field', name: '' })]);
   });
   it('that seems to get little done may be what was asked for', () => {
-    for (const call of [keys('down'), keys('escape'), keys('tab'), keys('alt+up'), keys('cmd+down'), keys('ctrl+g'), keys('ctrl+-'), keys('ctrl+a'), type('\n'), set('0.5', ''), press('0.10'), press('0.11'), select('0.20.0'), { ...click(1), action: 'double_click' }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_clipboard_write', text: 'x' }, { tool: 'system_volume', action: 'mute' }, { tool: 'system_notify', title: 'a', body: 'b' }, { tool: 'system_open', path: '/a/Report.txt' }] as SystemCall[]) {
+    for (const call of [keys('down'), keys('escape'), keys('tab'), keys('alt+up'), keys('cmd+down'), keys('ctrl+g'), keys('ctrl+-'), keys('ctrl+a'), type('\n'), set('0.5', ''), press('0.10'), press('0.11'), select('0.20.0'), { ...click(1), action: 'double_click' }, { ...click(1), action: 'right_click' }, { tool: 'system_ui_point', app, action: 'scroll', x: 1, y: 2, dy: 3 }, { tool: 'system_focus', app }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_clipboard_write', text: 'x' }, { tool: 'system_volume', action: 'mute' }, { tool: 'system_notify', title: 'a', body: 'b' }, { tool: 'system_open', path: '/a/Report.txt' }] as SystemCall[]) {
       told([call, 'fails', inMessage()], [press('0.2')]);
       quiet([call, 'fails', inMessage()], [call, 'done', inMessage()]);
     }
     // These cannot be: they only look, or point.
-    for (const call of [{ ...click(1), action: 'right_click' }, { ...click(1), action: 'move' }, { tool: 'system_ui_act', app, id: '0.4', action: 'focus' }, { tool: 'system_focus', app }, { tool: 'system_ui_read', app }, { tool: 'system_volume', action: 'get' }] as SystemCall[]) expect(deedsOf(call, read()), JSON.stringify(call)).toEqual([]);
+    for (const call of [{ ...click(1), action: 'move' }, { tool: 'system_ui_act', app, id: '0.4', action: 'focus' }, { tool: 'system_ui_read', app }, { tool: 'system_volume', action: 'get' }] as SystemCall[]) expect(deedsOf(call, read()), JSON.stringify(call)).toEqual([]);
   });
   it('a file, a link or an app opened', () => {
     const open = (what: object) => ({ tool: 'system_open', ...what }) as SystemCall;
@@ -158,11 +180,13 @@ describe('a step that failed', () => {
     quiet([keys('ctrl+s'), 'fails'], [keys('ctrl+s'), 'fails'], [keys('ctrl+s')]);
   });
   it('in the built-in browser too', () => {
-    const on = (url: string): Seen => ({ named: () => undefined, title: url });
+    const on = (url: string, form = ['Item = Lamp']): Seen => ({ named: () => undefined, title: url, around: () => form });
     const shop = on('https://shop.example/pay');
     told([page('#pay'), 'fails', shop], [page('#help'), 'Clicked button “Help”: the page changed. Now at x', shop]);
     told([page('#pay'), 'Not confirmed: the click reached button “Pay”, but nothing on the page changed afterwards', shop]);
     told([page('#pay'), 'fails', shop], [page('#pay'), 'Clicked', on('https://shop.example/tip')]);
+    // The next item, or the next form, at the same address.
+    told([page('#pay'), 'fails', shop], [page('#pay'), 'Clicked', on('https://shop.example/pay', ['Item = Chair'])]);
     told([page('#pay'), 'fails', { named: () => undefined }], [page('#pay'), 'Clicked', { named: () => undefined }]);
     quiet([page('#pay'), 'fails', shop], [page('#pay'), 'Clicked button “Pay”: the page changed. Now at x', shop]);
     const fill = (selector: string): BrowserCall => ({ tool: 'browser_type', selector, text: '100' });
@@ -184,7 +208,7 @@ describe('a plan', () => {
     const waited = 'Stopped at step 3 of 3 (steps 1–2 were done): waited 5 s, but the window does not show “Sent”.\n\nx';
     expect([did(waits, waited), left(waits, waited)]).toEqual([['press: Bold'], [['press: Send', true]]]);
     // A step before the last showed nothing.
-    for (const still of ['Done: all 2 steps in Mail. Step 1 changed nothing FriedLiver could see.\n\nx']) expect([did(two, still), left(two, still)]).toEqual([['press: Bold'], [['press: Send', true]]]);
+    for (const still of ['Done: all 2 steps in Mail. Step 1 changed nothing FriedLiver could see.\n\nx', 'Done: all 2 steps in x step 9 changed nothing FriedLiver could see. Step 1 changed nothing FriedLiver could see.\n\nx']) expect([did(two, still), left(two, still)]).toEqual([['press: Bold'], [['press: Send', true]]]);
     const both = 'Stopped at step 2 of 2 (steps 1–1 were done; step 1 changed nothing FriedLiver could see): gone.\n\nx';
     expect([did(two, both), left(two, both)]).toEqual([[], [['press: Send', true], ['press: Bold', false]]]);
     // The page's or the app's words say nothing here.
@@ -196,6 +220,17 @@ describe('a plan', () => {
     const { did, left } = outcome(p, said, read());
     expect([did.map((d) => d.what), left.map((d) => d.what)]).toEqual([['press: Bold'], ['Hi Sam', 'press: Send']]);
     told([p, said], [press('0.1')]);
+  });
+});
+
+describe('a step whose result could not be read', () => {
+  it('is not known to have worked, also after a look; one whose picture changed is', () => {
+    const blind = 'Typed 9 characters in Mail, not read back: it does not say what it holds. Check with a new screenshot.';
+    told([type('Dear Sam,'), blind, inMessage()]);
+    told([press('0.1'), 'Pressed it in Mail. FriedLiver could not read the window afterwards.']);
+    const drew = 'Done: a stroke in Draw; its window did change. Take a new screenshot before the next step.';
+    quiet([stroke(1), 'fails'], [stroke(1), drew]);
+    told([stroke(1), 'fails'], [stroke(1), 'Done: a stroke in Draw. Take a new screenshot before the next step.']);
   });
 });
 
@@ -245,6 +280,29 @@ describe('at the end of the turn', () => {
     expect(line).toMatch(/a press \(#0\.1\) in Mail/);
     expect(line).toMatch(/said no to a step in Mail: do not try that one again/);
     expect(line).not.toContain('#0.20.0.1');
+  });
+  it('a no is never pushed, whichever tool it was for, and is said as a no', () => {
+    for (const call of [{ tool: 'system_clipboard_write', text: 'x' }, { tool: 'system_window', app, action: 'minimize' }, { tool: 'system_notify', title: 'a', body: 'b' }] as SystemCall[]) {
+      const turn = newTurn();
+      noteFailed(turn, call.tool, 'app:Mail', 'The user did not allow this.', 'Do that', deedsOf(call, read()));
+      expect(unchecked(turn, 'x', () => true, 'It is saved.') ?? '').not.toMatch(/failed/);
+      expect(notDoneLine(turn)).toBe('You said no to “Do that”. FriedLiver did not do it.');
+    }
+  });
+  it('a no does not hide a later step that nobody looked at', () => {
+    const turn = newTurn();
+    noteFailed(turn, 'system_ui_act', 'app:Mail', 'The user did not allow this.', 'Press “Delete”', deedsOf(press('0.20.0.1'), read()));
+    noteStep(turn, { tool: 'system_ui_type', target: 'app:Mail', text: 'Typed 5 characters. Take a new screenshot before the next step.', wrote: ['hello'], did: [] });
+    expect(unchecked(turn, 'x', () => true, 'It is saved.')).toMatch(/your last step in Mail was not looked at.*do not try that one again/);
+  });
+  it('a no stands after a yes to another of the same name', () => {
+    const words = 'Press button “Delete” in Mail';
+    for (const [id, stands] of [['0.20.1.1', true], ['0.20.0.1', false]] as const) {
+      const turn = newTurn();
+      noteFailed(turn, 'system_ui_act', 'app:Mail', 'The user did not allow this.', words, deedsOf(press('0.20.0.1'), read()));
+      noteStep(turn, { tool: 'system_ui_act', target: 'app:Mail', what: words, text: FINE, wrote: [], gated: true, did: deedsOf(press(id), read()) });
+      expect(!!notDoneLine(turn), id).toBe(stands);
+    }
   });
   it('a step that was refused is not done when another one is allowed', () => {
     const after = (id: string) => {

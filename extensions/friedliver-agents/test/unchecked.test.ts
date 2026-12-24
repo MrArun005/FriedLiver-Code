@@ -136,7 +136,7 @@ describe('through a chat', () => {
     settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
     paused: () => paused,
     // One window, with one field that has the keyboard.
-    named: () => ({ named: () => undefined, title: 'Draft', place: () => '' }),
+    named: () => ({ named: () => undefined, title: 'Draft', place: () => '', around: () => [] }),
     prepare: async (call): Promise<Prepared> => ({
       tool: call.tool, target: 'app' in call ? `app:${call.app}` : '', text: call.tool === 'system_ui_say' ? `Show on the screen: “${call.text}”` : 'x', summary: `Do ${call.tool}`, risk: 'none', on: { role: 'text area', name: 'Message', keyboard: true },
       run: async () => (call.tool === 'system_ui_say' && shown.push(call.text), answers(call)),

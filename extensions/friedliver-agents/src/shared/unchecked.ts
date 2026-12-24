@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, makesGood, plainName, sayDeed, withFailed, without, type Deed } from './deeds';
+import { cameOutWrong, makesGood, plainName, sayDeed, seenToChange, withFailed, without, type Deed } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -16,7 +16,7 @@ export interface TurnCheck {
   /** The app where the last step had no effect that could be seen, until one there has. */
   still?: string;
   /** Steps that were not done, for the person's own line at the end, whatever the agent says of them: by their words on the card, else by app. */
-  notDone?: Map<string, 'person' | 'nobody' | 'refused'>;
+  notDone?: { who: 'person' | 'nobody' | 'refused'; what: string; deeds: readonly Deed[] }[];
   /** What steps that failed were to do, and no later step did (deeds.ts): never closed by a step that did something else. */
   undone?: Deed[];
   /** The agent was told what is open. */
@@ -73,7 +73,8 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   undo(turn, s.left);
   // The same step, allowed after all; not another one that was.
   if (s.gated && turn.refused?.target === s.target && (!turn.refused.deeds?.length || turn.refused.deeds.some((r) => s.did?.some((d) => makesGood(d, r))))) delete turn.refused;
-  if (s.what) turn.notDone?.delete(s.what);
+  // Done after all: the same step, not another one with the same words ("Delete" of the next file).
+  if (turn.notDone) turn.notDone = turn.notDone.filter((r) => (r.deeds.length ? !r.deeds.every((o) => s.did?.some((d) => makesGood(d, o))) : r.what !== s.what || !!s.left?.length));
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -81,7 +82,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (ACTS.has(s.tool)) {
     turn.file = s.wrote.map((w) => w.trim()).findLast((w) => FILE.test(w)) ?? turn.file;
     const seen = NOT_SEEN.test(said) || wrong;
-    if (seen || NOT_LOOKED.test(said)) {
+    if (seen || (NOT_LOOKED.test(said) && !seenToChange(said))) {
       if (seen || !open?.seen) turn.open = { target: s.target, seen };
       if (seen) turn.still = s.target;
       return;
@@ -103,14 +104,17 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
 export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', left: readonly Deed[] = []): void {
-  if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
-  delete turn.shown;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
   if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
     turn.refused = { target, byPerson, ...(left.length ? { deeds: left } : {}) };
-    (turn.notDone ??= new Map()).set(what || target, byPerson ? 'person' : /Nobody answered/.test(why) ? 'nobody' : 'refused');
+    const now = { who: byPerson ? ('person' as const) : /Nobody answered/.test(why) ? ('nobody' as const) : ('refused' as const), what: what || target, deeds: left };
+    const again = turn.notDone?.findIndex((r) => r.what === now.what && r.deeds.length === left.length && r.deeds.every((o, i) => JSON.stringify(o) === JSON.stringify(left[i]))) ?? -1;
+    if (again >= 0) turn.notDone![again] = now;
+    else (turn.notDone ??= []).push(now);
   }
   if (byPerson) return;
+  if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
+  delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.
   if (!turn.refused || !/can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) undo(turn, left);
   if (ACTS.has(tool)) turn.apps = true;
@@ -163,22 +167,23 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const { file, open } = turn;
   const named = (target: string) => plainName(target.replace(/^app:/, '')) || 'the app';
   const request = `The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
-  const undone = turn.undone?.length && (!last || claimed(last, CLAIMS)) ? turn.undone : undefined;
+  // Whatever it answers, in any language: the host has seen whether it admits it.
+  const undone = turn.undone?.length ? turn.undone : undefined;
   const says = [...new Set((undone ?? []).map(sayDeed))];
   const list = says.length > 5 ? `${says.slice(0, 5).join('; ')}; and ${says.length - 5} more` : says.join('; ');
   const missing = undone && `${undone.length === 1 ? 'a step' : 'some steps'} ${undone.every((d) => d.unsure) ? 'showed no effect' : 'failed'}, and nothing later is known to have done the same: ${list}`;
+  const no = turn.refused?.byPerson ? ` The person said no to a step in ${named(turn.refused.target)}: do not try that one again.` : '';
   /** With another line: what failed is never left out of it. */
   const also = missing ? ` Also, ${missing}. Look whether that is there, and say what is true of it.` : '';
   // What the person refused is never pushed: only an answer that says it was done is put right.
   if (turn.refused && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.${also}`;
-  if (turn.refused?.byPerson && !missing) return undefined;
   // It failed, and the answer speaks of something else.
-  if (open?.failed && last && !claimed(last, CLAIMS)) return undefined;
+  if (open?.failed && last && !missing && !claimed(last, CLAIMS)) return undefined;
   // Looked at since, and nothing had changed when it was done: a save is said to have worked by more than that.
   if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${named(turn.still)} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.${also}`;
-  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file.replace(/[“”"]|\p{C}/gu, '')}` : open && !turn.refused?.byPerson && `your last step in ${named(open.target)} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
-  if (missing && (!why || !(file && why.startsWith('there is no file')) && !open?.failed)) return `FriedLiver checked: ${missing}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work.${turn.refused?.byPerson ? ` The person said no to a step in ${named(turn.refused.target)}: do not try that one again.` : ''} ${request}`;
-  return why ? `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work.${also} ${request}` : undefined;
+  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file.replace(/[“”"]|\p{C}/gu, '')}` : open && `your last step in ${named(open.target)} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
+  if (missing && (!why || !(file && why.startsWith('there is no file')) && !open?.failed)) return `FriedLiver checked: ${missing}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work.${no} ${request}`;
+  return why ? `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work.${also}${no} ${request}` : undefined;
 }
 
 /**
@@ -190,7 +195,7 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
   const app = (target: string) => plainName(target.replace(/^app:/, '')) || 'an app';
   const name = (key: string) => (!key || key.startsWith('app:') ? `a step in ${app(key)}` : `“${key.length > 120 ? `${key.slice(0, 120)}…` : key}”`);
   const by = (who: 'person' | 'nobody' | 'refused') => {
-    const all = [...(turn.notDone ?? [])].filter(([, w]) => w === who).map(([k]) => name(k));
+    const all = [...new Set((turn.notDone ?? []).filter((r) => r.who === who).map((r) => name(r.what)))];
     return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ');
   };
   const [person, nobody, refused] = [by('person'), by('nobody'), by('refused')];

@@ -32,7 +32,7 @@ import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
-export type BrowserTarget = WebTarget & { origin: string; what: string; holds?: string[] };
+export type BrowserTarget = WebTarget & { origin: string; what: string; holds?: string[]; url?: string };
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
 export type AgentToAgent = 'ask' | 'allow' | 'off';
@@ -268,7 +268,7 @@ export class BridgeRequests {
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     const note = <T>(said: T) => (this.left.has(chatId) ? `${WENT_ON}\n\n${said}` : said);
     // What the ids in it are, as the agent read them: the window may be read again before the step fails.
-    const seen: Seen | undefined = isSystemCall(call) ? (this.host.system?.named?.(call) ?? { named: () => undefined }) : isBrowserCall(call) ? { named: () => undefined, ...(this.pages.has(chatId) ? { title: this.pages.get(chatId)! } : {}) } : undefined;
+    const seen: Seen | undefined = isSystemCall(call) ? (this.host.system?.named?.(call) ?? { named: () => undefined }) : isBrowserCall(call) ? await this.onPage(call) : undefined;
     if (seen) this.readAs.set(call, seen);
     try {
       const said = await this.answered(chatId, call, signal);
@@ -276,10 +276,6 @@ export class BridgeRequests {
       if (isBrowserCall(call)) {
         const did = this.doneAndLeft(call, said);
         if (turn) noteOther(turn, call.tool, did.did, did.left);
-        // The page it is on now, as the browser itself says (browser.ts where): what the next step is on.
-        const page = /\bhttps?:\/\/[^\s)”]+/.exec(said.split('\n', 1)[0])?.[0];
-        if (page) this.pages.set(chatId, page);
-        else if (call.tool === 'browser_back' || call.tool === 'browser_reload') this.pages.delete(chatId);
       } else if (turn) noteOther(turn, call.tool);
       return note(said);
     } catch (err) {
@@ -292,8 +288,11 @@ export class BridgeRequests {
   }
 
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
-  /** The page each chat's browser was last said to be on. */
-  private readonly pages = new Map<string, string>();
+  /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
+  private async onPage(call: BrowserCall): Promise<Seen> {
+    const t = call.tool === 'browser_click' || call.tool === 'browser_type' ? await this.host.browserTarget?.(call).catch(() => null) : null;
+    return { named: () => undefined, ...(t && !('missing' in t) && t.url !== undefined && t.holds ? { title: t.url, around: () => [`on: ${t.label}`, ...t.holds!] } : {}) };
+  }
   private seenBy(call: BridgeCall): Seen {
     return this.readAs.get(call) ?? { named: () => undefined };
   }

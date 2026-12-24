@@ -225,6 +225,8 @@ export interface PageTarget extends WebTarget {
   y: number;
   /** A field that takes typed text. */
   editable: boolean;
+  /** The page's whole address, for telling one page from another (shared/deeds.ts). */
+  url?: string;
   /** What its form (or the part of the page around it) holds, and the prices there: what an approval of it is for (authority.ts). */
   holds?: string[];
 }
@@ -307,7 +309,7 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const name = label(el);
   const kind = el.tagName.toLowerCase() + (el.tagName === 'INPUT' ? '[' + (el.type || 'text') + ']' : '');
   return {
-    origin: location.origin, label: name.slice(0, 200), around: around.slice(0, 800),
+    origin: location.origin, url: location.href, label: name.slice(0, 200), around: around.slice(0, 800),
     field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds: holds.concat(reads), apart: /^(BODY|MAIN)$/.test(part.tagName),
     x: r.left + r.width / 2, y: r.top + r.height / 2,
     what: kind + ' “' + (name.slice(0, 60) || (el.getAttribute('data-fl') ? 'e' + el.getAttribute('data-fl') : 'unnamed')) + '”',

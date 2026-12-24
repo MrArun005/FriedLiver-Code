@@ -2638,15 +2638,13 @@ const commandWhy = (w: Weighed): string => `This command ${w.why}: you decide.`;
 /** A control as the helper read it, its text whole: no control or direction characters. */
 /**
  * What tells a control from the others of its name and kind in a window: '' when it is the only one, else what is beside it
- * ("Delete" in the row of one file). undefined when that does not tell them apart, or the window was not read whole.
- * The window's headings are in it: "Reply" under one message is not "Reply" under the next.
+ * ("Delete" in the row of one file). undefined when that does not tell them apart.
  */
 export function placeOf(nodes: readonly UiNode[], on: { role: string; name: string; id?: string }): string | undefined {
   const is = (n: UiNode) => plain(n.role, 40) === on.role && plain(n.name, 120) === on.name;
   const alike = nodes.filter(is);
-  const heads = nodes.filter((n) => n.role === 'heading').slice(0, 6).map((n) => plain(n.name, 80));
   if (!alike.length) return undefined;
-  if (alike.length === 1) return JSON.stringify(heads);
+  if (alike.length === 1) return '';
   const me = alike.find((n) => n.id === on.id);
   if (!me) return undefined;
   const beside = (id: string): string | undefined => {
@@ -2654,14 +2652,22 @@ export function placeOf(nodes: readonly UiNode[], on: { role: string; name: stri
       up = up.slice(0, up.lastIndexOf('.'));
       const inside = nodes.filter((n) => n.id.startsWith(`${up}.`));
       if (inside.filter(is).length > 1) return undefined;
-      const words = inside.filter((n) => !is(n) && !n.focused).map((n) => plain(n.name || n.value || '', 80)).filter(Boolean);
-      if (words.length) return JSON.stringify([...heads, ...words.slice(0, 8)]);
+      const words = wordsAround(inside, on);
+      if (words.length) return JSON.stringify(words);
     }
     return undefined;
   };
   const mine = beside(me.id);
   return mine !== undefined && alike.every((n) => n === me || beside(n.id) !== mine) ? mine : undefined;
 }
+/** Everything a window says and holds, whole, but for the control itself: whether a later step is on the same thing. */
+export const wordsAround = (nodes: readonly UiNode[], on?: { role: string; name: string }): string[] => [
+  ...new Set(
+    nodes
+      .filter((n) => (n.name || n.value) && !/^(scroll ?bar|progress|progress bar)$/.test(n.role) && !(on && plain(n.role, 40) === on.role && plain(n.name, 120) === on.name))
+      .map((n) => JSON.stringify([n.role, n.name, n.value ?? ''])),
+  ),
+];
 const seenNode = (n: UiNode & { selected?: unknown; file?: unknown }): Seen => ({
   id: String(n.id),
   role: plain(n.role ?? '', 40) || 'control',
@@ -4252,6 +4258,8 @@ export class SystemControl {
     if (!from && !menus) {
       this.seen.set(app.pid, { title, nodes });
       this.stale.delete(app.pid);
+      if (v.truncated || (v.nodes?.length ?? 0) > SYSTEM_LIMITS.uiNodes) this.cut.add(app.pid);
+      else this.cut.delete(app.pid);
       if (appRisk(app.name) === 'browser') this.sites.set(app.name.toLowerCase(), siteFromOutline(nodes));
       if (nodes.length) obs = `observation ${this.observe(app.pid).id}`;
     }
@@ -4637,6 +4645,9 @@ export class SystemControl {
   /** What was read of each app's window (by pid) since its last whole read, by id. */
   private readonly known = new Map<number, Map<string, UiNode>>();
 
+  /** Apps (by pid) whose window was last read only in part: it was too large. */
+  private readonly cut = new Set<number>();
+
   /** The same for the last few whole reads, by their observation: a step may name one that is no longer the latest. */
   private readonly asRead = new Map<string, Map<string, UiNode>>();
 
@@ -4645,13 +4656,17 @@ export class SystemControl {
     const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
     const pid = this.lastPid.get(appKey(app));
     const known = ('observation' in call && call.observation ? this.asRead.get(call.observation) : undefined) ?? (pid === undefined ? undefined : this.known.get(pid));
+    const whole = pid !== undefined && !this.cut.has(pid) && ![...(known?.values() ?? [])].some((n) => n.more);
     return {
       named: (id) => {
         const n = known?.get(id);
         return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
       },
       place: (on) => (known ? placeOf([...known.values()], on) : undefined),
-      ...(pid !== undefined && this.seen.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
+      around: (on) => (known && whole ? wordsAround([...known.values()], on) : undefined),
+      // Not since the last step was done there: which window is in front is then not known.
+      ...(pid !== undefined && this.seen.has(pid) && !this.stale.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
+      ...(pid !== undefined && this.windowsOf.has(pid) ? { window: this.windowsOf.get(pid)!.id } : {}),
     };
   }
 
@@ -5838,7 +5853,7 @@ export class SystemControl {
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         if (done.drew === false) return `Not confirmed: ${text} in ${app.name}, but nothing in its window changed, so it may not have done anything (the wrong spot, or nothing there to click). Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) and look before trying again.`;
-        return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
+        return `Done: ${text} in ${app.name}${done.drew ? '; its window did change' : ''}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
       },
     };
   }
