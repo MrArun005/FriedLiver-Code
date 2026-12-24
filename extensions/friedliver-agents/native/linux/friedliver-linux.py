@@ -1480,13 +1480,12 @@ def password_in(front):
         if time.monotonic() - began >= NO_ANSWER_S:
             must_answer(front)
         e = focused_in(front)
-        return e is not None and holds_password(e)
+        return e is not None and is_secure(e)
     kinds, own = Atspi.CollectionMatchType, Atspi.StateSet.new([Atspi.StateType.FOCUSED])
     rule = Atspi.MatchRule.new(own, kinds.ALL, {}, kinds.ALL, [Atspi.Role.PASSWORD_TEXT], kinds.ANY, [], kinds.ALL, False)
     return bool(c.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 1, True))
 
 
-PASSWORD_HAS_IT = 'a password field took the keyboard'
 NOT_TOLD = 'what has the keyboard could not be told'
 
 
@@ -1498,57 +1497,100 @@ class Untold(Exception):
 PANEL_MOST = 4000
 
 
-def holds_password(e):
-    """Whether what has the keyboard (focused_in) is a password field, or a panel with one in it that has it: in Qt a panel
-    says it has the keyboard while something in it does (Octave's Command Window), and typing went on into a password field
-    there. Untold when the panel cannot be read, or not all of it: never "no". Not asked where a text field has it, nor where
-    the app takes one question for all its controls (GTK, Chromium: password_in, focused_in), whose panels do not say so."""
-    if is_secure(e):
-        return True
-    if takes_text(e) or e.get_collection_iface():
-        return False
-    waiting, seen = [e], 0
+def have_keyboard(e):
+    """The controls in `e` (or `e` itself) that say they have the keyboard and have none in them that says so. Untold when the
+    innermost of them may still have it for something in it that could not be read: a control that answers with no state at
+    all (libatspi gives that for a question that failed, and Qt for a control that is hidden and off: Octave, KCalc), one that
+    is not handed over (LibreCAD's tabs), or more of them than PANEL_MOST. Beside one that surely has it, those do not matter."""
+    seen = 0
+
+    def within(n):
+        nonlocal seen
+        seen += 1
+        n.clear_cache_single()
+        st = n.get_state_set()
+        unsure = st is None or st.is_empty()
+        focused = not unsure and st.contains(S('FOCUSED'))
+        role = n.get_role_name() if focused else ''
+        # A table, a list or a tree has it itself: its cells only say which of them is chosen, and an editor in one takes it
+        # over. A text field too: what draws its text, in it, says so with it.
+        if ROLE_WORDS.get(role) in ('table', 'list', 'outline') or (focused and takes_text(n)):
+            return [n], False
+        found = []
+        # What does not show and does not say it has the keyboard has nothing in it that has.
+        if n is e or focused or unsure or st.contains(S('SHOWING')):
+            try:
+                count = n.get_child_count()
+                unsure = unsure or not 0 <= count <= PANEL_MOST - seen
+                for i in range(min(max(0, count), max(0, PANEL_MOST - seen))):
+                    k = n.get_child_at_index(i)
+                    if k is None:
+                        unsure = True
+                        continue
+                    inside, doubt = within(k)
+                    found, unsure = found + inside, unsure or doubt
+            except Exception:  # noqa: BLE001
+                unsure = True
+        # A tab says so beside the field that has it: it settles nothing.
+        if any(role_word(k) != 'tab' for k in found):
+            return found, False
+        if focused and unsure:
+            raise Untold
+        return found or ([n] if focused else []), unsure
+
+    # Looked at once more before it is given up: a control may have gone while it was asked.
+    for again in (True, False):
+        try:
+            seen = 0
+            found, _ = within(e)
+            if found:
+                return found
+        except Untold:
+            pass
+        except Exception as err:  # noqa: BLE001
+            if not again:
+                raise Untold from err
+        if again:
+            time.sleep(LOOK_S)
+    # It cannot be told, or the keyboard has just moved on.
+    raise Untold
+
+
+# The control that has the keyboard, and the panel that says it has it for what is in it.
+_IN_PANEL = []
+
+
+def innermost(e):
+    """What has the keyboard, of a control that says it has it: in Qt a panel says so while something in it does (Octave's
+    Command Window), and the button that Return presses, or the password field that is typed into, was taken for the panel.
+    Where the app takes one question for all its controls (GTK, Chromium) no panel says so. A nameless area in it says
+    nothing that the panel does not: then it is the panel, as before. (A tab says so beside the field: focused_in goes past it.)"""
+    if is_secure(e) or takes_text(e) or role_word(e) in ('tab', 'table', 'list', 'outline') or e.get_collection_iface():
+        return e
+    n = foremost(have_keyboard(e))
+    if n is e:
+        return e
+    role = role_word(n)
+    if not is_secure(n) and not takes_text(n) and not name_of(n, role) and (role not in SHOWN_UNNAMED or role in ('window', 'dialog', 'toolbar', 'menu bar')):
+        return e
+    _IN_PANEL[:] = [n, e]
+    return n
+
+
+def keyboard_name(e, role):
+    """The name of what has the keyboard. A nameless place to write in goes by the panel it is in: that it is a console, say."""
+    name = name_of(e, role)
+    if name or role in NOT_FOR_TYPING or not _IN_PANEL or _IN_PANEL[0] is not e:
+        return name
+    return name_of(_IN_PANEL[1], role_word(_IN_PANEL[1]))
+
+
+def keyboard_at(front):
+    """focused_in, before anything is typed or pressed: where it cannot be told, nothing is."""
     try:
-        while waiting:
-            n = waiting.pop()
-            seen += 1
-            n.clear_cache_single()
-            st = n.get_state_set()
-            focused = st.contains(S('FOCUSED'))
-            if focused:
-                role = n.get_role_name()
-                if role == 'password text':
-                    return True
-                if not role:
-                    raise Untold
-            # What does not show and does not say it has the keyboard has nothing in it that has.
-            if not (n is e or focused or st.contains(S('SHOWING'))):
-                continue
-            count = n.get_child_count()
-            if not 0 <= count <= PANEL_MOST - seen - len(waiting):
-                raise Untold
-            waiting.extend(k for k in [n.get_child_at_index(i) for i in range(count)] if k is not None)
+        return focused_in(front)
     except Untold:
-        raise
-    except Exception as err:  # noqa: BLE001
-        raise Untold from err
-    return False
-
-
-def password_why(e):
-    """Why nothing may be typed into what has the keyboard, or '': it is a password field, or that could not be told."""
-    try:
-        return PASSWORD_HAS_IT if holds_password(e) else ''
-    except Untold:
-        return NOT_TOLD
-
-
-def on_password(e):
-    """holds_password, before anything is typed or pressed: where it cannot be told, nothing is."""
-    why = password_why(e)
-    if why == NOT_TOLD:
-        fail(why)
-    return bool(why)
+        fail(NOT_TOLD)
 
 
 def no_reply(err):
@@ -1604,7 +1646,7 @@ class Keyboard:
     the keyboard, so a password prompt that comes up while text is typed would take the rest of it."""
 
     WINDOW = 'another window took the keyboard'
-    PASSWORD = PASSWORD_HAS_IT
+    PASSWORD = 'a password field took the keyboard'
     UNTOLD = NOT_TOLD
     SLOW = 'the app takes too long to say what has the keyboard'
 
@@ -1864,7 +1906,7 @@ def focused_in(front, limit=4000):
     refused where it is found). Not past a sheet or a canvas, and then not into tables, lists and trees: a spreadsheet's
     table has millions of cells, and asking for them all crashed LibreOffice. A Chromium browser keeps its page and its
     toolbar focused beside the field in them, a password field too: it is asked for all of them, and those two are the
-    answer only when nothing else is."""
+    answer only when nothing else is. Untold when it cannot be told what in a panel has it (innermost)."""
     if from_chromium(front):
         return foremost(all_focused(front))
     had = still_focused(front)
@@ -1876,6 +1918,7 @@ def focused_in(front, limit=4000):
         seen += 1
         st = states(n)
         if has(n, 'FOCUSED', st):
+            n = innermost(n)
             if is_secure(n) or takes_text(n) or role_word(n) not in NOT_FOR_TYPING:
                 _HAD_FOCUS[:] = [n]
                 return n
@@ -2701,12 +2744,12 @@ def ui_main():
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
         finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
 
-    def described(e):
+    def described(e, name=None):
         """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
         if is_secure(e):
             return {'trusted': True, 'secure': True}
         role = role_word(e)
-        return {'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
+        return {'trusted': True, 'role': role, 'name': name_of(e, role) if name is None else name, 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
                 'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front), **dialog_window(w, pid, front)}
 
     if cmd == 'describe':
@@ -2721,11 +2764,10 @@ def ui_main():
                 each[i] = described(e) if e is not None else {'trusted': True, 'error': 'gone'}
             finish({'trusted': True, 'many': each})
         if ARGS[2] == '-':
-            e = focused_in(front)
+            e = keyboard_at(front)
             if e is None:
                 finish({'trusted': True, 'role': '', 'name': '', 'secure': False, 'disabled': False, 'dialog': '', **dialog_window(w, pid, front)})
-            if on_password(e):
-                finish({'trusted': True, 'secure': True})
+            finish(described(e, keyboard_name(e, role_word(e))))
         else:
             e = resolve(root_list, ARGS[2])
             if e is None:
@@ -2822,8 +2864,8 @@ def ui_main():
         # What has the keyboard, and what is asked there, in the moment the key goes: a dialog that came up since it was
         # looked at would take it (typing in a plan opened one, a review of 24 Dec). Not its title or its size: they change by themselves.
         if ENV.get('FL_UI_EXPECT'):
-            holder = focused_in(front) if front else None
-            now, want = described(holder) if holder is not None else {}, json.loads(ENV['FL_UI_EXPECT'])
+            holder = keyboard_at(front) if front else None
+            now, want = described(holder, keyboard_name(holder, role_word(holder))) if holder is not None else {}, json.loads(ENV['FL_UI_EXPECT'])
             if any((now.get(k) or '') != (want.get(k) or '') for k in ('role', 'name', 'secure', 'dialog', 'default')):
                 fail('changed')
             # A dialog in a window of its own, opened while this was asked.
@@ -2832,8 +2874,8 @@ def ui_main():
         was = look(w)
         if front is not None and (len(ARGS[3]) == 1 or ARGS[3] == 'space') and not re.search('cmd|ctrl|alt', ARGS[2]):
             # A key that writes a character never goes to a password field that came up meanwhile; Escape or Ctrl+W may.
-            holder = focused_in(front)
-            if holder is not None and on_password(holder):
+            holder = keyboard_at(front)
+            if holder is not None and is_secure(holder):
                 fail('secure')
         why, went = kb.key(keys)
         if why:
@@ -2946,13 +2988,13 @@ def ui_main():
         if Atspi and not front and w and not WAYLAND:
             finish({'trusted': True, 'none': True, 'blind': True, **dialog_window(w, pid, front)})
         need_tree()
-        e = focused_in(front)
+        e = keyboard_at(front)
         if e is None:
             finish({'trusted': True, 'none': True, **dialog_window(w, pid, front)})
-        if on_password(e):
+        if is_secure(e):
             finish({'trusted': True, 'secure': True})
         role = role_word(e)
-        finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, **framed(e, front), **dialog_window(w, pid, front)})
+        finish({'trusted': True, 'role': role, 'name': keyboard_name(e, role), 'secure': False, **framed(e, front), **dialog_window(w, pid, front)})
 
     if cmd == 'type':
         value = read_stdin()
@@ -2963,8 +3005,8 @@ def ui_main():
         if not bring_to_front(pid, w):
             fail('background')
         kb = Keyboard(pid)
-        target = focused_in(front) if front else None
-        if target is not None and on_password(target):
+        target = keyboard_at(front) if front else None
+        if target is not None and is_secure(target):
             fail('secure')
         # With the app's controls readable, only into something that takes text. An app with no AT-SPI tree (xterm, many
         # games) cannot say what has the keyboard: the text goes to its window, and the answer says it was not checked.
@@ -2973,11 +3015,11 @@ def ui_main():
             # Just opened, an app may show its window before the keyboard is in its document (LibreOffice Writer).
             def settled():
                 nonlocal target
-                target = focused_in(front)
+                target = keyboard_at(front)
                 return target is not None and (takes_text(target) or is_secure(target) or types_unchecked(front, target))
 
             wait_until(settled, FOCUS_WAIT_S, 0.1)
-            if target is not None and on_password(target):
+            if target is not None and is_secure(target):
                 fail('secure')
         if front is not None and (target is None or not takes_text(target)):
             if not types_unchecked(front, target):
@@ -2996,12 +3038,18 @@ def ui_main():
         # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
         ask = not (unchecked and process_name(pid).startswith('soffice'))
 
+        def keyboard_after(typed):
+            try:
+                return focused_in(front)
+            except Untold:
+                stop_if(NOT_TOLD, typed, total)
+
         def in_password():
             began = time.monotonic()
             if field is not None:
                 field.clear_cache_single()
-                if has(field, 'FOCUSED'):
-                    return kb.PASSWORD if (holds_password(field) if panel else is_secure(field)) else ''
+                if not panel and has(field, 'FOCUSED'):
+                    return kb.PASSWORD if is_secure(field) else ''
                 if time.monotonic() - began >= NO_ANSWER_S:
                     must_answer(field)
             return kb.PASSWORD if password_in(front) else ''
@@ -3018,19 +3066,19 @@ def ui_main():
                 if field is not None and not has(field, 'MULTI_LINE'):
                     wait_until(lambda f=field: not has(f, 'FOCUSED'))
                 if field is None or not has(field, 'FOCUSED'):
-                    field = focused_in(front)
+                    field = keyboard_after(done)
                     panel = field is not None and not takes_text(field)
-                if field is not None:
-                    stop_if(password_why(field), done, total)
+                if field is not None and is_secure(field):
+                    stop_if(kb.PASSWORD, done, total)
             if step == 'return':
                 returned = True
                 if line and front is not None and ask:
                     # A Return can move the keyboard on (a search runs, a page opens): the line goes to what has it now.
                     if field is None or not has(field, 'FOCUSED'):
-                        field = focused_in(front)
+                        field = keyboard_after(done)
                         panel = field is not None and not takes_text(field)
-                    if field is not None:
-                        stop_if(password_why(field), done, total)
+                    if field is not None and is_secure(field):
+                        stop_if(kb.PASSWORD, done, total)
                 if not line_arrived(field, line, was):
                     fail('the line did not all arrive in the field, so Return was not pressed', typed=done, of=total)
                 why, went = kb.key('Return')
