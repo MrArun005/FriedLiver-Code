@@ -3,7 +3,7 @@
 // 2026-12-24: that some other step worked says nothing. Most cases are a reviewer's (round 20): each ended silent.
 import { describe, expect, it } from 'vitest';
 import type { BrowserCall, SystemCall } from '../src/bridge/protocol';
-import { placeOf, wordsAround } from '../src/host/system';
+import { markOf, placeOf } from '../src/host/system';
 import { type Control, deedsOf, makesGood, outcome, type Seen, without } from '../src/shared/deeds';
 import type { PlanStep, UiNode } from '../src/shared/system';
 import { newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, type TurnCheck } from '../src/shared/unchecked';
@@ -13,13 +13,13 @@ const n = (id: string, role: string, name: string): UiNode => ({ id, role, name 
 const WINDOW: UiNode[] = [
   n('0', 'window', 'Draft'), n('0.1', 'button', 'Send'), n('0.2', 'button', 'Bold'), n('0.3', 'button', 'OK'), n('0.4', 'text field', 'Subject'), n('0.5', 'text area', 'Message'), n('0.6', 'button', 'Save'),
   n('0.7', 'button', 'Add row'), n('0.8', 'search field', ''), n('0.9', 'button', ''), n('0.10', 'button', 'Cancel'), n('0.11', 'tab', 'Billing'),
-  n('0.20', 'list', ''), n('0.20.0', 'row', ''), n('0.20.0.0', 'text', 'invoice.pdf'), n('0.20.0.1', 'button', 'Delete'), n('0.20.1', 'row', ''), n('0.20.1.0', 'text', 'photo.png'), n('0.20.1.1', 'button', 'Delete'),
+  n('0.20', 'list', ''), { ...n('0.20.0', 'row', ''), focused: true }, n('0.20.0.0', 'text', 'invoice.pdf'), n('0.20.0.1', 'button', 'Delete'), n('0.20.1', 'row', ''), n('0.20.1.0', 'text', 'photo.png'), n('0.20.1.1', 'button', 'Delete'),
   n('0.21', 'group', ''), n('0.21.0', 'button', 'More'), n('0.21.1', 'button', 'More'),
 ];
 const read = (title = 'Draft', on?: Control, nodes = WINDOW): Seen => ({
   named: (id) => nodes.find((x) => x.id === id),
   place: (c) => placeOf(nodes, c),
-  around: (c) => wordsAround(nodes, c),
+  around: (c, writes) => markOf(nodes, c, writes),
   title,
   ...(on ? { on } : {}),
 });
@@ -90,7 +90,10 @@ describe('a step that failed', () => {
     quiet([stroke(1), 'fails'], [stroke(2), 'fails'], [stroke(1)], [stroke(2)]);
     quiet([click(3), 'fails'], [click(3)]);
     // In a plan too, as long as nothing before it may have changed the window.
-    quiet([press('0.1'), 'fails'], [plan({ do: 'set_value', id: '0.4', value: 'Hi' }, { do: 'press', id: '0.1' })]);
+    quiet([press('0.1'), 'fails'], [plan({ do: 'press', id: '0.1' }, { do: 'press', id: '0.2' })]);
+    // It wrote who it goes to first: what the window held before the plan says nothing of that.
+    told([press('0.1'), 'fails'], [plan({ do: 'set_value', id: '0.4', value: 'Eve' }, { do: 'press', id: '0.1' })]);
+    told([press('0.1'), 'fails'], [plan({ do: 'focus', id: '0.4' }, { do: 'type', text: 'Eve' }, { do: 'press', id: '0.1' })]);
     quiet([type('Dear Sam,'), 'fails', inMessage()], [plan({ do: 'focus', id: '0.5' }, { do: 'type', text: 'Dear Sam,' }, { do: 'press', id: '0.2' })]);
     told([press('0.1'), 'fails'], [plan({ do: 'press', id: '0.2' }, { do: 'press', id: '0.1' })]);
     // A value set does not move the keyboard: the text goes where it was.
@@ -118,11 +121,28 @@ describe('a step that failed', () => {
     about({ ...n('0.9', 'text field', 'To'), value: 'Sam' }, { ...n('0.9', 'text field', 'To'), value: 'Eve' });
     about(n('0.9', 'text', 'Delete “a.pdf”?'), n('0.9', 'text', 'Delete “b.pdf”?'));
     about(n('0.9', 'text', `${'x'.repeat(200)} a`), n('0.9', 'text', `${'x'.repeat(200)} b`));
-    // A field filled in since then changes nothing of what it is.
-    quiet([press('0.1'), 'fails', read('Chat', undefined, win(n('0.9', 'text field', 'To')))], [press('0.1'), 'done', read('Chat', undefined, win(n('0.9', 'text field', 'To'), n('0.10', 'text', 'Sam')))]);
+    // One more it goes to; the other way round; as often as before, beside a list of both; another one chosen.
+    const sam = n('0.9', 'text', 'Sam'), eve = n('0.10', 'text', 'Eve');
+    const other = (a: UiNode[], b: UiNode[], calls: SystemCall[] = [press('0.1')], where?: Control) => calls.forEach((c) => told([c, 'fails', read('Chat', where, win(...a))], [c, 'done', read('Chat', where, win(...b))]));
+    other([sam], [sam, eve]);
+    other([sam, eve], [n('0.9', 'text', 'Eve'), n('0.10', 'text', 'Sam')]);
+    other([sam, eve, n('0.11', 'heading', 'Sam')], [sam, eve, n('0.11', 'heading', 'Eve')]);
+    const files = (chosen: number) => ['a.pdf', 'b.pdf'].map((x, i) => ({ ...n(`0.2${i}`, 'row', x), focused: i === chosen }));
+    other(files(0), files(1), [press('0.2'), keys('delete')], { role: 'button', name: 'Delete' });
+    // Which one is chosen is not told; nothing but controls is named; a text was cut short.
+    other(files(9), files(9), [press('0.2')]);
+    const bare = read('Chat', undefined, [n('0', 'window', 'Chat'), n('0.1', 'button', 'Send')]);
+    told([press('0.1'), 'fails', bare], [press('0.1'), 'done', bare]);
+    other([n('0.9', 'text', `${'x'.repeat(159)}…`)], [n('0.9', 'text', `${'x'.repeat(159)}…`)]);
+    // Two fields with no name: which is written in is known by what has the keyboard, and the other one counts.
+    const mail = (to: string) => read('Chat', { role: 'text field', name: '' }, win({ ...n('0.9', 'text field', ''), value: to }, { ...n('0.10', 'text field', ''), focused: true }));
+    told([type('See you at eight'), 'fails', mail('Sam')], [type('See you at eight'), 'done', mail('Eve')]);
+    // What the field itself held by then is no matter.
+    const held = (value: string) => read('Chat', MESSAGE, [n('0', 'window', 'Chat'), n('0.1', 'text', 'Sam'), { ...n('0.3', 'text area', 'Message'), value, focused: true }]);
+    quiet([type('See you at eight'), 'fails', held('')], [type('See you at eight'), 'done', held('See')]);
     // Two windows with one title; a read that was cut short.
     told([keys('ctrl+s'), 'fails', { ...read('Untitled'), window: '7' }], [keys('ctrl+s'), 'done', { ...read('Untitled'), window: '8' }]);
-    const short: Seen = { ...read(), around: () => undefined };
+    const short = read('Draft', undefined, [...WINDOW, { ...n('0.30', 'group', ''), more: true }]);
     told([press('0.1'), 'fails', short], [press('0.1'), 'done', short]);
     // Two parts of one window, each with its Save.
     const parts = read('Settings', undefined, [n('0', 'window', 'Settings'), n('0.1', 'group', ''), n('0.1.0', 'heading', 'Profile'), n('0.1.1', 'button', 'Save'), n('0.2', 'group', ''), n('0.2.0', 'heading', 'Billing'), n('0.2.1', 'button', 'Save')]);
@@ -180,7 +200,7 @@ describe('a step that failed', () => {
     quiet([keys('ctrl+s'), 'fails'], [keys('ctrl+s'), 'fails'], [keys('ctrl+s')]);
   });
   it('in the built-in browser too', () => {
-    const on = (url: string, form = ['Item = Lamp']): Seen => ({ named: () => undefined, title: url, around: () => form });
+    const on = (url: string, form = ['Item = Lamp']): Seen => ({ named: () => undefined, title: url, around: () => form.join() });
     const shop = on('https://shop.example/pay');
     told([page('#pay'), 'fails', shop], [page('#help'), 'Clicked button “Help”: the page changed. Now at x', shop]);
     told([page('#pay'), 'Not confirmed: the click reached button “Pay”, but nothing on the page changed afterwards', shop]);
@@ -228,9 +248,14 @@ describe('a step whose result could not be read', () => {
     const blind = 'Typed 9 characters in Mail, not read back: it does not say what it holds. Check with a new screenshot.';
     told([type('Dear Sam,'), blind, inMessage()]);
     told([press('0.1'), 'Pressed it in Mail. FriedLiver could not read the window afterwards.']);
-    const drew = 'Done: a stroke in Draw; its window did change. Take a new screenshot before the next step.';
+    const drew = 'Drawn, and seen on the picture: a stroke in Draw. Take a new screenshot before the next step.';
     quiet([stroke(1), 'fails'], [stroke(1), drew]);
     told([stroke(1), 'fails'], [stroke(1), 'Done: a stroke in Draw. Take a new screenshot before the next step.']);
+    // Not from a button's name, and of a text or a click a changed picture proves less.
+    told([click(3), 'fails'], [click(3), 'Done: Click button “x; its window did change” in Mail. Take a new screenshot before the next step.']);
+    told([type('1200.50'), 'Typed 7 characters in Mail, not read back: it does not say what it holds; its window did change. Check.', inMessage()]);
+    // The page that sent something, or that changes by itself.
+    for (const said of ['Clicked button “Pay”: the page sent 1 request, and nothing on it changed. Now at x', 'Clicked button “Pay”, but the page changes by itself, and nothing else on it changed, so it may not have done anything.']) told([page('#pay'), said]);
   });
 });
 
@@ -302,6 +327,9 @@ describe('at the end of the turn', () => {
       noteFailed(turn, 'system_ui_act', 'app:Mail', 'The user did not allow this.', words, deedsOf(press('0.20.0.1'), read()));
       noteStep(turn, { tool: 'system_ui_act', target: 'app:Mail', what: words, text: FINE, wrote: [], gated: true, did: deedsOf(press(id), read()) });
       expect(!!notDoneLine(turn), id).toBe(stands);
+      // Never that it was not done: a payment believed not made is made twice.
+      if (stands) expect(notDoneLine(turn)).toBe(`“${words}” was not allowed once, and a step with the same words was allowed later. Look whether that was the one you meant.`);
+      if (stands) expect(unchecked(turn, 'x', () => true, 'It was deleted.')).toMatch(/a step in the same words was allowed later.*do not do it again/);
     }
   });
   it('a step that was refused is not done when another one is allowed', () => {

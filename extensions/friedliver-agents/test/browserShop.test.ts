@@ -548,6 +548,17 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     expect(icons.filter((at) => at > start).length).toBeGreaterThan(2);
   });
 
+  it('a page that changes by itself proves nothing of a click: a dead button beside a clock is not done', async () => {
+    const s = await setup('Check the stock and track my parcel.', 'full');
+    await open(s, 'track');
+    await conn.evaluate(s.tab().targetId, `{ const c = document.createElement('p'); c.id = 'clock'; document.body.append(c); let n = 0; setInterval(() => { c.textContent = String(++n); }, 60); } true`);
+    // As between two steps of an agent.
+    await new Promise((r) => setTimeout(r, 400));
+    await expect(s.call({ tool: 'browser_click', text: 'Do nothing', effect: 'read_only' })).resolves.toMatch(/^Clicked button “Do nothing”, but the page changes by itself, and nothing else on it changed/);
+    // One that does something there is seen to.
+    await expect(s.call({ tool: 'browser_click', text: 'Check stock', effect: 'read_only' })).resolves.toMatch(/^Clicked button “Check stock”: the page changed and sent 1 request\./);
+  }, 30_000);
+
   it('a click that only sends something says so, and does not say that the page changed', async () => {
     const s = await setup('Check the stock and track my parcel.', 'full');
     await open(s, 'track');

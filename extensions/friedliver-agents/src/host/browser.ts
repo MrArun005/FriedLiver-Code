@@ -645,7 +645,7 @@ export class BrowserPanel implements vscode.Disposable {
       }
       // Done only once the page is quiet: no new content, no request out, no navigation, for a moment (bounded).
       await quiet(cdp);
-      const probe = await cdp.evaluate<{ hit: boolean; muts: number; changed: boolean } | null>('window.__flProbe ? Object.assign(window.__flProbe, { changed: window.__flProbe.state !== window.__flState() }) : null').catch(() => null);
+      const probe = await cdp.evaluate<{ hit: boolean; muts: number; own: number; changed: boolean } | null>('window.__flProbe ? Object.assign(window.__flProbe, { changed: window.__flProbe.state !== window.__flState() }) : null').catch(() => null);
       const url = await cdp.evaluate<string>('location.href').catch(() => '');
       const navigated = cdp.navigations > before.navigations || (!!url && url !== before.url) || probe === null;
       const requests = cdp.requests - before.requests;
@@ -653,6 +653,9 @@ export class BrowserPanel implements vscode.Disposable {
       if (probe?.hit || navigated) {
         // A new page: the next step reads it first (browser_snapshot), never what the old one said.
         if (navigated) this.moved = url || 'another page';
+        if (!navigated && !probe!.muts && !requests && !probe!.changed && probe!.own) {
+          return this.where(cdp, `Clicked ${at.what}, but the page changes by itself, and nothing else on it changed, so it may not have done anything. Check with browser_snapshot before going on. At`);
+        }
         if (!navigated && !probe!.muts && !requests && !probe!.changed) {
           return this.where(cdp, `Not confirmed: the click reached ${at.what}, but nothing on the page changed afterwards (no navigation, no new content, no request, and the control itself is as it was), so it may not have done anything. Check with browser_snapshot before going on. At`);
         }
@@ -696,6 +699,7 @@ export class BrowserPanel implements vscode.Disposable {
 
   private async where(cdp: Cdp, verb: string): Promise<string> {
     const { title, url } = await cdp.evaluate<{ title: string; url: string }>('({ title: document.title, url: location.href })');
+    await cdp.evaluate(WATCH_OWN).catch(() => {});
     return `${verb} ${url}${title ? ` (“${title}”)` : ''}`;
   }
 
@@ -759,15 +763,29 @@ const PROBE = (x: number, y: number) => `((x, y) => {
   if (window.__flProbeStop) window.__flProbeStop();
   // The control's own state (checked, pressed, expanded, selected, value): a click can change only that.
   window.__flState = () => el.isConnected ? JSON.stringify([el.checked, el.value, el.selected, el.open, el.getAttribute('aria-checked'), el.getAttribute('aria-pressed'), el.getAttribute('aria-expanded'), el.getAttribute('aria-selected')]) : 'gone';
-  const probe = { hit: false, muts: 0, state: window.__flState() };
+  const probe = { hit: false, muts: 0, own: 0, state: window.__flState() };
   const onClick = (e) => { if (e.target === el || el.contains(e.target)) probe.hit = true; };
   window.addEventListener('click', onClick, true);
-  const obs = new MutationObserver((m) => { probe.muts += m.length; });
+  // What changed by itself between the steps goes on doing so: that is no effect of this one.
+  const own = window.__flOwn ? window.__flOwn.stop() : new Set();
+  const obs = new MutationObserver((m) => { for (const r of m) own.has(r.target.nodeType === 1 ? r.target : r.target.parentElement) ? probe.own++ : probe.muts++; });
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.__flProbe = probe;
   window.__flProbeStop = () => { window.removeEventListener('click', onClick, true); obs.disconnect(); window.__flProbeStop = undefined; };
   return 'ok';
 })(${x}, ${y})`;
+
+/**
+ * Between two steps: which elements of the page change by themselves, twice or more (a clock, a counter, a feed). Costs no
+ * time: it runs while the agent thinks. The first step on a page has none of it yet.
+ */
+const WATCH_OWN = `(() => {
+  if (window.__flOwn) window.__flOwn.stop();
+  const times = new Map();
+  const obs = new MutationObserver((m) => { for (const e of new Set(m.map((r) => (r.target.nodeType === 1 ? r.target : r.target.parentElement)))) times.set(e, (times.get(e) || 0) + 1); });
+  obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  window.__flOwn = { stop: () => { obs.disconnect(); window.__flOwn = undefined; return new Set([...times].filter(([, n]) => n > 1).map(([e]) => e)); } };
+})()`;
 
 /** The value of the field just typed into (null when it is gone). */
 const READ_VALUE = `(() => { const el = window.__flTarget; if (!el || !el.isConnected) return null; return el.isContentEditable ? el.innerText : el.tagName === 'SELECT' ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : String(el.value); })()`;

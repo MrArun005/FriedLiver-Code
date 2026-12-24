@@ -5,7 +5,7 @@
 // `;`, backtick or newline in them can become code. No vscode here, so all of it is tested with a
 // mocked runner (bridgeRequests.ts asks the user before anything here acts).
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -2652,7 +2652,7 @@ export function placeOf(nodes: readonly UiNode[], on: { role: string; name: stri
       up = up.slice(0, up.lastIndexOf('.'));
       const inside = nodes.filter((n) => n.id.startsWith(`${up}.`));
       if (inside.filter(is).length > 1) return undefined;
-      const words = wordsAround(inside, on);
+      const words = inside.filter((n) => (n.name || n.value) && !is(n)).map(besides);
       if (words.length) return JSON.stringify(words);
     }
     return undefined;
@@ -2660,14 +2660,29 @@ export function placeOf(nodes: readonly UiNode[], on: { role: string; name: stri
   const mine = beside(me.id);
   return mine !== undefined && alike.every((n) => n === me || beside(n.id) !== mine) ? mine : undefined;
 }
-/** Everything a window says and holds, whole, but for the control itself: whether a later step is on the same thing. */
-export const wordsAround = (nodes: readonly UiNode[], on?: { role: string; name: string }): string[] => [
-  ...new Set(
-    nodes
-      .filter((n) => (n.name || n.value) && !/^(scroll ?bar|progress|progress bar)$/.test(n.role) && !(on && plain(n.role, 40) === on.role && plain(n.name, 120) === on.name))
-      .map((n) => JSON.stringify([n.role, n.name, n.value ?? ''])),
-  ),
-];
+const besides = (n: UiNode): string => JSON.stringify([n.role, n.name, n.value ?? '']);
+/** What is there to choose from: which one is chosen says what a button or a key is for. */
+const CHOSEN = /^(row|cell|list item|tree item|outline item|icon)$/;
+const WRITTEN = /^(text field|text area|search field|entry|editor|combo box|document)$/;
+const SAYS = /^(text|heading|static text|label|row|cell|list item|tree item|image|link)$/;
+/**
+ * All that a window says and holds, line by line and in order, as one mark: whether a later step is on the very same thing
+ * (shared/deeds.ts). `on` is what the step is on; what a field it writes in holds by then is left out. undefined where that
+ * is not known whole: a part was left out or cut short, nothing but controls is named, or what is chosen in a list is not told.
+ */
+export function markOf(nodes: readonly (UiNode & { selected?: unknown })[], on?: { role: string; name: string; id?: string }, writes = false): string | undefined {
+  if (nodes.some((n) => n.more || (n.name.length >= 150 && n.name.endsWith('…')) || ((n.value?.length ?? 0) >= 290 && n.value!.endsWith('…')))) return undefined;
+  if (!nodes.some((n) => (SAYS.test(n.role) && (n.name || n.value)) || (WRITTEN.test(n.role) && n.value))) return undefined;
+  const is = (n: UiNode) => !!on && plain(n.role, 40) === on.role && plain(n.name, 120) === on.name;
+  const alike = nodes.filter(is);
+  const me = alike.find((n) => n.id === on?.id) ?? alike.find((n) => n.focused) ?? (alike.length === 1 ? alike[0] : undefined);
+  if (writes && !me) return undefined;
+  const chosen = (n: UiNode & { selected?: unknown }) => CHOSEN.test(n.role) && (n.selected === true || !!n.focused);
+  // A button in the row itself, and a field being written in, are for that; any other is for what is chosen.
+  const inRow = !!me && nodes.some((n) => CHOSEN.test(n.role) && (me.id === n.id || me.id.startsWith(`${n.id}.`)));
+  if (!inRow && !(on && WRITTEN.test(on.role)) && nodes.some((n) => CHOSEN.test(n.role)) && !nodes.some(chosen)) return undefined;
+  return createHash('sha256').update(JSON.stringify(nodes.map((n) => [n.role, n.name, writes && n === me ? '' : (n.value ?? ''), n.lines ?? 0, chosen(n)]))).digest('hex');
+}
 const seenNode = (n: UiNode & { selected?: unknown; file?: unknown }): Seen => ({
   id: String(n.id),
   role: plain(n.role ?? '', 40) || 'control',
@@ -4656,14 +4671,14 @@ export class SystemControl {
     const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
     const pid = this.lastPid.get(appKey(app));
     const known = ('observation' in call && call.observation ? this.asRead.get(call.observation) : undefined) ?? (pid === undefined ? undefined : this.known.get(pid));
-    const whole = pid !== undefined && !this.cut.has(pid) && ![...(known?.values() ?? [])].some((n) => n.more);
+    const whole = pid !== undefined && !this.cut.has(pid) && !this.stale.has(pid);
     return {
       named: (id) => {
         const n = known?.get(id);
         return n && { role: plain(n.role, 40), name: plain(n.name, 120) };
       },
       place: (on) => (known ? placeOf([...known.values()], on) : undefined),
-      around: (on) => (known && whole ? wordsAround([...known.values()], on) : undefined),
+      around: (on, writes) => (known && whole ? markOf([...known.values()], on, writes) : undefined),
       // Not since the last step was done there: which window is in front is then not known.
       ...(pid !== undefined && this.seen.has(pid) && !this.stale.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
       ...(pid !== undefined && this.windowsOf.has(pid) ? { window: this.windowsOf.get(pid)!.id } : {}),
@@ -5853,7 +5868,7 @@ export class SystemControl {
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         if (done.drew === false) return `Not confirmed: ${text} in ${app.name}, but nothing in its window changed, so it may not have done anything (the wrong spot, or nothing there to click). Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) and look before trying again.`;
-        return `Done: ${text} in ${app.name}${done.drew ? '; its window did change' : ''}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
+        return `${done.drew && call.action === 'path' ? 'Drawn, and seen on the picture' : 'Done'}: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
       },
     };
   }

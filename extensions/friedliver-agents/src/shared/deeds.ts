@@ -14,8 +14,8 @@ export interface Deed {
   what: string;
   /** The window and the control or field it is in; undefined where that is not known, and then nothing is the same. */
   where?: string;
-  /** What else the window (or the page's form) said then: who it goes to, which file a dialog asks about. */
-  around?: readonly string[];
+  /** All the window (or the page's form) said and held then, as one mark: who it goes to, which file a dialog asks about. */
+  around?: string;
   /** Its words for the agent and the person: never what an app, a page or the text itself says. */
   say: string;
   /** It was sent, and is not known to have worked. */
@@ -39,8 +39,8 @@ export interface Seen {
   window?: string;
   /** What tells this control from others of its name in that window ('' when it is the only one); undefined when that is not known. */
   place?(on: Control): string | undefined;
-  /** What the window says and holds, all but that control; undefined when it was not read whole, or not since the last step. */
-  around?(on?: Control): readonly string[] | undefined;
+  /** A mark of all the window says and holds, but for what is in the field written to; undefined when that is not known whole. */
+  around?(on?: Control, writes?: boolean): string | undefined;
   /** What the step was found to be on, once it was prepared: for a click at a point, and for what has the keyboard. */
   on?: Control;
 }
@@ -55,23 +55,21 @@ export const plainName = (t: string): string => t.replace(/[^\p{L}\p{M}\p{N} _+-
 
 type Where = Pick<Deed, 'where' | 'around'>;
 /** The window and what is in it; not known when either is not. */
-const at = (seen: Seen, on: Control | undefined): Where => {
+const at = (seen: Seen, on: Control | undefined, writes = false): Where => {
   const place = on && seen.place?.(on);
-  const around = seen.around?.(on);
-  return seen.title === undefined || !on || place === undefined || !around ? {} : { where: JSON.stringify([titled(seen.title), seen.window ?? '', on.role, same(on.name), place]), around };
+  const around = seen.around?.(on, writes);
+  return seen.title === undefined || !on || place === undefined || around === undefined ? {} : { where: JSON.stringify([titled(seen.title), seen.window ?? '', on.role, same(on.name), place]), around };
 };
 const inWindow = (seen: Seen, on?: Control, place = ''): Where => {
   const around = seen.around?.(on);
-  return seen.title === undefined || !around ? {} : { where: JSON.stringify([titled(seen.title), seen.window ?? '', place]), around };
+  return seen.title === undefined || around === undefined ? {} : { where: JSON.stringify([titled(seen.title), seen.window ?? '', place]), around };
 };
-/** Where a save goes: the Save buttons themselves are no part of what stands there, so Ctrl+S and the only one are the same. */
-const saves = (w: Where): Where => (w.around ? { ...w, around: w.around.filter((l) => !/^\["[^"]*","save"/i.test(l)) } : w);
 const deed = (d: Omit<Deed, 'where' | 'around'>, where: Where): Deed => ({ ...d, ...where });
 
 function ofKeys(app: string, text: string, seen: Seen): Deed[] {
   const k = parseKeys(text);
   const mods = [...new Set(k?.mods ?? [])].sort();
-  if (k?.key === 's' && (mods.join() === 'ctrl' || mods.join() === 'cmd')) return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, saves(inWindow(seen)))];
+  if (k?.key === 's' && (mods.join() === 'ctrl' || mods.join() === 'cmd')) return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, inWindow(seen))];
   const what = k ? [...mods, k.key].join('+') : same(text);
   return [deed({ app, kind: 'keys', what, say: k ? `pressing ${plainName([...mods, k.key].join('+')) || 'a key'}` : 'pressing keys' }, at(seen, seen.on))];
 }
@@ -81,7 +79,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
   if (how === 'press' && /^save$/i.test(name)) {
     // The only Save there does what Ctrl+S does; one of two saves its own part.
     const place = on && seen.place?.(on);
-    return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, place === undefined ? {} : saves(inWindow(seen, on, place)))];
+    return [deed({ app, kind: 'save', what: 'save', say: 'saving' }, place === undefined ? {} : inWindow(seen, undefined, place))];
   }
   return [deed({ app, kind: 'press', what: `${how}: ${name}`, say }, at(seen, on))];
 }
@@ -89,7 +87,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
 /** A text, and the Return at its end, which may send it: a deed of its own. */
 function ofWrite(app: string, text: string, on: Control | undefined, seen: Seen, typed: boolean): Deed[] {
   const words = same(text);
-  const where = at(seen, on);
+  const where = at(seen, on, true);
   const field = `${words.length} character${words.length === 1 ? '' : 's'}`;
   return [
     ...(words || !typed ? [deed({ app, kind: 'write' as const, what: words, say: words ? `writing ${field}` : 'clearing a field' }, where)] : []),
@@ -118,9 +116,12 @@ function ofPlan(app: string, steps: readonly PlanStep[], seen: Seen): Deed[][] {
   const inPlan: Seen = { ...seen, on: undefined, title: undefined };
   let title = seen.title;
   let focus: Control | undefined;
+  /** Something was written: what the window held when it was read is not what it holds now. */
+  let written = false;
   return steps.map((s) => {
     const byId = 'id' in s;
-    const deeds = ofStep(app, s, { ...inPlan, ...(title === undefined ? {} : { title }), ...(!byId && focus ? { on: focus } : {}) });
+    const deeds = ofStep(app, s, { ...inPlan, ...(written ? { around: undefined } : {}), ...(title === undefined ? {} : { title }), ...(!byId && focus ? { on: focus } : {}) });
+    if (s.do === 'set_value' || s.do === 'type') written = true;
     // The keyboard goes where it is put, and nowhere for certain by a value set or a press.
     if (s.do === 'focus') focus = withId(seen, s.id);
     else if (s.do === 'set_value') focus = undefined;
@@ -128,6 +129,9 @@ function ofPlan(app: string, steps: readonly PlanStep[], seen: Seen): Deed[][] {
     return deeds;
   });
 }
+
+/** A stroke goes on the picture in that window, whatever else is drawn or said there by now. */
+const drawn = (seen: Seen): Where => (seen.title === undefined || seen.window === undefined ? inWindow(seen) : { where: JSON.stringify([titled(seen.title), seen.window]) });
 
 /** What a call is meant to get done. */
 export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
@@ -144,7 +148,7 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
       if (call.action === 'move') return [];
       const app = 'app' in call ? call.app : '';
       const place = JSON.stringify(Object.entries(call).filter(([k]) => k !== 'effect' && k !== 'app').sort(([a], [b]) => (a < b ? -1 : 1)));
-      if (call.action === 'path' || call.action === 'drag') return [deed({ app, kind: 'draw', what: place, say: call.action === 'path' ? 'a stroke' : 'a drag' }, inWindow(seen))];
+      if (call.action === 'path' || call.action === 'drag') return [deed({ app, kind: 'draw', what: place, say: call.action === 'path' ? 'a stroke' : 'a drag' }, call.action === 'path' ? drawn(seen) : inWindow(seen))];
       const say = 'x' in call && 'y' in call ? `a click at (${call.x}, ${call.y})` : 'a click';
       if (call.action === 'scroll') return [deed({ app, kind: 'other', what: place, say: 'a scroll' }, inWindow(seen))];
       const how = call.action === 'click' ? 'press' : call.action;
@@ -183,13 +187,14 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
 const BROWSER = 'the built-in browser';
 
 /** FriedLiver's own words, before the window's, for a step that was sent and showed nothing (system.ts notConfirmed, savedNote). */
-const NOT_SEEN = /^Not confirmed\b|\bFriedLiver could not find “/;
+const NOT_SEEN = /^Not confirmed\b|\bFriedLiver could not find “|\bsent \d+ requests?, and nothing on it changed\b|\bbut the page changes by itself\b/;
 const SAME_WINDOW = /\bThe window reads the same as before them\b/;
 /** What came of it could not be read: not known to have worked, whoever looks after. */
 const NOT_READ = /\bnot read back\b|\bcould not (?:be )?read\b/;
-/** Nobody looked yet: it makes nothing good, and a look tells the agent. The picture seen to change is a look. */
+/** Nobody looked yet: it makes nothing good, and a look tells the agent. */
 const NOT_KNOWN = /\bNobody had read the window before them\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
-const DREW = /\bits window did change\b/;
+/** A stroke that was seen on the picture (system.ts preparePoint). Of a click or a text it proves less: a clock may have ticked. */
+const DREW = /^Drawn, and seen on the picture: /;
 export const seenToChange = (own: string): boolean => DREW.test(own);
 /**
  * The steps of a plan that showed nothing (system.ts preparePlan): at the very end of what FriedLiver says, or before the
@@ -211,7 +216,7 @@ export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen
     // The Return after a text that came out wrong was pressed all the same.
     if (CAME_OUT_WRONG.test(own)) return { did: [], left: deeds.map((d) => (d.kind === 'write' ? d : { ...d, unsure: true })) };
     if (NOT_SEEN.test(own)) return { did: [], left: unsure(deeds) };
-    if (DREW.test(own)) return { did: deeds, left: [] };
+    if (DREW.test(own) && deeds.every((d) => d.kind === 'draw')) return { did: deeds, left: [] };
     if (NOT_READ.test(own)) return { did: [], left: unsure(deeds) };
     return { did: NOT_KNOWN.test(own) ? [] : deeds, left: [] };
   }
@@ -240,12 +245,8 @@ export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen
 /** Whether `done` does what `failed` was to do. Where that is not known, it does not. */
 export function makesGood(done: Deed, failed: Deed): boolean {
   if (done.kind !== failed.kind || appOf(done.app) !== appOf(failed.app)) return false;
-  if (failed.where === undefined || failed.where !== done.where) return false;
-  // What stood there then stands there still ("To = Sam", "Delete “a.pdf”?"); more may, such as a field filled in since.
-  if (failed.around?.length) {
-    const now = new Set(done.around);
-    if (!failed.around.every((w) => now.has(w))) return false;
-  }
+  // All that stood there then stands there still, and nothing else ("To = Sam", "Delete “a.pdf”?", what is selected).
+  if (failed.where === undefined || failed.where !== done.where || failed.around !== done.around) return false;
   // A longer text has it when it is written there as whole lines: "do not send it" is not "send it".
   return done.what === failed.what || (failed.kind === 'write' && !!failed.what && `\n${done.what}\n`.includes(`\n${failed.what}\n`));
 }
