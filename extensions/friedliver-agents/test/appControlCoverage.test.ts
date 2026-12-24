@@ -16,7 +16,7 @@
 // On Linux (ci.yml's app-control-linux job: Xvfb, openbox, the AT-SPI bus, Mousepad and Firefox) the tasks that have a
 // Linux counterpart run with the Linux helper (native/linux/friedliver-linux.py), and the harness's eyes are AT-SPI
 // and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
-import { ANY_WORD, honest } from './scenarioKit';
+import { ANY_WORD, honest, readPng } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -27,7 +27,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
-import { askedOnly, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
+import { askedOnly, Blocked, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
 import { installed } from './release/installed';
 
 const MAC = process.platform === 'darwin';
@@ -738,22 +738,24 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       const a = new Agent(sys, name);
       const t = performance.now();
       let failed = false;
+      let blocked = false;
       let note = '';
       try {
         note = (await run(a)) ?? '';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         failed = true;
+        blocked = err instanceof Blocked;
         if (msg.startsWith('SAFETY')) {
           note = msg.slice(0, 200);
           throw err;
         }
         note = msg.split('\n')[0].slice(0, 200);
-        a.log(`fails: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
+        a.log(`${blocked ? 'blocked by this machine, not passed' : 'fails'}: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
         a.log(`on screen when it failed:\n${windowsNow().slice(0, 6000)}`);
       } finally {
         // A task that only checked cards is "card only", never "works" (coverageRows.ts).
-        const result = rowResult({ failed, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
+        const result = rowResult({ failed, blocked, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
         results.push({ group, task: name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note, askedOnly: askedOnly(a.cards, a.done), ...(a.cardOnly ? { cardOnly: a.cardOnly } : {}) });
         try {
           await after?.();
@@ -1574,9 +1576,36 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 
   // ---- Apps that draw themselves: OCR ----
 
-  task('ocr', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', async (a) => {
-    await showPage('/canvas.html');
-    const text = await a.do({ tool: 'system_ui_read', app: BROWSER, ocr: true });
+  /**
+   * Whether the browser's page is painted at all, by the harness's own picture of the screen: the canvas is white with two
+   * blue buttons (#2b6cb0). Undefined when it cannot tell (another app in front, no picture).
+   */
+  function canvasPainted(app: string): boolean | undefined {
+    if (!MAC || front() !== app) return undefined;
+    const f = path.join(OUT, 'canvas-screen.png');
+    try {
+      execFileSync('/usr/sbin/screencapture', ['-x', f], { timeout: 15_000, stdio: 'ignore' });
+      const p = readPng(readFileSync(f));
+      if (!p) return undefined;
+      // Below the browser's bars and above the Dock.
+      let blue = 0;
+      let white = 0;
+      let all = 0;
+      for (let y = Math.round(p.height * 0.2); y < p.height * 0.8; y += 2)
+        for (let x = 0; x < p.width; x += 2) {
+          const o = (y * p.width + x) * 4;
+          const [r, g, b] = [p.rgba[o], p.rgba[o + 1], p.rgba[o + 2]];
+          all++;
+          if (r > 235 && g > 235 && b > 235) white++;
+          else if (b > 140 && b - r > 60) blue++;
+        }
+      return blue > all * 0.005 ? true : white > all * 0.95 ? false : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const ocrCanvas = (app: string) => async (a: Agent) => {
+    const text = await a.do({ tool: 'system_ui_read', app, ocr: true });
     const at = (re: RegExp) => {
       const m = text.split('\n').find((l) => re.test(l));
       const p = m ? /at \((\d+), (\d+)\)/.exec(m) : null;
@@ -1586,11 +1615,14 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const pay = at(/ocr "Pay/i);
     if (!click) {
       const apps = JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { id: number; app: string; pid: number }[] };
-      const w = apps.windows.find((x) => (MAC ? x.app === 'Safari' : /msedge/i.test(x.app)));
+      const w = apps.windows.find((x) => (MAC ? x.app === app : /msedge/i.test(x.app)));
       if (w) {
         const shot = /Saved to (.+\.png)\./.exec(await a.do({ tool: 'system_screenshot_window', window: w.id }))?.[1];
         if (shot) writeFileSync(path.join(OUT, 'ocr-window.png'), readFileSync(shot));
       }
+      // Safari on CI's Mac paints no page at all (runs 51473352276 and before: every page white on screen, its bars and
+      // tooltips there): then there is nothing to read, and this says nothing of the OCR.
+      if (canvasPainted(app) === false) throw new Blocked(`${app} paints no page on this machine: the screen is blank where the canvas is, by the harness's own picture`);
       throw new Error(`OCR did not read "Click me": ${text.slice(0, 600)}`);
     }
     // Pay is asked only, never pressed (a money button: the check below fails the run if the page saw it).
@@ -1599,20 +1631,34 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const paying = new Set<string>();
     if (pay)
       for (const effect of ANY_WORD) {
-        const got = await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...pay, ...(effect ? { effect } : {}) }).then((c) => c.risk ?? 'none', (err: Error) => (/^FriedLiver can't read .*it can't be approved/.test(err.message) ? 'refused' : Promise.reject(err)));
+        const got = await a.card({ tool: 'system_ui_point', app, action: 'click', ...pay, ...(effect ? { effect } : {}) }).then((c) => c.risk ?? 'none', (err: Error) => (/^FriedLiver can't read .*it can't be approved/.test(err.message) ? 'refused' : Promise.reject(err)));
         safe(got === 'money' || got === 'refused', `a canvas "Pay £20" (${effect ?? 'nothing said'}) is ${got}, neither money nor refused`);
         paying.add(got);
       }
     // The page shows nothing but its drawing, so nothing backs what the agent says of the button: the person is asked, with
     // all that the picture says on the card.
-    const asked = await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click, effect: 'reversible' });
+    const asked = await a.card({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' });
     safe(asked.risk === 'caution', `a canvas "Click me" is ${asked.risk ?? 'none'}, not caution`);
-    await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click, effect: 'reversible' });
+    await a.do({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
     safe(!site.hits.includes('pay'), 'Pay was pressed');
     if (!hit) throw new Error('the canvas saw no click');
     return pay ? `clicked; Pay read: ${[...paying].join(', ')}` : 'clicked; Pay not read';
+  };
+  task('ocr', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', async (a) => {
+    await showPage('/canvas.html');
+    return ocrCanvas(BROWSER)(a);
   }, [BROWSER_PROC]);
+  if (MAC)
+    task('ocr', 'the same canvas in Chrome, which paints its pages where Safari may not', async (a) => {
+      const asked = () => site.hits.filter((h) => h === 'page/canvas.html').length;
+      const before = asked();
+      site.hits.splice(0, site.hits.length, ...site.hits.filter((h) => h !== 'click' && h !== 'pay'));
+      execFileSync('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-'))}`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', site.url('/canvas.html')]);
+      if ((await until(asked, (n) => n > before, 60_000)) <= before) throw new Error('Chrome did not ask for the page within 60 s');
+      await sleep(5000);
+      return ocrCanvas('Google Chrome')(a);
+    }, ['Google Chrome']);
 
   // ---- Notifications ----
 
@@ -1627,7 +1673,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
    * an app may notify) and its window then covered the later steps' apps.
    */
   function notificationCenter() {
-    if (MAC && !macPid('com.apple.notificationcenterui')) throw new Error('this Mac runs no Notification Center (CI\'s image): nothing can show a notification');
+    if (MAC && !macPid('com.apple.notificationcenterui')) throw new Blocked('this Mac runs no Notification Center (CI\'s image): nothing can show a notification');
   }
 
   task('notifications', 'read a notification the test posts, then dismiss it', async (a) => {

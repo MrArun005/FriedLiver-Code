@@ -334,12 +334,19 @@ export const tellsControls = (all: readonly UiNode[], browser: boolean): boolean
 /** What a browser's page itself is called: a click that names only this is on something the page does not tell. */
 export const pageName = (nodes: readonly UiNode[]): string | undefined => (nodes.find(isPage) ?? pagesNamed(nodes, true).find(isPage) ?? nodes.find((n) => /^(text area|document)$/.test(n.role) && /^(https?|file):\/\/\S+$/i.test(n.value ?? '')))?.name;
 
+/** The Mac's own Open or Save panel, as the whole of what is read: never one that is only part of a window. */
+const filePanel = (root: UiNode, nodes: readonly UiNode[]) => root.role === 'sheet' && /^(open|save)$/i.test(root.name.trim()) && nodes.some((n) => n.role === 'outline' && /^sidebar$/i.test(n.name.trim()));
+
 export function inspect(given: Parameters<typeof about>[0]): Inspected {
   // A tab's Close, a button of the browser's own: named, and outside the page, whose words alone are then enough to read.
   const own = given.on?.id && !given.on.keyboard && given.on.name?.trim() ? given.on.id : undefined;
   // The system's own Open or Save dialog over a browser: a window of its own, with no page in it to read.
   const root = given.nodes.find((n) => !n.id.includes('.'));
-  if (given.browser && !!own && root?.role === 'dialog' && !pagesNamed(given.nodes, true, true).some(isPage)) return inspect({ ...given, browser: false });
+  const pageless = given.browser && !pagesNamed(given.nodes, true, true).some(isPage);
+  if (pageless && !!own && root?.role === 'dialog') return inspect({ ...given, browser: false });
+  // The Mac's is a sheet, known by its own sidebar of places, which no page and no question of a page has (Safari shows a
+  // page's confirm() as a sheet too). A key goes to it as well: while it is open, the page behind takes none.
+  if (pageless && (!!own || !!given.on?.keyboard) && root && filePanel(root, given.nodes)) return inspect({ ...given, browser: false });
   const wordy = pagesNamed(given.nodes, given.browser, !!own);
   const page = own ? wordy.find(isPage) : undefined;
   const o = page && !within(own!, page.id) ? { ...given, nodes: wordy } : given;

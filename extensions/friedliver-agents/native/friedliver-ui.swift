@@ -550,17 +550,43 @@ func focusedPid() -> pid_t? {
     return AXUIElementGetPid(focused, &owner) == .success ? owner : nil
 }
 
+/// The ordinary window on top of all others, by the window server: always as it is now, whatever an app answers.
+func topWindow() -> (owner: pid_t, number: Int)? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+          let top = list.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && (($0[kCGWindowAlpha as String] as? Double) ?? 1) > 0 }),
+          let owner = top[kCGWindowOwnerPID as String] as? Int, let number = top[kCGWindowNumber as String] as? Int else { return nil }
+    return (pid_t(owner), number)
+}
+
+/// The app is in front. Accessibility says which app has the keyboard; while Finder edits a name it can say none, and then
+/// the workspace and the window server must both say it is this one. Another app named by Accessibility is always believed.
+func isFront(_ pid: pid_t) -> Bool {
+    if let focused = focusedPid() { return focused == pid }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && topWindow()?.owner == pid
+}
+
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
 func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
-    if focusedPid() == pid { return true }
-    movedFirst += " after the app was brought forward"
+    if isFront(pid) { return true }
+    movedFirst += " after the app was brought forward (the keyboard was with \(focusedPid().map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "another process" } ?? "no app told"))"
     NSRunningApplication(processIdentifier: pid)?.activate(options: [])
     AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     for _ in 0..<15 {
         usleep(100_000)
-        if focusedPid() == pid { usleep(100_000); return true }
+        if isFront(pid) { usleep(100_000); return true }
     }
     return false
+}
+
+/// The menu open from an item of the Dock (the Trash's, an app's), or nil.
+func dockMenu(_ dock: AXUIElement) -> AXUIElement? {
+    let menu = kAXMenuRole as String
+    for list in children(dock) {
+        for item in children(list) {
+            if let open = children(item).first(where: { (attribute($0, kAXRoleAttribute as String) as String?) == menu }) { return open }
+        }
+    }
+    return nil
 }
 
 /// Whose window is really on top at a point: the system-wide hit test, else the window list front to back.
@@ -718,7 +744,7 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
         // Never into another app: the app is checked to still have the keyboard every 10 events, and typing stops.
         sent += 1
-        if sent % 10 == 0 && focusedPid() != pid { typingLost = true; return false }
+        if sent % 10 == 0 && !isFront(pid) { typingLost = true; return false }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -945,8 +971,15 @@ if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point"
 /// Before keys, typing or the pointer: the pinned window raised to be the app's front one (unless its dialog is).
 func raisePinned() {
     guard let pinned = pinnedWindow, let front = roots(app)[0], CFEqual(front, pinned) else { return }
-    if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), CFEqual(focused, pinned) { return }
-    movedFirst += " after its window was raised"
+    let focused: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+    if let window = focused, CFEqual(window, pinned) { return }
+    // Raising a window ends the name being edited in it (CI 51473352276: Finder's new folder and rename). Not raised when
+    // something in that very window is being written in, or when the app does not say which window it is in and the window
+    // server has this one on top of all.
+    if let field: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), takesText(field),
+       let holder: AXUIElement = attribute(field, kAXWindowAttribute as String), CFEqual(holder, pinned) { return }
+    if focused == nil, let top = topWindow(), top.owner == pid, top.number == pinnedNow { return }
+    movedFirst += " after its window was raised (\(focused == nil ? "no window" : "another window") was focused)"
     AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
     usleep(150_000)
@@ -1149,7 +1182,17 @@ case "keys":
     // Escape to the Dock, which never is the app in front, while its menu or Mission Control is open: it goes to the Dock
     // alone, and does nothing but close them (CI 51375172001: refused as "did not come to the front", so both stayed open).
     let closesDock = running.bundleIdentifier == "com.apple.dock" && arguments[4] == "escape" && flags.isEmpty
-    if focusedPid() != pid && !closesDock {
+    // Its menu does not take a key sent to the Dock: the key waited there, and closed what the next click opened (CI
+    // 51473352276: the Trash's window). The menu is asked to close, and is seen to be closed, before this says so.
+    if closesDock, let menu = dockMenu(app) {
+        AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+        for _ in 0..<20 {
+            if dockMenu(app) == nil { finish(["trusted": true, "ok": true]) }
+            usleep(50_000)
+        }
+        finish(["trusted": true, "error": "the Dock's menu did not close"])
+    }
+    if !isFront(pid) && !closesDock {
         running.activate(options: [])
         usleep(200_000)
         guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
@@ -1462,14 +1505,14 @@ case "type":
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
     // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the
     // front by itself once the text is all in (CI: Chrome's address bar with "file:///…/tictactoe.html" and Return).
-    guard focusedPid() == pid || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    guard isFront(pid) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
         usleep(300_000)
         var missing = missingPart(element, want)
         if let rest = missing, !rest.isEmpty {
-            if !typeText(rest, to: pid, system: system) || focusedPid() != pid { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            if !typeText(rest, to: pid, system: system) || !isFront(pid) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
             usleep(300_000)
             missing = missingPart(element, want)
         }

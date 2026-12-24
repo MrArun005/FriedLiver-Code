@@ -117,6 +117,19 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     expect(inspect({ ...o, nodes: open, on: { role: '', name: '' } }).missing).toBe('what the page shows');
     expect(inspect({ ...o, nodes: open.map((n, i) => (i ? n : { ...n, role: 'window' })) }).missing).toBe('what the page shows');
   });
+  it("the Mac's Open sheet is known by its sidebar, for its buttons and for keys; a page's own question as a sheet is not", () => {
+    const open: Seen[] = [{ id: '0', role: 'sheet', name: 'open' }, { id: '0.0.0.0', role: 'outline', name: 'sidebar' }, { id: '0.0.0.0.0', role: 'row', name: '' }, { id: '0.0.0.0.0.0', role: 'cell', name: 'Recents' }, { id: '0.0.2', role: 'button', name: 'Upload' }];
+    const o = { app: 'Safari', browser: true, risk: 'caution' as const, title: 'open', truncated: false };
+    const key = { role: 'cell', name: 'Recents', keyboard: true };
+    const upload = { id: '0.0.2', role: 'button', name: 'Upload' };
+    for (const on of [key, upload]) expect(inspect({ ...o, nodes: open, on }).missing).toBeUndefined();
+    // A place with no name; a sheet a page asked for; one named as a panel with no sidebar; a panel over a page that is read too.
+    expect(inspect({ ...o, nodes: open, on: { role: '', name: '' } }).missing).toBe('what the page shows');
+    const asks: Seen[] = [{ id: '0', role: 'sheet', name: 'alert' }, { id: '0.0', role: 'text', name: 'Delete your account?' }, { id: '0.1', role: 'button', name: 'OK' }];
+    for (const nodes of [asks, asks.map((n) => (n.id === '0' ? { ...n, name: 'open' } : n)), open.map((n) => (n.id === '0' ? { ...n, role: 'window' } : n))]) for (const on of [key, { id: '0.1', role: 'button', name: 'OK' }]) expect(inspect({ ...o, nodes, on }).missing).toBe('what the page shows');
+    // What the panel says is on the card, as in any window.
+    expect(inspect({ ...o, nodes: open, on: upload }).details.join()).toContain('Upload');
+  });
   it('one that shows nothing to read (a canvas), or a lone field that holds an address, is still refused', () => {
     for (const page of [[{ id: at, role: 'text area', name: 'FL canvas', value: 'http://127.0.0.1:49388/canvas.html' }], [{ id: at, role: 'text area', name: 'Link', value: 'https://example.com' }], [{ id: at, role: 'text area', name: 'Notes', value: 'some words' }, { id: `${at}.0`, role: 'text', name: 'some words' }], []]) expect(close(window(page)).missing).toBe('what the page shows');
   });
