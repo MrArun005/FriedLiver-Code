@@ -61,6 +61,7 @@ import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
+import { StepLog } from './host/stepLog';
 import { voiceModel } from './shared/voiceModel';
 import { voiceModeOf } from './shared/likeAPerson';
 import { researchSettingsOf } from './shared/research';
@@ -240,6 +241,8 @@ export class Controller {
   /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
+  /** The steps agents just did in apps: what a spoken "stop" says was already done. */
+  private readonly stepLog = new StepLog();
   /** Fires when a Companion links to this window's voice link or goes: Maya's status-bar item follows. */
   private readonly mayaLinked = new vscode.EventEmitter<void>();
   /** Maya in the status bar, and FriedLiver: Open Maya (host/mayaButton.ts). */
@@ -456,7 +459,10 @@ export class Controller {
           if (isUiTool(call.tool) && system.platform) this.setupPage.showOnce();
           return system.prepare(call);
         },
-        record: (e) => void this.actionHistory.add(e),
+        record: (e) => {
+          this.stepLog.add(e);
+          void this.actionHistory.add(e);
+        },
         controlSince: (app, id, since) => system.controlSince(app, id, since),
         controlsNow: (app) => system.controlsNow(app),
         runs: (app) => system.runs(app),
@@ -2779,6 +2785,7 @@ export class Controller {
         return chat ? cardAsk(this.core.snapshot, chat) : undefined;
       },
       showWaiting: (chatId) => this.showWaiting(chatId),
+      stepsSince: (ids, since) => this.stepLog.since(ids, since),
       // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
       show: (chatId) => this.startedHidden || void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),

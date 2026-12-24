@@ -51,6 +51,10 @@ export const MAX_WAITING_PER_CHAT = 3;
 /** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
 export const CUT_OFF_WORDS =
   'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
+/** A step that cannot be taken back, allowed before the person said "wait": it is asked about again. */
+export const HELD_SINCE = 'The person asked you to wait after this was allowed, so that no longer counts. Nothing was done. Read the window again, then ask again.';
+/** With a plan's answer, when the person's "wait" ended it early. */
+const HELD_PLAN = '\n\nThe person asked you to wait, which is why the rest was not done; it is not a new request. Your next step waits until they say to go on. Then read the window again and do the rest.';
 /** How long an agent waits on another one that waits on the person, before it hears so and goes on: they may be about to answer. */
 export const BLOCKED_AFTER_MS = 10_000;
 const BLOCKED_LOOK_MS = 500;
@@ -106,6 +110,9 @@ export interface ToolHost {
   permissions?: Pick<Permissions, 'site' | 'tool' | 'add'> & Partial<Pick<Permissions, 'system'>>;
   /** The system_* tools (system.ts, with the user's settings); absent when this editor has none. */
   system?: SystemHost;
+  /** The person said "wait": resolves once they said to go on (rejects when `signal` aborts first); undefined when nothing is held. */
+  held?(signal: AbortSignal): Promise<void> | undefined;
+  holding?(): boolean;
   /** Whether the person sent this busy chat a message that waits (it would go when the turn ends): a redirect. */
   redirectWaiting?(chatId: string): boolean;
   /** Takes those messages out of the queue, into the transcript as the person's, and returns their words. */
@@ -935,11 +942,13 @@ export class BridgeRequests {
     }
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
+    // Said "wait" while it was asked about: it waits, and is looked at again afterwards as after any wait.
+    const heldNow = await this.heldUp(prepared, signal);
     // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
     prepared.authorize?.(auto ? 'standing' : 'person');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
-    let idled = false;
+    let idled = heldNow;
     if (idleFirst && sys.idle) {
       const chatId = caller?.id ?? id;
       this.host.screenWait?.(chatId, HANDS_FREE_IDLE_WORDS);
@@ -985,11 +994,25 @@ export class BridgeRequests {
     return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
   }
 
+  /**
+   * Waits while the person holds the work ("wait"); true when it did. What cannot be taken back does not go on from
+   * there: its yes was given before the wait, and whoever says "go on" does not say it again.
+   */
+  private async heldUp(prepared: Prepared, signal: AbortSignal): Promise<boolean> {
+    const held = this.host.held?.(signal);
+    if (!held) return false;
+    await held;
+    if (cannotUndo(prepared.risk, prepared.text) || /^(money|caution|send|secrets)$/.test(prepared.risk ?? '')) throw new Error(HELD_SINCE);
+    return true;
+  }
+
   /** The approved step itself: checked again against what was approved, then run. */
   private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     const meterKey = caller?.id ?? id;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
+    // Said "wait" since (while it waited for the screen, or for the person to be idle).
+    if (await this.heldUp(prepared, signal)) [waited, unseen] = [true, false];
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
     // A step outside apps (opening a link or an app, listing, a notification) that went ahead at once (no card, no
     // countdown, no wait for the screen) was prepared a moment ago with nothing in between: it is not prepared again,
@@ -1016,7 +1039,7 @@ export class BridgeRequests {
     const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
     const began = Date.now();
     try {
-      text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
+      text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected: () => redirected() || !!this.host.holding?.(), ...approved });
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
@@ -1025,6 +1048,7 @@ export class BridgeRequests {
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
+    else if (call.tool === 'system_ui_plan' && !!this.host.holding?.()) text += HELD_PLAN;
     sys.done(now.summary);
     if (isUiTool(call.tool)) {
       this.meter.step(meterKey, Date.now());

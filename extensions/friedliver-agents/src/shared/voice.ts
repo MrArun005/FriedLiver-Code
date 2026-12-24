@@ -56,19 +56,25 @@ export type VoiceIn =
   | { type: 'typed'; text: string; id?: string }
   /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
   | { type: 'stop' }
+  /** "Wait": no new step begins until `go` (or a stop, or a new request). Neither starts, answers or allows anything. */
+  | { type: 'hold' }
+  | { type: 'go' }
   /** `partial`: the notes so far, while it still listens. */
   | { type: 'notes'; id: string; partial: boolean; started: number; ended: number; segments: NotesSegment[] };
 
 export type VoiceOut =
-  /** `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). */
-  | { type: 'ready'; workspace: string; acks?: boolean }
+  /** `holds`: this editor knows `hold` and `go`. `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). */
+  | { type: 'ready'; workspace: string; acks?: boolean; holds?: boolean }
   /** The typed line with this id reached the editor's voice handling: the Companion may clear its draft. */
   | { type: 'got'; id: string }
   /** A new request began with these words. */
   | { type: 'started'; agent: string; text: string }
   /** Words went to the running request (`turn`: into it now; `queue`: right after it) or as the chat's next turn (`next`). */
   | { type: 'sent'; text: string; into: 'turn' | 'queue' | 'next' }
-  | { type: 'stopped' }
+  /** `telling`: what was already done follows as `said`, so the Companion need not say "Stopped" first. */
+  | { type: 'stopped'; telling?: boolean }
+  /** Work waits for the person's "go on" (`on`), or goes on. */
+  | { type: 'held'; on: boolean }
   /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */
   | { type: 'done' }
   /** An answer in words, not a request: a named agent's "how's it going", or who just stopped. */
@@ -167,7 +173,9 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
       // A bad id is left out: the words still go, and the Companion then hears no `got` for them.
       return { type: 'typed', text: cleanSpoken(o.text), ...(typeof o.id === 'string' && ID.test(o.id) ? { id: o.id } : {}) };
     case 'stop':
-      return { type: 'stop' };
+    case 'hold':
+    case 'go':
+      return { type: o.type };
     case 'notes': {
       if (typeof o.id !== 'string' || !ID.test(o.id) || typeof o.partial !== 'boolean' || !Array.isArray(o.segments) || o.segments.length > MAX_NOTES_SEGMENTS) return null;
       const time = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) && t >= 0 ? Math.round(t) : 0);
@@ -610,7 +618,7 @@ export class VoiceSession {
   /** As `take`, each action tagged with its utterance and the named agent its wake word heard (named agents). */
   takeFor(message: VoiceIn, now: number): VoiceAction[] {
     this.tookWords = false;
-    if (message.type === 'hello' || message.type === 'notes') return [];
+    if (message.type === 'hello' || message.type === 'notes' || message.type === 'hold' || message.type === 'go') return [];
     if (message.type === 'stop') {
       this.held = undefined;
       return [{ kind: 'stop' }];

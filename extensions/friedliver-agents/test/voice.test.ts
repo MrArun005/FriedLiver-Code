@@ -925,7 +925,7 @@ describe('the voice link', () => {
     c.socket.write(line({ type: 'hello', token: written.token, client: 'test' }) + '\n' + line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(0, 20));
     c.socket.write(line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(20) + '\nnot json\n' + line({ type: 'final', utterance: 'u1', seq: 1, text: 'open notes' }) + '\n');
     await waitFor(() => got.length === 2 && c.lines.length === 1, 3000);
-    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop', acks: true });
+    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop', acks: true, holds: true });
     expect(got).toEqual([
       { type: 'partial', utterance: 'u1', seq: 0, text: 'open' },
       { type: 'final', utterance: 'u1', seq: 1, text: 'open notes' },
@@ -968,7 +968,7 @@ describe('the voice link', () => {
       { type: 'final', utterance: 'w1-1', seq: 1, text: 'open TextEdit and type hello' },
       { type: 'typed', text: 'and make it bold' },
     ]);
-    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true, holds: true }]);
     link.reply({ type: 'sent', text: 'and make it bold', into: 'turn' });
     await waitFor(() => replies.length === 2, 3000);
     expect(replies[1]).toEqual({ type: 'sent', text: 'and make it bold', into: 'turn' });
@@ -998,10 +998,10 @@ describe('the voice link', () => {
     expect(await sender.deliverHow(wire.typed('and make it bold', id), id)).toBe('sent');
     expect(got).toEqual([{ type: 'typed', text: 'and make it bold', id }]);
     // `got` settles the line; it is never passed on as a reply to show, and the other Companion hears nothing of it.
-    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true, holds: true }]);
     // The bystander's own ready may still be on its way (CI's Linux runner: checked before it came, run 50863490318).
     await waitFor(() => other.length > 0, 3000);
-    expect(other).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(other).toEqual([{ type: 'ready', workspace: 'shop', acks: true, holds: true }]);
     // Taking it failed: no got, so the Companion keeps the draft and says FriedLiver did not answer.
     fail = true;
     const id2 = sender.newId();

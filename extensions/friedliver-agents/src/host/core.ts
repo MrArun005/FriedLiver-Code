@@ -578,6 +578,8 @@ export class AgentCore {
       browserTarget: options.browserTarget,
       index: options.index,
       system: options.system,
+      held: (signal) => this.heldNow(signal),
+      holding: () => !!this.holding,
       redirectWaiting: (chatId) => this.redirectWaiting(chatId),
       screenWait: (chatId, text) => {
         if (this.chat(chatId) && this.chat(chatId)?.screenWait !== text) this.dispatch({ t: 'screenWait', chatId, ...(text ? { text } : {}) });
@@ -1559,7 +1561,54 @@ export class AgentCore {
     this.bridge?.revoke(EXTERNAL_CLIENT);
   }
 
+  private holding: { let: (stopped: boolean) => void; gone: Promise<boolean> } | undefined;
+  /**
+   * The person said "wait" (`on`) or "go on": while held, no tool step of any chat begins (bridgeCall, bridgeRequests.ts);
+   * one under way ends, a plan after the step it is at. An agent's own commands are not FriedLiver's steps and go on.
+   * `stopped`: let go by a stop, so what waited is refused instead of done.
+   */
+  hold(on: boolean, stopped = false): void {
+    if (on === !!this.holding) return;
+    if (!on) {
+      const h = this.holding;
+      this.holding = undefined;
+      return h?.let(stopped);
+    }
+    let done: (stopped: boolean) => void = () => {};
+    const gone = new Promise<boolean>((r) => (done = r));
+    this.holding = { let: done, gone };
+  }
+  private heldNow(signal: AbortSignal): Promise<void> | undefined {
+    const h = this.holding;
+    if (!h) return undefined;
+    return new Promise<void>((resolve, reject) => {
+      const stop = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped. Nothing was done.'));
+      if (signal.aborted) return stop();
+      signal.addEventListener('abort', stop, { once: true });
+      void h.gone.then((stopped) => {
+        signal.removeEventListener('abort', stop);
+        if (stopped) reject(new Error('Stopped by the person. Nothing was done.'));
+        else resolve();
+      });
+    });
+  }
+
+  /** Whether a step of FriedLiver's tools runs for this chat now (what a stop tells waits for its end). */
+  stepping(chatId: string): boolean {
+    return this.appSteps.has(chatId);
+  }
+
+  /** Whether the chat's running request also did what is not a step in an app: a command, a file changed, the browser. */
+  alsoDid(chatId: string): boolean {
+    const items = this.chat(chatId)?.items ?? [];
+    return items.slice(items.findLastIndex((i) => i.kind === 'user' && !i.steered) + 1).some((i) => i.kind === 'command' || (i.kind === 'tool' && /^(?:edit|execute|delete|move)$/.test(i.toolKind ?? '')) || (i.kind === 'bridge' && i.state === 'allowed' && /^browser_(?:open|click|type|download)/.test(i.tool)));
+  }
+
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
+    // Stopped, and its agent has not ended yet: nothing new of it begins.
+    if (this.stopping.has(chatId) && this.chat(chatId)?.busy) return Promise.reject(new Error('Stopped by the person. Nothing was done.'));
+    const held = this.heldNow(signal);
+    if (held) return held.then(() => this.bridgeCall(chatId, call, signal));
     if (this.discussing.has(chatId) && !discussionAllowsBridge(call)) return Promise.reject(new Error(DISCUSS_READ_ONLY));
     const role = this.chat(chatId)?.role;
     const group = toolGroup(call.tool);

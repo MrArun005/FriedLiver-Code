@@ -191,7 +191,7 @@ export class VoiceLink {
           this.greeted.add(socket);
           this.deps.linked?.(this.greeted.size);
           // `acks`: a typed line with an id is answered `got` once it is taken (below).
-          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace(), acks: true }));
+          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace(), acks: true, holds: true }));
           continue;
         }
         if (!message) {
