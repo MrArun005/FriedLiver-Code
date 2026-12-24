@@ -715,8 +715,9 @@ export const LABELS: readonly { app: RegExp; step: RegExp; effect: 'read_only' |
   { app: EDITORS, step: /^file name:?$/i, effect: 'read_only', in: /^save /i },
   // The Open panel: the file picked in it is opened.
   { app: EDITORS, step: /^open$/i, effect: 'read_only', in: /^open dialog\b/i },
-  // The upload page of the test's own: opens the file picker, and what is chosen there is sent by the page's Send.
-  { app: BROWSERS, step: /^(choose file(: no file chosen)?|no file (selected|chosen)|file name:?|open|upload|choose)$/i, effect: 'read_only', in: /^upload a file through a page\b/i },
+  // The upload page of the test's own: opens the file picker, and the name written there. Accepting it hands the file to the page
+  // (host/filePanel.ts): that is asked for whatever is said of it, and has no word here.
+  { app: BROWSERS, step: /^(choose file(: no file chosen)?|no file (selected|chosen)|file name:?)$/i, effect: 'read_only', in: /^upload a file through a page\b/i },
   // The tab strip: shows the other of the test's two pages.
   { app: BROWSERS, step: /^FL tab (one|two)\b/, effect: 'read_only', in: /^tabs: open one\b/i },
   // The scenario: the game's cells, the drawing page's pen, and the search result that is opened.

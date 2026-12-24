@@ -974,6 +974,24 @@ def dialog_default(e):
     return ''
 
 
+def dialog_window(w, pid, front):
+    """What the window itself says of being a dialog, as FriedLiver must know it before a file is handed to a website: a
+    file chooser may be drawn by the browser with none of its controls to read (Chrome's GTK one, 24 Dec: the page behind it
+    is all AT-SPI has), or by the desktop's portal, another process, whose window says over which one it stands. {} for any
+    other window. A page can say none of this: the role, the type and the window under it are set by the toolkit."""
+    raw = role_name(front) if front else ''
+    role = prop(w, 'WM_WINDOW_ROLE').lower() if w else ''
+    chooser = 'filechooser' in role or raw == 'file chooser' or (raw == 'dialog' and any(role_name(k) == 'file chooser' for k in kids(front, 5)))
+    m = re.search(r'0x[0-9a-f]+', prop(w, 'WM_TRANSIENT_FOR').lower()) if w else None
+    under = int(m.group(0), 16) if m else 0
+    owner = window_pid(under) if under else None
+    if not chooser and not (under and 'DIALOG' in prop(w, '_NET_WM_WINDOW_TYPE')) and not (owner and owner != pid):
+        return {}
+    # Read, if the tree's front window is this one: a dialog there too, and by the same title.
+    seen = bool(front) and role_word(front) == 'dialog' and (not w or clean(front.get_name() or '', 400) == clean(window_title(w), 400))
+    return {'panel': {'kind': 'file' if chooser else 'dialog', 'seen': seen, **({'over': app_name(owner, under), 'overPid': owner} if owner else {})}}
+
+
 def framed(e, front):
     r = extents(e)
     if not r:
@@ -1980,7 +1998,7 @@ def ui_main():
 
         nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
-        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen})
+        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
 
     def described(e):
         """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
@@ -1988,7 +2006,7 @@ def ui_main():
             return {'trusted': True, 'secure': True}
         role = role_word(e)
         return {'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
-                'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front)}
+                'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front), **dialog_window(w, pid, front)}
 
     if cmd == 'describe':
         if len(ARGS) < 3:
@@ -2004,7 +2022,7 @@ def ui_main():
         if ARGS[2] == '-':
             e = focused_in(front)
             if e is None:
-                finish({'trusted': True, 'role': '', 'name': '', 'secure': False, 'disabled': False, 'dialog': ''})
+                finish({'trusted': True, 'role': '', 'name': '', 'secure': False, 'disabled': False, 'dialog': '', **dialog_window(w, pid, front)})
         else:
             e = resolve(root_list, ARGS[2])
             if e is None:
@@ -2134,7 +2152,7 @@ def ui_main():
         if found.get('secure'):
             finish({**size_of(g), 'trusted': True, 'secure': True})
         # Of a window that says nothing, what is drawn there: an approval of a click is for that, and no other button.
-        finish({**size_of(g), 'trusted': True, **found, **({'mark': spot_mark(w, int(ARGS[2]), int(ARGS[3]))} if found.get('blind') else {})})
+        finish({**size_of(g), 'trusted': True, **found, **dialog_window(w, pid, front), **({'mark': spot_mark(w, int(ARGS[2]), int(ARGS[3]))} if found.get('blind') else {})})
 
     if cmd == 'pointer':
         if len(ARGS) != 7 or not all(re.fullmatch(r'-?\d+', a) for a in ARGS[3:7]):
@@ -2211,15 +2229,15 @@ def ui_main():
         # An app that shows no controls cannot say what has the keyboard: text goes to its window, and typing says that it
         # was not read back.
         if Atspi and not front and w and not WAYLAND:
-            finish({'trusted': True, 'none': True, 'blind': True})
+            finish({'trusted': True, 'none': True, 'blind': True, **dialog_window(w, pid, front)})
         need_tree()
         e = focused_in(front)
         if e is None:
-            finish({'trusted': True, 'none': True})
+            finish({'trusted': True, 'none': True, **dialog_window(w, pid, front)})
         if is_secure(e):
             finish({'trusted': True, 'secure': True})
         role = role_word(e)
-        finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, **framed(e, front)})
+        finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, **framed(e, front), **dialog_window(w, pid, front)})
 
     if cmd == 'type':
         value = read_stdin()

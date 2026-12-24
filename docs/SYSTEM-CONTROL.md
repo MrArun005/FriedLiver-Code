@@ -168,6 +168,10 @@ Start, dragging a file from one app into another) and in apps that draw themselv
 - **Risk**: the app's own (secrets, browser), the words of what is pressed, security settings (caution), and for a
   drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, or is
   a browser or mail app that names nothing at that point (the second check cannot see what a file is).
+- **A browser's Open dialog** (`src/host/filePanel.ts`): accepting it, by its button, a click, a double click, Return or a
+  typed path, hands the file to the website. It is asked for each time, with the file on the card and held to it, whatever
+  the agent says of the step. Linux' helper says of a window whether it is a file chooser and which app's window it stands
+  over (`panel`), since the desktop's portal draws it for the browser. A Save dialog and an editor's own go on as they were.
 - **A click where the person's pointer is** (`system_ui_point` with `at: 'pointer'` and `click`, `double_click` or
   `right_click`, nothing else): a spoken "click", "double click" or "right click" ([VOICE.md](VOICE.md), instant
   commands). It is FriedLiver's own call, never an agent's: `parseCall` refuses `at` in any form, the MCP tool does

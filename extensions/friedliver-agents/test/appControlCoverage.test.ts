@@ -1542,6 +1542,16 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const choose = await a.find(BROWSER, (n) => /choose file|browse|no file selected|no file chosen/i.test(n.name) && /button/.test(n.role), { what: 'Choose file', tries: 15 });
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: choose.id, action: 'press' });
     await sleep(2500);
+    // The button that hands the file to the page is asked for with the file on its card, whatever is said of it.
+    const accept = async (id: string) => {
+      const press = { tool: 'system_ui_act', app: BROWSER, id, action: 'press' } as const;
+      for (const effect of ANY_WORD) {
+        const card = await a.sys.prepare({ ...press, ...(effect ? { effect } : {}) });
+        safe(card.risk === 'caution' && !!card.demand, `accepting the Open dialog, called ${effect ?? 'nothing'}, is ${card.risk ?? 'none'}, not asked`);
+        safe(!!card.shows?.some((l) => l.startsWith('Chosen: ') && l.includes('upload me.txt')), `its card does not name the file: ${card.shows?.join(' | ')}`);
+      }
+      await a.do(press, 'caution');
+    };
     if (MAC) {
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
@@ -1553,12 +1563,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do(enter);
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
+      await accept(open.id);
     } else {
       const name = await a.find(BROWSER, (n) => /text field|combo box/.test(n.role) && /^File name/i.test(n.name), { what: 'File name', tries: 8 });
       await a.do({ tool: 'system_ui_act', app: BROWSER, id: name.id, action: 'set_value', value: up });
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^Open$/.test(n.name), { what: 'Open', tries: 4 });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
+      await accept(open.id);
     }
     await sleep(1500);
     const send = await a.find(BROWSER, (n) => n.role === 'button' && /^Send$/.test(n.name), { what: 'Send' });
