@@ -82,7 +82,7 @@ describe('no warning of what was put right, or shows nothing when it works', () 
     expect(notDoneLine(lost)).toMatch(/could not confirm/);
   });
 
-  it('"no change after the last step": only while it is the last one, and not of a copy or of a plan that found something else', () => {
+  it('"no change after the last step": kept though something was clicked since, and not of a copy or of a plan that found something else', () => {
     const still = (...all: [SystemCall, string][]) => {
       const turn = newTurn();
       for (const [call, text] of all) does(turn, call, text);
@@ -90,7 +90,8 @@ describe('no warning of what was put right, or shows nothing when it works', () 
     };
     const clicked: [SystemCall, string] = [{ tool: 'system_ui_point', app: 'Sheet', action: 'click', x: 3, y: 4 }, CLICKED];
     expect(still([act('0.3', 'press'), NO_CHANGE])).toMatch(/saw no change after the last step in Sheet/);
-    expect(still([act('0.3', 'press'), NO_CHANGE], clicked)).toBeUndefined();
+    // An export that did nothing, then a click elsewhere that nobody looked at: it is still told of.
+    expect(still([act('0.3', 'press'), NO_CHANGE], clicked)).toMatch(/saw no change/);
     expect(still(clicked, [act('0.3', 'press'), NO_CHANGE])).toMatch(/saw no change/);
     expect(still([keys('ctrl+c'), NO_CHANGE])).toBeUndefined();
     expect(still([keys('ctrl+v'), NO_CHANGE])).toMatch(/saw no change/);

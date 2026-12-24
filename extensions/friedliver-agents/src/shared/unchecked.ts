@@ -171,9 +171,8 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     if (seen || (NOT_LOOKED.test(said) && !seenToChange(said))) {
       // One that failed there and was done again since (a stroke, a click at a point) waits for a look, like any such step.
       if (seen || !open?.seen || (open.failed && open.target === s.target && !!open.deeds?.length && open.deeds.every((d) => s.sent?.some((o) => o.kind === d.kind && o.what === d.what)))) turn.open = { target: s.target, seen };
-      // The line it makes is of the last step there: another one was done since, or it is one that shows nothing when it works.
+      // Not for a step that shows nothing when it works. A later step that nobody looked at does not settle it: an export may be what failed.
       if (seen && !CAME_OTHERWISE.test(said) && !(s.sent?.length && s.sent.every(isCopy))) turn.still = s.target;
-      else if (!seen && s.sent?.length && turn.still === s.target) delete turn.still;
       return;
     }
     if (turn.still === s.target) delete turn.still;
