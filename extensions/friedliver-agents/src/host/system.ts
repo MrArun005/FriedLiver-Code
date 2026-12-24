@@ -31,6 +31,7 @@ import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } fro
 import { copiedOf, dragsDownload, isAssistant, isWebApp, LINUX_FILES, mayPaste, pasting, urisOf, type Copied } from './handsFiles';
 import { accepts, dragged, drawsFor, dropping, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
+import { askedAround, isYes } from '../shared/yes';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
@@ -4209,7 +4210,7 @@ export class SystemControl {
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
         const committing = chooses || /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
-        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label)));
+        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label) || isYes(label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
@@ -4374,9 +4375,12 @@ export class SystemControl {
           const note = await this.checkSaved(app, signal);
           return `Pressed ${words} in ${app.name}.${note ? ` ${note}` : ''}`;
         };
+        const pressesYes = !question && !newline && !ran && (/^(return|space)$/.test(keys.key) ? !keys.mods.length && isPressed(focus.role) : keys.key.length === 1 && !editsText(focus.role) && (!keys.mods.length || keys.mods.join() === 'alt'));
+        const asks = pressesYes ? await this.keyAnswers(app, keys.key, focus.name) : '';
         const weighed = decide({
+          ...(asks ? { asks } : {}),
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
-          role: focus.role, name: button || (question && keys.key.length === 1 ? '' : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
+          role: focus.role, name: button || (question && keys.key.length === 1 ? '' : asks ? 'Yes' : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.
           presses: !newline && presses === 'none' && keyRisk === 'send' && keys.mods.length ? 'caution' : presses, form: null, page: '',
           // Return, Space and Delete were weighed by what has the keyboard: a search box, an editor, a dialog's Save.
@@ -4901,7 +4905,7 @@ export class SystemControl {
   }
 
   /** The form or the part of the page a control stands in: up to where there is a button beside it, and the page's words. Null when it cannot be read whole. */
-  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[]; bare?: boolean }> {
+  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[]; bare?: boolean; asks?: string }> {
     let v: UiWindow;
     // To raise a suspicion, what the agent read a moment ago will do while nothing has changed since; to clear one, never.
     const read = lately && this.readLately(pid, id) ? [...this.known.get(pid)!.values()] : [];
@@ -4914,6 +4918,8 @@ export class SystemControl {
     if (v.truncated || !nodes.some((n) => n.id === id)) return { form: null, page: '' };
     const page = nodes.map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
     const seen = seenIn(nodes, id);
+    const words = isYes(nodes.find((n) => n.id === id)?.name ?? '') ? askedAround(nodes, id) : '';
+    const asks = words ? { asks: words } : {};
     const parts = id.split('.');
     // The nearest dialog around it, or the window it is in.
     let top = parts[0];
@@ -4926,10 +4932,25 @@ export class SystemControl {
     const others = (top: string) => nodes.filter((n) => n.id.startsWith(`${top}.`) && n.id !== id && !n.id.startsWith(`${id}.`) && !id.startsWith(`${n.id}.`));
     for (let up = 1; parts.length - up >= 2; up++) {
       const near = others(parts.slice(0, parts.length - up).join('.'));
-      if (near.some((n) => n.role === 'button')) return { form: near, page, seen, dialog };
+      if (near.some((n) => n.role === 'button')) return { form: near, page, seen, dialog, ...asks };
     }
     // Right under the window itself, as in a Windows dialog: all the rest of it.
-    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog, ...(parts.length <= 2 ? { bare: true } : {}) };
+    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog, ...asks, ...(parts.length <= 2 ? { bare: true } : {}) };
+  }
+
+  /**
+   * What a key answers where the app reports no dialog: Return and Space press the yes that has the keyboard, a letter (with
+   * Alt or alone) the one whose name begins with it. Read afresh, unless nothing on show is called yes.
+   */
+  private async keyAnswers(app: RunningApp, key: string, focus: string): Promise<string> {
+    const letter = key.length === 1 ? key.toLowerCase() : '';
+    const hit = (n: UiNode) => /^(button|push button)$/.test(n.role) && isYes(n.name) && (letter ? n.name.replace(/^[&_]/, '').toLowerCase().startsWith(letter) : plain(n.name, 120) === focus);
+    if (letter ? !/^[a-z]$/.test(letter) || !isYes({ y: 'yes', o: 'ok', c: 'continue', p: 'proceed', s: 'sure', a: 'accept', j: 'ja', g: 'go ahead' }[letter] ?? '') : !isYes(focus)) return '';
+    if (letter && !this.stale.has(app.pid) && this.known.has(app.pid) && ![...this.known.get(app.pid)!.values()].some(hit)) return '';
+    const v = await this.wholeWindow(app.pid).catch(() => undefined);
+    const nodes = (v?.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
+    for (const n of nodes.filter(hit)) { const words = askedAround(nodes, n.id); if (words) return words; }
+    return '';
   }
 
   /**
@@ -4986,9 +5007,9 @@ export class SystemControl {
     const forGood = deletesHere(app, o.label) && (await this.inTrash(app, c?.windowTitle));
     const doubted = GATED.has(suspected);
     const sets = o.effect === 'unknown' && /^(radio button|checkbox|switch)$/.test(o.role);
-    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label);
+    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label) || isYes(o.label);
     const stands = looks ? await this.formAround(app.pid, id, !doubted, window) : { form: null, page: '' };
-    return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
+    return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen, ...(stands.asks ? { asks: stands.asks } : {}) } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
   }
 
   /** Whether a dialog warns of what is written in it: by its words, and, before that stops anything, by what it holds now. */
@@ -6647,7 +6668,8 @@ export class SystemControl {
     const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
     const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
     const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app), unknown ? 'caution' : enters && !ran?.runs ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
+    const asks = !writes && !answers && !newline && !ran && !unknown ? (await this.keyAnswers(app, enters ? 'return' : call.text.trim().slice(0, 1), label)) : '';
+    const weighed: Decision = unknown ? { risk: suspected } : decide({ ...(asks ? { asks } : {}), effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: asks ? 'Yes' : answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
