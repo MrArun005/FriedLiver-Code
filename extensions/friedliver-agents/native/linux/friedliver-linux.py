@@ -1033,6 +1033,23 @@ def select_item(e):
     return False
 
 
+def row_ready(e):
+    """Before a table's cell is opened by its own action: GTK's apps then take the row that is selected, whichever cell was
+    asked (a real file dialog, 24 Dec), so its own row is selected first. False where another one stays selected."""
+    if role_name(e) != 'table cell' or from_chromium(e) or select_item(e):
+        return True
+    node = e
+    try:
+        for _ in range(4):
+            node = node.get_parent()
+            table = node.get_table_iface() if node is not None and role_name(node) in ('table', 'tree table') else None
+            if table:
+                return not list(table.get_selected_rows() or [])
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 def framed(e, front):
     r = extents(e)
     if not r:
@@ -2113,6 +2130,8 @@ def ui_main():
                     if index is None and names and not all(n in FOCUS_ONLY for n in names):
                         index = 0
                     if index is not None:
+                        if names[index] == 'activate' and not row_ready(e):
+                            fail('another row is selected and would be opened instead, so nothing was done: select this row first, or double-click it')
                         spent_by(e, w)
                         ok = act.do_action(index)
                     elif w:

@@ -37,6 +37,41 @@ if ${o.nested ? 'True' : 'False'}: cell = Node('table cell', cell, 1)
 print(json.dumps({'ok': h.select_item(cell), 'rows': t.rows, 'far': h.selected_cells(table, 8)}))
 `) as { ok: boolean; rows: number[]; far: number[] };
 
+/** Pressing a cell by its own action: what is selected when it is done, or that it is not done. `takes`: the table takes the row. */
+const press = (at: number, takes = true) =>
+  py(`
+class Table:
+    rows = [0]
+    def get_row_at_index(self, i): return (i - 4) // 4
+    def get_selected_rows(self): return list(self.rows)
+    def is_row_selected(self, r): return r in self.rows
+    def add_row_selection(self, r):
+        if ${takes ? 'True' : 'False'}: self.rows.append(r)
+        return ${takes ? 'True' : 'False'}
+    def remove_row_selection(self, r):
+        if ${takes ? 'True' : 'False'}: self.rows.remove(r)
+        return ${takes ? 'True' : 'False'}
+class Node:
+    def __init__(self, role, up=None, i=0): self.role, self.up, self.i = role, up, i
+    def get_role_name(self): return self.role
+    def get_parent(self): return self.up
+    def get_index_in_parent(self): return self.i
+    def get_selection_iface(self): return None
+    def get_table_iface(self): return t if self.role == 'table' else None
+h.from_chromium = lambda e: False
+t = Table()
+ok = h.row_ready(Node('table cell', Node('table'), ${at}))
+print(json.dumps({'ok': ok, 'rows': t.rows, 'button': h.row_ready(Node('push button'))}))
+`) as { ok: boolean; rows: number[]; button: boolean };
+
+describe.skipIf(!python)('press on a cell of a table', () => {
+  it('opens the row that is pressed: it alone is selected first', () => {
+    expect(press(8)).toEqual({ ok: true, rows: [1], button: true });
+    expect(press(4)).toEqual({ ok: true, rows: [0], button: true });
+  });
+  it('is not done where another row stays selected, which would be opened instead', () => expect(press(8, false)).toMatchObject({ ok: false, rows: [0] }));
+});
+
 describe.skipIf(!python)('select on a cell of a table', () => {
   it('selects its row and no other, and opens nothing', () => {
     expect(select(8)).toMatchObject({ ok: true, rows: [1] });

@@ -30,7 +30,7 @@ function asHelper(e: Exec): string[] {
   const is: Record<string, string[]> = { running: ['apps'], uiRead: ['read', '', String(d.from)], uiDescribe: ['describe', '', String(d.id)], uiAct: ['act', '', String(d.id)], uiKeys: ['keys'], uiPoint: ['point'], uiPointer: ['pointer'], uiFocused: ['focused'], uiType: ['type'], focus: ['focus'] };
   return is[op] ?? (/PtUnder|ScPoint|under/i.test(script) ? ['point'] : ['other']);
 }
-interface World { app?: string; nodes: Seen[]; at?: { id?: string; role: string; name: string }; panel?: DialogWindow; title?: string; /** Where a drag begins, on the whole screen: another app. */ from?: { app: string; pid: number; role: string; name: string } }
+interface World { app?: string; nodes: Seen[]; at?: { id?: string; role: string; name: string }; panel?: DialogWindow; title?: string; /** Windows: whether one click opens a file; null: it could not be read. */ oneClick?: boolean | null; /** Where a drag begins, on the whole screen: another app. */ from?: { app: string; pid: number; role: string; name: string } }
 function desk(system: OS, w: World) {
   const app = w.app ?? { linux: 'Xdg-desktop-portal-gtk', darwin: 'Google Chrome', win32: 'chrome' }[system];
   const acts: string[] = [];
@@ -44,7 +44,7 @@ function desk(system: OS, w: World) {
     const focus = [...w.nodes].reverse().find((k) => k.focused);
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app, title: w.title ?? 'Open' }] };
-      if (cmd === 'read') return { title: w.title ?? 'Open', ...says, nodes: w.nodes.filter((k) => id === '-' || k.id === id || k.id.startsWith(`${id}.`)) };
+      if (cmd === 'read') return { title: w.title ?? 'Open', ...says, ...(system === 'win32' ? { oneClick: w.oneClick === undefined ? false : w.oneClick } : {}), nodes: w.nodes.filter((k) => id === '-' || k.id === id || k.id.startsWith(`${id}.`)) };
       if (cmd === 'describe') return e.args.length > 3 && system !== 'win32' ? { many: Object.fromEntries(e.args.slice(2).map((i) => [i, one(w.nodes.find((k) => k.id === i)) ?? { error: 'gone' }])) } : id === '-' ? (one(focus) ?? { role: '', name: '', dialog: '', ...says }) : (one(w.nodes.find((k) => k.id === id)) ?? { error: 'gone' });
       if (cmd === 'point') {
         const at = w.at ?? { role: '', name: '' };
@@ -168,8 +168,8 @@ describe.each(SYSTEMS)('accepting the Open dialog of a browser (%s)', (system) =
   it('a double click on a file, and a press of it', async () => {
     // The Mac's rows have no name of their own, and a click says no more of them: the card says so, and never the selected one.
     await asks(of(ids.other), click('double_click'), system === 'darwin' ? /^FriedLiver can’t read which file is chosen/ : /^Chosen: wages\.xlsx$/m);
-    // GTK takes what is selected, not the row that is pressed (a real one did, 24 Dec): the card says which goes.
-    await asks(open(), press(ids.other), system === 'linux' ? /^Chosen: plan\.pdf\nPressed: wages\.xlsx/m : /^Chosen: wages\.xlsx$/m);
+    // The row that is pressed, whatever was selected: Linux' helper selects it first (linuxSelect.test.ts).
+    await asks(open(), press(ids.other), /^Chosen: wages\.xlsx$/m);
   });
   it('the approval is for that file: another one chosen meanwhile, and nothing is done', async () => {
     for (const call of [press(ids.accept), keys('return')]) {
@@ -232,8 +232,7 @@ describe.each(SYSTEMS)('accepting the Open dialog of a browser (%s)', (system) =
       await goes(open(), press('0.0.0.0.0.1.0.0.0.0.0.9'));
       await goes(open({ pick: 0 }), press(ids.folder));
       await goes(open({ pick: 0 }), keys('return'));
-      // Pressed on a folder, GTK would still take the file that is selected.
-      await asks(open(), press(ids.folder), /Chosen: plan\.pdf/);
+      await goes(open(), press(ids.folder));
     }
     await goes(open(), { tool: 'system_ui_act', id: ids.other, action: 'select' });
     if (system === 'win32') await goes(open(), press('0.0.0.0.0'));
@@ -278,7 +277,7 @@ describe('what tells the dialog', () => {
   it("Linux: Chrome's own dialog shows nothing of itself, only the page behind it: any click, Return or Space may accept it", async () => {
     // As a real Chrome without a portal was read: the page's controls, under the dialog's window.
     const w: World = { app: 'Google Chrome', nodes: [n('0', 'window', 'Site - Google Chrome'), n('0.1', 'web page', 'Site'), n('0.1.0', 'button', 'Choose file', { focused: true })], at: { id: '0.1.0', role: 'button', name: 'Choose file' }, panel: { kind: 'file', seen: false, over: 'Google Chrome', overPid: 7 } };
-    for (const call of [click(), click('double_click'), keys('return'), keys('space'), keys('alt+o'), press('0.1.0')]) await asks(() => desk('linux', w), call, /can’t read which file is chosen/);
+    for (const call of [click(), click('double_click'), keys('return'), keys('space'), keys('alt+o'), press('0.1.0')]) await asks(() => desk('linux', w), call, /can’t read which file is chosen, and would not notice if another were chosen after your yes/);
     await asks(() => desk('linux', w), { tool: 'system_ui_type', text: '/home/me/plan.pdf\n' }, /^Chosen: \/home\/me\/plan\.pdf$/m);
     for (const k of ['escape', 'down', 'cmd+l']) await goes(() => desk('linux', w), keys(k));
   });
@@ -302,6 +301,38 @@ describe('what tells the dialog', () => {
     expect(one).not.toMatch(/file to the website/);
   });
   it("Windows' own host of file dialogs is asked for: whose it is cannot be told", () => asks(() => desk('win32', { app: 'PickerHost', nodes: win() }), press('0.4'), /can’t tell which app opened/));
+  it("a page's save by which the site goes on writing to the file is asked for, on each system, by the dialog's words; an ordinary save is not", async () => {
+    const SAYS = ['Warning: this site can see edits you make', 'Select where this site can save changes', 'Warnung: Website kann vorgenommene Änderungen sehen', '警告: このサイトはあなたが行った編集内容を参照できます', 'This site can make changes to the file you save'];
+    const save = (system: OS, title: string): World => {
+      const w = DIALOG[system]({ accept: 'Save' });
+      const nodes = w.nodes.map((k) => (k.id === '0' ? { ...k, name: system === 'darwin' ? 'save' : title } : k));
+      // The Mac's panel says it as its message; its own name stays "save".
+      if (system === 'darwin') nodes.push(n('0.0.8', 'text', title), n('0.0.9', 'text field', 'Save As:', { value: 'notes.txt' }));
+      return { ...w, title, nodes };
+    };
+    for (const system of SYSTEMS) {
+      for (const title of SAYS) for (const call of [press(IDS[system].accept), keys('return')]) {
+        const d = desk(system, save(system, title));
+        const p = await d.sys.prepare({ ...call, app: d.app, effect: 'reversible' } as SystemCall);
+        expect(p, `${system} ${title}`).toMatchObject({ risk: 'caution', once: true, why: expect.stringContaining('go on writing') });
+        await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+        expect(d.acts).toEqual([]);
+      }
+      for (const title of ['Save File', 'Save As', 'All Files', 'Datei speichern', '']) await goes(() => desk(system, save(system, title)), press(IDS[system].accept));
+      await goes(() => desk(system, save(system, SAYS[0])), press(IDS[system].cancel));
+    }
+    // A file by that name is no word of the dialog's.
+    await goes(() => desk('win32', { nodes: win({ accept: 'Save', more: [n('0.0.1.2.7', 'row', ''), n('0.0.1.2.7.0', 'text', SAYS[0])] }) }), press('0.4'));
+  });
+  it('Windows: where one click opens a file, or that cannot be read, a click on one is asked for; a folder of places is not', async () => {
+    const at = { role: 'row', name: 'wages.xlsx' };
+    for (const oneClick of [true, null]) {
+      await asks(() => desk('win32', { nodes: win(), at, oneClick }), click(), /^Chosen: wages\.xlsx$/m);
+      await goes(() => desk('win32', { nodes: win(), at: { role: 'row', name: 'Desktop' }, oneClick }), click());
+      await goes(() => desk('win32', { nodes: win(), at: { role: 'button', name: 'Cancel' }, oneClick }), click());
+    }
+    await goes(() => desk('win32', { nodes: win(), at, oneClick: false }), click());
+  });
   it('Windows: a folder is one by the disk, and never where a file may go by that name', () => {
     const p = findPanel(win(), 'win')!;
     const step = { how: 'press', id: '0.0.1.2.0' } as const;

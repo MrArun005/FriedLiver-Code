@@ -4,6 +4,7 @@
 // which no page can put up, that lists files. A Save dialog hands nothing over and is left alone where it is known to be one;
 // one that cannot be told is asked for. Pure, for system.ts and the tests.
 import { backsOut, saysNo } from '../shared/appControlMode';
+import { siteWrites } from '../shared/browserDialogs';
 import { hasLineBreak } from '../shared/readText';
 import type { Inspected, Seen } from './transaction';
 
@@ -26,6 +27,10 @@ export interface Panel {
   sure: boolean;
   /** Nothing of what it holds can be read. */
   unread?: true;
+  /** The site may go on changing what is chosen: a page's showSaveFilePicker, or its folder picker that writes. */
+  writes?: true;
+  /** One click on a file opens it (Explorer's setting), or may. */
+  oneClick?: boolean;
   os: System;
 }
 /** A step in the dialog, as far as it may accept it. */
@@ -229,6 +234,8 @@ export function findPanel(nodes: readonly Seen[], os: System, says?: DialogWindo
     const p: Panel = { nodes, root: top.id, sure: false, os };
     const parts = new Parts(p);
     const told = says?.kind === 'file';
+    // Its title, or words of its own (the Mac's message): never the name of a file or a folder in it.
+    if ([top, ...parts.own.filter((n) => /^(text|heading|static text|label)$/.test(n.role) && !parts.lists.some((l) => within(n.id, l.id)))].some((n) => siteWrites(n.name) || siteWrites(n.value ?? ''))) return { ...p, sure: true, writes: true };
     if (isSave(parts, top, os === 'linux' && told)) return undefined;
     if (told) return { ...p, sure: true };
     const named = top.role === 'sheet' && /^open$/i.test(top.name.trim());
@@ -330,14 +337,16 @@ export function accepts(p: Panel, s: PanelStep, onDisk: (name: string) => boolea
         ? nodes.filter((n) => n.role === s.role && oneLine(n.name).slice(0, 100) === oneLine(s.name).replace(/…$/, '').slice(0, 100))
         : [];
   // Nothing there by that name, or a place with none: it may be the button.
+  /** A click that opens a file, where one is enough too. */
+  const opens = s.how === 'double_click' || (s.how === 'click' && !!p.oneClick);
   if (!at.length) {
-    if (s.how === 'double_click') return { untold: true };
+    if (s.how === 'double_click' || (opens && /^(row|cell)$/.test('role' in s ? s.role : ''))) return { untold: true };
     return s.how === 'click' && /^(row|cell|table column header|text field|search field|combo box|popup|checkbox|radio button|disclosure)$/.test(s.role) ? undefined : {};
   }
   for (const n of at) {
     const row = !parts.inPlaces(n) && parts.item(n);
-    const found: Accepts | undefined = row && s.how === 'double_click' ? ofRow(n, 'row')
-      : row && s.how === 'press' ? ofRow(n, p.os === 'linux' ? 'selection' : 'row')
+    const found: Accepts | undefined = row && opens ? ofRow(n, 'row')
+      : row && s.how === 'press' ? ofRow(n, 'row')
       : row && s.how === 'select' ? undefined
       : s.how === 'double_click' && parts.lists.includes(n) && !parts.inPlaces(n) ? { untold: true }
       : pressed(n);
@@ -360,7 +369,8 @@ export function handing(p: Panel, a: Accepts, o: { title: string; app: string; s
   return {
     details: [`dialog = ${o.title}`, `for = ${o.app}`, `chosen = ${files.join(', ') || 'not known'}`, ...(others.length ? [`also there = ${others.join(', ')}`] : []), ...(where ? [`folder = ${where}`] : []), ...lists, ...(o.on?.name ? [`does: ${o.on.role} ${oneLine(o.on.name)}`] : [])],
     shows: [
-      !files.length ? `FriedLiver can’t read which file is chosen${where && !a.untold ? ': it may be the whole folder' : ''}. Look at the dialog before you allow this.` : files.length > 1 ? `Chosen: ${files.length} (${cut(files.join(', '), 400)})` : `Chosen: ${cut(files[0], 400)}`,
+      !files.length ? `FriedLiver can’t read which file is chosen${where && !a.untold ? ': it may be the whole folder' : ''}, and would not notice if another were chosen after your yes. Look at the dialog before you allow this.` : files.length > 1 ? `Chosen: ${files.length} (${cut(files.join(', '), 400)})` : `Chosen: ${cut(files[0], 400)}`,
+      ...(p.writes ? ['The site can read it, and go on changing it while it is open.'] : []),
       ...(a.pressed && !files.includes(a.pressed) ? [`Pressed: ${cut(a.pressed, 200)}. What is chosen goes, not what is pressed.`] : []),
       ...(others.length && !a.pressed ? [`Also there: ${cut(others.join(', '), 200)}`] : []),
       ...(where ? [`Folder: ${cut(where, 300)}`] : []),

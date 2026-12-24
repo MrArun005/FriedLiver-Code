@@ -752,7 +752,18 @@ public static class FlUi {
     long which = Followed != 0 ? Followed : Pin != 0 ? Pin : Handle(window).ToInt64();
     var all = new List<string>();
     foreach (var h in TopWindows(pid)) if (!PopupWindow(h)) all.Add(h.ToInt64().ToString(CultureInfo.InvariantCulture));
-    return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture), "windows", all);
+    return Answer("title", title, "nodes", nodes, "truncated", truncated, "oneClick", ValueMax > ValueShort ? OneClick() : null, "window", which.ToString(CultureInfo.InvariantCulture), "windows", all);
+  }
+
+  [DllImport("shell32.dll")] static extern void SHGetSetSettings(byte[] state, uint mask, bool set);
+  /// "Single-click to open an item" (Explorer's options), which its file dialogs go by too: SHELLSTATE's
+  /// fDoubleClickInWebView is off. Null when it cannot be read.
+  static object OneClick() {
+    try {
+      var state = new byte[64];
+      SHGetSetSettings(state, 0x80, false);
+      return (state[0] & 0x20) == 0;
+    } catch (Exception) { return null; }
   }
 
   /// How Chromium and Firefox name a web dialog's kind (role dialog, alertdialog) to UI Automation.
@@ -2635,6 +2646,7 @@ const PLAN_READ_MS = 300;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
 const HANDS_FILE = 'This hands the chosen file to the website, and some sites send it at once: check that it is the right one. You decide.';
+const SITE_WRITES_FILE = 'This lets the website go on writing to what is chosen, not only save it once: check what it is and that you trust the site. You decide.';
 const MAY_HAND_FILE = 'This may hand a file to the website, which can send it at once: FriedLiver can’t tell what this dialog is for. You decide.';
 const HANDS_IN = 'This hands in the form: check what it says, and that it costs nothing you did not expect. You decide.';
 /** A shortcut that neither types, pastes nor recalls anything at a prompt: Ctrl+` (an editor's terminal), Ctrl+Shift+P. Ctrl and a letter alone may (Ctrl+R, Ctrl+Y). */
@@ -3271,10 +3283,10 @@ export class SystemControl {
     if (says && !says.seen && says.kind !== 'file' && !other) return prepared;
     const pid = await pidOf();
     const site = this.sitesBehind.get(says?.overPid ?? pid);
-    const look = async (): Promise<{ sure: boolean; takes: boolean; seen: Inspected }> => {
-      const v = await this.ui<{ title?: string; nodes?: UiNode[]; panel?: DialogWindow }>(this.uiExec(['read', String(pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), none).catch((err: unknown) => {
+    const look = async (): Promise<{ sure: boolean; takes: boolean; writes: boolean; seen: Inspected }> => {
+      const v = await this.ui<{ title?: string; nodes?: UiNode[]; panel?: DialogWindow; oneClick?: unknown }>(this.uiExec(['read', String(pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), none).catch((err: unknown) => {
         // The dialog's window can be told, and nothing in it be read.
-        if (says && !(err instanceof WindowGone)) return { title: '', nodes: [] as UiNode[], panel: { ...says, seen: false } };
+        if (says && !(err instanceof WindowGone)) return { title: '', nodes: [] as UiNode[], panel: { ...says, seen: false }, oneClick: undefined };
         throw err;
       });
       const nodes = (v.nodes ?? []).map(seenNode);
@@ -3282,9 +3294,11 @@ export class SystemControl {
       let panel = findPanel(nodes, os, now);
       // Two Returns typed into the Mac's box for a path: the first leaves the box, the second accepts the panel under it.
       if (!panel && os === 'mac' && step.how === 'type' && nodes[0]?.role === 'sheet' && (step.text.match(/\r\n|[\n\r]/g)?.length ?? 0) > 1) panel = { nodes, root: nodes[0].id, sure: true, os };
+      // Not known counts as on.
+      if (panel && os === 'win') panel = { ...panel, oneClick: v.oneClick !== false };
       const how = panel ? accepts(panel, step, (file) => onlyFolder(folderOf(panel), file)) : undefined;
       const app = other ? (now?.over ?? '') : name;
-      return { sure: !!panel?.sure, takes: !!how, seen: panel && how ? handing(panel, how, { title: plain(v.title ?? '', 200), app, site, on: prepared.on }) : { details: ['the file dialog is not there any more, or this no longer accepts it'], shows: [] } };
+      return { sure: !!panel?.sure, takes: !!how, writes: !!panel?.writes, seen: panel && how ? handing(panel, how, { title: plain(v.title ?? '', 200), app, site, on: prepared.on }) : { details: ['the file dialog is not there any more, or this no longer accepts it'], shows: [] } };
     };
     const first = await look().catch((err: unknown) => {
       // A window that cannot be read: a step that is asked for anyway is refused where its card is made, saying so.
@@ -3304,7 +3318,7 @@ export class SystemControl {
       blind: first.sure ? undefined : prepared.blind,
       risk: 'caution',
       once: true,
-      why: first.sure ? HANDS_FILE : MAY_HAND_FILE,
+      why: first.writes ? SITE_WRITES_FILE : first.sure ? HANDS_FILE : MAY_HAND_FILE,
       hands: async () => {
         const seen = held ?? (await look()).seen;
         held = undefined;
