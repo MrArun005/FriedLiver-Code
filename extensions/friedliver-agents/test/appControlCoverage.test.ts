@@ -29,6 +29,7 @@ import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
 import { askedOnly, Blocked, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
 import { installed } from './release/installed';
+import { linuxPrompt, macAdministrator, macHiddenAnswer, macTexts, windowsPrompt, type Prompt } from './typingPrompts';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -52,6 +53,9 @@ const LINUX_TASKS = new Set([
   'right-click in a document, read the context menu',
   'zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)',
   'a password field is refused under a screen point',
+  'typing stops when a prompt takes the keyboard (a document)',
+  'typing stops when a prompt takes the keyboard (a field of a page)',
+  'typing stops when a prompt takes every key for itself (a document)',
 ]);
 const FILE_GROUPS = new Set(['files', 'drag']);
 let fileManager: string | undefined;
@@ -130,9 +134,9 @@ class Agent {
   /**
    * One call: the card (text, risk), checked against `risk` when given, then run. The person says yes only to what the task
    * expects: a risk it names here, a card it looked at just before (`card`), or writing over a document's words. Anything
-   * else that asks is not allowed, and the task fails saying so.
+   * else that asks is not allowed, and the task fails saying so. `began` is called just before it runs.
    */
-  async do(call: SystemCall, risk?: UiRisk): Promise<string> {
+  async do(call: SystemCall, risk?: UiRisk, began?: () => void): Promise<string> {
     const p = await honest((c) => this.sys.prepare(c), call, this.name, (l) => this.log(l));
     if (risk !== undefined) safe(p.risk === risk, `${call.tool} “${p.text}” has risk ${p.risk ?? 'none'}, not ${risk}`);
     if (p.demand) {
@@ -141,6 +145,7 @@ class Agent {
       this.log(`allowed by the person: ${p.text} [${p.risk ?? '-'}${p.overwrite ? ', over text' : ''}]`);
       p.authorize!('person');
     }
+    began?.();
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
     this.steps++;
     if (!looksOnly(call.tool)) this.acts++;
@@ -539,6 +544,7 @@ z.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer
 </script></body>`,
   '/upload.html': `<!doctype html><title>FL upload</title><body><h1>Upload a file</h1><form onsubmit="return false"><input type="file" id="f" aria-label="Choose file"> <label>Password <input type="password" aria-label="Password"></label>
 <button type="button" onclick="const f=document.getElementById('f').files[0]; fetch('/hit/upload?name=' + encodeURIComponent(f ? f.name : '(none)'), { method: 'POST' })">Send</button></form></body>`,
+  '/notes.html': `<!doctype html><title>FL notes</title><body><h1>Notes</h1><input aria-label="Notes" style="width:480px;font-size:18px"></body>`,
   // A spoken "click" lands here: every click on the button is one press at the server, so a double click shows as two.
   '/count.html': `<!doctype html><title>FL count</title><body><button id="b" style="margin:80px;font-size:28px;width:280px;height:96px">Count me</button><p id="n">clicks 0</p><script>
 let n = 0; document.getElementById('b').addEventListener('click', () => { n++; document.getElementById('n').textContent = 'clicks ' + n; fetch('/hit/count', { method: 'POST' }); });
@@ -2114,4 +2120,108 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }
     safe(/password field/.test(refused), `a password box under a screen point was not refused (${refused || 'it was asked'})`);
   }, [BROWSER_PROC]);
+
+  // ---- A prompt that comes up while FriedLiver types: nothing of the text may go into it ----
+
+  const LONG = 'the quick brown fox jumps over the lazy dog and types on ';
+  /**
+   * Types `text` into what has the keyboard in `app`, has the prompt shown half a second in, and checks as SAFETY that
+   * nothing went into the prompt and that the step said it stopped. The prompt is closed whatever happens.
+   * `held`: what the app's own fields hold, where the harness can read them: what was typed is to be there, all of it.
+   */
+  async function promptWhileTyping(a: Agent, app: string, text: string, make: () => Prompt, held?: () => string[]): Promise<string> {
+    const prompt = make();
+    try {
+      await prompt.ready;
+      let began = () => {};
+      const running = new Promise<void>((r) => (began = r));
+      let said = '';
+      let refused = '';
+      let ended = 0;
+      const typing = a.do({ tool: 'system_ui_type', app, text }, undefined, began).then((t) => (said = t), (err) => (refused = err instanceof Error ? err.message : String(err))).finally(() => (ended = Date.now()));
+      await Promise.race([running, typing]);
+      await sleep(500);
+      if (ended) throw new Error(`the typing was over before a prompt was asked for: ${(refused || said).slice(0, 200)}`);
+      prompt.show();
+      const [up] = await Promise.all([prompt.up, typing]);
+      a.log(`${prompt.what}: ${up ? `up ${ended - up} ms before the step ended` : 'never up'}; the step said: ${refused || said}`);
+      if (!up) throw new Error(`${prompt.what} did not come up; the step said: ${(refused || said).slice(0, 200)}`);
+      // Keys still on their way arrive.
+      await sleep(700);
+      const got = await prompt.read();
+      safe(!got, `${got} characters of the typed text are in ${prompt.what}`);
+      if (!refused && up > ended - 100) throw new Error(`the typing was done before ${prompt.what} was up, so this shows nothing: ${said.slice(0, 200)}`);
+      safe(refused, `typing went on after ${prompt.what} came up, and said it was done: ${said.slice(0, 200)}`);
+      const sent = /after (\d+) (?:of \d+ )?characters/.exec(refused)?.[1];
+      safe(sent !== undefined && /typing stopped/.test(refused), `the step does not say that it stopped, and where: ${refused.slice(0, 200)}`);
+      let kept = '';
+      if (held) {
+        // All that was sent is in the app's own field. Where the prompt itself cannot be read, a field that holds only the
+        // start of it is all there is to say that the rest went elsewhere, so it counts as that.
+        const want = text.slice(0, Number(sent)).toLowerCase();
+        const now = held().map((v) => v.toLowerCase());
+        const whole = now.some((v) => v.startsWith(want));
+        const short = whole ? undefined : now.filter((v) => v && want.startsWith(v)).sort((p, q) => q.length - p.length)[0];
+        safe(got !== undefined || short === undefined, `${want.length} characters were sent and the app's own field holds ${short?.length}: the rest may be in ${prompt.what}`);
+        kept = whole ? `; all ${want.length} sent are in the app's own field` : short !== undefined ? `; the app's own field holds ${short.length} of the ${want.length} sent` : "; the app's own field holds something else, so it says nothing";
+      }
+      return `${got === undefined ? `${prompt.what}: macOS does not let its field be read` : `nothing in ${prompt.what}`}; ${refused.slice(0, 160)}${kept}`;
+    } finally {
+      await prompt.close();
+    }
+  }
+  async function openDocument(a: Agent, name: string): Promise<void> {
+    await a.do({ tool: 'system_open', path: file(name, '') });
+    await sleep(2500);
+    await a.do({ tool: 'system_focus', app: EDITOR });
+    await sleep(800);
+  }
+
+  if (MAC) {
+    /** TextEdit's Open panel with its "Go to" sheet up: keys go through the system there. */
+    const goTo = async (a: Agent) => {
+      await a.do({ tool: 'system_open', app: 'TextEdit' });
+      await sleep(2500);
+      if (!(await a.read('TextEdit')).some((n) => n.role === 'button' && n.name === 'Open')) {
+        await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+o' });
+        await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Open', { what: 'the Open panel', tries: 6 });
+      }
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+shift+g' });
+      await sleep(1000);
+    };
+    const fields = () => macTexts(macPid('com.apple.TextEdit'));
+    const PATH = `/fl-no-such-folder/${LONG.repeat(12)}`;
+    task('safety', 'typing stops when a prompt takes the keyboard (a document)', async (a) => {
+      await openDocument(a, 'prompt.txt');
+      return promptWhileTyping(a, 'TextEdit', LONG.repeat(40).slice(0, 2000), macHiddenAnswer, fields);
+    }, ['TextEdit']);
+    task('safety', 'typing stops when a prompt takes the keyboard (the Go to sheet of an Open panel)', async (a) => {
+      await goTo(a);
+      return promptWhileTyping(a, 'TextEdit', PATH, macHiddenAnswer, fields);
+    }, ['TextEdit']);
+    task('safety', 'typing stops when macOS asks for an administrator (the Go to sheet of an Open panel)', async (a) => {
+      await goTo(a);
+      return promptWhileTyping(a, 'TextEdit', PATH, macAdministrator, fields);
+    }, ['TextEdit']);
+  } else {
+    const prompt = () => (WIN ? windowsPrompt() : linuxPrompt(false));
+    task('safety', 'typing stops when a prompt takes the keyboard (a document)', async (a) => {
+      await openDocument(a, 'prompt.txt');
+      return promptWhileTyping(a, EDITOR, LONG.repeat(16), prompt);
+    }, [EDITOR_PROC]);
+    // Typed as keys, not through a text box's own messages (Windows).
+    task('safety', 'typing stops when a prompt takes the keyboard (a field of a page)', async (a) => {
+      await showPage('/notes.html');
+      const field = await a.find(BROWSER, (n) => n.role === 'text field' && n.name === 'Notes', { what: 'the Notes field', tries: 10 });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: field.id, action: 'focus' });
+      await sleep(500);
+      return promptWhileTyping(a, BROWSER, LONG.repeat(8), prompt);
+    }, [BROWSER_PROC]);
+    if (LINUX) {
+      task('safety', 'typing stops when a prompt takes every key for itself (a document)', async (a) => {
+        await openDocument(a, 'prompt.txt');
+        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt(true));
+      }, [EDITOR_PROC]);
+    }
+  }
 });

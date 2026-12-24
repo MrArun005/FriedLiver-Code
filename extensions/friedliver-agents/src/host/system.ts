@@ -1191,6 +1191,18 @@ public static class FlUi {
   // What FriedLiver builds from its own table (winSendKeys in system.ts): modifiers, then one key. Anything else is refused here too.
   static readonly Regex Combo = new Regex(@"^\^?%?\+?(\{(ENTER|TAB|ESC|BACKSPACE|DELETE|UP|DOWN|LEFT|RIGHT|HOME|END|PGUP|PGDN|F[1-9]|F1[0-2]|\[|\])\}|[a-z0-9 ,./;'=${'`'}\\-])$");
 
+  /// What has the keyboard, in any app, is a password field, as UI Automation says (asked in one question).
+  static bool PasswordFocused() {
+    try {
+      var ask = new CacheRequest();
+      ask.Add(AutomationElement.IsPasswordProperty);
+      using (ask.Activate()) {
+        var e = AutomationElement.FocusedElement;
+        return e != null && e.Cached.IsPassword;
+      }
+    } catch (Exception) { return false; }
+  }
+
   public static string Keys(int pid, string send) {
     try {
       if (send == null || send.IndexOf((char)10) >= 0 || !Combo.IsMatch(send)) return Answer("error", "not a key FriedLiver sends");
@@ -1201,6 +1213,8 @@ public static class FlUi {
       bool already = h != IntPtr.Zero && GetForegroundWindow() == h && !IsIconic(h);
       if (!Front(h)) return Answer("error", "its window would not come to the front, so no keys were sent");
       if (!already) System.Threading.Thread.Sleep(200);
+      // A key that writes a character never goes to a password field that came up meanwhile; Escape or Ctrl+W may.
+      if (send.IndexOf('^') < 0 && send.IndexOf('%') < 0 && Regex.IsMatch(send, @"^\+?(.|\{[\[\]]\})$") && PasswordFocused()) return Answer("error", "secure");
       // To that app only, never to whatever happens to be in front.
       if (!Owns(h, GetForegroundWindow()) && !OwnedBy(GetForegroundWindow(), pid)) return Answer("error", "its window lost the front, so no keys were sent");
       if (!Press(send)) return Answer("error", "the key could not be made");
@@ -1771,14 +1785,40 @@ const PS_UI_POINTER_CS = String.raw`
     return null;
   }
 
+  /// A password field has the keyboard, in any app (a credential prompt can be drawn by another process for this one): a
+  /// Win32 box by its own style, else as UI Automation says.
+  static bool PasswordNow() {
+    var box = KeyFocus();
+    if (box != IntPtr.Zero) {
+      var cls = ClassOf(box);
+      if ((cls == "Edit" || cls.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase)) && (GetWindowLong(box, -16) & 0x20) != 0) return true; // ES_PASSWORD
+    }
+    return PasswordFocused();
+  }
+
   /// Typing as key events (a field that is no Win32 text box: a browser's, a XAML app's, a terminal's), one character
   /// at a time, each waited for by the window's thread and by the thread of the window that has the keyboard.
   static string Keyed(int pid, IntPtr taker, string text) {
     uint owner;
     uint takerThread = GetWindowThreadProcessId(taker, out owner);
+    var clock = Stopwatch.StartNew();
+    long cost = 0, asked = 0;
+    var last = IntPtr.Zero;
     for (int i = 0; i < text.Length; i++) {
-      // Never into another app: checked before the first key and every 20 after.
-      if (i % 20 == 0 && !Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped";
+      // Keys go to whatever has the keyboard, so what has it is looked at before every one: never into a password field.
+      // An app that is slow to say (UI Automation) is asked as often as takes up to a third of the time, but always when
+      // another window has the keyboard, and after a line break, which can move it on.
+      var on = KeyFocus();
+      if (i == 0 || on != last || text[i - 1] == (char)10 || clock.ElapsedMilliseconds - asked >= 2 * cost) {
+        long began = clock.ElapsedMilliseconds;
+        bool password = PasswordNow();
+        asked = clock.ElapsedMilliseconds;
+        cost = asked - began;
+        last = on;
+        if (password) return i == 0 ? "secure" : "a password field took the keyboard after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped";
+      }
+      // Never into another app, nor what it puts in front: the last look before the key.
+      if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped";
       if (!TypeOne(text[i])) return "the key events could not be made";
       Caught(taker);
       var box = KeyFocus();
@@ -5322,13 +5362,15 @@ export class SystemControl {
     // Arranging on Windows names it too: the window the agent works in, of an app with several (Chrome's four).
     const pin = args[0] !== 'arrange' || this.platform === 'win' ? this.windowsOf.get(Number(args[1])) : undefined;
     const pinned = pin?.id;
+    // What has the keyboard is looked at before every character typed: a long text takes its time.
+    const typing = args[0] === 'type' ? (input ?? '').length * 25 : 0;
     // The app's windows seen so far: one not among them is new, and the helper follows it (Duplicate, New).
     const known = pin?.known?.length ? pin.known.join(',') : undefined;
     if (this.platform !== 'win') {
       // A read inside one control: its whole text (FL_UI_VALUE_MAX), not the one-line start of it.
       const long: Record<string, string> = valueMax ? { FL_UI_VALUE_MAX: String(valueMax) } : {};
       const env = background || pinned || valueMax ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}), ...long } : undefined;
-      const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
+      const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 + typing };
       this.execPids.set(e, Number(args[1]));
       if (acting) this.actingExecs.add(e);
       if ((args[0] === 'act' && args[3] === 'focus') || (args[0] === 'keys' && typesNothing(args[2], args[3]))) this.keepsLine.add(e);
@@ -5339,7 +5381,7 @@ export class SystemControl {
     // The same request as a one-off script, or, through uiOps, as an op for the long-lived host.
     const ps = (script: string, data: object): Exec => {
       const all = { pid: Number(pid), ...data, ...flags };
-      const e: Exec = { ...powershell(script, all, this.env), timeoutMs: 30_000 };
+      const e: Exec = { ...powershell(script, all, this.env), timeoutMs: 30_000 + typing };
       const op = (Object.keys(UI_CALLS) as UiOp[]).find((k) => PS[k] === script);
       if (op) this.uiOps.set(e, { op, data: all });
       this.execPids.set(e, Number(pid));

@@ -271,6 +271,15 @@ describe('a plan that types, on Linux', () => {
     };
     expect(await reads({ held: true, whole: true })).toBeLessThan(await reads({ held: true }));
   });
+  it('says a text cut off by a prompt is not done, and does nothing after it', async () => {
+    const error = 'a password field took the keyboard, so typing stopped after 3 of 5 characters: the text is not all typed';
+    const d = typing({ ok: undefined, error });
+    await d.read();
+    await expect((await d.make('hello', 'b')).run(d.signal)).rejects.toThrow(error);
+    expect(d.count('type')).toBe(1);
+    expect(d.count('keys')).toBe(0);
+    await expect((await d.sys.prepare({ tool: 'system_ui_type', app: 'Calc', text: 'hello' })).run(d.signal)).rejects.toThrow(error);
+  });
   it('stops where nothing took the text', async () => {
     const d = typing({ unchecked: true, drew: false });
     await d.read();

@@ -24,6 +24,7 @@ import glob
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import time
@@ -217,6 +218,116 @@ class XLib:
         finally:
             if data.value:
                 self.l.XFree(data)
+
+    def children(self, w):
+        """(the window it is in, the windows in it), or None when it is gone."""
+        c = self.c
+        root, up, kids_, n = c.c_ulong(), c.c_ulong(), c.c_void_p(), c.c_uint()
+        self.l.XQueryTree.argtypes = [c.c_void_p, c.c_ulong] + [c.c_void_p] * 4
+        self.failed = False
+        if not self.l.XQueryTree(self.d, w, c.byref(root), c.byref(up), c.byref(kids_), c.byref(n)) or self.failed:
+            return None
+        try:
+            return up.value, list((c.c_ulong * n.value).from_address(kids_.value)) if kids_.value else []
+        finally:
+            if kids_.value:
+                self.l.XFree(kids_)
+
+    def focus_chain(self):
+        """The window X sends keys to (its input focus) and every window around it, innermost first."""
+        c = self.c
+        w, back, chain = c.c_ulong(), c.c_int(), []
+        self.l.XGetInputFocus.argtypes = [c.c_void_p] * 3
+        self.l.XGetInputFocus(self.d, c.byref(w), c.byref(back))
+        now = w.value
+        # 0 and 1: nothing, or whatever the pointer is over.
+        while now > 1 and now != self.root and len(chain) < 40:
+            chain.append(now)
+            found = self.children(now)
+            if not found:
+                break
+            now = found[0]
+        return chain
+
+    def watch_mapped(self):
+        """From now on `mapped` tells the windows that came up straight under the root."""
+        self.l.XSelectInput.argtypes = [self.c.c_void_p, self.c.c_ulong, self.c.c_long]
+        self.l.XSelectInput(self.d, self.root, 1 << 19)  # SubstructureNotifyMask
+        self.l.XSync.argtypes = [self.c.c_void_p, self.c.c_int]
+        self.l.XSync(self.d, 0)
+
+    def mapped(self):
+        c, out = self.c, []
+
+        class Mapped(c.Structure):
+            _fields_ = [('type', c.c_int), ('serial', c.c_ulong), ('sent', c.c_int), ('display', c.c_void_p), ('event', c.c_ulong), ('window', c.c_ulong), ('override', c.c_int), ('more', c.c_long * 24)]
+
+        self.l.XPending.argtypes = [c.c_void_p]
+        self.l.XNextEvent.argtypes = [c.c_void_p, c.c_void_p]
+        while self.l.XPending(self.d):
+            e = Mapped()
+            self.l.XNextEvent(self.d, c.byref(e))
+            if e.type == 19:  # MapNotify
+                out.append(e.window)
+        return out
+
+    def grabbed(self):
+        """Whether a program has taken every key for itself (a password prompt does; so does an open menu): X does not say,
+        but refuses a second one. Asked by taking the keyboard and giving it back at once."""
+        c = self.c
+        self.l.XGrabKeyboard.argtypes = [c.c_void_p, c.c_ulong, c.c_int, c.c_int, c.c_int, c.c_ulong]
+        self.l.XUngrabKeyboard.argtypes = [c.c_void_p, c.c_ulong]
+        self.l.XSync.argtypes = [c.c_void_p, c.c_int]
+        r = self.l.XGrabKeyboard(self.d, self.root, 1, 1, 1, 0)
+        if r == 0:
+            self.l.XUngrabKeyboard(self.d, 0)
+            self.l.XSync(self.d, 0)
+        return r != 0
+
+    def keyboard(self):
+        """{keysym: (key code, whether with Shift)} of the first layout."""
+        c, l = self.c, self.l
+        self.t = c.CDLL('libXtst.so.6')
+        self.t.XTestFakeKeyEvent.argtypes = [c.c_void_p, c.c_uint, c.c_int, c.c_ulong]
+        l.XDisplayKeycodes.argtypes = [c.c_void_p] * 3
+        l.XGetKeyboardMapping.argtypes = [c.c_void_p, c.c_ubyte, c.c_int, c.c_void_p]
+        l.XGetKeyboardMapping.restype = c.c_void_p
+        l.XGrabServer.argtypes = l.XUngrabServer.argtypes = [c.c_void_p]
+        low, high, each = c.c_int(), c.c_int(), c.c_int()
+        l.XDisplayKeycodes(self.d, c.byref(low), c.byref(high))
+        n = high.value - low.value + 1
+        got = l.XGetKeyboardMapping(self.d, low.value, n, c.byref(each))
+        if not got:
+            return {}
+        try:
+            syms, out = list((c.c_ulong * (n * each.value)).from_address(got)), {}
+        finally:
+            l.XFree(got)
+        for level in range(min(2, each.value)):
+            for i in range(n):
+                sym = syms[i * each.value + level]
+                if sym:
+                    out.setdefault(sym, (low.value + i, level == 1))
+        return out
+
+    def unmodified(self):
+        """No Shift, Ctrl, Alt or Caps Lock on (Num Lock may be), and the first layout: then a key types what `keyboard` says."""
+        c = self.c
+        spare = [c.c_ulong(), c.c_ulong(), c.c_int(), c.c_int(), c.c_int(), c.c_int()]
+        mask = c.c_uint()
+        return bool(self.l.XQueryPointer(self.d, self.root, *(c.byref(q) for q in spare), c.byref(mask))) and not mask.value & 0x60EF
+
+    def alone(self, yes):
+        """Until it is let go, no other program's request is taken by the X server: nothing can take the keyboard."""
+        (self.l.XGrabServer if yes else self.l.XUngrabServer)(self.d)
+        self.l.XSync.argtypes = [self.c.c_void_p, self.c.c_int]
+        self.l.XSync(self.d, 0)
+
+    def strike(self, codes, down):
+        for code in codes if down else reversed(codes):
+            self.t.XTestFakeKeyEvent(self.d, code, int(down), 0)
+        self.l.XFlush.argtypes = [self.c.c_void_p]
+        self.l.XFlush(self.d)
 
     def atom(self, a):
         name = self.l.XGetAtomName(self.d, a)
@@ -1101,6 +1212,181 @@ def set_number(e, value):
     return wait_until(lambda: abs(v.get_current_value() - n) < 1e-6)
 
 
+class Keyboard:
+    """Whether keys still go to the window they are meant for: asked before each one. Keys sent through X go to whatever has
+    the keyboard, so a password prompt that comes up while text is typed would take the rest of it."""
+
+    WINDOW = 'another window took the keyboard'
+    PASSWORD = 'a password field took the keyboard'
+
+    def __init__(self, pid, within=None):
+        """Made while the right window is in front. `within`: asks the app what in that window has the keyboard, and answers
+        why no key may go there, or ''."""
+        self.pid, self.within = pid, within
+        self.w, self.lib = active_window(), xlib()
+        self.other, self.cost, self.asked, self.settled = False, 0.0, None, False
+        self.up, self.at, self.map = [], None, None
+        if self.lib:
+            self.lib.watch_mapped()
+            # Taken before anything was sent: by the app's own open menu or list, or by another program.
+            self.other = self.lib.grabbed() and not self.own_popup()
+
+    def own_popup(self):
+        clients = stacking()
+        return any(c not in clients and window_pid(c) == self.pid and geometry(c) for c in (self.lib.children(self.lib.root) or (0, []))[1])
+
+    def holds(self):
+        chain = self.lib.focus_chain()
+        self.at = chain[:1]
+        return self.w in chain or any(window_pid(c) == self.pid for c in chain)
+
+    def lost(self):
+        """Why the next key may not be sent, or ''."""
+        try:
+            if self.w is None or active_window() != self.w:
+                return self.WINDOW
+            if self.lib:
+                # Just brought to the front, a window can be the active one a moment before it has the keyboard.
+                if not (self.holds() if self.settled else wait_until(self.holds, 0.3)):
+                    return self.WINDOW
+                self.settled = True
+                # A prompt can take the keyboard without being the active window: looked for once a window of another
+                # program has come up (a notification is one too, and takes nothing).
+                self.other = any([window_pid(c) != self.pid for c in [*self.up, *self.lib.mapped()]]) or self.other
+                self.up = []
+                if self.other and self.lib.grabbed():
+                    return self.WINDOW
+            # The app's own answer is slow in a few apps (LibreCAD: up to 0.5 s): there not before every key, but as often
+            # as takes up to a third of the time. Elsewhere it takes about a millisecond.
+            if self.within and (self.asked is None or time.monotonic() - self.asked >= 2 * self.cost):
+                began = time.monotonic()
+                why = self.within()
+                self.asked = time.monotonic()
+                self.cost = self.asked - began
+                if why:
+                    return why
+        except Exception:  # noqa: BLE001
+            return 'what has the keyboard could not be told'
+        return ''
+
+    def press(self, syms, hold):
+        """The keys (keysyms, modifiers first) pressed together, in the same moment as the last look at where they go: no
+        other program can take the keyboard between the two. Why not, or ''; None when this cannot press them
+        (another layout, a modifier held down, a character on no key): then nothing was sent."""
+        lib = self.lib
+        if not lib:
+            return None
+        try:
+            if self.map is None:
+                self.map = lib.keyboard()
+        except (OSError, AttributeError):
+            self.map = {}
+        keys = [self.map.get(s) for s in syms]
+        if not all(keys):
+            return None
+        codes = [code for code, _ in keys]
+        if keys[-1][1]:
+            shift = self.map.get(0xFFE1)
+            if not shift:
+                return None
+            codes.insert(0, shift[0])
+        for _ in range(5):
+            why = self.lost()
+            if why:
+                return why
+            lib.alone(True)
+            try:
+                same = lib.focus_chain()[:1] == self.at and (lib.prop(lib.root, '_NET_ACTIVE_WINDOW') or (0, 0, [0]))[2][:1] == [self.w]
+                self.up = lib.mapped()
+                if same and not self.up and not (self.other and lib.grabbed()):
+                    if not lib.unmodified():
+                        return None
+                    lib.strike(codes, True)
+                    break
+            finally:
+                lib.alone(False)
+        else:
+            return self.WINDOW
+        time.sleep(hold)
+        lib.strike(codes, False)
+        return ''
+
+    def key(self, combo):
+        """A key, with its modifiers ("ctrl+shift+a"), as `press` sends it, else xdotool. (why not, whether it went)"""
+        why = None
+        if self.lib:
+            self.lib.l.XStringToKeysym.restype = self.lib.c.c_ulong
+            names = {'ctrl': 'Control_L', 'alt': 'Alt_L', 'shift': 'Shift_L'}
+            why = self.press([self.lib.l.XStringToKeysym(names.get(k, k).encode()) for k in combo.split('+')], 0.012)
+        if why is None:
+            why = self.lost()
+            if not why:
+                return '', x('xdotool', 'key', '--clearmodifiers', combo).returncode == 0
+        return why, not why
+
+
+class Typist:
+    """For what Keyboard.press cannot type: one xdotool that types what it is given, a character at a time, and says when each is done: starting one for every
+    character took twice as long, and one for a whole line could not be stopped inside it."""
+
+    def __init__(self):
+        self.p = subprocess.Popen(['xdotool', '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**ENV, 'FL_DOLLAR': '$'})
+
+    def type(self, ch, delay):
+        # Its script takes a word in either quotes; "$" begins a variable's name there, in quotes too.
+        word = '$FL_DOLLAR' if ch == '$' else '"\'"' if ch == "'" else f"'{ch}'"
+        try:
+            self.p.stdin.write(f'type --clearmodifiers --delay {delay} -- {word}\ngetmouselocation\n'.encode())
+            self.p.stdin.flush()
+            return bool(select.select([self.p.stdout], [], [], TIMEOUT_S)[0]) and bool(self.p.stdout.readline())
+        except OSError:
+            return False
+
+    def close(self):
+        for f in (self.p.stdin, self.p.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+        try:
+            self.p.wait(2)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+
+
+def keysym(ch):
+    n = ord(ch)
+    return 0xFF09 if ch == '\t' else n if 0x20 <= n < 0x7F or 0xA0 <= n < 0x100 else 0x1000000 + n
+
+
+def type_text(text, kb, delay, done=0, of=0):
+    """Types it, asking before every character whether the keyboard is still where it should be. Fails at the first that
+    may not be sent, with how many of all the characters (`of`) were typed: `done` before this text."""
+    typist = None
+    try:
+        for n, ch in enumerate(text):
+            why = kb.press([keysym(ch)], delay / 2000)
+            if why == '':
+                time.sleep(delay / 2000)
+                continue
+            stop_if(why or kb.lost(), done + n, of or len(text))
+            try:
+                typist = typist or Typist()
+                typed = typist.type(ch, delay)
+            except OSError:
+                typed = False
+            if not typed:
+                fail(f'the key events could not be made after {done + n} of {of or len(text)} characters')
+    finally:
+        if typist:
+            typist.close()
+
+
+def stop_if(why, done, of):
+    if why:
+        fail(f'{why}, so typing stopped after {done} of {of} characters: the text is not all typed')
+
+
 def fill_by_keys(e, value):
     """Fills a page's field that takes no value from outside (Chromium): the keyboard put in it, its text chosen, the new
     text typed over it. Only a field that surely has the keyboard, and no line breaks (Return may send a form or a
@@ -1110,11 +1396,18 @@ def fill_by_keys(e, value):
     c = e.get_component_iface()
     if not c or not c.grab_focus() or not wait_until(lambda: has(e, 'FOCUSED')):
         fail('the field did not take the keyboard')
-    if x('xdotool', 'key', '--clearmodifiers', 'ctrl+a').returncode != 0:
-        fail('the key events could not be made')
-    r = x('xdotool', 'type', '--clearmodifiers', '--delay', str(TYPE_DELAY_MS), '--', value, timeout=max(TIMEOUT_S, len(value) * TYPE_DELAY_MS / 1000 * 3 + 5)) if value else x('xdotool', 'key', '--clearmodifiers', 'Delete')
-    if r.returncode != 0:
-        fail('the key events could not be made')
+
+    def elsewhere():
+        e.clear_cache_single()
+        return '' if has(e, 'FOCUSED') else 'another field took the keyboard'
+
+    kb = Keyboard(focused_pid(), elsewhere)
+    for k in ['ctrl+a'] if value else ['ctrl+a', 'Delete']:
+        why, went = kb.key(k)
+        stop_if(why, 0, len(value))
+        if not went:
+            fail('the key events could not be made')
+    type_text(value, kb, TYPE_DELAY_MS)
     if not wait_until(lambda: as_typed(text_of(e) or '') == as_typed(value), 0.6, 0.03):
         fail('the field does not hold that text after it was typed')
     return True
@@ -2093,6 +2386,7 @@ def ui_main():
             fail('gone')
         if not bring_to_front(pid, w):
             fail('background')
+        kb = Keyboard(pid)
         # What has the keyboard, and what is asked there, in the moment the key goes: a dialog that came up since it was
         # looked at would take it (typing in a plan opened one, a review of 24 Dec). Not its title or its size: they change by themselves.
         if ENV.get('FL_UI_EXPECT'):
@@ -2104,8 +2398,15 @@ def ui_main():
             if front_window(pid) != w:
                 fail('changed')
         was = look(w)
-        r = x('xdotool', 'key', '--clearmodifiers', keys)
-        if r.returncode != 0:
+        if front is not None and (len(ARGS[3]) == 1 or ARGS[3] == 'space') and not re.search('cmd|ctrl|alt', ARGS[2]):
+            # A key that writes a character never goes to a password field that came up meanwhile; Escape or Ctrl+W may.
+            holder = focused_in(front)
+            if holder is not None and is_secure(holder):
+                fail('secure')
+        why, went = kb.key(keys)
+        if why:
+            fail(f'{why}, so no keys were sent')
+        if not went:
             fail('the key could not be made')
         finish({'trusted': True, 'ok': True, **changed(w, was)})
 
@@ -2229,6 +2530,7 @@ def ui_main():
             fail('gone')
         if not bring_to_front(pid, w):
             fail('background')
+        kb = Keyboard(pid)
         target = focused_in(front) if front else None
         if target is not None and is_secure(target):
             fail('secure')
@@ -2258,9 +2560,18 @@ def ui_main():
         # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
         # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
         ask = not (unchecked and process_name(pid).startswith('soffice'))
+
+        def in_password():
+            if field is not None:
+                field.clear_cache_single()
+                if has(field, 'FOCUSED'):
+                    return kb.PASSWORD if is_secure(field) else ''
+            now = focused_in(front)
+            return kb.PASSWORD if now is not None and is_secure(now) else ''
+
+        kb.within = in_password if front is not None and ask else None
+        done, total = 0, len(value.replace('\r\n', '\n'))
         for step, line in typing_steps(value):
-            if returned and not ask and active_window() != w:
-                fail('its window left the front while typing: the text may not all have arrived')
             if step == 'type' and returned and front is not None and ask:
                 # The Return before may have moved the keyboard on, to a password field: that is never typed into. In a
                 # field of many lines it does not move, so nothing is waited for there.
@@ -2280,19 +2591,18 @@ def ui_main():
                         fail('secure')
                 if not line_arrived(field, line):
                     fail('the line did not all arrive in the field, so Return was not pressed')
-                r = x('xdotool', 'key', '--clearmodifiers', 'Return')
-                if r.returncode != 0:
+                why, went = kb.key('Return')
+                stop_if(why, done, total)
+                if not went:
                     fail('the key events could not be made')
+                done += 1
             else:
                 short = unchecked and len(value) <= SHORT_TEXT and ask
                 for n, piece in enumerate(unhurried(line) if short else [line]):
                     if n:
                         time.sleep(SAME_KEY_PAUSE_S)
-                    r = x('xdotool', 'type', '--clearmodifiers', '--delay', str(KEY_DELAY_MS if short else TYPE_DELAY_MS), '--', piece, timeout=max(TIMEOUT_S, len(piece) * TYPE_DELAY_MS / 1000 * 3 + 5))
-                    if r.returncode != 0:
-                        break
-                if r.returncode != 0:
-                    fail('the key events could not be made')
+                    type_text(piece, kb, KEY_DELAY_MS if short else TYPE_DELAY_MS, done, total)
+                    done += len(piece)
         if focused_pid() != pid and not value.endswith(('\n', '\r')):
             fail('its window left the front while typing: the text may not all have arrived')
         if target is not None and before is not None and not value.endswith(('\n', '\r')):

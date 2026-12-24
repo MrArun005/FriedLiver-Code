@@ -216,8 +216,14 @@ Start, dragging a file from one app into another) and in apps that draw themselv
 - **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
   system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
   (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
-- **Typing stops loudly** (Mac): the app is checked to still have the keyboard every 10 key events and after, and
-  typing stops with an error rather than sending text on to whatever took the keyboard. Where the field says what it
+- **Typing never goes on into a prompt**: what has the keyboard is looked at before every character that goes through
+  the system (Windows and Linux: all typed as keys; the Mac: into sheets and Open or Save panels; elsewhere there the
+  text is posted to the app's own process, which no other app gets, and is checked every 10 events). A password field
+  that takes the keyboard stops it too, the app's own included (the Mac: secure keyboard entry turned on). On Linux the
+  look and the key are one step to the X server, so no other program's window can come between. The step then fails and
+  says how many characters were typed. At most the one character on its way can still go to what came up in that moment.
+- **Typing stops loudly** (Mac): typing stops with an error rather than sending text on to whatever took the
+  keyboard. Where the field says what it
   holds (never a password field), it is read back after typing: text that plainly stopped short is typed once more
   from where it stopped, and if it still is short the step fails, never a silent success (CI: TextEdit kept "Replaced"
   and dropped " typed by pointer").
@@ -535,7 +541,7 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   **Skip**. Afterwards the app that was in front, what had its
   keyboard focus, and the pointer are put back. It never types into a window you are typing in: "When I'm idle"
   waits until you have left keys and mouse alone, "Go now" is your own click in FriedLiver, and on Windows typing
-  checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
+  checks before every character that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
   agent is told it works in the background, so it plans steps that need no screen first.
 - **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
   safe point (typing between characters) and the agent is told "the person took over". Esc twice within 600 ms
