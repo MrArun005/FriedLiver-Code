@@ -24,8 +24,16 @@ jobs:
           - { name: page-5, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
           - { name: page-6, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
           - { name: page-7, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
-          - { name: doc-1, only: 'typing stops when a prompt takes the keyboard \(a document x20' }
+          - { name: page-8, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-9, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-10, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-11, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-12, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-13, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-14, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
+          - { name: page-15, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
           - { name: whole, only: '1' }
+          - { name: notify, only: 'click a notification x8' }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45
