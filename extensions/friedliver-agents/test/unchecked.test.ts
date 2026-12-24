@@ -217,6 +217,70 @@ describe('no warning of what was put right, or shows nothing when it works', () 
   });
 });
 
+describe('a step that sends, pays, deletes or shares and may have been done', () => {
+  const LATE = 'The app did not answer in time, so it may have been done or not. Read the window (system_ui_read) to see which before asking for it again.';
+  const AGAIN = /was not done|put it right|do what is missing/;
+  const MAY = /may have been done.*Do not do it again\. Look once whether it was done, and if that cannot be seen, tell the person so\./;
+  type Step = [text: string, thrown?: true];
+  /** One step or a plan of two with it last, in a window where it is called so; then a look, or none. */
+  const end = (name: string, app: string, [text, thrown]: Step, plan = false, look = true, last = 'I pressed it.') => {
+    const seen: Seen = { named: (id) => (id === '0.9' ? { role: 'button', name } : { role: 'button', name: 'Bold' }), place: () => '', around: () => 'x', title: 'W', window: '1' };
+    const press = (id: string) => ({ do: 'press', id }) as const;
+    const call: SystemCall = plan ? { tool: 'system_ui_plan', app, steps: [press('0.1'), press('0.9')] } : { tool: 'system_ui_act', app, id: '0.9', action: 'press' };
+    const turn = newTurn();
+    if (thrown) noteFailed(turn, call.tool, `app:${app}`, text, '', deedsOf(call, seen));
+    else noteStep(turn, { ...step(call.tool, text, { target: `app:${app}` }), ...outcome(call, text, seen) });
+    if (look) noteStep(turn, step('system_ui_read', 'What the window shows', { target: `app:${app}` }));
+    return { agent: unchecked(turn, 'Do it', () => true, last), person: notDoneLine(turn) };
+  };
+  const KINDS = [['Send', 'Mail'], ['Pay now', 'Google Chrome'], ['Place order', 'Google Chrome'], ['Delete', 'Finder'], ['Delete', 'Calendar'], ['Share', 'Photos']] as const;
+  const NO_CHANGE = 'Not confirmed: Press it, but nothing in the window changed afterwards, so it may not have worked.';
+
+  it('is never said to be not done, nor to be done again: alone and in a plan, with no answer in time, with no effect seen, with a check that failed', () => {
+    for (const [name, app] of KINDS) for (const last of ['I pressed it.', 'All done.']) {
+      const ends = [
+        end(name, app, [LATE, true], false, true, last), end(name, app, [NO_CHANGE], false, true, last), end(name, app, ['It was cut off part way, so it may or may not have taken effect: read the window.', true], false, true, last),
+        end(name, app, [`Stopped at step 2 of 2 (steps 1–1 were done): ${LATE}\n\nx`], true, true, last), end(name, app, ['Stopped at step 2 of 2 (steps 1–1 were done): after “Press it”, the window shows no control “Done”.\n\nx'], true, true, last),
+        end(name, app, ['Done: all 2 steps. Step 2 changed nothing FriedLiver could see.\n\nx'], true, true, last),
+      ];
+      for (const [i, r] of ends.entries()) {
+        expect(r.agent, `${name} ${i}`).toMatch(MAY);
+        expect(r.agent, `${name} ${i}`).not.toMatch(AGAIN);
+        expect(r.person, `${name} ${i}`).toMatch(/This may have been done, and FriedLiver could not see whether: a press \(#0\.9\) in \w.*Look before it is done again\./);
+        expect(r.person, `${name} ${i}`).not.toMatch(/could not confirm these steps|may not have worked/);
+      }
+    }
+  });
+  it('clicked, and nobody looked: a look, and not once more', () => {
+    for (const [name, app] of KINDS) {
+      const { agent } = end(name, app, ['Done: Click it. Take a new screenshot (system_screenshot_window) before the next step.'], false, false);
+      expect(agent, name).toMatch(MAY);
+      expect(agent, name).not.toMatch(AGAIN);
+    }
+  });
+  it('that certainly did not run may still be said to be not done, and done', () => {
+    for (const [name, app] of KINDS) for (const [r, i] of [
+      [end(name, app, ['That control is not there any more. Read the window again with system_ui_read.', true]), 0], [end(name, app, ['What this would act on changed after the user approved it. Ask again.', true]), 1],
+      [end(name, app, ['The window FriedLiver was working in is closed or gone. Nothing was done.', true]), 2], [end(name, app, ['Stopped at step 2 of 2 (steps 1–1 were done): That control is not there any more. Read the window again.\n\nx'], true), 3],
+      [end(name, app, ['Stopped at step 1 of 2: The app did not answer in time, so it may have been done or not.\n\nx'], true), 4],
+    ] as const) {
+      expect(r.agent, `${name} ${i}`).not.toMatch(/may have been done/);
+      expect(r.agent, `${name} ${i}`).toMatch(/failed/);
+      expect(r.person, `${name} ${i}`).toMatch(/could not confirm these steps/);
+    }
+  });
+  it('a harmless step is told as before', () => {
+    expect(end('Export', 'Sheet', [LATE, true], false, false, 'It is exported.').agent).toMatch(/was not done\. Look now, and put it right/);
+    expect(end('Export', 'Sheet', [`Stopped at step 2 of 2 (steps 1–1 were done): ${LATE}\n\nx`], true, true, 'It is exported.').agent).toMatch(/do what is missing/);
+  });
+  it('what else failed is still said beside it', () => {
+    const seen: Seen = { named: () => ({ role: 'button', name: 'Send' }), place: () => '', around: () => 'x', title: 'W', window: '1' };
+    const turn = newTurn();
+    for (const [call, app] of [[{ tool: 'system_ui_act', app: 'Mail', id: '0.9', action: 'press' }, 'Mail'], [{ tool: 'system_ui_keys', app: 'Sheet', keys: 'ctrl+s' }, 'Sheet']] as [SystemCall, string][]) noteFailed(turn, call.tool, `app:${app}`, LATE, '', deedsOf(call, seen));
+    expect(unchecked(turn, 'Do it', () => true, 'Done.')).toMatch(/a press \(#0\.9\) in Mail\. Do not do it again.*Also, a step failed.*saving in Sheet/);
+  });
+});
+
 describe('what is still open when the turn ends', () => {
   it('a step that was not confirmed, or that nobody looked at; nothing when all was', () => {
     expect(after(step('system_ui_keys', NOTHING))).toBe('FriedLiver checked: your last step in Sheet had no effect it could see. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “Save it”');

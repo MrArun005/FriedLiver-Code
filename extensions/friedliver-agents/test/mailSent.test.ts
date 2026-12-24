@@ -138,6 +138,8 @@ describe('through a chat', () => {
   let glances = 0;
   let current = '';
   let app = 'Mail';
+  /** What Send answers instead of going through. */
+  let fails: (() => Error | string) | undefined;
   let page = '';
   let label = '';
   const target = () => ({ what: `button “${label}”`, label, origin: 'https://mail.example.test', url: 'https://mail.example.test/new', around: 'To · Subject · Message', holds: ['Subject: Trip report'], paymentForm: false, paymentPage: false });
@@ -161,6 +163,9 @@ describe('through a chat', () => {
       run: async () => {
         done.push(call.tool);
         if (call.tool !== 'system_ui_act' && call.tool !== 'system_ui_plan') return 'What the window shows:\n\nx';
+        const said = fails?.();
+        if (said instanceof Error) throw said;
+        if (said) return said;
         win = sent;
         return call.tool === 'system_ui_plan' ? `Done: all ${call.steps.length} steps in ${app}.\n\nx` : `Done: Press button “Send” in ${app}. ${app}'s window now:\n\nx`;
       },
@@ -209,7 +214,7 @@ describe('through a chat', () => {
         await read();
         await o.first?.();
         await show(compose(o.web));
-        answer = await act(o.plan ? { tool: 'system_ui_plan', app, steps: [{ do: 'set_value', id: '0.2', value: 'Minutes' }, { do: 'set_value', id: '0.3', value: 'Hi Sam' }, { do: 'press', id: '0.9' }] } : press());
+        answer = await act(o.plan ? { tool: 'system_ui_plan', app, steps: [{ do: 'set_value', id: '0.2', value: 'Minutes' }, { do: 'set_value', id: '0.3', value: 'Hi Sam' }, { do: 'press', id: '0.9' }] } : press()).catch((err: unknown) => String(err));
         await o.then?.();
         return o.last ?? 'The mail is sent.';
       },
@@ -248,6 +253,22 @@ describe('through a chat', () => {
       const r = await go({ web: true, ...o });
       expect(r.answer).toBe('The app shows that the mail was submitted');
       expect([r.told, r.person, r.glances]).toEqual([undefined, undefined, looks]);
+    }
+  });
+  it('Send that may have gone is never to be pressed again, whatever the agent says of it', async () => {
+    const LATE = 'The app did not answer in time, so it may have been done or not. Read the window (system_ui_read) to see which before asking for it again.';
+    const after = (text: string) => `Stopped at step 3 of 3 (steps 1–2 were done): ${text}\n\nx`;
+    try {
+      for (const [plan, how] of [[false, () => new Error(LATE)], [true, () => after(LATE)], [true, () => after('after “Press button “Send””, the window shows no control “Inbox”.')], [false, () => 'Not confirmed: Pressed button “Send” in Mail, but nothing in its window changed afterwards, so it may not have worked.\n\nx']] as const) for (const last of ['The mail is sent.', 'I pressed Send in Mail.']) {
+        fails = how;
+        const r = await go({ plan, last });
+        expect(r.told, `${last} ${String(how())}`).toMatch(/Do not (?:do|send) it again/);
+        expect(r.told).not.toMatch(/was not done|put it right|do what is missing/);
+        expect(r.person).toMatch(/may have been done, and FriedLiver could not see whether|could not confirm that it was submitted/);
+        expect(r.sends).toBe(1);
+      }
+    } finally {
+      fails = undefined;
     }
   });
   it('that notice is no sign in another window, when it was there before, or when it comes later than that one look', async () => {

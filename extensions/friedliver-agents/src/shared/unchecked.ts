@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { bare, cameOutWrong, letterKey, isTitleOf, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
+import { afterError, bare, cameOutWrong, letterKey, mayBeDone, isTitleOf, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
 
 import { SEND_WORDS, type MailSend } from './mailSent';
 
@@ -14,7 +14,7 @@ export interface TurnCheck {
   /** A reply was already shown on the screen (system_ui_say). */
   shown?: true;
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
-  open?: { target: string; seen: boolean; failed?: true; tool?: string; deeds?: readonly Deed[] };
+  open?: { target: string; seen: boolean; /** It sends, pays, deletes or shares. */ grave?: true; failed?: true; tool?: string; deeds?: readonly Deed[] };
   /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
   refused?: { target: string; byPerson: boolean; since?: true; deeds?: readonly Deed[]; later?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
@@ -206,7 +206,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     const seen = NOT_SEEN.test(said) || wrong;
     if (seen || (NOT_LOOKED.test(said) && !seenToChange(said))) {
       // One that failed there and was done again since (a stroke, a click at a point) waits for a look, like any such step.
-      if (seen || !open?.seen || (open.failed && open.target === s.target && !!open.deeds?.length && open.deeds.every((d) => s.sent?.some((o) => o.kind === d.kind && o.what === d.what)))) turn.open = { target: s.target, seen };
+      if (seen || !open?.seen || (open.failed && open.target === s.target && !!open.deeds?.length && open.deeds.every((d) => s.sent?.some((o) => o.kind === d.kind && o.what === d.what)))) turn.open = { target: s.target, seen, ...(s.sent?.some((d) => d.grave && d.kind !== 'write') ? { grave: true as const } : {}) };
       // Not for a step that shows nothing when it works. A later step that nobody looked at does not settle it: an export may be what failed.
       if (seen && !CAME_OTHERWISE.test(said) && !(s.sent?.length && s.sent.every(isCopy))) turn.still = s.target;
       return;
@@ -247,6 +247,7 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   // A letter or two tried on a control that holds no text: there was nowhere to write it.
   // Any more is wanted somewhere else, in a field that is not known yet.
   if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined, ...(d.where === undefined ? {} : { pick: d.where }) } : d));
+  left = afterError(left, why);
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.
@@ -312,26 +313,38 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const named = (target: string) => plainName(target.replace(/^app:/, '')) || 'the app';
   const request = `The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
   // Whatever it answers, in any language: the host has seen whether it admits it.
-  const undone = turn.undone?.length ? turn.undone : undefined;
-  const says = [...new Set((undone ?? []).map(sayDeed))];
-  const list = says.length > 5 ? `${says.slice(0, 5).join('; ')}; and ${says.length - 5} more` : says.join('; ');
-  const missing = undone && `${undone.length === 1 ? 'a step' : 'some steps'} ${undone.every((d) => d.unsure) ? 'showed no effect' : 'failed'}, and nothing later is known to have done the same: ${list}`;
+  const listed = (deeds: readonly Deed[]): string => {
+    const says = [...new Set(deeds.map((d) => sayDeed(mayBeDone(d) ? { ...d, unsure: undefined } : d)))];
+    return says.length > 5 ? `${says.slice(0, 5).join('; ')}; and ${says.length - 5} more` : says.join('; ');
+  };
+  // What sends, pays, deletes or shares and may have been done is not missing: done again, it would be done twice.
+  const maybe = (turn.undone ?? []).filter(mayBeDone);
+  const it = maybe.length === 1 ? 'it' : 'them';
+  const may = maybe.length ? `${maybe.length === 1 ? 'a step' : 'some steps'} may have been done, and nothing FriedLiver saw shows whether: ${listed(maybe)}. Do not do ${it} again. Look once whether ${it === 'it' ? 'it was' : 'they were'} done, and if that cannot be seen, tell the person so.` : '';
+  const rest = (turn.undone ?? []).filter((d) => !mayBeDone(d));
+  const undone = rest.length ? rest : undefined;
+  const missing = undone && `${undone.length === 1 ? 'a step' : 'some steps'} ${undone.every((d) => d.unsure) ? 'showed no effect' : 'failed'}, and nothing later is known to have done the same: ${listed(undone)}`;
   const no = turn.refused?.byPerson ? ` The person said no to a step in ${named(turn.refused.target)}: do not try that one again.` : '';
   /** With another line: what failed is never left out of it. */
-  const also = missing ? ` Also, ${missing}. Look whether that is there, and say what is true of it.` : '';
+  const mailed = turn.sends?.some((s) => s.state === 'asked') ? ' The mail may have gone: do not send it again.' : '';
+  const besides = missing ? ` Also, ${missing}. Look whether that is there, and say what is true of it.` : '';
+  const also = `${may && ` Also, ${may}`}${besides}`;
   if (turn.refused?.later && last && claimed(last, CLAIMS)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)} once, and other steps there were allowed later. It cannot tell whether one of them did the same. Look, do not do it again, and say of each only what is so.${also}`;
   // What the person refused is never pushed: only an answer that says it was done is put right.
   if (turn.refused && !turn.refused.later && (claimed(last, FINAL) || (!turn.refused.since && claimed(last, /\b(all )?done\b/i)))) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${named(turn.refused.target)}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.${also}`;
+  // A mail that nothing shows to have gone is not said to be sent.
+  const send = turn.sends?.findLast((s) => s.state !== 'submitted');
+  if (send && last && !UNCONFIRMED.test(last) && (claimed(last, WENT) || /\b(?:gesendet|verschickt|envoyé|enviad[oa]|inviat[oa]|verzonden)\b|भेज दि|送信しました|已发送/i.test(last))) return `FriedLiver checked: ${SEND_WORDS[send.state]}${maybe.some((d) => d.what !== send.what) ? also : besides}`;
+  const gone = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file.replace(/[“”"]|\p{C}/gu, '')}` : undefined;
+  if (may) return `FriedLiver checked: ${may}${gone ? ` Also, ${gone}.` : ''}${besides}${no} ${request}`;
+  if (open?.grave && !open.failed && !gone) return `FriedLiver checked: your last step in ${named(open.target)} may have been done, and was not looked at. Do not do it again. Look once whether it was done, and if that cannot be seen, tell the person so.${besides}${no} ${request}`;
   // It failed, and the answer speaks of something else.
   if (open?.failed && last && !missing && !claimed(last, CLAIMS)) return undefined;
   // Looked at since, and nothing had changed when it was done: a save is said to have worked by more than that.
   if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${named(turn.still)} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.${also}`;
-  // A mail that nothing shows to have gone is not said to be sent.
-  const send = turn.sends?.findLast((s) => s.state !== 'submitted');
-  if (send && last && !UNCONFIRMED.test(last) && (claimed(last, WENT) || /\b(?:gesendet|verschickt|envoyé|enviad[oa]|inviat[oa]|verzonden)\b|भेज दि|送信しました|已发送/i.test(last))) return `FriedLiver checked: ${SEND_WORDS[send.state]}${also}`;
-  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file.replace(/[“”"]|\p{C}/gu, '')}` : open && `your last step in ${named(open.target)} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
-  if (missing && (!why || !(file && why.startsWith('there is no file')) && !open?.failed)) return `FriedLiver checked: ${missing}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work.${no} ${request}`;
-  return why ? `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work.${also}${no} ${request}` : undefined;
+  const why = gone ?? (open && `your last step in ${named(open.target)} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`);
+  if (missing && (!why || (!gone && !open?.failed))) return `FriedLiver checked: ${missing}. Look now whether what was asked for is there without ${undone.length === 1 ? 'it' : 'them'}, and do what is missing; then say what is true. Do not do again what did work.${mailed}${no} ${request}`;
+  return why ? `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work.${mailed}${also}${no} ${request}` : undefined;
 }
 
 /**
@@ -349,8 +362,9 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
   const [person, nobody, refused] = [by('person'), by('nobody'), by('refused')];
   const later = [...new Set((turn.notDone ?? []).filter((r) => r.later).map((r) => name(r.what)))].slice(0, 3).join(', ');
   // Whatever the agent was told, did or said since, in any words or language: only the same step done closes it.
+  const undone = [...new Set((turn.undone ?? []).filter((d) => !isSoft(d) && !mayBeDone(d)).map(sayDeed))];
   // One line for a mail that nothing shows to have gone, not two; one that failed before it is another matter.
-  const undone = [...new Set((turn.undone ?? []).filter((d) => !isSoft(d) && !(d.unsure && !d.again && turn.sends?.some((s) => s.what === d.what && oneApp(s.app, d.app)))).map(sayDeed))];
+  const maybe = [...new Set((turn.undone ?? []).filter((d) => mayBeDone(d) && (d.again || !turn.sends?.some((s) => s.what === d.what && oneApp(s.app, d.app)))).map((d) => sayDeed({ ...d, unsure: undefined })))];
   const mails = (state: MailSend['state']) => [...new Set((turn.sends ?? []).filter((s) => s.state === state).map((s) => app(s.app)))].join(', ');
   const lines = [
     person && `You said no to ${person}. FriedLiver did not do it.`,
@@ -358,6 +372,7 @@ export function notDoneLine(turn: TurnCheck): string | undefined {
     refused && `FriedLiver stopped ${refused}, because it could not tell what it would do.`,
     later && `${later} was not allowed once, and other steps there were allowed later. Look whether one of them did it.`,
     mails('asked') && `FriedLiver asked ${mails('asked')} to send a mail, and could not confirm that it was submitted. Look for it in Sent.`,
+    maybe.length > 0 && `This may have been done, and FriedLiver could not see whether: ${maybe.slice(0, 3).join('; ')}${maybe.length > 3 ? `; and ${maybe.length - 3} more` : ''}. Look before it is done again.`,
     undone.length > 0 && `FriedLiver could not confirm these steps: ${undone.slice(0, 3).join('; ')}${undone.length > 3 ? `; and ${undone.length - 3} more` : ''}.`,
     turn.still && !turn.undone?.some((d) => d.unsure && plainName(d.app) === plainName(turn.still!.replace(/^app:/, ''))) && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
   ].filter(Boolean);
