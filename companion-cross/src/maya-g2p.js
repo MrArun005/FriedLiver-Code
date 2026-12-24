@@ -331,7 +331,11 @@ function sentences(text) {
   const t = normalize(text);
   const parts = t.match(/[^.!?…]+(?:[.!?…]+["”]?|$)/g) || [];
   const out = [];
-  for (const p of parts.map((x) => x.trim()).filter((x) => /[A-Za-z0-9]/.test(x))) {
+  for (let p of parts.map((x) => x.trim()).filter((x) => /[A-Za-z0-9]/.test(x))) {
+    // "Hi, I'm Maya.": the voice runs the greeting into the name, comma or not (no pause at all, measured), so the
+    // greeting is a piece of its own, with a pause of our choosing after it (maya.js GREETING_MS).
+    const hi = GREETING.exec(p);
+    if (hi) { out.push(`${hi[1]},`); p = p.slice(hi[0].length); }
     // A long sentence is said clause by clause (at a comma, semicolon or colon), so its start plays sooner; a clause
     // too short to sound natural alone stays with the next.
     if (p.length <= LONG_SENTENCE) { out.push(p); continue; }
@@ -349,11 +353,15 @@ function sentences(text) {
 /** A sentence longer than this many characters is said in clauses; a clause shorter than SHORT_CLAUSE is not alone. */
 const LONG_SENTENCE = 90;
 const SHORT_CLAUSE = 30;
+/** A greeting, then who speaks: "Hi, I'm…", "Hello, I am…", "Hi I'm…". Not "Hi, please open…". */
+const GREETING = /^(Hi|Hello|Hey),?\s+(?=(?:I'm|I’m|I am|my name)\b)/i;
+const GREETS = /^(?:Hi|Hello|Hey),$/i;
 function chunks(lexicon, text) {
   const out = [];
   for (const sentence of sentences(text)) {
     const ps = phonemize(lexicon, sentence);
     if (!ps) continue;
+    if (GREETS.test(sentence)) { out.push({ text: sentence, phonemes: ps, greeting: true }); continue; }
     if (ps.length <= MAX_PHONEMES) { out.push({ text: sentence, phonemes: ps }); continue; }
     let rest = ps;
     while (rest.length > MAX_PHONEMES) {
