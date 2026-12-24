@@ -163,7 +163,14 @@ describe.skipIf(!python || process.platform !== 'linux')('the Linux helper kept 
     await expect.poll(() => children(pid).length, { timeout: 5000 }).toBe(3);
     // Again and again, the request at the same moment as the kill: it was not begun, so another worker does it.
     for (let i = 0; i < 15; i++) {
-      for (const c of children(pid)) process.kill(c, 'SIGKILL');
+      for (const c of children(pid)) {
+        // One killed a round ago may still be listed, and be gone by now (CI 51591430599).
+        try {
+          process.kill(c, 'SIGKILL');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err;
+        }
+      }
       served.ask(`r${i}`, 'ui', { args: ['read', '1', '-', '0', '1', '1'] });
       expect(JSON.parse((await served.answer(`r${i}`)).out)).toMatchObject({ error: 'nodisplay' });
     }
