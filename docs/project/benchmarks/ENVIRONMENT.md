@@ -28,6 +28,13 @@ and 1.7 s faster than Phase A, not 2.2 s. One more right of 96 is within chance.
 One run of 16 tasks (`slow2`, `cce5276`, 04:19 to 04:35 IST) failed on all: the desktop's window manager had not started, so no window was listed. It is void, kept
 with the raw results, and counted nowhere. The starting script now waits for the display and the window manager, and stops if there is none.
 
+## 3. Octave's leftover file is removed between tasks (from the next run on)
+
+Octave writes `octave-workspace` into the folder it was started from when it is ended. That is FriedLiver's own folder in the test checkout, so every
+part after the first Octave task counted as "not committed": 8 of the 10 parts of the Final run (`adfe057`) and of the Phase A run (`49c4aef`).
+No file of FriedLiver's was changed; the code tested was that commit. The release gate would refuse such a run as evidence all the
+same, and rightly: **the Final run is a measurement, not release evidence.** Found by the blind benchmark's auditor.
+
 ## Also not the same between runs
 
 - Old and Latest were run in turns with each other; Phase A and Final each alone.
