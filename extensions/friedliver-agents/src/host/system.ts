@@ -6863,8 +6863,8 @@ export class SystemControl {
   private async keptField(app: RunningApp, role: string, label: string): Promise<KeptLine | undefined> {
     if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || (await this.runsPage(app.name, app.pid))) return undefined;
     try {
-      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal);
-      const k = keptLine(v.nodes ?? []);
+      // To the deepest: a field in a panel of a large app lies further down than an outline goes.
+      const k = keptLine((await this.wholeWindow(app.pid)).nodes ?? []);
       return k && k.role === role && plain(k.name, 120) === label ? k : undefined;
     } catch {
       return undefined;
