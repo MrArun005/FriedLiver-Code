@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { bare, cameOutWrong, isTitleOf, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
+import { bare, cameOutWrong, letterKey, isTitleOf, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, timesIn, withFailed, without, type Deed, type Seen } from './deeds';
 
 import { SEND_WORDS, type MailSend } from './mailSent';
 
@@ -92,19 +92,20 @@ const oneApp = (a: string, b: string): boolean => {
   const [x, y] = [a, b].map((t) => plainName(t.replace(/^app:/, '')).toLowerCase());
   return x === y || !x || !y || ` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `);
 };
+const pays = (deeds: readonly Deed[] | undefined): boolean => !!deeds?.length && deeds.every((d) => d.kind === 'press' && d.pays);
 /**
  * A step that asks was allowed in an app where one had been refused. The very same one: it is done after all. Any other, by
  * whatever means (a click on the same button, Return), may have done it too: it is no longer said that it was not done. A
- * payment believed not made is made twice.
+ * payment believed not made is made twice. Only a letter that went to a page as a key (excalidraw's Q) paid nothing.
  */
-function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefined, what?: string): void {
+function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefined, what?: string, letter = false): void {
   const same = (deeds: readonly Deed[] | undefined, words: string | undefined) => (deeds?.length ? deeds.every((r) => did?.some((d) => makesGood(d, r))) : !!words && words === what);
   if (turn.refused && oneApp(turn.refused.target, target)) {
     if (!turn.refused.deeds?.length || same(turn.refused.deeds, undefined)) delete turn.refused;
-    else turn.refused.later = true;
+    else if (!(letter && pays(turn.refused.deeds))) turn.refused.later = true;
   }
   turn.notDone = turn.notDone?.filter((r) => !oneApp(r.target, target) || !same(r.deeds, r.what));
-  for (const r of turn.notDone ?? []) if (oneApp(r.target, target)) r.later = true;
+  for (const r of turn.notDone ?? []) if (oneApp(r.target, target) && !(letter && pays(r.deeds))) r.later = true;
 }
 
 /**
@@ -195,7 +196,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   for (const d of s.did ?? []) if (d.kind === 'open' && turn.undone?.length) (turn.opened ??= []).push(d.what);
   seenWritten(turn, s.did, s.target.replace(/^app:/, ''), s.seen);
   // The same step, allowed after all; not another one that was.
-  if (s.gated) allowed(turn, s.target, s.did, s.what);
+  if (s.gated) allowed(turn, s.target, s.did, s.what, letterKey(s.text));
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.

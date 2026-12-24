@@ -23,6 +23,7 @@ const after = (...steps: DoneStep[]) => {
   return unchecked(turn, 'Save it', () => true);
 };
 const NOTHING = 'Not confirmed: Pressed Ctrl+S in Sheet, but nothing in Sheet\'s window changed afterwards, so it may not have worked. Read the window again to check before the next step.';
+const DONE_PRESS = 'Done: Press it in Chrome. The window now:\n\nx';
 const CLICKED = 'Done: Click an unnamed area at (3, 4) in Sheet. Take a new screenshot (system_screenshot_window) before the next step: what is on screen has likely changed.';
 const FINE = 'Pressed Ctrl+S in Sheet. Sheet\'s window now (up to date: act on these ids without reading it again):\n\n#0.1 text "Take a new screenshot. Not confirmed: x"';
 
@@ -436,6 +437,29 @@ describe('through a chat', () => {
 });
 
 describe('what FriedLiver tells the person itself', () => {
+  it('a letter pressed for a page is no lost text, and did not pay for what the person said no to; anything else may have', () => {
+    const flight = { role: 'link', name: '$642 Cheap flights to Delhi' };
+    const at = (risk: Seen['risk']): Seen => ({ named: (id) => (id === '0.1' ? flight : { role: 'button', name: 'Continue' }), risk, title: 'flights - Google Search', place: () => '', around: () => 'x' });
+    const press: SystemCall = { tool: 'system_ui_act', app: 'Chrome', id: '0.1', action: 'press' };
+    const KEY = 'Pressed “q” in Chrome: no text field had the keyboard (it was in a group), so it went to the window as a key, and nothing was written. Read the window again before the next step: ids change when the window does.';
+    /** The person says no to a step; another is allowed; the agent says that all is done, and that the search was. */
+    const run = (risk: Seen['risk'], text: string, call: SystemCall = { tool: 'system_ui_type', app: 'Chrome', text: 'q' }) => {
+      const turn = newTurn();
+      noteFailed(turn, press.tool, 'app:Chrome', 'The user did not allow this.', 'Press link “$642”', deedsOf(press, at(risk)));
+      noteStep(turn, step('system_ui_act', DONE_PRESS, { target: 'app:Chrome', what: 'Press checkbox “Draw”' }));
+      noteStep(turn, { ...step(call.tool, text, { target: 'app:Chrome', gated: true, what: 'Type “q”' }), ...outcome(call, text, at(undefined)) });
+      noteStep(turn, step('system_ui_point', CLICKED, { target: 'app:Chrome' }));
+      noteStep(turn, step('system_screenshot_window', 'Screenshot', { target: 'app:Chrome' }));
+      return { agent: unchecked(turn, 'Draw', () => true, 'Done in one go: the search passed, the drawing passed.'), person: notDoneLine(turn) };
+    };
+    const quiet = run('money', KEY);
+    expect(quiet).toEqual({ agent: undefined, person: 'You said no to “Press link “$642””. FriedLiver did not do it.' });
+    // What was refused may be done by a key (Gmail's own); another step than a letter may have done it; and a letter that a field lost is told.
+    expect(run('caution', KEY).agent).toMatch(/once, and other steps there were allowed later/);
+    expect(run('money', KEY.replace('“q”', '“#”')).agent).toMatch(/allowed later/);
+    expect(run('money', DONE_PRESS, { ...press, id: '0.2' }).agent).toMatch(/allowed later/);
+    expect(run('money', 'Typed 1 characters in Chrome, but read back the field shows nothing where “q” was typed: some keys did not arrive as sent.').agent).toMatch(/writing 1 character in Chrome/);
+  });
   const no = 'The user did not allow this.';
   const send = 'Press button “Send” in Mail';
   const did = (what: string, more: Partial<DoneStep> = {}): DoneStep => ({ tool: 'system_ui_act', target: 'app:Mail', text: 'Pressed it.', what, wrote: [], ...more });

@@ -1773,7 +1773,9 @@ case "type":
         if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end", "typed": max(0, value.count - rest.count), "of": value.count]) }
         // Gone once typed (a field that closed, a search that moved on): nothing left to read.
         let there: String? = attribute(element, kAXValueAttribute as String)
-        if there != nil { finish(["trusted": true, "ok": true].merging(readBack(element, want, late: late)) { $1 }) }
+        // `editable`: it is written in, though its kind does not say so (a page's own editor), or it only has the keyboard.
+        let writable = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(kind) || (attribute(focused, "AXEditableAncestor") as AXUIElement?) != nil
+        if there != nil { finish(["trusted": true, "ok": true, "editable": writable].merging(readBack(element, want, late: late)) { $1 }) }
     }
     finish(["trusted": true, "ok": true])
 

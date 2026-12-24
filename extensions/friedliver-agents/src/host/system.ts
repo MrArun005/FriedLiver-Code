@@ -6676,7 +6676,7 @@ export class SystemControl {
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
-        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed);
+        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed, !writes && KEYS_ONLY.test(role));
         const wrong = (why: string): string => {
           hooks?.failed?.(why);
           return why;
@@ -6687,7 +6687,7 @@ export class SystemControl {
           return wrong(`Not done: ${call.text.length} characters were typed in ${app.name}, but nothing in its window changed, so most likely nothing there takes text now. Look at the window (system_screenshot_window), put the cursor where the text goes or open a document, then type again.`);
         }
         const other = typed.rewritten ? wroteItsWay(typed.rewritten) : '';
-        const did = `Typed ${call.text.length} characters in ${app.name}${back.note}${other}.`;
+        const did = back.key ? `Pressed ${quote(call.text)} in ${app.name}: no text field had the keyboard (${role ? `it was in a ${role}` : 'nothing said it had it'}), so it went to the window as a key, and nothing was written.` : `Typed ${call.text.length} characters in ${app.name}${back.note}${other}.`;
         const said = typed.unchecked
           ? `Typed ${call.text.length} characters in ${app.name}, not read back: it does not say what it holds${typed.drew ? '; its window did change' : ''}. Check with a new screenshot (system_screenshot_window) that they are where they should be.`
           : `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
@@ -6719,13 +6719,17 @@ export class SystemControl {
    * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
    * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
    */
-  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string, inPlan: boolean): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true }> {
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string, inPlan: boolean, keysOnly: boolean): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true; key?: true }> {
     let check = checkTyped(reply.before, reply.after, call.text, reply.at);
     // An editor that keeps its text from other programs (VS Code, until a screen reader is set) says "" before and after,
     // whatever is in it: that is not read, and no sign that keys were lost. Only where lines were typed, which no one-line
     // field takes, and never in a field that has once said what it held. A plan stops there as before: its answer has no room for a text not read.
     if (reply.before || reply.after) this.tells.add(field);
     if (/[\r\n]./.test(call.text)) this.tookLines.add(field);
+    // One letter where nothing takes text (a page's canvas, a list): a shortcut. The page's body gives "" for its text, which
+    // is no field that lost a letter (excalidraw's Q, CI 51625593449). Longer words that went nowhere are told as lost. The
+    // Linux helper says of such a place that it does not say what it holds, and whether its picture changed.
+    if (this.platform !== 'linux' && (check.kind === 'wrong' || check.kind === 'unknown') && keysOnly && [...call.text].length === 1 && !reply.before && !reply.after && reply.via !== 'message' && !reply.settable && !reply.editable && !this.tells.has(field)) return { note: '', key: true };
     const hidden = !inPlan && check.kind === 'wrong' && reply.before === '' && reply.after === '' && reply.via !== 'message' && !this.tells.has(field) && this.tookLines.has(field);
     if (hidden) check = { kind: 'unknown' };
     const sent = /[\r\n]$/.test(call.text) ? 'it ends with Return, which can send it or move on' : '';
@@ -7165,6 +7169,8 @@ interface TypedReply extends PointerReply {
   at?: [number, number];
   /** Its value can be set: a field typed as keys can be put right (uiRetype). */
   settable?: boolean;
+  /** The Mac: what has the keyboard is written in, whatever its kind is called. */
+  editable?: boolean;
   /** Linux: the app does not say what it holds, so nothing could be read back. `drew`: whether its window's picture changed, looked at when the text could not be read back. */
   unchecked?: boolean;
   drew?: boolean;
@@ -7193,6 +7199,8 @@ interface PointerReply {
   on?: string;
 }
 
+/** What takes keys and holds no text. Never a cell of a sheet, which takes a digit and may not say so. */
+const KEYS_ONLY = /^(group|web page|web area|window|image|toolbar|tabs|tab|list|button|checkbox|radio button|link)$/;
 /** Added to "Typed N characters" when all of them are in the field, written the app's own way. */
 const wroteItsWay = (shows: string): string => `; read back, the field shows ${quote(plain(shows, 160), 160)} there: the app changed how it is written, so check that it says what it should`;
 

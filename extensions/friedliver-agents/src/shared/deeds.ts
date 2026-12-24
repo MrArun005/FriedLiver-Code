@@ -28,6 +28,8 @@ export interface Deed {
   say: string;
   /** It sends, pays, deletes or shares, or is written in a message. */
   grave?: true;
+  /** It was weighed as one that spends. */
+  pays?: true;
   /** A button or an item that says what it does, or a stroke: asked of the agent alone. */
   soft?: true;
   /** A save by its button; in a dialog, which may give the document its name. */
@@ -150,7 +152,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
   }
   const is = weighed(seen, app) || (seen.risk === 'caution' && !EDITS.test(name)) || final(name, app, seen.web) || (risky(app, seen.web) && (!name || AGREES.test(name)));
   const says = /^(button|menu item)$/.test(on?.role ?? '') && !!name && !AGREES.test(name) && !backsOut(name) && !/^(close|back|forward|minimi[sz]e|maximi[sz]e|restore)$/i.test(name);
-  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
+  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(seen.risk === 'money' ? { pays: true as const } : {}), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
 }
 
 /** A text, and the Return at its end, which may send it: a deed of its own. */
@@ -281,6 +283,10 @@ export const cameOutWrong = (text: string): boolean => CAME_OUT_WRONG.test(text.
  */
 const sentIsEnough = (d: Deed, own: string): boolean => !d.grave && !(d.kind === 'write' && /\bnot read back\b/.test(own));
 
+/** One letter that went to a window where no field had the keyboard (system.ts typedBack): nothing was to be written. */
+const AS_KEY = /^(?:Not confirmed: )?Pressed “(.{1,2})” in [^“”]*: no text field had the keyboard\b/u;
+/** Such a key, a letter or a digit: it may switch a tool on a page, but nothing is paid by it. */
+export const letterKey = (text: string): boolean => /^[\p{L}\p{N}]$/u.test(AS_KEY.exec(text)?.[1] ?? '');
 /** What a step that answered `text` did, and what it did not, or is not known to have. */
 export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): Outcome {
   const { did, left } = sorted(call, text, seen);
@@ -299,6 +305,7 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
   // Only what FriedLiver says, never the window's words after it.
   const own = text.split('\n\n', 1)[0];
   const unsure = (d: Deed[]): Deed[] => d.map((o) => ({ ...o, unsure: true }));
+  if (call.tool === 'system_ui_type' && AS_KEY.test(own)) return { did: [], left: [] };
   if (call.tool !== 'system_ui_plan') {
     const deeds = deedsOf(call, seen);
     if (/^Not done\b/.test(own)) return { did: [], left: deeds };
