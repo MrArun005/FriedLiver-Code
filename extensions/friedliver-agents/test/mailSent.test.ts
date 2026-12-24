@@ -73,6 +73,18 @@ describe('what shows that it was submitted', () => {
     for (const [words, title] of [[`Lunch ${clock()}`, sent.title], [`Trip report ${clock(-30)}`, sent.title], ['Trip report 12 Dec', sent.title], ['Trip report', sent.title], [`Trip report ${clock()}`, 'Inbox - Mail'], [`Trip report ${clock()}`, 'Drafts - Mail']] as const) expect(after(row(words), { title }), words).toBe('asked');
     expect(after(row(`Trip report ${clock()}`), sent, [asked({ subject: undefined })])).toBe('asked');
   });
+  it('a page as Chrome gives it: its tables are groups, and a mail in one may be called "Message sent"', () => {
+    const cells = (id: string, ...words: string[]) => words.flatMap((w, i) => [text(w, 'group', `${id}.${i}`), text(w, 'text', `${id}.${i}.0`)]);
+    const inbox = [text('Inbox', 'heading', '0.3.0'), ...cells('0.3.1.0', 'Bot', 'Message sent')];
+    expect(sentNotices(inbox)).toEqual({ sent: 0, not: 0 });
+    expect(sentNotices([...inbox, text('Message sent.', 'text', '0.3.2.0'), text('Undo', 'link', '0.3.2.1'), text('Undo', 'text', '0.3.2.1.0')])).toEqual({ sent: 1, not: 0 });
+    const list = (time: string) => [text('Sent', 'heading', '0.3.0'), ...cells('0.3.1.0', 'Sam', 'Trip report', time), ...cells('0.3.1.1', 'Bo', 'Lunch', clock())];
+    const sent = { title: 'Sent - me@example.test - Webmail - Google Chrome' };
+    expect(after(list(clock()), sent)).toBe('submitted');
+    // An older one of that subject beside a new one of another; and one with no time of its own.
+    expect(after(list('09:12'), sent)).toBe('asked');
+    expect(after(list('12 Dec'), sent)).toBe('asked');
+  });
   it('two mails: a notice is of the last one, and two of one subject need two rows', () => {
     expect(after([text('Message sent')], { before: none }, [asked(), asked({ subject: 'Lunch' })])).toBe('asked,submitted');
     const sent = { title: 'Sent - Mail' };

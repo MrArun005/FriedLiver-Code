@@ -65,14 +65,26 @@ const SAYS_NOT = /(?:\b(?:not|unable to|failed to|cannot|error)|n['’]t)\b.{0,4
 /** What a list of mails is made of: a mail may be called "Message sent". */
 const IN_A_LIST = /^(row|cell|list|list item|table|outline|tree|tree item|grid|link|button|menu|menu item|tab)$/;
 
+const above = (id: string): string => (id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : '');
 /** The words of a window that are the app's own: not in a list, a control or a field. */
 function own(nodes: readonly Shown[]): string[] {
   const listed = new Set(nodes.filter((n) => n.id && (IN_A_LIST.test(n.role) || EDITS.test(n.role))).map((n) => n.id!));
   const inside = (id: string | undefined): boolean => {
-    for (let at = id; at; at = at.includes('.') ? at.slice(0, at.lastIndexOf('.')) : '') if (listed.has(at)) return true;
+    for (let at = id; at; at = above(at)) if (listed.has(at)) return true;
     return false;
   };
-  return nodes.filter((n) => !IN_A_LIST.test(n.role) && !EDITS.test(n.role) && !inside(n.id)).flatMap((n) => [n.name, n.value ?? '']).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // A browser gives a plain table as groups with no name of their own: words with other words beside them may be a line of it.
+  const words = nodes.filter((n) => n.id && n.name && /^(text|group|static text|label|cell)$/.test(n.role));
+  const nameOf = new Map(words.map((n) => [n.id!, n.name]));
+  const beside = new Map<string, Set<string>>();
+  for (const n of words) beside.set(above(n.id!), (beside.get(above(n.id!)) ?? new Set()).add(n.name));
+  const inLine = (n: Shown): boolean => {
+    if (!n.id || !/^(text|group|static text|label)$/.test(n.role)) return false;
+    let top = n.id;
+    while (nameOf.get(above(top)) === n.name) top = above(top);
+    return (beside.get(above(top))?.size ?? 0) > 1;
+  };
+  return nodes.filter((n) => !IN_A_LIST.test(n.role) && !EDITS.test(n.role) && !inside(n.id) && !(SAYS_SENT.test(n.name.replace(/[.!]\s*$/, '')) && inLine(n))).flatMap((n) => [n.name, n.value ?? '']).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 /** How often a window says that a mail was sent, and that one was not. The caller compares it with the last look at that window. */
 export function sentNotices(nodes: readonly Shown[]): { sent: number; not: number } {
@@ -100,9 +112,17 @@ export function inFolder(send: MailSend, title: string, nodes: readonly Shown[],
   const where = folder(title);
   const subject = send.subject?.replace(/\s+/g, ' ').trim().toLowerCase();
   if (!where || !subject || subject.length < 3) return undefined;
-  const rows = nodes.filter((n) => /^(row|list item|tree item)$/.test(n.role));
-  const text = (r: Shown) => nodes.filter((n) => n === r || (!!r.id && n.id?.startsWith(`${r.id}.`))).map((n) => `${n.name} ${n.value ?? ''}`).join(' ').replace(/\s+/g, ' ');
-  return { where, mails: rows.map(text).filter((t) => t.toLowerCase().includes(subject) && justNow(t, send.at, now)).length };
+  const text = (id: string, r?: Shown) => nodes.filter((n) => n === r || (!!id && (n.id === id || n.id?.startsWith(`${id}.`)))).map((n) => `${n.name} ${n.value ?? ''}`).join(' ').replace(/\s+/g, ' ');
+  const rows = nodes.filter((n) => /^(row|list item|tree item)$/.test(n.role)).map((r) => text(r.id ?? '', r));
+  // A plain table in a page has no rows by name: then the first thing around the subject that holds other words too.
+  const lines = new Set<string>();
+  if (!rows.length) for (const n of nodes) {
+    if (!n.id || EDITS.test(n.role) || n.name.replace(/\s+/g, ' ').trim().toLowerCase() !== subject) continue;
+    let id = above(n.id);
+    while (id && !nodes.some((o) => o.id?.startsWith(`${id}.`) && o.name.trim() && o.name !== n.name)) id = above(id);
+    if (id && new Set([...text(id).matchAll(/\b\d{1,2}[:.]\d{2}\b/g)].map(String)).size <= 1) lines.add(id);
+  }
+  return { where, mails: [...rows, ...[...lines].map((id) => text(id))].filter((t) => t.toLowerCase().includes(subject) && justNow(t, send.at, now)).length };
 }
 
 /**
