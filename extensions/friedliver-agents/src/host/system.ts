@@ -28,7 +28,7 @@ import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from '
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { afterTyping, commandAt, consoleAt, mayAnswer, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
-import { copiedOf, isAssistant, isWebApp, LINUX_FILES, mayPaste, pasting, urisOf, type Copied } from './handsFiles';
+import { copiedOf, dragsDownload, isAssistant, isWebApp, LINUX_FILES, mayPaste, pasting, urisOf, type Copied } from './handsFiles';
 import { accepts, dragged, drawsFor, dropping, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
@@ -2387,6 +2387,8 @@ export interface RunningApp {
   pid: number;
   /** The .app bundle on macOS, when known. */
   path?: string;
+  /** A page that a browser runs under another name (handsFiles.ts isWebApp): its buttons are a page's. Told once it is worked in. */
+  web?: true;
 }
 export interface RunningWindow {
   /** CGWindowID on macOS; the process id of the main window on Windows. */
@@ -2863,8 +2865,9 @@ export class SystemControl {
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
       guarded: (signal, run) => this.guarded(signal, run),
       ...(deps.windowShots ? { base: deps.windowShots } : {}),
-      look: (app) => this.look(app),
-      weigh: (app, o) => this.weighSpot(app, o),
+      look: async (app) => this.look(await this.asWeb(app)),
+      weigh: async (app, o) => this.weighSpot(await this.asWeb(app), o),
+      web: async (name, pid) => !!(await this.asWeb<RunningApp>({ name, pid })).web,
       helpers: () => (deps.pointer?.pid ? [deps.pointer.pid] : []),
     });
   }
@@ -3409,13 +3412,21 @@ export class SystemControl {
       const pasted = await this.pastesFiles(prepared, looked, paste);
       if (pasted) return pasted;
     }
+    if (step && call.tool === 'system_ui_point' && 'action' in call && call.action === 'drag' && !prepared.ends && prepared.on) {
+      const app = prepared.target.replace(/^app:/, '');
+      const pid = prepared.on.pid ?? looked.pid ?? (await this.uiApp(app)).pid;
+      if (isBrowserApp(app, process.platform) || (await this.runsPage(app, pid))) {
+        const v = await this.ui<{ nodes?: UiNode[] }>(this.uiExec(['read', String(pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal).catch(() => undefined);
+        if (dragsDownload((v?.nodes ?? []).map(seenNode), prepared.on, 'screen' in call)) return this.dropsOn(prepared, { app, pid, onto: '' }, true);
+      }
+    }
     if (!os || !step || !mayAccept(step, os, /^(text field|text area|search field|combo box)$/.test(prepared.on?.role ?? ''))) return prepared;
     const name = prepared.ends?.app ?? prepared.target.replace(/^app:/, '');
     const other = drawsFor(name);
     const none = new AbortController().signal;
     const pidOf = async () => prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid ?? (await this.uiApp(name)).pid;
     // A page under a name of its own, or an assistant's app, takes the file as a site does.
-    const known = isBrowserApp(name, process.platform);
+    const known = isBrowserApp(name, process.platform) || (!other && !isAssistant(name) && (await this.runsPage(name, prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid)));
     const browser = known || (!other && (await this.isSite(name, prepared.ends?.pid ?? prepared.on?.pid ?? looked.pid)));
     // Dropped on a browser from another app, a file is the site's at once, wherever in its window it lands.
     const drop = prepared.ends;
@@ -3476,12 +3487,24 @@ export class SystemControl {
     };
   }
 
-  /** Whether an app hands what it is given to a site: a browser, a page that a browser runs under another name, an assistant's own app. */
-  private async isSite(name: string, pid: number | undefined): Promise<boolean> {
-    if (isBrowserApp(name, process.platform) || isAssistant(name)) return true;
+  /** Pages that run as apps, by process and by name, as found: for what is only told an app's name (named). */
+  private readonly webPids = new Set<number>();
+  /** The app, marked where it is a page that a browser runs under a name of its own: by its bundle or its program. */
+  private async asWeb<A extends Pick<RunningApp, 'name' | 'pid' | 'path' | 'web'>>(app: A): Promise<A> {
+    if (app.web || isBrowserApp(app.name, process.platform) || !(await this.runsPage(app.name, app.pid, app.path))) return app;
+    this.webPids.add(app.pid);
+    return { ...app, web: true };
+  }
+  private async runsPage(name: string, pid: number | undefined, at?: string): Promise<boolean> {
+    if (at) return isWebApp(at, process.platform);
     const of = (all: readonly RunningApp[] | undefined) => all?.find((a) => (pid === undefined ? a.name === name : a.pid === pid));
     const app = of(this.lastRunning?.value.apps) ?? of((await this.runningBefore(new AbortController().signal))?.apps);
     return isWebApp(app?.path, process.platform);
+  }
+
+  /** Whether an app hands what it is given to a site: a browser, a page that a browser runs under another name, an assistant's own app. */
+  private async isSite(name: string, pid: number | undefined): Promise<boolean> {
+    return isBrowserApp(name, process.platform) || isAssistant(name) || this.runsPage(name, pid);
   }
 
   /** What files the clipboard holds, read now; undefined where that cannot be told. */
@@ -3529,10 +3552,12 @@ export class SystemControl {
   }
 
   /** A drag from another app that ends in a browser: asked for with the files it takes, as they are selected where it begins. */
-  private dropsOn(prepared: Prepared, drop: { app: string; pid: number; onto: string }): Prepared {
+  private dropsOn(prepared: Prepared, drop: { app: string; pid: number; onto: string }, inside = false): Prepared {
     const from = prepared.target.replace(/^app:/, '');
     const site = this.sitesBehind.get(drop.pid);
     const hands = async (): Promise<Inspected> => {
+      // Within the browser it is the entry itself, which its card and its click name already.
+      if (inside) return dropping(prepared.on!.name ? [prepared.on!.name] : [], { from, app: drop.app, onto: drop.onto, site });
       const v = await this.ui<{ nodes?: UiNode[] }>(this.uiExec(['read', String(prepared.on!.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal).catch(() => undefined);
       return dropping(dragged((v?.nodes ?? []).map(seenNode), prepared.on!), { from, app: drop.app, onto: drop.onto, site });
     };
@@ -3721,7 +3746,7 @@ export class SystemControl {
    * its text. Never a password (the helpers leave them out).
    */
   private async inspectWindow(name: string, risk: UiRisk, on: Prepared['on'], scope: string | undefined, known: boolean): Promise<Inspected> {
-    const browser = appRisk(name) === 'browser';
+    const browser = appRisk(name) === 'browser' || (appRisk(name) === 'none' && (await this.runsPage(name, on?.pid)));
     const theApp = async (): Promise<RunningApp> => (on?.pid ? { name, pid: on.pid } : this.uiApp(name));
     const read = async (): Promise<Inspected> => {
       try {
@@ -4010,7 +4035,7 @@ export class SystemControl {
         if (call.ocr && p === 'linux') throw new Error("Reading a window's text from its picture (ocr) isn't on Linux yet. Read it without ocr, or take system_screenshot_window and look.");
         if (call.ocr) return this.screen.prepareOcr(app);
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
-        const risk = appRisk(app.name);
+        const risk = appRisk(app);
         return {
           ...done(`app:${app.name}`, call.menus ? 'Its front window and menus' : '', what, (signal) => this.readWindow(app, call.from, !!call.menus, signal)),
           risk,
@@ -4058,7 +4083,7 @@ export class SystemControl {
         // Read afresh around the control (its containers' words), at this prepare and again at the one just before acting,
         // never from what an earlier outline happened to hold. Unreadable or cut short: it asks (caution).
         // Only for a vaguely named control: one that says what it is ("USB-C Cable (2 m)") is judged by its own name.
-        const around = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label);
+        const around = appRisk(app) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label);
         const page = around ? await this.freshAround(app.pid, call.id) : '';
         // The page's words: money anywhere around it; caution only where they ask something ("Delete your account? This
         // cannot be undone"), not where a toolbar merely names its tools (Excalidraw's "Delete" beside "Draw").
@@ -4118,17 +4143,17 @@ export class SystemControl {
         // Closing a window or a tab (its close button, Close, Close Tab): caution when the window shows unsaved changes, or
         // when FriedLiver cannot tell; a window with nothing unsaved closes as any control acts. Quitting or exiting the
         // app (it may hold unsaved work elsewhere) stays caution by its name, in every mode.
-        const closing = call.action === 'focus' || (appRisk(app.name) === 'browser' && this.inPage(app.pid, call.id)) || multiplies(label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(label, role);
+        const closing = call.action === 'focus' || (appRisk(app) === 'browser' && this.inPage(app.pid, call.id)) || multiplies(label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(label, role);
         const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
         // Putting words in a field named "Reply" or "Post" sends nothing: what sends is pressed after, and asked then.
         const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
         const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const suspected = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         // What the rules suspect, what the agent says the step does, and where it stands: stepPolicy.ts decides. A dialog's
         // answer, a window being closed and a security setting keep what they were found to be.
         const effect = effectOf(call.effect);
-        const web = appRisk(app.name) === 'browser' || isMessaging(app.name);
+        const web = appRisk(app) === 'browser' || isMessaging(app.name);
         const doubted = GATED.has(suspected) && suspected !== 'secrets';
         const settled = call.action === 'focus' || suspected === 'secrets' || closing === 'window' || settingsRisk(app.name, label) !== 'none';
         // A list or a slider given a value has something chosen in it, which a page may take at once: no field that is written in.
@@ -4136,7 +4161,7 @@ export class SystemControl {
         // A file manager's "Open" and "Run" open what is selected.
         const opensMenu = isFileManager(app.name) && call.action === 'press' && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.name ?? '', 120) || 'something' : '';
         // From the trash itself nothing comes back, and a trade that is closed stays closed, whatever the agent says.
-        const forGood = call.action !== 'set_value' && call.action !== 'focus' && deletesHere(app.name, label) && (await this.inTrash(app, c.windowTitle));
+        const forGood = call.action !== 'set_value' && call.action !== 'focus' && deletesHere(app, label) && (await this.inTrash(app, c.windowTitle));
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
         const committing = chooses || /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
@@ -4144,7 +4169,7 @@ export class SystemControl {
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
-          : decide({ effect, app: app.name, web, forGood, how: call.action === 'focus' ? 'press' : chooses ? 'select' : call.action, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app.name), suspected, question, opens: call.action === 'press' && (!!opensMenu || role !== 'menu item'), ...stands });
+          : decide({ effect, app: app.name, web, forGood, how: call.action === 'focus' ? 'press' : chooses ? 'select' : call.action, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question, opens: call.action === 'press' && (!!opensMenu || role !== 'menu item'), ...stands });
         const risk = decided.risk;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
@@ -4236,7 +4261,7 @@ export class SystemControl {
             newline = keys.key === 'return' && !question && (await this.startsLine(app, focus.role, focus.name, keys.mods));
             if (!newline) presses = await this.returnPresses(app, focus.role, focus.name, keys.key === 'space');
             // On a page that shows nothing to press or write in, what has the keyboard may be a button nobody can read: as for typing a Return.
-            if (!question && !newline && !focus.name && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution') { const sight = await this.look(app); presses = worse(presses, sight.told ? (appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none') : 'caution'); }
+            if (!question && !newline && !focus.name && blindRisk(app.name, appRisk(app) === 'browser', isSettingsApp(app.name)) === 'caution') { const sight = await this.look(app); presses = worse(presses, sight.told ? (appRisk(app) === 'browser' ? spotRisk(sight.page) : 'none') : 'caution'); }
             if (keys.key === 'return') opened = await this.addressOpened(app, focus.role, call.effect);
             keyRisk = worse(keyRisk, presses);
           }
@@ -4245,7 +4270,7 @@ export class SystemControl {
         // Save", Alt+N), or, on a file that runs, the key that opens it. What has the keyboard, and what is asked, count.
         const plainly = plainKey(keys, app.name);
         const opens = isFileManager(app.name) && focusOpens(focus.role) && ((keys.key === 'o' && keys.mods.some((m) => m === 'cmd' || m === 'ctrl')) || (keys.key === 'down' && keys.mods.includes('cmd')) || keys.key === 'return');
-        const deletes = /^(delete|forwarddelete)$/.test(keys.key) && keyRisk === 'caution' && (isFileManager(app.name) || isMessaging(app.name) || appRisk(app.name) === 'browser');
+        const deletes = /^(delete|forwarddelete)$/.test(keys.key) && keyRisk === 'caution' && (isFileManager(app.name) || isMessaging(app.name) || appRisk(app) === 'browser');
         const forGood = deletes && (await this.inTrash(app));
         const trashes = isFileManager(app.name) && !forGood && !keys.mods.includes('shift') && !keys.mods.includes('alt') && /^(delete|forwarddelete)$/.test(keys.key);
         const renames = keys.key === 'return' && !keys.mods.length && !question && isFileManager(app.name) && /^(text field|text area)$/.test(focus.role) && !goesByText(focus.name);
@@ -4306,8 +4331,8 @@ export class SystemControl {
           return `Pressed ${words} in ${app.name}.${note ? ` ${note}` : ''}`;
         };
         const weighed = decide({
-          effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
-          role: focus.role, name: button || (question && keys.key.length === 1 ? '' : focus.name), base: appRisk(app.name), suspected: worse(appRisk(app.name), worse(keyRisk, questionRisk(question))), question,
+          effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
+          role: focus.role, name: button || (question && keys.key.length === 1 ? '' : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.
           presses: !newline && presses === 'none' && keyRisk === 'send' && keys.mods.length ? 'caution' : presses, form: null, page: '',
           // Return, Space and Delete were weighed by what has the keyboard: a search box, an editor, a dialog's Save.
@@ -4454,7 +4479,7 @@ export class SystemControl {
         // Unknown: it asks.
       }
     }
-    return unsavedState({ app: app.name, browser: appRisk(app.name) === 'browser', ...(typeof c.edited === 'boolean' ? { edited: c.edited } : {}), ...(title !== undefined ? { title } : {}) });
+    return unsavedState({ app: app.name, browser: appRisk(app) === 'browser', ...(typeof c.edited === 'boolean' ? { edited: c.edited } : {}), ...(title !== undefined ? { title } : {}) });
   }
 
   // ---- system_window: tile, full screen, maximize, restore, minimize ----
@@ -4767,7 +4792,7 @@ export class SystemControl {
    * now" under an amount). In a box that looks something up it finds.
    */
   private async returnPresses(app: RunningApp, role: string, name: string, space = false): Promise<UiRisk> {
-    const browser = appRisk(app.name) === 'browser';
+    const browser = appRisk(app) === 'browser';
     if (isPressed(role)) {
       const own = controlRisk(name);
       if (own !== 'none' || !(browser || isMessaging(app.name))) return own;
@@ -4796,14 +4821,14 @@ export class SystemControl {
     if (mods.length > 1 || (mods.length && mods[0] !== 'shift')) return false;
     if (isMail(app.name)) return isMailBody(role, name);
     if (isMessaging(app.name)) return mods.length === 1 && /^(text area|document|editor)$/.test(role) && !looksUp(role, name);
-    if (appRisk(app.name) !== 'browser' || !isMailBody(role, name)) return false;
+    if (appRisk(app) !== 'browser' || !isMailBody(role, name)) return false;
     const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal).catch(() => undefined);
     return !!v?.nodes?.some((n) => /^(text field|combo box)$/.test(n.role) && /^(subject|betreff|objet|asunto|oggetto|assunto|件名|主题)\b/i.test(plain(n.name ?? '', 120)));
   }
 
   /** What Return in a browser's one-line field opens, when an address stands or is typed there (stepPolicy.ts typedRisk). */
   private async addressOpened(app: RunningApp, role: string, effect: unknown, typed = ''): Promise<'caution' | 'none'> {
-    if (appRisk(app.name) !== 'browser' || !/^(text field|search field|combo box|)$/.test(role)) return 'none';
+    if (appRisk(app) !== 'browser' || !/^(text field|search field|combo box|)$/.test(role)) return 'none';
     const lines = typed.split(/[\r\n\u0085\u2028\u2029]+/).filter(Boolean);
     // Typed into what the field holds already, and over it: both are looked at.
     const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal).catch(() => undefined);
@@ -4869,7 +4894,7 @@ export class SystemControl {
    * window by what it is where the helper does not say its id (Mac, Windows, the whole screen).
    */
   private async weighSpot(app: RunningApp, o: { id?: string; role: string; label: string; name?: string; effect: Effect; suspected: UiRisk; page: string; opens?: boolean }): Promise<Decision & { question?: string }> {
-    const base = appRisk(app.name);
+    const base = appRisk(app);
     const web = base === 'browser' || isMessaging(app.name);
     const step = { effect: o.effect, app: app.name, web, how: 'click' as const, role: o.role, name: o.name ?? o.label, base, opens: o.opens };
     if (o.suspected === 'secrets') return { risk: 'secrets' };
@@ -4890,7 +4915,7 @@ export class SystemControl {
     // the agent says of it takes nothing away.
     // (The taskbar's and the menu bar's own buttons are in no window: those go by their names.)
     const lost = !ids.length && (web || (!!o.label && isVagueControl(o.label) && !/^start$/i.test(o.label))) && /^(button|push button|toggle button|switch|link|menu item)$/.test(o.role);
-    if (!ids.length) return decide({ ...step, forGood: deletesHere(app.name, o.label) && (await this.inTrash(app)), ...(lost && o.effect !== 'irreversible' ? { effect: 'unknown' as const } : {}), suspected: worse(o.suspected, lost && !o.page && base === 'browser' && isVagueControl(o.label) ? 'caution' : 'none'), form: null, page: o.page });
+    if (!ids.length) return decide({ ...step, forGood: deletesHere(app, o.label) && (await this.inTrash(app)), ...(lost && o.effect !== 'irreversible' ? { effect: 'unknown' as const } : {}), suspected: worse(o.suspected, lost && !o.page && base === 'browser' && isVagueControl(o.label) ? 'caution' : 'none'), form: null, page: o.page });
     let worst: (Decision & { question?: string }) | undefined;
     // Many of one name share one read of the window; past MANY, which of them it is cannot be told: no word clears it.
     const window = ids.length > 1 ? await this.wholeWindow(app.pid).catch(() => undefined) : undefined;
@@ -4914,7 +4939,7 @@ export class SystemControl {
     const page: UiRisk = around === null ? 'caution' : around ? aroundRisk(around, o.label) : 'none';
     const suspected = worse(worse(o.suspected, page), worse(closes, dialogRisk(o.label, question)));
     if (closes === 'caution') return { risk: suspected, question };
-    const forGood = deletesHere(app.name, o.label) && (await this.inTrash(app, c?.windowTitle));
+    const forGood = deletesHere(app, o.label) && (await this.inTrash(app, c?.windowTitle));
     const doubted = GATED.has(suspected);
     const sets = o.effect === 'unknown' && /^(radio button|checkbox|switch)$/.test(o.role);
     const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label);
@@ -4935,7 +4960,7 @@ export class SystemControl {
     try {
       const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', '40', '400'], new AbortController().signal);
       const nodes = v.nodes ?? [];
-      return { told: tellsControls(nodes, appRisk(app.name) === 'browser'), page: wordsOf(nodes), ...(appRisk(app.name) === 'browser' ? { name: plain(pageName(nodes) ?? '', 120) } : {}) };
+      return { told: tellsControls(nodes, appRisk(app) === 'browser'), page: wordsOf(nodes), ...(appRisk(app) === 'browser' ? { name: plain(pageName(nodes) ?? '', 120) } : {}) };
     } catch {
       return { told: false, page: '' };
     }
@@ -4968,6 +4993,7 @@ export class SystemControl {
       around: (on, writes) => (known && whole ? markOf([...known.values()], on, writes) : undefined),
       // Not since the last step was done there: which window is in front is then not known.
       ...(pid !== undefined && this.seen.has(pid) && !this.stale.has(pid) ? { title: this.seen.get(pid)!.title } : {}),
+      ...(pid !== undefined && this.webPids.has(pid) ? { web: true as const } : {}),
       ...(pid !== undefined && this.windowsOf.has(pid) ? { window: this.windowsOf.get(pid)!.id } : {}),
     };
   }
@@ -5046,7 +5072,7 @@ export class SystemControl {
    * weighed as before (`runs` undefined).
    */
   private async weighLine(app: RunningApp, on: { role: string; name: string }, adds?: string): Promise<{ place: Place; command?: string; weighed: Weighed; runs?: Weighed['verdict'] } | undefined> {
-    if (appRisk(app.name) !== 'none') return undefined;
+    if (appRisk(app) !== 'none') return undefined;
     const place = consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
     if (!place) return undefined;
     const command = await this.readCommand(app, place, on, adds);
@@ -5162,7 +5188,7 @@ export class SystemControl {
   /** The action, a moment for the window to settle, then the window read again; the action stands even if that read fails. */
   private thenRead(app: RunningApp, action: (signal: AbortSignal) => Promise<string>): NonNullable<Prepared['thenRead']> {
     return {
-      risk: appRisk(app.name),
+      risk: appRisk(app),
       run: async (signal, screenFree) => {
         this.drewLast.delete(app.pid);
         const said = await action(signal);
@@ -5402,7 +5428,8 @@ export class SystemControl {
       const m = matchApp(name, (await this.running(new AbortController().signal)).apps);
       return m.kind === 'one' ? m.app : undefined;
     };
-    const app = (await this.findApp(name)) ?? (await loose());
+    const found = (await this.findApp(name)) ?? (await loose());
+    const app = found && (await this.asWeb(found));
     if (!app) {
       // A file opened by its default app a moment ago, and Windows asking which app should open it instead.
       const apps = (await this.running(new AbortController().signal).catch(() => undefined))?.apps ?? [];
@@ -6093,9 +6120,9 @@ export class SystemControl {
     // decision of 2026-12-15 is about a spot known to have no name.
     const presses = call.action !== 'move' && call.action !== 'scroll';
     // Linux's helper says when it can read nothing of the window; the others name an area with no name, which may be that.
-    const mayHide = blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name));
+    const mayHide = blindRisk(app.name, appRisk(app) === 'browser', isSettingsApp(app.name));
     // A place with no name is told by the window as it is now, not as the agent read it: a page may have become a checkout since.
-    const onPage = appRisk(app.name) === 'browser' && /^(web page|web area|document|text area)$/.test(role);
+    const onPage = appRisk(app) === 'browser' && /^(web page|web area|document|text area)$/.test(role);
     const looked = presses && mayHide !== 'none' && !at.blind && (!label.trim() || onPage) ? await this.look(app) : undefined;
     // Named only as the page is ("FL canvas"): no more is known of it than of a place with no name, but what is drawn there.
     // The Mac names nothing at all there, where the page itself is known and shows nothing else (Chrome's canvas): the same.
@@ -6104,7 +6131,7 @@ export class SystemControl {
     const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said))) ? mayHide : 'none';
     // A vaguely named button takes the risk of the words around it, however it is pressed (system_ui_act does the same):
     // "Continue" under "Place order £49" spends.
-    const page = presses && !at.blind && !at.area && appRisk(app.name) === 'browser' && isPressed(role) && isVagueControl(label) ? (at.id ? await this.freshAround(app.pid, at.id) : this.pageWords(app.pid)) : '';
+    const page = presses && !at.blind && !at.area && appRisk(app) === 'browser' && isPressed(role) && isVagueControl(label) ? (at.id ? await this.freshAround(app.pid, at.id) : this.pageWords(app.pid)) : '';
     const pageRisk: UiRisk = page === null ? 'caution' : page ? aroundRisk(page, label) : 'none';
     if (page && pageRisk !== 'none') text += ` on a page that says ${quote(page, 200)}`;
     const settings: UiRisk = presses ? settingsRisk(app.name, label) : 'none';
@@ -6113,16 +6140,16 @@ export class SystemControl {
     // Words drawn there are all there is to tell it by: a drawn "Pay £20" is money whatever the agent says, and a drawn "Continue" says nothing.
     const drawn = [said, saidEnd].filter(Boolean);
     const drawnRisk: UiRisk = sight && drawn.length ? drawn.map((w) => worse(ScreenControl.risk(w), isVagueControl(w) ? 'caution' : 'none')).reduce(worse) : 'none';
-    const nameless = sight && unknown === 'none' && appRisk(app.name) === 'browser' ? worse(spotRisk(sight.page), GATED.has(drawnRisk) ? drawnRisk : 'none') : 'none';
+    const nameless = sight && unknown === 'none' && appRisk(app) === 'browser' ? worse(spotRisk(sight.page), GATED.has(drawnRisk) ? drawnRisk : 'none') : 'none';
     if (nameless !== 'none' && sight!.page) text += ` on a page that says ${quote(sight!.page, 200)}`;
-    const suspected = worse(worse(worse(appRisk(app.name), worse(unknown, nameless)), worse(pageRisk, settings)), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
+    const suspected = worse(worse(worse(appRisk(app), worse(unknown, nameless)), worse(pageRisk, settings)), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
     // A drag has two ends, and a spot that cannot be read or is a setting is what it is.
     const pressed = /^(click|double_click)$/.test(call.action);
     const decided: Decision & { question?: string } = !presses || unknown !== 'none' || nameless !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
       ? { risk: suspected }
       : pressed
         ? await this.weighSpot(app, { id: at.id, role, label, name: said ? `${label} ${said}`.trim() : label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) })
-        : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'press', role, name: label, base: appRisk(app.name), suspected, form: null, page: page ?? '' });
+        : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'press', role, name: label, base: appRisk(app), suspected, form: null, page: page ?? '' });
     const risk = decided.risk;
     if (decided.question) text += ` in a dialog that says ${quote(decided.question, 200)}`;
     const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
@@ -6241,7 +6268,7 @@ export class SystemControl {
     // Only for the card: what a step acts on is looked at again when it is done.
     const held = this.planApp.getStore();
     if (held) held.described = held.sofar = undefined;
-    const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
+    const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app));
     // A step that fills over a document's words, or select all and then typing: the plan overwrites.
     const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));
     const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.ownDocument(app.pid) && !(await this.emptyNow(app)));
@@ -6544,8 +6571,8 @@ export class SystemControl {
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer<TypedReply>(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const enters = hasLineBreak(call.text);
-    const sight = enters && !f.blind && (f.none || !label) && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution' ? await this.look(app) : undefined;
-    const unknown = enters && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution' && (!!f.blind || sight?.told === false);
+    const sight = enters && !f.blind && (f.none || !label) && blindRisk(app.name, appRisk(app) === 'browser', isSettingsApp(app.name)) === 'caution' ? await this.look(app) : undefined;
+    const unknown = enters && blindRisk(app.name, appRisk(app) === 'browser', isSettingsApp(app.name)) === 'caution' && (!!f.blind || sight?.told === false);
     const newline = enters && !f.none && f.dialog !== true && (await this.startsLine(app, role, label, []));
     const opened = enters && !unknown ? await this.addressOpened(app, f.none ? '' : role, call.effect, call.text) : 'none';
     // Letters typed where there is nothing to write in press a dialog's buttons ("y") or are a page's own keys ("#" deletes).
@@ -6556,15 +6583,15 @@ export class SystemControl {
     const dialogSays = plain(typeof asked?.dialog === 'string' ? asked.dialog : '', 400);
     // Typed where commands are run, each line of it is one: weighed as that, with what stood at the prompt before it.
     const on = { role: f.none ? '' : role, name: label };
-    const place = f.none || f.dialog === true || dialogSays || appRisk(app.name) !== 'none' ? undefined : consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
+    const place = f.none || f.dialog === true || dialogSays || appRisk(app) !== 'none' ? undefined : consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
     const ran = enters && place ? await this.weighLine(app, on, call.text) : undefined;
-    const presses: UiRisk = worse(enters && !unknown && !f.none && !newline ? await this.returnPresses(app, role, label) : 'none', sight && !newline && appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none');
+    const presses: UiRisk = worse(enters && !unknown && !f.none && !newline ? await this.returnPresses(app, role, label) : 'none', sight && !newline && appRisk(app) === 'browser' ? spotRisk(sight.page) : 'none');
     // A typed Return presses the dialog's own button, as the key does.
     const button = enters && !newline && typeof asked?.default === 'string' && dialogSays ? plain(asked.default, 120) : '';
     const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
     const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
-    const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters && !ran?.runs ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
+    const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app), unknown ? 'caution' : enters && !ran?.runs ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
+    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
@@ -7029,7 +7056,11 @@ function runningMatch<A extends { name: string; pid: number }>(asked: string, ap
   return matchRunningApp(asked, apps.filter((a) => !otherApp(asked, a.name)), windows);
 }
 
-const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name, process.platform) ? 'browser' : 'none');
+/** By its name, or, for an app that was looked up, also by what it is (RunningApp.web). */
+const appRisk = (app: string | Pick<RunningApp, 'name' | 'web'>): UiRisk => {
+  const { name, web } = typeof app === 'string' ? { name: app, web: undefined } : app;
+  return isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : web || isBrowserApp(name, process.platform) ? 'browser' : 'none';
+};
 
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
@@ -7210,7 +7241,7 @@ function onlyFolder(dir: string | undefined, name: string): boolean {
 }
 interface UiWindow { nodes?: UiNode[]; truncated?: boolean }
 /** Deletes what is selected, by its name, in an app that has a trash: "Trash" itself, and what brings back, do not. */
-const deletesHere = (app: string, name: string): boolean => (isFileManager(app) || isMessaging(app) || appRisk(app) === 'browser') && (/\b(delete|erase|remove|shred|wipe)\b/i.test(name) || OTHER_LANGUAGES.caution.test(name));
+const deletesHere = (app: Pick<RunningApp, 'name' | 'web'>, name: string): boolean => (isFileManager(app.name) || isMessaging(app.name) || appRisk(app) === 'browser') && (/\b(delete|erase|remove|shred|wipe)\b/i.test(name) || OTHER_LANGUAGES.caution.test(name));
 /** What Return in a file manager is pressed on: a rename is written in a field, and ends there. */
 const focusOpens = (role: string): boolean => !/^(text field|search field|text area|combo box)$/.test(role);
 

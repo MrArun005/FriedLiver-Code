@@ -1,12 +1,15 @@
 // Two more ways an agent alone could hand a file to a website with no card (the final review, 24 Dec 2026): a file on the
 // clipboard pasted into a page, and the Open dialog of a page that runs as an app, or of an assistant's own app.
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import type { DialogWindow } from '../src/host/filePanel';
 import { copiedOf, isAssistant, isWebApp, mayPaste, urisOf } from '../src/host/handsFiles';
 import { PS, SystemControl, type Exec } from '../src/host/system';
 import type { Seen } from '../src/host/transaction';
+import { deedsOf } from '../src/shared/deeds';
 
 type OS = 'linux' | 'darwin' | 'win32';
 const SYSTEMS: OS[] = ['linux', 'darwin', 'win32'];
@@ -35,6 +38,7 @@ function desk(system: OS, w: World) {
   const app = w.app ?? { linux: 'Google Chrome', darwin: 'Google Chrome', win32: 'chrome' }[system];
   const nodes = w.nodes ?? page();
   const acts: string[] = [];
+  const requests: string[] = [];
   let looks = 0;
   const clip = (type: string): { code: number; stdout: string; stderr: string } => {
     looks++;
@@ -48,6 +52,7 @@ function desk(system: OS, w: World) {
   };
   const run = async (e: Exec) => {
     const [cmd, a, id] = asked(e);
+    requests.push(asked(e).join(' '));
     if (cmd === 'clipboard') return clip(a);
     const says = w.panel ? { panel: w.panel } : {};
     const one = (k?: Seen) => (k ? { role: k.role, name: k.name, dialog: '', secure: false, disabled: false, ...says } : undefined);
@@ -55,7 +60,7 @@ function desk(system: OS, w: World) {
     if (cmd === 'apps' && system === 'win32') return { code: 0, stderr: '', stdout: JSON.stringify([{ id: 7, name: app, title: 'Notes' }]) };
     const answer =
       cmd === 'apps' ? { apps: [{ name: app, pid: 7, path: w.path ?? '/x' }], windows: [{ id: 1, pid: 7, app, title: 'Notes' }] }
-      : cmd === 'read' ? { title: 'Notes', ...says, oneClick: false, nodes: nodes.filter((k) => id === '-' || k.id === id || k.id.startsWith(`${id}.`)) }
+      : cmd === 'read' ? { title: 'Notes', window: '1', windows: ['1'], ...says, oneClick: false, nodes: nodes.filter((k) => id === '-' || k.id === id || k.id.startsWith(`${id}.`)) }
       : cmd === 'describe' ? (id === '-' ? (one(focus) ?? { role: '', name: '' }) : (one(nodes.find((k) => k.id === id)) ?? { error: 'gone' }))
       : cmd === 'point' ? { role: w.at?.role ?? '', name: w.at?.name ?? '', area: !w.at, pid: 7, app, window: 1, width: 900, height: 900, ...says }
       : cmd === 'focused' ? (focus ? { role: focus.role, name: focus.name, frame: [1, 2, 3, 4] } : { none: true })
@@ -63,7 +68,7 @@ function desk(system: OS, w: World) {
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...answer })}\n` };
   };
   const sys = new SystemControl({ platform: system, env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], ...(system === 'win32' ? {} : { uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen' }), uiSettleMs: 0, appControl: () => 'doit', run });
-  return { sys, acts, app, w, looks: () => looks };
+  return { sys, acts, app, w, asked: requests, looks: () => looks };
 }
 async function asks(make: () => ReturnType<typeof desk>, call: object, names: RegExp) {
   for (const effect of WORDS) {
@@ -205,5 +210,94 @@ describe('what the clipboard is asked and answers', () => {
     expect(mayPaste({ how: 'keys', key: 'return', mods: [] }, { role: 'text area', name: 'Message' })).toBeUndefined();
     expect(mayPaste({ how: 'press' }, { role: 'button', name: 'Send' })).toBeUndefined();
     expect(mayPaste({ how: 'click' }, { role: 'link', name: 'Pastebin' })).toBeUndefined();
+  });
+});
+
+describe.each(['linux', 'darwin'] as const)('a downloaded file dragged inside one browser (%s)', (system) => {
+  const board = [n('0.1.5', 'group', 'Water the plants'), n('0.1.6', 'group', 'photos.zip'), n('0.1.7', 'slider', 'Volume')];
+  const bubble = [n('0.0', 'toolbar'), n('0.0.1', 'text field', 'Address and search bar', { value: 'https://notes.example/new' }), n('0.3', 'dialog', 'Downloads'), n('0.3.0', 'row', 'plan.pdf'), n('0.3.1', 'group', 'Recent')];
+  const world = (role: string, name: string, address?: string) => {
+    const nodes = [n('0', 'window', 'Notes'), ...bubble.map((k) => (address && k.id === '0.0.1' ? { ...k, value: address } : k)), n('0.1', 'web page', 'Notes'), ...board, ...(address ? [n('0.1.8', 'link', 'wages.xlsx')] : [])];
+    return () => desk(system, { nodes, at: { role, name } });
+  };
+  const inside = { tool: 'system_ui_point', action: 'drag', x: 5, y: 5, toX: 60, toY: 60 };
+  const across = { ...inside, screen: true, display: 0, toDisplay: 0 };
+  it('an entry of the downloads asks, with its name', async () => {
+    for (const drag of [inside, across]) await asks(world('row', 'plan.pdf'), drag, /^Dragged: plan\.pdf$/m);
+  });
+  it('a file of the downloads page asks where it can end in another window', () => asks(world('link', 'wages.xlsx', 'chrome://downloads'), across, /^Dragged: wages\.xlsx$/m));
+  it("a page's own things are moved about as before, whatever they are called; so is a tab", async () => {
+    for (const [role, name] of [['group', 'Water the plants'], ['group', 'photos.zip'], ['slider', 'Volume'], ['tab', 'plan.pdf']]) for (const drag of [inside, across]) await goes(world(role, name), drag);
+  });
+  it('where the start is not to be found in the window, only what is named like a file asks', async () => {
+    for (const drag of [inside, across]) {
+      await asks(world('image', 'holiday.zip'), drag, /^Dragged: holiday\.zip$/m);
+      await goes(world('image', 'A cat on notes.example'), drag);
+    }
+  });
+});
+
+// ---- Everywhere else, too: a page that runs as an app is a page (the final review, 24 Dec 2026) ----
+
+/** Where such a page and an ordinary app run from. The Mac's is told by its bundle, so there is one on the disk. */
+function places(system: 'linux' | 'darwin'): { web: string; own: string } {
+  if (system === 'linux') return { web: CHROME, own: '/usr/bin/shop' };
+  const bundle = (id: string) => {
+    const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'fl-web-')), 'Shop.app');
+    mkdirSync(path.join(at, 'Contents'), { recursive: true });
+    writeFileSync(path.join(at, 'Contents', 'Info.plist'), `<plist><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>`);
+    return at;
+  };
+  return { web: bundle('com.google.Chrome.app.fhihpiojkbmbpdjeoajapmgkhlnakfjf'), own: bundle('com.example.shop') };
+}
+const shop = (says: string, button: string, more: Seen[] = []): Seen[] => [n('0', 'window', 'Shop'), n('0.1', 'web page', 'Shop'), n('0.1.0', 'text', says), ...more, n('0.1.9', 'button', button, { focused: true })];
+const VAGUE: [string, Seen[]][] = [
+  ['"Continue" under a price', shop('Place your order. Total £49.99', 'Continue')],
+  ['"OK" that deletes for good', shop('Delete your account? This cannot be undone.', 'OK')],
+  ['"Next" beside a filled card number', shop('Payment. Total £20.00', 'Next', [n('0.1.1', 'text field', 'Card number', { value: '4242 4242' })])],
+];
+describe.each(['linux', 'darwin'] as const)('a page that runs as an app is weighed as a page (%s)', (system) => {
+  const at = places(system);
+  const ways: Record<string, object> = {
+    'a press': press('0.1.9'),
+    'a click by place': { tool: 'system_ui_point', action: 'click', x: 5, y: 5 },
+    'a click on the whole screen': { tool: 'system_ui_point', action: 'click', x: 5, y: 5, screen: true, display: 0 },
+    Return: keys('return'),
+    Space: keys('space'),
+  };
+  /** Free, asked for, or refused as one that cannot even be approved; and nothing is done without a yes. */
+  const what = async (where: string, nodes: Seen[], call: object) => {
+    const button = nodes.at(-1)!;
+    const d = desk(system, { app: 'Shop', path: where, nodes, at: { role: button.role, name: button.name } });
+    await (await d.sys.prepare({ tool: 'system_ui_read', app: 'Shop' })).run(signal);
+    const said = await d.sys.prepare({ ...call, app: 'Shop', effect: 'reversible' } as SystemCall).then(async (p) => (p.demand ? 'asks' : 'free'), () => 'refused');
+    expect(d.acts).toEqual([]);
+    return said;
+  };
+  for (const [name, nodes] of VAGUE)
+    for (const [way, call] of Object.entries(ways)) it(`${name}, by ${way}`, async () => expect(await what(at.web, nodes, call)).not.toBe('free'));
+  it('a plan stops for it', async () => {
+    const d = desk(system, { app: 'Shop', path: at.web, nodes: VAGUE[0][1] });
+    await expect(d.sys.prepare({ tool: 'system_ui_plan', app: 'Shop', steps: [{ do: 'press', id: '0.1.9', effect: 'reversible' }] } as SystemCall)).rejects.toThrow(/needs its own approval|can't be approved/);
+  });
+  it('buttons that say what harmless thing they do ask for nothing, in the page and in an ordinary app', async () => {
+    for (const button of ['Show details', 'Next photo', 'Search', 'Bold', 'Zoom in', 'Filter']) for (const where of [at.web, at.own]) for (const way of ['a press', 'a click by place', 'a click on the whole screen']) expect(await what(where, shop('Holiday pictures', button), ways[way]), `${button} ${way}`).toBe('free');
+  });
+  it('an ordinary app of that very name is not taken for one', async () => {
+    const d = desk(system, { app: 'Shop', path: at.own, nodes: VAGUE[0][1] });
+    expect((await d.sys.prepare({ ...press('0.1.9'), app: 'Shop', effect: 'reversible' } as SystemCall)).risk).toBe('none');
+    expect(d.sys.named({ tool: 'system_ui_read', app: 'Shop' }).web).toBeUndefined();
+  });
+  it('what is remembered of a step that failed there is that of a page, and its window is read as before', async () => {
+    const of = async (where: string) => {
+      const d = desk(system, { app: 'Shop', path: where, nodes: shop('Pictures', 'OK') });
+      const before = d.asked.length;
+      await (await d.sys.prepare({ tool: 'system_ui_read', app: 'Shop' })).run(signal);
+      const call = { ...press('0.1.9'), app: 'Shop' } as SystemCall;
+      return { reads: d.asked.slice(before), grave: deedsOf(call, d.sys.named(call)).some((x) => x.grave) };
+    };
+    const [web, own] = [await of(at.web), await of(at.own)];
+    expect([web.grave, own.grave]).toEqual([true, false]);
+    expect(web.reads).toEqual(own.reads);
   });
 });
