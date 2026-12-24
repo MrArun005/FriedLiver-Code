@@ -4060,6 +4060,9 @@ export class SystemControl {
         const movedOn = this.platform === 'win' && !this.stale.has(app.pid) && was && (was.role !== plain(c.role ?? 'control', 40) || !same(was.name, plain(c.name ?? '', 120))) ? was : undefined;
         const role = plain(movedOn ? movedOn.role : (c.role ?? 'control'), 40);
         const label = plain(movedOn ? movedOn.name : (c.name ?? ''), 120);
+        // A menu's item is chosen by pressing it: "selected" there it was only marked, the menu stayed open, and it was said
+        // to be done (a file type in a Save dialog, 24 Dec). Weighed, shown and asked for as the press it is.
+        if (p === 'linux' && call.action === 'select' && role === 'menu item') return this.prepareCall({ ...call, action: 'press' });
         // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);

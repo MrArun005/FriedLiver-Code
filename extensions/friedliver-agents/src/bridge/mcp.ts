@@ -59,6 +59,15 @@ const INSTRUCTIONS = {
     '(an app that draws its own interface: a canvas, a game, a remote desktop), read it again with ocr: true, which reads the text on ' +
     'this computer and still gives you text. Take a window\'s screenshot only to see what words cannot say (a drawing, a picture, ' +
     'colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  // Where text cannot be read from a picture (Linux): not offered, so not tried and refused (15 times in 100 tasks).
+  seeNoOcr:
+    'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
+    '(an app that draws its own interface: a canvas, a game, a remote desktop), take a screenshot of its window; else only to see what words cannot say ' +
+    '(a drawing, a picture, colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  // Half of 100 tasks began by listing the apps, and then opened the one the person had named.
+  start:
+    'When the person names the app, or a file or a page and what to open it in, begin with system_open and that name: its answer shows the window, and says so if there is no such app. ' +
+    'List the apps (system_apps) only when you must choose one yourself or cannot find a window.',
   // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
   page:
     'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
@@ -76,11 +85,12 @@ export const LIVE_ENV = 'FRIEDLIVER_LIVE_WRITING';
  * The server's instructions, naming only the kinds of tools this session was offered; the Live panel only for the
  * editor's own chats with it on (an outside client's writes never pass through FriedLiver).
  */
-export function instructionsFor(tools: readonly { name: string }[], livePanel = false): string {
+export function instructionsFor(tools: readonly { name: string }[], livePanel = false, omit: readonly string[] = []): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
-  const see = tools.some((t) => t.name === 'system_ui_read');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_ui_') && APP_HABITS, see && INSTRUCTIONS.see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
+  const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -616,6 +626,8 @@ export const EXTERNAL_TOOLS = TOOLS.filter((t) => t.name.startsWith('browser_'))
 
 /** Tools left out of a session (`omit`, names): system_* this platform lacks or the user turned off, index_* with the index off. */
 export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
+/** In the same list: system_ui_read without its `ocr`, where this platform has none. No tool has this name. */
+export const NO_OCR = 'system_ui_read.ocr';
 
 /**
  * The tools a session is not offered, so tools/list (sent with every session, and counted against the
@@ -627,6 +639,7 @@ export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; s
   const off = new Set<string>(!o.system?.enabled ? SYSTEM_TOOLS : [...unsupportedOn(o.platform), ...SYSTEM_TOOLS.filter((t) => !o.system!.tools[t])]);
   // Checkpoints are for work in apps: with no tool that works in one, there is nothing for them to keep.
   if (!SYSTEM_TOOLS.some((t) => t.startsWith('system_ui_') && !off.has(t))) off.add('task_checkpoint');
+  if (o.platform === 'linux' && !off.has('system_ui_read')) off.add(NO_OCR);
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];
 }
@@ -640,6 +653,11 @@ export function offScreenTools(): string[] {
   return TOOLS.map((t) => t.name).filter((name) => !screenTool(name));
 }
 
+function withoutOcr(t: (typeof TOOLS)[number]): (typeof TOOLS)[number] {
+  const properties = Object.fromEntries(Object.entries((t.inputSchema as { properties: Record<string, object> }).properties).filter(([k]) => k !== 'ocr'));
+  return { ...t, inputSchema: { ...t.inputSchema, properties } as typeof t.inputSchema };
+}
+
 const listed = new Map<string, (typeof TOOLS)[number][]>();
 /** The tools a session is offered: `omit` taken out of TOOLS (or EXTERNAL_TOOLS). The same list object for the same ask. */
 export function toolsFor(omit: readonly string[] = [], external = false): (typeof TOOLS)[number][] {
@@ -650,6 +668,7 @@ export function toolsFor(omit: readonly string[] = [], external = false): (typeo
   if (!tools) {
     const out = new Set(omit);
     tools = base.filter((t) => !out.has(t.name));
+    if (out.has(NO_OCR)) tools = tools.map((t) => (t.name === 'system_ui_read' ? withoutOcr(t) : t));
     if (listed.size > 64) listed.clear();
     listed.set(key, tools);
   }
@@ -703,7 +722,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           protocolVersion: typeof asked === 'string' && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'friedliver', version: '1.0.0' },
-          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1'),
+          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1', omit),
         }),
       };
     }
