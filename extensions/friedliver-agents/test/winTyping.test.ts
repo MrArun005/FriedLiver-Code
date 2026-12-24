@@ -39,7 +39,9 @@ namespace System.Windows.Automation {
 }
 public static class FlUi {
   public static StringBuilder Typed = new StringBuilder(); public static string How = ""; public static int From = 0, Asked = 0, Ms = 0;
-  static IntPtr KeyFocus() { return new IntPtr(5); }
+  /// From so many characters on, no window has the keyboard, though the app still seems to be in front.
+  static int Gone = 9999;
+  static IntPtr KeyFocus() { return Typed.Length >= Gone ? IntPtr.Zero : new IntPtr(5); }
   static string Cls = "MozillaWindowClass"; static uint Owner = 1; static StringBuilder Sends = new StringBuilder();
   static string ClassOf(IntPtr h) { return Cls; }
   static int GetWindowLong(IntPtr h, int i) { return 0; }
@@ -51,10 +53,10 @@ public static class FlUi {
   static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
 ${part('  static IntPtr Addressed(', '  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]')}
   /// By which way it went: to the window itself, or as input for whatever has the keyboard.
-  public static string Way(string cls, uint owner, string text) {
-    Cls = cls; Owner = owner; Sends.Length = 0;
+  public static string Way(string cls, uint owner, string text, int gone) {
+    Cls = cls; Owner = owner; Sends.Length = 0; Gone = gone;
     var got = Try("", 0, 0, text) + "|" + (Sends.Length == 0 ? "input" : Sends.ToString());
-    Cls = "MozillaWindowClass"; Owner = 1;
+    Cls = "MozillaWindowClass"; Owner = 1; Gone = 9999;
     return got.Replace("\\r", "<cr>").Replace("\\n", "<lf>").Replace("\\u00e9", "<e9>");
   }
   static int Sent;
@@ -69,7 +71,7 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
   public static string[] Lines() { return new string[] {
     Try("", 0, 0, "hello"), Try("password", 3, 0, "hello"), Try("password", 0, 0, "hello"), Try("untold", 2, 0, "hello"), Try("none", 0, 0, "hello"),
     Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
-    Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n"), Way("Chrome_WidgetWin_1", 2, "h"), Way("MozillaWindowClass", 1, "h")
+    Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2)
   }; }
 }
 `;
@@ -111,6 +113,8 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       // A window of that kind that is another program's, and any other kind: as input, as before.
       '|h|1||input',
       '|h|1||input',
+      // The keyboard is nowhere for a moment: a text that was addressed does not go on as input, which has no address.
+      '|he|2|the keyboard left its window after 2 characters, so typing stopped|post 5 102 68;send 5 100 e7;send 5 101 e7;post 5 102 65;send 5 100 e7;send 5 101 e7;',
     ]);
   }, 120_000);
 });
