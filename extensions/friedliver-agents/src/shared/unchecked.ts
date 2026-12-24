@@ -63,7 +63,7 @@ const LOOKS = new Set(['system_ui_read', 'system_screenshot_window', 'system_scr
 const ACTS = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
 /** FriedLiver's own words, before the window's (system.ts notConfirmed, preparePlan, prepareType, savedNote). */
 const NOT_SEEN = /^Not (?:confirmed|done)\b|^Stopped at step \d|\bThe window reads the same as before them\b|\bFriedLiver could not find “/;
-const NOT_LOOKED = /\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
+const NOT_LOOKED = /\bnot read back: it ends with Return\b|\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A file by its whole path, on one line, with an extension: what a Save box is given. */
 const FILE = /^(?:\/|[A-Za-z]:\\)[^\r\n]{1,400}\.[A-Za-z0-9]{1,8}$/;
 

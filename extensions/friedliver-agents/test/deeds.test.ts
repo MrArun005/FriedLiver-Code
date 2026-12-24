@@ -365,6 +365,15 @@ describe('a step whose result could not be read', () => {
   });
 });
 
+it('a message sent with Return on the Mac wants a look, and no warning once there was one', () => {
+  const sent = 'Typed 17 characters in Messages, not read back: it ends with Return, which can send it or move on.';
+  const message: Go = [{ ...type('See you at eight\n'), app: 'Messages' } as SystemCall, sent, inMessage()];
+  quiet(message);
+  const turn = newTurn();
+  step(turn, message);
+  expect(unchecked(turn, 'Tell Sam', () => true, 'It is sent.')).toMatch(/your last step in Mail was not looked at/);
+});
+
 describe('a text that came out wrong', () => {
   const WRONG = 'Typed 9 characters in Mail, but read back the field shows “Der Sam,” where “Dear Sam,” was typed (“a” did not arrive): some keys did not arrive as sent. Read the window to see what it holds, then fix only what is wrong before saying it is done.\n\n#0 window';
   it('is not written, until it is', () => {

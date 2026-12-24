@@ -243,9 +243,9 @@ export function deedsOf(call: SystemCall | BrowserCall, seen: Seen): Deed[] {
 const NOT_SEEN = /^Not confirmed\b|\bFriedLiver could not find “|\bsent \d+ requests?, and nothing on it changed\b|\bbut the page changes by itself\b/;
 const SAME_WINDOW = /\bThe window reads the same as before them\b/;
 /** What came of it could not be read: not known to have worked, whoever looks after. */
-const NOT_READ = /\bnot read back\b|\bcould not (?:be )?read\b/;
+const NOT_READ = /\bnot read back\b(?!: it ends with Return)|\bcould not (?:be )?read\b/;
 /** Nobody looked yet: it makes nothing good, and a look tells the agent. */
-const NOT_KNOWN = /\bNobody had read the window before them\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
+const NOT_KNOWN = /\bnot read back: it ends with Return\b|\bNobody had read the window before them\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A stroke that was seen on the picture (system.ts preparePoint). Of a click or a text it proves less: a clock may have ticked. */
 const DREW = /^Drawn, and seen on the picture: /;
 export const seenToChange = (own: string): boolean => DREW.test(own);
@@ -262,7 +262,7 @@ export const cameOutWrong = (text: string): boolean => CAME_OUT_WRONG.test(text.
  * Sent, and nothing said against it (a text that came out wrong is told at once): that is a second try that worked, where
  * nothing is sent, paid or deleted. "Read the window again" is what every such answer ends with where no window comes with it.
  */
-const sentIsEnough = (d: Deed): boolean => !d.grave;
+const sentIsEnough = (d: Deed, own: string): boolean => !d.grave && !(d.kind === 'write' && /\bnot read back\b/.test(own));
 
 /** What a step that answered `text` did, and what it did not, or is not known to have. */
 export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): Outcome {
@@ -290,7 +290,7 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
     if (NOT_SEEN.test(own)) return { did: [], left: unsure(deeds) };
     if (DREW.test(own) && deeds.every((d) => d.kind === 'draw')) return { did: deeds, left: [] };
     if (NOT_READ.test(own)) return { did: [], left: unsure(deeds) };
-    return { did: NOT_KNOWN.test(own) ? deeds.filter(sentIsEnough) : deeds, left: [] };
+    return { did: NOT_KNOWN.test(own) ? deeds.filter((d) => sentIsEnough(d, own)) : deeds, left: [] };
   }
   const all = ofPlan(call.app, call.steps, seen);
   if (/^Not done\b/.test(own)) return { did: [], left: all.flat() };
@@ -311,7 +311,7 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
     else for (const d of deeds) (wrong && d.kind === 'write' ? left : did).push(d);
   });
   if (NOT_READ.test(own) && !stopped) return { did: [], left: [...left, ...unsure(did)] };
-  return { did: NOT_KNOWN.test(own) ? did.filter(sentIsEnough) : did, left };
+  return { did: NOT_KNOWN.test(own) ? did.filter((d) => sentIsEnough(d, own)) : did, left };
 }
 
 const ofWindow = (d: Deed): string => (d.where === undefined ? '' : ((JSON.parse(d.where) as string[])[1] ?? ''));

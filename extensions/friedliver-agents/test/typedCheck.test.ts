@@ -217,10 +217,10 @@ describe('typing on the Mac is read back', () => {
       const said = (await typed(text, {})).split('\n')[0];
       // The words the ledger of what was done knows: not taken for done, and not for failed.
       const { did, left } = outcome({ tool: 'system_ui_type', app: 'Notes', text }, said, { named: () => undefined });
-      return { said, unsure: did.length === 0 && left.length > 0 && left.every((d) => d.unsure) };
+      return { said, written: did.some((d) => d.kind === 'write'), failed: left.some((d) => !d.unsure) };
     };
-    expect(await unread('hello')).toEqual({ said: expect.stringMatching(/^Typed 5 characters in Notes, not read back: the field does not say what it holds, or holds too much to compare\./), unsure: true });
-    expect(await unread('hello\n')).toEqual({ said: expect.stringMatching(/^Typed 6 characters in Notes, not read back: it ends with Return, which can send it or move on\./), unsure: true });
+    expect(await unread('hello')).toEqual({ said: expect.stringMatching(/^Typed 5 characters in Notes, not read back: the field does not say what it holds, or holds too much to compare\./), written: false, failed: false });
+    expect(await unread('hello\n')).toEqual({ said: expect.stringMatching(/^Typed 6 characters in Notes, not read back: it ends with Return, which can send it or move on\./), written: false, failed: false });
     // Its lines were seen in the field all the same: nothing to add.
     expect(await typed('hello\n', { before: '', after: 'hello\n', at: [0, 0] })).toMatch(/^Typed 6 characters in Notes, and read back: the field holds them/);
   });
