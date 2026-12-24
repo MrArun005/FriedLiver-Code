@@ -1018,6 +1018,7 @@ public static class FlUi {
   }
 
   public static string Act(int pid, string id, string action, string value, bool background, string role, string name) {
+    bool invoked = false;
     try {
       var e = Resolve(pid, id);
       if (e == null) return Answer("error", "gone");
@@ -1038,20 +1039,21 @@ public static class FlUi {
         if (!already) System.Threading.Thread.Sleep(120);
       }
       object p;
+      // Pressed, a button may take its window with it (Send) and be gone before it answers: it may have been done.
       if (action == "press") {
         // A menu item that opens a submenu ("Compress to", "Send to") is opened: invoking it can close the whole menu.
         bool submenu = false;
         p = null;
         try { submenu = e.Current.ControlType == ControlType.MenuItem && e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p) && ((ExpandCollapsePattern)p).Current.ExpandCollapseState != ExpandCollapseState.LeafNode; } catch (Exception) { submenu = false; }
         if (submenu) ((ExpandCollapsePattern)p).Expand();
-        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { invoked = true; ((InvokePattern)p).Invoke(); }
         else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) ((TogglePattern)p).Toggle();
         else if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
         else if (e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) ((ExpandCollapsePattern)p).Expand();
         else return Answer("error", "that control does not take this action");
       } else if (action == "select") {
         if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
-        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) { invoked = true; ((InvokePattern)p).Invoke(); }
         else return Answer("error", "that control does not take this action");
       } else if (action == "focus") {
         // Right after the window came forward, Windows may still refuse the focus: a moment, then again.
@@ -1073,7 +1075,7 @@ public static class FlUi {
         return Answer("error", "not an action FriedLiver takes");
       }
       return Answer("ok", true);
-    } catch (Exception x) { return Failed(x); }
+    } catch (Exception x) { return invoked && x is ElementNotAvailableException ? Answer("error", "noreply") : Failed(x); }
   }
 
   /// The file name typed into a Save dialog's "File name", saved exactly as asked: Notepad (and others) add ".txt" to
@@ -6403,7 +6405,7 @@ export class SystemControl {
           }
         } catch (err) {
           const late = i > 0 && /not there any more/.test(String(err)) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
-          if (!late) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
           p = late;
         }
         if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);

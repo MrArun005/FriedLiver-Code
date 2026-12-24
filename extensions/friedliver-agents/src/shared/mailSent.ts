@@ -1,6 +1,6 @@
 // Whether a mail that was asked to be sent was submitted. "Asked to send, not confirmed" is always a safe answer, so only two
-// things say more: the app's own notice ("Message sent") right after the step, standing by itself in the window that sent it
-// and never seen there before; or a new row in Sent with exactly its subject and the time, where Sent had been looked at
+// things say more: the app's own notice ("Message sent", marked as one or with its Undo) right after the step, in the window that
+// sent it and never seen there before; or a new row in Sent with exactly its subject and the time, where Sent had been looked at
 // before the send. A closed window, a mail's words, an old row and the Outbox say nothing. That it was delivered is never
 // known here. Pure: bridgeRequests.ts gives what it read, and looks once more at most; it never sends again to find out.
 import { controlRisk, isMail, sendsByKey } from './appControlMode';
@@ -81,23 +81,29 @@ const inMail = (id: string, roles: ReadonlyMap<string, string>, app: string): bo
   }
   return documents > (isMail(app) ? 0 : 1);
 };
-/** How often a window says, by itself and in so many words, that a mail was sent: with no other words beside it, as a line of a list has. */
+/** What stands beside such a notice, and beside no mail. */
+const BESIDE = /^(undo|view message|dismiss|rückgängig( machen)?|nachricht anzeigen|annuler|afficher le message|deshacer|ver mensaje|annulla|desfazer|ver mensagem|ongedaan maken|元に戻す|撤销)$/iu;
+/**
+ * How often a window says that a mail was sent, in so many words and as the app's own: marked as a status or an alert, or with
+ * an Undo or the like beside it, and no other words. Without one of those it may be what a mail says.
+ */
 export function sentNotices(nodes: readonly Shown[], app = ''): number {
-  const said = nodes.filter((n) => WORDS.test(n.role) && SAYS_SENT.test(plainly(n.name)));
+  const said = nodes.filter((n) => n.id && WORDS.test(n.role) && SAYS_SENT.test(plainly(n.name)));
   if (!said.length) return 0;
   const roles = new Map(nodes.filter((n) => n.id).map((n) => [n.id!, n.role]));
-  const pressed = (id: string): boolean => /^(button|link)$/.test(roles.get(id) ?? '') || (!!id && id.includes('.') && pressed(above(id)));
-  const others = (n: Shown, line: string) => nodes.filter((o) => o.id?.startsWith(`${line}.`) && o.name.trim() && o.name !== n.name && !pressed(o.id));
+  const pressed = (id: string): boolean => /^(button|link)$/.test(roles.get(id) ?? '') || (id.includes('.') && pressed(above(id)));
   const alone = said.filter((n) => {
-    if (!n.id) return true;
-    // The first thing around it that holds other words too: a line of a list, a mail that is open, or the whole page.
-    let line = above(n.id);
-    while (line && !others(n, line).length) line = above(line);
-    const page = !line || /^(web page|window)$/.test(roles.get(line) ?? '');
-    return !inMail(n.id, roles, app) && !others(n, line).some((o) => above(o.id!) === line && WORDS.test(o.role) && !(page && o.role === 'heading'));
+    if (inMail(n.id!, roles, app)) return false;
+    // As far out as it holds these words only.
+    for (let at = n.id!; at; at = above(at)) {
+      const inside = nodes.filter((o) => o.id?.startsWith(`${at}.`) && o.name.trim() && o.name !== n.name);
+      if (inside.some((o) => !pressed(o.id!))) return false;
+      if (/^(status|alert|notification)$/.test(roles.get(at) ?? '') || inside.some((o) => BESIDE.test(plainly(o.name)))) return true;
+    }
+    return false;
   });
   // A name and the text in it are one notice.
-  return new Set(alone.map((n) => (n.id && alone.some((o) => o.id === above(n.id!)) ? above(n.id) : (n.id ?? n.name)))).size;
+  return new Set(alone.map((n) => (alone.some((o) => o.id === above(n.id!)) ? above(n.id!) : n.id))).size;
 }
 
 const partsOf = (title: string): string[] => title.split(/\s+[-–—|·•]\s+/).map(plainly);

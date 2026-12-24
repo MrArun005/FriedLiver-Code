@@ -229,7 +229,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 }
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
-export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', left: readonly Deed[] = []): void {
+export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = '', left: readonly Deed[] = [], ran = true): void {
   if (tool.startsWith('browser_')) target = IN_BROWSER;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
   if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
@@ -247,7 +247,8 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   // A letter or two tried on a control that holds no text: there was nowhere to write it.
   // Any more is wanted somewhere else, in a field that is not known yet.
   if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined, ...(d.where === undefined ? {} : { pick: d.where }) } : d));
-  left = afterError(left, why);
+  // What failed before it was begun (a control that is greyed out, no window) certainly was not done.
+  if (ran) left = afterError(left, why);
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.
