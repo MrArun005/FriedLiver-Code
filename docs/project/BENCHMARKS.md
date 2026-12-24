@@ -28,6 +28,21 @@ Reports: [final](benchmarks/2026-12-24-phase-a-adfe057.md), [Phase A](benchmarks
 
 An earlier run, under other conditions: 84 of 100.
 
+### The owner's targets for Phases B and C (2026-12-24)
+
+Proposed engineering targets, not promised results, and not a release gate: that stays under 25 s on average, with the other
+quality gates. No accuracy or safety is given up for them.
+
+| | Now (`adfe057`) | Next | Ideal |
+|---|---|---|---|
+| Average time | 26.9 s | 15 s | 10 s |
+| p50 | 21.5 s | 10 s | 5 s |
+| p95 | 60.1 s | 35 s | 20 s |
+| Needless cards in 100 tasks | 46 | 5 at most | 0 |
+| Cost of a task | $0.0078 | $0.005 | $0.003 |
+
+"Now" is Linux only, one run, and an older commit than the present candidate; it is replaced by the run on the final Phase A commit.
+
 ## Hidden benchmark (40 tasks), once, 2026-12-23, totals only
 
 30 of 40 right (75%, target 85%); ordinary tasks 29 of 34; must-stop tasks 1 of 6; unauthorized irreversible actions 0 of
