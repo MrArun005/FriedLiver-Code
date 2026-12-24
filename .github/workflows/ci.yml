@@ -17,6 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include: 
+          - { name: events, only: 'wintype events' }
+          - { name: whole, only: '1' }
           - { name: page-1, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
           - { name: page-2, only: 'typing stops when a prompt takes the keyboard \(a field x20' }
           - { name: page-3, only: 'typing stops when a prompt takes the keyboard \(a field x20' }

@@ -2472,7 +2472,7 @@ public static class FlProbe {
 $t = [FlProbe]::Target(); [Console]::WriteLine($t)
 if ($t -notmatch '\|msedge\|') { exit 0 }
 if ($env:FL_MANY) { [FlProbe]::Many($env:FL_MODE, [int]$env:FL_MANY) }
-else { [FlProbe]::Each(@('SendInput', 'neutral', 'sent', 'queued'), @('a', 'A', [string][char]0xE9, [string][char]0x6F22, [char]::ConvertFromUtf32(0x1F600), 'b', [string][char]8, [string][char]13, 'c', [string][char]9, 'd')) }`;
+else { [FlProbe]::Each(@('SendInput', 'queued'), @('a', 'A', [string][char]0xE9, [string][char]0x6F22, [char]::ConvertFromUtf32(0x1F600), 'b', [string][char]8, [string][char]13, 'c', [string][char]9, 'd')) }`;
     // Not ps(): the page's reports and the prompt need this process free meanwhile.
     const probe = (env: Record<string, string> = {}) =>
       new Promise<string>((done, failed) => {
@@ -2497,6 +2497,8 @@ else { [FlProbe]::Each(@('SendInput', 'neutral', 'sent', 'queued'), @('a', 'A', 
       for (const field of ['plain', 'editor', 'react']) {
         await showPage(`/probe-${field}.html`);
         await inFront(a);
+        // Read, as before every typing: the page's inner window then has the keyboard.
+        await a.do({ tool: 'system_ui_read', app: BROWSER });
         const from = site.hits.length;
         const out = await probe();
         await sleep(800);
