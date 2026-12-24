@@ -547,6 +547,39 @@ func isClosedMenus(_ app: AXUIElement, _ element: AXUIElement, _ point: CGPoint)
     return true
 }
 
+/// Probe only (this branch is never merged): what the app answered at a point, when that is a menu's item.
+func noteHit(_ app: AXUIElement, _ element: AXUIElement, _ point: CGPoint) {
+    guard (attribute(element, kAXRoleAttribute as String) as String?) == (kAXMenuItemRole as String) else { return }
+    var lines: [String] = ["HIT at \(point)"]
+    var up: AXUIElement? = element
+    for _ in 0..<16 {
+        guard let current = up else { break }
+        let role: String = attribute(current, kAXRoleAttribute as String) ?? "?"
+        let title: String = attribute(current, kAXTitleAttribute as String) ?? ""
+        let place = rectOf(current).map { "\($0)" } ?? "no place"
+        lines.append("  \(role) | \(title) | \(place)")
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    var owner: pid_t = 0
+    AXUIElementGetPid(app, &owner)
+    let bar: AXUIElement? = attribute(app, kAXMenuBarAttribute as String)
+    lines.append("  bar: \(bar == nil ? "none" : "there"); closed menu's: \(isClosedMenus(app, element, point)); app \(owner)")
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    for window in list {
+        let layer = window[kCGWindowLayer as String] as? Int ?? 0
+        guard let place = boundsOf(window), place.contains(point) else { continue }
+        lines.append("  window of \(window[kCGWindowOwnerPID as String] as? Int ?? 0) layer \(layer) \(place)")
+    }
+    let text = lines.joined(separator: "\n") + "\n"
+    let file = "/tmp/fl-hit.txt"
+    if !FileManager.default.fileExists(atPath: file) { FileManager.default.createFile(atPath: file, contents: nil) }
+    if let handle = FileHandle(forWritingAtPath: file) {
+        handle.seekToEndOfFile()
+        handle.write(text.data(using: .utf8) ?? Data())
+        handle.closeFile()
+    }
+}
+
 /// What is under a point in that app, as describe names it. Asked of the app itself, so it answers even
 /// while another window covers it; the act checks what is really on top.
 func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
@@ -554,6 +587,7 @@ func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else {
         return Under(role: "", name: "", area: true, secure: false)
     }
+    noteHit(app, element, point)
     // Asked again, since what is really there may then be named; still a closed menu's: nothing is.
     for _ in 0..<3 where isClosedMenus(app, element, point) {
         usleep(80_000)

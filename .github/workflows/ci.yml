@@ -284,7 +284,7 @@ jobs:
       # Everything the scenario uses is installed, and opened once and quit, here: before the recording starts, so its
       # first-launch checks (Gatekeeper, first-run windows) are not in the video.
       - name: Apps for the owner's scenario (macOS)
-        if: always() && runner.os == 'macOS' && !inputs.coverage_only
+        if: always() && runner.os == 'macOS'
         continue-on-error: true
         run: |
           command -v ffmpeg || brew install ffmpeg
@@ -319,11 +319,11 @@ jobs:
           }
           Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | ForEach-Object { $_.BaseName }
       - name: The Companion, for the scenario's voice (macOS)
-        if: always() && runner.os == 'macOS' && !inputs.coverage_only
+        if: always() && runner.os == 'macOS'
         working-directory: companion-app
         run: scripts/bundle.sh
       - name: The owner's scenario
-        if: always() && runner.os != 'Linux' && !inputs.coverage_only
+        if: always() && runner.os == 'macOS'
         timeout-minutes: 60
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -338,8 +338,11 @@ jobs:
           # Its own install: the step that installs it may not have run (these run whatever came before).
           npm ci
           npx vitest run test/scenario.test.ts
+      - name: What the points were
+        if: always() && runner.os == 'macOS'
+        run: cat /tmp/fl-hit.txt || true
       - name: The owner's scenario, recorded
-        if: always() && runner.os != 'Linux' && !inputs.coverage_only
+        if: always() && runner.os == 'macOS'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scenario-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
