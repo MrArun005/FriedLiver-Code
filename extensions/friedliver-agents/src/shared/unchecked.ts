@@ -2,7 +2,7 @@
 // not confirmed, or that nobody looked at after, stays open until a look at the window; a turn that ends with one open
 // is told so once, in a line, and can check and go on (host/core.ts). Pure: the host keeps one for each turn.
 
-import { cameOutWrong, isKept, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed, type Seen } from './deeds';
+import { cameOutWrong, isCopy, isKept, isLookedAt, isShown, isSoft, isWritten, makesGood, sameSave, passedBy, plainName, sayDeed, seenToChange, withFailed, without, type Deed, type Seen } from './deeds';
 
 export interface TurnCheck {
   /** The turn worked in an app or on a page of the person's own. */
@@ -69,6 +69,8 @@ const LOOKS = new Set(['system_ui_read', 'system_screenshot_window', 'system_scr
 const ACTS = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
 /** FriedLiver's own words, before the window's (system.ts notConfirmed, preparePlan, prepareType, savedNote). */
 const NOT_SEEN = /^Not (?:confirmed|done)\b|^Stopped at step \d|\bThe window reads the same as before them\b|\bFriedLiver could not find “/;
+/** A plan that stopped because what came was not what the agent expected: something did change, unless it says otherwise. */
+const CAME_OTHERWISE = /^Stopped at step \d+ of \d+ \((?:(?!changed nothing)[^():])*\): after “/;
 const NOT_LOOKED = /\bnot read back: it ends with Return\b|\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A file by its whole path, on one line, with an extension: what a Save box is given. */
 const FILE = /^(?:\/|[A-Za-z]:\\)[^\r\n]{1,400}\.[A-Za-z0-9]{1,8}$/;
@@ -150,7 +152,9 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     if (seen || (NOT_LOOKED.test(said) && !seenToChange(said))) {
       // One that failed there and was done again since (a stroke, a click at a point) waits for a look, like any such step.
       if (seen || !open?.seen || (open.failed && open.target === s.target && !!open.deeds?.length && open.deeds.every((d) => s.sent?.some((o) => o.kind === d.kind && o.what === d.what)))) turn.open = { target: s.target, seen };
-      if (seen) turn.still = s.target;
+      // The line it makes is of the last step there: another one was done since, or it is one that shows nothing when it works.
+      if (seen && !CAME_OTHERWISE.test(said) && !(s.sent?.length && s.sent.every(isCopy))) turn.still = s.target;
+      else if (!seen && s.sent?.length && turn.still === s.target) delete turn.still;
       return;
     }
     if (turn.still === s.target) delete turn.still;
@@ -161,6 +165,8 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     if ((s.tool === 'system_apps' || s.tool === 'system_open') && !open?.seen) delete turn.open;
     return;
   }
+  // A harmless step that failed: its answer said so, and now its app was looked at. Asking at the end says nothing new.
+  if (LOOKS.has(s.tool)) turn.undone = turn.undone?.filter((d) => !(isLookedAt(d) && (s.tool === 'system_screen' || oneApp(d.app, s.target))));
   // A look does not do what failed; a later step that worked may have.
   if (open?.failed && LOOKS.has(s.tool)) return;
   // Looked at, or a later step confirmed. What was seen not to work wants a look at that same app.
@@ -184,7 +190,7 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   if (tool === 'system_ui_plan' && turn.undone && left.length > 1) turn.undone = passedBy(turn.undone, left);
   // A letter or two tried on a control that holds no text: there was nowhere to write it.
   // Any more is wanted somewhere else, in a field that is not known yet.
-  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined } : d));
+  if (/that control does not take this action/.test(why)) left = left.filter((d) => d.kind !== 'write' || d.what.length > 5).map((d) => (d.kind === 'write' && !d.grave ? { ...d, field: undefined, where: undefined, around: undefined, pick: true as const } : d));
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return undo(turn, left);
   delete turn.shown;
   // What FriedLiver itself held back is told of as refused, and is not pushed again.

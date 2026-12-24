@@ -181,6 +181,32 @@ describe('typing on Windows is read back', () => {
     expect(calls.filter((c) => c.call === 'PtRetype')).toHaveLength(1);
   });
 
+  it('an editor that never gives its text (VS Code: "" before and after): not read, and no key is said to be lost', async () => {
+    // As in the owner's scenario on Windows (CI 51606027204): both parts arrived, and the file held all of it.
+    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '', settable: true }) }, () => '');
+    const type = async (text: string) => (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text })).run(signal);
+    expect(await type('<html>\n<body>\n')).toMatch(/not read back: it ends with Return/);
+    const said = await type('</body>\n</html>');
+    expect(said).toMatch(/^Typed 15 characters in notepad, not read back: the field does not say what it holds/);
+    expect(said).not.toContain('did not arrive');
+    // Lines were typed there: one more line is no different.
+    expect(await type('the end')).toMatch(/not read back/);
+  });
+
+  it('a field that has said what it holds, or that no lines were typed in, and is empty after typing: the text is lost, and said so', async () => {
+    let back = { before: '', after: 'a\nb' };
+    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', ...back, settable: false }) }, () => '');
+    const type = async (text: string) => (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text })).run(signal);
+    expect(await type('a\nb')).toMatch(/read back: the field holds them/);
+    back = { before: '', after: '' };
+    expect(await type('c\nd')).toMatch(/^Typed 3 characters in notepad, but read back the field shows nothing where /);
+    const fresh = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '', settable: false }) }, () => '');
+    expect(await (await fresh.sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Sam' })).run(signal)).toMatch(/but read back the field shows nothing/);
+    // A text box's own messages put it in whole: "" after them is what it holds.
+    const box = notepad({ PtType: () => ({ ok: true, via: 'message', before: '', after: '', settable: false }) }, () => '');
+    expect(await (await box.sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'a\nb' })).run(signal)).toMatch(/but read back the field shows nothing/);
+  });
+
   it('a field that could not be read (no value, or too long) is said not to be read back', async () => {
     const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: null, after: null, settable: false }) }, () => 'Notes of before, and Hello from Maya');
     expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal)).toMatch(/^Typed 15 characters in notepad, not read back: the field does not say what it holds, or holds too much to compare\. Take a new screenshot/);

@@ -40,6 +40,8 @@ export interface Deed {
   at?: number;
   /** The field's own name, for a text. */
   field?: string;
+  /** The control takes no text (a list to choose from): choosing what is called so does the same. */
+  pick?: true;
   /** The same step as the deed before it. */
   joined?: true;
   /** It was sent, and is not known to have worked. */
@@ -324,6 +326,7 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
 const ofWindow = (d: Deed): string => (d.where === undefined ? '' : ((JSON.parse(d.where) as string[])[1] ?? ''));
 /** Whether `done` does what `failed` was to do. For what is `grave`, where that is not known, it does not. */
 export function makesGood(done: Deed, failed: Deed): boolean {
+  if (failed.pick && !failed.grave && !done.grave && done.kind === 'press') return oneName(done.app, failed.app) && done.what.replace(/^\w+: /, '') === failed.what;
   if (done.kind !== failed.kind) return false;
   if (failed.grave || done.grave) {
     if (appOf(done.app) !== appOf(failed.app)) return false;
@@ -377,6 +380,7 @@ export function isWritten(failed: Deed, done: readonly Deed[]): boolean {
     return sofar === all;
   });
 }
+const LABELS = /^(text|static text|label)$/;
 const spaced = (t: string): string => t.normalize('NFC').replace(/\s+/g, ' ').trim();
 /**
  * Whether the window it was for shows that text: whole, as what that very field holds; or, in a document, each of its lines
@@ -385,9 +389,11 @@ const spaced = (t: string): string => t.normalize('NFC').replace(/\s+/g, ' ').tr
 export function isShown(failed: Deed, app: string, seen: Seen): boolean {
   if (!oneName(app, failed.app) || seen.title === undefined || failed.title === undefined || titled(seen.title) !== failed.title) return false;
   const all = seen.texts?.() ?? [];
+  // A page's label says the field's name beside it, and holds nothing itself.
+  const fields = all.filter((n) => same(n.name) === failed.field && !(n.value === undefined && LABELS.test(n.role)));
   const lines = failed.what.split(/\n+/).map(spaced).filter(Boolean);
   if (!lines.length) return false;
-  if (failed.field && all.filter((n) => same(n.name) === failed.field).length === 1 && all.some((n) => same(n.name) === failed.field && spaced(n.value ?? '') === spaced(failed.what) && (n.lines ?? 1) === (failed.what.split('\n').length))) return true;
+  if (failed.field && fields.length === 1 && spaced(fields[0].value ?? '') === spaced(failed.what) && (fields[0].lines ?? 1) === failed.what.split('\n').length) return true;
   const inLines = all.filter((n) => /^(text|paragraph|heading|static text|document text|label)$/.test(n.role)).map((n) => spaced(n.name || n.value || ''));
   return bare(failed.what).length >= 12 && lines.every((l) => inLines.includes(l));
 }
@@ -395,6 +401,10 @@ export function isShown(failed: Deed, app: string, seen: Seen): boolean {
 export const sameSave = (a: Deed, b: Deed): boolean => a.kind === 'save' && b.kind === 'save' && !a.dialog && oneName(a.app, b.app) && a.title !== undefined && a.title === b.title;
 /** Kept till the end, for the agent alone or for the person too. A few letters, not known where, were mostly typed again. */
 export const isSoft = (d: Deed): boolean => !d.grave && (!!d.soft || (d.kind === 'write' && (!d.what || (!d.field && bare(d.what).length < 6))));
+/** A copy: no window shows it, whether it worked or not. */
+export const isCopy = (d: Deed): boolean => d.kind === 'keys' && /^(ctrl|cmd)\+c$/.test(d.what);
+/** What a look at its app settles: the step's own answer said that it failed, and there is something of it to see. */
+export const isLookedAt = (d: Deed): boolean => isSoft(d) && !!d.app && d.kind !== 'keys';
 /** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
 export const isKept = (d: Deed): boolean => !!d.grave || d.kind === 'save' || (!d.unsure && (d.kind === 'write' || !!d.soft));
 

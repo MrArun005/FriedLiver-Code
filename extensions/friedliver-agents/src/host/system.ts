@@ -6664,7 +6664,7 @@ export class SystemControl {
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
-        const back = await this.typedBack(app, call, typed, signal);
+        const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`);
         const wrong = (why: string): string => {
           hooks?.failed?.(why);
           return why;
@@ -6690,7 +6690,8 @@ export class SystemControl {
         }
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
         const result = await this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
-          const why = own(nodes);
+          // The window's read of it says as little.
+          const why = back.hidden && allEmpty(nodes) ? undefined : own(nodes);
           if (why) hooks?.failed?.(`${did} ${why}`);
           return why;
         } : undefined, typed.drew === true);
@@ -6706,11 +6707,18 @@ export class SystemControl {
    * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
    * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
    */
-  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal): Promise<{ note: string; wrong?: string; unread?: string }> {
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal, field: string): Promise<{ note: string; wrong?: string; unread?: string; hidden?: true }> {
     let check = checkTyped(reply.before, reply.after, call.text, reply.at);
+    // An editor that keeps its text from other programs (VS Code, until a screen reader is set) says "" before and after,
+    // whatever is in it: that is not read, and no sign that keys were lost. Only where lines were typed, which no one-line
+    // field takes, and never in a field that has once said what it held.
+    if (reply.before || reply.after) this.tells.add(field);
+    if (/[\r\n]./.test(call.text)) this.tookLines.add(field);
+    const hidden = check.kind === 'wrong' && reply.before === '' && reply.after === '' && reply.via !== 'message' && !this.tells.has(field) && this.tookLines.has(field);
+    if (hidden) check = { kind: 'unknown' };
     const sent = /[\r\n]$/.test(call.text) ? 'it ends with Return, which can send it or move on' : '';
     // The Linux helper says itself what it could not read.
-    if (check.kind === 'unknown') return { note: '', ...(this.platform === 'linux' ? {} : { unread: sent || 'the field does not say what it holds, or holds too much to compare' }) };
+    if (check.kind === 'unknown') return { note: '', ...(hidden ? { hidden: true as const } : {}), ...(this.platform === 'linux' ? {} : { unread: sent || 'the field does not say what it holds, or holds too much to compare' }) };
     if (check.kind === 'ok') return { note: ', and read back: the field holds them' };
     if (check.kind === 'rewritten') return { note: wroteItsWay(reply.after!.length <= 160 ? reply.after! : check.landed) };
     // Typed as keys, a Return at the end can send the text or move on (an address bar, a chat, a terminal): what is there
@@ -6734,6 +6742,10 @@ export class SystemControl {
     this.expireObservations('the window changed after the last step', app.pid);
     return { note: '', wrong: `Typed ${call.text.length} characters in ${app.name}, but read back the field shows ${landed} where ${quote(plain(call.text, 160), 160)} was typed${lost}: some keys did not arrive as sent. Read the window to see what it holds, then fix only what is wrong before saying it is done.` };
   }
+
+  /** Fields that have said what they hold, and those that lines were typed into, by app and place. */
+  private readonly tells = new Set<string>();
+  private readonly tookLines = new Set<string>();
 
   // ---- Undo last action (shared/appUndo.ts) ----
 

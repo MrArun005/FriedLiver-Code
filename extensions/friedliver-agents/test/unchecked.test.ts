@@ -9,6 +9,7 @@ import type { AgentCore } from '../src/host/core';
 import type { Prepared } from '../src/host/system';
 import type { SystemCall } from '../src/bridge/protocol';
 import type { BridgeItem } from '../src/shared/model';
+import { deedsOf, outcome, type Seen } from '../src/shared/deeds';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { admits, newTurn, noteFailed, noteStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
@@ -23,6 +24,92 @@ const after = (...steps: DoneStep[]) => {
 const NOTHING = 'Not confirmed: Pressed Ctrl+S in Sheet, but nothing in Sheet\'s window changed afterwards, so it may not have worked. Read the window again to check before the next step.';
 const CLICKED = 'Done: Click an unnamed area at (3, 4) in Sheet. Take a new screenshot (system_screenshot_window) before the next step: what is on screen has likely changed.';
 const FINE = 'Pressed Ctrl+S in Sheet. Sheet\'s window now (up to date: act on these ids without reading it again):\n\n#0.1 text "Take a new screenshot. Not confirmed: x"';
+
+/** What the 100 tasks of 24 Dec (319d08d) still warned of though all was right, each with the nearest that is not. */
+describe('no warning of what was put right, or shows nothing when it works', () => {
+  const nodes = [
+    { id: '0', role: 'window', name: 'Order' }, { id: '0.1', role: 'text', name: 'Quantity' }, { id: '0.2', role: 'stepper', name: 'Quantity', value: '1' }, { id: '0.3', role: 'button', name: 'Circles' },
+    { id: '0.4', role: 'combo box', name: 'Type' }, { id: '0.5', role: 'menu item', name: 'Spreadsheet (.ods)' }, { id: '0.6', role: 'menu item', name: 'Text (.txt)' }, { id: '0.7', role: 'button', name: 'Send' },
+  ];
+  const seen = (all: typeof nodes = nodes): Seen => ({ named: (id) => all.find((x) => x.id === id), place: () => '', around: () => 'x', title: 'Order', texts: () => all });
+  const act = (id: string, action: 'press' | 'set_value' | 'focus', value = ''): SystemCall => ({ tool: 'system_ui_act', app: 'Sheet', id, ...(action === 'set_value' ? { action, value } : { action }) });
+  const keys = (k: string): SystemCall => ({ tool: 'system_ui_keys', app: 'Sheet', keys: k });
+  const does = (turn: ReturnType<typeof newTurn>, call: SystemCall, text: string, as = seen()) => noteStep(turn, { ...step(call.tool, text), ...outcome(call, text, as), seen: as });
+  const fails = (turn: ReturnType<typeof newTurn>, call: SystemCall, why: string) => noteFailed(turn, call.tool, 'app:Sheet', why, '', deedsOf(call, seen()));
+  const look = (turn: ReturnType<typeof newTurn>, target = 'app:Sheet') => noteStep(turn, step('system_ui_read', 'What the window shows', { target }));
+  const DONE = 'Done: it. Sheet\'s window now:\n\nx';
+  const NO_CHANGE = 'Not confirmed: Pressed it in Sheet, but nothing in Sheet\'s window changed afterwards, so it may not have worked.';
+  const asked = (turn: ReturnType<typeof newTurn>) => unchecked(turn, 'Do it', () => true, 'All done, it is saved.');
+
+  it('a field that is found to hold the text after all, with a label of its name beside it; not one that holds another', () => {
+    for (const [value, line] of [['2', undefined], ['1', 'FriedLiver could not confirm these steps: writing 1 character in Sheet.']] as const) {
+      const turn = newTurn();
+      fails(turn, act('0.2', 'set_value', '2'), 'The app did not take it: the field does not hold that text after it was typed');
+      does(turn, keys('down'), DONE, seen(nodes.map((x) => (x.id === '0.2' ? { ...x, value } : x))));
+      expect(notDoneLine(turn), value).toBe(line);
+    }
+    // Two fields of that name: which one it was is not known.
+    const two = newTurn();
+    fails(two, act('0.2', 'set_value', '2'), 'the field does not hold that text after it was typed');
+    does(two, keys('down'), DONE, seen([...nodes, { id: '0.9', role: 'stepper', name: 'Quantity', value: '2' }]));
+    expect(notDoneLine(two)).toMatch(/could not confirm/);
+  });
+
+  it('what a list did not take as text, chosen from it; not another choice, nor a text that a field lost', () => {
+    const REFUSED = 'The app did not take it: that control does not take this action';
+    const turn = newTurn();
+    fails(turn, act('0.4', 'set_value', 'Spreadsheet (.ods)'), REFUSED);
+    does(turn, act('0.6', 'press'), DONE);
+    expect(notDoneLine(turn)).toMatch(/could not confirm these steps: writing 18 characters/);
+    does(turn, act('0.5', 'press'), DONE);
+    expect(notDoneLine(turn)).toBeUndefined();
+    const lost = newTurn();
+    fails(lost, act('0.4', 'set_value', 'Spreadsheet (.ods)'), 'the field does not hold that text after it was typed');
+    does(lost, act('0.5', 'press'), DONE);
+    expect(notDoneLine(lost)).toMatch(/could not confirm/);
+  });
+
+  it('"no change after the last step": only while it is the last one, and not of a copy or of a plan that found something else', () => {
+    const still = (...all: [SystemCall, string][]) => {
+      const turn = newTurn();
+      for (const [call, text] of all) does(turn, call, text);
+      return notDoneLine(turn);
+    };
+    const clicked: [SystemCall, string] = [{ tool: 'system_ui_point', app: 'Sheet', action: 'click', x: 3, y: 4 }, CLICKED];
+    expect(still([act('0.3', 'press'), NO_CHANGE])).toMatch(/saw no change after the last step in Sheet/);
+    expect(still([act('0.3', 'press'), NO_CHANGE], clicked)).toBeUndefined();
+    expect(still(clicked, [act('0.3', 'press'), NO_CHANGE])).toMatch(/saw no change/);
+    expect(still([keys('ctrl+c'), NO_CHANGE])).toBeUndefined();
+    expect(still([keys('ctrl+v'), NO_CHANGE])).toMatch(/saw no change/);
+    const plan: SystemCall = { tool: 'system_ui_plan', app: 'Sheet', steps: [{ do: 'set_value', id: '0.2', value: '2' }, { do: 'press', id: '0.3' }] };
+    expect(still([plan, 'Stopped at step 2 of 3 (steps 1–1 were done): after “Press button “Search””, the window shows no control “Search”.\n\nx'])).toBeUndefined();
+    expect(still([plan, 'Stopped at step 2 of 3 (steps 1–1 were done; step 1 changed nothing FriedLiver could see): after “Press button “Search””, the window shows no control “Search”.\n\nx'])).toMatch(/saw no change/);
+    // A save that showed nothing is told of, whatever was clicked after it.
+    expect(still([keys('ctrl+s'), NO_CHANGE], clicked)).toMatch(/could not confirm these steps: saving in Sheet/);
+  });
+
+  it('a harmless step that failed is not asked about again once its app was looked at; with no look, or only at another app, it is', () => {
+    const TIME = 'The app did not answer in time, so it may have been done or not.';
+    const after = (...looks: string[]) => {
+      const turn = newTurn();
+      fails(turn, act('0.3', 'press'), TIME);
+      for (const l of looks) look(turn, l);
+      does(turn, act('0.5', 'press'), DONE);
+      return asked(turn);
+    };
+    expect(after('app:Sheet')).toBeUndefined();
+    expect(after()).toMatch(/a step failed/);
+    expect(after('app:Other')).toMatch(/a step failed/);
+    // What sends, a whole text, a save, and a copy (which no window shows) are asked about all the same.
+    for (const [call, say] of [[act('0.7', 'press'), /a press \(#0\.7\)/], [act('0.2', 'set_value', 'Dear Sam, hello'), /writing 15 characters/], [keys('ctrl+s'), /saving/], [keys('ctrl+c'), /pressing ctrl\+c/]] as const) {
+      const turn = newTurn();
+      fails(turn, call, TIME);
+      look(turn);
+      does(turn, act('0.5', 'press'), DONE);
+      expect(asked(turn), String(say)).toMatch(say);
+    }
+  });
+});
 
 describe('what is still open when the turn ends', () => {
   it('a step that was not confirmed, or that nobody looked at; nothing when all was', () => {
