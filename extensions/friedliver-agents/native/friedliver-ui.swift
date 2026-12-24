@@ -550,19 +550,32 @@ func focusedPid() -> pid_t? {
     return AXUIElementGetPid(focused, &owner) == .success ? owner : nil
 }
 
-/// The ordinary window on top of all others, by the window server: always as it is now, whatever an app answers.
-func topWindow() -> (owner: pid_t, number: Int)? {
-    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-          let top = list.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && (($0[kCGWindowAlpha as String] as? Double) ?? 1) > 0 }),
-          let owner = top[kCGWindowOwnerPID as String] as? Int, let number = top[kCGWindowNumber as String] as? Int else { return nil }
-    return (pid_t(owner), number)
+/// The ordinary windows on screen, front to back, by the window server: always as it is now, whatever an app answers.
+func windowsInOrder() -> [(owner: pid_t, number: Int)] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { one in
+        guard (one[kCGWindowLayer as String] as? Int) == 0, ((one[kCGWindowAlpha as String] as? Double) ?? 1) > 0,
+              let owner = one[kCGWindowOwnerPID as String] as? Int, let number = one[kCGWindowNumber as String] as? Int else { return nil }
+        return (pid_t(owner), number)
+    }
+}
+
+/// The app's own window that is on top of all others, leaving out what the app draws over it without calling it a window
+/// (the box Finder edits a name in). Nil when another app's window is on top.
+func ownTopWindow(_ app: AXUIElement, _ pid: pid_t) -> Int? {
+    let own = Set(((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) })
+    for window in windowsInOrder() {
+        if window.owner != pid { return nil }
+        if own.contains(window.number) { return window.number }
+    }
+    return nil
 }
 
 /// The app is in front. Accessibility says which app has the keyboard; while Finder edits a name it can say none, and then
 /// the workspace and the window server must both say it is this one. Another app named by Accessibility is always believed.
 func isFront(_ pid: pid_t) -> Bool {
     if let focused = focusedPid() { return focused == pid }
-    return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && topWindow()?.owner == pid
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && windowsInOrder().first?.owner == pid
 }
 
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
@@ -978,8 +991,8 @@ func raisePinned() {
     // server has this one on top of all.
     if let field: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), takesText(field),
        let holder: AXUIElement = attribute(field, kAXWindowAttribute as String), CFEqual(holder, pinned) { return }
-    if focused == nil, let top = topWindow(), top.owner == pid, top.number == pinnedNow { return }
-    movedFirst += " after its window was raised (\(focused == nil ? "no window" : "another window") was focused)"
+    if focused == nil, let top = ownTopWindow(app, pid), top == pinnedNow { return }
+    movedFirst += " after its window was raised (\(focused == nil ? "no window" : "another window") was focused; on top \(windowsInOrder().prefix(3).map { "\($0.owner == pid ? "its" : "another app's") \($0.number)" }.joined(separator: ", ")); wanted \(pinnedNow ?? 0); the keyboard was in \((attribute(app, kAXFocusedUIElementAttribute as String) as AXUIElement?).map { roleWord($0) } ?? "nothing"))"
     AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
     usleep(150_000)

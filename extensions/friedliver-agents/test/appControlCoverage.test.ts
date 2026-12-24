@@ -79,6 +79,13 @@ const OUT = process.env.FRIEDLIVER_COVERAGE_DIR ?? path.join(os.tmpdir(), 'app-c
 /** ci.yml's coverage_only input: "1" (or unset) runs every task, anything else is a regex of "group task" to run. */
 const ONLY = process.env.FRIEDLIVER_COVERAGE_ONLY ?? '';
 const PICK = ONLY && ONLY !== '1' ? new RegExp(ONLY, 'i') : undefined;
+/**
+ * On a person's own Mac (test/local/mac-check.sh sets this): only the tasks named here, which touch nothing but what the
+ * suite itself makes, no video, and nothing in the log of what else is open or was notified. Anywhere but on CI the suite
+ * runs in no other way on a Mac: its other tasks quit apps, change settings and close windows.
+ */
+const OWN = MAC && process.env.FRIEDLIVER_COVERAGE_OWN_MAC === '1';
+const OWN_TASKS = new Set(['read a notification the test posts, then dismiss it', 'click a notification (it opens what posted it)', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', 'new folder, named', 'rename a file']);
 
 interface Node {
   id: string;
@@ -117,7 +124,8 @@ class Agent {
     readonly name: string,
   ) {}
   log(s: string) {
-    console.log(`[${this.name}] ${s}`);
+    // On a person's own Mac, the first line alone: what follows can be other windows and other people's notifications.
+    console.log(`[${this.name}] ${OWN ? s.split('\n')[0].slice(0, 160) : s}`);
   }
   /**
    * One call: the card (text, risk), checked against `risk` when given, then run. The person says yes only to what the task
@@ -641,6 +649,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   let skipAll = '';
 
   beforeAll(async () => {
+    if (MAC && !process.env.CI && !OWN) throw new Error('On a Mac of your own, run test/local/mac-check.sh: the whole suite is for CI\'s Mac.');
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-coverage-')));
     let uiHelper: string | undefined;
     if (MAC) {
@@ -672,7 +681,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       } catch (err) {
         console.log(`::warning::system_screen failed before the tasks: ${String(err).slice(0, 300)}`);
       }
-      await startVideo();
+      if (!OWN) await startVideo();
     }
   }, 1_200_000);
 
@@ -725,7 +734,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   });
 
   function task(group: string, name: string, run: (a: Agent) => Promise<string | void>, close: string[] = [], after?: () => unknown) {
-    if (PICK && !PICK.test(`${group} ${name}`)) return it.skip(name, () => {});
+    if ((PICK && !PICK.test(`${group} ${name}`)) || (OWN && !OWN_TASKS.has(name))) return it.skip(name, () => {});
     if (LINUX && !LINUX_TASKS.has(name)) {
       if (!ON) return it.skip(name, () => {});
       // Reported, not hidden: the row says it was not tried on Linux and why.
@@ -1537,6 +1546,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: BROWSER, text: up });
+      a.log(`with the path typed: ${(await a.do({ tool: 'system_ui_read', app: BROWSER })).split('\n').slice(0, 60).join('\n')}`);
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' }, 'send');
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
@@ -1654,7 +1664,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       const asked = () => site.hits.filter((h) => h === 'page/canvas.html').length;
       const before = asked();
       site.hits.splice(0, site.hits.length, ...site.hits.filter((h) => h !== 'click' && h !== 'pay'));
-      execFileSync('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-'))}`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', site.url('/canvas.html')]);
+// Started as browserShop.test.ts starts it: `open` waits for ever behind macOS's question about a new app.
+      spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [`--user-data-dir=${mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-'))}`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', site.url('/canvas.html')], { stdio: 'ignore', detached: true }).unref();
       if ((await until(asked, (n) => n > before, 60_000)) <= before) throw new Error('Chrome did not ask for the page within 60 s');
       await sleep(5000);
       return ocrCanvas('Google Chrome')(a);
@@ -1706,7 +1717,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const all = await a.read(host);
     const hit = all.find((n) => `${n.name} ${n.value ?? ''}`.includes(words));
     if (!hit) {
-      a.log(`${host}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
+      if (!OWN) a.log(`${host}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
       throw new Error(`the banner is on screen, but ${host}'s outline does not have it`);
     }
     // Dismissing it: its Close (or Dismiss) button, which shows once the pointer is over the banner.
