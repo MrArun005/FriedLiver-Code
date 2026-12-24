@@ -13,10 +13,21 @@
 const vad = require('./vad');
 
 const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
-/** The quiet that ends a stretch. Short, since she must be silent within a second of the word. */
-const PAUSE_MS = 200;
+/**
+ * After this much quiet the words so far are looked at: short, since she must be silent within a second of the word.
+ * When the speech goes on, the whole is looked at again at the next quiet; a "stop" or "wait" found in the first part
+ * counts all the same while she speaks (what goes on may be what is left of her own voice). Else only the whole counts:
+ * "Stop" may have been the start of "Stop the music".
+ */
+const PAUSE_MS = 100;
+/** After this much quiet the stretch is over: what comes next is not part of it. */
+const END_MS = 350;
+/** All cores but one, at most 4: a look is short, and the person waits for it. */
+const threads = (cpus = require('os').cpus().length) => Math.max(1, Math.min(4, cpus - 1));
 /** Shorter than this cannot be "stop" (a click). */
 const MIN_MS = 120;
+/** Speech shorter than this may be the start of a word (the "s" of "stop"): looked at only when it is over. */
+const WORD_MS = 220;
 /** At most this much is transcribed at once: the last of the stretch. */
 const MAX_MS = 2500;
 /** Speech with no pause is looked at again after this much more of it: less than MAX_MS, so no word falls between two. */
@@ -28,7 +39,8 @@ const fold = (s) => String(s == null ? '' : s).replace(/[‘’]/g, "'").toLower
 const words = (s) => fold(s).replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean);
 
 /** Words around one of these that do not change it: "okay stop", "no, cancel that please", "Maya, stop". */
-const AROUND = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'eh', 'oh', 'okay', 'ok', 'no', 'nope', 'please', 'now', 'hey', 'actually', 'just', 'right', 'oops', 'maya']);
+const AROUND = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'eh', 'oh', 'okay', 'ok', 'no', 'nope', 'please', 'now', 'hey', 'actually', 'just', 'right', 'oops', 'maya',
+  'mya', 'maia']); // her name as whisper base.en wrote it on spoken clips
 /** As the editor's isStopPhrase (shared/voice.ts STOPS): both must agree what a stop is (test/ears.js compares). */
 const STOPS = new Set(['stop', 'cancel', 'abort', 'halt', 'stop it', 'stop that', 'stop this', 'stop everything', 'stop working', 'cancel it', 'cancel that', 'cancel this', 'cancel everything', 'never mind', 'nevermind',
   // Said to a voice that talks: they only ever end something.
@@ -53,7 +65,8 @@ function clauseMeans(clause) {
  * the music"). `only`: a stop too only when nothing else was said with it (what follows it is a request, main.js).
  */
 function controlWord(text, only = false) {
-  const clauses = String(text == null ? '' : text).split(/[.!?;,…\n]+|\s[-–—]\s/).filter((c) => words(c).some((w) => !AROUND.has(w)));
+  // "My a stop": "Maya, stop", as whisper base.en wrote it on 3 of 12 spoken clips.
+  const clauses = String(text == null ? '' : text).replace(/^\s*my a(?=\s)/i, 'Maya').split(/[.!?;,…\n]+|\s[-–—]\s/).filter((c) => words(c).some((w) => !AROUND.has(w)));
   const means = clauses.map(clauseMeans);
   if (!only && means.includes('stop')) return 'stop';
   if (!means.length || means.some((m) => m !== means[0])) return null;
@@ -107,6 +120,9 @@ class HerVoice {
     this.pieces = this.pieces.filter((p) => p.end > this.now() - KEEP_MS);
   }
 
+  /** Whether her sound may be in the microphone now. */
+  talking() { return this.now() < this.until + LAG_MS; }
+
   cut() { this.until = 0; const now = this.now(); for (const p of this.pieces) p.end = Math.min(p.end, now); }
 
   /**
@@ -141,8 +157,9 @@ class HerVoice {
  * at }) for a word taken: `wordEndAt` is when the sound of it ended, by this clock. onDropped(why, text) tells the bench.
  */
 class ControlEars {
-  constructor({ transcribe, onControl, allowed = () => true, her = null, onFailure = () => {}, onDropped = () => {}, now = Date.now, pauseMs = PAUSE_MS, minMs = MIN_MS, maxMs = MAX_MS, againMs = AGAIN_MS, minRms = 300 }) {
-    Object.assign(this, { transcribe, onControl, allowed, her, onFailure, onDropped, now, pauseMs, minMs, maxMs, againMs, minRms });
+  constructor({ transcribe, onControl, allowed = () => true, her = null, onFailure = () => {}, onDropped = () => {}, now = Date.now, pauseMs = PAUSE_MS, endMs = END_MS, minMs = MIN_MS, maxMs = MAX_MS, againMs = AGAIN_MS, minRms = 300 }) {
+    Object.assign(this, { transcribe, onControl, allowed, her, onFailure, onDropped, now, pauseMs, endMs, minMs, maxMs, againMs, minRms });
+    this.part = 0; // goes up when the speech goes on: a look at less of it no longer counts
     this.on = false;
     this.gen = 0;
     this.busy = false;
@@ -154,36 +171,43 @@ class ControlEars {
 
   start() { if (this.on) return; this.on = true; this.gen++; this.floor = null; this.fresh(); }
   stop() { this.on = false; this.gen++; this.next?.pcm.fill(0); this.next = null; this.fresh(); }
-  fresh() { if (this.ep) { this.floor = this.ep.floor; this.ep.clear(); } this.ep = null; this.lookedMs = 0; }
+  fresh() { if (this.ep) { this.floor = this.ep.floor; this.ep.clear(); } this.ep = null; this.lookedMs = 0; this.part++; }
 
   push(pcm) {
     if (!this.on || !pcm || !pcm.length) return;
     if (!this.ep) {
-      this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: 3_600_000, minRms: this.minRms });
+      this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs, minRms: this.minRms });
       if (this.floor != null) this.ep.floor = this.floor;
     }
     const ep = this.ep;
     for (const ev of ep.push(pcm)) {
       if (ev.type === 'start') { this.startMs = ev.atMs - 60; this.lookedMs = this.startMs; }
-      else if (ev.type === 'pause') {
-        if (ep.speechEndMs - this.startMs >= this.minMs) this.look(ep.audio(100), ep.nowMs - ep.speechEndMs);
+      else if (ev.type === 'resume') this.part++;
+      else if (ev.type === 'pause') { if (ep.speechEndMs - this.startMs >= WORD_MS) this.look(ep.audio(100), ep.nowMs - ep.speechEndMs, this.part); }
+      else if (ev.type === 'end') {
+        const long = ep.speechEndMs - this.startMs;
+        if (long >= this.minMs && long < WORD_MS) this.look(ep.audio(100), ep.nowMs - ep.speechEndMs, this.part);
+        // The look at it may still be on its way: it counts.
+        const { part } = this;
         this.fresh();
+        this.part = part;
         return;
       }
     }
     if (ep.heardSpeech && ep.nowMs - this.lookedMs >= this.maxMs) {
       // Still going: its last maxMs, and again after againMs more. A sound that never pauses raises the room's quiet.
-      this.look(Buffer.concat(ep.kept), 0);
+      this.look(Buffer.concat(ep.kept), 0, null);
       this.lookedMs = ep.nowMs - (this.maxMs - this.againMs);
       while (ep.keptBytes > this.maxMs * BYTES_PER_MS) { const f = ep.kept.shift(); ep.keptBytes -= f.length; f.fill(0); }
       if (ep.nowMs - this.startMs > 10_000) { const e = [...envelope(Buffer.concat(ep.kept))].sort((a, b) => a - b); ep.floor = Math.max(ep.floor, e[Math.floor(e.length / 10)] || 0); }
     }
   }
 
-  look(sound, quietMs) {
+  /** part: the speech as far as it went (`null`: a piece of speech that goes on, which counts whatever comes). */
+  look(sound, quietMs, part) {
     const pcm = Buffer.from(sound.subarray(Math.max(0, sound.length - this.maxMs * BYTES_PER_MS)));
     const at = this.now();
-    const job = { pcm, wordEndAt: at - quietMs, from: at - pcm.length / BYTES_PER_MS, to: at };
+    const job = { pcm, part, wordEndAt: at - quietMs, from: at - pcm.length / BYTES_PER_MS, to: at };
     if (this.busy) { this.next?.pcm.fill(0); this.next = job; return; }
     this.run(job);
   }
@@ -198,6 +222,7 @@ class ControlEars {
       if (gen !== this.gen || !this.on || !this.allowed()) return;
       const means = controlWord(text);
       if (!means) { this.onDropped('other words', text); return; }
+      if (job.part !== null && job.part !== this.part && (means === 'go' || !this.her?.talking())) { this.onDropped('they went on', text); return; }
       const whose = this.her ? this.her.spoke(means, job.pcm, job.from, job.to) : { hers: false, alike: 0 };
       if (whose.hers) { this.onDropped(`her own voice (${whose.alike})`, text); return; }
       if (this.took.means === means && this.now() - this.took.at < SAME_MS) return;
@@ -216,6 +241,6 @@ class ControlEars {
 }
 
 /** What whisper is told came before: the words it listens for, as said, so a short "Stop." is not taken for "Up." */
-const PROMPT = 'Stop. Cancel that. Wait. Hold on. Go on. Stop.';
+const PROMPT = 'Stop. Cancel that. Wait. Hold on. Go on. Maya, stop.';
 
-module.exports = { controlWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, STOPS, WAITS, GOES, PAUSE_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS };
+module.exports = { controlWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, threads, STOPS, WAITS, GOES, PAUSE_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS };

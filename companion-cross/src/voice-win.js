@@ -866,7 +866,9 @@ class WhisperListener {
     if (this.passing === gen) this.passing = null;
     if (text == null || !this.active || gen !== this.gen) return;
     this.best = { gen, text };
-    this.onEvent(corrected({ kind: 'partial', text, ...this.namedMark(text) }));
+    this.onEvent(corrected({ kind: 'partial', text, ...this.wordEnd(), ...this.namedMark(text) }));
+    // Taken as "stop" (main.js controlHeard): it was cancelled there.
+    if (!this.active) return;
     const open = unfinished.isUnfinished(text);
     const wasLong = !!this.ep && this.ep.endMs === this.longEndMs;
     if (this.ep) this.ep.setEnd(open ? this.longEndMs : this.endMs);
@@ -918,11 +920,13 @@ class WhisperListener {
     }
   }
 
+  /** { wordEndAt }: when the last word ended, by the sound itself; what the times are counted from (timing.js). */
+  wordEnd() { return this.ep && this.ep.heardSpeech ? { wordEndAt: Date.now() - (this.ep.nowMs - this.ep.speechEndMs) } : {}; }
+
   done(text) {
-    // When the last word ended, by the sound itself: what the times are counted from (timing.js).
-    const wordEndAt = this.ep && this.ep.heardSpeech ? Date.now() - (this.ep.nowMs - this.ep.speechEndMs) : undefined;
+    const ended = this.wordEnd();
     this.end();
-    this.onEvent(corrected({ kind: 'final', text, ...(wordEndAt ? { wordEndAt } : {}), ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
+    this.onEvent(corrected({ kind: 'final', text, ...ended, ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
   }
 
   end() {

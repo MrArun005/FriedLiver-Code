@@ -665,6 +665,35 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   (on five takes run on Windows: "Hey Maya. Open Notes." passed 3, "Maya, Maya, scroll down." 4, "Maya, open the
   terminal." 5; none of the four lines that should not wake her did). On a miss the bench prints what whisper wrote.
 
+## Stop without her name
+
+While Maya speaks, or a task voice started runs, a few words said on their own work with no "Hey Maya"
+(`companion-cross/src/ears.js`; Windows and Linux. The Mac app does not have this yet):
+
+| You say | What happens |
+|---|---|
+| "Stop", "cancel", "never mind", "be quiet" (the list is `STOPS`) | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
+| "Wait", "hold on" | No new step begins. The step under way ends; a plan stops after the step it is at |
+| "Go on" | Only after "wait": the work goes on, and each step looks at its window again first |
+
+- **Nothing else is taken there.** What these ears hear can stop, hold or let go of a hold. It never becomes a request
+  or an answer, and never allows anything: "yes", "go ahead" and "send it" are dropped. "Don't stop", "a bus stop" and
+  "stop the music" are not stops. "Stop. Open Notes instead" only stops; ask again for the rest.
+- **"Go on" is not a yes.** A step that cannot be taken back (paying, sending, deleting) and was allowed before the
+  "wait" is refused afterwards and asked about again (`bridgeRequests.ts` `HELD_SINCE`).
+- **What she says after a stop** comes from FriedLiver's own record of its steps (`host/stepLog.ts`,
+  `shared/stopped.ts`), never from the agent. A step that was cut off and cannot be taken back is said first: "This may
+  have gone through: … Please check; I won't do it again."
+- **Her own voice.** The microphone is a second one, through Chromium with its echo cancelling on, so what this app
+  plays is taken out. When she says one of the words herself, the sound heard is compared with hers (`HerVoice`), and
+  is ignored only when it follows hers closely. If that is not clear, she stops: a wrong stop is better than none. The
+  system's voice (when hers is off) is not taken out by the echo cancelling: then a stop counts unless her answer holds
+  that word.
+- **When the microphone is open:** only while she speaks or a task runs, never while muted or while taking notes. The
+  orb's chip then has a small microphone and the tray says so. *Hear "Stop" While I Talk or Work* in the menu turns it
+  off. It needs the whisper model. The sound stays in memory and is dropped after each look.
+- **An agent's own terminal commands** are ended by "stop" but are not held by "wait": only FriedLiver's steps are.
+
 ## Instant commands
 
 A few short things said after the wake word need no model at all. The editor matches them first
@@ -1115,8 +1144,10 @@ Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Window
 Lines are JSON, one object each, with `"v": 1`. Companion to editor: `hello` (`token`, `client`), then
 `partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far; `to`, a named agent the wake word heard;
 on a `final`, `front`, the app in front when the person spoke), `cancel` (`utterance`), `typed`
-(`text`; `id`, to be answered `got`), `stop` (the session shortcut during a run; handled as a spoken "stop"). Editor to
-Companion: `ready` (`workspace`; `acks: true` when it answers `got`), `got` (`id`: that typed line was taken), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped`, `done`
+(`text`; `id`, to be answered `got`), `stop` (the session shortcut during a run; handled as a spoken "stop"), `hold`
+and `go` ("wait" and "go on": nothing in them but that). Editor to
+Companion: `ready` (`workspace`; `acks: true` when it answers `got`, `holds: true` when it knows `hold` and `go`), `got` (`id`: that typed line was taken), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped` (`telling: true` when what was already done follows as `said`),
+`held` (`on`), `acted` (the request's first step in an app was done, for the times), `done`
 (the voice chat's turn ended and nothing runs: the session shortcut starts anew), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
 `started`, `ended`, `segments`: `{who: "you"|"others", at, text}`), which alone may be up to 2 MB and only after
 the token; the editor answers `notes-working` (`id`, `agent`), then `notes` (`id`, `partial`, `markdown`) or

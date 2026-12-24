@@ -177,6 +177,52 @@ describe('a message sent while the agent works', () => {
   });
 });
 
+describe('"wait" and "stop" while an agent works', () => {
+  /** A core whose app steps are counted as they begin. */
+  async function acting() {
+    const begun: string[] = [];
+    const system: SystemHost = {
+      settings: () => ({ enabled: true, fullAutoAllowed: false, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as ReturnType<SystemHost['settings']>['tools'] }),
+      prepare: async (call) => (begun.push(call.tool), Promise.reject(new Error('looked at'))),
+      audit: () => {},
+      done: () => {},
+    };
+    const { c } = core(await gitRepo(), { system });
+    const chat = await c.createChat('demo');
+    const { turn } = await waiting(c, chat.id);
+    const step = (app: string) => c.bridgeCall(chat.id, { tool: 'system_open', app }, new AbortController().signal).then(() => 'done', (e: Error) => e.message);
+    return { c, id: chat.id, turn, begun, step };
+  }
+
+  it('a step asked for while held does not even begin until "go on"; one held by a stop never does', async () => {
+    const { c, id, turn, begun, step } = await acting();
+    c.hold(true);
+    const first = step('Notes');
+    await pause(100);
+    expect(begun).toEqual([]);
+    c.hold(false);
+    expect(await first).toBe('looked at');
+    expect(begun).toHaveLength(1);
+    c.hold(true);
+    const second = step('Mail');
+    c.hold(false, true);
+    expect(await second).toContain('Stopped by the person');
+    expect(begun).toHaveLength(1);
+    await c.cancel(id);
+    await turn;
+  });
+
+  it('after a stop, a step of the agent that has not ended yet is refused', async () => {
+    const { c, id, turn, begun, step } = await acting();
+    const ending = c.cancel(id);
+    expect(c.chat(id)!.busy).toBe(true);
+    expect(await step('Notes')).toContain('Stopped by the person');
+    expect(begun).toEqual([]);
+    await ending;
+    await turn;
+  });
+});
+
 describe('an agent that cannot take a message while it works', () => {
   it('builds the preface from what it was doing and the new words', () => {
     expect(interruptedPreface('wait', 'use the other file instead')).toBe(

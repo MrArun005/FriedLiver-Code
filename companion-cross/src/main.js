@@ -1113,7 +1113,8 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   listener = listener || makeListener();
   const now = Date.now();
   // A follow-up's words go to the editor only once they read as a request to her (followUpCheck.judge): `accepted`.
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, followUp, accepted: !followUp, asked: followUp && lastReplyAsked, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
+  controlReply = null;
+  Object.assign(voiceNow, { controlled: null, utterance: nextUtterance(), seq: 0, mode, to, followUp, accepted: !followUp, asked: followUp && lastReplyAsked, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
     status: followUp ? "Listening… say “that's all” when you're done" : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
@@ -1330,10 +1331,11 @@ function earsUpdate() {
   if (!earsNow) {
     earsNow = new ears.ControlEars({
       her,
-      // While the person talks to her in an open request, that listener hears "stop" too (voiceEvent).
-      allowed: () => !voiceNow.utterance || Date.now() < speakingUntil,
-      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: wakeLinux.threads(), timeoutMs: 5000 }),
-      onControl: (e) => { earsFailed = 0; controlSaid(e.means, e.wordEndAt); },
+      // While the person talks to her in a request of their own, that listener hears "stop" too (voiceEvent); in the
+      // open conversation while a task runs, these are sooner.
+      allowed: () => !voiceNow.utterance || Date.now() < speakingUntil || (!!voiceNow.followUp && taskRuns()),
+      transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: ears.PROMPT, threads: ears.threads(), timeoutMs: 2500 }).then((r) => { earsFailed = 0; return r; }),
+      onControl: (e) => { controlSaid(e.means, e.wordEndAt, true); },
       onDropped: (why, text) => { if (process.env.COMPANION_DEBUG) console.log(`ears: ${why}${text ? ` "${text}"` : ''}`); },
       onFailure: (err) => { earsFailed++; console.error('whisper (stop)', err); if (earsFailed >= 3) say('I can’t hear “stop” while I talk or work now: click me to stop.', { sticky: true }); },
     });
@@ -1366,15 +1368,29 @@ function earsUpdate() {
     wakeShown();
   }, (err) => { if (earsOpen === opening) lost(err.message); });
 }
+/** The request being heard was only one of these words: it ends, and what the editor said of it meanwhile is said. */
+function controlEnds() {
+  listener?.cancel();
+  voiceLink?.send(voice.wire.cancel(voiceNow.utterance));
+  voiceStopped();
+  hideVoicePanel();
+  const r = controlReply;
+  controlReply = null;
+  if (r) speakReply(r);
+}
+let controlReply = null;
 /** "Stop", "wait" or "go on" was said while she spoke or a task ran. It only ever ends, holds or lets go. */
-function controlSaid(means, wordEndAt = Date.now()) {
+function controlSaid(means, wordEndAt = Date.now(), byEars = false) {
   const speaking = Date.now() < speakingUntil;
   const running = taskRuns();
   if (means === 'go' ? !held : !speaking && !running && !herVoice()) return;
   recent.add(`voice: ${means}`);
   timing.stopping(means, wordEndAt, speaking);
   hush();
-  if (voiceNow.utterance) { listener?.cancel(); voiceLink?.send(voice.wire.cancel(voiceNow.utterance)); voiceStopped(); hideVoicePanel(); }
+  // Taken from an open conversation: that listener goes on, since more may come ("Stop. Open Notes instead"); the same
+  // words alone in the end are not taken twice (voiceEvent, controlEnds).
+  if (voiceNow.utterance && byEars && !speaking) voiceNow.controlled = means;
+  else if (voiceNow.utterance) controlEnds();
   if (means === 'go') { held = false; voiceLink?.send(voice.wire.go()); return; }
   if (!running) { listenOnInTalk(); return; }
   if (means === 'wait') {
@@ -1667,6 +1683,15 @@ function voiceStopped() {
   // The microphone is free again: the wake word listens again, when it is on.
   setTimeout(wakeListen, 400);
 }
+/** The request so far is only "stop", "wait" or "go on", and there is something it is for: done here. */
+function controlHeard(e) {
+  const said = voiceNow.to ? null : ears.controlWord(voiceNow.words, true);
+  if (!said) return false;
+  if (voiceNow.controlled === said) { controlEnds(); listenOnInTalk(); return true; }
+  if (said === 'go' ? !held : !earsBusy()) return false;
+  controlSaid(said, e.wordEndAt);
+  return true;
+}
 let lastVoiceLevel = 0;
 let wakeFront = '';
 function voiceEvent(e) {
@@ -1682,8 +1707,9 @@ function voiceEvent(e) {
       if (!voiceNow.accepted && e.text) voiceNow.accepted = followUpVerdict(voiceNow.words, e).send;
       if (!voiceNow.accepted) { voiceUpdate(); return; }
       if (e.text) extendTalk();
-      // "Stop" at a pause (whisper's words come only at one): now, not after the longer quiet that ends a request.
-      if (!voiceNow.to && listener?.endsItself && ears.controlWord(voiceNow.words, true) === 'stop' && earsBusy()) { controlSaid('stop', e.wordEndAt); return; }
+      // "Stop" at a pause (whisper's words come only at one): now, not after the longer quiet that ends a request ("hold
+      // on" looks unfinished, so it waited 3 s).
+      if (listener?.endsItself && controlHeard(e)) return;
       voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, voiceNow.words, voiceNow.to));
       voiceUpdate();
       return;
@@ -1691,10 +1717,7 @@ function voiceEvent(e) {
       if (!id) return;
       if (e.text) voiceNow.words = voice.withDraft(voiceNow.prefix, e.text);
       // "Stop", "wait", "go on" on their own while something runs: as the ears take them (not "Hey Pilot, stop").
-      {
-        const said = voiceNow.to ? null : ears.controlWord(voiceNow.words, true);
-        if (said && (said === 'go' ? held : earsBusy())) { controlSaid(said, e.wordEndAt); return; }
-      }
+      if (controlHeard(e)) return;
       // "That's all, "thanks, bye": done talking. The Companion's own, never sent; the name wakes it again.
       if (voice.endsTalk(voiceNow.words)) {
         voiceLink?.send(voice.wire.cancel(id));
@@ -1817,6 +1840,8 @@ function speakReply(r) {
   if (settings.speakReplies === false) return;
   const words = voice.spokenReply(r);
   if (!words) return;
+  // The ears took "stop" from what is being heard now: said once that has ended (controlEnds).
+  if (voiceNow.listening && voiceNow.controlled) { controlReply = r; return; }
   if (voiceNow.listening) {
     // Listening for more in a conversation and nothing said yet: the mic pauses for the answer, then listens again
     // (spokeReply). While the person is talking, the answer is only shown: it never talks over them.
@@ -2687,8 +2712,8 @@ ipcMain.on('menu:pick', (e, id, checked) => {
 ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
 ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
 // The character window said an answer in full (Keep Listening).
-ipcMain.on('sound', (e, on) => { if (e.sender !== characterWin?.webContents) return; if (on) timing.mark('sound'); else timing.stopped('silent'); });
-ipcMain.on('spoke', (e) => { if (e.sender === characterWin?.webContents) spokeReply(); });
+ipcMain.on('sound', (e, on) => { if (e.sender !== characterWin?.webContents) return; if (process.env.COMPANION_DEBUG) console.log(`maya: sound ${on ? 'on' : 'off'}`); if (on) timing.mark('sound'); else timing.stopped('silent'); });
+ipcMain.on('spoke', (e) => { if (e.sender !== characterWin?.webContents) return; if (process.env.COMPANION_DEBUG) console.log('maya: said in full'); spokeReply(); });
 ipcMain.on('voice', (e, action) => {
   if (!fromCharacter(e)) return;
   if (action === 'toggle') voiceToggle();

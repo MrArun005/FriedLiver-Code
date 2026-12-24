@@ -1,0 +1,157 @@
+// "Stop" said over Maya, for real, on Linux: the real Companion (electron ., under a display) speaks with her own voice
+// into a silent sound output whose copy is the microphone, so the microphone hears her as from a loudspeaker; spoken
+// clips are played into the same output over her. A stand-in FriedLiver on the voice link starts each answer or task and
+// notes when "stop" arrives. Counts are printed, not only passes, and every time is from the end of the word in the clip
+// (from when it was given to the player, so the player's own delay counts against her).
+//   CI=1 node test/stop-linux.js <clips.json> <sink name> <out folder> [turns]
+// clips.json: [{ file, kind: 'hey' | 'stop' | 'wait' | 'go' | 'none', text, voice }] (16 kHz mono WAV). It writes the
+// Companion's settings and the voice link's folder in this user's home: use a HOME of its own.
+const { spawn } = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const vad = require('../src/vad.js');
+
+const [list, sink, out, turns = '12'] = process.argv.slice(2);
+if (process.platform !== 'linux' || !process.env.CI || !process.env.DISPLAY) { console.log('stop-linux: Linux only, under a display, with CI set'); process.exit(0); }
+const clips = JSON.parse(fs.readFileSync(list, 'utf8'));
+fs.mkdirSync(out, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const USER_DATA = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), require('../package.json').productName);
+const LINK_DIR = path.join(os.homedir(), '.friedliver', 'companion');
+
+/** Long answers with none of the words in them, and one that is full of them. */
+const LONG = ['The total of the five prices is four thousand two hundred and ten, and the sheet is saved as costs in your Documents folder. I also set the column to two decimal places, as you asked last time, and the first row stays in view now when you scroll.',
+  'The first file has twelve rows and the second one has forty, so it took a little longer than before. Both are in the folder on your desktop, the names start with the date, and the old copies are still there in case you want to compare them later.'];
+const WORDY = 'Say stop to end it, or wait to hold it. Stop. Wait. Cancel. Those are the words I listen for while I talk, so say stop, and then go on when you like. Hold on. Stop.';
+
+/** Where the speech ends in a clip, in ms. */
+function speechEnd(file) {
+  const pcm = vad.readWav(fs.readFileSync(file));
+  let last = 0;
+  for (let i = 0; i + 320 <= pcm.length / 2; i += 320) if (vad.rms(pcm, i, i + 320) > 200) last = i + 320;
+  return last / 16;
+}
+
+(async () => {
+  fs.mkdirSync(USER_DATA, { recursive: true });
+  fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ setupDone: true, wakeWord: true, wakeMuted: false, wakeSensitivity: 'high', accurateSpeech: true, hearing: 'fast', speakReplies: true, voice: 'maya', autoUpdate: false }));
+  fs.mkdirSync(LINK_DIR, { recursive: true });
+  const address = path.join(LINK_DIR, `voice-${process.pid}.sock`);
+  const seen = [];
+  let peer = null;
+  const say = (o) => peer?.write(`${JSON.stringify({ v: 1, ...o })}\n`);
+  const server = net.createServer((s) => {
+    s.setEncoding('utf8');
+    s.on('error', () => {});
+    let buf = '';
+    s.on('data', (d) => {
+      buf += d;
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const l of lines) {
+        const m = JSON.parse(l);
+        seen.push({ at: Date.now(), ...m, token: undefined });
+        if (m.type === 'hello') { peer = s; say({ type: 'ready', workspace: 'ci', acks: true, holds: true }); }
+        if (m.type === 'stop') say({ type: 'stopped' });
+        if (m.type === 'hold') say({ type: 'held', on: true });
+        if (m.type === 'go') say({ type: 'held', on: false });
+      }
+    });
+  });
+  await new Promise((r) => server.listen(address, r));
+  fs.writeFileSync(path.join(LINK_DIR, `voice-${process.pid}.json`), JSON.stringify({ version: 1, pid: process.pid, address, token: 'c'.repeat(32), focusedAt: Date.now() }));
+
+  const log = [];
+  const app = spawn(require('electron'), ['.', '--no-sandbox'], { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, COMPANION_DEBUG: '1' } });
+  for (const from of [app.stdout, app.stderr]) { from.setEncoding('utf8'); from.on('data', (d) => { for (const l of d.split('\n')) if (l.trim()) log.push({ at: Date.now(), l }); }); }
+  /** Plays a clip; resolves when its last word ended, by this clock. */
+  const play = (c) => { const at = Date.now() + speechEnd(c.file); const p = spawn('paplay', [`--device=${sink}`, c.file]); return { wordEnd: at, over: new Promise((r) => p.on('exit', r)) }; };
+  const since = (at, type) => seen.find((m) => m.at >= at && m.type === type);
+  const logged = (at, re) => log.find((e) => e.at >= at && re.test(e.l));
+  const wait = async (f, ms) => { for (const until = Date.now() + ms; Date.now() < until; await sleep(15)) { const v = f(); if (v) return v; } return undefined; };
+  const of = (kind) => clips.filter((c) => c.kind === kind);
+  const rows = [];
+  const row = (r) => { rows.push(r); console.log(JSON.stringify(r)); };
+  const quietNow = async () => { say({ type: 'stopped' }); await sleep(1800); };
+  try {
+    await sleep(12_000);
+    for (const c of [...of('hey'), ...of('hey')]) { if (peer) break; play(c); await wait(() => peer, 12_000); }
+    if (!peer) throw new Error('she was not woken: nothing connected');
+    await wait(() => seen.some((m) => m.type === 'final'), 12_000);
+    await quietNow();
+    const n = Number(turns);
+    let k = 0;
+    const began = async (text) => {
+      const at = Date.now();
+      say({ type: 'said', agent: 'ci', text });
+      return wait(() => logged(at, /^maya: sound on/), 15_000);
+    };
+    // 1. "Stop" over her, in turn by every voice; a task runs too, so the stop must reach FriedLiver.
+    for (let i = 0; i < n; i++) {
+      const c = of('stop')[(i * 5) % of('stop').length];
+      const at = Date.now();
+      say({ type: 'started', agent: 'Claude', text: 'x' });
+      await sleep(300);
+      if (!(await began(LONG[i % LONG.length]))) { row({ case: 'stop over her', error: 'she did not speak' }); continue; }
+      await sleep(1500 + 130 * (k++ % 7));
+      const early = since(at, 'stop');
+      const p = play(c);
+      const got = await wait(() => since(p.wordEnd - 400, 'stop'), 4000);
+      const silent = await wait(() => logged(p.wordEnd - 400, /^maya: sound off/), 200);
+      row({ case: 'stop over her', voice: c.voice, text: c.text, ok: !!got && !early, ...(early ? { early: true } : {}), silentMs: silent && silent.at - p.wordEnd, stopMs: got && got.at - p.wordEnd });
+      await p.over;
+      await quietNow();
+    }
+    // 2. Nobody speaks but her, her words full of "stop" and "wait".
+    for (let i = 0; i < Math.max(4, n / 3); i++) {
+      say({ type: 'started', agent: 'Claude', text: 'x' });
+      await sleep(300);
+      const at = Date.now();
+      await began(i % 4 === 3 ? LONG[0] : WORDY);
+      const end = await wait(() => logged(at, /^maya: said in full/), 30_000);
+      row({ case: i % 4 === 3 ? 'only her' : 'only her, saying the words', ok: !!end && !since(at, 'stop') && !since(at, 'hold'), stopped: !!since(at, 'stop'), held: !!since(at, 'hold') });
+      await quietNow();
+    }
+    // 3. Sentences that only hold the words, over her.
+    for (let i = 0; i < n; i++) {
+      const c = of('none')[(i * 11) % of('none').length];
+      say({ type: 'started', agent: 'Claude', text: 'x' });
+      await sleep(300);
+      const at = Date.now();
+      await began(LONG[i % LONG.length]);
+      await sleep(1500);
+      const p = play(c);
+      await p.over;
+      await sleep(1800);
+      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !since(at, 'stop') && !since(at, 'hold') && !seen.some((m) => m.at >= at && (m.type === 'final' || m.type === 'typed')) });
+      await quietNow();
+    }
+    // 4. A task at work, nobody talking: stop; and wait, then go on.
+    for (let i = 0; i < n; i++) {
+      say({ type: 'started', agent: '', text: 'x' });
+      await sleep(3500);
+      const kind = i % 2 ? 'wait' : 'stop';
+      const c = of(kind)[(i * 7) % of(kind).length];
+      const p = play(c);
+      const got = await wait(() => since(p.wordEnd - 400, kind === 'wait' ? 'hold' : 'stop'), 4000);
+      const r = { case: `${kind}, a task at work`, voice: c.voice, text: c.text, ok: !!got, stopMs: got && got.at - p.wordEnd };
+      if (kind === 'wait' && got) { await sleep(3500); const g = of('go')[(i * 3) % of('go').length]; const q = play(g); const on = await wait(() => since(q.wordEnd - 400, 'go'), 4000); r.go = !!on; r.goVoice = g.voice; }
+      row(r);
+      await quietNow();
+    }
+  } finally {
+    app.kill();
+    server.close();
+    fs.writeFileSync(path.join(out, 'stop-linux.json'), JSON.stringify(rows, null, 1));
+    fs.writeFileSync(path.join(out, 'stop-linux.log'), log.map((e) => `${e.at} ${e.l}`).join('\n'));
+    for (const f of [address, path.join(LINK_DIR, `voice-${process.pid}.json`)]) { try { fs.unlinkSync(f); } catch { /* gone */ } }
+  }
+  const pct = (a, p) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.ceil(p * a.length) - 1)];
+  for (const name of [...new Set(rows.map((r) => r.case))]) {
+    const some = rows.filter((r) => r.case === name);
+    const times = (f) => { const a = some.map((r) => r[f]).filter(Number.isFinite); return a.length ? `, ${f} p50 ${pct(a, 0.5)} p95 ${pct(a, 0.95)} max ${Math.max(...a)}` : ''; };
+    console.log(`${name}: ${some.filter((r) => r.ok).length}/${some.length}${times('silentMs')}${times('stopMs')}`);
+  }
+})().catch((err) => { console.error(err); process.exitCode = 1; });

@@ -27,7 +27,7 @@ const quiet = (ms) => Buffer.alloc(ms * 32);
 module.exports = (async () => {
   // ---- which words ----
   const is = (want, list, only) => { for (const t of list) assert.strictEqual(ears.controlWord(t, only), want, `${JSON.stringify(t)} → ${want}`); };
-  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.']);
+  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'My a stop.', 'Mya stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.']);
   is('wait', ['Wait.', 'Hold on.', 'Hang on!', 'Maya, wait.', 'Okay, hold on.', 'Wait a second.', 'Wait. Wait.']);
   is('go', ['Go on.', 'Okay, go on.', 'Continue.', 'Carry on.']);
   is(null, ["Don't stop.", 'Don’t stop.', 'There is a bus stop.', 'A bus stop', 'Stop the music.', 'Stop the server.', 'Cancel my subscription email.', 'Wait for the bus.', 'Hold on to it.', 'He told me to stop.', 'Nonstop.', 'stop and then open notes', '', 'um', 'Okay.', 'Maya.', 'Wait. Open Notes.', 'Go on. Delete it.', 'Go on, wait.',
@@ -55,13 +55,44 @@ module.exports = (async () => {
   let r = await run([quiet(300), speech(400), quiet(600)]);
   assert.strictEqual(r.got.length, 1);
   assert.strictEqual(r.got[0].means, 'stop');
-  assert.ok(r.got[0].at - r.got[0].wordEndAt >= 200 && r.got[0].at - r.got[0].wordEndAt <= 260, `the quiet waited: ${r.got[0].at - r.got[0].wordEndAt} ms`);
+  assert.ok(r.got[0].at - r.got[0].wordEndAt >= 100 && r.got[0].at - r.got[0].wordEndAt <= 160, `the quiet waited: ${r.got[0].at - r.got[0].wordEndAt} ms`);
   // The same word again at once is one stop; "wait" then "stop" are two.
   r = await run([quiet(300), speech(400), quiet(300), speech(400), quiet(300)]);
   assert.strictEqual(r.got.length, 1, 'stop, stop');
   says = (n) => (n === 1 ? 'Wait.' : 'Stop.');
   r = await run([quiet(300), speech(400), quiet(300), speech(400), quiet(300)]);
   assert.deepStrictEqual(r.got.map((g) => g.means), ['wait', 'stop']);
+  // The speech goes on before its words are known: a stop counts while she speaks, else only the whole.
+  {
+    const waits = [];
+    const e = await run([quiet(300), speech(400), quiet(160), speech(500, 3), quiet(500)], { transcribe: () => new Promise((ok) => waits.push(ok)) });
+    waits[0]({ text: 'Go on.' });
+    await tick();
+    waits[1]?.({ text: 'Go on without me.' });
+    await tick();
+    assert.strictEqual(waits.length, 2);
+    assert.strictEqual(e.got.length, 0);
+    says = 'Stop.';
+    const talks = { talking: () => true, spoke: () => ({ hers: false }) };
+    const s = await run([quiet(300), speech(400), quiet(160), speech(900, 3), quiet(500)], { transcribe: () => new Promise((ok) => setTimeout(() => ok({ text: 'Stop.' }), 5)), her: talks });
+    await tick(20);
+    assert.strictEqual(s.got.length, 1, 'while she speaks');
+    const held = [];
+    const m = await run([quiet(300), speech(400), quiet(160), speech(500, 3), quiet(500)], { transcribe: () => new Promise((ok) => held.push(ok)) });
+    held[0]({ text: 'Stop.' });
+    await tick();
+    held[1]({ text: 'Stop the music.' });
+    await tick();
+    assert.strictEqual(m.got.length, 0, '"Stop … the music" while she is quiet');
+  }
+  // The recognizer slower than the quiet that ends it: it still counts.
+  {
+    let ok = () => {};
+    const e = await run([quiet(300), speech(400), quiet(900)], { transcribe: () => new Promise((r) => (ok = r)) });
+    ok({ text: 'Stop.' });
+    await tick();
+    assert.strictEqual(e.got.length, 1);
+  }
   // A click is nothing; silence runs no recognizer.
   says = 'Stop.';
   assert.strictEqual((await run([quiet(300), speech(60), quiet(3000)])).looked.length, 0);
