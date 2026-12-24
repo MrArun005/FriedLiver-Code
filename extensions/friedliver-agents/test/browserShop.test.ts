@@ -227,6 +227,8 @@ const CHROME = findChrome();
 // CI's runners have Chrome (Linux, macOS) or Edge (Windows): there this must run, never skip.
 if (!CHROME && process.env.CI) throw new Error('No Chrome, Chromium or Edge found for the browser shop tests (set FL_CHROME).');
 
+/** When the browser asked for a page's own icon. */
+const icons: number[] = [];
 let chrome: ChildProcess | undefined;
 let profile = '';
 
@@ -244,6 +246,14 @@ beforeAll(async () => {
       req.on('end', () => received.push(`${req.method} ${req.url}${body ? ` ${body}` : ''}`));
     }
     // The stock check answers late, like a real one.
+    // An icon that is moved on again and again: the browser asks for it all through a click, whenever the click begins.
+    const icon = /^\/late-icon-(\d+)\.ico$/.exec(req.url ?? '');
+    if (icon) {
+      const next = Number(icon[1]) + 1;
+      icons.push(Date.now());
+      setTimeout(() => (res.writeHead(next > 15 ? 204 : 302, next > 15 ? {} : { location: `/late-icon-${next}.ico` }), res.end()), 100);
+      return;
+    }
     if (req.url === '/stock') {
       setTimeout(() => (res.writeHead(204), res.end()), 400);
       return;
@@ -524,6 +534,25 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     expect(await conn.evaluate<boolean>(s.tab().targetId, `document.querySelector('#updates').checked`)).toBe(true);
     // A button that does nothing: never "Clicked … done".
     await expect(s.call({ tool: 'browser_click', text: 'Do nothing', effect: 'read_only' })).resolves.toMatch(/^Not confirmed: the click reached button “Do nothing”, but nothing on the page changed afterwards/);
+  });
+
+  it("the browser fetching the page's icon is not something a click did: a dead button is still not confirmed", async () => {
+    const s = await setup('Check the stock and track my parcel.', 'full');
+    await open(s, 'track');
+    // The icon's link is in place before the click's own watch begins; only the browser's requests fall in it.
+    icons.length = 0;
+    await conn.evaluate(s.tab().targetId, `document.querySelectorAll('link[rel~=icon]').forEach((l) => l.remove()); { const l = document.createElement('link'); l.rel = 'icon'; l.href = '/late-icon-1.ico'; document.head.append(l); } true`);
+    const start = Date.now();
+    await expect(s.call({ tool: 'browser_click', text: 'Do nothing', effect: 'read_only' })).resolves.toMatch(/^Not confirmed: the click reached button “Do nothing”/);
+    // It was asked for meanwhile: the case is the real one.
+    expect(icons.filter((at) => at > start).length).toBeGreaterThan(2);
+  });
+
+  it('a click that only sends something says so, and does not say that the page changed', async () => {
+    const s = await setup('Check the stock and track my parcel.', 'full');
+    await open(s, 'track');
+    await conn.evaluate(s.tab().targetId, `[...document.querySelectorAll('button')].find((b) => b.textContent === 'Do nothing').addEventListener('click', () => { fetch('/stock'); }); true`);
+    await expect(s.call({ tool: 'browser_click', text: 'Do nothing', effect: 'read_only' })).resolves.toMatch(/^Clicked button “Do nothing”: the page sent 1 request, and nothing on it changed\. Now at/);
   });
 
   it('after a click goes to another page, the next click or typing waits for a read of it', async () => {

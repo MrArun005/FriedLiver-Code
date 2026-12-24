@@ -138,6 +138,7 @@ class Cdp {
         for (const l of [...this.loads]) l();
         return;
       case 'Network.requestWillBeSent':
+        if (ownIcon(params)) return;
         this.requests++;
         if (typeof params.requestId === 'string') this.inflight.add(params.requestId);
         return;
@@ -653,11 +654,14 @@ export class BrowserPanel implements vscode.Disposable {
         if (!navigated && !probe!.muts && !requests && !probe!.changed) {
           return this.where(cdp, `Not confirmed: the click reached ${at.what}, but nothing on the page changed afterwards (no navigation, no new content, no request, and the control itself is as it was), so it may not have done anything. Check with browser_snapshot before going on. At`);
         }
+        const sent = `${requests} request${requests === 1 ? '' : 's'}`;
         const effects = navigated
           ? `the page went to ${url || 'another page'}; read it with browser_snapshot before the next step`
-          : probe!.muts || requests
-            ? `the page changed${requests ? ` and sent ${requests} request${requests === 1 ? '' : 's'}` : ''}`
-            : 'its state changed';
+          : probe!.muts
+            ? `the page changed${requests ? ` and sent ${sent}` : ''}`
+            : requests
+              ? `the page sent ${sent}, and nothing on it changed`
+              : 'its state changed';
         return this.where(cdp, `Clicked ${at.what}: ${effects}. Now at`);
       }
       // Nothing reached the control and nothing happened: the tab may be behind another one. Once more, in front.
@@ -783,6 +787,14 @@ const SET_VALUE = (text: string) => `((text) => {
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return String(el.value);
 })(${JSON.stringify(text)})`;
+
+/**
+ * The browser fetching the page's icon for its tab, by itself, some time after the page has loaded: nothing the page or
+ * a click did. Counted, it made a click on a button that does nothing read "the page changed" (CI 51556240391).
+ */
+function ownIcon(params: Record<string, unknown>): boolean {
+  return params.type === 'Other' && (params.initiator as { type?: string } | undefined)?.type === 'other';
+}
 
 /** How long the page must stay quiet after an action before it counts as settled, and the most it is waited for. */
 export const QUIET_MS = 300;
