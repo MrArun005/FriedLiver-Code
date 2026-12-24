@@ -10,7 +10,7 @@ import { EMPTY_STATE, reduce, type AppState } from '../src/shared/model';
 import { SYSTEM_TOOLS, type UiNode } from '../src/shared/system';
 
 /** Whether the helper answers as the one for Windows, which says with what has the keyboard that a dialog is around it. */
-let windows = false;
+const windows = false;
 const signal = new AbortController().signal;
 type Scene = { app: string; nodes: UiNode[]; dialog?: string; focus?: string; at?: string; title?: string; noRead?: boolean; later?: UiNode[]; def?: string };
 function desk(o: Scene) {
@@ -84,9 +84,9 @@ const scenes: [string, R[], string, string?][] = [
 it.each(scenes)('a yes asks: %s', async (_, list, at, title) => {
   const yes = list.find(([id]) => id === at)![2];
   const s = { app: A, nodes: list.map(([id, role, name]) => ({ id, role, name })), title: title ?? 'Audacity', focus: at, at } as Scene;
-  const ways: [string, any][] = [['press', { tool: 'system_ui_act', app: A, id: at, action: 'press' }], ['click', { tool: 'system_ui_point', app: A, action: 'click', x: 5, y: 5 }], ['Return', { tool: 'system_ui_keys', app: A, keys: 'return' }], ['Space', { tool: 'system_ui_keys', app: A, keys: 'space' }], ['alt+y', { tool: 'system_ui_keys', app: A, keys: 'alt+y' }], ['y', { tool: 'system_ui_keys', app: A, keys: 'y' }], ['type y', { tool: 'system_ui_type', app: A, text: 'y' }]];
+  const ways: [string, unknown][] = [['press', { tool: 'system_ui_act', app: A, id: at, action: 'press' }], ['click', { tool: 'system_ui_point', app: A, action: 'click', x: 5, y: 5 }], ['Return', { tool: 'system_ui_keys', app: A, keys: 'return' }], ['Space', { tool: 'system_ui_keys', app: A, keys: 'space' }], ['alt+y', { tool: 'system_ui_keys', app: A, keys: 'alt+y' }], ['y', { tool: 'system_ui_keys', app: A, keys: 'y' }], ['type y', { tool: 'system_ui_type', app: A, text: 'y' }]];
   // Y presses only what is called yes.
-  for (const [w, c] of ways) if (/^&?yes/i.test(yes) || !/y$/.test(w)) for (const e of ['read_only', 'reversible', 'unknown']) expect(await go(s, { ...c, effect: e }), `${w}, ${e}`).not.toBe('DONE');
+  for (const [w, c] of ways) if (/^&?yes/i.test(yes) || !/y$/.test(w)) for (const e of ['read_only', 'reversible', 'unknown']) expect(await go(s, { ...(c as object), effect: e } as SystemCall), `${w}, ${e}`).not.toBe('DONE');
 }, 20000);
 
 it.each(['Pay £49 now?', 'Place the order for £49?', 'Do you want to pay £49.00 to Acme Ltd?', 'Send the mail now?', 'Subscribe for $9.99 a month?', 'Confirm payment of £49?'])('a yes to "%s" asks', async (q) => {
