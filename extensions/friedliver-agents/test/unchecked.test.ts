@@ -11,7 +11,7 @@ import type { SystemCall } from '../src/bridge/protocol';
 import type { BridgeItem } from '../src/shared/model';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { admits, newTurn, noteFailed, noteStep, sameStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
+import { admits, newTurn, noteFailed, noteStep, sameStroke, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
 import { disposeCores, makeCore, tmpDir } from './helpers';
 
 const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
@@ -35,29 +35,76 @@ describe('what is still open when the turn ends', () => {
     expect(after(step('system_ui_keys', FINE))).toBeUndefined();
   });
 
-  it('a step that failed and was then done, the very same one, is done; any other failure stays', () => {
+  describe('a drawing stroke that failed and was then drawn', () => {
+    type T = ReturnType<typeof newTurn>;
     const at = (x: number, effect?: string) => ({ tool: 'system_ui_point', app: 'Sheet', action: 'path', x, y: 4, points: [[x, 4], [9, 9]], ...(effect ? { effect } : {}) });
-    const fail = (turn: ReturnType<typeof newTurn>, call: { tool: string }, what = 'Draw on menu item “QR”') => noteFailed(turn, call.tool, 'app:Sheet', 'What this would act on changed after the user approved it. Ask again.', what, sameStep(call, what));
-    const done = (turn: ReturnType<typeof newTurn>, call: { tool: string }, what = 'Draw on an unnamed area') => noteStep(turn, step(call.tool, CLICKED, { what, same: sameStep(call, what) }));
-    const look = step('system_ui_read', 'What Sheet\'s window shows');
-    const end = (go: (t: ReturnType<typeof newTurn>) => void) => { const t = newTurn(); go(t); noteStep(t, look); return unchecked(t, 'Draw', () => true, 'All done.'); };
-    // CI 51534175797: refused once as changed, done at the second try, and called "not done" at the end.
-    expect(end((t) => { fail(t, at(3)); done(t, at(3, 'reversible')); done(t, at(5)); })).toBeUndefined();
-    // Never done, or only another one was; one that failed before it, twice even, and was never done.
-    expect(end((t) => fail(t, at(3)))).toMatch(/was not done/);
-    expect(end((t) => { fail(t, at(3)); done(t, at(5)); })).toMatch(/was not done/);
-    expect(end((t) => { fail(t, at(3)); fail(t, at(5)); done(t, at(5)); })).toMatch(/was not done/);
-    expect(end((t) => { fail(t, at(3)); fail(t, at(5)); fail(t, at(5)); done(t, at(5)); done(t, at(3)); })).toBeUndefined();
-    // Failed again after it was done.
-    expect(end((t) => { fail(t, at(3)); done(t, at(3)); fail(t, at(3)); })).toMatch(/was not done/);
-    // The same id or the same text can go to another control: there its words count too.
-    const press = { tool: 'system_ui_act', app: 'Sheet', id: '0.3', action: 'press' };
-    expect(end((t) => { fail(t, press, 'Press “Save”'); done(t, press, 'Press “Help”'); })).toMatch(/was not done/);
-    expect(end((t) => { fail(t, press, 'Press “Save”'); done(t, press, 'Press “Save”'); })).toBeUndefined();
-    // What the person refused is not made good by it.
-    const t = newTurn();
-    noteFailed(t, 'system_ui_point', 'app:Sheet', 'The user did not allow this.', 'Pay', sameStep(at(3)));
-    expect(notDoneLine(t)).toContain('You said no to');
+    const fail = (t: T, call: { tool: string }, what = 'Draw on menu item “QR”') => noteFailed(t, call.tool, 'app:Sheet', 'What this would act on changed after the user approved it. Ask again.', what, sameStroke(call));
+    const done = (t: T, call: { tool: string }, what = 'Draw on an unnamed area', text = CLICKED) => noteStep(t, step(call.tool, text, { what, same: sameStroke(call) }));
+    const end = (go: (t: T) => void) => { const t = newTurn(); go(t); noteStep(t, step('system_ui_read', 'What Sheet\'s window shows')); return unchecked(t, 'Draw', () => true, 'All done.'); };
+    const told = /was not done/;
+    const key = { tool: 'system_ui_keys', app: 'Sheet', keys: 'return' };
+
+    it('is done, in whatever order several of them are; any other failure stays', () => {
+      // CI 51534175797: refused once as changed, drawn at the second try, and called "not done" at the end.
+      expect(end((t) => { fail(t, at(3)); done(t, at(3, 'reversible')); done(t, at(5)); })).toBeUndefined();
+      expect(end((t) => { fail(t, at(3)); fail(t, at(5)); done(t, at(3)); done(t, at(5)); })).toBeUndefined();
+      expect(end((t) => { fail(t, at(3)); fail(t, at(5)); fail(t, at(3)); done(t, at(5)); done(t, at(3)); })).toBeUndefined();
+      expect(end((t) => fail(t, at(3)))).toMatch(told);
+      expect(end((t) => { fail(t, at(3)); done(t, at(5)); })).toMatch(told);
+      expect(end((t) => { fail(t, at(3)); fail(t, at(5)); done(t, at(5)); })).toMatch(told);
+      expect(end((t) => { fail(t, at(3)); done(t, at(3)); fail(t, at(3)); })).toMatch(told);
+      // Something else had failed, or failed and then an unconfirmed step came, before the stroke: still not done.
+      expect(end((t) => { fail(t, key); fail(t, at(3)); done(t, at(3)); })).toMatch(told);
+      expect(end((t) => { fail(t, key); done(t, key, 'x', NOTHING); fail(t, at(3)); done(t, at(3)); })).toMatch(told);
+    });
+    it('is no proof for a click, a key or typing: something else can be there by then', () => {
+      const click = { tool: 'system_ui_point', app: 'Sheet', action: 'click', x: 3, y: 4 };
+      const drag = { ...click, action: 'drag', toX: 5, toY: 6 };
+      for (const call of [click, drag, { ...click, action: 'double_click' }, key, { tool: 'system_ui_type', app: 'Sheet', text: 'hello' }, { tool: 'system_ui_act', app: 'Sheet', id: '0.3', action: 'press' }]) {
+        expect(sameStroke(call)).toBeUndefined();
+        for (const then of ['Click “Cancel”', 'Click “Send”']) expect(end((t) => { fail(t, call, 'Click “Send”'); done(t, call, then); }), JSON.stringify(call)).toMatch(told);
+      }
+      // What the person refused is not made good by it.
+      const t = newTurn();
+      noteFailed(t, 'system_ui_point', 'app:Sheet', 'The user did not allow this.', 'Pay', sameStroke(at(3)));
+      expect(notDoneLine(t)).toContain('You said no to');
+    });
+    it('never makes a turn quieter than without it, but for the strokes that were drawn; and stays small', () => {
+      // The same steps with and without what tells strokes apart, in many orders (a small generator of its own, always the same).
+      let seed = 7;
+      const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+      let quieter = 0;
+      for (let run = 0; run < 4000; run++) {
+        const [a, b] = [newTurn(), newTurn()];
+        const left = new Set<string>();
+        for (let i = 0, n = 2 + next(6); i < n; i++) {
+          const call = [at(1), at(2), key, { ...key, keys: 'tab' }][next(4)];
+          const id = JSON.stringify(call);
+          const how = next(3);
+          if (how === 0) {
+            fail(a, call);
+            noteFailed(b, call.tool, 'app:Sheet', 'It changed.');
+            left.add(id);
+          } else {
+            const text = how === 1 ? CLICKED : NOTHING;
+            done(a, call, 'x', text);
+            noteStep(b, step(call.tool, text, { what: 'x' }));
+            if (sameStroke(call)) left.delete(id);
+          }
+        }
+        for (const t of [a, b]) noteStep(t, step('system_ui_read', 'shows'));
+        if (unchecked(b, 'Draw', () => true, 'All done.') && !unchecked(a, 'Draw', () => true, 'All done.')) {
+          quieter++;
+          expect(left.size, 'quieter with a step still not done').toBe(0);
+        }
+      }
+      expect(quieter).toBeGreaterThan(20);
+      const t = newTurn();
+      for (let i = 0; i < 5000; i++) fail(t, at(i));
+      expect(JSON.stringify(t).length).toBeLessThan(20_000);
+      for (let i = 0; i < 5000; i++) done(t, at(i));
+      expect(unchecked(t, 'Draw', () => true, 'All done.')).toMatch(told);
+    });
   });
 
   it('closes with a look or a step that is confirmed; what was seen not to work, only at that same app', () => {

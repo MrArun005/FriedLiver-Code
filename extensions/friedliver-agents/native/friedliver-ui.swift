@@ -532,12 +532,13 @@ func isClosedMenus(_ app: AXUIElement, _ element: AXUIElement, _ point: CGPoint)
         if CFEqual(current, bar) { ofBar = true; break }
         up = attribute(current, kAXParentAttribute as String)
     }
-    if !ofBar { return false }
+    var owner: pid_t = 0
+    if !ofBar || AXUIElementGetPid(app, &owner) != .success { return false }
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     // Not known what is on screen: the name stands.
     if list.isEmpty { return false }
     // The app's own windows only: FriedLiver's pointer is on a layer over all menus, as large as the screen (CI 51534175797).
-    return !list.contains { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int ?? 0) >= Int(CGWindowLevelForKey(.popUpMenuWindow)) && visible($0) && (boundsOf($0)?.contains(point) ?? false) }
+    return !list.contains { ($0[kCGWindowOwnerPID as String] as? Int) == Int(owner) && ($0[kCGWindowLayer as String] as? Int ?? 0) >= Int(CGWindowLevelForKey(.popUpMenuWindow)) && visible($0) && (boundsOf($0)?.contains(point) ?? false) }
 }
 
 /// What is under a point in that app, as describe names it. Asked of the app itself, so it answers even
