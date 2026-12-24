@@ -518,21 +518,24 @@ struct Under {
     let secure: Bool
 }
 
-/// A menu's item an app names at a point where no such item is shown. Chrome does at times, of its closed menus (CI
-/// 51473352276 and 51512752913: "Create QR Code for this Page" in the middle of a drawing page). An item that is shown
-/// has a place with the point in it; one of the menu bar is in an open menu, which is a window of its own there.
-func isClosedMenus(_ element: AXUIElement, _ point: CGPoint) -> Bool {
-    guard (attribute(element, kAXRoleAttribute as String) as String?) == (kAXMenuItemRole as String) else { return false }
-    guard let place = rectOf(element), place.insetBy(dx: -2, dy: -2).contains(point) else { return true }
+/// An item of the app's own menu bar, named at a point where no menu is open. Chrome does that at times (CI 51473352276 and
+/// 51512752913: "Create QR Code for this Page" in the middle of a drawing page). Only of the app's own bar, whose open
+/// menus are windows of their own: a page's or a window's own menu, or one whose place is not told, keeps its name.
+func isClosedMenus(_ app: AXUIElement, _ element: AXUIElement, _ point: CGPoint) -> Bool {
+    guard (attribute(element, kAXRoleAttribute as String) as String?) == (kAXMenuItemRole as String),
+          let bar: AXUIElement = attribute(app, kAXMenuBarAttribute as String) else { return false }
     var up: AXUIElement? = attribute(element, kAXParentAttribute as String)
     var ofBar = false
     for _ in 0..<12 {
         guard let current = up else { break }
-        if (attribute(current, kAXRoleAttribute as String) as String?) == (kAXMenuBarRole as String) { ofBar = true; break }
+        if (attribute(current, kAXRoleAttribute as String) as String?) == "AXWebArea" { return false }
+        if CFEqual(current, bar) { ofBar = true; break }
         up = attribute(current, kAXParentAttribute as String)
     }
     if !ofBar { return false }
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    // Not known what is on screen: the name stands.
+    if list.isEmpty { return false }
     return !list.contains { ($0[kCGWindowLayer as String] as? Int ?? 0) >= Int(CGWindowLevelForKey(.popUpMenuWindow)) && visible($0) && (boundsOf($0)?.contains(point) ?? false) }
 }
 
@@ -543,7 +546,16 @@ func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else {
         return Under(role: "", name: "", area: true, secure: false)
     }
-    if isClosedMenus(element, point) { return Under(role: "", name: "", area: true, secure: false) }
+    // Asked again, since what is really there may then be named; still a closed menu's: nothing is.
+    for _ in 0..<3 where isClosedMenus(app, element, point) {
+        usleep(80_000)
+        hit = nil
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, let next = hit else {
+            return Under(role: "", name: "", area: true, secure: false)
+        }
+        element = next
+    }
+    if isClosedMenus(app, element, point) { return Under(role: "", name: "", area: true, secure: false) }
     var secure = isSecure(element)
     var role = roleWord(element)
     var up = element
@@ -1033,6 +1045,7 @@ case "read":
     let from = arguments[3]
     let menus = arguments[4] == "1"
     var nodes: [[String: Any]] = []
+    var secrets = 0
     var truncated = false
     let perParent = 80 // a long list or table: its first rows, then "more inside"
     // A slow app answers each question within 4 s: the whole read stops in time for the host (20 s), with
@@ -1045,7 +1058,8 @@ case "read":
         if skip.contains(id) { return }
         if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         let f = facts(element)
-        if f.secure { return }
+        // Never read; only that one is there, which a card may have to say.
+        if f.secure { secrets += 1; return }
         let role = roleWord(role: f.role, subrole: f.subrole)
         let name = nameOf(f, role: role)
         let kids = f.kids
@@ -1057,6 +1071,8 @@ case "read":
             if let enabled = f.enabled, !enabled { node["disabled"] = true }
             if let focused = f.focused, focused { node["focused"] = true }
             if cut || kids.count > perParent { node["more"] = true }
+            // A web page's file box, which Safari names by the file that is in it.
+            if f.subrole == "AXFileUploadButton" { node["file"] = true }
             // Which files, rows or messages are selected: read only when a step is weighed (its whole text asked for).
             if valueMax > valueShort, ["row", "cell", "image", "group"].contains(role), let picked: Bool = attribute(element, kAXSelectedAttribute as String), picked { node["selected"] = true }
             nodes.append(node)
@@ -1071,6 +1087,7 @@ case "read":
     var title = ""
     func readOnce() {
         nodes = []
+        secrets = 0
         truncated = false
         let all = roots(app)
         title = ""
@@ -1128,7 +1145,7 @@ case "read":
     let front = roots(app)[0]
     let which: Int? = followedNumber ?? pinnedNow ?? front.flatMap { windowNumber($0) }
     let seen: [String] = ((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) }.map { String($0) }
-    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
+    finish(["trusted": true, "title": title, "nodes": nodes, "secrets": secrets, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
 
 case "describe":
     // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).

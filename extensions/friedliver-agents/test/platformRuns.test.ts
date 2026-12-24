@@ -110,23 +110,31 @@ describe('a page of nothing but words, in Edge on Windows', () => {
   });
   it("Safari's page that sends a chosen file: the button has only the file's name; what Safari does not tell is said", () => {
     // As read on the Mac (CI 51512752913).
-    const safari = (o: { file?: string; address?: string; more?: Seen[] } = {}): Seen[] => [
+    const safari = (o: { file?: string; box?: boolean; address?: string; more?: Seen[] } = {}): Seen[] => [
       { id: '0', role: 'window', name: 'FL upload' }, { id: '0.0', role: 'web page', name: 'FL upload', focused: true }, { id: '0.0.0', role: 'heading', name: 'Upload a file' }, { id: '0.0.0.0', role: 'text', name: 'Upload a file' },
-      { id: '0.0.1.0', role: 'button', name: o.file ?? 'upload me.txt', focused: true }, { id: '0.0.1.1.0', role: 'text', name: 'Password' }, { id: '0.0.1.2', role: 'button', name: 'Send' }, ...(o.more ?? []),
+      { id: '0.0.1.0', role: 'button', name: o.file ?? 'upload me.txt', focused: true, ...(o.box === false ? {} : { file: true }) }, { id: '0.0.1.1.0', role: 'text', name: 'Password' }, { id: '0.0.1.2', role: 'button', name: 'Send' }, ...(o.more ?? []),
       { id: '0.2', role: 'toolbar', name: '' }, { id: '0.2.2', role: 'text field', name: 'smart search field', value: o.address ?? '127.0.0.1:49266/upload.html' },
     ];
-    const send = (nodes: Seen[]) => inspect({ app: 'Safari', browser: true, risk: 'send', title: 'FL upload', nodes, truncated: false, on: { id: '0.0.1.2', role: 'button', name: 'Send' } });
-    const card = send(safari());
+    const send = (nodes: Seen[], secrets?: number) => inspect({ app: 'Safari', browser: true, risk: 'send', title: 'FL upload', nodes, truncated: false, ...(secrets === undefined ? {} : { secrets }), on: { id: '0.0.1.2', role: 'button', name: 'Send' } });
+    const card = send(safari({ box: true }), 1);
     expect(card.missing).toBeUndefined();
     expect(card.shows.slice(0, 2)).toEqual(['To: 127.0.0.1:49266/upload.html', 'File: upload me.txt']);
-    expect(card.shows.join()).toContain('There may be a password box');
+    expect(card.shows.join()).toContain('There is a password box');
+    // In any language, since the box itself is counted; none, and nothing is said; not told, and it may be there.
+    expect(send(safari({ box: true }), 0).shows.join()).not.toContain('password box');
+    expect(send(safari({ box: true })).shows.join()).toContain('There may be a password box');
+    // Not said to be a file box: only a plain file's name is taken for one, and the card says so.
+    expect(send(safari({ file: 'holiday plan.pdf', box: false })).shows[1]).toBe('A button named “holiday plan.pdf”, which FriedLiver takes for the chosen file');
+    for (const name of ['Eve.Jones', 'Mr.Smith', 'bob@evil.com', 'evil.com', '£49.00', 'Pay 20.00', 'Delete old.pdf', 'Open report.pdf', 'a.pdf, b.pdf', 'to boss.pdf', 'x/y.pdf', 'upload me.txt']) expect(send(safari({ file: name, box: false })).shows.join(), name).not.toMatch(/File: |takes for the chosen file/);
+    // The field's own hint, or what was searched for, is no site.
+    for (const address of ['Search or enter website name', 'my search words', 'pay me']) expect(send(safari({ box: true, address })).shows.join(), address).not.toMatch(/File: |To: /);
     // Another file, or another site, voids the yes.
-    expect(send(safari({ file: 'salary.pdf' })).details).not.toEqual(card.details);
-    expect(send(safari({ address: 'other.example/upload.html' })).details).not.toEqual(card.details);
+    expect(send(safari({ file: 'salary.pdf', box: true }), 1).details).not.toEqual(card.details);
+    expect(send(safari({ box: true, address: 'other.example/upload.html' }), 1).details).not.toEqual(card.details);
     // Safari may show the site alone: the card says that this is all that is known.
     expect(send(safari({ address: 'files.example' })).shows.join()).toContain('Safari shows only the site');
     // No file, several, an address that carries more, something written beside it, or a second file: no such card.
-    for (const o of [{ file: 'no file selected' }, { file: '2 files' }, { address: '127.0.0.1/upload.html?to=boss' }, { more: [{ id: '0.0.1.3', role: 'text area', name: 'Message', value: 'I quit' }] }, { more: [{ id: '0.0.1.3', role: 'button', name: 'other.pdf' }] }] as Parameters<typeof safari>[0][]) expect(send(safari(o)).shows.join(), JSON.stringify(o)).not.toContain('File: ');
+    for (const o of [{ file: 'no file selected' }, { file: '2 files' }, { address: '127.0.0.1/upload.html?to=boss' }, { more: [{ id: '0.0.1.3', role: 'text area', name: 'Message', value: 'I quit' }] }, { more: [{ id: '0.0.1.3', role: 'button', name: 'other.pdf' }] }] as Parameters<typeof safari>[0][]) expect(send(safari(o)).shows.join(), JSON.stringify(o)).not.toMatch(/File: |takes for/);
     // In another browser a button named like a file is no file box.
     const edge = safari().map((n) => (n.name === 'smart search field' ? { ...n, name: 'Address and search bar' } : n));
     expect(send(edge).shows.join()).not.toContain('File: ');

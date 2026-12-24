@@ -2635,7 +2635,7 @@ const typesNothing = (mods: string, key: string): boolean => /\b(cmd|ctrl)\b/.te
 /** Why a command is asked for. */
 const commandWhy = (w: Weighed): string => `This command ${w.why}: you decide.`;
 /** A control as the helper read it, its text whole: no control or direction characters. */
-const seenNode = (n: UiNode & { selected?: unknown }): Seen => ({
+const seenNode = (n: UiNode & { selected?: unknown; file?: unknown }): Seen => ({
   id: String(n.id),
   role: plain(n.role ?? '', 40) || 'control',
   name: plain(n.name ?? '', WHOLE_NAME),
@@ -2644,6 +2644,7 @@ const seenNode = (n: UiNode & { selected?: unknown }): Seen => ({
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
   ...(n.selected === true ? { selected: true } : {}),
+  ...(n.file === true ? { file: true } : {}),
 });
 /** The app opened and closed windows for as long as it was looked at (Linux helper: "busy"). */
 /** The words of a window, one text after another. */
@@ -3399,11 +3400,11 @@ export class SystemControl {
     const read = async (): Promise<Inspected> => {
       try {
         const app = await theApp();
-        const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean }>(this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal);
+        const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; secrets?: number }>(this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal);
         const nodes = (v.nodes ?? []).map(seenNode);
         // The command as it stands at this moment, not as it was when the step was prepared.
         const now = on?.console ? { ...on, runs: { command: this.commandNow(app.pid, on.console, on, nodes, on.typed) } } : on;
-        return inspect({ app: app.name, browser, risk, title: plain(v.title ?? '', 200), nodes, truncated: !!v.truncated, on: now, scope });
+        return inspect({ app: app.name, browser, risk, title: plain(v.title ?? '', 200), nodes, truncated: !!v.truncated, on: now, scope, ...(typeof v.secrets === 'number' ? { secrets: v.secrets } : {}) });
       } catch {
         return { details: ['its window cannot be read'], shows: [], missing: 'its window' };
       }

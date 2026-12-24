@@ -7,7 +7,7 @@ import { OTHER_LANGUAGES } from '../shared/riskWords';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
-export type Seen = UiNode & { selected?: boolean };
+export type Seen = UiNode & { selected?: boolean; /** The app says that it is a page's file box (Safari). */ file?: boolean };
 /** What a step is done to: the control it presses, or the one that has the keyboard. */
 export interface ActedOn {
   id?: string;
@@ -66,8 +66,20 @@ const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (orde
 const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b/i;
 /** A page's file box, once a file is in it: "Choose file: report.pdf". */
 const CHOSEN = /^(?:choose|browse|select|upload)(?: (?:an?|the|your))? ?files?\b[^:]*:\s*(\S.*\.\w{1,8})\s*$/i;
-/** The file a page's file box holds, by its button's name: Safari calls it by the file's name alone ("report.pdf"). */
-const fileIn = (name: string, safari: boolean): string | undefined => (CHOSEN.exec(name)?.[1] ?? (safari ? /^\s*([^/\\:]{1,150}\.[a-z0-9]{1,8})\s*$/i.exec(name)?.[1] : undefined))?.trim();
+/** A file's name and nothing else: of a kind people send, with no verb, address, amount or second file in it. */
+const FILE_ALONE = /^(?!.*[@,;:/\\£$€₹¥])(?!(?:to|cc|delete|remove|erase|open|view|edit|save|send|share|download|export|print|pay|buy|move|rename|replace|cancel|submit|upload|sign)\b)\S(?:.{0,146}\S)?\.(?:pdf|docx?|odt|rtf|txt|md|pages|xlsx?|ods|csv|tsv|numbers|pptx?|odp|key|jpe?g|png|gif|heic|webp|svg|bmp|tiff?|mp[34]|m4a|mov|wav|avi|mkv|zip|gz|tar|7z|rar|json|xml|html?|epub|ics|vcf|eml|psd|dxf|dwg|stl)$/i;
+/**
+ * The file a page's file box holds. Safari calls the box by the file's name alone ("report.pdf"): where Safari says that it
+ * is a file box, that is it; where it does not, only a name that can be nothing else, and the card says that it is taken for one.
+ */
+function fileIn(n: Seen, safari: boolean): { name: string; sure: boolean } | undefined {
+  const told = CHOSEN.exec(n.name)?.[1]?.trim();
+  if (told) return { name: told, sure: true };
+  const name = n.name.trim();
+  if (!safari || !name || /^no file (selected|chosen)$|^\d+ files?$/i.test(name)) return undefined;
+  if (n.file) return { name, sure: true };
+  return FILE_ALONE.test(name) ? { name, sure: false } : undefined;
+}
 /** What browsers put after a page's title. */
 const BROWSER_NAME = /\s[-–—|]\s(google chrome|chromium|mozilla firefox|firefox|microsoft edge|brave|safari|opera|vivaldi)$/i;
 /** Who a form goes to, where only words say it. */
@@ -215,7 +227,9 @@ const ADDRESS_BAR = /\baddress\b|^smart search field$/i;
 function addressOf(nodes: readonly Seen[]): string {
   const page = nodes.find(isPage);
   const bar = page && nodes.find((n) => !within(n.id, page.id) && ADDRESS_BAR.test(n.name) && n.value);
-  return bar ? bar.value!.split(/[?#]/)[0] : '';
+  const address = bar ? bar.value!.split(/[?#]/)[0].trim() : '';
+  // Safari's field holds search words and its own hint too: only what can be a site is an address.
+  return bar && /^smart search field$/i.test(bar.name) && !/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:localhost|[\w-]+(?:\.[\w-]+)+|\[[0-9a-f:]+\])(?::\d+)?(?:\/\S*)?$/i.test(address) ? '' : address;
 }
 
 /** A long name is cut shorter where one control is described than where the window is read whole. */
@@ -423,14 +437,14 @@ export function inspect(asGiven: Parameters<typeof about>[0]): Inspected {
  * at most, and words, which are all on the card. Undefined for any other: a second file, a box, a list, a field, another
  * button, more words than a card shows, or an address that says more than the site and its page. Those stay refused.
  */
-function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string): { to: string; shows: string[] } | undefined {
+function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string, secrets: number | undefined): { to: string; shows: string[] } | undefined {
   const to = addressOf(nodes);
   const field = nodes.find((n) => !within(n.id, page.id) && ADDRESS_BAR.test(n.name) && n.value);
   const bar = field?.value ?? '';
   const safari = /^smart search field$/i.test(field?.name ?? '');
   if (!to || /[?@#]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my )?file)?\W*$/i.test(send.name)) return undefined;
   const inPage = nodes.filter((n) => n !== page && within(n.id, page.id));
-  const chosen = inPage.filter((n) => /button$/.test(n.role) && fileIn(n.name, safari));
+  const chosen = inPage.filter((n) => /button$/.test(n.role) && fileIn(n, safari));
   if (chosen.length !== 1 || !within(send.id, page.id)) return undefined;
   const called = [...new Set([title, page.name].map((t) => oneLine(bareTitle(t)).replace(BROWSER_NAME, '')).filter(Boolean))];
   if (called.some((t) => t.length > 150 || cutShort(t, 160))) return undefined;
@@ -451,12 +465,13 @@ function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string): 
   }
   // Safari can show the site alone, and a password box is never read on the Mac: what is not known of either is said.
   if (safari && !bar.replace(/^\w+:\/\//, '').includes('/')) words.push('Safari shows only the site, not the whole address of the page');
-  if (safari && !inPage.some((n) => FIELD.test(n.role)) && inPage.some((n) => /\b(password|passcode|pin)\b/i.test(n.name))) words.push('There may be a password box: FriedLiver never reads one, so it can’t say if it is empty');
+  if (safari && secrets !== 0) words.push(`${secrets ? 'There is a password box' : 'There may be a password box'}: FriedLiver never reads one, so it can’t say if it is empty`);
+  const held = fileIn(chosen[0], safari)!;
   const shown = [...new Set(words)];
-  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, `File: ${fileIn(chosen[0].name, safari)}`, ...shown] };
+  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, held.sure ? `File: ${held.name}` : `A button named “${held.name}”, which FriedLiver takes for the chosen file`, ...shown] };
 }
 
-function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
+function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string; /** How many password boxes there are, where the helper tells: they are never read. */ secrets?: number }): Inspected {
   const { app, browser, risk, title, on } = o;
   const nodes = pagesNamed(o.nodes, browser);
   // A command goes to nobody: nothing of a message can be missing from it. What runs is on the card, or that it is not known.
@@ -485,7 +500,7 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
     const page = browser && message && !on?.keyboard ? nodes.find(isPage) : undefined;
-    const file = page && at && !o.truncated ? fileOf(nodes, page, at, title) : undefined;
+    const file = page && at && !o.truncated ? fileOf(nodes, page, at, title, o.secrets) : undefined;
     if (file) return { details: [`To = ${file.to}`, ...all], shows: file.shows };
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
