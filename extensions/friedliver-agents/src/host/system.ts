@@ -1725,6 +1725,14 @@ const PS_UI_POINTER_CS = String.raw`
     GetWindowThreadProcessId(box, out owner);
     return owner == (uint)pid ? box : IntPtr.Zero;
   }
+  /// The same, asked again for a moment when no window has the keyboard: it may be on its way between two of the app's own.
+  static IntPtr Addressee(int pid) {
+    for (int n = 0; ; n++) {
+      var to = Addressed(pid);
+      if (to != IntPtr.Zero || n == 5 || KeyFocus() != IntPtr.Zero) return to;
+      System.Threading.Thread.Sleep(20);
+    }
+  }
   /// One character to that very window. SendInput has no address: a password window that came up between the last look and
   /// the key took it (CI 51639666360: 3 of 60 tries, within 0.35 ms). The character waits in the window's queue when the key
   /// down of an injected one (VK_PACKET) is sent, as after TranslateMessage: a page gets the same events, in the same order
@@ -1872,6 +1880,9 @@ const PS_UI_POINTER_CS = String.raw`
     uint takerThread = GetWindowThreadProcessId(taker, out owner);
     var clock = Stopwatch.StartNew();
     long spent = 0;
+    // Told once: a text that is addressed to a window never goes on as input for whatever has the keyboard. While another
+    // window comes up, for a moment none has it, and the app still seems to be in front (CI 51643799008: 1 of 140 tries).
+    bool direct = Addressee(pid) != IntPtr.Zero;
     for (int i = 0; i < text.Length; i++) {
       // Keys go to whatever has the keyboard, so what has it is looked at before every one, however slow the app is to say:
       // never into a password field, nor where it cannot be told. All of it together may take 30 s at most.
@@ -1892,9 +1903,10 @@ const PS_UI_POINTER_CS = String.raw`
       if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
       // Never into another app, nor what it puts in front: the last look before the key. To a browser's window it is
       // addressed, so that nothing that comes up after this look can take it.
-      var to = Addressed(pid);
+      var to = direct ? Addressee(pid) : IntPtr.Zero;
       if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
-      if (!(to != IntPtr.Zero ? TypeTo(to, text[i]) : TypeOne(text[i]))) return "the key events could not be made";
+      if (direct && to == IntPtr.Zero) return i == 0 ? "background" : "the keyboard left its window after " + at + " characters, so typing stopped";
+      if (!(direct ? TypeTo(to, text[i]) : TypeOne(text[i]))) return "the key events could not be made";
       Sent = i + 1;
       Caught(taker);
       var box = KeyFocus();
