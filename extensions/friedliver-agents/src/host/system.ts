@@ -1716,6 +1716,29 @@ const PS_UI_POINTER_CS = String.raw`
     return SendInput(2, i, Marshal.SizeOf(typeof(PtInput))) == 2;
   }
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  /// The window of a Chromium program of this process that has the keyboard, else zero: it takes keys addressed to it.
+  static IntPtr Addressed(int pid) {
+    var box = KeyFocus();
+    if (box == IntPtr.Zero || ClassOf(box) != "Chrome_WidgetWin_1") return IntPtr.Zero;
+    uint owner;
+    GetWindowThreadProcessId(box, out owner);
+    return owner == (uint)pid ? box : IntPtr.Zero;
+  }
+  /// One character to that very window. SendInput has no address: a password window that came up between the last look and
+  /// the key took it (CI 51639666360: 3 of 60 tries, within 0.35 ms). The character waits in the window's queue when the key
+  /// down of an injected one (VK_PACKET) is sent, as after TranslateMessage: a page gets the same events, in the same order
+  /// (CI 51642748500). The key down posted instead would add a stray character. Return has a key of its own.
+  static bool TypeTo(IntPtr box, char ch) {
+    if (ch == (char)10) return PostMessageW(box, 0x100, new IntPtr(0x0D), new IntPtr(0x1C0001)) && PostMessageW(box, 0x101, new IntPtr(0x0D), new IntPtr(unchecked((int)0xC01C0001)));
+    if (!PostMessageW(box, 0x102, new IntPtr(ch), new IntPtr(1))) return false;
+    // The character is on its way: whatever becomes of the other two, it is not typed a second time.
+    IntPtr r;
+    SendMessageTimeout(box, 0x100, new IntPtr(0xE7), new IntPtr(1), 0x0002, 500, out r);
+    SendMessageTimeout(box, 0x101, new IntPtr(0xE7), new IntPtr(unchecked((int)0xC0000001)), 0x0002, 500, out r);
+    return true;
+  }
+
   [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendTextTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr result);
 
   /// The window that has the keyboard now: the foreground thread's own focus (a Win32 child, such as Notepad's text).
@@ -1867,9 +1890,11 @@ const PS_UI_POINTER_CS = String.raw`
       if (password > 0) return i == 0 ? "secure" : "a password field took the keyboard, so typing stopped after " + at + " characters";
       if (password < 0) return Untold + ", so typing stopped after " + at + " characters";
       if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
-      // Never into another app, nor what it puts in front: the last look before the key.
+      // Never into another app, nor what it puts in front: the last look before the key. To a browser's window it is
+      // addressed, so that nothing that comes up after this look can take it.
+      var to = Addressed(pid);
       if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
-      if (!TypeOne(text[i])) return "the key events could not be made";
+      if (!(to != IntPtr.Zero ? TypeTo(to, text[i]) : TypeOne(text[i]))) return "the key events could not be made";
       Sent = i + 1;
       Caught(taker);
       var box = KeyFocus();
