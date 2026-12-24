@@ -26,10 +26,13 @@ import os
 import re
 import select
 import signal
+import string
 import subprocess
 import sys
 import time
+import unicodedata
 import warnings
+from collections import Counter
 
 warnings.filterwarnings('ignore')
 
@@ -88,6 +91,11 @@ def end(code):
 
 
 def finish(obj):
+    if _XLIB:
+        try:
+            _XLIB.unbind()
+        except Exception:  # noqa: BLE001 (the answer matters more)
+            pass
     sys.stdout.write(json.dumps(obj) + '\n')
     sys.stdout.flush()
     end(0)
@@ -126,6 +134,7 @@ TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
 HOLD_MOST_S = 1.0  # the X server is held for a key (a millisecond or so); past this, this helper is ended
 ASK_MOST_S = 30  # for all of a text, what asking the app what has the keyboard before each character may take
+BOUND_S = 0.3  # a character given a key of its own keeps it at least this long after it was typed
 RETURN_PAUSE_S = 0.1  # before Return, where the field cannot be read
 DRAG_STEPS = 16
 PER_PARENT = 80
@@ -391,7 +400,44 @@ class XLib:
         if not yes:
             os.write(self.guard, b'r')
 
-    guard, ears = None, []
+    guard, ears, spare, bound = None, [], None, {}
+
+    def bind(self, sym):
+        """A key code for a character that is on no key: one that no symbol is on is given it, until `unbind`. An app looks up
+        what a key means only when it gets to it, so the code keeps the character meanwhile: put back at once, as xdotool
+        does it, a busy app (Chrome) finds nothing on it and the character is lost. None when there is no such code."""
+        c, l = self.c, self.l
+        if sym not in self.bound:
+            if self.spare is None:
+                low, high = c.c_int(), c.c_int()
+                l.XDisplayKeycodes(self.d, c.byref(low), c.byref(high))
+                self.spare = [code for code in range(high.value, low.value - 1, -1) if not self.writes(code)]
+            if self.spare:
+                code = self.spare.pop()
+            elif self.bound:
+                # All are in use: the one longest not typed, once the app has surely taken it.
+                old = min(self.bound, key=lambda q: self.bound[q][1])
+                code, last = self.bound.pop(old)
+                time.sleep(max(0.0, last + BOUND_S - time.monotonic()))
+            else:
+                return None
+            self.remap(code, sym)
+            self.bound[sym] = (code, 0.0)
+        self.bound[sym] = (self.bound[sym][0], time.monotonic())
+        return self.bound[sym][0]
+
+    def remap(self, code, sym):
+        self.l.XChangeKeyboardMapping.argtypes = [self.c.c_void_p, self.c.c_int, self.c.c_int, self.c.c_void_p, self.c.c_int]
+        self.l.XChangeKeyboardMapping(self.d, code, 2, (self.c.c_ulong * 2)(sym, sym), 1)
+        self.l.XSync.argtypes = [self.c.c_void_p, self.c.c_int]
+        self.l.XSync(self.d, 0)
+
+    def unbind(self):
+        if self.bound:
+            time.sleep(max(0.0, max(last for _, last in self.bound.values()) + BOUND_S - time.monotonic()))
+            for code, _ in self.bound.values():
+                self.remap(code, 0)
+            self.bound, self.spare = {}, None
 
     def strike(self, codes):
         """Down in order and up in reverse, sent in one piece: stopped anywhere, no key of it is left down."""
@@ -1235,17 +1281,61 @@ def as_typed(text):
     no-break one, and the line has arrived all the same."""
     for a, b in (('\u00a0', ' '), ('\u2018', "'"), ('\u2019', "'"), ('\u201c', '"'), ('\u201d', '"')):
         text = text.replace(a, b)
-    return text.casefold()
+    return unicodedata.normalize('NFKC', text).casefold()
 
 
-def line_arrived(field, line):
+def typing_spot(e, text):
+    """(the text without what is selected in it, where typing goes in it) of a field that holds `text`, or None."""
+    try:
+        if Atspi.Text.get_n_selections(e):
+            r = Atspi.Text.get_selection(e, 0)
+            a, b = sorted((r.start_offset, r.end_offset))
+        else:
+            a = b = Atspi.Text.get_caret_offset(e)
+    except Exception:  # noqa: BLE001
+        return None
+    return (text[:a] + text[b:], a) if 0 <= a <= b <= len(text) else None
+
+
+def came_in(base, spot, value, now):
+    """Whether a field that held `base` holds `value` too now, all of it: not merely a copy of it that was there before."""
+    if spot is not None and as_typed(base[:spot] + value + base[spot:]) == as_typed(now):
+        return True
+    want, was, now = as_typed(value), as_typed(base), as_typed(now)
+    return bool(want) and now.count(want) > was.count(want) and len(now) >= len(was) + len(want)
+
+
+def typed_as(base, value, now):
+    """For a field that does not hold the text as typed: (what is there instead, what of the text is not in it). Nothing
+    missing: the app wrote it its own way (a number's commas, a spelling put right, a smiley)."""
+    p = 0
+    while p < min(len(base), len(now)) and base[p] == now[p]:
+        p += 1
+    q = 0
+    while q < min(len(base), len(now)) - p and base[-1 - q] == now[-1 - q]:
+        q += 1
+    landed = now[p:len(now) - q]
+    want, got = [Counter(' '.join(as_typed(t).split())) for t in (value, landed)]
+    # What was there and was written anew ("1,234" and a 5: "12,345") is no part of what was typed.
+    lacks = want - (got - Counter(as_typed(base[p:len(base) - q])))
+    # Signs that became a symbol: a smiley, an arrow, a long dash.
+    if set(lacks) <= set(string.punctuation) and any(not c.isascii() for c in got - want):
+        return landed, ''
+    # A word that is gone takes a space with it: the letters say it.
+    return landed, ''.join(c for c in lacks if c != ' ') or ''.join(lacks)
+
+
+def line_arrived(field, line, was=None):
     """Before a Return: until the line just typed shows in the field, as soon as it does, for at most RETURN_WAIT_S. A
     field that cannot be read (no AT-SPI tree, or no text in it to read) gets a short pause instead. False only when
-    the field can be read and the line never showed."""
+    the field can be read and the line never showed. `was`: what the field held before the line (typing_spot), so that a
+    copy of the line that was there already is not taken for it."""
     if not line:
         return True
     if field is not None and text_of(field) is not None:
         want = as_typed(line)
+        if was:
+            return wait_until(lambda: came_in(*was, line, text_of(field) or ''), RETURN_WAIT_S, 0.03) or not typed_as(was[0], line, text_of(field) or '')[1]
         return wait_until(lambda: want in as_typed(text_of(field) or ''), RETURN_WAIT_S, 0.03)
     time.sleep(RETURN_PAUSE_S)
     return True
@@ -1390,7 +1480,7 @@ class Keyboard:
     def press(self, syms):
         """The keys (keysyms, modifiers first) pressed together, in the same moment as the last look at where they go: no
         other program can take the keyboard between the two. Why not, or ''; None when this cannot press them
-        (another layout, a modifier held down, a character on no key): then nothing was sent."""
+        (another layout, a modifier held down, no key to spare for a character that is on none): then nothing was sent."""
         lib = self.lib
         if not lib:
             return None
@@ -1400,6 +1490,9 @@ class Keyboard:
         except (OSError, AttributeError):
             self.map = {}
         keys = [self.map.get(s) for s in syms]
+        if len(syms) == 1 and not keys[0] and self.map:
+            code = lib.bind(syms[0])
+            keys = [(code, False) if code else None]
         if not all(keys):
             return None
         codes = [code for code, _ in keys]
@@ -2679,10 +2772,12 @@ def ui_main():
                 fail('notext', **in_the_way(front))
             unchecked, target = True, None
         before = text_of(target) if target is not None else None
+        base, spot = (typing_spot(target, before) if before is not None else None) or (before or '', None)
         # Not read back when the app does not say what it holds, nor when the text ends in Return (it left the field).
         unread = unchecked or before is None or value.endswith(('\n', '\r'))
         looked = picture(w) if unread else None
         held = whole = False
+        rewritten = ''
         field, returned = target, False
         # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
         # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
@@ -2698,7 +2793,8 @@ def ui_main():
 
         kb.within = in_password if front is not None and ask else None
         done, total = 0, len(value.replace('\r\n', '\n'))
-        for step, line in typing_steps(value):
+        was, steps = None, typing_steps(value)
+        for i, (step, line) in enumerate(steps):
             if step == 'type' and returned and front is not None and ask:
                 # The Return before may have moved the keyboard on, to a password field: that is never typed into. In a
                 # field of many lines it does not move, so nothing is waited for there.
@@ -2716,7 +2812,7 @@ def ui_main():
                         field = focused_in(front)
                     if field is not None and is_secure(field):
                         stop_if(kb.PASSWORD, done, total)
-                if not line_arrived(field, line):
+                if not line_arrived(field, line, was):
                     fail('the line did not all arrive in the field, so Return was not pressed', typed=done, of=total)
                 why, went = kb.key('Return')
                 stop_if(why, done, total)
@@ -2724,6 +2820,9 @@ def ui_main():
                     fail('the key events could not be made', typed=done, of=total)
                 done += 1
             else:
+                if field is not None and i + 1 < len(steps):
+                    held_now = text_of(field)
+                    was = typing_spot(field, held_now) if held_now is not None else None
                 short = unchecked and len(value) <= SHORT_TEXT and ask
                 for n, piece in enumerate(unhurried(line) if short else [line]):
                     if n:
@@ -2735,14 +2834,16 @@ def ui_main():
         if target is not None and before is not None and not value.endswith(('\n', '\r')):
             # As soon as the field holds it. An app that is slow to answer (LibreCAD: 0.2 to 0.5 s for one question) had not
             # taken the last letters yet after 0.3 s, and was said to have lost them; only a text that is missing waits this long.
-            want = as_typed(value.replace('\r', ''))
-            if not wait_until(lambda: want in as_typed(text_of(target) or ''), ARRIVE_S, 0.03):
-                fail('the text did not all arrive', typed=done, of=total)
-            # Once more than before it was typed: it was not merely there already.
+            flat = value.replace('\r\n', '\n').replace('\r', '\n')
+            held = wait_until(lambda: came_in(base, spot, flat, text_of(target) or ''), ARRIVE_S, 0.03)
             now = text_of(target) or ''
-            held = bool(want) and as_typed(now).count(want) > as_typed(before).count(want)
+            if not held:
+                landed, lacks = typed_as(base, flat, now)
+                if lacks:
+                    fail(f'the text came out wrong: the field shows "{clean(landed, 120)}" where it was typed, without {" ".join(repr(c) for c in lacks[:12])}', typed=done, of=total)
+                rewritten = clean(now if len(now) <= 160 else landed, 160)
             whole = held and not before.strip() and now.rstrip('\n') == value.replace('\r', '')
-        said = {**({'held': True} if held else {}), **({'whole': True} if whole else {})}
+        said = {**({'held': True} if held else {}), **({'whole': True} if whole else {}), **({'rewritten': rewritten} if rewritten else {})}
         if unread:
             # What it holds now cannot be read: whether its window drew anything is what can be told.
             shows = None

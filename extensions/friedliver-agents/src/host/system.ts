@@ -6326,7 +6326,8 @@ export class SystemControl {
           this.expireObservations('the window changed after the last step', app.pid);
           return wrong(`Not done: ${call.text.length} characters were typed in ${app.name}, but nothing in its window changed, so most likely nothing there takes text now. Look at the window (system_screenshot_window), put the cursor where the text goes or open a document, then type again.`);
         }
-        const did = `Typed ${call.text.length} characters in ${app.name}${back.note}.`;
+        const other = typed.rewritten ? `; read back, the field shows ${quote(plain(typed.rewritten, 160), 160)} there: the app changed how it is written, so check that it says what it should` : '';
+        const did = `Typed ${call.text.length} characters in ${app.name}${back.note}${other}.`;
         const said = typed.unchecked
           ? `Typed ${call.text.length} characters in ${app.name}, not read back: it does not say what it holds${typed.drew ? '; its window did change' : ''}. Check with a new screenshot (system_screenshot_window) that they are where they should be.`
           : `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
@@ -6776,6 +6777,8 @@ interface TypedReply extends PointerReply {
   drew?: boolean;
   /** Linux: read back, and the field holds what was typed, once more than it did before. */
   held?: boolean;
+  /** Linux: read back, all of it is there but written another way by the app (a number's commas, a spelling put right): what it shows. */
+  rewritten?: string;
   /** And nothing else: it was empty before, and is now what was typed, letter for letter. */
   whole?: boolean;
 }

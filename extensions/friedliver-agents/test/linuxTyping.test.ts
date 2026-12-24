@@ -216,6 +216,8 @@ class Lib:
     def mapped(self): return []
     def prop(self, w, name): return ('WINDOW', 32, [now['active']])
     def keyboard(self): return {**{ord(c): (ord(c), False) for c in 'abcdefghijklmnopqrstuvwxyz '}, 0xFFE1: (50, False), ord('A'): (ord('a'), True)}
+    # No key to spare for a character on none, unless now['spare']: then xdotool types it.
+    def bind(self, sym): return sym if now.get('spare') else None
     def unmodified(self): return not now['mods']
     def alone(self, yes):
         # What another program did between the last look and the server being held.
@@ -280,6 +282,7 @@ describe.skipIf(!python)('a prompt that comes up while text is typed on Linux', 
 
   it('is looked for the same way before what only xdotool can type', () => {
     expect(typed('aAé', '')).toMatchObject({ sent: ['a', '⇧a', 'xdotool é'], error: '' });
+    expect(typed('aé', '', "now['spare'] = True")).toMatchObject({ sent: ['a', String.fromCharCode(0xe9)], error: '' });
     expect(typed('ab', '', "now['mods'] = True"), 'a key held down').toMatchObject({ sent: ['xdotool a', 'xdotool b'], error: '' });
     expect(typed('éüß', "if n == 2: now['active'] = 8")).toMatchObject({ sent: ['xdotool é', 'xdotool ü'], error: stopped('another window took the keyboard', 2, 3) });
   });
@@ -333,7 +336,7 @@ h.read_stdin = lambda: ${JSON.stringify(text)}
 h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F('front', False), None], lambda w: False
 h.bring_to_front, h.focused_in, h.is_secure, h.takes_text = lambda p, w: True, lambda f: at(), lambda e: e.secure, lambda e: True
 h.has = lambda e, name, st=None: name == 'FOCUSED' and e is at()
-h.text_of, h.picture, h.line_arrived, h.focused_pid = lambda e: None, lambda w: None, lambda f, l: True, lambda: os.getpid()
+h.text_of, h.picture, h.line_arrived, h.focused_pid = lambda e: None, lambda w: None, lambda *q: True, lambda: os.getpid()
 said = io.StringIO()
 try:
     with contextlib.redirect_stdout(said): h.ui_main()
@@ -347,5 +350,76 @@ describe.skipIf(!python)('a Return that moves the keyboard on to a password fiel
     expect(typeSteps('sam\nhello\n', 2, { secure: true })).toEqual({ sent: ['sam', 'Return'], said: { trusted: true, error: stopped('a password field took the keyboard', 4, 10), typed: 4, of: 10 } });
     expect(typeSteps('sam\nhello\n', 3, { secure: true })).toEqual({ sent: ['sam', 'Return', 'hello'], said: { trusted: true, error: stopped('a password field took the keyboard', 9, 10), typed: 9, of: 10 } });
     expect(typeSteps('sam\nhello\n', 2, {})).toMatchObject({ sent: ['sam', 'Return', 'hello', 'Return'], said: { ok: true } });
+  });
+});
+
+/** The helper's whole `type` into a field that held `before`, with the cursor at `at` (or [from, to] selected), and holds `after` once it was typed. */
+const typedInto = (before: string, at: number | [number, number], value: string, after: string) => {
+  const [a, b] = typeof at === 'number' ? [at, at] : at;
+  return py(`
+import io, contextlib, os
+sent = []
+class F:
+    def clear_cache_single(self): pass
+f = F()
+class K:
+    PASSWORD = ''
+    def __init__(self, pid, within=None): self.within = None
+class Text:
+    @staticmethod
+    def get_n_selections(e): return ${a === b ? 0 : 1}
+    @staticmethod
+    def get_selection(e, n): return type('R', (), {'start_offset': ${a}, 'end_offset': ${b}})
+    @staticmethod
+    def get_caret_offset(e): return ${a}
+h.Atspi = type('A', (), {'Text': Text})
+h.Keyboard, h.type_text, h.WORKER, h.MODE, h.ARRIVE_S = K, lambda *q: sent.append(q[0]), True, 'ui', 0.1
+h.ARGS, h.INPUT, h.read_stdin = ['type', str(os.getpid())], {'ui': ()}, lambda: ${JSON.stringify(value)}
+h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F(), None], lambda w: False
+h.bring_to_front, h.focused_in, h.is_secure, h.takes_text, h.has = lambda p, w: True, lambda g: f, lambda e: False, lambda e: True, lambda e, name, st=None: name == 'FOCUSED'
+h.text_of, h.picture, h.focused_pid = lambda e: ${JSON.stringify(after)} if sent else ${JSON.stringify(before)}, lambda w: None, lambda: os.getpid()
+said = io.StringIO()
+try:
+    with contextlib.redirect_stdout(said): h.ui_main()
+except h.Finished: pass
+print(json.dumps(json.loads(said.getvalue())))
+`) as { ok?: boolean; held?: boolean; rewritten?: string; error?: string; typed?: number };
+};
+
+describe.skipIf(!python)('typed text read back on Linux', () => {
+  it('a character that did not arrive is said, also where the field held the same text before', () => {
+    const was = 'quick é end ';
+    for (const [value, came, lacks] of [['quick é end ', 'quick  end ', 'é'], ['漢字 ok', '字 ok', '漢'], ['ok 😀', 'ok ', '😀'], ['aaa', 'aa', 'a'], ['hello world', 'helloworld', ' ']] as const) {
+      const before = value + was;
+      const r = typedInto(before, before.length, value, before + came);
+      expect(r.error, value).toContain('came out wrong');
+      expect(r.error, value).toMatch(new RegExp(`without '${lacks}'$`, 'u'));
+      expect(r).not.toHaveProperty('ok');
+    }
+    // One taken for another key.
+    expect(typedInto('', 0, 'é漢', '漢漢').error).toContain("without 'é'");
+    // Over what was selected.
+    expect(typedInto('old é text', [0, 10], 'new é text', 'new  text').error).toContain("without 'é'");
+  });
+
+  it('one that arrived is held: at the end, in the middle, over the same text, composed another way, with a capital', () => {
+    const was = 'quick é end ';
+    expect(typedInto(was, was.length, was, was + was)).toMatchObject({ ok: true, held: true });
+    expect(typedInto('ab', 1, '漢😀', 'a漢😀b')).toMatchObject({ ok: true, held: true });
+    expect(typedInto(was, [0, was.length], was, was)).toMatchObject({ ok: true, held: true });
+    expect(typedInto('', 0, 'cafe\u0301', 'caf\u00e9')).toMatchObject({ ok: true, held: true });
+    expect(typedInto('', 0, 'hello', 'Hello')).toMatchObject({ ok: true, held: true });
+    // Into a number that is written anew.
+    expect(typedInto('1,234', 5, '5', '12,345')).toMatchObject({ ok: true });
+    // An address bar's completion, an editor's bracket.
+    expect(typedInto('', 0, 'goo', 'google.com')).toMatchObject({ ok: true });
+  });
+
+  it('is no error where the app writes it its own way, and what it shows is told', () => {
+    for (const [before, value, after] of [['', '1234567', '1,234,567'], ['', '3/4/2026', '03/04/2026'], ['', 'teh cat', 'the cat'], ['', 'so :) then', 'so 🙂 then'], ['', 'a -- b', 'a — b'], ['x = ', 'f(1)', 'x = f( 1 )']] as const) {
+      const r = typedInto(before, before.length, value, after);
+      expect(r, value).toMatchObject({ ok: true, rewritten: after });
+      expect(r).not.toHaveProperty('error');
+    }
   });
 });

@@ -302,6 +302,11 @@ describe('a plan that types, on Linux', () => {
       expect(d.state.runs.filter((r) => r.args[0] === 'release').map((r) => r.args.slice(2)), cut).toEqual(cut ? [['typed', '0']] : []);
     }
   });
+  it('says what the field shows where the app wrote the text its own way: done, and nothing to do again', async () => {
+    const d = typing({ rewritten: '1,234,567', drew: true });
+    await d.read();
+    expect(await (await d.sys.prepare({ tool: 'system_ui_type', app: 'Calc', text: '1234567' })).run(d.signal)).toMatch(/^Typed 7 characters in Calc; read back, the field shows “1,234,567” there: the app changed how it is written/);
+  });
   it('says a text that was stopped before its first character was not typed', async () => {
     const d = typing({ ok: undefined, error: 'another window took the keyboard, so typing stopped after 0 of 5 characters: the text is not all typed', typed: 0, of: 5 });
     await d.read();

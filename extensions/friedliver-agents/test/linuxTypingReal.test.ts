@@ -11,7 +11,7 @@ const READY = process.platform === 'linux' && ['python3', 'Xvfb', 'openbox', 'xd
 
 /**
  * A window that counts its keys, told what to do by a line on standard input: "grab" (every key is its own from now on),
- * "count" (answers how many keys that write something it got). argv: name, and "popup" for a second window like a
+ * "text" (answers what they write; "slow": it takes 20 ms over each key, as a busy app), "count" (answers how many keys that write something it got). argv: name, and "popup" for a second window like a
  * tooltip; "popupgrab" one that takes every key, as an open menu does.
  */
 const WINDOW = String.raw`
@@ -35,7 +35,7 @@ def make(x, popup):
     l.XSelectInput(d, w, 1); l.XMapRaised(d, w)
     return w
 w = make(50 if sys.argv[1] == 'app' else 400, False)
-p = make(100, True) if len(sys.argv) > 2 else None
+p = make(100, True) if 'popup' in sys.argv or 'popupgrab' in sys.argv else None
 l.XSync(d, 0)
 def grab(on):
     for _ in range(200):
@@ -44,11 +44,17 @@ def grab(on):
 if 'popupgrab' in sys.argv: grab(p)
 l.XSync(d, 0)
 print(w, flush=True)
-keys, e = 0, (c.c_long * 32)()
+keys, text, e = 0, '', (c.c_long * 32)()
+l.XGetKeyboardMapping.argtypes = [V, c.c_ubyte, I, V]; l.XGetKeyboardMapping.restype = c.POINTER(U)
 def take():
-    global keys
+    global keys, text
     while l.XPending(d):
         l.XNextEvent(d, c.byref(e))
+        if (e[0] & 0xffffffff) == 2 and 'slow' in sys.argv:
+            time.sleep(0.02)
+            # What the key means at the time the app comes to it.
+            sym = l.XGetKeyboardMapping(d, (c.cast(e, c.POINTER(c.c_uint)))[21] & 0xff, 1, c.byref(I()))[0]
+            text += '?' if not sym else chr(sym - 0x1000000 if sym > 0x1000000 else sym)
         if (e[0] & 0xffffffff) == 2 and l.XkbKeycodeToKeysym(d, (c.cast(e, c.POINTER(c.c_uint)))[21] & 0xff, 0, 0): keys += 1
 while True:
     take()
@@ -56,6 +62,7 @@ while True:
         line = sys.stdin.readline()
         if not line: break
         if line == 'grab\n': grab(w); l.XSync(d, 0); print('grabbed', flush=True)
+        if line == 'text\n': l.XSync(d, 0); time.sleep(0.2); take(); print(text.encode('unicode_escape').decode(), flush=True)
         if line == 'count\n': l.XSync(d, 0); take(); print(keys, flush=True)
 `;
 
@@ -126,6 +133,16 @@ print(json.dumps({'other': int(ask(other, 'count')), 'app': int(ask(app, 'count'
     expect(before('popup', true)).toMatchObject({ other: 0, app: 0, typed: 0 });
     expect(before('popup', false)).toEqual({ other: 0, app: 40 });
     expect(before('popupgrab', false)).toEqual({ other: 0, app: 40 });
+  });
+
+  it('every character on no key arrives, in an app that is slow to take its keys, and the keys are as before afterwards', () => {
+    const out = desktop(`
+app = window('app', 'slow'); front(app)
+keymap = lambda: subprocess.run(['xmodmap', '-pke'], capture_output=True, text=True).stdout
+was = keymap()
+t = helper(app, "kb = h.Keyboard(pid); h.type_text('a\\u00e9\\u6f22b\\U0001f600\\u0301\\u00e9\\u5b57', kb, 8); h.finish({})"); t.communicate()
+print(json.dumps({'text': ask(app, 'text').encode().decode('unicode_escape').encode('utf-16', 'surrogatepass').decode('utf-16'), 'same': keymap() == was}))`);
+    expect(out).toEqual({ text: 'aé漢b😀\u0301é字', same: true });
   });
 
   it('leaves no key down wherever it is stopped', () => {
