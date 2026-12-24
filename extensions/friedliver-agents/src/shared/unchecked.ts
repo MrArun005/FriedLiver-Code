@@ -87,6 +87,11 @@ function allowed(turn: TurnCheck, target: string, did: readonly Deed[] | undefin
   for (const r of turn.notDone ?? []) if (oneApp(r.target, target)) r.later = true;
 }
 
+/** A file that is there was saved, whatever step did it; and its name, typed for that, needs no more. */
+export function fileThere(turn: TurnCheck, exists: (file: string) => boolean): void {
+  const named = [turn.file, ...(turn.undone ?? []).filter((d) => d.kind === 'write' && !d.grave && FILE.test(d.what)).map((d) => d.what)].filter((f): f is string => !!f && exists(f));
+  if (named.length) turn.undone = turn.undone?.filter((d) => d.kind !== 'save' && !(d.kind === 'write' && named.includes(d.what)));
+}
 /** A text that failed is there once it was written in other pieces, or the window shows it. */
 function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, app: string, seen: Seen | undefined): void {
   if (!turn.undone?.some((f) => f.kind === 'write' && !f.grave)) {
@@ -94,9 +99,11 @@ function seenWritten(turn: TurnCheck, did: readonly Deed[] | undefined, app: str
     return;
   }
   const now = did?.filter((d) => d.kind === 'write') ?? [];
+  // The name of a file that was opened since.
+  const opened = did?.filter((d) => d.kind === 'open').map((d) => d.what) ?? [];
   // Past so many, none more is looked at: what failed then stays open.
   if (now.length && (turn.texts?.length ?? 0) < 400) turn.texts = [...(turn.texts ?? []), ...now];
-  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, (turn.texts ?? []).slice(f.from ?? 0)) || (!!seen && isShown(f, app, seen))));
+  turn.undone = turn.undone.filter((f) => f.kind !== 'write' || !!f.grave || !(isWritten(f, (turn.texts ?? []).slice(f.from ?? 0)) || (!!seen && isShown(f, app, seen)) || (/\.\w{1,8}$/.test(f.what) && opened.some((o) => o === f.what || o.endsWith(`/${f.what}`) || o.endsWith(`\\${f.what}`)))));
 }
 
 export function noteStep(turn: TurnCheck, s: DoneStep): void {
@@ -219,8 +226,7 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   const { file, open } = turn;
   const named = (target: string) => plainName(target.replace(/^app:/, '')) || 'the app';
   const request = `The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
-  // The file is there after all.
-  if (file && exists(file)) turn.undone = turn.undone?.filter((d) => d.kind !== 'save');
+  fileThere(turn, exists);
   // Whatever it answers, in any language: the host has seen whether it admits it.
   const undone = turn.undone?.length ? turn.undone : undefined;
   const says = [...new Set((undone ?? []).map(sayDeed))];

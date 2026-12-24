@@ -27,7 +27,7 @@ import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
 import { deedsOf, outcome, type Outcome, type Seen } from '../shared/deeds';
-import { admits, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
+import { admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -1146,6 +1146,7 @@ export class BridgeRequests {
   /** What was not done in this turn, in FriedLiver's own words, for the person. */
   notDone(chatId: string): string | undefined {
     const turn = this.turns.get(chatId);
+    if (turn) fileThere(turn, existsSync);
     return turn && notDoneLine(turn);
   }
 

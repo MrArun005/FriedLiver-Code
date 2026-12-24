@@ -382,8 +382,8 @@ export function isShown(failed: Deed, app: string, seen: Seen): boolean {
   const inLines = all.filter((n) => /^(text|paragraph|heading|static text|document text|label)$/.test(n.role)).map((n) => spaced(n.name || n.value || ''));
   return bare(failed.what).length >= 12 && lines.every((l) => inLines.includes(l));
 }
-/** Kept till the end, for the agent alone or for the person too. */
-export const isSoft = (d: Deed): boolean => !!d.soft && !d.grave;
+/** Kept till the end, for the agent alone or for the person too. A few letters, not known where, were mostly typed again. */
+export const isSoft = (d: Deed): boolean => !d.grave && (!!d.soft || (d.kind === 'write' && !d.field && bare(d.what).length < 6));
 /** What is kept until it is made good. What only may have worked is kept where it is grave; else a look tells (unchecked.ts). */
 export const isKept = (d: Deed): boolean => !!d.grave || d.kind === 'save' || (!d.unsure && ((d.kind === 'write' && !!d.what) || !!d.soft));
 

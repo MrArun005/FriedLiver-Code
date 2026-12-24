@@ -280,7 +280,7 @@ describe('a text and a save, where nothing is sent', () => {
     const country = (title: string): Seen => read(title, { role: 'text field', name: 'Country' });
     told([calc(type('India')), 'fails', country('Contact 1')], [calc(type('India')), 'done', country('Contact 2')]);
     told([calc(type('Berlin')), 'fails', country('Contact 1')], [calc(type('India')), 'done', country('Contact 1')], [calc(type('India')), 'fails', country('Contact 1')], [calc(press('0.2'))]);
-    told([calc(type('10')), 'fails'], [calc(type('10'))]);
+    asked([calc(type('10')), 'fails'], [calc(type('10'))]);
     // In a browser a field with no name may be anyone's chat.
     const chat = (who: string) => read(who, { role: 'text area', name: '' }, [n('0', 'window', who), n('0.1', 'text', who), n('0.2', 'text area', '')]);
     told([{ ...type('See you at eight'), app: 'Google Chrome' } as SystemCall, 'fails', chat('Sam')], [{ ...type('See you at eight'), app: 'Google Chrome' } as SystemCall, 'done', chat('Eve')]);
@@ -300,6 +300,21 @@ describe('a text and a save, where nothing is sent', () => {
       ...['Upload', 'Sign', 'Delete', 'Pay now', 'Share'].map((name) => [inApp(press('1'), 'Notes'), on('button', name)]),
     ] as [SystemCall, Seen][]) expect(grave(call, as), JSON.stringify([call, as.on])).toBe(true);
     for (const [call, as] of [[inApp(keys('return'), 'LibreOffice Calc'), on('cell', 'B7')], [inApp(press('1'), 'LibreOffice Writer'), on('button', 'Replace All', 'caution')], [inApp(press('1'), 'LibreOffice Calc'), on('button', 'OK')]] as [SystemCall, Seen][]) expect(grave(call, as), JSON.stringify([call, as.on])).toBe(false);
+  });
+  it('a file that is there was saved, and its name was typed', () => {
+    const failed = (...calls: SystemCall[]) => { const turn = newTurn(); for (const c of calls) step(turn, [calc(c), 'fails']); return turn; };
+    for (const there of [true, false]) {
+      const turn = failed(type('/w/plate.dxf'), press('0.6'));
+      expect(!unchecked(turn, 'x', (f) => there || !f.endsWith('.dxf'), 'It is saved.')?.includes('writing'), String(there)).toBe(there);
+      expect(!notDoneLine(turn), String(there)).toBe(there);
+    }
+    for (const [path, open] of [['/w/photo-small.png', false], ['/w/photo.png', true]] as const) {
+      const turn = failed(type('photo-small.png'));
+      step(turn, [{ tool: 'system_open', path }]);
+      expect(!!notDoneLine(turn), path).toBe(open);
+    }
+    // A few letters, not known where: asked of the agent, and no warning.
+    asked([calc(type('Total')), 'fails'], [calc(type('Total'))]);
   });
   it('one app by two names, and a letter tried where no text can be', () => {
     quiet([{ ...type('Average of all'), app: 'LibreOffice' } as SystemCall, 'fails'], [calc(type('Average of all'))]);
