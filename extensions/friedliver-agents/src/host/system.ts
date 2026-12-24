@@ -8,14 +8,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
 import os from 'node:os';
 import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { isFileType, keptLine, type KeptLine, offersTypes, savesFile } from '../shared/kept';
+import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
@@ -2635,6 +2635,9 @@ export const TEACH_REFUSAL =
 
 /** How long, at most, a window screenshot taken for the model is kept when no step uses it. */
 export const WINDOW_SHOT_MS = 10 * 60_000;
+/** A CSV larger than this is not copied before it is saved: it is asked about. How many copies are kept. */
+const CSV_COPY_MAX = 20 * 1024 * 1024;
+const CSV_COPIES = 20;
 /** The temp folders window screenshots go in (one per FriedLiver window, made with mkdtemp). */
 export const WINDOW_SHOTS_PREFIX = 'friedliver-window-shots-';
 
@@ -3178,6 +3181,7 @@ export class SystemControl {
     this.acting++;
     // Known of the window until the next step in any app.
     this.typeList = undefined;
+    this.savedBy = undefined;
     try {
       return await run(AbortSignal.any([signal, stopper]));
     } catch (err) {
@@ -3871,12 +3875,22 @@ export class SystemControl {
             return andRead(done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => {
               const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
               await this.checked(exec, signal);
+              this.noteOpened(real);
               // Its window is waited for, as an app's is: the next step acts in it, not in what was there before.
               return this.openWaitMs() ? `Opened ${real} in ${app.name}. ${await this.openedApp(call.in!, app.name, before, signal, '', real)}` : `Opened ${real} in ${app.name}.`;
             }), app.name, call.in!);
           }
           if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
-          if (p === 'linux') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal), `Opened ${real}.`));
+          if (p === 'linux') {
+            const usual = await this.usualApp(real);
+            const opened = done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
+              const before = usual ? await this.runningBefore(signal) : undefined;
+              await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal);
+              this.noteOpened(real);
+              return usual ? `Opened ${real}. ${await this.openedApp(usual, usual, before, signal, '', real)}` : `Opened ${real}.`;
+            });
+            return usual ? andRead(opened, usual, usual) : opened;
+          }
           // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
           // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
           // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
@@ -3909,13 +3923,15 @@ export class SystemControl {
         // As a person would (asAPerson): in their own browser, which app control can read and act in. FriedLiver's
         // browser is in FriedLiver's window, which app control never acts on (uiApp).
         const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser && !this.asPerson();
-        return asked(done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
+        const usual = p === 'linux' && !inside ? await this.usualApp(`x-scheme-handler/${url.protocol.slice(0, -1)}`) : undefined;
+        const page = done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
           await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : powershell(PS.openUrl, { url: href }, this.env), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
-        }));
+        });
+        return asked(usual && appRisk(usual) === 'browser' ? andRead(page, usual, usual) : page);
       }
       case 'system_apps':
         return done('', '', 'List apps and windows', async (signal) => {
@@ -4129,6 +4145,7 @@ export class SystemControl {
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
           const at = Date.now();
+          const copy = csv ? await this.copyFirst(csv, app.pid) : '';
           await this.guarded(signal, shown);
           if (opensTypes) this.typeList = { pid: app.pid, question };
           const before = await reading;
@@ -4140,6 +4157,7 @@ export class SystemControl {
           } else if (call.action === 'press') {
             saveNote = await this.checkSaved(app, signal);
           }
+          if (copy) saveNote = `${saveNote ? `${saveNote} ` : ''}${copy}`;
           const note = saveNote ? ` ${saveNote}` : '';
           // A filled field is read back: it must hold what was filled (a Save dialog's name in the quotes the helper put
           // round it, when it did), or the step failed.
@@ -4158,9 +4176,13 @@ export class SystemControl {
         const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
         // A kind of file in the list of a dialog that saves ("Rich Text Format (.rtf)"): what the list asks is not what is chosen.
         const type = role === 'menu item' && (call.action === 'press' || chosenByPress) && appRisk(app) === 'none' && (await this.choosesType(app, label, question));
-        const nameRisk: UiRisk = type ? 'none' : closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
+        // A CSV that FriedLiver opened, saved under its own name: a copy of the file as it is goes first.
+        const csv = call.action === 'press' && role === 'button' ? await this.keepsCsv(app, label, question) : undefined;
+        const finds = await this.onlyFinds(app, call.action, role, label, question);
+        const harmless = type || !!csv || finds;
+        const nameRisk: UiRisk = harmless ? 'none' : closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, type ? 'none' : dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, harmless ? 'none' : dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         // What the rules suspect, what the agent says the step does, and where it stands: stepPolicy.ts decides. A dialog's
         // answer, a window being closed and a security setting keep what they were found to be.
         const effect = effectOf(call.effect);
@@ -4180,7 +4202,7 @@ export class SystemControl {
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const weigh = (how: 'press' | 'select' | 'set_value'): Decision => settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
-          : decide({ effect, app: app.name, web, forGood, how, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question, opens: (call.action === 'press' || chosenByPress) && (!!opensMenu || role !== 'menu item'), ...stands });
+          : decide({ effect, app: app.name, web, forGood, how, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question: finds ? '' : question, opens: (call.action === 'press' || chosenByPress) && (!!opensMenu || role !== 'menu item'), ...stands });
         const decided = weigh(call.action === 'focus' ? 'press' : chooses ? 'select' : call.action);
         chosenByPress &&= worse(decided.risk, weigh('press').risk) === decided.risk;
         if (chosenByPress) exec = this.uiExec(['act', String(app.pid), call.id, 'press', ...expect]);
@@ -4337,6 +4359,7 @@ export class SystemControl {
           // Before the key: doing it forgets the lines.
           const line = ran && this.lineOf(app.pid, focus, ran.place);
           await this.guarded(signal, shown).catch(this.letGo(app.pid, signal, keys.mods));
+          if (p === 'linux' && keys.key === 's' && /^(cmd|ctrl)$/.test(keys.mods.join())) this.savedBy = app.pid;
           if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(line, '\n', ran.weighed));
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
@@ -4485,6 +4508,8 @@ export class SystemControl {
    * read fresh now (never an earlier outline's: the agent may have typed since). Unknown when neither says.
    */
   private async unsaved(app: RunningApp, c: { edited?: unknown; windowTitle?: unknown }): Promise<Unsaved> {
+    // Saved as CSV without a card: its formulas and formatting are nowhere but in this window, whatever the app says.
+    if (this.onlyInWindow.has(app.pid)) return 'unknown';
     let title = typeof c.windowTitle === 'string' ? c.windowTitle : undefined;
     if (title === undefined) {
       try {
@@ -5937,6 +5962,28 @@ export class SystemControl {
     throw new Error(notInstalledAnswer(name, installed.map((a) => a.name)));
   }
 
+  /**
+   * Linux: the installed app that opens a file (or `x-scheme-handler/https`) when none is named, so that its window can be
+   * waited for and handed back as a named app's is. Undefined where the system does not say, for a folder, and for an app
+   * FriedLiver opens no files in: then it is opened as before, and nothing is read.
+   */
+  private async usualApp(of: string): Promise<string | undefined> {
+    if (this.platform !== 'linux' || !this.openWaitMs()) return undefined;
+    const ask = async (...args: string[]) => {
+      const r = await this.run({ file: '/usr/bin/xdg-mime', args: ['query', ...args], timeoutMs: 3000 }, new AbortController().signal);
+      return r.code === 0 ? r.stdout.trim() : '';
+    };
+    try {
+      const kind = of.startsWith('x-scheme-handler/') ? of : (await ask('filetype', of)).split(';')[0];
+      if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind) || kind === 'inode/directory') return undefined;
+      const entry = await ask('default', kind);
+      const app = /^[\w.@+-]+\.desktop$/.test(entry) ? (await this.installedApps()).find((a) => path.basename(a.path) === entry) : undefined;
+      return app && !isDangerousApp(app.name) ? app.name : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** A running app by the name the person used (appMatch.ts); a message for the agent when it isn't one. */
   private async runningApp(name: string, apps: RunningApp[]): Promise<RunningApp> {
     const m = matchApp(name, apps);
@@ -6836,6 +6883,65 @@ export class SystemControl {
     } catch {
       return false;
     }
+  }
+
+  /** LibreOffice's Find and Replace, known by all that it holds (shared/kept.ts): opening it, writing in its two boxes and closing it change no text. Its Replace buttons are none of these. */
+  private async onlyFinds(app: RunningApp, action: string, role: string, label: string, question: string): Promise<boolean> {
+    if (this.platform !== 'linux' || !isLibreOffice(app.path)) return false;
+    if (action === 'press' && !question) return opensFindReplace(role, label);
+    if (!question || !((action === 'set_value' && role === 'text field' && !label) || (action === 'press' && role === 'button' && label === 'Close'))) return false;
+    try {
+      const v = await this.wholeWindow(app.pid);
+      return !v.truncated && isFindReplace((v.nodes ?? []).map((n) => tidyNode(n)));
+    } catch {
+      return false;
+    }
+  }
+
+  /** The CSV files opened here, by name; one name for two files is neither. */
+  private readonly openedCsv = new Map<string, string>();
+  private noteOpened(file: string): void {
+    const name = fileName(file);
+    if (/\.csv$/i.test(name)) this.openedCsv.set(name, this.openedCsv.has(name) && this.openedCsv.get(name) !== file ? '' : file);
+  }
+  /** The app whose last step here was Save's own shortcut: the question that came is about the document under its own name. */
+  private savedBy?: number;
+  /** Apps that hold what a file saved without a card does not (formulas, formatting): closing them asks, always. */
+  private readonly onlyInWindow = new Set<number>();
+
+  /**
+   * LibreOffice's "Use Text CSV Format": the file it writes, where FriedLiver opened that very CSV itself, the step before was
+   * its Save, and it is an ordinary file that can be copied. The document stays open with all it holds. Else undefined: asked.
+   */
+  private async keepsCsv(app: RunningApp, button: string, question: string): Promise<string | undefined> {
+    if (this.platform !== 'linux' || this.savedBy !== app.pid || !asksToKeepCsv(button, question) || !isLibreOffice(app.path)) return undefined;
+    try {
+      const { windows } = await this.running(new AbortController().signal);
+      const file = this.openedCsv.get(csvInTitle(windows.filter((w) => w.pid === app.pid).map((w) => w.title)) ?? '');
+      if (!file) return undefined;
+      // LibreOffice marks the file it has open beside it: another of the same name, opened by the person, is not this one.
+      if (!(await lstat(path.join(path.dirname(file), `.~lock.${fileName(file)}#`))).isFile()) return undefined;
+      const st = await lstat(file);
+      return st.isFile() && st.nlink === 1 && st.size <= CSV_COPY_MAX && (await realpath(file)) === file ? file : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The file as it is, copied to a private folder and compared, before it is written over. No copy: nothing is pressed. */
+  private async copyFirst(file: string, pid: number): Promise<string> {
+    const dir = path.join(this.deps.shotsBase, 'csv-copies');
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700);
+    // The oldest go once there are many: they are for putting a file back soon after.
+    const old = (await readdir(dir)).sort();
+    for (const name of old.slice(0, Math.max(0, old.length - CSV_COPIES + 1))) await rm(path.join(dir, name), { force: true });
+    const was = await readFile(file);
+    const copy = path.join(dir, `${Date.now()}-${fileName(file)}`);
+    await writeFile(copy, was, { mode: 0o600, flag: 'wx' });
+    if (!(await readFile(copy)).equals(was)) throw new Error(`${file} could not be copied first, so nothing was pressed.`);
+    this.onlyInWindow.add(pid);
+    return `It keeps values only, no formulas or formatting: those are still in the open window. The file as it was before is in ${copy}.`;
   }
 
   /** A control's value now (one read of it), or undefined when it cannot be read. */

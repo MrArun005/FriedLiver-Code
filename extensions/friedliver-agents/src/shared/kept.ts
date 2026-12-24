@@ -55,3 +55,33 @@ export function offersTypes(nodes: readonly UiNode[], chosen: string): boolean {
 /** Whether a dialog is one that saves a file: a box for its name, and a button that says so. */
 export const savesFile = (nodes: readonly UiNode[]): boolean =>
   nodes.some((n) => n.role === 'text field') && nodes.some((n) => n.role === 'button' && /^(save( as)?|export)$/i.test(n.name.trim()));
+
+/** LibreOffice's own program, by the file its process runs, never by what a window calls itself. */
+export const isLibreOffice = (exe: string | undefined): boolean => /\/program\/soffice\.bin$/.test(exe ?? '');
+const KEEPS_CSV =
+  'This document may contain formatting or content that cannot be saved in the currently selected file format "Text CSV". Use the default ODF file format to be sure that the document is saved correctly.';
+/** Whether this is the button that keeps a document in the CSV it was opened as, in that very question and no other. */
+export const asksToKeepCsv = (button: string, question: string): boolean => /^Use Text CSV Format!?$/.test(button.trim()) && question.replace(/[“”]/g, '"').trim() === KEEPS_CSV;
+/** The one document LibreOffice shows, by its title ("orders.csv — LibreOffice Calc"): more than one, or another kind, none. */
+export function csvInTitle(titles: readonly string[]): string | undefined {
+  const docs = titles.filter((t) => / [—–-] LibreOffice( \w+)?$/.test(t));
+  return docs.length === 1 ? /^([^/\\]+\.csv) [—–-] LibreOffice Calc$/i.exec(docs[0])?.[1] : undefined;
+}
+
+/** LibreOffice's Find and Replace: every control it has, by its kind and name. One more than these, and it is not known. */
+const FIND_REPLACE: Record<string, RegExp> = {
+  dialog: /^Find and Replace$/,
+  group: /^(Search For|Replace With|)$/,
+  text: /^(Find:|Replace:|Search in:|Direction:|Search key not found|End of document reached.*|Reached the (end|beginning) of the document.*|)$/,
+  'text field': /^$/,
+  switch: /^(Other options|)$/,
+  checkbox: /^(Match case|Whole words only|Entire cells|Replace backwards|Comments|Similarity search|Diacritic-sensitive|Paragraph Styles|Cell Styles|Regular expressions|Wildcards|Current selection only)$/,
+  button: /^(Find All|Find Previous|Find Next|Replace|Replace All|Similarities\.\.\.|Attributes\.\.\.|Format\.\.\.|No Format|Help|Close)$/,
+};
+/** Whether a window is that dialog and nothing else: then its two boxes hold what is looked for, and only its buttons change a text. */
+export function isFindReplace(nodes: readonly UiNode[]): boolean {
+  const count = (role: string, name: string) => nodes.filter((n) => n.role === role && n.name === name).length;
+  return nodes[0]?.role === 'dialog' && nodes.every((n) => FIND_REPLACE[n.role]?.test(n.name.trim()) === true && !n.more) && count('text', 'Find:') === 1 && count('text', 'Replace:') === 1 && count('button', 'Replace All') === 1 && count('button', 'Close') === 1 && nodes.filter((n) => n.role === 'text field').length === 2;
+}
+/** Its own button or menu item that opens it: "Replace" there is the dialog's name. */
+export const opensFindReplace = (role: string, name: string): boolean => /^(switch|button|menu item)$/.test(role) && /^Find (and|&) Replace(\.\.\.|…)?$/.test(name.trim());

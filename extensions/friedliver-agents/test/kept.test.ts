@@ -2,7 +2,7 @@
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
-import { isFileType, keptLine, offersTypes, savesFile } from '../src/shared/kept';
+import { isFileType, isFindReplace, keptLine, offersTypes, opensFindReplace, savesFile } from '../src/shared/kept';
 
 type Node = { id: string; role: string; name: string; value?: string; focused?: boolean; oneLine?: boolean };
 const signal = new AbortController().signal;
@@ -186,5 +186,57 @@ describe('the list of file types of a dialog that saves', () => {
     const d = desk(list('Format disk'), { dialog });
     expect((await d.sys.prepare({ tool: 'system_ui_act', app: d.app, id: '0.2', action: 'press', effect: 'reversible' })).risk).toBe('caution');
     expect((await d.sys.prepare({ tool: 'system_ui_act', app: d.app, id: '0.1', action: 'press', effect: 'reversible' })).risk).toBe('caution');
+  });
+});
+
+describe('LibreOffice’s Find and Replace', () => {
+  const question = 'Search For Replace With Component Label Find: Replace: Component Label Entire cells Direction: Search in:';
+  const SOFFICE = '/usr/lib/libreoffice/program/soffice.bin';
+  // As the Linux helper read it from LibreOffice 24.2 on 24 Dec 2026.
+  const all = (): Node[] =>
+    (
+      [
+        ['dialog', 'Find and Replace'], ['group', 'Search For'], ['checkbox', 'Match case'], ['checkbox', 'Whole words only'], ['text', 'Find:'], ['text field', ''], ['switch', ''], ['group', 'Replace With'], ['text', 'Replace:'], ['text field', ''], ['switch', ''],
+        ['button', 'Find All'], ['button', 'Find Previous'], ['button', 'Find Next'], ['button', 'Replace'], ['button', 'Replace All'], ['switch', 'Other options'], ['checkbox', 'Regular expressions'], ['button', 'Format...'], ['button', 'Help'], ['button', 'Close'],
+      ] as [string, string][]
+    ).map(([role, name], i) => ({ id: i ? `0.${i}` : '0', role, name }));
+  const at = (nodes: Node[], role: string, name: string) => nodes.find((n) => n.role === role && n.name === name)!.id;
+  const step = async (nodes: Node[], what: ['set', string] | ['press', string], o: { path?: string; effect?: 'reversible' | 'irreversible'; app?: string } = {}) => {
+    const d = desk(nodes, { app: o.app ?? 'LibreOffice Writer', path: o.path ?? SOFFICE, dialog: question });
+    await (await d.sys.prepare({ tool: 'system_ui_read', app: d.app })).run(signal);
+    const id = what[0] === 'set' ? at(nodes, 'text field', '') : at(nodes, 'button', what[1]);
+    const effect = o.effect ?? 'reversible';
+    return (await d.sys.prepare(what[0] === 'set' ? { tool: 'system_ui_act', app: d.app, id, action: 'set_value', value: what[1], effect } : { tool: 'system_ui_act', app: d.app, id, action: 'press', effect })).risk;
+  };
+
+  it('is filled and closed without a card; Replace All still asks', async () => {
+    expect(await step(all(), ['set', 'Northwind'])).toBe('none');
+    expect(await step(all(), ['press', 'Close'])).toBe('none');
+    expect(await step(all(), ['press', 'Replace All'])).toBe('caution');
+    expect(await step(all(), ['press', 'Replace'])).toBe('caution');
+  });
+  it('asks where the agent says it is final, or the program is another', async () => {
+    expect(await step(all(), ['set', 'Northwind'], { effect: 'irreversible' })).toBe('caution');
+    expect(await step(all(), ['set', 'Northwind'], { path: '/usr/bin/other' })).toBe('caution');
+  });
+  it.each([
+    ['a box it does not have', { id: '0.90', role: 'checkbox', name: 'Apply to all files' }],
+    ['a warning', { id: '0.90', role: 'text', name: 'Changes are written as you type' }],
+    ['a third field', { id: '0.90', role: 'text field', name: '' }],
+    ['a control of a kind it does not have', { id: '0.90', role: 'link', name: 'Find' }],
+  ])('asks where there is %s', async (_why, more) => {
+    expect(isFindReplace([...all(), more])).toBe(false);
+    expect(await step([...all(), more], ['set', 'Northwind'])).toBe('caution');
+  });
+  it('is opened by its own name only, in LibreOffice', async () => {
+    expect(opensFindReplace('switch', 'Find and Replace')).toBe(true);
+    for (const n of ['Replace', 'Replace All', 'Find and Replace All', 'Find and Replace in all files']) expect(opensFindReplace('button', n), n).toBe(false);
+    const nodes: Node[] = [{ id: '0.1', role: 'switch', name: 'Find and Replace' }];
+    const opened = async (path: string) => {
+      const d = desk(nodes, { app: 'LibreOffice Writer', path });
+      return (await d.sys.prepare({ tool: 'system_ui_act', app: d.app, id: '0.1', action: 'press', effect: 'read_only' })).risk;
+    };
+    expect(await opened(SOFFICE)).toBe('none');
+    expect(await opened('/usr/bin/other')).toBe('caution');
   });
 });
