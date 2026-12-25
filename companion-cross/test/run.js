@@ -1175,6 +1175,7 @@ require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode 
 // One request is never sent twice: whisper's late words after main.js ended a request itself.
 require('./voice-twice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // Maya never hears herself: her voice is silence to every listener while she speaks.
+require('./first-time.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./ears.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./her-voice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // A failure is said in plain words, never silent (a Linux run): the model download, whisper failing twice, a
@@ -1387,7 +1388,7 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
     assert.ok(!/click: openEditor\b/.test(mainSrc), "a menu click's arguments are never taken for the link");
     // After the orb's Stop her name still wakes her: the 30 s quiet is for listening again by herself only.
     assert.ok(mainSrc.includes('allowed: () => !herVoice() && !voiceNow.utterance && !notesNow.id,'), 'her name right after a Stop is a new request');
-    assert.ok(/function spokeReply\(\) \{[\s\S]{0,200}if \(Date\.now\(\) - islandStoppedAt < ISLAND_QUIET_MS\) return;/.test(mainSrc), 'she does not listen again by herself after a Stop');
+    assert.ok(/function spokeReply\(aloud = true\) \{[\s\S]{0,200}if \(Date\.now\(\) - islandStoppedAt < ISLAND_QUIET_MS\) return;/.test(mainSrc), 'she does not listen again by herself after a Stop');
   }
   // Done: shown while idle, never over a busy state.
   assert.deepStrictEqual([island.view({ ...base, ack: 'Done' }).mode, island.view({ ...base, ack: 'Done' }).label, island.view({ ...base, ack: 'Done' }).busy], ['done', 'Done', false]);

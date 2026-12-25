@@ -288,7 +288,7 @@ module.exports = (async () => {
   }
 
   // ---- through LinuxMic and WhisperListener, as main.js wires them: the request is handed on ----
-  const wired = async (spotText, listenText) => {
+  const wired = async (spotText, listenText, sure = 0.95) => {
     const events = [];
     let feed = null;
     const listenHeard = [];
@@ -297,7 +297,7 @@ module.exports = (async () => {
       bin: 'w', model: 'm', names: () => ['Maya'],
       helper: (onEvent) => (mic = new vl.LinuxMic(onEvent, {
         open: async ({ onAudio }) => { feed = onAudio; return { close() {} }; },
-        wake: { transcribe: async (_pcm) => ({ text: spotText, words: wordsOf(spotText) }), names: () => ['Maya'] },
+        wake: { transcribe: async (_pcm) => ({ text: spotText, words: wordsOf(spotText).map((w) => ({ ...w, p: sure })) }), names: () => ['Maya'] },
       })),
       transcribeImpl: async (pcm) => { listenHeard.push(pcm.length); return { text: listenText, ms: 5 }; },
     });
@@ -317,7 +317,15 @@ module.exports = (async () => {
     assert.strictEqual(w.mic().spotter.on, false, 'listening for the request turns the wake word off (wake-off)');
     const fin = w.events.filter((e) => e.kind === 'final');
     assert.deepStrictEqual(fin.map((e) => [e.text, e.named]), [['open Notes.', true]], 'the request handed on, said to her by name');
-    assert.ok(w.listenHeard[0] >= 1000 * 32, `the listener heard the stretch again from its start (${w.listenHeard[0] / 32} ms)`);
+    assert.deepStrictEqual(w.listenHeard, [], 'and not transcribed a second time: the wake word heard it whole and was sure of it');
+  }
+  {
+    // Not sure of each word: the stretch is heard again, from its start, as a request is.
+    const w = await wired('Maya, open Notes.', 'Maya, open Notes.', 0.4);
+    await w.send([[400, false], [1000, true], [900, false], [1600, false]]);
+    await ticks();
+    assert.deepStrictEqual(w.events.filter((e) => e.kind === 'final').map((e) => [e.text, e.named]), [['open Notes.', true]]);
+    assert.ok(w.listenHeard.length === 1 && w.listenHeard[0] >= 1000 * 32, `the listener heard the stretch again from its start (${w.listenHeard[0] / 32} ms)`);
   }
   {
     // "Maya" alone, then the request: heard from where the name ended, so the name's quiet is not the end.
@@ -352,7 +360,7 @@ module.exports = (async () => {
     assert.ok(main.includes("const LINUX_VOICE = VOICE.ok && process.platform === 'linux';"));
     assert.ok(main.includes('helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),'), 'Linux: the microphone listens for her name too');
     const lw = main.slice(main.indexOf('function linuxWake() {'), main.indexOf('/** Linux: the microphone through Chromium'));
-    assert.ok(lw.includes('full: true') && lw.includes('threads: wakeLinux.threads()'), 'whisper with its probabilities, on at most half the cores');
+    assert.ok(lw.includes('full: true') && lw.includes('threads: whisper.threadsNow(4)'), 'whisper with its probabilities, never more than the free cores');
     // Not in the orb's quiet after a stop either way: that quiet is for listening again by herself; her name is a new request.
     assert.ok(/allowed: \(\) => !herVoice\(\) && !voiceNow\.utterance && !notesNow\.id,/.test(lw), 'never while she speaks or while it listens for a request');
     assert.ok(!lw.includes('islandStoppedAt'), 'her name right after a Stop wakes her (a stop must not hold the next request)');

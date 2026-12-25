@@ -638,7 +638,7 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   where it ended. Not her name: the sound is dropped at once (zeroed).
 - **What it costs.** No whisper run for a stretch under **250 ms**, at most its first **3 s** (a long stretch is
   transcribed once, while it goes on, and not again until a pause), **one whisper at a time** (a stretch that ends
-  while one runs is dropped, not queued), whisper on at most half the cores (at most 4), and none while Maya speaks
+  while one runs is dropped, not queued), whisper on half the cores, or all but one while the computer does nothing else (at most 4: `whisper.js` `threadsNow`), and none while Maya speaks
   (those stretches are not even transcribed). Right after the orb's Stop her name still wakes her: its 30 s quiet only
   keeps her from listening again by herself, and a request said by name is a new one. A steady sound that never pauses
   (a fan) is taken as the room's quiet after 10 s. In a quiet room nothing runs. While people talk near it, each

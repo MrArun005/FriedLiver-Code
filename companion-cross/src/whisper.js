@@ -259,13 +259,47 @@ function prompt(names = [], apps = [], recent = []) {
 }
 
 /**
+ * How many threads whisper runs with now, at most `most`. Its threads wait for each other in a busy loop, so one more
+ * than there are free cores makes it many times slower, not a little: on 4 cores with 2 of them busy, a short saying
+ * took 1.2 s with 2 threads and 12.9 s with 4 (measured, docs/VOICE.md). While FriedLiver works, cores are busy. So: all
+ * cores but one only on a computer that did nothing else in the last second or so, else half of them.
+ */
+const BUSY = 0.12;
+let cpuSeen = null;
+function cpuNow(cpus = os.cpus()) {
+  let idle = 0, all = 0;
+  for (const { times: t } of cpus) { idle += t.idle; all += t.user + t.nice + t.sys + t.irq + t.idle; }
+  return { idle, all, n: cpus.length, at: Date.now() };
+}
+function threadsFor(before, now, most) {
+  const half = Math.max(1, Math.min(most, Math.floor(now.n / 2)));
+  // Not looked at lately, or nothing counted since: not known to be free.
+  if (!before || now.at - before.at > 10_000 || now.all - before.all <= 0) return half;
+  const busy = 1 - (now.idle - before.idle) / (now.all - before.all);
+  return busy <= BUSY ? Math.max(1, Math.min(most, now.n - 1)) : half;
+}
+function threadsNow(most = 8) {
+  const now = cpuNow();
+  const n = threadsFor(cpuSeen, now, most);
+  if (!cpuSeen || now.at - cpuSeen.at > 1000) cpuSeen = now;
+  return n;
+}
+/** Looks at how busy the computer is every so often, while something may be heard soon (main.js); returns how to stop. */
+function watchCpu(everyMs = 1500) {
+  cpuSeen = cpuNow();
+  const timer = setInterval(() => { cpuSeen = cpuNow(); }, everyMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
+
+/**
  * The arguments for one transcription. Audio comes on stdin, text goes to stdout; nothing is written to disk.
  * beam: 1 is one greedy guess (Fast); more is beam search with that many (Settings › Hearing, HEARINGS).
  * full: JSON with each token's probability instead of plain text (-ojf; Linux's wake word, wake-linux.js). whisper-cli
  * v1.9.6 (examples/cli/cli.cpp) writes it to stdout for "-of -" as it does the text, and then prints nothing else there
  * (the segment printer is off when the output is stdout).
  */
-function args({ model, bytes, threads = Math.max(1, Math.min(8, os.cpus().length)), promptText = '', beam = 1, full = false }) {
+function args({ model, bytes, threads = threadsNow(), promptText = '', beam = 1, full = false }) {
   const n = String(Math.max(1, Math.min(8, Math.floor(Number(beam)) || 1)));
   return ['-m', model, '-f', '-', full ? '-ojf' : '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', String(threads), '-bs', n, '-bo', n, '-nf', '-sns', '-ac', String(audioContext(bytes)), ...(promptText ? ['--prompt', promptText] : [])];
 }
@@ -383,4 +417,4 @@ function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spaw
   });
 }
 
-module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, fullResult, wordErrorRate, transcribe };
+module.exports = { threadsNow, threadsFor, watchCpu, MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, fullResult, wordErrorRate, transcribe };

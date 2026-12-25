@@ -27,7 +27,10 @@ const wire = {
   // `to`: the named agent the wake word heard ("Hey Pilot"), when it was not the Companion's own name.
   partial: (utterance, seq, text, to) => line({ type: 'partial', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}) }),
   // `front`: the app that was in front when the person spoke (its process name), for the editor's instant commands.
-  final: (utterance, seq, text, to, front) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}), ...(frontApp(front) ? { front } : {}) }),
+  // `ago`: how long since the last word ended, in ms: the editor need not wait that long again for more words.
+  final: (utterance, seq, text, to, front, ago) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}), ...(frontApp(front) ? { front } : {}), ...(Number.isFinite(ago) && ago >= 0 ? { ago: Math.round(Math.min(ago, 60_000)) } : {}) }),
+  /** The person began to speak in this utterance, its words are not known yet: a request waiting for its rest waits. */
+  speaking: (utterance) => line({ type: 'speaking', utterance }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
   /** `id` (optional): the editor answers `got` with it once it took the words (VoiceLink waits for that, ackId). */
   typed: (text, id) => line({ type: 'typed', text: clean(text), ...(ackId(id) ? { id } : {}) }),

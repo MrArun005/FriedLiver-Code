@@ -26,8 +26,6 @@ const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
 const PAUSE_MS = 100;
 /** After this much quiet the stretch is over: what comes next is not part of it. */
 const END_MS = 350;
-/** All cores but one, at most 4: a look is short, and the person waits for it. */
-const threads = (cpus = require('os').cpus().length) => Math.max(1, Math.min(4, cpus - 1));
 /** Shorter than this cannot be "stop" (a click). */
 const MIN_MS = 120;
 /** Speech shorter than this may be the start of a word (the "s" of "stop"): looked at only when it is over. */
@@ -384,4 +382,4 @@ class ControlEars {
 /** What whisper is told came before: the words it listens for, as said, so a short "Stop." is not taken for "Up." */
 const PROMPT = 'Stop. Cancel that. Wait. Hold on. Go on. Maya, stop.';
 
-module.exports = { BARGE_MS, realWords, controlWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, threads, STOPS, WAITS, GOES, PAUSE_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS };
+module.exports = { BARGE_MS, realWords, controlWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, STOPS, WAITS, GOES, PAUSE_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS };
