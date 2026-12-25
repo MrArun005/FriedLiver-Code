@@ -216,7 +216,7 @@ final class VoiceController {
         guard VoiceController.keepsBehind, UserDefaults.standard.bool(forKey: "setupDone"), !link.isStarting else { return done(false) }
         if link.connect() { return done(true) }
         behindStarted = done
-        if !link.startEditor() {
+        if !link.startEditor(behind: true) {
             behindStarted = nil
             done(false)
         }
@@ -459,7 +459,7 @@ final class VoiceController {
         followUp = false
         if let why = busy() { return say(why) }
         // No FriedLiver window listens: start it hidden; what is said meanwhile goes once it listens.
-        guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
+        guard link.connect() || link.startEditor(behind: VoiceController.keepsBehind) else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
         sent = []
         words = ""
@@ -673,7 +673,7 @@ final class VoiceController {
     /// the line is written to FriedLiver (after it starts, when it was not open); false when it was not, and it says so
     /// ("Not sent…"), unless a stop dropped it on purpose. Whoever typed it keeps the words until then.
     func type(_ text: String, done: @escaping (Bool) -> Void = { _ in }) {
-        guard link.connect() || link.startEditor() else {
+        guard link.connect() || link.startEditor(behind: VoiceController.keepsBehind) else {
             problem("Not sent: install FriedLiver first. I pass what you type to its agents.")
             return done(false)
         }

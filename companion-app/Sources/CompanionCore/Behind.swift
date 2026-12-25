@@ -12,6 +12,13 @@ public struct Behind {
 
     public init() {}
 
+    /// Whether the FriedLiver at `app` can be started with no window: its Agents extension's package.json says so.
+    public static func can(_ app: URL) -> Bool {
+        let file = app.appendingPathComponent("Contents/Resources/app/extensions/friedliver-agents/package.json")
+        guard let data = try? Data(contentsOf: file), let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return o["behindMaya"] as? Bool == true
+    }
+
     public mutating func heard(_ reply: VoiceReply, working: Bool) {
         switch reply {
         case .started(_, let text) where !text.isEmpty: work.append(text)

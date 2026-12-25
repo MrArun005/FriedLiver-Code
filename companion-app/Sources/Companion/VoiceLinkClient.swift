@@ -94,17 +94,24 @@ final class VoiceLinkClient {
     /// No FriedLiver window listens: start FriedLiver in the background, hidden and not brought forward, with the
     /// one-time note that keeps its setup and Welcome pages and voice chats off screen (src/host/startHidden.ts).
     /// False when FriedLiver is not installed.
-    func startEditor() -> Bool {
+    ///
+    /// `behind`, and FriedLiver says that it can (Behind.can): with no window and no icon in the Dock (`--behind-maya`,
+    /// patches/0250-start-behind-maya.patch), and it ends by itself some time after this app is gone. An older one is
+    /// hidden by macOS, and its icon is in the Dock.
+    func startEditor(behind: Bool = false) -> Bool {
         if isStarting { return true }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: VoiceLinkClient.editorBundleID) else { return false }
+        let behind = behind && Behind.can(app)
         let note = VoiceLinkClient.folder.appendingPathComponent("start-hidden")
         let at = Int64(Date().timeIntervalSince1970 * 1000)
         try? FileManager.default.createDirectory(at: VoiceLinkClient.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? FileManager.default.removeItem(at: note) // never write through a link left there
-        FileManager.default.createFile(atPath: note.path, contents: Data("{\"at\":\(at)}".utf8), attributes: [.posixPermissions: 0o600])
+        FileManager.default.createFile(atPath: note.path, contents: Data((behind ? "{\"at\":\(at),\"behind\":true}" : "{\"at\":\(at)}").utf8), attributes: [.posixPermissions: 0o600])
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
-        configuration.hides = true
+        // Hidden by macOS it could not show the small window of a card either.
+        configuration.hides = !behind
+        if behind { configuration.arguments = ["--behind-maya"] }
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
             guard error != nil else { return }

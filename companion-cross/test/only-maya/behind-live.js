@@ -8,6 +8,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { wire } = require('../../src/voice.js');
 
 const [program, out = 'behind-live'] = process.argv.slice(2);
 if (!process.env.CI || !program) { console.log('behind-live: with CI set, and the program'); process.exit(0); }
@@ -78,7 +79,7 @@ async function link(after = []) {
   socket.on('error', () => {});
   socket.setEncoding('utf8');
   socket.on('data', (d) => { buf += d; const l = buf.split('\n'); buf = l.pop(); for (const x of l) if (x) got.push(JSON.parse(x)); });
-  say({ type: 'hello', token: o.token });
+  socket.write(wire.hello(o.token));
   const ready = await wait(() => got.find((m) => m.type === 'ready'), 10_000);
   return { file, got, say, ready, close: () => socket.destroy() };
 }

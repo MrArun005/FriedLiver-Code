@@ -83,6 +83,15 @@ final class BehindTests: XCTestCase {
         XCTAssertEqual(b.ended(.crashed, now: at)?.restart, false) // not for ever
         XCTAssertEqual(b.ended(.crashed, now: at + 601)?.restart, true)
         XCTAssertEqual(Behind.how(alive: false, file: true), .crashed)
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("behind-\(UUID().uuidString).app")
+        let ext = app.appendingPathComponent("Contents/Resources/app/extensions/friedliver-agents")
+        XCTAssertFalse(Behind.can(app))
+        try? FileManager.default.createDirectory(at: ext, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: ext.appendingPathComponent("package.json").path, contents: Data("{\"version\":\"0.1.1\"}".utf8))
+        XCTAssertFalse(Behind.can(app))
+        FileManager.default.createFile(atPath: ext.appendingPathComponent("package.json").path, contents: Data("{\"behindMaya\":true}".utf8))
+        XCTAssertTrue(Behind.can(app))
+        try? FileManager.default.removeItem(at: app)
         XCTAssertEqual(Behind.how(alive: false, file: false), .closed)
         XCTAssertEqual(Behind.how(alive: true, file: true), .runs)
     }
