@@ -42,12 +42,17 @@ describe('what is kept of a request', () => {
     await c.did(plan);
     expect(c.keep).toThrow(/could not tell whether one of its steps worked/);
   });
-  for (const said of ['Not confirmed: Pressed Enter in X, but nothing changed.', 'Not done: 3 characters were typed.', 'All 14 characters were sent to X, but not all were seen to arrive: the text came out wrong', 'Pressed Enter in Audacity. FriedLiver could not read Audacity\'s window afterwards', 'Stopped at step 1 of 1: after “Press Enter”, the window\'s title is “Save As”, not one with “shop.txt”.', 'Done: all 2 steps in X. The window reads the same as before them: check below', 'Stopped at step 3 of 3 (steps 1–2 were done; step 1 changed nothing FriedLiver could see): Step 3 needs its own approval.'])
+  for (const said of ['Not confirmed: Pressed Enter in X, but nothing changed.', 'Not done: 3 characters were typed.', 'All 14 characters were sent to X, but not all were seen to arrive: the text came out wrong', 'Pressed Enter in Audacity. FriedLiver could not read Audacity\'s window afterwards', 'Stopped at step 1 of 1: after “Press Enter”, the window\'s title is “Save As”, not one with “shop.txt”.'])
     it(`nor after “${said.slice(0, 60)}…”`, async () => {
       const c = core([said]);
       await c.did({ tool: 'system_ui_keys', app: APP, keys: 'return' });
       expect(c.keep).toThrow(/could not tell/);
     });
+  it('nor after a plan with nothing to show for it', async () => {
+    const c = core(['Done: all 3 steps in Mousepad. The window reads the same as before them: check below that this is what was wanted.']);
+    await c.did(plan);
+    expect(c.keep).toThrow(/could not tell/);
+  });
   it('nor when a step failed once it had begun', async () => {
     const c = core([new Error('The app did not answer in time, so it may have been done or not.')]);
     await c.did({ tool: 'system_ui_type', app: APP, text: 'milk' });
@@ -63,6 +68,12 @@ describe('what is kept of a request', () => {
   });
 });
 
+it('a step that changed nothing to be seen is kept, and marked so', async () => {
+  const c = core(['Done: all 3 steps in Mousepad. Steps 1, 3 changed nothing FriedLiver could see.']);
+  await c.did(plan);
+  expect(c.keep().steps.map((s) => (s as { quiet?: true }).quiet)).toEqual([undefined, true, undefined, true]);
+});
+
 describe('a repeat', () => {
   const steps: JobStep[] = [{ do: 'call', call: { tool: 'system_open', app: APP } }, { do: 'type', app: APP, text: 'Daily notes' }, { do: 'keys', app: APP, keys: 'return' }, { do: 'type', app: APP, text: 'one two three' }];
   const job: SavedJob = { name: 'morning', asked: 'x', steps, savedAt: 0, shows: { app: APP, texts: ['Daily notes', 'one two three'] } };
@@ -75,6 +86,13 @@ describe('a repeat', () => {
   it('is not done when a step alone could not be confirmed', async () => {
     const c = core(['Opened.', new Error('Step 1 (Type) needs its own approval.'), 'Not confirmed: Typed 11 characters in Mousepad, but nothing changed.'], () => []);
     await expect(c.me.repeatJob('c', { ...job, shows: undefined }, signal)).rejects.toThrow(/Not confirmed/);
+  });
+  it('is not called done when a step changed nothing to be seen, unless it did not when it was taught either', async () => {
+    const presses = (quiet: boolean): SavedJob => ({ name: 'j', asked: 'x', savedAt: 0, steps: [{ do: 'call', call: { tool: 'system_open', app: APP } }, { do: 'press', app: APP, at: { id: '0.1', role: 'button', name: 'One' }, ...(quiet ? { quiet: true as const } : {}) }, { do: 'keys', app: APP, keys: 'return' }] });
+    const said = () => ['Opened.', 'Done: all 2 steps in Mousepad. Step 1 changed nothing FriedLiver could see.'];
+    await expect(core(said()).me.repeatJob('c', presses(true), signal)).resolves.toBeUndefined();
+    await expect(core(said()).me.repeatJob('c', presses(false), signal)).rejects.toThrow(/nothing was seen to change after “press button “One”/);
+    await expect(core(['Opened.', 'Done: all 2 steps in Mousepad. The window reads the same as before them: check below']).me.repeatJob('c', presses(true), signal)).rejects.toThrow(/press return/);
   });
   it('nor when its app did not open', async () => {
     await expect(core(['Mousepad is still starting: no window of it is up after 10 seconds.']).me.repeatJob('c', job, signal)).rejects.toThrow(/still starting/);

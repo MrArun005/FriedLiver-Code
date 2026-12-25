@@ -54,7 +54,7 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { JOB_STEPS_MAX, jobSteps, nextTogether, reusesWindow, stepWords, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { refused } from '../shared/instant';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
@@ -1606,8 +1606,13 @@ export class AgentCore {
       if (did === undefined && how === 'not') return said;
       const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
       const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
+      const quiet = done.tool === 'system_ui_plan' ? quietSteps(said, done.steps.length) : [];
+      if (done.tool === 'system_ui_plan' && quiet.length && quiet.length === done.steps.length) {
+        record.cannot = NOT_SURE;
+        return said;
+      }
       if (typeof steps === 'string') record.cannot = steps;
-      else record.steps.push(...steps);
+      else record.steps.push(...steps.map((s, i) => (quiet.includes(i) ? { ...s, quiet: true as const } : s)));
       if (record.steps.length > JOB_STEPS_MAX) record.cannot = `it took more than ${JOB_STEPS_MAX} steps`;
       return said;
     }, (err: unknown) => {
@@ -1650,6 +1655,8 @@ export class AgentCore {
     perfMark('job:start');
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
+    /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
+    const doubts: JobStep[] = [];
     try {
       // The window its app has open, when the job only presses things there: opening gave another calculator each time.
       const open = job.steps[0];
@@ -1706,6 +1713,7 @@ export class AgentCore {
         }
         const did = stoppedAt(said);
         if (did === undefined) sure(said);
+        doubts.push(...quietSteps(said, did ?? steps.length).map((i) => job.steps[at + i]).filter((s) => !s.quiet));
         at += did ?? steps.length;
         // Stopped only because the next step is asked about on its own: it is, next time round.
         if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
@@ -1715,7 +1723,7 @@ export class AgentCore {
         const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
         const lacks = job.shows.texts.filter((t) => !now.includes(t));
         if (lacks.length) throw new Error(`all steps were done, but ${job.shows.app} does not show ${lacks.slice(0, 3).map((t) => `“${t.slice(0, 60)}”`).join(', ')}, as it did when this was saved`);
-      }
+      } else if (doubts.length) throw new Error(`all steps were sent, but nothing was seen to change after ${doubts.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
       perfMark('job:end', { steps: at });
     } catch (err) {
       throw new JobStopped(at, messageOf(err));
