@@ -5619,17 +5619,29 @@ export class SystemControl {
       await step({ tool: 'system_ui_type', app: host, text: name });
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
-      let listed = false;
-      for (let i = 0; i < 4 && !listed; i++) {
-        await pause(500);
-        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: host }));
-        listed = nodes.some((n) => searchHitFor(n, name));
+      const isListed = async () => {
+        for (let i = 0; i < 4; i++) {
+          await pause(500);
+          const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: host }));
+          if (nodes.some((n) => searchHitFor(n, name))) return true;
+        }
+        return false;
+      };
+      // Search goes on adding results while it is read. One that comes in just before Return voids that Return, and
+      // nothing is done: the list is read again and the app must still be in it. Three tries, each checked in full
+      // (CI run 51687878942: "Console" came in late, and the app was then opened directly).
+      for (let tries = 1; ; tries++) {
+        if (!(await isListed())) {
+          await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+          return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} by that name` };
+        }
+        try {
+          await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
+          break;
+        } catch (err) {
+          if (tries === 3 || signal.aborted || this.halted || !(err instanceof NotAuthorized && err.kind === 'changed')) throw err;
+        }
       }
-      if (!listed) {
-        await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-        return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} by that name` };
-      }
-      await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
       return { how: mac ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : 'Opened from Start (the Windows key, its name, Enter), as a person would.' };
     } catch (err) {
       // Stopped, or the person took over: nothing more is done, the app is not opened behind their back.

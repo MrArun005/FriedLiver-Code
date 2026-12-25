@@ -23,6 +23,8 @@ interface Over {
   dock?: object[];
   /** What Spotlight lists after the name is typed. */
   hits?: string[];
+  /** The same, by how many times it has been read (1 first). */
+  hitsAt?: (read: number) => string[];
   failType?: boolean;
   stopWhileTyping?: boolean;
   openWaitMs?: number;
@@ -32,6 +34,7 @@ function control(o: Over) {
   const apps = mkdtempSync(path.join(os.tmpdir(), 'fl-apps-'));
   mkdirSync(path.join(apps, 'Notes.app'));
   const runs: Exec[] = [];
+  let reads = 0;
   const running = JSON.stringify({
     apps: [{ name: 'Finder', pid: 701 }, { name: 'Spotlight', pid: 660 }, { name: 'Dock', pid: 650 }, ...(o.notesRunning ? [{ name: 'Notes', pid: 702 }] : [])],
     windows: o.notesRunning ? [{ id: 91, app: 'Notes', pid: 702, title: 'Notes' }] : [],
@@ -55,7 +58,7 @@ function control(o: Over) {
           case 'read':
             // The Dock answers with a window number, as the real one does (CI 50576551067).
             if (e.args[1] === '650') return ok({ title: '', window: '5', nodes: o.dock ?? [{ id: '0', role: 'list', name: 'Dock' }, { id: '0.0', role: 'dock item', name: 'Finder' }, { id: '0.1', role: 'dock item', name: 'Notes' }] });
-            if (e.args[1] === '660') return ok({ title: 'Spotlight', nodes: [{ id: '0', role: 'search field', name: 'Spotlight Search' }, ...(o.hits ?? ['Notes']).map((name, i) => ({ id: `0.${i + 1}`, role: 'row', name }))] });
+            if (e.args[1] === '660') return ok({ title: 'Spotlight', nodes: [{ id: '0', role: 'search field', name: 'Spotlight Search' }, ...(o.hitsAt?.(++reads) ?? o.hits ?? ['Notes']).map((name, i) => ({ id: `0.${i + 1}`, role: 'row', name }))] });
             return ok({ title: '', nodes: [] });
           case 'describe':
             return ok({ role: 'dock item', name: 'Notes' });
@@ -106,6 +109,35 @@ describe('opening an app as a person does', () => {
     expect(await open(c)).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” by that name.)');
     expect(c.keys()).toEqual(['escape']);
     expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
+  });
+
+  it('a result that comes in late voids the Return: the list is read again, and Return is pressed once', async () => {
+    let voided = 0;
+    for (let late = 2; late <= 8; late++) {
+      const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => (n >= late ? ['Notes', 'Console'] : ['Notes']) });
+      expect(await open(c), `late at read ${late}`).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
+      expect(c.keys(), `late at read ${late}`).toEqual(['return']);
+      expect(c.opened()).toEqual([]);
+      voided += c.sys.authority.tally.changed;
+    }
+    expect(voided, 'the late result came between the approval and the Return at least once').toBeGreaterThan(0);
+  });
+
+  it('a list that never stands still gets no Return, however often it is tried', async () => {
+    const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => ['Notes', `Result ${n}`] });
+    expect(await open(c)).toMatch(/^Opened Notes\. \(Opened directly: the Dock or Spotlight did not work here/);
+    expect(c.keys()).toEqual(['escape']);
+  });
+
+  it('the app gone from the list when it changed: no Return', async () => {
+    for (let late = 2; late <= 8; late++) {
+      const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => (n >= late ? ['Console'] : ['Notes']) });
+      const said = await open(c);
+      if (c.sys.authority.tally.changed) {
+        expect(said).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” by that name.)');
+        expect(c.keys()).toEqual(['escape']);
+      }
+    }
   });
 
   it('running, in front or not: its icon in the Dock is pressed', async () => {
