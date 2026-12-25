@@ -60,3 +60,13 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 54 | A new chat's effort came out as medium instead of low once on CI's Windows (`controls.test.ts`), passed when run again: the agent's late answer to the model may undo it | seen at `581192d` | Open; cause not proven |
 | 55 | Choosing a file in Chrome's own window on Linux takes 46 to 72 s | audit, `b8c78de` | Open, phase B |
 | 56 | On a Mac, a Spotlight result that came in just before Return voided it, and the app was opened directly instead (safe; the mandatory Mac test failed) | `581192d` and before, CI run 51687878942 | Fixed in `07d1bc1`; a unit test fails on the old code. Mac proof: run 51713882009 to come |
+| 57 | A repeated job was called done though a step of it did nothing now, when its words stood there from before; "Not confirmed" later in an answer counted as done | `3ee9946` and before (review round 38) | Fixed in `5f51332`, checked in round 40 |
+| 58 | Spotlight's Return could open a result above the app, and say that the app was opened | `3ee9946` and before (round 38) | Fixed in `5f51332`, checked in round 40 on a made-up Mac; real Mac to come |
+| 59 | "Upload" with a chosen file sent it without a card | all (rounds 38, 40, 42) | Fixed for the forms the reviewer listed, `151c72e` to `370cc97`. Left: a file with no ending that only a chip shows; how the real Firefox and Safari name the box is not checked |
+| 60 | "Join", "Claim" and "Redeem" beside a bank card ran when called harmless | all (rounds 38, 40) | Fixed in `151c72e`, checked in round 42 |
+| 61 | A deletion in an app ran without a card when the agent called it reversible, in most words, every other language and with the Delete key | all (found 25 Dec; round 42) | Fixed in `370cc97`: the window or the name has to show the way back. Mail apps keep their own rule. Review to come |
+| 62 | "Get a seat" on a page with no price runs when called harmless | all (round 38) | Open. Not safe if the seat costs something the page does not say |
+| 63 | "Wait" could be lost, or let itself go, and a step that was just approved ran after it | feat/a-plus-ears `5224fde` (round 41) | Open, phase A+, stage 1 |
+| 64 | Maya could say that a step was done when a plan had stopped before it | feat/a-plus-ears `5224fde` (round 41) | Open, phase A+, stage 1 |
+| 65 | A saved job's step on an earlier yes ran on another chosen item, or after a change just before the press | speed/c-ai-overhead `16725ec` (round 39) | Open, phase C; not in any candidate |
+| 66 | A plan can say "window closed. Nothing was done" after a Save that worked | phase B's report; 5 of 200 earlier tasks | Open, phase B; not made to happen again yet |
