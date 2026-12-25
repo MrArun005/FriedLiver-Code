@@ -30,6 +30,8 @@ export function programNow(file: string | undefined, stat: (f: string) => { size
   }
 }
 
+/** A long name that ends so was cut; a short one is a button that opens something ("Print…"). */
+const cutName = (n: string): boolean => n.length > 90 && n.endsWith('…');
 /** A document's name in a title says nothing of the step: "*report.odt — Editor", "Untitled 2 — Editor". */
 const titled = (t: string): string => t.replace(/^\*+\s*/, '').replace(/[^\s/\\—–|]+\.[A-Za-z0-9]{1,5}(?=\s|$)/g, '#').replace(/\buntitled( \d+)?\b/gi, '#').trim();
 const numbers = (t: string): string => t.replace(/[\d.,:+\-−–×÷*/=%()\s]+/g, '');
@@ -41,7 +43,7 @@ const numbers = (t: string): string => t.replace(/[\d.,:+\-−–×÷*/=%()\s]+/
 export function markOf(o: { app: string; program: string | undefined; action: string; id: string; role: string; name: string; question: string; title: string; truncated: boolean; nodes: readonly UiNode[] }): StepMark | undefined {
   const { nodes } = o;
   if (!o.program || o.truncated || !o.name.trim() || nodes.length < 2) return undefined;
-  if (nodes.some((n) => n.more || /…$/.test(n.value ?? '') || /…$/.test(n.name) || /^(web page|web area)$/.test(n.role))) return undefined;
+  if (nodes.some((n) => n.more || /…$/.test(n.value ?? '') || cutName(n.name) || /^(web page|web area)$/.test(n.role))) return undefined;
   const same = nodes.filter((n) => n.role === o.role && n.name === o.name);
   if (same.length !== 1 || same[0].id !== o.id || same[0].disabled) return undefined;
   const chosen = (n: UiNode) => (n.id === o.id || n.role === 'radio button') && /^(on|off)$/.test(n.value ?? '');
