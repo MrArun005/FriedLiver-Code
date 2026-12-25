@@ -123,6 +123,18 @@ describe('cards that pay, and cards that do not', () => {
   });
 });
 
+describe('the order of a list of things to do', () => {
+  const rows = (...names: string[]): [string, string, string?][] => names.flatMap((n) => [['row', '', n], ['text', n]] as [string, string, string?][]);
+  it('“Save order” under “Buy bread” and “Pay the rent” gets a card', async () => {
+    const p = await desk(page('Save order', ['heading', 'Today'], ...rows('Water plants', 'Buy bread', 'Call the bank', 'Pay the rent'))).sys.prepare(press('reversible'));
+    expect(JSON.stringify(p.shows)).toContain('Buy bread');
+    await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+  });
+  it.each([['button', 'Buy bread'], ['text', 'Buy now'], ['text', 'Buy 2 loaves'], ['text', 'Buy bread and pay on delivery'], ['link', 'Basket'], ['text', 'Pay with PayPal'], ['text', 'Total'], ['text', 'Buy tickets']])('beside a %s “%s” it stays refused', async (role, name) => {
+    await expect(desk(page('Save order', ['heading', 'Today'], [role, name])).sys.prepare(press('reversible'))).rejects.toThrow(/can't read how much/);
+  });
+});
+
 describe('a booking in another language', () => {
   const FREE: [string, string][] = [['予約する', '無料ガイドツアーの予約'], ['Verbindlich reservieren', 'Lesesaal reservieren (kostenlos)'], ['Reservar', 'Sala de estudio gratuita'], ['Réserver', 'Salle de lecture gratuite'], ['Prenota', 'Sala studio gratuita'], ['预约', '免费参观'], ['예약하기', '무료 투어'], ['Reserveren', 'Studiezaal'], ['Забронировать', 'Читальный зал'], ['बुक करें', 'निःशुल्क वाचनालय'], ['احجز', 'قاعة مجانية']];
   it.each(FREE)('“%s” where nothing costs gets a card with all the page says', async (button, heading) => {
