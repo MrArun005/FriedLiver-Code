@@ -56,6 +56,7 @@ public struct HerVoice {
 
     static func envelope(_ samples: [Float], rate: Int = 16_000) -> [Double] {
         let hop = rate / 50
+        guard hop > 0 else { return [] } // the system's voice: no sound known, and no rate
         return stride(from: 0, to: samples.count - hop + 1, by: hop).map { at in
             var sum = 0.0
             for i in at..<(at + hop) { sum += Double(samples[i]) * Double(samples[i]) }

@@ -64,6 +64,19 @@ final class ControlWireTests: XCTestCase {
     }
 }
 
+/// What the app hands over when the Mac's own voice speaks (VoiceSpeaker): words, no sound, rate 0. It ended the app at her
+/// first answer on every Mac without her own voice (CI's Mac, run 51747467799).
+final class SystemVoiceTests: XCTestCase {
+    func testWordsWithNoSound() {
+        var her = HerVoice()
+        her.next(now: 1000)
+        her.said("Say stop to end it.", samples: [], rate: 0, now: 1000)
+        XCTAssertTrue(her.talking(now: 1500))
+        XCTAssertFalse(her.known(now: 1500))
+        XCTAssertTrue(her.spoke(.stop, samples: [Float](repeating: 0.1, count: 8000), from: 1100, to: 1600, phraseAt: nil))
+    }
+}
+
 /// The person's "wait" and a noise's hold, in every order (the same cases as companion-cross/test/ears.js).
 final class HeldWorkTests: XCTestCase {
     func testAWaitIsThePersons() {

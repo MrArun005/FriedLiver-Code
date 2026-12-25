@@ -205,6 +205,25 @@ module.exports = (async () => {
     assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Maya.']);
   }
 
+  // ---- told to expect her name, whisper writes it for "my" and "may I": heard once more without being told ----
+  {
+    const parts = [[500, false], [900, true], [800, false]];
+    for (const [first, plain, wakes, calls] of [
+      ['Hey Maya order arrived.', 'Hey, my order arrived.', 0, 2],
+      ['Hey Maya, ask you something.', 'Hey, may I ask you something?', 0, 2],
+      ['Hey Maya, how are you?', 'Hey, Mia, how are you?', 0, 2],
+      ['Hey Maya, how are you?', 'Hey Meyer, how are you?', 1, 2],
+      ['Hey Maya, what time is it?', '', 1, 2],
+      ['Hey Maya, open the text editor.', 'Hey, my order arrived.', 1, 1], // begins as a request: not asked twice, no later
+      ['Hey Maya, please scroll down.', '', 1, 1],
+      ['Hey Maya.', 'Hey, my', 1, 1],
+    ]) {
+      const r = await spot(parts, [first, plain]);
+      assert.deepStrictEqual([r.woke.length, r.calls()], [wakes, calls], `${first} / ${plain}`);
+      if (calls === 2) assert.strictEqual(r.heard[1].promptText, '');
+    }
+  }
+
   // ---- cost: what is never transcribed ----
   {
     const r = await spot([[400, false], [120, true], [800, false]], ['Maya.']);

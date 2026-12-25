@@ -14,6 +14,7 @@
 // Pure (whisper and the clock are passed in): test/wake-linux.js checks it; CI's voice bench runs it with whisper.
 const vad = require('./vad');
 const wake = require('./wake');
+const { opensRequest } = require('./followUp');
 
 const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
 /** What the endpointing counts as one stretch of speech: it ends after this much quiet (longer than a request's 300 ms, so a short pause inside a sentence does not start a new one, where "Maya" would count as said first). */
@@ -120,6 +121,17 @@ function aboutHer(text, m) {
 }
 
 /**
+ * "Hey, my order arrived" is "Hey Maya order arrived." to a whisper that was told to expect "Hey Maya" (32 of 192 spoken
+ * sentences without her name woke her). Heard once more without being told, it writes what was said: "Hey, my order
+ * arrived.", "Hey, may I ask …", "Hey, Mia, …"; and "Hey Meyer", "Pay mire" for her name (docs/VOICE.md). So a name with
+ * more words after it that do not begin as a request does is heard a second time, and these are not her name.
+ */
+function anotherWord(plain) {
+  const w = (String(plain || '').match(WORD) || []).map(fold);
+  return /^(?:my|may|mia)$/.test(w[wake.GREETINGS.includes(w[0]) ? 1 : 0] || '') || w[0] === 'himia';
+}
+
+/**
  * Listens for the name in the microphone's sound. push(pcm, at) with each piece as it comes (16 kHz mono 16-bit, `at`
  * its byte offset since the microphone opened); start() / stop(). transcribe(pcm, promptText) resolves whisper's
  * { text, words } (whisper.transcribe with full); prompt(names) is what whisper is told came before (wakePrompt).
@@ -205,13 +217,18 @@ class WakeSpotter {
     this.stats.transcribed++;
     Promise.resolve()
       .then(() => this.transcribe(pcm, this.prompt(names)))
-      .then((r) => {
+      .then(async (r) => {
         if (gen !== this.gen || !this.on) return;
         const said = String((r && r.text) || '').trim();
         const mended = mendGreeting(r || {}, names);
         const text = mended ? mended.text : said;
         const m = wake.matchWakeAny(text, names, !!this.bare());
         if (!m || aboutHer(text, m)) { this.stats.notWake++; return; }
+        if (m.name === wake.MAYA && m.rest && !opensRequest(m.rest)) {
+          const plain = await this.transcribe(pcm, '');
+          if (gen !== this.gen || !this.on) return;
+          if (anotherWord(plain && plain.text)) { this.stats.notWake++; return; }
+        }
         if (!this.allowed()) { this.stats.held++; return; }
         // Words after the name: the request is heard from the start of the stretch (the name is taken off its front);
         // the name alone: from where it ended, so the quiet after it is not taken for the end of a request.
@@ -225,4 +242,4 @@ class WakeSpotter {
   }
 }
 
-module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakeConfidence, leastSure, aboutHer, WakeSpotter };
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakeConfidence, leastSure, aboutHer, anotherWord, WakeSpotter };

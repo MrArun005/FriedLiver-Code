@@ -159,4 +159,11 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
   return { send: false, why: 'not a request' };
 }
 
-module.exports = { withoutMisheardName, judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };
+/** Whether these words begin as something asked of her does: with a verb of a request ("open Notes", "please scroll down"). */
+function opensRequest(text) {
+  const w = String(text == null ? '' : text).toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
+  while (w.length > 1 && LEADING.has(w[0])) w.shift();
+  return VERBS.has(w[0]);
+}
+
+module.exports = { opensRequest, withoutMisheardName, judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };
