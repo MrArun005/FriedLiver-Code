@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
 import os from 'node:os';
@@ -17,7 +17,7 @@ import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { dialogs, fits, nameWords } from '../shared/namedSteps';
-import { asksSomething, isSaveDialog, nameBox, neverSaved, otherType, outOfSight, saveButtons, typesFor } from '../shared/saveSteps';
+import { asksSomething, isSaveDialog, nameBox, neverSaved, otherKind, otherType, outOfSight, saveButtons, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -2553,6 +2553,21 @@ export interface Prepared {
 const PLAN_CATCH_UP_MS = 1500;
 /** How long a control that a plan's step names is waited for. */
 const NAMED_MS = 4000;
+/** A control pressed by its name, and what its window looked like. */
+interface Pressed { id: string; name: string; face: string; front: string | undefined }
+/** The first bytes of a file, to tell its kind. */
+const headOf = async (file: string): Promise<Buffer | undefined> => {
+  const f = await openFile(file, 'r').catch(() => undefined);
+  try {
+    return f && (await f.read(Buffer.alloc(16), 0, 16, 0)).buffer;
+  } catch {
+    return undefined;
+  } finally {
+    await f?.close().catch(() => {});
+  }
+};
+/** What a window shows but for what its fields hold and where the keyboard is. */
+const faceOf = (w: { title: string; nodes: UiNode[] } | undefined): string => (w ? [w.title, ...w.nodes.map((n) => `${n.id} ${n.role} ${n.name}`)].join('\n') : '');
 /** How long a file is waited for once Save was pressed; and how far saving one has come: what the last part of it was. */
 const FILE_MS = 8000;
 interface Saving {
@@ -6582,6 +6597,8 @@ export class SystemControl {
     const shown: (Prepared | undefined)[] = [];
     /** The steps on a control that is there and off. */
     const off = new Set<number>();
+    /** Where a save really goes, when its folder is a link. */
+    const leads = new Map<PlanStep, string>();
     await this.describeAll(app, call.steps);
     const once = this.planApp.getStore();
     if (once) once.sofar = new Map();
@@ -6596,6 +6613,9 @@ export class SystemControl {
       if (step.do === 'save_as') {
         const no = await this.cannotSaveAs(step.path);
         if (no) throw new Error(`Step ${i + 1}: ${no}`);
+        const file = this.saveTarget(step.path);
+        const real = await this.realTarget(file);
+        if (real !== file) leads.set(step, real);
         shown.push(undefined);
         continue;
       }
@@ -6636,7 +6656,7 @@ export class SystemControl {
     const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.ownDocument(app.pid) && !(await this.emptyNow(app)));
     const line = (step: PlanStep, i: number, steady: boolean) => {
       if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
-      if (step.do === 'save_as') return `${i + 1}. Save the document as ${quote(step.path, 400)}: ${step.keys ?? 'Save As'}, its kind and name, then Save, each checked as if asked for alone. Nothing is overwritten.`;
+      if (step.do === 'save_as') return `${i + 1}. Save the document as ${quote(step.path, 400)}${leads.has(step) ? ` (really ${quote(leads.get(step)!, 400)})` : ''}: ${step.keys ?? 'Save As'}, its kind and name, then Save, each checked as if asked for alone. Nothing is overwritten.`;
       const p = shown[i];
       const words = p ? (steady ? (p.steady ?? p.text) : p.text) : 'on' in step && step.on ? `${step.do} ${nameWords(step.on)}${step.do === 'set_value' ? ` with ${quote(step.value, 400)}` : ''} (not there yet: found, named and checked when it is reached)` : `${step.do} #${'id' in step ? step.id : ''} (${off.has(i) ? `${this.calledNow(app.pid, 'id' in step ? step.id : '')}off now: checked` : 'not there yet: named and checked'} when it is reached)`;
       return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
@@ -6657,6 +6677,8 @@ export class SystemControl {
       const early: string[] = [];
       let settledAt = -2;
       let saving: Saving | undefined;
+      /** The control a step pressed by its name last, and the window it stood in then. */
+      let lastPress: Pressed | undefined;
       const saved: string[] = [];
       const looked = (said: string, i: number) => {
         unmoved = /^Not confirmed\b/.test(said);
@@ -6692,7 +6714,9 @@ export class SystemControl {
           });
           if (failed) return failed === SETTLED ? failed : `${after}${failed}`;
           // What comes next was meant for the window that closed: not done in another one of the app unseen.
-          const left = at.closed ? call.steps.findIndex((s, n) => n > i && s.do !== 'wait') : -1;
+          // One named by what it is, or a save, is looked for in the window as it is then.
+          const rest = call.steps.slice(i + 1).filter((s) => s.do !== 'wait');
+          const left = at.closed && !rest.every((s) => s.do === 'save_as' || ('on' in s && !!s.on && !s.id)) ? call.steps.findIndex((s, n) => n > i && s.do !== 'wait') : -1;
           return left < 0 ? '' : `${after}the window it was in closed, and ${app.name} shows what step ${i + 1} expects. Step ${left + 1} was meant for the window that closed, so it was not done.`;
         };
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
@@ -6737,10 +6761,11 @@ export class SystemControl {
         const byName = 'on' in step && !!step.on && !step.id;
         let named: UiNode | undefined = part === true ? undefined : part;
         if (byName) {
-          const found = await this.findNamed(app, (step as { on: ControlName }).on, step.do, signal);
+          const found = await this.findNamed(app, (step as { on: ControlName }).on, step.do, signal, lastPress);
           if (typeof found === 'string') return `${stop(`${found} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
           (step as { id: string }).id = found.id;
           named = found;
+          if (step.do === 'press') lastPress = { id: found.id, name: found.name, face: faceOf(this.seen.get(app.pid)), front: this.fronts.get(app.pid) };
         }
         // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
         // itself in the request that acts, with no moment between the two. Anything different, and it is prepared again.
@@ -6866,12 +6891,20 @@ export class SystemControl {
     const p = this.platform === 'win' ? path.win32 : path.posix;
     return p.normalize(asked.trim().replace(/^~(?=[/\\])/, () => this.deps.home));
   }
+  /** The same file by the real path of its folder. */
+  private async realTarget(file: string): Promise<string> {
+    const p = this.platform === 'win' ? path.win32 : path.posix;
+    return p.join(await realpath(p.dirname(file)).catch(() => p.dirname(file)), p.basename(file));
+  }
   private async cannotSaveAs(asked: string): Promise<string> {
     const p = this.platform === 'win' ? path.win32 : path.posix;
     const file = this.saveTarget(asked);
     if (!p.isAbsolute(file) || /[/\\]$/.test(file)) return `give the whole path of the file to save, with its folder (not ${quote(asked, 200)}).`;
     if (outOfSight(file)) return `${quote(file, 200)} is a hidden file or in a hidden folder: save it with the app's own steps.`;
     if (!(await stat(p.dirname(file)).then((s) => s.isDirectory(), () => false))) return `there is no folder ${quote(p.dirname(file), 200)}.`;
+    // A folder that is a link leads where its name does not say.
+    const real = await this.realTarget(file);
+    if (outOfSight(real)) return `${quote(file, 200)} is really ${quote(real, 200)}, in a hidden folder: save it with the app's own steps.`;
     // A link that leads nowhere is something too.
     if (await lstat(file).then(() => true, (err: NodeJS.ErrnoException) => err.code !== 'ENOENT')) return `there is something called ${quote(file, 200)} already, and this never overwrites. To save the same document again, use its Save (cmd+s); to replace another, do the app's own steps, and the person is asked.`;
     return '';
@@ -6909,8 +6942,16 @@ export class SystemControl {
         if (s?.isFile() && s.mtimeMs >= st.began - 1000) {
           const now = await look((nodes) => !asksSomething(nodes), 2000);
           if (asksSomething(now.nodes)) return { stop: `${file_} is there, but a dialog is still open in ${app.name}: see what it asks.` };
-          const size = (await stat(file).catch(() => s)).size;
-          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes.` };
+          // Some make the file first and fill it a moment later.
+          let size: number;
+          for (const full = Date.now() + 1500; ; ) {
+            size = (await stat(file).catch(() => s)).size;
+            if (size || Date.now() >= full) break;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          if (!size) return { saved: `${file_} is there now, but it is empty (0 bytes): say so, and do not call the document saved unless it is empty itself.` };
+          const other = otherKind(ext, await headOf(file));
+          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes.${other ? ` But it is no ${other} file inside, whatever its name says: the app saved another kind. Choose the kind in its dialog or export it, or say so.` : ''}` };
         }
         const now = await look(() => true, 0);
         if (asksSomething(now.nodes) && !isSaveDialog(now.nodes)) return { stop: `${app.name} asks something before it saves: ${file_} is not there yet. Answer it as the person wants.` };
@@ -6970,7 +7011,9 @@ export class SystemControl {
    * The only control of the window in front that is what a plan's step names, waited for up to NAMED_MS; else why there is
    * none to be sure of. Two that fit are never chosen between.
    */
-  private async findNamed(app: RunningApp, on: ControlName, does: string, signal: AbortSignal): Promise<UiNode | string> {
+  private async findNamed(app: RunningApp, on: ControlName, does: string, signal: AbortSignal, last?: Pressed): Promise<UiNode | string> {
+    /** The one pressed last went, or stands in another dialog now: before that, its dialog is only slow to close. */
+    let went = !last;
     for (let tries = 0, until = Date.now() + NAMED_MS; ; tries++) {
       let why: string;
       if (signal.aborted || this.halted) throw signal.reason instanceof Error ? signal.reason : new Error(`${this.halted ?? 'Stopped.'}`);
@@ -6978,12 +7021,19 @@ export class SystemControl {
         await this.readWindow(app, undefined, false, signal, tries ? 0 : SETTLE_MS);
         const nodes = this.seen.get(app.pid)?.nodes ?? [];
         const all = fits(nodes, on, does);
+        went ||= !nodes.some((n) => n.id === last!.id && n.name === last!.name) || this.fronts.get(app.pid) !== last!.front || faceOf(this.seen.get(app.pid)) !== last!.face;
+        if (!went && all.some((n) => n.id === last!.id)) {
+          if (Date.now() >= until) return `${nameWords(on).replace(/^the /, 'The ')} is still the one the last press was on, and nothing in its window changed: not pressed again.`;
+          await new Promise((r) => setTimeout(r, 150));
+          continue;
+        }
         // One that is off is on its way: Save, before the name is taken in.
         if (all.length === 1 && !this.cut.has(app.pid) && (!all[0].disabled || Date.now() >= until)) return all[0];
         why = all.length > 1 ? `${all.length} controls fit ${nameWords(on)} (${all.slice(0, 4).map((n) => `#${n.id}`).join(', ')}): use the id of the one you mean.` : all.length && this.cut.has(app.pid) ? `The window was not read whole, so ${nameWords(on)} may not be the only one: use its id (#${all[0].id}).` : `No ${nameWords(on).replace(/^the /, '')} came in ${NAMED_MS / 1000} s.`;
       } catch (err) {
         // The window it was in closed, or the app is between two: looked at again.
         if (!(err instanceof WindowGone)) throw err;
+        went = true;
         why = `No ${nameWords(on).replace(/^the /, '')} came: the window closed.`;
       }
       if (Date.now() >= until) return why;

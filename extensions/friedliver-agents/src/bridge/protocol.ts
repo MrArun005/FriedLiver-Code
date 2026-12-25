@@ -416,6 +416,12 @@ const fieldText = (v: unknown, max: number): v is string => typeof v === 'string
 const plainText = (v: unknown, max = 200): v is string => fieldText(v, max) && !/[\n\r\t]/.test(v);
 
 /** One step of system_ui_plan, checked as the single tools check theirs; null for anything else. */
+/** Keys that may open a dialog to save: a letter held with a command key. Never Return, Delete or a letter alone, which do something by themselves. */
+const savesByKeys = (keys: string): boolean => {
+  const k = parseKeys(keys);
+  return !!k && /^[a-z]$/i.test(k.key) && k.mods.some((m) => m === 'cmd' || m === 'ctrl' || m === 'alt');
+};
+
 function planStep(raw: unknown): PlanStep | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   if ('effect' in raw && raw.effect !== undefined) {
@@ -444,7 +450,7 @@ function planStep(raw: unknown): PlanStep | null {
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
-  if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && !!parseKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
+  if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && savesByKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
   if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;
   if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
   return null;

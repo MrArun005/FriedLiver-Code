@@ -179,3 +179,66 @@ describe('what it never does by itself', () => {
     expect(a.state.did).toEqual([]);
   });
 });
+
+// The review of 08ed597 (round 49): each of these was done, or said, wrongly there.
+describe('what the review of saving in one step found', () => {
+  const pageBox = (label: string): Win => ({ title: 'Shop', nodes: [{ id: '0', role: 'window', name: 'Shop' }, { id: '0.1', role: 'web page', name: 'Shop' }, { id: '0.1.1', role: 'dialog', name: 'Tell us' }, { id: '0.1.1.0', role: 'text field', name: label }, { id: '0.1.1.2', role: 'button', name: 'Save' }] });
+  it.each(['Comment', 'Name', 'File name:', ''])('a dialog that a web page draws is none to save a file (its box: “%s”)', async (label) => {
+    const a = editor({ opens: () => pageBox(label) }, 'Google Chrome');
+    await a.read();
+    const said = await (await a.plan([as(path.join(folder(), 'list.txt'))])).said();
+    expect(said).toMatch(/^Stopped at step 2 of 2.*not one FriedLiver knows to save a file/);
+    expect(a.state.did).toHaveLength(1);
+  });
+  it('one box is for the file only when it is called so, or nothing at all', () => {
+    const one = (name: string) => isSaveDialog([{ id: '0', role: 'dialog', name: 'x' }, { id: '0.0', role: 'text field', name }, { id: '0.2', role: 'button', name: 'Save' }]);
+    for (const name of ['Name:', 'File name:', 'Name', '', 'Dateiname:', 'Nombre:', 'Nom du fichier :', 'ファイル名:']) expect(one(name), name).toBe(true);
+    for (const name of ['Comment', 'Your name', 'Name of the recipient', 'Password', 'Search', 'Title']) expect(one(name), name).toBe(false);
+  });
+  it.each(['Untitled.txt - Mousepad', '*Untitled invoice.odt — Writer', 'New Document.docx - Word', 'Document 1.docx - Word', 'Book1.xlsx'])('a title with a file’s ending is a saved document, never written over: “%s”', async (title) => {
+    const a = editor({ opens: () => undefined }, 'Notes', 'doit', main(title));
+    await a.read();
+    expect(await (await a.plan([as(path.join(folder(), 'x.txt'))])).said()).toMatch(/^Stopped at step 2 of 2.*No dialog/);
+    expect(a.state.did).toHaveLength(1);
+    expect(neverSaved(title)).toBe(false);
+  }, 15_000);
+  it('still never saved: a title with no ending', () => {
+    for (const title of ['Untitled 1 - Mousepad', '*Untitled', 'Document 1 - Word', 'Unnamed 2.0']) expect(neverSaved(title), title).toBe(true);
+  });
+  it('a folder that is a link: to a hidden place it is refused, to another the card says where', async () => {
+    const dir = folder();
+    mkdirSync(path.join(dir, '.config', 'autostart'), { recursive: true });
+    mkdirSync(path.join(dir, 'work'));
+    symlinkSync(path.join(dir, '.config', 'autostart'), path.join(dir, 'notes'));
+    symlinkSync(path.join(dir, 'work'), path.join(dir, 'now'));
+    const a = editor();
+    await a.read();
+    await expect(a.plan([as(path.join(dir, 'notes', 'run.desktop'))])).rejects.toThrow(/is really .*autostart.*hidden folder/);
+    expect((await a.plan([as(path.join(dir, 'now', 'a.txt'))])).p.text).toContain(`(really “${path.join(dir, 'work', 'a.txt')}”)`);
+  });
+  it('a file with nothing in it is said to be empty, and one that is filled a moment later is not', async () => {
+    const run = async (later: string) => {
+      const file = path.join(folder(), 'list.txt');
+      const a = editor({ onSave: (f, s) => { writeFileSync(f, ''); if (later) setTimeout(() => writeFileSync(f, later), 300); s.win = main('list.txt'); } });
+      await a.read();
+      return (await (await a.plan([as(file)])).said()).split('\n\n')[0];
+    };
+    expect(await run('')).toMatch(/is there now, but it is empty \(0 bytes\)/);
+    expect(await run('')).not.toContain('Saved as');
+    expect(await run('milk')).toMatch(/Saved as .*4 bytes/);
+  }, 15_000);
+  it('a file that is not of the kind its name says is told so', async () => {
+    const run = async (name: string, bytes: string) => {
+      const a = editor({ onSave: (f, s) => { writeFileSync(f, bytes, 'latin1'); s.win = main(name); } });
+      await a.read();
+      return (await (await a.plan([as(path.join(folder(), name))])).said()).split('\n\n')[0];
+    };
+    for (const name of ['a.pdf', 'a.docx', 'a.png', 'a.ods']) expect(await run(name, 'milk'), name).toMatch(new RegExp(`it is no \\.${name.slice(2)} file inside`));
+    for (const [name, bytes] of [['a.pdf', '%PDF-1.7'], ['a.docx', 'PK\x03\x04x'], ['a.png', '\x89PNG\r\n'], ['a.txt', 'milk'], ['a.gnumeric', '<?xml'], ['a', 'milk']]) expect(await run(name, bytes), name).not.toContain('file inside');
+  }, 15_000);
+  it('takes only a letter with a command key as the way to its dialog', () => {
+    const takes = (keys: string) => !!parseCall('system_ui_plan', { app: 'Notes', steps: [as('/a/b.txt', { keys })] });
+    expect(['cmd+shift+e', 'ctrl+e', 'cmd+s', 'alt+x'].filter((k) => !takes(k))).toEqual([]);
+    expect(['delete', 'return', 'cmd+return', 'cmd+delete', 'space', 'shift+s', 'tab', 'f12', 'cmd+down'].filter(takes)).toEqual([]);
+  });
+});

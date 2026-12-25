@@ -484,7 +484,7 @@ function systemTools() {
       name: 'system_ui_act',
       title: 'Use a control in an app',
       description:
-        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. The answer shows the window as it is afterwards: go on from it, do not read the window again. macOS and Windows.' +
+        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. When the answer shows the window as it is afterwards, go on from that without reading it again; when it does not, read it first: ids change when the window does. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
         {
@@ -866,7 +866,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       description:
         `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look: ` +
         '[{do:"press", id:"0.4", effect:"read_only"}, {do:"set_value", name:"Width", value:"40", effect:"reversible"}, {do:"press", name:"OK", dialog:true, effect:"reversible"}]. ' +
-        'It must be the only one so called by then. The plan stops, and shows the window, at the first check that fails (`expect`: a control, its value, or words in the title) and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that one on its own. The answer shows the window as it is afterwards. macOS, Windows and Linux.' +
+        'It must be the only one so called by then. The plan stops, and shows the window, at the first check that fails (`expect`: a control, its value, or words in the title) and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that one on its own. When the answer shows the window as it is afterwards, go on from that without reading it again. macOS, Windows and Linux.' +
         ASKS,
       inputSchema: schema(
         {
@@ -914,7 +914,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         {
           app: NAME,
           path: { type: 'string', minLength: 1, maxLength: 1000, description: 'The whole path: /home/kim/notes.txt' },
-          keys: { type: 'string', maxLength: 40, description: 'Only where the app has other keys for it than Save As (an export).' },
+          keys: { type: 'string', maxLength: 40, description: 'Only where the app has other keys for it than Save As (an export): a letter with cmd, ctrl or alt.' },
           effect: EFFECT,
         },
         ['app', 'path', 'effect'],

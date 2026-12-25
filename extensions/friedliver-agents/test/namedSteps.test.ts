@@ -1,6 +1,7 @@
 // A plan's step on a control that an earlier step brings, named by what it is ("Save" in the dialog that opens): the only
 // one that fits when the plan gets there, weighed there as if it were asked for alone (shared/namedSteps.ts, host/system.ts).
 import { describe, expect, it } from 'vitest';
+import { TOOLS } from '../src/bridge/mcp';
 import { fits } from '../src/shared/namedSteps';
 import type { PlanStep, UiNode } from '../src/shared/system';
 import { appWith, type Win } from './helpers/appWindow';
@@ -99,4 +100,42 @@ describe('what is asked for on its own stays so', () => {
     expect(await (await a.plan([open, press('Bold')])).said()).toMatch(/^Stopped at step 2 of 2/);
     expect(a.state.did).toEqual(['press Options']);
   });
+});
+
+// The review of 08ed597 (round 49).
+describe('the same name twice', () => {
+  const asks = (q: string) => box('', { id: '0.8', role: 'text', name: q }, button('OK'));
+  const ok = { do: 'press', name: 'OK', dialog: true, effect: 'reversible' };
+  const run = async (after: (s: { win: Win }) => void) => {
+    const on: string[] = [];
+    const a = appWith(main(), (what, s) => {
+      if (what.endsWith('Options')) s.win = asks('Width');
+      if (!what.endsWith('OK')) return;
+      on.push(s.win.nodes.find((n) => n.id === '0.8')!.name);
+      if (on.length === 1) after(s);
+    });
+    await a.read();
+    return { said: await (await a.plan([open, ok, ok])).said(), on };
+  };
+  it('a dialog that is slow to close is not pressed again: the next one is', async () => {
+    const r = await run((s) => setTimeout(() => (s.win = asks('Height')), 500));
+    expect(r.on).toEqual(['Width', 'Height']);
+    expect(r.said).toMatch(/^Done: all 3 steps/);
+  });
+  it('nor one that does not close', async () => {
+    const r = await run(() => {});
+    expect(r.on).toEqual(['Width']);
+    expect(r.said).toMatch(/^Stopped at step 3 of 3.*still the one the last press was on.*not pressed again/);
+  }, 15_000);
+  it('nor one whose field alone changed', async () => {
+    const r = await run((s) => (s.win = { ...s.win, nodes: s.win.nodes.map((n) => (n.id === '0.1' ? { ...n, focused: true } : n)) }));
+    expect(r.on).toEqual(['Width']);
+  }, 15_000);
+});
+it('the tools say to go on from an answer only where it shows the window', () => {
+  for (const name of ['system_ui_act', 'system_ui_plan']) {
+    const words = TOOLS.find((t) => t.name === name)!.description;
+    expect(words).toMatch(/When the answer shows the window as it is afterwards, go on from that without reading it again/);
+    expect(words).not.toMatch(/do not read the window again/);
+  }
 });
