@@ -760,6 +760,25 @@ those, where a read of a part of a window (`from` a control in it) counts a quar
 searching one deep web page container by container is not refused part way; three
 requests waiting on you per chat.
 
+### A yes that is kept (saved jobs, Linux)
+
+A saved job is repeated with no agent, so a step FriedLiver finds nothing wrong with may still ask "Nothing says what this
+step does". When the person clicks yes on that very card, that yes is kept for that one step of that one job on this
+computer (as a fingerprint only, in the editor's secret storage), and the same step in the same window goes without the card.
+It lifts no other card: paying, sending, deleting, access, secrets, commands and what the agent called final ask each time.
+
+- **What is kept:** only a choice or a switch whose name is made of words about looks ("Fine", "Bold", "Grid"), in a group
+  and beside texts that are not about access, security, sharing, money, an account or a machine; and a calculator's keys.
+  Any other word, in any language, asks each time. So does a program that runs others (Python, Java, a browser).
+- **When it holds:** the program's file, the title, every control, text, value, chosen row and ticked box, and the app's other
+  windows are as they were. That is compared again in the same request that presses.
+- **After each use** the window is looked at again. If anything but that one choice moved, the job is not called done and the
+  yes is gone. Another radio button that came on, or a second one that went off, counts as such.
+
+What an app does not tell of its window is not seen, and so ends no yes: what is drawn on a canvas, a picture, a progress or
+level bar, the day marked in a calendar, a tooltip's words, the colour of a text, and an app that updates its libraries but not
+its own program file. Of another window of the app its title and size are compared, not what is in it.
+
 ## Settings
 
 - `friedliver.system.enabled` (on): all of it.

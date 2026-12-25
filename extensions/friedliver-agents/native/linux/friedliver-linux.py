@@ -1113,6 +1113,17 @@ def value_of(e, role):
     return None
 
 
+def ticked(e, kind):
+    """Whether a cell or a line of a list or a tree has its box ticked; None for one that has none to tell of. (GTK's own box is
+    a cell with no name, so a read lists it only for a fingerprint of the window.)"""
+    if kind not in ('table cell', 'tree item', 'list item', 'table row', 'check menu item', 'radio menu item', 'check box', 'icon'):
+        return None
+    st = states(e)
+    if st and (st.contains(S('CHECKED')) or st.contains(S('CHECKABLE')) or st.contains(S('INDETERMINATE'))):
+        return 'half' if st.contains(S('INDETERMINATE')) else 'on' if st.contains(S('CHECKED')) else 'off'
+    return None
+
+
 def child_count(e):
     try:
         return max(0, int(e.get_child_count()))
@@ -2842,6 +2853,8 @@ def ui_main():
 
     def reading(frm, menus, depth_limit, node_limit, deadline):
         """One read of the window (or of what is inside `frm`): its controls, and whether some were left out."""
+        printed = bool(ENV.get('FL_UI_PRINT') or ENV.get('FL_UI_EXPECT_WINDOW'))
+
         def read_once():
             nodes, cut_any = [], False
 
@@ -2865,8 +2878,11 @@ def ui_main():
                 if len(ks) < min(n, PER_PARENT) and depth < depth_limit:
                     cut_any = True
                 cut = depth >= depth_limit and n > 0
-                if name or role in SHOWN_UNNAMED or cut or n > PER_PARENT:
+                tick = ticked(e, kind) if printed else None
+                if name or role in SHOWN_UNNAMED or cut or n > PER_PARENT or tick:
                     node = {'id': ident, 'role': role, 'name': name}
+                    if tick:
+                        node['tick'] = tick
                     v = value_of(e, role)
                     if v is not None and v != name and (value_max() > VALUE_SHORT or clean(v, VALUE_SHORT) != name):
                         node['value'] = v
@@ -2914,7 +2930,7 @@ def ui_main():
 
     def window_print(nodes, cut):
         """The window in one number: all that a read of it shows, with its title, in no more words than these. '' where it was not read whole."""
-        said = json.dumps([front.get_name() or '', window_identity(front), nodes], sort_keys=True)
+        said = json.dumps([front.get_name() or '', window_identity(front), other_windows(w, pid), nodes], sort_keys=True)
         return '' if cut or any(n.get('more') for n in nodes) else hashlib.sha256(said.encode('utf-8', 'surrogatepass')).hexdigest()
 
     if cmd == 'read':
@@ -2929,7 +2945,7 @@ def ui_main():
 
         nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
-        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, **({'print': window_print(nodes, truncated)} if ENV.get('FL_UI_PRINT') else {}), 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
+        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, **({'print': window_print(nodes, truncated), 'others': other_windows(w, pid)} if ENV.get('FL_UI_PRINT') else {}), 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
 
     def described(e, name=None):
         """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
@@ -3490,6 +3506,22 @@ def menus_over(w):
             return False
         own = True
     return own
+
+
+def other_windows(w, pid):
+    """The program's other windows that are shown, small ones that no window manager knows too (a notice, a menu, a tip): title and size of each."""
+    out, clients = [], stacking()
+    held = [c for c in clients if window_pid(c) == pid]
+    for m in re.finditer(r'^\s+(0x[0-9a-f]+) .*?(\d+)x(\d+)[+-]', x('xwininfo', '-root', '-children').stdout, re.M):
+        c = int(m.group(1), 16)
+        # The program's own hidden helpers are a few pixels large, and most programs have one or two.
+        if c not in held and int(m.group(2)) >= 8 and int(m.group(3)) >= 8 and window_pid(c) == pid:
+            held.append(c)
+    for c in held:
+        g = geometry(c) if c != w else None
+        if g:
+            out.append([clean(window_title(c), 200), g['width'], g['height']])
+    return sorted(out)
 
 
 # A picture that comes out larger than this without PNG's filters (a photo) is left to ImageMagick, which uses them.

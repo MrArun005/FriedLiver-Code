@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { markOf as markWindow, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
+import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -7251,9 +7251,9 @@ export class SystemControl {
     try {
       // Read whole, as for an approval: which row is chosen is told only then.
       const exec = this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT);
-      const v = await this.ui<UiWindow & { print?: string }>({ ...exec, env: { ...exec.env, FL_UI_PRINT: '1' } }, new AbortController().signal);
+      const v = await this.ui<UiWindow & { print?: string; others?: unknown }>({ ...exec, env: { ...exec.env, FL_UI_PRINT: '1' } }, new AbortController().signal);
       const title = String(v.title ?? '');
-      return markWindow({ app: app.name, program, action, id, role, name, question, title, truncated: !!v.truncated || !v.nodes?.length || title.length > 190, window: v.print || undefined, nodes: v.nodes ?? [] });
+      return markWindow({ app: app.name, program, action, id, role, name, question, title, truncated: !!v.truncated || !v.nodes?.length || title.length > 190, window: v.print || undefined, nodes: v.nodes ?? [], others: v.others });
     } catch {
       return undefined;
     }
@@ -7262,7 +7262,7 @@ export class SystemControl {
   async sameShape(name: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean> {
     const app = await this.uiApp(name);
     const now = await this.markOf(app, action, at.id, at.role, at.name, '');
-    return !!now && now.shape === was.shape;
+    return onlyItsOwn(was, now);
   }
 
   /** A control's value now (one read of it), or undefined when it cannot be read. */

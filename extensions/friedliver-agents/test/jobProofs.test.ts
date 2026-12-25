@@ -19,13 +19,13 @@ const signal = new AbortController().signal;
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-interface Win { title: string; dialog: string; nodes: WholeNode[]; cut?: boolean }
+interface Win { title: string; dialog: string; nodes: WholeNode[]; cut?: boolean; others?: unknown[] }
 const window1 = (): Win => ({
   title: 'report.txt — Mixer', dialog: '',
   nodes: [{ id: '0', role: 'window', name: 'Mixer' }, { id: '0.0', role: 'text field', name: 'Amount', value: '5' }, { id: '0.1', role: 'radio button', name: 'Fine', value: 'off' }, { id: '0.2', role: 'radio button', name: 'Coarse', value: 'on' }, { id: '0.3', role: 'text', name: 'Turns: 0' }],
 });
 /** As the helper tells of the whole window in one number. */
-const printOf = (w: Win): string => createHash('sha256').update(JSON.stringify([w.title, w.nodes])).digest('hex');
+const printOf = (w: Win): string => createHash('sha256').update(JSON.stringify([w.title, w.nodes, w.others])).digest('hex');
 /** One of a choice is on, the others are off. */
 const choose = (w: Win, name: string): void => w.nodes.forEach((n) => { if (n.role === 'radio button') n.value = n.name === name ? 'on' : 'off'; });
 /** `onPress` changes the window as the app does; by default it chooses. */
@@ -45,7 +45,7 @@ function desk(o: { app?: string; onPress?: (w: Win, name: string) => void } = {}
     const [cmd, , id, how] = e.args;
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: file }], windows: [{ id: 1, pid: 7, app, title: d.win.title }] };
-      if (cmd === 'read') return { title: d.win.title, truncated: !!d.win.cut, window: '1', windows: ['1'], ...(e.env?.FL_UI_PRINT ? { print: d.win.cut ? '' : printOf(d.win) } : {}), nodes: (id === '-' ? d.win.nodes : d.win.nodes.filter((n) => n.id === id)).map((n) => (e.env?.FL_UI_VALUE_MAX ? n : { ...n, selected: undefined })) };
+      if (cmd === 'read') return { title: d.win.title, truncated: !!d.win.cut, window: '1', windows: ['1'], ...(e.env?.FL_UI_PRINT ? { print: d.win.cut ? '' : printOf(d.win), others: d.win.others ?? [] } : {}), nodes: (id === '-' ? d.win.nodes : d.win.nodes.filter((n) => n.id === id)).map((n) => (e.env?.FL_UI_VALUE_MAX ? n : { ...n, selected: undefined })) };
       if (cmd === 'describe') return described(id);
       if (cmd === 'act') {
         d.beforeAct?.();
@@ -248,6 +248,48 @@ describe('what is not taken for the person’s yes to a harmless step', () => {
     const both = repeats(desk({ onPress: (w) => flip(w, 'Coarse', 'Fine', 'Private', 'Public') }));
     expect((await both.again(job, two())).cards).toBe(1);
     expect((await both.again(job, two())).cards).toBe(1);
+  });
+  // Two choices side by side under one parent, told apart by nothing: FriedLiver cannot say which button is of which.
+  const flat = (): Win => ({ ...window1(), nodes: [...window1().nodes, { id: '0.4', role: 'radio button', name: 'Private', value: 'on' }, { id: '0.5', role: 'radio button', name: 'Public', value: 'off' }] });
+  it.each([
+    ['turns Public on', ['Fine', 'Coarse', 'Public']],
+    ['turns Private off', ['Fine', 'Coarse', 'Private']],
+    ['moves the other choice', ['Fine', 'Coarse', 'Private', 'Public']],
+    ['moves only the other choice', ['Fine', 'Private', 'Public']],
+  ])('one that also %s, in a second choice under the same parent', async (_why, names) => {
+    const { again } = repeats(desk({ onPress: (w) => flip(w, ...names) }));
+    expect([(await again(JOB, flat())).cards, (await again(JOB, flat())).cards]).toEqual([1, 1]);
+  });
+  it('and one that does so only the next time is not called done', async () => {
+    let n = 0;
+    const { again } = repeats(desk({ onPress: (w) => flip(w, 'Fine', 'Coarse', ...(++n === 2 ? ['Private', 'Public'] : [])) }));
+    expect(await again(JOB, flat())).toEqual({ end: 'done', cards: 1 });
+    expect(await again(JOB, flat())).toEqual({ end: expect.stringMatching(/changed something else this time/), cards: 0 });
+    expect((await again(JOB, flat())).cards).toBe(1);
+  });
+  /** A choice of two under a name: in a group so called, under a line of text, or with the text after it. */
+  const named = (how: string, about: string, value: string): Win => ({ ...window1(), nodes: [
+    window1().nodes[0], { id: '0.0', role: 'text field', name: 'Notes', value: '' }, ...(how === 'text before' ? [{ id: '0.1', role: 'text', name: about }] : []), { id: '0.2', role: 'group', name: how === 'group' ? about : '' },
+    { id: '0.2.0', role: 'radio button', name: value, value: 'off' }, { id: '0.2.1', role: 'radio button', name: 'Other', value: 'on' }, ...(how === 'text after' ? [{ id: '0.3', role: 'text', name: about }] : []),
+  ] });
+  const learns = async (w: () => Win, value: string) => {
+    const { again } = repeats(desk({ onPress: choose }));
+    const job: SavedJob = { ...JOB, steps: [press(value, '0.2.0')] };
+    return [(await again(job, w())).cards, (await again(job, w())).cards];
+  };
+  it.each([['Subscription plan', 'Standard'], ['Firewall security level', 'Low'], ['Allow access for others', 'Full'], ['Delivery', 'Standard'], ['Send reports', 'Large'], ['Reactor pressure', 'High'], ['Account type', 'Basic'], ['Share with everyone', 'Single'], ['Zugriff', 'Full'], ['अनुमति', 'Full']])('a harmless word under “%s”: %s', async (about, value) => {
+    for (const how of ['group', 'text before', ...(/^[A-Z]\w* \w/.test(about) ? ['text after'] : [])]) expect(await learns(() => named(how, about, value), value), how).toEqual([1, 1]);
+  });
+  it('a harmless word in a window about more', async () => expect(await learns(() => ({ ...named('group', '', 'Low'), title: 'Firewall' }), 'Low')).toEqual([1, 1]));
+  it('under a name that is about looks it is learned', async () => {
+    for (const about of ['Quality', 'Page view', '']) expect(await learns(() => named('group', about, 'Low'), 'Low'), about).toEqual([1, 0]);
+  });
+  it('a box that is ticked in a list, or another window of the app that came up', async () => {
+    const list = (tick: string): Win => ({ ...window1(), nodes: [...window1().nodes, { id: '0.9', role: 'table', name: '' }, { id: '0.9.0', role: 'cell', name: '', tick }] });
+    const { again } = repeats(desk({ onPress: (w, name) => { choose(w, name); w.nodes.at(-1)!.tick = 'on'; } }));
+    expect([(await again(JOB, list('off'))).cards, (await again(JOB, list('off'))).cards]).toEqual([1, 1]);
+    const more = repeats(desk({ onPress: (w, name) => { choose(w, name); w.others = [['Confirm', 200, 80]]; } }));
+    expect([(await more.again()).cards, (await more.again()).cards]).toEqual([1, 1]);
   });
   it('a switch or a box that turns a choice elsewhere', async () => {
     const w = (): Win => ({ ...two(), nodes: [...two().nodes, { id: '0.9', role: 'switch', name: 'Grid', value: 'off' }] });
