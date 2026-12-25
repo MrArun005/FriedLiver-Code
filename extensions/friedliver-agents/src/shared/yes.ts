@@ -57,19 +57,35 @@ export function yesRisk(words: string, known = true): UiRisk {
 const SAYS = /^(window|dialog|sheet|alert|group|text|static text|heading|label|paragraph|section|text area)$/;
 /** More than a dialog holds: what stands around is then the app's window, or a page. */
 const DIALOG_HOLDS = 40;
-/** The words around a yes that say what it answers: of the nearest part of the window that asks for something with a risk. */
-export function askedAround(nodes: readonly Node[], id: string): { asks?: string; boxed?: boolean } {
+/** How many of the words just before a yes are read there: for a risk that is known, and for a question that is not. */
+const BEFORE = { known: 6, asked: 3 };
+/**
+ * The words around a yes that say what it answers: of the nearest part of the window that asks for something with a risk. Where
+ * that part is an app's whole window or a page, the words just before the yes. `unread`: a button that says Yes there, with no
+ * question before it: what it answers is not known.
+ */
+export function askedAround(nodes: readonly Node[], id: string): { asks?: string; boxed?: boolean; unread?: boolean } {
   const parts = id.split('.');
+  const own = nodes.find((x) => x.id === id);
+  const plainYes = saysYes(own?.name ?? '');
+  let unread = false;
   // What is known to do harm is looked for in all of it first, then any question.
   for (const known of [true, false])
     for (let n = parts.length - 1; n > 0; n--) {
       const top = parts.slice(0, n).join('.');
       const inside = nodes.filter((x) => x.id === top || x.id.startsWith(`${top}.`));
       const boxed = /^(dialog|sheet|alert)$/.test(inside.find((x) => x.id === top)?.role ?? '');
-      if (inside.length > DIALOG_HOLDS && !boxed) break;
+      if (inside.length > DIALOG_HOLDS && !boxed) {
+        const at = inside.findIndex((x) => x.id === id);
+        const before = inside.slice(0, Math.max(0, at)).filter((x) => SAYS.test(x.role) && x.role !== 'window' && x.name.trim()).map((x) => x.name);
+        const near = before.slice(known || plainYes ? -BEFORE.known : -BEFORE.asked).join(' ').slice(-4000);
+        if (yesRisk(near, known) !== 'none') return { asks: near };
+        unread = plainYes && /^(push )?button$/.test(own?.role ?? '') && !/[?？؟]/.test(near);
+        break;
+      }
       const words = inside.filter((x) => SAYS.test(x.role)).map((x) => [x.name, x.role === 'text area' ? x.value : ''].filter(Boolean).join(' ') + (x.role === 'window' && x.name ? '.' : '')).filter(Boolean).join(' ').slice(0, 4000);
       if (yesRisk(words, known) !== 'none') return { asks: words, ...(boxed ? { boxed } : {}) };
       if (boxed) break;
     }
-  return {};
+  return unread ? { unread } : {};
 }

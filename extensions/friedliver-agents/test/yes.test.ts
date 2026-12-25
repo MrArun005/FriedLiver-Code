@@ -103,6 +103,32 @@ it.each(['The export is complete.', 'Welcome to Audacity!', 'Do you want to open
   for (const dialog of [q, undefined]) expect(await go({ app: A, ...(dialog ? { dialog } : {}), title: A, focus: '0.1.1', at: '0.1.1', nodes } as Scene, { tool: 'system_ui_act', app: A, id: '0.1.1', action: 'press', effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
 });
 
+describe('a question in a window of more than 40 items, which no app calls a dialog', () => {
+  // The app's own controls before and after it, and its question among them, all right under the window.
+  const big = (words: string[], yes: string, role = 'button'): Scene => {
+    const nodes = [...Array.from({ length: 50 }, (_, i) => ['button', `Tool ${i}`]), ...words.map((w) => ['text', w]), [role, yes], ['button', 'No'], ...Array.from({ length: 50 }, (_, i) => ['text', `Row ${i}`])]
+      .map(([role, name], i) => ({ id: `0.${i + 1}`, role, name }));
+    const at = nodes.find((n) => n.name === yes)!.id;
+    return { app: A, title: A, focus: at, at, nodes } as Scene;
+  };
+  const ways = (s: Scene) => [{ tool: 'system_ui_act', app: A, id: s.at, action: 'press' }, { tool: 'system_ui_point', app: A, action: 'click', x: 5, y: 5 }, { tool: 'system_ui_keys', app: A, keys: 'return' }];
+  it.each([
+    [['Pay £49 now?'], 'Yes'], [['Pay £49 now?'], 'OK'], [['You are about to pay £49.', 'Proceed?'], 'Continue'], [['Send the mail now?'], 'Yes'], [[Q], 'Yes'], [['Delete these files?'], 'OK'],
+    [['Ship it to the whole list?'], 'Yes'], [['Ship it to the whole list?'], 'OK'], [[], 'Yes'], [['Status'], 'Yes, please'],
+  ] as [string[], string][])('%j, %s: asks', async (words, yes) => {
+    const s = big(words, yes);
+    for (const c of ways(s)) for (const effect of ['read_only', 'reversible', 'unknown']) expect(await go(s, { ...c, effect } as unknown as SystemCall), `${c.tool}, ${effect}`).toBe('asked');
+  }, 20000);
+  it.each([[['Do you want to open the file?'], 'Yes'], [['Save changes?'], 'Yes'], [['The export is complete.'], 'OK'], [['Ready'], 'Apply']] as [string[], string][])('%j, %s: asks nothing', async (words, yes) => {
+    const s = big(words, yes);
+    for (const c of ways(s)) expect(await go(s, { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');
+  });
+  it('a "Yes" to choose in a form is no yes to a question', async () => {
+    const s = big(['Smoker'], 'Yes', 'radio button');
+    expect(await go(s, { ...ways(s)[0], effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
+  });
+});
+
 describe('what a yes does, by its words', () => {
   it.each([
     ['money', ['The payment is £49.00. Continue?', 'Amount due: £49. Proceed?', 'You are about to pay £49.', 'Do you want to proceed with the payment?', 'Authorise this payment?', 'Transfer £50 to Sam Lee. Is this correct?', 'Pay £49 to Acme Ltd. Is that OK?', 'Make payment?', 'Please confirm your payment of £49.', 'What happens next Your card will be charged £49.00. Continue?', 'The payment failed. Try again?', 'Your card will be charged $20.', 'Total £49.00. It is due today. OK to continue?']],

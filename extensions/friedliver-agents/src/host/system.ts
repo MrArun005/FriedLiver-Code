@@ -4952,7 +4952,7 @@ export class SystemControl {
     const v = await this.wholeWindow(app.pid).catch(() => undefined);
     const nodes = (v?.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
     const yes = nodes.filter(hit);
-    for (const n of yes) { const found = askedAround(nodes, n.id); if (found.asks) return found; }
+    for (const n of yes) { const found = askedAround(nodes, n.id); if (found.asks) return found; if (found.unread) return undefined; }
     return !v || (v.truncated && !letter && !yes.length) ? undefined : {};
   }
 
