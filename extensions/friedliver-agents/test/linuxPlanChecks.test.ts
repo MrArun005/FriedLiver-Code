@@ -132,6 +132,17 @@ describe('a plan on Linux', () => {
     }
   });
 
+  it('says that the last cell of a sheet is still open, which a save would leave out', async () => {
+    const run = async (app: string, text: string) => {
+      const d = desk({ '0.1': { role: 'text field', name: 'Cell' } }, { app, answer: (cmd) => (cmd === 'focused' ? { trusted: true, role: 'table', name: 'Sheet1', frame: [0, 0, 9, 9] } : cmd === 'type' ? { trusted: true, ok: true, unchecked: true, drew: true } : undefined) });
+      await d.read();
+      return (await d.sys.prepare({ tool: 'system_ui_plan', app, steps: [{ do: 'type', text, effect: 'reversible' }] })).run(d.signal);
+    };
+    expect(await run('Gnumeric', '10')).toMatch(/^Done: all 1 steps in Gnumeric\. If the last text went into a cell, that cell is still open: press Return/);
+    expect(await run('Gnumeric', '10\n')).not.toContain('still open');
+    expect(await run('Mousepad', '10')).not.toContain('still open');
+  });
+
   it('goes on to a button that an earlier step turns on (Save, once the name is in), and weighs it when it gets there', async () => {
     const run = async (name: string, on: boolean, effect: 'reversible' | 'unknown' = 'reversible') => {
       const controls: Record<string, Control> = { '0.1': { role: 'text field', name: 'Name:' }, '0.2': { role: 'button', name } };

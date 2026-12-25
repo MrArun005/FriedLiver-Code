@@ -2772,6 +2772,8 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 }
 
 /** The window a step was for is closed (ui(): "window-gone"). */
+/** Spreadsheet programs, by the names their windows go by. */
+const SHEETS = /\b(excel|numbers|gnumeric|calc)\b/i;
 class WindowGone extends Error {}
 /** Why a step that cannot be taken back is refused without a card: nobody could know what they allow. */
 const unreadable = (what: string): string =>
@@ -6593,7 +6595,10 @@ export class SystemControl {
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
       const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
-      return `Done: all ${call.steps.length} steps in ${app.name}.${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
+      // A sheet keeps what is typed in a cell only once it is left: saved before that, the file lacks the last one (Gnumeric).
+      const last = call.steps.findLast((s) => s.do !== 'wait');
+      const open = last?.do === 'type' && SHEETS.test(app.name) && !/\s$/.test(last.text) ? ' If the last text went into a cell, that cell is still open: press Return before you save or go on, or it is lost.' : '';
+      return `Done: all ${call.steps.length} steps in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.

@@ -3639,7 +3639,9 @@ def read_picture(w, pid, front, file):
     finally:
         os.umask(was)
     known = [q for q in x(engine, '--list-langs').stdout.split('\n')[1:] if q != 'osd' and re.fullmatch(r'[a-z]{3}(_[a-z]+)?', q)]
-    r = x(engine, big, 'stdout', '--psm', '11', *(['-l', '+'.join(sorted(known, key=lambda q: q != 'eng')[:3])] if known else []), 'tsv', timeout=45)
+    # On one thread: its own several wait for each other on a busy computer (the same picture: 247 s with them, 0.9 s
+    # with one, word for word the same).
+    r = x('env', 'OMP_THREAD_LIMIT=1', engine, big, 'stdout', '--psm', '11', *(['-l', '+'.join(sorted(known, key=lambda q: q != 'eng')[:3])] if known else []), 'tsv', timeout=20)
     if r.returncode != 0:
         fail(clean(r.stderr, 160) or 'OCR failed')
     finish({'trusted': True, 'lines': words_as_lines(r.stdout, OCR_SCALE, hidden)[:400], 'masked': len(hidden), **({'unmasked': True} if front is None else {}), 'width': min(g['width'], g['width'] + g['x']), 'height': min(g['height'], g['height'] + g['y'])})
