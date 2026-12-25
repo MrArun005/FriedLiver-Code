@@ -5,7 +5,7 @@ import { parseCall, type SystemCall } from '../../src/bridge/protocol';
 import { SystemControl, type Exec, type ExecResult } from '../../src/host/system';
 import type { UiNode } from '../../src/shared/system';
 
-export interface Win { title: string; nodes: UiNode[]; dialog?: string }
+export interface Win { title: string; nodes: UiNode[]; dialog?: string; truncated?: boolean }
 const signal = new AbortController().signal;
 /** An app whose window is `state.win`; `onDo` is told of every key and press, and may change it. */
 export function appWith(win: Win, onDo: (what: string, state: { win: Win; did: string[] }) => void, app = 'Notes', mode: 'doit' | 'careful' = 'doit') {
@@ -17,7 +17,7 @@ export function appWith(win: Win, onDo: (what: string, state: { win: Win; did: s
   const answer = (e: Exec): object => {
     const [cmd, , ...rest] = e.args;
     if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/usr/bin/notes' }], windows: [{ id: 50, app, pid: 7, title: state.win.title }] };
-    if (cmd === 'read') return { title: state.win.title, window: '50', windows: ['50'], nodes: rest[0] === '-' ? state.win.nodes : state.win.nodes.filter((n) => n.id === rest[0]) };
+    if (cmd === 'read') return { ...(state.win.truncated ? { truncated: true } : {}), title: state.win.title, window: '50', windows: ['50'], nodes: rest[0] === '-' ? state.win.nodes : state.win.nodes.filter((n) => n.id === rest[0]) };
     if (cmd === 'describe') return rest[0] === '-' ? { role: 'text area', name: '', secure: false, dialog: state.win.dialog ?? '' } : rest.length > 1 ? { many: Object.fromEntries(rest.map((id) => [id, described(id)])) } : described(rest[0]);
     if (cmd === 'act' || cmd === 'keys') {
       const now = cmd === 'act' ? described(rest[0]) : undefined;

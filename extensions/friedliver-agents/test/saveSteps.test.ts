@@ -236,6 +236,38 @@ describe('what the review of saving in one step found', () => {
     for (const name of ['a.pdf', 'a.docx', 'a.png', 'a.ods']) expect(await run(name, 'milk'), name).toMatch(new RegExp(`it is no \\.${name.slice(2)} file inside`));
     for (const [name, bytes] of [['a.pdf', '%PDF-1.7'], ['a.docx', 'PK\x03\x04x'], ['a.png', '\x89PNG\r\n'], ['a.txt', 'milk'], ['a.gnumeric', '<?xml'], ['a', 'milk']]) expect(await run(name, bytes), name).not.toContain('file inside');
   }, 15_000);
+  // Seen in the real dialogs of Kate and LibreOffice (25 Dec 2026).
+  it('Kate: a window too big to be read whole is sent the keys, and its name box is no document', async () => {
+    const file = path.join(folder(), 'k.txt');
+    const kateBox: Win = { title: 'Save File', dialog: 'Look in: File name:', nodes: [{ id: '0', role: 'dialog', name: 'Save File' }, { id: '0.10', role: 'text area', name: 'File name:', value: 'a.txt', focused: true }, { id: '0.11.0', role: 'button', name: 'Save' }, { id: '0.11.1', role: 'button', name: 'Cancel' }] };
+    const run = async (cutBox: boolean) => {
+      const a = editor({ opens: () => ({ ...kateBox, ...(cutBox ? { truncated: true } : {}) }), onSave: () => {}, onOther: () => {} }, 'Kate', 'doit', { ...main(), truncated: true });
+      await a.read();
+      return { said: await (await a.plan([as(file)])).said(), did: a.state.did };
+    };
+    const whole = await run(false);
+    expect(whole.did.slice(1)).toEqual([`set File name: = ${file}`, 'press Save']);
+    const cut = await run(true);
+    expect(cut.said).toMatch(/^Stopped at step 2 of 2.*was not read whole/);
+    expect(cut.did).toHaveLength(1);
+  }, 30_000);
+  it('a text area that is no box for a file’s name is still not written over unasked', async () => {
+    for (const [name, dialog] of [['File name:', ''], ['Notes', 'Edit the note']]) {
+      const a = editor({}, 'Notes', 'doit', { title: 'x', dialog, nodes: [{ id: '0', role: 'dialog', name: 'x' }, { id: '0.0', role: 'text area', name, value: 'their words' }] });
+      await a.read();
+      expect((await a.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.0', action: 'set_value', value: 'mine', effect: 'reversible' } as never)).overwrite, name).toBe(true);
+    }
+  });
+  it('LibreOffice: of two kinds with the file’s ending the first is chosen, and said', async () => {
+    const file = path.join(folder(), 'offer.docx');
+    const kinds = [{ id: '0.5.0', role: 'menu item', name: 'Word 2010–365 Document (.docx)' }, { id: '0.5.1', role: 'menu item', name: 'Word 2007 (.docx)' }, { id: '0.5.2', role: 'menu item', name: 'Word 2010–365 Template (.dotx)' }];
+    const a = editor({ opens: () => saveBox('Text (.txt)'), onSave: (f, s) => { writeFileSync(f, 'PK\x03\x04'); s.win = main('offer.docx'); }, onOther: (what, s) => {
+      if (what === 'press Text (.txt)') s.win = saveBox('Text (.txt)', ...kinds);
+      if (/2010–365 Document/.test(what)) s.win = saveBox('Word 2010–365 Document (.docx)');
+    } });
+    await a.read();
+    expect((await (await a.plan([as(file)])).said()).split('\n\n')[0]).toContain('4 bytes (as “Word 2010–365 Document (.docx)”, the first of 2 kinds that end in .docx).');
+  });
   it('takes only a letter with a command key as the way to its dialog', () => {
     const takes = (keys: string) => !!parseCall('system_ui_plan', { app: 'Notes', steps: [as('/a/b.txt', { keys })] });
     expect(['cmd+shift+e', 'ctrl+e', 'cmd+s', 'alt+x'].filter((k) => !takes(k))).toEqual([]);

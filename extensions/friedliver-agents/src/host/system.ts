@@ -2575,6 +2575,8 @@ interface Saving {
   began: number;
   /** Save was tried too, as no Save As came. */
   plain?: true;
+  /** Which kind was chosen, where more than one had the file's ending. */
+  kind?: string;
 }
 /** How long a plan goes on with the app it found before it is looked up again. */
 const PLAN_APP_MS = 3000;
@@ -4366,7 +4368,9 @@ export class SystemControl {
         // Filling a document's text area that holds words replaces them (an unsaved list lost): asked unless the person said so.
         // What it holds now, read afresh: the last read can be of another document (a read taken before Ctrl+N opened a new,
         // empty tab still holds the old tab's words), and an empty document has nothing to lose.
-        const overwrite = call.action === 'set_value' && /^(text area|document)$/.test(role) && replacesText(role, (await this.valueNow(app, call.id)) ?? this.known.get(app.pid)?.get(call.id)?.value, call.value);
+        // The box for a file's name in a dialog (Kate's is a text area) holds a name, no document.
+        const fileName = !!question && isSaveNameField(role, label) && !this.inPage(app.pid, call.id);
+        const overwrite = call.action === 'set_value' && /^(text area|document)$/.test(role) && !fileName && replacesText(role, (await this.valueNow(app, call.id)) ?? this.known.get(app.pid)?.get(call.id)?.value, call.value);
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         // The check again just before acting: the control described again. Where this prepare read more than the control
@@ -6951,7 +6955,7 @@ export class SystemControl {
           }
           if (!size) return { saved: `${file_} is there now, but it is empty (0 bytes): say so, and do not call the document saved unless it is empty itself.` };
           const other = otherKind(ext, await headOf(file));
-          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes.${other ? ` But it is no ${other} file inside, whatever its name says: the app saved another kind. Choose the kind in its dialog or export it, or say so.` : ''}` };
+          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes${st.kind ? ` (as ${st.kind})` : ''}.${other ? ` But it is no ${other} file inside, whatever its name says: the app saved another kind. Choose the kind in its dialog or export it, or say so.` : ''}` };
         }
         const now = await look(() => true, 0);
         if (asksSomething(now.nodes) && !isSaveDialog(now.nodes)) return { stop: `${app.name} asks something before it saves: ${file_} is not there yet. Answer it as the person wants.` };
@@ -6967,11 +6971,14 @@ export class SystemControl {
     if (there) return { stop: there.replace(/^./, (c) => c.toUpperCase()) };
     const asked = st.at === 'asked';
     const now = await look((nodes) => !asked || asksSomething(nodes), asked ? NAMED_MS : 0);
-    if (this.cut.has(app.pid)) return { stop: `${app.name}'s window was not read whole, so FriedLiver cannot tell what saves it. Do it step by step.` };
+    // A big window with no dialog in sight is only sent the keys; what is chosen, named and pressed is seen whole.
+    if (this.cut.has(app.pid) && (st.at === 'kinds' || asksSomething(now.nodes))) return { stop: `${app.name}'s window was not read whole, so FriedLiver cannot tell what saves it. Do it step by step.` };
     if (st.at === 'kinds') {
       const { nodes } = typesFor(now.nodes, ext).length ? now : await look((n) => typesFor(n, ext).length > 0, 2000);
       const kinds = typesFor(nodes, ext);
-      if (kinds.length !== 1) return { stop: `${kinds.length ? `${kinds.length} kinds` : 'No kind'} of file in the list end${kinds.length ? '' : 's'} in .${ext}: choose the one the person means.` };
+      if (!kinds.length) return { stop: `No kind of file in the list ends in .${ext}: choose the one the person means.` };
+      // Two of one ending (Word 2010–365, Word 2007): the first, as the app has them, and said.
+      if (kinds.length > 1) st.kind = `${quote(kinds[0].name)}, the first of ${kinds.length} kinds that end in .${ext}`;
       st.at = 'kind';
       return { step: { do: 'select', id: kinds[0].id, ...effect }, on: kinds[0] };
     }
