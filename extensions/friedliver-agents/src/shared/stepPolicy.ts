@@ -10,7 +10,7 @@
 // Pure, for system.ts and the tests.
 import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
 import { isYes, saysYes, yesRisk } from './yes';
-import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
+import { commitsAnyway, deletesNow, goesSomewhere, handsIn, isSumKey, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
 export const EFFECTS = ['read_only', 'reversible', 'irreversible', 'unknown'] as const;
@@ -282,6 +282,8 @@ function weigh(given: Step): Decision {
   if (s.effect === 'unknown' && ENTERS.has(s.how) && !s.plain) return { risk: 'caution', unsaid: true };
   // A program can hide what it is ("setup"): opened from a file manager only when somebody says that it is none.
   if (s.effect === 'unknown' && s.opens && isFileManager(s.app) && !OPENS_ONLY.test(s.name.trim())) return { risk: 'caution', unsaid: true };
+  // A calculator's key only reckons: FriedLiver sees that itself.
+  if (s.effect === 'unknown' && s.how === 'press' && isSumKey({ app: s.app, web: s.web || s.base !== 'none', name: s.name, question: s.question, seen: s.seen })) return { risk: known };
   if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question, reckons: s.seen?.reckons })) return { risk: 'caution', unsaid: true };
   if (s.effect === 'unknown' && sets(s) && mayTakeAtOnce(s.name, s.form)) return { risk: 'caution', unsaid: true };
   return { risk: known };
