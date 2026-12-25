@@ -359,17 +359,15 @@ function withPlainIds(raw: unknown): unknown {
 }
 
 /**
- * What can only mean one thing, taken as that instead of sent back for its form (an answer of the model each time, one in
- * seven tasks): the app to open a file or a link in given as `app`, an app to open given as `in`, and window 0, which there
- * is none of, beside an app. It is weighed as what it is taken for.
+ * What can only mean one thing, taken as that instead of sent back for its form (an answer of the model each time): an app
+ * to open given as `in`, and window 0, which there is none of, beside an app. It is weighed as what it is taken for. `app`
+ * beside a file is still sent back, with the words for it: which of the two is meant is the agent's to say.
  */
 function asMeant(tool: string, args: unknown): unknown {
   if (!isObj(args)) return args;
-  if (tool === 'system_open') {
-    const { app, in: within, ...rest } = args;
-    const what = args.path !== undefined || args.url !== undefined;
-    if (what && app !== undefined && within === undefined) return { ...rest, in: app };
-    if (!what && app === undefined && within !== undefined) return { ...rest, app: within };
+  if (tool === 'system_open' && args.path === undefined && args.url === undefined && args.app === undefined && args.in !== undefined) {
+    const { in: app, ...rest } = args;
+    return { ...rest, app };
   }
   if (tool === 'system_screenshot_window' && args.window === 0 && args.app !== undefined) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'window'));
   return args;

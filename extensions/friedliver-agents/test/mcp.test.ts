@@ -252,16 +252,14 @@ describe('a call that can only mean one thing', () => {
     const h = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) as { call?: string; args?: object };
     return h.call ? { call: h.call, args: h.args } : undefined;
   };
-  it('is taken as that: where to open a file, an app to open, no window 0', () => {
-    expect(taken('system_open', { app: 'Kate', path: '/a/b.txt' })).toEqual({ call: 'system_open', args: { in: 'Kate', path: '/a/b.txt' } });
-    expect(taken('system_open', { app: 'Google Chrome', url: 'https://example.com/' })).toMatchObject({ args: { in: 'Google Chrome', url: 'https://example.com/' } });
+  it('is taken as that: an app to open, no window 0', () => {
     expect(taken('system_open', { in: 'Kate' })).toMatchObject({ args: { app: 'Kate' } });
     expect(taken('system_screenshot_window', { app: 'Kate', window: 0 })).toMatchObject({ args: { app: 'Kate' } });
   });
   it('is as it was where it is right, and sent back where it could mean two', () => {
     expect(taken('system_open', { in: 'Kate', path: '/a/b.txt' })).toMatchObject({ args: { in: 'Kate', path: '/a/b.txt' } });
     expect(taken('system_open', { app: 'Kate' })).toMatchObject({ args: { app: 'Kate' } });
-    for (const args of [{ app: 'Kate', in: 'Gedit', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit' }, { path: '/a', url: 'https://example.com/', app: 'Kate' }, {}]) expect(taken('system_open', args), JSON.stringify(args)).toBeUndefined();
+    for (const args of [{ app: 'Kate', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit' }, { path: '/a', url: 'https://example.com/', app: 'Kate' }, {}]) expect(taken('system_open', args), JSON.stringify(args)).toBeUndefined();
     expect(taken('system_screenshot_window', { window: 0 })).toBeUndefined();
   });
 });
