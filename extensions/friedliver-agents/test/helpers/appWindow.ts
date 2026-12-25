@@ -17,7 +17,7 @@ export function appWith(win: Win, onDo: (what: string, state: { win: Win; did: s
   const answer = (e: Exec): object => {
     const [cmd, , ...rest] = e.args;
     if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/usr/bin/notes' }], windows: [{ id: 50, app, pid: 7, title: state.win.title }] };
-    if (cmd === 'read') return { ...(state.win.truncated ? { truncated: true } : {}), title: state.win.title, window: '50', windows: ['50'], nodes: rest[0] === '-' ? [...state.win.nodes, ...(rest[1] === '1' ? (state.win.menus ?? []) : [])] : state.win.nodes.filter((n) => n.id === rest[0]) };
+    if (cmd === 'read') return { ...(state.win.truncated ? { truncated: true } : {}), title: state.win.title, window: '50', windows: ['50'], nodes: rest[0] === '-' ? [...state.win.nodes, ...(rest[1] === '1' ? (state.win.menus ?? []).filter((n) => n.role !== 'menu item') : [])] : [...state.win.nodes, ...(state.win.menus ?? []).filter((n) => n.id.startsWith(`${rest[0]}.`))].filter((n) => n.id === rest[0] || n.role === 'menu item') };
     if (cmd === 'describe') return rest[0] === '-' ? { role: 'text area', name: '', secure: false, dialog: state.win.dialog ?? '' } : rest.length > 1 ? { many: Object.fromEntries(rest.map((id) => [id, described(id)])) } : described(rest[0]);
     if (cmd === 'act' || cmd === 'keys') {
       const now = cmd === 'act' ? described(rest[0]) : undefined;

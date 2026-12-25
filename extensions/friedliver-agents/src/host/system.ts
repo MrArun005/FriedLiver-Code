@@ -17,7 +17,7 @@ import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { dialogs, fits, nameWords } from '../shared/namedSteps';
-import { asksSomething, documentAlone, documentName, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
+import { asksSomething, documentAlone, documentName, fileMenu, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -7027,7 +7027,11 @@ export class SystemControl {
       // No keys for it (Geany): its menu has it by name.
       if (st.at === 'asked' && !step.keys && !st.menu) {
         await this.readWindow(app, undefined, true, signal).catch(() => '');
-        const items = saveAsItems([...(this.known.get(app.pid)?.values() ?? [])]);
+        const inMenus = () => [...(this.known.get(app.pid)?.values() ?? [])];
+        // A closed menu tells what is in it only when it is read itself.
+        const files = saveAsItems(inMenus()).length ? undefined : fileMenu(inMenus());
+        if (files) await this.readWindow(app, files.id, false, signal).catch(() => '');
+        const items = saveAsItems(inMenus());
         st.menu = items.length === 1 ? 'pressed' : 'none';
         if (items.length === 1) return { step: { do: 'press', id: items[0].id, ...effect }, on: items[0] };
       }

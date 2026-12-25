@@ -366,7 +366,7 @@ describe('what the second review found', () => {
       return { said: await (await a.plan([as(file)])).said(), did: a.state.did };
     };
     // Two of them: neither.
-    expect((await run([node('1.2.1', 'menu item', 'Save As…')])).did).toHaveLength(1);
+    expect((await run([node('1.0.9', 'menu item', 'Save As…')])).did).toHaveLength(1);
     const r = await run([]);
     expect(r.said).toMatch(/^Done: all 4 steps in Geany.*Saved as/);
     expect(r.did.slice(1)).toEqual(['press Save As...', `set Name: = ${file}`, 'press Save']);

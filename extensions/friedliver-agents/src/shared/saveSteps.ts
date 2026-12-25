@@ -61,6 +61,8 @@ export const documentAlone = (title: string): string => documentName(title).spli
 export const showsFolder = (title: string): boolean => [...documentName(title).matchAll(/[([]([^)\]]*)[)\]]/g)].some((m) => !/^\s*(\d*|read[- ]only|new( instance| file)?|untitled.*|compatibility mode)\s*$/i.test(m[1]));
 /** The menu's own way to it, where the app has no keys for it. */
 export const saveAsItems = (nodes: readonly UiNode[]): UiNode[] => nodes.filter((n) => n.role === 'menu item' && !n.disabled && /^(save as|speichern unter|sichern unter|enregistrer sous|guardar como|salvar como|salva con nome|opslaan als|spara som|gem som|lagre som|zapisz jako|сохранить как|farklı kaydet|名前を付けて保存|另存为|다른 이름으로 저장)$/i.test(plainName(n.name)));
+/** The menu for files, in an app's menu bar. */
+export const fileMenu = (nodes: readonly UiNode[]): UiNode | undefined => nodes.find((n) => n.role === 'menu' && /^(file|datei|fichier|archivo|arquivo|ficheiro|bestand|arkiv|fil|plik|файл|dosya|ファイル|文件|檔案|파일)(\s*\(.\))?$/i.test(n.name.trim()));
 /** Folders and files the system keeps out of sight (settings, keys, what starts by itself): not saved to in one step. */
 export const outOfSight = (file: string): boolean => /(^|[/\\])\.[^/\\]/.test(file);
 
