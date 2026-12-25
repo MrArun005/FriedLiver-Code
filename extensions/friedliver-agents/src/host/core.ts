@@ -54,7 +54,7 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { JOB_STEPS_MAX, jobSteps, nextTogether, reusesWindow, stepWords, withOpen, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, reusesWindow, stepWords, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { refused } from '../shared/instant';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
@@ -356,6 +356,15 @@ export class JobStopped extends Error {
 const stoppedAt = (said: string): number | undefined => {
   const m = /^Stopped at step (\d+) of \d+/.exec(said);
   return m ? Number(m[1]) - 1 : undefined;
+};
+
+/** Why a job is not kept when what became of a step is not known. */
+const NOT_SURE = 'I could not tell whether one of its steps worked, and a repeat might leave it out';
+/** Reading, looking and showing: nothing of a job is lost with them. */
+const looksOnly = (call: SystemCall): boolean => jobSteps(call, () => undefined).length === 0;
+/** A repeated step counts as done only when nothing its answer says speaks against it. */
+const sure = (said: string): void => {
+  if (wentHow(said) !== 'did') throw new Error(said.split('\n')[0]);
 };
 
 /** One plan step as a call of its own. */
@@ -1585,21 +1594,36 @@ export class AgentCore {
     if (!record) return result;
     const since = Date.now();
     return result.then((said) => {
-      if (record.cannot) return said;
-      // Sent, but nothing showed that it worked: not something to do again unseen.
-      if (/^Not (?:done|confirmed)\b/.test(said)) {
-        record.cannot = 'one of its steps could not be confirmed';
+      if (record.cannot || looksOnly(call)) return said;
+      // Sent, but nothing showed that it worked, or that it did not: neither to be done again unseen nor to be left out unsaid.
+      const how = wentHow(said);
+      if (how === 'unsure') {
+        record.cannot = NOT_SURE;
         return said;
       }
-      // A plan that stopped part way did only some of its steps.
+      // A plan that stopped before a step did only those before it; the step never began.
       const did = call.tool === 'system_ui_plan' ? stoppedAt(said) : undefined;
+      if (did === undefined && how === 'not') return said;
       const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
       const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
       if (typeof steps === 'string') record.cannot = steps;
       else record.steps.push(...steps);
       if (record.steps.length > JOB_STEPS_MAX) record.cannot = `it took more than ${JOB_STEPS_MAX} steps`;
       return said;
+    }, (err: unknown) => {
+      // One that failed once it had begun may have done a part of it.
+      if (this.requests.hasBegun(call) && !looksOnly(call) && wentHow(messageOf(err)) !== 'not') record.cannot ??= NOT_SURE;
+      throw err;
     });
+  }
+
+  /** The words a job writes that its last app shows now: at its saving what is to be there, after a repeat what is. */
+  async jobShows(chatId: string, steps: readonly JobStep[], signal = AbortSignal.timeout(15_000)): Promise<SavedJob['shows']> {
+    const system = this.options.system;
+    const app = steps.flatMap((s) => (s.do !== 'call' && 'app' in s ? [s.app] : [])).at(-1);
+    if (!app || !system?.showsNow || !steps.some((s) => s.do === 'type' || s.do === 'set_value')) return undefined;
+    await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
+    return { app, texts: wordsShown(steps, app, await system.showsNow(app)) };
   }
 
   /** The app steps of the chat's latest request, to save as a job; an error says why they cannot be repeated. */
@@ -1644,7 +1668,7 @@ export class AgentCore {
         signal.throwIfAborted();
         const step = job.steps[at];
         if (step.do === 'call') {
-          await this.bridgeCall(chatId, step.call, signal);
+          sure(await this.bridgeCall(chatId, step.call, signal));
           perfMark('job:call');
           at++;
           continue;
@@ -1674,16 +1698,23 @@ export class AgentCore {
           const before = Number(alone[1]) - 1;
           if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
           else {
-            await this.bridgeCall(chatId, single(step.app, steps[0]), signal);
+            sure(await this.bridgeCall(chatId, single(step.app, steps[0]), signal));
             at++;
             continue;
           }
           steps = steps.slice(0, before);
         }
         const did = stoppedAt(said);
+        if (did === undefined) sure(said);
         at += did ?? steps.length;
         // Stopped only because the next step is asked about on its own: it is, next time round.
         if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
+      }
+      // Every step went through; whether it came to the same is told by the words it was to write.
+      if (job.shows?.texts.length) {
+        const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
+        const lacks = job.shows.texts.filter((t) => !now.includes(t));
+        if (lacks.length) throw new Error(`all steps were done, but ${job.shows.app} does not show ${lacks.slice(0, 3).map((t) => `“${t.slice(0, 60)}”`).join(', ')}, as it did when this was saved`);
       }
       perfMark('job:end', { steps: at });
     } catch (err) {

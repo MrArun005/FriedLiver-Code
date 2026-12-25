@@ -59,6 +59,8 @@ export interface VoiceCore {
   /** The app steps of the chat's last request, to save, and doing a saved job again (AgentCore; shared/savedJobs.ts). */
   jobOf?(chatId: string): { asked: string; steps: JobStep[] };
   repeatJob?(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void>;
+  /** Of the words the job writes, those its app shows now, to know after a repeat that it came to the same. */
+  jobShows?(chatId: string, steps: readonly JobStep[]): Promise<SavedJob['shows']>;
   /** Hands-free: reads the window in front and gives it to the agent with the chat's next words (AgentCore.lookFirst). */
   lookFirst?(chatId: string, front?: string): Promise<void>;
 }
@@ -333,7 +335,8 @@ export class VoiceRun {
       if (!id) throw new Error('There is nothing to save yet: ask me to do something first.');
       if (others.length >= JOBS_MAX) throw new Error(`You have ${JOBS_MAX} saved jobs already. Say “forget” and a name first.`);
       const { asked, steps } = core.jobOf!(id);
-      await jobs.set([...others, { name: cmd.name, asked, steps, savedAt: this.now() }]);
+      const shows = await core.jobShows?.(id, steps);
+      await jobs.set([...others, { name: cmd.name, asked, steps, ...(shows?.texts.length ? { shows } : {}), savedAt: this.now() }]);
       return say(`Saved “${cmd.name}”, ${steps.length} steps. Say its name and I do the same steps again.`);
     }
     const job = all.find((j) => j.name === cmd.name)!;
