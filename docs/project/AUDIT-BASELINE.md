@@ -19,8 +19,8 @@ branch `evidence/phase-a`, `audits/2026-12-25-independent/` (with SHA256SUMS). T
 
 | # | The owner's priority | Phase | State |
 |---|---|---|---|
-| 1 | Saved jobs never leave out a failed step, nor say done when they are not | A | Working |
-| 2 | No dead ends; harmless told from consequential; never pay or send when the essential facts cannot be checked | A | Working |
+| 1 | Saved jobs never leave out a failed step, nor say done when they are not | A | `b8c78de`: all suites pass; review to come. Fresh saved jobs: 1 of 3 repeated by itself, 1 not saved and said so, 1 handed on wrongly (defect 53) |
+| 2 | No dead ends; harmless told from consequential; never pay or send when the essential facts cannot be checked | A | `b8c78de`: 3 of 3 fresh tasks work, the paid one still stops; review to come |
 | 3 | Fewer AI round trips: safe batches, deterministic steps (B), smaller context (C) | B, C | Working |
 | 4 | Waits that end when the thing is ready | B | Working |
 | 5 | No second approval for a saved job's steps that were checked to be harmless | D | Starts with the Phase C agent |

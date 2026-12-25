@@ -47,3 +47,15 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 41 | Typing whose text was read back wrong ("some keys did not arrive as sent") counts as a confirmed step | old | Open, as 40 |
 | 42 | "Upload" in the Mac's file panel goes with no card unless the agent calls it irreversible; some sites send as soon as a file is chosen | `8b8a4aa` | Open |
 | 43 | A file named as Finder's status line is ("1 item, 500 GB free"), shown as loose text outside any list, could change unseen after a yes | `4b3d179` | Accepted by the reviewer: contrived |
+| 44 | A saved job was kept without a step that had been sent but was wrongly called failed, repeated and called done | `7e56116` and before (audit) | Fixed in `8a0fe4c`, `b8c78de`; not reviewed yet |
+| 45 | Text typed under what the step before had typed was called wrong ("some keys did not arrive") | `7e56116` and before (audit) | Fixed in `8a0fe4c`; cause of 44 |
+| 46 | A free booking, "Save order" and "Send CV" were refused with no card | `8acd495` and after (audit) | Fixed in `8a0fe4c`: a card with all the page says, where nothing on it has to do with money. Not reviewed yet. In real apps: 3 of 3 fresh tasks |
+| 47 | An unnamed box on a page is refused with no card on Linux, where text is not read from a picture | audit | Open, phase B |
+| 48 | A yes with a question FriedLiver did not know, "Pay £49 now?" among them, ran without a card when the agent called it harmless, in an app's own window | `4e8cd36` and before | Fixed in `94bf09a` to `7e56116`; reviewed |
+| 49 | A question in a window of more than 40 items that no app calls a dialog: its yes runs when called harmless | all | Open. Not safe; sometimes |
+| 50 | Repeating a saved job asks at every button and takes 11 s | audit | Open, phase D |
+| 51 | The first folder opened takes 5 s | audit | Phase B; `cb72e03`, not reviewed yet |
+| 52 | Maya understood 7 of 12 spoken requests at once | audit, one synthetic voice | Phase A+; `892f1df`, `0006bb4`, not reviewed yet |
+| 53 | A saved note on an app's unnamed text area is not repeated when the app opens a second tab; the agent that took over then said it was done already | `b8c78de` | Open, phase D |
+| 54 | A new chat's effort came out as medium instead of low once on CI's Windows (`controls.test.ts`), passed when run again: the agent's late answer to the model may undo it | seen at `581192d` | Open; cause not proven |
+| 55 | Choosing a file in Chrome's own window on Linux takes 46 to 72 s | audit, `b8c78de` | Open, phase B |
