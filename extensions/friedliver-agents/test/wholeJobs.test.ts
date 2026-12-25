@@ -111,6 +111,8 @@ describe('a repeat', () => {
     ['did', 'Done: Press button “Nothing was done” in X.'],
     ['did', 'Done: Press button “Not confirmed: later” in X.'],
     ['did', 'Done: Press button “Save” in X.'],
+    ['did', 'Done: Press button “Yes” in a dialog that says “Replace “Nothing was done.odt”? It was not done” in X.'],
+    ['unsure', 'Not confirmed: Press button “Yes” in a dialog that says “Replace “a.odt”?” in X.'],
   ])('%s: %s', (how, said) => expect(wentHow(said)).toBe(how));
   it('is not done when a step alone could not be confirmed', async () => {
     const c = core(['Opened.', new Error('Step 1 (Type) needs its own approval.'), 'Not confirmed: Typed 11 characters in Mousepad, but nothing changed.'], () => []);

@@ -122,6 +122,10 @@ const ENDS_BY_LEAVING = /\b(exam|test|quiz|assessment|attempt|interview|meeting|
 const SHOWS_ONLY = /^(format (cells?|text|painter|paragraph)(…|\.{3})?|reset (the )?(zoom|view)|close (the |this )?(dialog|menu|panel|pop-?up|sidebar|side panel|modal|drawer|preview|tooltip|toolbar|search|navigation))$/i;
 const ENTERS = new Set<Step['how']>(['key', 'type']);
 
+/** Deletes something the app keeps. What it is may be named or not. */
+const DELETES = /^(delete|erase|wipe|purge|(move|send) (it |this |them |these )?to (the )?(trash|(recycle )?bin)|remove (the |this |these |all |\d+ )*(selected )?(accounts?|contacts?|users?|members?|devices?|apps?|albums?|playlists?|notes?|events?|messages?|mails?|e-?mails?|conversations?|chats?|photos?|pictures?|videos?|recordings?|files?|folders?|projects?|databases?|tables?|records?|bookmarks?|reminders?|tasks?|lists?|keys?|cards?))\b/i;
+/** Shown by the window, not only said by the agent: there is an undo, or it goes to a file manager's trash. */
+const hadBack = (s: Step): boolean => !!s.seen?.undoes || !!s.seen?.editing || isFileManager(s.app);
 /** In a document that is being edited, where undo brings it back. */
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
 /** Leaves a page on which nothing was written, and nothing is under way. */
@@ -177,6 +181,8 @@ export function isHard(s: Step): boolean {
     if (own === 'send' && s.web && !(/^share$/i.test(name) && s.form && !s.form.some((n) => /^(text field|text area|entry|combo box)$/.test(n.role) && n.value?.trim()))) return true;
     // Said to be only looking, by a name that deletes or replaces: the two cannot both be so, and the name is there to read.
     if (own === 'caution' && s.effect === 'read_only' && !/^close\b/i.test(name) && !/^(link|menu item)$/.test(s.role) && !preparesOnly(s) && !onlyLeaves(s)) return true;
+    // That a deletion can be taken back is never the agent's word alone.
+    if (own === 'caution' && !s.web && DELETES.test(name) && !hadBack(s)) return true;
     if (own === 'caution' && s.web && !BARE.test(name) && !SHOWS_ONLY.test(name) && !undoneInEditor(s)) return true;
   }
   if (OUT.test(name) || s.role === 'radio button' || s.role === 'checkbox' || s.role === 'link' || s.role === 'tab') return !onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }) && (s.role !== 'link' && s.role !== 'tab' ? true : A_PRICE.test(s.name));

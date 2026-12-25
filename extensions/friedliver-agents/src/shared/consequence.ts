@@ -105,6 +105,8 @@ export const KEPT_RECORDS = /\b\d[\d,. ]*\s?(rows?|records?|entries|users?|custo
 export interface InWindow {
   /** A document is being edited in it: there is something to undo and redo, beside the document or its menus. */
   editing: boolean;
+  /** It shows a way to undo: a button or a menu's entry. */
+  undoes: boolean;
   /** Something is written in a field, other than what is searched for. */
   written: boolean;
   /** A place to write a text in, empty or not. */
@@ -120,6 +122,7 @@ export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string):
   const fields = nodes.filter((n) => /^(text field|combo box)$/.test(n.role) || COMPOSES.test(n.role)).filter((n) => !looksUp(n.role, n.name));
   return {
     editing: named(/^undo\b/i) && named(/^redo\b/i) && (nodes.some((n) => n.role === 'document') || (named(/^file$/i) && named(/^edit$/i))),
+    undoes: nodes.some((n) => /^undo\b/i.test(readable(n.name).trim()) && /button|menu item|link/.test(n.role)),
     written: fields.some((n) => !!n.value?.trim()),
     composer: fields.some((n) => COMPOSES.test(n.role)),
     more: nodes.some((n) => n.id !== id && n.role !== 'window' && !/^(web page|web area)$/.test(n.role) && !!n.name.trim()),
