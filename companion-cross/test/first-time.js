@@ -23,7 +23,7 @@ module.exports = (async () => {
   assert.deepStrictEqual(f.judge({ text: 'Amire. Make a table with 3 columns and 5 rows.', names: ['Maya'] }).send, true);
   assert.strictEqual(f.withoutMisheardName('Amire. Make a table with 3 columns.'), 'Make a table with 3 columns.');
   assert.strictEqual(f.withoutMisheardName('Thanks. Open the calendar.'), 'Thanks. Open the calendar.');
-  for (const t of ['Amire. The weather was lovely.', 'That no one. It was cold.', 'Mary, she said it was late.']) assert.strictEqual(f.judge({ text: t, names: ['Maya'] }).send, false, t);
+  for (const t of ['Anna. Open the door for the dog.', 'Peter, call your sister back.', 'Amire. The weather was lovely.', 'That no one. It was cold.', 'Mary, she said it was late.']) assert.strictEqual(f.judge({ text: t, names: ['Maya'] }).send, false, t);
 
   // ---- the microphone between two requests ----
   const make = (stays) => {

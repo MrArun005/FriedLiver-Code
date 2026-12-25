@@ -149,9 +149,10 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
     const r = judge({ text: after, confidence });
     if (r.send) return { send: true, why: `${r.why} after a lead-in` };
   }
-  // A word or two before it, most often her name misheard: what follows counts as it would alone.
+  // Her name misheard before it: what follows counts as it would alone. Only then: after any word or two ("Anna. Open
+  // the door"), 13 of 50 lines of a family's talk and television went on instead of 5.
   const o = opening(text);
-  if (o) {
+  if (o && NEAR_NAME.test(words(o.first).join(' '))) {
     const r = judge({ text: o.rest, confidence });
     if (r.send) return { send: true, why: `${r.why} after “${o.first.trim()}”` };
   }
