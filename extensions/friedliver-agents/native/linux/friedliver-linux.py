@@ -2779,6 +2779,14 @@ def ui_main():
         if not app or not front:
             fail('noaccessibility')
 
+    if cmd == 'ocr':
+        if len(ARGS) != 3 or not os.path.isabs(ARGS[2]):
+            usage()
+        if not w:
+            fail('nowindow')
+        card_away()
+        read_picture(w, pid, front, ARGS[2])
+
     if cmd == 'loaded':
         if len(ARGS) != 3 or not ARGS[2].isdigit():
             usage()
@@ -3508,20 +3516,127 @@ def quick_shot(w, file):
         return False
 
 
-def window_shot(w, file):
+def shoot(w, file):
+    """A picture of a window into `file`: whether there is one."""
     args = ['-window', str(w)]
     if menus_over(w):
         # The window alone has a black hole where its menu is: the same place is cut from the whole screen.
         g = geometry(w)
         args = ['-window', 'root', '-crop', f'{g["width"]}x{g["height"]}+{g["x"]}+{g["y"]}', '+repage']
     elif quick_shot(w, file):
-        finish({'trusted': True, 'ok': True})
+        return True
     if not geometry(w):
-        fail('noshot')
-    r = x('import', '-silent', *args, file, timeout=20)
-    if r.returncode != 0 or not os.path.exists(file):
+        return False
+    return x('import', '-silent', *args, file, timeout=20).returncode == 0 and os.path.exists(file)
+
+
+def window_shot(w, file):
+    if not shoot(w, file):
         fail('noshot')
     finish({'trusted': True, 'ok': True})
+
+
+# ---- Reading a window's text from its picture (system_ui_read with `ocr`), by Tesseract on this computer ----
+# Nothing leaves the computer. Password fields are blacked out before the picture is read, as on the Mac and Windows.
+
+OCR_SURE = 40  # of 100: a word Tesseract is less sure of is left out
+OCR_SCALE = 2  # screen text is small for it
+
+
+def password_places(front):
+    """Where the password fields of a window are on the screen, [(x, y, width, height)]. Untold when it cannot be read whole."""
+    c = front.get_collection_iface()
+    if c:
+        kinds = Atspi.CollectionMatchType
+        rule = Atspi.MatchRule.new(Atspi.StateSet.new([]), kinds.ALL, {}, kinds.ALL, [Atspi.Role.PASSWORD_TEXT], kinds.ANY, [], kinds.ALL, False)
+        fields = c.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 200, True) or []
+    else:
+        fields, waiting, seen = [], [front], 0
+        while waiting:
+            n = waiting.pop()
+            seen += 1
+            if seen > PANEL_MOST:
+                raise Untold
+            if n is not front and not has(n, 'SHOWING'):
+                continue
+            if is_secure(n):
+                fields.append(n)
+            waiting.extend(kids(n))
+    places = [extents(f) for f in fields if has(f, 'SHOWING')]
+    if None in places:
+        raise Untold
+    return places
+
+
+def words_as_lines(tsv, scale, hidden=()):
+    """Tesseract's words (its TSV) as lines [{text, x, y, width, height}] in the picture's own pixels. Words far apart on a line are
+    lines of their own: the names of a menu bar, the cells of a row. None that lies on a place in `hidden`."""
+    rows = {}
+    for row in tsv.splitlines()[1:]:
+        f = row.split('\t')
+        if len(f) != 12 or f[0] != '5' or not f[11].strip():
+            continue
+        try:
+            left, top, wide, high, sure = int(f[6]), int(f[7]), int(f[8]), int(f[9]), float(f[10])
+        except ValueError:
+            continue
+        a, b, c, d = left // scale, top // scale, max(1, wide // scale), max(1, high // scale)
+        if sure < OCR_SURE or any(a < h[0] + h[2] and h[0] < a + c and b < h[1] + h[3] and h[1] < b + d for h in hidden):
+            continue
+        rows.setdefault(tuple(f[1:5]), []).append((a, b, c, d, f[11].strip()))
+    lines = []
+    for words in rows.values():
+        words.sort()
+        part = [words[0]]
+        for w in [*words[1:], None]:
+            last = part[-1]
+            if w is not None and w[0] - (last[0] + last[2]) <= max(last[3], w[3]):
+                part.append(w)
+                continue
+            text = ' '.join(p[4] for p in part)
+            if any(ch.isalnum() for ch in text):
+                x0, y0 = min(p[0] for p in part), min(p[1] for p in part)
+                lines.append({'text': text, 'x': x0, 'y': y0, 'width': max(p[0] + p[2] for p in part) - x0, 'height': max(p[1] + p[3] for p in part) - y0})
+            part = [w]
+    return sorted(lines, key=lambda q: (q['y'], q['x']))
+
+
+def read_picture(w, pid, front, file):
+    import shutil  # noqa: PLC0415
+
+    g = geometry(w)
+    if not g:
+        fail('nowindow')
+    clients = stacking()
+    for c in clients[: clients.index(w)] if w in clients else []:
+        o = geometry(c)
+        if window_pid(c) != pid and o and overlaps(g, o):
+            fail('covered')
+    engine = shutil.which('tesseract', path=launch_path())
+    if not engine:
+        fail('noengine')
+    # The picture starts where the window shows: at the edge of the screen when it reaches past it.
+    left, top = max(0, g['x']), max(0, g['y'])
+    try:
+        hidden = [(b[0] - left - 2, b[1] - top - 2, b[2] + 4, b[3] + 4) for b in password_places(front)] if front is not None else []
+    except Exception:  # noqa: BLE001
+        fail('the password fields could not be blacked out')
+    was = os.umask(0o077)
+    try:
+        if not shoot(w, file):
+            fail('noshot')
+        big = f'{file}.ocr.png'
+        boxes = [q for h in hidden for q in ('-draw', f'rectangle {h[0]},{h[1]} {h[0] + h[2]},{h[1] + h[3]}')]
+        r = x('convert', file, *(['-fill', 'black', *boxes] if boxes else []), '-colorspace', 'Gray', '-resize', f'{OCR_SCALE * 100}%', big, timeout=20)
+        if r.returncode != 0:
+            fail('the picture could not be made ready')
+    finally:
+        os.umask(was)
+    known = [q for q in x(engine, '--list-langs').stdout.split('\n')[1:] if q != 'osd' and re.fullmatch(r'[a-z]{3}(_[a-z]+)?', q)]
+    r = x(engine, big, 'stdout', '--psm', '11', *(['-l', '+'.join(sorted(known, key=lambda q: q != 'eng')[:3])] if known else []), 'tsv', timeout=45)
+    if r.returncode != 0:
+        fail(clean(r.stderr, 160) or 'OCR failed')
+    finish({'trusted': True, 'lines': words_as_lines(r.stdout, OCR_SCALE, hidden)[:400], 'masked': len(hidden), 'width': min(g['width'], g['width'] + g['x']), 'height': min(g['height'], g['height'] + g['y'])})
 
 
 def screen_main():

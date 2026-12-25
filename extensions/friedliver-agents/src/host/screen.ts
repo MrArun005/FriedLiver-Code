@@ -27,6 +27,8 @@ export interface ScreenDeps {
   helper?: string;
   /** The running apps (system.ts's `running`). */
   running(signal: AbortSignal): Promise<{ apps: RunningApp[] }>;
+  /** Linux: the text in the window worked in, from its picture (the helper's `ocr`); its refusal as `error`. */
+  linuxOcr?(app: RunningApp, file: string, signal: AbortSignal): Promise<{ lines?: OcrLine[]; width?: number; height?: number; masked?: number; error?: string }>;
   /** A PNG of the app's front window into `file`, as system_screenshot_window takes it (the pixels points are in). */
   windowPicture(app: RunningApp, file: string, signal: AbortSignal): Promise<void>;
   /** Refused while app control is halted, cut off when the person stops it (system.ts's `guarded`). */
@@ -43,6 +45,12 @@ export interface ScreenDeps {
   helpers?(): number[];
 }
 
+/** Why the Linux helper read no text from a window's picture. */
+const NO_LINUX_OCR: Record<string, string> = {
+  noengine: 'This computer has no program that reads text from a picture. The person can install one (the package tesseract-ocr). Until then, take system_screenshot_window and look.',
+  covered: "Another program's window lies over it, so its picture would show that one. Bring it to the front (system_focus), then read it again.",
+  nowindow: 'It has no window on screen. Bring it to the front with system_focus.',
+};
 /** How long a whole-screen picture is kept when no step uses it. */
 export const SCREEN_SHOT_MS = 10 * 60_000;
 export const SCREEN_SHOTS_PREFIX = 'friedliver-screen-shots-';
@@ -415,14 +423,17 @@ export class ScreenControl {
     const dir = await this.folder();
     const file = path.join(dir, `ocr-${++this.count}.png`);
     try {
-      await this.d.windowPicture(app, file, signal);
+      // Linux: the helper takes the picture itself, of the very window it finds the password fields in.
+      if (this.d.platform !== 'linux') await this.d.windowPicture(app, file, signal);
       let v: { lines?: OcrLine[]; width?: number; height?: number; masked?: number; error?: string };
-      if (this.d.platform === 'mac') v = await this.answer(this.exec(['ocr', String(app.pid), file], undefined, 60_000), signal);
+      if (this.d.platform === 'linux') v = await this.d.linuxOcr!(app, file, signal);
+      else if (this.d.platform === 'mac') v = await this.answer(this.exec(['ocr', String(app.pid), file], undefined, 60_000), signal);
       else {
         const r = await this.d.run(this.d.ps(PS_SCREEN.ocr, { pid: app.pid, file }, 90_000), signal);
         v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as typeof v;
         if (r.code !== 0 && !v.error) v.error = plain(r.stderr, 200) || 'OCR failed';
       }
+      if (v.error && this.d.platform === 'linux') throw new Error(NO_LINUX_OCR[v.error] ?? `OCR did not work: ${plain(v.error, 200)}`);
       if (v.error) throw new Error(v.error === 'noengine' ? 'This Windows has no OCR language installed (Settings → Time & language → Language → add a language with "Optical character recognition").' : `OCR did not work: ${plain(v.error, 200)}`);
       const read = (v.lines ?? []).slice(0, 400).map((l) => ({ text: plain(l.text, 200), x: Math.round(Number(l.x)), y: Math.round(Number(l.y)), width: Math.round(Number(l.width)), height: Math.round(Number(l.height)), ...(String(l.text ?? '').trim().length > 200 ? { cut: true as const } : {}) })).filter((l) => l.text && [l.x, l.y, l.width, l.height].every(Number.isFinite));
       // What is next to a password, PIN or passcode label is hidden before the model sees it.

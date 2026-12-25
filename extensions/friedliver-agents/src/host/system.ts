@@ -2918,6 +2918,14 @@ export class SystemControl {
       helper: this.screenHelper,
       running: (signal) => this.running(signal),
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
+      linuxOcr: async (app, file, signal) => {
+        const r = await this.run({ ...this.uiExec(['ocr', String(app.pid), file]), timeoutMs: 70_000 }, signal);
+        try {
+          return JSON.parse(r.stdout.trim().split('\n').pop() || '{"error":"no answer"}') as { error?: string };
+        } catch {
+          return { error: 'no answer' };
+        }
+      },
       guarded: (signal, run) => this.guarded(signal, run),
       ...(deps.windowShots ? { base: deps.windowShots } : {}),
       look: async (app) => this.look(await this.asWeb(app)),
@@ -4114,7 +4122,7 @@ export class SystemControl {
       }
       case 'system_ui_read': {
         const app = await this.uiApp(call.app);
-        if (call.ocr && p === 'linux') throw new Error("Reading a window's text from its picture (ocr) isn't on Linux yet. Read it without ocr, or take system_screenshot_window and look.");
+        if (call.ocr && p === 'linux' && linuxWayland(this.env)) throw new Error(LINUX_WAYLAND);
         if (call.ocr) return this.screen.prepareOcr(app);
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
         const risk = appRisk(app);
@@ -6243,6 +6251,9 @@ export class SystemControl {
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
+    // On Linux, words read from a picture only ever add to what a step risks: they never make a place that nothing tells
+    // about known, nor stand for what a payment, a message or a deletion must show on its card.
+    const read = this.platform !== 'linux';
     // What OCR read there (system_ui_read with ocr), for an app that draws its own buttons: a canvas "Pay" is money.
     // Whatever the tree names there: a page's canvas can sit inside a named document, and its drawn words still count.
     const said = this.screen.wordsAt(app.pid, call.x, call.y);
@@ -6260,7 +6271,7 @@ export class SystemControl {
     // The Mac names nothing at all there, where the page itself is known and shows nothing else (Chrome's canvas): the same.
     const itself = onPage ? !!label.trim() && looked?.name === label.trim() : this.platform === 'mac' && !!at.area && !label.trim() && !!looked?.name && !looked.told;
     const sight = !label.trim() || itself ? looked : undefined;
-    const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said))) ? mayHide : 'none';
+    const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said && read))) ? mayHide : 'none';
     // A vaguely named button takes the risk of the words around it, however it is pressed (system_ui_act does the same):
     // "Continue" under "Place order £49" spends.
     const page = presses && !at.blind && !at.area && appRisk(app) === 'browser' && isPressed(role) && isVagueControl(label) ? (at.id ? await this.freshAround(app.pid, at.id) : this.pageWords(app.pid)) : '';
@@ -6280,7 +6291,7 @@ export class SystemControl {
     const decided: Decision & { question?: string } = !presses || unknown !== 'none' || nameless !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
       ? { risk: suspected }
       : pressed
-        ? await this.weighSpot(app, { id: at.id, role, label, name: said ? `${label} ${said}`.trim() : label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) })
+        ? await this.weighDrawn(app, { id: at.id, role, label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) }, said)
         : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'press', role, name: label, base: appRisk(app), suspected, form: null, page: page ?? '' });
     const risk = decided.risk;
     if (decided.question) text += ` in a dialog that says ${quote(decided.question, 200)}`;
@@ -6295,7 +6306,7 @@ export class SystemControl {
       ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
       ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
       on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${said} ${endName}`.trim() },
-      ...(sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
+      ...(read && sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
         const lines = await this.screen.drawnIn(app, now, new AbortController().signal);
         const there = this.screen.oneAt(app.pid, call.x, call.y);
         return lines && there ? { at: there, lines } : undefined;
@@ -6322,6 +6333,17 @@ export class SystemControl {
         return `${done.drew && call.action === 'path' ? 'Drawn, and seen on the picture' : 'Done'}: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
       },
     };
+  }
+
+  /**
+   * A click weighed by its control and by the words a picture shows there (`said`). On Linux it is weighed without them too,
+   * and the graver of the two counts.
+   */
+  private async weighDrawn(app: RunningApp, o: Omit<Parameters<SystemControl['weighSpot']>[1], 'name'>, said: string): ReturnType<SystemControl['weighSpot']> {
+    const drawn = await this.weighSpot(app, { ...o, name: said ? `${o.label} ${said}`.trim() : o.label });
+    if (!said || this.platform !== 'linux') return drawn;
+    const plainly = await this.weighSpot(app, { ...o, name: o.label });
+    return worse(drawn.risk, plainly.risk) === plainly.risk ? plainly : drawn;
   }
 
   // ---- system_ui_plan: one approval for a run of ordinary steps, checked as it goes ----
