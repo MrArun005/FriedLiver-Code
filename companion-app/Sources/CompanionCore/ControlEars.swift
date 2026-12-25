@@ -317,14 +317,20 @@ public final class ControlEars {
     private func decide(_ job: Look, _ heard: String?, plain: String?) {
         guard allowed() else { return onDropped("not now", "") }
         let text = (heard ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let means = ControlWords.means(text)
         let st = job.stretch
+        let spotted: ControlWords.Spotted = st?.doubt.map { job.to >= $0.at } == true ? ControlWords.spotted(text) : .nothing
+        var means = ControlWords.means(text)
+        if case .word(let m) = spotted { means = m }
         if let taken = st?.taken, !(means == .stop && taken == .wait) { return }
         if means != .stop, means != .wait, let st, let d = st.doubt {
             if ControlWords.real(text).isEmpty {
                 // Nothing could be written down, but the small one heard it: at the start of the words it counts.
                 if d.starts, heard != nil || st.over || !ep.started { return taken(st, d.means, d.phrase, job.wordEndAt) }
                 if heard != nil || st.over || !ep.started { unsure(st) }
+            } else if job.to >= d.at, spotted == .ask, barge == nil,
+                      !(her.talking(now: now()) && her.echoes(text, samples: job.samples, from: job.from, to: job.to)) {
+                // The word is there, and it is not plain what was meant: it stays held, and she asks.
+                unsure(st)
             } else if job.to >= d.at {
                 st.doubt = nil
                 if barge == nil { onResume() }

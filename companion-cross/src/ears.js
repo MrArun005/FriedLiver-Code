@@ -77,8 +77,8 @@ const AROUND = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm'
 /** As the editor's isStopPhrase (shared/voice.ts STOPS): both must agree what a stop is (test/ears.js compares). */
 const STOPS = new Set(['stop', 'cancel', 'abort', 'halt', 'stop it', 'stop that', 'stop this', 'stop everything', 'stop working', 'cancel it', 'cancel that', 'cancel this', 'cancel everything', 'never mind', 'nevermind',
   // Said to a voice that talks: they only ever end something.
-  'stop talking', 'be quiet', 'quiet', 'shut up', 'stop now', 'stop there']);
-const WAITS = new Set(['wait', 'hold on', 'wait a moment', 'wait a minute', 'wait a second', 'hang on', 'one moment', 'one second', 'pause']);
+  'stop talking', 'be quiet', 'quiet', 'shut up', 'stop now', 'stop there', 'enough', "that's enough", 'thats enough', 'that is enough', 'quit', 'quit it', 'quit that']);
+const WAITS = new Set(['wait', 'hold on', 'wait a moment', 'wait a minute', 'wait a second', 'hang on', 'one moment', 'one second', 'pause', 'freeze']);
 const GOES = new Set(['go on', 'carry on', 'continue', 'keep going', 'resume']); // not "go ahead": that is a yes to a card
 /**
  * A clause that begins like this stops or holds whatever follows ("stop the payment", "wait, not that one", "cancel the
@@ -89,8 +89,14 @@ const BEGINS_WAIT = /^(?:wait|pause|hold (?:on|it|up|that|off|everything)|hang o
 /** "Don't send it!": held, since what it is about may be the next step. Not "don't stop", nor what is only talk. */
 const BEGINS_DONT = /^(?:do not|don't|dont)(?! (?:stop|wait|pause|cancel|worry|forget|mind|know|think|you|we|i|they)\b)(?: |$)/;
 
-/** One clause as one of the words: 'stop', 'wait', 'go' or null. */
-function clauseMeans(clause) {
+/** The same asked for in more words: "Can you stop?", "I said wait", "I want you to stop". What follows is the word, or no word at all. */
+const ASKED = /^(?:(?:can|could|will|would) you(?: please| just| maybe)*|(?:i|we) (?:said|say|told you to|want you to|need you to|would like you to)|(?:i'd|we'd) like you to|i'm (?:telling|asking) you to|let's|lets|let us) /;
+/** "You can stop now": said of many things ("You can cancel any time", a television), so only with nothing more after it. */
+const TOLD = /^(?:i think )?you (?:can|could|should|must|may|have to|need to|ought to|better)(?: please| just)* /;
+const ALONE = /^(?:(?:stop|cancel|wait|pause|hold on|hang on|hold it|quit)(?: (?:it|that|this|please|here|there|now|right now|(?:for )?(?:a|one) (?:second|sec|moment|minute)|with that|doing (?:it|that|this)))*|never ?mind)$/;
+
+/** One clause as one of the words: 'stop', 'wait', 'go' or null. `only`: controlWord. */
+function clauseMeans(clause, only = false) {
   const w = words(clause).filter((x, i, all) => i === 0 || x !== all[i - 1]);
   while (w.length && AROUND.has(w[0])) w.shift();
   while (w.length > 1 && AROUND.has(w[w.length - 1]) && !STOPS.has(w.join(' '))) w.pop();
@@ -100,6 +106,12 @@ function clauseMeans(clause) {
   if (STOPS.has(said)) return 'stop';
   if (WAITS.has(said)) return 'wait';
   if (GOES.has(said)) return 'go';
+  const asked = ASKED.exec(said) || TOLD.exec(said);
+  if (asked) {
+    const rest = said.slice(asked[0].length);
+    const means = (only || TOLD.test(said)) && !ALONE.test(rest) ? null : clauseMeans(rest);
+    return means === 'go' ? null : means;
+  }
   // The Companion's own, about something else: "stop the timer", "pause the music", "stop taking notes", "stop listening".
   if (ownCommand(said) || notesCommand(said) || endsTalk(said)) return null;
   return BEGINS_STOP.test(said) ? 'stop' : BEGINS_WAIT.test(said) || BEGINS_DONT.test(said) ? 'wait' : null;
@@ -115,11 +127,31 @@ function controlWord(text, only = false) {
   const all = String(text == null ? '' : text).replace(/^\s*my a(?=\s)/i, 'Maya');
   if (/^\W*no\W+no\W+no\W*$/i.test(all)) return 'wait';
   const clauses = all.split(/[.!?;,…\n]+|\s[-–—]\s/).filter((c) => words(c).some((w) => !AROUND.has(w)));
-  const means = clauses.map(clauseMeans);
+  const means = clauses.map((c) => clauseMeans(c, only));
   if (means.includes('stop')) return only && (means.includes(null) || clauses.some((c) => / (?:and|then) /.test(` ${words(c).join(' ')} `))) ? null : 'stop';
   if (means.includes('wait')) return 'wait';
   if (!means.length || means.some((m) => m !== 'go')) return null;
   return 'go';
+}
+
+/**
+ * What whisper's words ask for where the small recognizer heard "stop" or "wait" in the same sound: as controlWord, also
+ * for what whisper makes of those words ("Top.", "Weight."); 'ask' when one of them is there and it is not plain what
+ * was meant ("he told me to stop"); null when it is plainly nothing of the kind ("don't stop", "a bus stop").
+ */
+function spottedWord(text) {
+  const as = String(text == null ? '' : text).replace(/\b(?:top|stopp|stopped it)\b/gi, 'stop').replace(/\b(?:weight|waite|wade)\b/gi, 'wait');
+  const means = controlWord(as);
+  if (means === 'stop' || means === 'wait') return means;
+  const w = words(as);
+  return w.some((x, i) => ['stop', 'cancel', 'wait', 'hold'].includes(x) && !noOrder(x, w[i - 1] || '', w[i - 2] || '')) ? 'ask' : means;
+}
+/** "Don't stop", "can't wait", "the stop button", "the next stop", "on hold". */
+function noOrder(word, before, first) {
+  const a = ['a', 'an', 'the', 'my', 'our', 'your', 'his', 'her', 'their', 'no'];
+  if (a.includes(before) || (a.includes(first) && ['bus', 'next', 'last', 'first', 'full', 'pit', 'train', 'tram', 'short', 'long', 'quick'].includes(before)) || before === 'bus') return true;
+  if (["don't", 'dont', 'never', 'not', "doesn't", "didn't", "won't"].includes(before)) return true;
+  return word === 'wait' ? ["can't", 'cant', 'cannot', "couldn't"].includes(before) : word === 'hold' && before === 'on';
 }
 
 /** What whisper writes for a noise with no words in it, or for a hum: not somebody talking to her. */
@@ -513,8 +545,10 @@ class ControlEars {
       const r = await this.transcribe(job.pcm);
       const text = String((r && r.text) || '').trim();
       if (gen !== this.gen || !this.on || !this.allowed()) return;
-      const means = controlWord(text);
       const sts = [...new Set((job.parts || [job]).map((p) => p.st).filter(Boolean))];
+      const doubted = sts.some((x) => x.doubt && job.to >= x.doubt.at);
+      const spotted = doubted ? spottedWord(text) : null;
+      const means = spotted === 'stop' || spotted === 'wait' ? spotted : controlWord(text);
       // Taken already, sooner, by the small recognizer; whisper may still make a stop of a wait.
       if (sts.some((x) => x.taken) && !(means === 'stop' && sts.some((x) => x.taken === 'wait'))) return;
       if (means !== 'stop' && means !== 'wait') {
@@ -522,7 +556,13 @@ class ControlEars {
           if (!x.doubt) continue;
           // Nothing whisper could write down, but the small one heard it: at the start of the words it counts, else she asks.
           if (!realWords(text).length) { if (x.doubt.starts) { this.taken(x, x.doubt, job.wordEndAt); return; } this.unsure(x); }
-          else if (job.to >= x.doubt.at) { x.doubt = null; if (!this.barge) this.onResume(); }
+          else if (job.to >= x.doubt.at) {
+            // The word is there, and it is not plain what was meant: it stays held, and she asks. Not for her own words.
+            // (Over her, what was said is handed on below, and the work stays held all the same: main.js bargeIn.)
+            if (spotted === 'ask' && !this.barge && !(this.her?.talking() && this.her.echoes(text, job.pcm, job.from, job.to))) { this.unsure(x); continue; }
+            x.doubt = null;
+            if (!this.barge) this.onResume();
+          }
         }
       }
       if (!means) {
@@ -568,4 +608,4 @@ class ControlEars {
 /** What whisper is told came before: the words it listens for, as said, so a short "Stop." is not taken for "Up." */
 const PROMPT = 'Stop. Cancel that. Wait. Hold on. Go on. Maya, stop.';
 
-module.exports = { BARGE_MS, realWords, controlWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, STOPS, WAITS, GOES, PAUSE_MS, END_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS, SAME_MS };
+module.exports = { BARGE_MS, realWords, controlWord, spottedWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, STOPS, WAITS, GOES, PAUSE_MS, END_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS, SAME_MS };

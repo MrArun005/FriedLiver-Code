@@ -33,17 +33,28 @@ module.exports = (async () => {
     'Stop the server.', 'Stop the payment.', 'Stop sending.', 'Stop right there.', 'Stop, don\'t send it.', 'Stop don\'t send it', 'Cancel the order.', 'Cancel my subscription email.', 'stop and then open notes', 'Stop. Go on.', 'Yes, stop.']);
   is('wait', ['Wait.', 'Hold on.', 'Hang on!', 'Maya, wait.', 'Okay, hold on.', 'Wait a second.', 'Wait. Wait.',
     'Wait, don\'t send it.', 'Wait, not that one.', 'Hold on a second.', 'Hold on a minute.', 'Just a second.', 'Hold it.', 'Pause it.', 'Don\'t send it!', 'No, don\'t!', 'Don’t do that.', 'No, no, no!', 'Not yet.', 'Wait for the bus.', 'Hold on to it.', 'Wait. Open Notes.', 'Go on, wait.']);
+  // Asked for in more words, by anybody and to her.
+  for (const only of [false, true]) {
+    is('stop', ['I said stop.', 'Can you stop?', 'Can you stop that please?', 'Will you stop?', 'You can stop now.', 'You should stop.', 'Maya, can you stop?', 'Maya, I want you to stop.', 'Let\'s stop here.', 'That\'s enough.', 'Enough.', 'Quit.', 'Quit it.'], only);
+    is('wait', ['Could you wait?', 'Please can you wait a second?', 'I said wait.', 'Freeze.'], only);
+  }
+  is('stop', ['Can you stop the payment to Dana?']);
   is('go', ['Go on.', 'Okay, go on.', 'Continue.', 'Carry on.']);
   is(null, ["Don't stop.", 'Don’t stop.', 'There is a bus stop.', 'A bus stop', 'He told me to stop.', 'Nonstop.', 'I can\'t wait.', 'The weight is wrong.', '', 'um', 'Okay.', 'Maya.', 'Go on. Delete it.', 'Go on then.', 'No.', 'Don\'t worry about it.', 'Don\'t wait for me.',
     // The Companion's own commands, about something else.
     'Stop the music.', 'Pause the music.', 'Stop the timer.', 'Cancel my timer.', 'Stop taking notes.', 'Stop listening.',
     // Words that allow something are none of these: they never reach anything from here.
-    'Yes.', 'Go ahead.', 'Allow it.', 'Do it.', 'Okay, go ahead.', 'Yes, 47.', 'Send it.', 'Open Notes.']);
+    'Yes.', 'Go ahead.', 'Allow it.', 'Do it.', 'Okay, go ahead.', 'Yes, 47.', 'Send it.', 'Open Notes.', 'You can go on now.', 'Can you continue?',
+    'Can you stop the music?', 'You can cancel any time.']);
+  is(null, ['Can you cancel my subscription on the site?', 'Could you wait for the download and open it?'], true);
+  // What whisper wrote where the small recognizer heard one of the words.
+  for (const [want, list] of [['stop', ['Top.', 'I think you should top.', 'Can you stop?']], ['wait', ['Weight.', 'Can you please weight?']], ['ask', ['He told me to stop.', 'Make that stop.', 'You can cancel any time.', 'Somebody wait.']],
+    [null, ["Don't stop.", 'Do not stop.', 'A bus stop.', 'There is a bus stop.', 'The stop button is red.', 'The weight is wrong.', "I can't wait.", 'They put me on hold.', 'Open Notes.', '']]]) for (const t of list) assert.strictEqual(ears.spottedWord(t), want, t);
   is(null, ['Stop. Open Notes instead.', 'stop and then open notes'], true);
   is('stop', ['No, stop.', 'Stop! Stop it!'], true);
   // The editor's own stops are all stops here (shared/voice.ts STOPS).
   const ts = fs.readFileSync(path.join(__dirname, '..', '..', 'extensions', 'friedliver-agents', 'src', 'shared', 'voice.ts'), 'utf8');
-  const theirs = [...ts.slice(ts.indexOf('const STOPS = new Set(['), ts.indexOf(']);', ts.indexOf('const STOPS = new Set(['))).matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const theirs = [...ts.slice(ts.indexOf('const STOPS = new Set(['), ts.indexOf(']);', ts.indexOf('const STOPS = new Set(['))).matchAll(/'([^']+)'|"([^"]+)"/g)].map((m) => m[1] || m[2]);
   assert.ok(theirs.length > 10 && theirs.every((s) => ears.controlWord(s) === 'stop'), 'every stop the editor knows');
 
   // ---- the ears: short, at a pause, one of the words or nothing ----
@@ -152,6 +163,14 @@ module.exports = (async () => {
     const long = [quiet(300), speech(1500), quiet(900)]; // the word is over long before the voice
     assert.deepStrictEqual(await phrase(stop, long, 'The stop button is red.'), ['pause', 'resume']);
     assert.deepStrictEqual(await phrase(stop, long, 'Stop the payment to Dana.'), ['pause', 'stop by whisper']);
+    // Heard, and the words hold it: taken when it is plain, asked about when it is not, never let go without a word.
+    const late = { ...stop, firstMs: 1500, lastMs: 1700 };
+    assert.deepStrictEqual(await phrase(late, long, 'I think you should top.'), ['pause', 'stop by whisper']);
+    assert.deepStrictEqual(await phrase({ ...late, means: 'wait', phrase: 'WAIT' }, long, 'Can you please weight?'), ['pause', 'wait by whisper']);
+    assert.deepStrictEqual(await phrase(late, long, 'He told me to stop.'), ['pause', 'unsure']);
+    assert.deepStrictEqual(await phrase(late, long, "Please don't stop."), ['pause', 'resume']);
+    assert.deepStrictEqual(await phrase(late, long, 'We met at the bus stop.'), ['pause', 'resume']);
+    assert.deepStrictEqual(await phrase(late, long, 'Open the red one.'), ['pause', 'resume']);
     assert.deepStrictEqual(await phrase({ ...stop, firstMs: 1500, lastMs: 1700 }, long, ''), ['pause', 'unsure'], 'nobody can tell: it stays held');
     assert.deepStrictEqual(await phrase(stop, long, ''), ['pause', 'stop by small']);
   }

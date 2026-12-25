@@ -248,6 +248,13 @@ const STOPS = new Set([
   'cancel this',
   'cancel everything',
   'never mind',
+  'enough',
+  "that's enough",
+  'thats enough',
+  'that is enough',
+  'quit',
+  'quit it',
+  'quit that',
   'nevermind',
 ]);
 

@@ -20,6 +20,21 @@ final class ControlWordsTests: XCTestCase {
              "No, don't!", "Don’t do that.", "No, no, no!", "Not yet.", "Wait for the bus.", "Wait. Open Notes.", "Go on, wait."], .wait)
     }
 
+    func testAskedForInMoreWords() {
+        for only in [false, true] {
+            all(["I said stop.", "Can you stop?", "Can you stop that please?", "Will you stop?", "You can stop now.", "You should stop.", "Maya, can you stop?", "Maya, I want you to stop.", "Let's stop here.", "That's enough.", "Enough.", "Quit.", "Quit it."], .stop, only: only)
+            all(["Could you wait?", "Please can you wait a second?", "I said wait.", "Freeze."], .wait, only: only)
+        }
+        all(["Can you stop the payment to Dana?"], .stop)
+        all(["You can go on now.", "Can you continue?", "Can you stop the music?", "You can cancel any time."], nil)
+        all(["Can you cancel my subscription on the site?", "Could you wait for the download and open it?"], nil, only: true)
+        for (want, list) in [(ControlWords.Spotted.word(.stop), ["Top.", "I think you should top.", "Can you stop?"]), (.word(.wait), ["Weight.", "Can you please weight?"]),
+                             (.ask, ["He told me to stop.", "Make that stop.", "You can cancel any time.", "Somebody wait."]),
+                             (.nothing, ["Don't stop.", "Do not stop.", "A bus stop.", "There is a bus stop.", "The stop button is red.", "The weight is wrong.", "I can't wait.", "They put me on hold.", "Open Notes.", ""])] {
+            for t in list { XCTAssertEqual(ControlWords.spotted(t), want, t) }
+        }
+    }
+
     func testGoesAndNone() {
         all(["Go on.", "Okay, go on.", "Continue.", "Carry on."], .go)
         all(["Don't stop.", "Don’t stop.", "There is a bus stop.", "He told me to stop.", "Nonstop.", "I can't wait.", "The weight is wrong.", "", "um", "Okay.", "Maya.", "Go on. Delete it.", "Go on then.", "No.", "Don't worry about it.",

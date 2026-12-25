@@ -706,8 +706,8 @@ While Maya speaks, or a task voice started runs, a few words work with no "Hey M
 
 | You say | What happens |
 |---|---|
-| "Stop", "cancel", "never mind", "be quiet", and anything that begins with "stop" or "cancel" ("stop the payment", "cancel the order") | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
-| "Wait", "hold on", "pause", "just a second", and anything that begins like that ("wait, not that one"); "don't send it", "no, don't!" | No new step begins. The step under way ends, and she says so; a plan stops after the step it is at |
+| "Stop", "cancel", "enough", "quit", "never mind", "be quiet", the same asked for ("can you stop?", "I said stop", "you can stop now"), and anything that begins with "stop" or "cancel" ("stop the payment", "cancel the order") | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
+| "Wait", "hold on", "pause", "freeze", "just a second", "could you wait?", and anything that begins like that ("wait, not that one"); "don't send it", "no, don't!" | No new step begins. The step under way ends, and she says so; a plan stops after the step it is at |
 | "Go on" | Only after "wait": the work goes on, and each step looks at its window again first. Later than 30 s after the "wait" it needs her name ("Maya, go on"): a television says "Continue" too |
 
 **Cancelling reliably comes before avoiding a needless pause.** So it goes in two steps:
@@ -719,7 +719,8 @@ While Maya speaks, or a task voice started runs, a few words work with no "Hey M
    "wait" said on its own. Said inside more words, or missed by it, whisper decides from the whole ("the stop button is
    red" lets the work go on; "stop the payment" stops it). Every stretch of speech is looked at, none is dropped for a newer one.
 
-What nobody can tell, and other words said over her without her name, keep the hold, and she asks: "I heard you and I'm
+When it heard one of the words and whisper's text has it too but not plainly as an order ("he told me to stop"), or nobody can
+tell, or other words were said over her without her name, the hold stays, and she asks: "I heard you and I'm
 waiting. Say go on, or stop."
 
 - **A hold is never lost.** It is for everything asked before it: also a request whose chat is still being made, whose
