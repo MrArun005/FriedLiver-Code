@@ -7254,7 +7254,7 @@ export class SystemControl {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const focused = async (signal: AbortSignal) => {
-      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; blind?: boolean; frame?: unknown; dialog?: boolean }>(this.uiExec(['focused', pid]), app.name, call, signal);
+      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; blind?: boolean; frame?: unknown; dialog?: boolean; asks?: string; presses?: string }>(this.uiExec(['focused', pid]), app.name, call, signal);
       if (f.secure) throw new Error(PASSWORD_FIELD);
       const role = plain(f.role ?? '', 40);
       const label = plain(f.name ?? '', 120);
@@ -7278,7 +7278,7 @@ export class SystemControl {
     const writes = !f.none && (editsText(role) || /^(text field|search field|combo box|document)$/.test(role));
     // Words written in a dialog's field answer nothing, unless the dialog says what they do (stepPolicy.ts, the same for set_value).
     // Asked for on every system: only Windows says with what has the keyboard whether a dialog is around it.
-    const asked = f.none && f.dialog !== true ? undefined : await this.ui<{ dialog?: string; default?: string }>(['describe', pid, '-'], new AbortController().signal).catch(() => undefined);
+    const asked = f.none && f.dialog !== true ? undefined : typeof f.asks === 'string' ? { dialog: f.asks, default: f.presses } : await this.ui<{ dialog?: string; default?: string }>(['describe', pid, '-'], new AbortController().signal).catch(() => undefined);
     const dialogSays = plain(typeof asked?.dialog === 'string' ? asked.dialog : '', 400);
     // Typed where commands are run, each line of it is one: weighed as that, with what stood at the prompt before it.
     const on = { role: f.none ? '' : role, name: label };

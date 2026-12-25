@@ -3277,7 +3277,8 @@ def ui_main():
         if is_secure(e):
             finish({'trusted': True, 'secure': True})
         role = role_word(e)
-        finish({'trusted': True, 'role': role, 'name': keyboard_name(e, role), 'secure': False, **framed(e, front), **dialog_window(w, pid, front)})
+        # What its dialog asks comes with it: asked for apart, what has the keyboard was looked for again, 0.2 s in a big window.
+        finish({'trusted': True, 'role': role, 'name': keyboard_name(e, role), 'secure': False, 'asks': dialog_question(e), 'presses': dialog_default(e), **framed(e, front), **dialog_window(w, pid, front)})
 
     if cmd == 'type':
         value = read_stdin()

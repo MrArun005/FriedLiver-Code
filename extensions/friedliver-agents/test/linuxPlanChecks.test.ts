@@ -487,3 +487,19 @@ describe('a plan that types, on Linux', () => {
     expect(await reads('ctrl+b')).toBeGreaterThan(await reads('tab'));
   });
 });
+
+describe('typing on Linux', () => {
+  it('asks what has the keyboard once: its dialog comes with it, and is weighed as when it was asked for apart', async () => {
+    for (const [dialog, button] of [['', ''], ['Send this to all 40 customers?', 'Send'], ['Delete everything?', 'Delete'], ['Pay £49.00?', 'Pay'], ['Name:', 'Save']]) for (const role of ['text field', 'button', 'list']) for (const text of ['yes', 'yes\n']) {
+      const run = async (together: boolean) => {
+        const d = desk({ '0.1': { role, name: 'Answer' } }, { answer: (cmd, e) => (cmd === 'focused' ? { trusted: true, role, name: 'Answer', frame: [0, 0, 9, 9], dialog: !!dialog, ...(together ? { asks: dialog, presses: button } : {}) } : cmd === 'describe' && e.args[2] === '-' ? { trusted: true, role, name: 'Answer', secure: false, disabled: false, dialog, default: button } : undefined) });
+        await d.read();
+        const p = await d.sys.prepare({ tool: 'system_ui_type', app: 'Calc', text, effect: 'reversible' }).then((x) => `${x.risk} ${!!x.demand} ${x.text}`, (e: Error) => e.message);
+        return { p, asked: d.state.runs.filter((r) => r.args[0] === 'describe').length };
+      };
+      const [one, two] = [await run(true), await run(false)];
+      expect(one.p, `${dialog} ${role} ${JSON.stringify(text)}`).toBe(two.p);
+      expect(one.asked).toBeLessThan(two.asked);
+    }
+  });
+});
