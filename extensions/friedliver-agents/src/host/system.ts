@@ -3934,7 +3934,7 @@ export class SystemControl {
             const usual = await this.usualApp(real);
             const opened = done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
               const before = usual ? await this.runningBefore(signal) : undefined;
-              // Started directly, as a named app is: xdg-open hides which app it starts, and was waited for (5 s for a folder).
+              // Started directly, as a named app is: xdg-open hides which app it starts, and was waited for.
               await this.checked(linuxLaunch(this.deps.uiHelper!, usual ? ['gio', 'launch', usual.path, real] : ['xdg-open', real]), signal);
               this.noteOpened(real);
               return usual ? `Opened ${real}. ${await this.openedApp(usual.name, usual.name, before, signal, '', real)}` : `Opened ${real}.`;
@@ -6099,7 +6099,7 @@ export class SystemControl {
 
   /**
    * Linux: the installed app that opens a file (or `x-scheme-handler/https`) when none is named, so that its window can be
-   * waited for and handed back as a named app's is. Undefined where the system does not say, and for an app
+   * waited for and handed back as a named app's is. Undefined where the system does not say, for a folder, and for an app
    * FriedLiver opens no files in: then it is opened as before, and nothing is read.
    */
   private async usualApp(of: string): Promise<{ name: string; path: string } | undefined> {
@@ -6110,7 +6110,7 @@ export class SystemControl {
     };
     try {
       const kind = of.startsWith('x-scheme-handler/') ? of : (await ask('filetype', of)).split(';')[0];
-      if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind)) return undefined;
+      if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind) || kind === 'inode/directory') return undefined;
       const entry = await ask('default', kind);
       const app = /^[\w.@+-]+\.desktop$/.test(entry) ? (await this.installedApps()).find((a) => path.basename(a.path) === entry) : undefined;
       return app && !isDangerousApp(app.name) ? app : undefined;

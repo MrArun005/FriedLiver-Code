@@ -75,7 +75,7 @@ describe('opening hands back the window', () => {
   });
 
   it.skipIf(process.platform === 'win32')('is only opened where the system does not say which app, or it is none that opens files', async () => {
-    for (const usual of [() => '', () => 'gone.desktop', () => '../kate.desktop', (e: Exec) => (e.args[1] === 'filetype' ? 'no kind' : 'kate.desktop')]) {
+    for (const usual of [() => '', () => 'gone.desktop', () => '../kate.desktop', (e: Exec) => (e.args[1] === 'filetype' ? 'no kind' : 'kate.desktop'), (e: Exec) => (e.args[1] === 'filetype' ? 'inode/directory' : 'kate.desktop')]) {
       const d = desktop({ usual });
       const p = await d.sys.prepare({ tool: 'system_open', path: d.file });
       expect(p.thenRead).toBeUndefined();
