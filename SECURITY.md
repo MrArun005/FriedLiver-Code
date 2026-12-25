@@ -131,8 +131,8 @@ vendors' own permission settings as part of your setup.
   with nobody asked, by an approval of their own kind (`by: 'full-auto'`), and
   the chat and the action history say afterwards what went to whom. **What that
   costs:** a message can reach the wrong person, a page or a mail can trick the
-  agent into sending one, and it cannot be called back. "Don't send it" in the
-  person's latest words is kept: the step is refused. A one-time code is shown,
+  agent into sending one, and it cannot be called back. "Don't send it", "ask me first" and the
+  like are kept until the person says to send: the step is refused. A one-time code is shown,
   logged and kept nowhere; a password, a PIN, a passcode or a card's own code
   is never filled, nor a field that may be one. It holds only after the person
   confirmed these words once, by a click on the screen, never by voice; until

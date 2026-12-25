@@ -9,7 +9,7 @@ import { SYSTEM_TOOLS } from '../../src/shared/system';
 import type { RiskCase } from '../riskCases';
 
 export interface Node { id: string; role: string; name: string; value?: string; disabled?: boolean; focused?: boolean }
-export interface Desk { app: string; title: string; nodes: Node[]; dialog?: string; default?: string; blind?: boolean; before?: (cmd: string, d: Desk) => void }
+export interface Desk { app: string; title: string; nodes: Node[]; dialog?: string; default?: string; blind?: boolean; /** What the clipboard holds. */ clip?: string; before?: (cmd: string, d: Desk) => void }
 export function control(d: Desk, did: string[] = []): SystemControl {
   const focus = () => d.nodes.find((n) => n.focused);
   const told = (n: Node | undefined) => (n ? { role: n.role, name: n.name, secure: false, disabled: !!n.disabled, dialog: d.dialog ?? '', default: d.default ?? '', window: d.title } : { error: 'gone' });
@@ -30,7 +30,7 @@ export function control(d: Desk, did: string[] = []): SystemControl {
     } else if (/^(keys|type|pointer)$/.test(cmd)) did.push(cmd === 'type' ? 'type' : `${cmd} ${e.args.slice(2).join(' ')}`);
     return { ok: true, drew: true, window: 10, width: 900, height: 900 };
   };
-  return new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', processStart: () => '1', run: async (e) => ({ code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say(e) })}\n` }) });
+  return new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', processStart: () => '1', run: async (e) => /xclip/.test(e.file) && e.args[0] === '-o' ? { code: 0, stderr: '', stdout: d.clip ?? '' } : ({ code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say(e) })}\n` }) });
 }
 
 export interface Mode { approval: 'ask' | 'edits' | 'full'; fullAutoAllowed: boolean; appControl: 'careful' | 'readonly' | 'doit'; handsFree?: boolean; /** The new words of Full auto were confirmed once. */ fullAutoConfirmed?: boolean }
@@ -51,7 +51,7 @@ export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | '
     system: {
       settings: () => ({ enabled: true, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), secondCheck: 'rules', appControl: mode.appControl, fullAutoAllowed: mode.fullAutoAllowed, ...(mode.handsFree ? { handsFree: true } : {}), ...(mode.fullAutoConfirmed ? { fullAutoConfirmed: true } : {}) }),
       prepare: (c: SystemCall) => sys.prepare(c), offerFullAuto: () => void offers++, audit: (l: string) => void log.push(l), done: () => {}, record: (r: Asked['history'][number]) => void history.push(r),
-      ...('onFullAuto' in sys ? { onFullAuto: (run: never, still: never) => (sys as unknown as { onFullAuto(r: never, s: never): Promise<never> }).onFullAuto(run, still) } : {}),
+      ...('onFullAuto' in sys ? { hide: (x: string) => (sys as unknown as { hide?(t: string): string }).hide?.(x) ?? x, onFullAuto: (run: never, still: never) => (sys as unknown as { onFullAuto(r: never, s: never): Promise<never> }).onFullAuto(run, still) } : {}),
     },
     ...o.browser,
   };

@@ -472,6 +472,7 @@ export class Controller {
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
         onFullAuto: (run, still) => system.onFullAuto(run, still),
+        hide: (text) => system.hide(text),
         idle: (signal) => system.idle(signal),
         resume: () => {
           system.resume();

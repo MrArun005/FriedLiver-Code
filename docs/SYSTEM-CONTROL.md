@@ -1073,17 +1073,20 @@ screen for all chats, never by voice. Until then a chat on Full auto asks as it 
 | Asks, every time | Goes ahead |
 |---|---|
 | Money: paying, buying, ordering, subscribing, bidding, transferring. A payment whose amount cannot be read is refused | Sending, posting, replying, sharing, inviting |
-| Deleting and losing work: files, records, accounts, messages; replacing a file, closing without saving, resetting, cancelling a booking or a subscription. In a terminal what deletes or writes over a file | Giving access, permissions, settings, installs, downloads |
+| Deleting and losing work: files, records, accounts, messages, moving to the trash (by button, key or drag); replacing a file, closing without saving, resetting, cancelling a booking or a subscription. Where a dialog or the words beside a control say that something is lost, not saved, replaced or ended, every control but the way out asks (`src/shared/lossWords.ts`). In a terminal what deletes, ends or resets something, or writes over a file | Giving access, permissions, settings, installs, downloads |
 | Creating an account: the last step that hands in the form | New files, folders and documents, filling and submitting an ordinary form |
 | Filling in a one-time code that was sent for this once: the card says where it goes, never the code. A PIN, a passcode, a password and a card's own code are refused, and so is a field that may be either | Commands that delete nothing, the clipboard, pictures of the screen |
-| What cannot be read at all, and an app that keeps passwords | An unknown button, and "irreversible" said of something that is none of the four |
+| What cannot be read at all, an app that keeps passwords, and a step the agent itself calls irreversible that FriedLiver does not know for a send, an access, a setting or an install | An unknown button |
+| Pasting a one-time code into its box, as filling it in | Replacing the text of a document: no card, and the chat says so once it is saved |
 
 `fullAutoKind` (`src/shared/fullAuto.ts`) says which it is, for every way to act; `commandKind` (`src/host/commandKind.ts`)
 does it for commands. The agent's word is no part of it, and a page's words can only make a step one of the four. What goes
 ahead is let go by an approval of its own kind (`authority.ts`, `full-auto`), once, for what was prepared, and looked at again
 just before it is done. Each message sent and each access given is told in the chat ("Full auto, not asked. Sent: …") and in the
-action history. "Don't send it" or "only draft it" in your latest words is kept: the step is refused, with no card.
-A page from outside that leads onto this computer or its network is refused, unless you named that address in the chat.
+action history. "Don't send it", "ask me first" or "I'll send it myself" in your words is kept until you say to send: the step is refused, with
+no card (`src/shared/sendHold.ts`). Words that can be read both ways hold as well. "Sent" is said only where the step was seen to
+work, else "Tried to send, not confirmed".
+A page from outside that leads onto this computer or its network is neither opened nor read, unless you named that address in the chat.
 A message can reach the wrong person, a page can trick the agent into sending one, and it cannot be called back.
 `test/fixtures/fullAutoCases.txt` lists every labelled case with what it is.
 

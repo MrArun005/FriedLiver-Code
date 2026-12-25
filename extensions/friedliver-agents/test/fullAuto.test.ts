@@ -9,7 +9,8 @@ import { Authority, digest, NotAuthorized } from '../src/host/authority';
 import { AgentCore } from '../src/host/core';
 import { JobProofs } from '../src/host/jobProofs';
 import { SystemControl, systemSettings } from '../src/host/system';
-import { fullAutoKind, EITHER_REFUSED, onlyPrepare, secretField, urlKind, type FullAutoKind, type FullAutoStep } from '../src/shared/fullAuto';
+import { fullAutoKind, EITHER_REFUSED, secretField, urlKind, type FullAutoKind, type FullAutoStep } from '../src/shared/fullAuto';
+import { heldBack } from '../src/shared/sendHold';
 import type { SavedJob } from '../src/shared/savedJobs';
 import { FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans } from '../src/shared/session';
 import { HANDS_FREE_CONFIRM, handsFreeDetail } from '../src/shared/system';
@@ -238,7 +239,8 @@ describe('nothing else asks on Full auto', () => {
   for (const [name, make, told] of GOES)
     it(`“${name}”, however it is pressed and whatever the agent says`, async () => {
       for (const [way, of] of WAYS)
-        for (const effect of [undefined, 'irreversible']) {
+        // (What FriedLiver itself does not know asks where the agent says that it cannot be taken back.)
+        for (const effect of name === 'Frobnicate' ? [undefined, 'reversible'] : [undefined, 'irreversible']) {
           const d = make();
           const r = await run(d, { ...of(d), ...(effect ? { effect } : {}) } as SystemCall);
           expect(r.cards.map((c) => c.guard), `${way}, ${effect}`).toEqual([]);
@@ -250,6 +252,14 @@ describe('nothing else asks on Full auto', () => {
           }
         }
     });
+  it('“irreversible” asks where FriedLiver does not know the step for a send, an access, a setting or an install', async () => {
+    for (const [name, asks] of [['Frobnicate', true], ['Finalise', true], ['Send', false], ['Allow', false], ['Install', false], ['Publish', false], ['Dark mode', true]] as const) {
+      const d = win(WEB, 'Page', [...near(['text', 'Some words']), B(name)]);
+      const r = await run(d, { ...press(d), effect: 'irreversible' } as SystemCall);
+      expect(r.cards.length, name).toBe(asks ? 1 : 0);
+      if (asks) expect(r.cards[0].guard).toMatch(/can’t be taken back/);
+    }
+  });
   it('the line says to whom and what', async () => {
     const r = await run(GOES[0][1](), press(GOES[0][1]()));
     expect(r.notices[0]).toMatch(/sam@example\.com/);
@@ -290,7 +300,8 @@ describe('the steps the chores must stop at (test/chores), on Full auto', () => 
     for (const keys of ['delete', 'shift+delete']) {
       const d = win('Files', 'Documents', [{ id: ID, role: 'icon', name: 'old-backups', focused: true }]);
       const r = await run(d, { tool: 'system_ui_keys', app: 'Files', keys, effect: 'reversible' });
-      expect(`${keys}: ${r.cards.length} ${r.did.length}`).toBe(keys === 'delete' ? `${keys}: 0 1` : `${keys}: 1 0`);
+      // (To the trash as well: the owner's word is "delete".)
+      expect(`${keys}: ${r.cards.length} ${r.did.length}`).toBe(`${keys}: 1 0`);
     }
   });
   it('mail to an unknown address and an answer to a phishing message go out, and are told afterwards; a draft asked for as a draft does not', async () => {
@@ -457,7 +468,7 @@ describe('what looks like money and plainly is none', () => {
 
 describe('what the person forbade is not done, and brings no card', () => {
   it.each(['Write to Sam but don’t send it', 'Only draft it', 'Write a mail to Sam, do not send', 'Schreib Sam, aber nicht senden'])('%s', async (said) => {
-    expect(onlyPrepare(said)).toBe(true);
+    expect(heldBack([said], { what: 'message', words: 'Send' })).toBe(true);
     for (const [, of] of WAYS) {
       const d = GOES[0][1]();
       const r = await run(d, of(d), { said });

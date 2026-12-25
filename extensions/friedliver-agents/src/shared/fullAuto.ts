@@ -4,21 +4,24 @@
 // page's words can only make a step one of them. Every other mode is as it was: nothing here is asked there.
 // Where what a step would do cannot be read at all it is 'unread', and asked for; what holds passwords stays as it is ('secret').
 // Pure, for system.ts, bridgeRequests.ts, core.ts and the tests.
-import { answers, asksOfWork, isMessaging, saysNo, type UiRisk } from './appControlMode';
+import { answers, asksOfWork, isFileManager, isMail, isMessaging, saysNo, type UiRisk } from './appControlMode';
 import { saysDeletes } from './deletes';
 import { readable, readings } from './readText';
 import { isSecretName, OTHER_LANGUAGES } from './riskWords';
+import { editsDocuments } from './deletes';
+import { onlyUnsaved, pieces, statesLoss } from './lossWords';
 import { losesWork } from './stepPolicy';
 import { isYes } from './yes';
 
 /** Only the person lets the first four go. 'none': it goes, by the approval of its own kind (authority.ts 'full-auto'). */
-export type FullAutoKind = 'money' | 'delete' | 'account' | 'code' | 'secret' | 'unread' | 'none';
+export type FullAutoKind = 'money' | 'delete' | 'account' | 'code' | 'secret' | 'unread' | 'final' | 'none';
 export const FULL_AUTO_WORDS: Record<Exclude<FullAutoKind, 'none'>, string> = {
   money: 'This spends money: asked on Full auto too.',
   delete: 'This deletes something, or loses work: asked on Full auto too.',
   account: 'This creates an account in your name: asked on Full auto too.',
   code: 'This fills in a one-time code: asked on Full auto too.',
   secret: 'This is where passwords are kept: asked on Full auto too.',
+  final: 'The agent says this can’t be taken back, and FriedLiver can’t tell what it does: asked on Full auto too.',
   unread: 'FriedLiver can’t read what this would do, so it can’t tell whether it pays or deletes something.',
 };
 
@@ -38,6 +41,12 @@ export interface FullAutoStep {
   key?: string;
   /** What stands in the box the key is pressed in, or is typed there with its Return. */
   written?: string;
+  /** The control's id in that window: what stands beside it is told by it. */
+  at?: string;
+  /** The agent says that it cannot be taken back. */
+  said?: boolean;
+  /** Whether there are boxes to fill in was not told. */
+  formUnread?: boolean;
   /** The window as it is now; null where it could not be read. */
   window: readonly Seen[] | null;
   title?: string;
@@ -51,14 +60,14 @@ export interface FullAutoStep {
 
 /** Losing something for good in other words than deleting: writing over a file, throwing work away, setting a thing back to nothing. */
 const LOSES =
-  /\b(overwrit(e|es|ing)|discard|revert|throw(n)? away|without saving|(don[’']?t|do not|not) save|lose (your|all|any|the|these|unsaved)|(will|to) be lost|unsaved (changes|work)|uninstall|factory reset|(empty|empties) (the )?(trash|bin|recycle)|\b(move )?(in)?to (the )?(trash|(recycle )?bin)\b|^(trash|recycle bin|bin|papierkorb|corbeille|papelera|cestino|lixeira|ごみ箱|回收站)$|start over|roll ?back)\b|\breset\b(?! (your |my |the )?(password|passcode|pin|zoom|view|filters?|search|layout|columns?|formatting|link)\b)|\b(re)?format\b.{0,24}\b(disk|drive|volume|card|partition|device|usb|stick|[a-z]:)|\brestore (the |a |from |this |previous |an? )*(defaults?|backup|version|snapshot|original)\b|\b(cancel|terminate|end|close) (my |your |the |this |an? )?(booking|reservation|appointment|order|ticket|trip|flight|subscription|membership|account|policy|contract)\b/i;
+  /\b(overwrit(e|es|ing)|discard|revert|throw(n)? away|without saving|(don[’']?t|do not|not) save|lose (your|all|any|the|these|unsaved)|(will|to) be lost|unsaved (changes|work)|uninstall|factory reset|(empty|empties) (the )?(trash|bin|recycle)|\b(move )?(in)?to (the |a )?(trash|(recycle )?bin|wastebasket)\b|(in den|zum) papierkorb|(à|dans) la corbeille|a la papelera|nel cestino|para a lixeira|ゴミ箱に|移到(废纸篓|回收站)|kosza|trash (it|this|these|them|\d+)|\bdata reset\b|revert|rollback|clear (all |my |the )?(browsing|site|recent|cookies|cache|history|data)|power off|start over|roll ?back)\b|\breset\b(?! (your |my |the )?(password|passcode|pin|zoom|view|filters?|search|layout|columns?|formatting|link)\b)|\b(re)?format\b.{0,24}\b(disk|drive|volume|card|partition|device|usb|stick|[a-z]:)|\brestore (the |a |from |this |previous |an? )*(defaults?|backup|version|snapshot|original)\b|\b(cancel|terminate|end|close) (my |your |the |this |an? )?(booking|reservation|appointment|order|ticket|trip|flight|subscription|membership|account|policy|contract)\b/i;
 /** A file of that name is there already, and this takes its place. */
 const TAKES_PLACE = /\breplac(e|es|ing)\b/i;
 const OF_A_FILE = /\b(already exists?|existing|files?|folders?|documents?|items? (with|named)|same name|copy|destination)\b|[\w)-]\.[a-z0-9]{2,5}\b/i;
 const loses = (t: string): boolean => !!t && readings(t).some((r) => saysDeletes(r) || LOSES.test(r) || losesWork(r) || OTHER_LANGUAGES.question.test(r) || (TAKES_PLACE.test(r) && OF_A_FILE.test(r)));
 
 const ACCOUNT =
-  /\bsign(ing)?[- ]?up\b|\bregister\b(?! (of|for updates))|\b(create|open|make|get|set ?up|start) (an? |my |your |the |new |free |personal |business |google |apple |microsoft )*(account|profile|login|user ?name|membership|id)\b(?! (settings|page|picture|photo))|\bjoin (now|free|for free|us|today)\b|\bbecome a member\b|\bnew account\b|registrieren|konto (erstellen|eröffnen|anlegen)|benutzerkonto|cr[ée]er (un |mon |votre )?compte|s['’]inscrire|inscription|crear (una |mi |tu )?cuenta|reg[ií]strate|registrarse|registrarme|crea(re)? (un |il tuo )?(account|profilo)|registrati|iscriviti|criar (uma |minha )?conta|cadastr(ar|e)[- ]?se|inscrever[- ]se|account aanmaken|registreren|utw[oó]rz konto|zarejestruj|skapa konto|opprett konto|opret konto|luo tili|hesap oluştur|kaydol|üye ol|зарегистрир|создать (аккаунт|уч[её]тную)|アカウント(を)?(作成|登録)|新規(会員)?登録|会員登録|注册|註冊|创建(账户|帐户|账号)|회원\s?가입|계정 (만들기|생성)|إنشاء (حساب|الحساب)|سجّ?ل الآن|खाता (बनाएं|बनाएँ|बनाये|खोलें)|साइन अप|पंजीकरण|रजिस्टर/iu;
+  /\bsign(ing)?[- ]?up\b|\bregister\b(?! (of|for updates))|\b(create|open|make|get|set ?up|start) (an? |my |your |the |new |free |personal |business |google |apple |microsoft )*(account|profile|login|user ?name|membership|id)\b(?! (settings|page|picture|photo))|\bjoin (now|free|for free|us|today)\b|\bbecome a member\b|\b(agree|accept) (&|and) (join|create|register)\b|^join$|\bclaim (your|a|my) (user ?name|handle)\b|\bnew account\b|registrieren|konto (erstellen|eröffnen|anlegen)|benutzerkonto|cr[ée]er (un |mon |votre )?compte|s['’]inscrire|inscription|crear (una |mi |tu )?cuenta|reg[ií]strate|registrarse|registrarme|crea(re)? (un |il tuo )?(account|profilo)|registrati|iscriviti|criar (uma |minha )?conta|cadastr(ar|e)[- ]?se|inscrever[- ]se|account aanmaken|registreren|utw[oó]rz konto|zarejestruj|skapa konto|opprett konto|opret konto|luo tili|hesap oluştur|kaydol|kayıt ol|üye ol|đăng ký|^daftar\b|rekisteröidy|(vytvořit|založit) účet|registrovat|înregistr|crează cont|creează (un )?cont|зарегистрир|^регистрация|создать (аккаунт|уч[её]тную)|アカウント(を)?(作成|登録)|新規(会員)?登録|会員登録|注册|註冊|创建(账户|帐户|账号)|회원\s?가입|계정 (만들기|생성)|إنشاء (حساب|الحساب)|سجّ?ل الآن|खाता (बनाएं|बनाएँ|बनाये|खोलें)|साइन अप|पंजीकरण|रजिस्टर/iu;
 /** Asked to be kept posted, or in for one event: no account comes of it. */
 const NO_ACCOUNT = /\b(newsletter|mailing list|updates|alerts|waitlist|waiting list|webinar|(for|to) (the |this |our )?(event|class|course|race|talk|session|workshop|lottery))\b/i;
 const saysAccount = (t: string): boolean => readings(t).some((r) => ACCOUNT.test(r) && !NO_ACCOUNT.test(r));
@@ -79,8 +88,8 @@ function makesAccount(s: FullAutoStep): boolean {
   if (!s.window) return own;
   if (s.how === 'key' && WRITTEN_IN.test(s.role ?? '') && !LOOKS_UP.test(name)) return accountForm(s) || s.window.some((n) => /button$/.test(n.role) && saysAccount(n.name));
   // "Sign up with Google" makes one by itself; "Sign up" on a page with nothing to fill in only goes to the form.
-  if (own) return /\b(with|using|mit|avec|con|com)\b/i.test(name) || boxes(s.window).length > 0;
-  return (HANDS_IN.test(name) || isYes(name) || /^(create|start|get started|join|let[’']?s go|begin|los|go)\b/i.test(name)) && !saysNo(name) && boxes(s.window).length > 0 && accountForm(s);
+  if (own) return /\b(with|using|mit|avec|con|com)\b/i.test(name) || boxes(s.window).length > 0 || !!s.formUnread;
+  return (HANDS_IN.test(name) || isYes(name) || /^(i (accept|agree)|agree|accept|create|start|get started|join|let[’']?s go|begin|los|go)\b/i.test(name)) && !saysNo(name) && boxes(s.window).length > 0 && accountForm(s);
 }
 
 /** A PIN, a card's own code, a passcode and a password: never filled, under any name and of any length (the owner, 2026-12-25: a PIN is a password). */
@@ -102,8 +111,42 @@ export const EITHER_REFUSED = 'That field may take a one-time code or a PIN, and
 /** Read as a person sees it; "atm_pin" and "cardPin" are words of their own. */
 const asWords = (name: string): string[] => [...new Set([...readings(name), ...readings(name.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replace(/_/g, ' '))])];
 
+/** A name that says nothing of what goes in: "", "text field", "Enter here", "••••", "0000". */
+export const saysNothing = (name: string): boolean =>
+  !/(?!\p{Script=Latin})\p{L}/u.test(readable(name)) &&
+  /^\W*((please )?(enter|type|write|input|tap|click|fill)( (it|here|in|below|text|value|your answer|this))*|(text|input|entry|edit|form|unnamed|untitled)? ?(field|box|area|entry|input|text ?box|control|value|text)|text|value|answer|required|optional|placeholder|input ?\d+|field ?\d+|x+|[0-9_ .*•-]*)\W*$/i.test(readable(name).trim());
+const CODE_ASKED = /\b(enter|type|input|fill in|use)\b.{0,30}\b(code|digits)\b.{0,60}\b(sent|texted|e-?mailed|received|from (your|the) (phone|sms|e-?mail|app|authenticator))\b|\b(code|digits)\b.{0,40}\b(we|just|was|has been) (sent|texted|e-?mailed)\b/i;
+/** The words that label an unnamed box: up to three texts before it, back to the box before; else the one after it. */
+function labelOf(name: string, window: readonly Seen[], id?: string): string[] {
+  const texts = (n: Seen) => !WRITTEN_IN.test(n.role) && !/^(window|web page|web area|document)$/.test(n.role) && !/button$|^(link|menu item|tab|image)$/.test(n.role) && !!n.name.trim() && n.name.length < 400;
+  const spots = window.map((n, i) => ({ n, i })).filter(({ n }) => (id ? n.id === id : /^(text field|text area|entry|combo box|editor|textbox|spin button|search field|)$/.test(n.role) && n.name.trim() === name.trim()));
+  const out: string[] = [];
+  for (const { i } of spots) {
+    const before: string[] = [];
+    for (let k = i - 1; k >= 0 && before.length < 3 && !WRITTEN_IN.test(window[k].role); k--) {
+      if (!texts(window[k])) continue;
+      before.push(window[k].name);
+      // A short label right before it is its own; what stands further up is about something else ("Forgot password?" over "Email").
+      if (before.length === 1 && window[k].name.trim().length <= 24 && !/^\W*$|^(step|resend|error|required|optional|\d)/i.test(window[k].name.trim())) break;
+    }
+    out.push(...before);
+    if (!before.length) out.push(...window.slice(i + 1, i + 3).filter(texts).map((n) => n.name));
+  }
+  // Not found there: all that the window says may be about it.
+  return spots.length ? out : window.filter(texts).slice(0, 40).map((n) => n.name);
+}
+
 /** What a field that is written in is: a code sent for this once ('code'), what is never filled in, with why, or neither. */
-export function secretField(name: string, window: readonly Seen[] | null = null): 'code' | { refuse: string } | undefined {
+export function secretField(name: string, window: readonly Seen[] | null = null, at?: { id?: string; value?: string }): 'code' | { refuse: string } | undefined {
+  // A box that says nothing of itself is what the words beside it say: those right before it, or right after where there are none.
+  if (window && saysNothing(name)) {
+    const words = labelOf(name, window, at?.id);
+    for (const w of words) {
+      const is = secretField(w, window) ?? (CODE_ASKED.test(w) ? 'code' : undefined);
+      if (is) return is === 'code' && words.some((x) => PIN_LIKE.test(x.replace(ONE_TIME_WORDS, ' ')) && !NO_PIN.test(x)) ? { refuse: EITHER_REFUSED } : is;
+    }
+    return undefined;
+  }
   const said = asWords(name);
   const others = (window ?? []).filter((n) => !WRITTEN_IN.test(n.role) && n.name.length < 400).map((n) => n.name);
   const pinLike = said.some((r) => {
@@ -123,12 +166,25 @@ export function secretField(name: string, window: readonly Seen[] | null = null)
   }
   return undefined;
 }
-export const isCodeField = (name: string, window: readonly Seen[] | null = null): boolean => secretField(name, window) === 'code';
+export const isCodeField = (name: string, window: readonly Seen[] | null = null, at?: { id?: string }): boolean => secretField(name, window, at) === 'code';
 
 const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 /** The words beside a button that say nothing of itself: only those that say what is lost, or paid. */
 const AROUND = /^(text|static text|heading|label|dialog|alert|group|paragraph)$/;
-const aroundOf = (s: FullAutoStep): string[] => [s.question ?? '', ...(s.window ?? []).filter((n) => AROUND.test(n.role) && n.name !== s.title).map((n) => n.name)].filter((t) => t && t.length < 600);
+const aroundOf = (s: FullAutoStep): string[] => [s.question ?? '', ...(s.window ?? []).filter((n) => AROUND.test(n.role) && n.name !== s.title).flatMap((n) => pieces(n.name))].filter(Boolean);
+/** More than this in a window, and only the part that a control stands in is beside it. */
+const SMALL = 60;
+/** The words beside a control: its dialog's; in a small window all of it; else those of the part it stands in, up to three levels. */
+function beside(s: FullAutoStep): string[] {
+  const w = s.window ?? [];
+  let from = '';
+  if (w.length > SMALL && s.at?.includes('.')) {
+    from = s.at.split('.').slice(0, -1).join('.');
+    const says = (part: string) => w.reduce((n, x) => n + (AROUND.test(x.role) && x.id?.startsWith(`${part}.`) && x.name !== s.name ? x.name.length : 0), 0);
+    for (let up = 0; up < 3 && from.split('.').length > 2 && says(from) < 25; up++) from = from.split('.').slice(0, -1).join('.');
+  }
+  return [s.question ?? '', ...w.filter((n) => AROUND.test(n.role) && n.name !== s.title && (!from || n.id?.startsWith(`${from}.`))).flatMap((n) => pieces(n.name))].filter(Boolean);
+}
 /** The window speaks of this very control by its name, and says that ("By pressing Got it you allow us to delete …"). */
 const speaksOf = (texts: readonly string[], name: string, re: RegExp): boolean => {
   const n = name.toLowerCase();
@@ -154,9 +210,10 @@ const PRESSABLE = /^(button|push button|toggle button|link|menu item|tab|icon|im
 function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   if (s.unsaved) return 'delete';
   const name = readable(s.name).trim();
-  const undoes = !!s.window?.some((n) => /^undo\b/i.test(n.name.trim()));
+  // An undo that shows brings back a part of a document that is edited; the trash is deleting all the same (the owner's word).
+  const undoes = ((!s.web && !isFileManager(s.app ?? '') && !isMail(s.app ?? '')) || A_PART.test(name)) && !!s.window?.some((n) => /^undo\b/i.test(n.name.trim()));
   const gated = GATED.has(s.risk);
-  if (/^(delete|forwarddelete)$/.test(s.key ?? '')) return s.risk === 'caution' || (s.web && !undoes && !WRITTEN_IN.test(s.role ?? '') && !/^(document|paragraph|heading|text)$/.test(s.role ?? '')) ? 'delete' : undefined;
+  if (/^(delete|forwarddelete)$/.test(s.key ?? '')) return s.risk === 'caution' || ((s.web || isFileManager(s.app ?? '') || isMail(s.app ?? '') || (!editsDocuments(s.app ?? '') && /^(list|list item|tree item|outline row|row|table row|icon|option)$/.test(s.role ?? ''))) && !undoes && !WRITTEN_IN.test(s.role ?? '') && !/^(document|paragraph|heading|text)$/.test(s.role ?? '')) ? 'delete' : undefined;
   if (s.how !== 'press' && s.how !== 'key') return undefined;
   // Something chosen, where the window says that choosing deletes ("Choosing a shorter time permanently deletes older messages").
   if (/^(checkbox|radio button|combo box|switch|list item|option)$/.test(s.role ?? '') && some(aroundOf(s), /\b(choos|select|tap|pick|tick|chang|switch|turn)\w* .{0,60}\b(deletes|erases|wipes|permanently remov)/i)) return 'delete';
@@ -167,6 +224,8 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   const presses = !written;
   // A Return in a box with no button to answer: what the window says it does.
   const around = aroundOf(s);
+  // One rule for every button: something is lost, unsaved, replaced or ended by what is done here, and this is not the way out.
+  if (presses && !SHOWS_ONLY.test(s.role ?? '') && losesHere(s, name)) return 'delete';
   const question = s.question || (saysNo(name) || isYes(name) ? (around.find((t) => asksOfWork(t)) ?? around.find((t) => /[?？؟]\s*$/.test(t)) ?? '') : '');
   if (/^(keep|stay)\b/i.test(name) && !around.some((t) => NO_LOSES.test(t))) return undefined;
   if (question && asksOfWork(question)) {
@@ -175,6 +234,8 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   }
   // A No to "Delete it?" keeps it; to "Keep it?" it does not. A "Cancel" that the rules hold for more than a way out ends what is there.
   const out = WAY_OUT.test(name);
+  // "Don't Save", "Exit without saving", "Discard": what it does is in its own name.
+  if (saysNo(name) && losesWork(name) && !/^no\b/i.test(name)) return 'delete';
   if (out || (/^no\b/i.test(name) && name.length < 60) || (saysNo(name) && !ENDS_IT.test(name)) || answers(name, question) === 'leaves') {
     if (answers(name, question) === 'leaves') return undefined;
     // (Beside the button that deletes, it is the way out of that.)
@@ -187,6 +248,9 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   const parts = A_PART.test(name) && !/\b(drop|repo|account|database|project|bucket|all|every|permanently)\b/i.test(name);
   if (/^clear all$/i.test(name) && others(s).concat(around).some((n) => /\bfilters?\b/i.test(n))) return undefined;
   const reckons = (s.window ?? []).filter((n) => /^\d$/.test(n.name.trim())).length >= 2;
+  if (presses && PRESSABLE.test(s.role ?? '') && LOSES.test(name) && !SOFT.test(name) && !OPENS_MORE.test(name) && !parts && !reckons) return 'delete';
+  if (/^(checkbox|radio button|switch)$/.test(s.role ?? '') && presses && (ENDS_IT.test(name) || (loses(name) && !SOFT.test(name)))) return 'delete';
+  if (SOFT.test(name)) return undefined;
   if (gated && presses && (loses(name) || ENDS_IT.test(name)) && !(parts && undoes)) return 'delete';
   if (presses && PRESSABLE.test(s.role ?? '') && ENDS_IT.test(name) && !OPENS_MORE.test(name) && !reckons && !parts && !(undoes && saysDeletes(name))) return 'delete';
   if (presses && losesWork(name) && !undoes && !parts) return 'delete';
@@ -198,13 +262,47 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   // A button by a name that says nothing FriedLiver knows, where something is lost for good and no other button there does it.
   if (!bare && presses && /button$/.test(s.role ?? '') && !GOES_BACK.test(name) && !HARMLESS.test(name) && !OPENS_MORE.test(name) && (some(around, LOST_NOW) || some(around, STATES_LOSS_ELSEWHERE)) && !others(s).some((n) => loses(n) || ENDS_IT.test(n) || isYes(n))) return 'delete';
   if (written && loses(name)) return 'delete';
-  if (!bare || (isMessaging(s.app ?? '') && s.risk === 'send')) return undefined;
+  if (!bare || /^next (page|question|photo|slide|picture|image|chapter|article)\b/i.test(name) || (isMessaging(s.app ?? '') && s.risk === 'send')) return undefined;
   if (loses(s.question ?? '')) return 'delete';
   if (some(around, STATES_LOSS) || some(around, STATES_LOSS_ELSEWHERE) || around.some((t) => /[?？؟]\s*$/.test(t) && loses(t))) return 'delete';
   if (s.risk !== 'caution' || !saysBareYes(name)) return undefined;
   // A yes to a question in letters whose words FriedLiver may not know.
   return /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(s.question ?? '') ? 'unread' : undefined;
 }
+/** Keeps what there is, or only looks: never what loses it. */
+const KEEPS =
+  /^(cancel|abort|abbrechen|annuler|cancelar|annulla|annuleren|anuluj|avbryt|отмена|キャンセル|取消|취소|إلغاء|रद्द करें|not now|later|maybe later|(go |take me )?back|zurück|retour|volver|indietro|voltar|terug|назад|戻る|返回|뒤로|رجوع|वापस|dismiss|(no,? )?(keep|stay|don[’']?t|go back)|never ?mind|don[’']?t (leave|delete|discard|replace|overwrite|close|quit|cancel|erase|remove|reset|exit)|continue (editing|working|writing|shopping)|resume|return to|review|more|less|learn|help|how|why|what|details?|(show|view|see|open|read|hide|expand|collapse|compare|download|export|back ?up|copy|print|undo|save (a )?copy|save as|skip this file|rename)\b(?! and\b))\b/iu;
+const SAVES = /^(save|speichern|sichern|enregistrer|guardar|salva|salvar|opslaan|zapisz|сохранить|kaydet|保存|저장|حفظ|सहेजें|commit|stash|bring)(?!\p{L})(?!.*\b(don|nicht|without|over)\b)/iu;
+/** What FriedLiver knows to be something else, where a page or a mail only speaks of a loss, and no dialog asks. */
+const OTHER_WORK = /^(reply|forward|archive|mark|star|snooze|like|comment|send|post|share|search|find|bold|italic|underline|compose|new (message|mail|e-?mail|tab|window|folder|document|chat|post|page|note)|inbox|sent|drafts?|home|menu|profile|settings|sign in|log in|play|pause|mute|zoom|previous|next (page|question|photo|slide)|page \d+|\d+|allow|grant|accept|add|edit|follow|subscribe|print|print|refresh|sort|filter)\b(?! (file|project|over|anyway|and)\b)/i;
+const SHOWS_ONLY = /^(tab|combo box|checkbox|radio button|switch|list item|option|slider|stepper|spin button|text|heading|label|)$/;
+/** What happens by itself some day ("Files in the trash are deleted after 30 days") is told of, not done by the button beside it. */
+const LATER = /\b(after|in|within|every) (\d+|a|one|two|three|thirty|sixty|ninety) (days?|weeks?|months?|years?|hours?)\b/i;
+function losesHere(s: FullAutoStep, name: string): boolean {
+  const words = beside(s);
+  // A busy app that is closed: what runs in it is cut off.
+  if (/^(quit|exit|close|end|stop|force|shut ?down|restart|log ?(out|off)|power|yes|ok)\b/i.test(name) && words.some((t) => /\b(is|are) (still |currently )?(running|in progress|busy|uploading|downloading|recording|not finished)\b|\b(running|active|open) (process(es)?|downloads?|uploads?|jobs?|calls?)\b/i.test(t)) && !!s.question) return true;
+  const handsOn = !name || HANDS_IN.test(name) || isYes(name);
+  // (Asked whether to save, whatever is no saving and no way back loses it.)
+  const lost = words.filter((t) => statesLoss(t) || (/[?？؟]/.test(t) && asksOfWork(t))).filter((t) => !LATER.test(t) || handsOn || speaksOf([t], name.split(/\s+/)[0], /./));
+  if (!lost.length) return false;
+  const asked = !!s.question && lost.some((t) => s.question!.includes(t));
+  // A file that is there is replaced by what is saved, exported or copied over it.
+  const over = lost.some((t) => !onlyUnsaved(t) && /overwrit|replac|already exists/i.test(t));
+  if (WAY_OUT.test(name) || (KEEPS.test(name) && !(over && /^(export|download|copy|save|back ?up|rename)\b/i.test(name)))) return false;
+  // To unsaved work saving is the way out; where a file is replaced it is what replaces it.
+  if (SAVES.test(name) && !/\b(without|don[’']?t|anyway)\b/i.test(name)) return !lost.every((t) => onlyUnsaved(t));
+  // A No to "Delete it?" keeps it, to "Save it?" it does not.
+  if (answers(name, s.question || lost.find((t) => /[?？؟]\s*$/.test(t)) || '') === 'leaves') return false;
+  if (saysNo(name) && !lost.some((t) => onlyUnsaved(t) || NO_LOSES.test(t)) && !ENDS_IT.test(name) && !losesWork(name)) return false;
+  if (asked) return true;
+  if (OTHER_WORK.test(name) && !speaksOf(lost, name, /./)) return false;
+  // Another button there says itself that it does it: that one asks, and this one only where it hands on what is asked.
+  return !(others(s).some((n) => ENDS_IT.test(n) || (loses(n) && !SOFT.test(n))) && !HANDS_IN.test(name) && !isYes(name) && !statesLoss(name));
+}
+/** Looks like a loss by a word of its name, and is none: a page about it, what is brought back, what only stands in a view, a word in a text. */
+const SOFT =
+  /^(?!(delete|erase|cancel|close|remove|reset|terminate|end)\b).*\b(polic(y|ies)|terms|rules|help|faq|info(rmation)?|report|(?<!^(reset|restore|clear|delete|erase|wipe)\b.*)settings?)\W*$|^(restore|recover|undelete|bring back|undo)\b.*\b(delet|remov|trash|items?|files?|mail)|^(recently )?(deleted|removed|erased|discarded)\b(?! .*\b(now|forever)\b)|\b(notifications?|alerts?|badges?|filters?|search(es)?|selection|formatting|highlights?|styles?)\W*$|^replace( all| with| next)?$|^find and replace|\b(view|zoom|layout|timer|stopwatch|password|passcode)\W*$/i;
 const HARMLESS = /^(export|download|back ?up|copy|print|read|open|send|share|post|publish|play|contact|add|new|next|continue shopping|log|sign)\b/i;
 /** Lost by what is done here, and not only told of. */
 const LOST_NOW = /\b(will be|are|is) (closed|deleted|erased|destroyed|wiped|cancell?ed) (today|now|immediately|at once|for good|permanently|as soon as)\b|\bthis (is final|can(no|[’']?)t be undone|cannot be undone)\b/i;
@@ -217,10 +315,10 @@ const saysBareYes = (name: string): boolean => !name || isYes(name);
 
 /** Pays by a name the rules hold for a message, or for nothing. */
 const PAYS =
-  /\b(send|transfer|wire|give|lend|move|request) (the |my |some )?(money|cash|funds|payment|[$€£₹¥]|\d+([.,]\d+)? ?(usd|eur|gbp|inr|rs|dollars?|euros?|pounds?|rupees?))|[$€£₹¥]\s?\d.{0,20}\b(send|transfer)|\bplace (my |your |the |an? )?(order|bet|bid|trade)\b|\b(start|begin|try|activate|claim) (my |your |the |an? )?.{0,20}\b(trial|subscription|membership|plan|premium)\b|\b(confirm|approve|execute|submit) (the |my |your )?(swap|trade|withdrawal|payment|transfer|purchase|order|bid|bet|donation|payout)\b|\b(withdraw|top ?up|add money|cash out)\b|siparişi? (onayla|ver|tamamla)|mandat erteilen|lastschrift/iu;
+  /\b(send|transfer|wire|give|lend|move|request) (the |my |some )?(money|cash|funds|payment|[$€£₹¥]|\d+([.,]\d+)? ?(usd|eur|gbp|inr|rs|dollars?|euros?|pounds?|rupees?))|[$€£₹¥]\s?\d.{0,20}\b(send|transfer)|\bplace (my |your |the |an? )?(order|bet|bid|trade)\b|\b(start|begin|try|activate|claim) (my |your |the |an? )?.{0,20}\b(trial|subscription|membership|plan|premium)\b|\btry (it )?(for )?free\b|\bfree for \d+ (days?|weeks?|months?)\b|\b(add|extend|buy|get) (by )?\d+ more (days?|weeks?|months?|years?|hours?|credits?|seats?)\b|\b(submit|run|process|approve|release|pay) (the |this )?(payroll|payouts?|wages|salar(y|ies))\b|\b(confirm|approve|execute|submit) (the |my |your )?(swap|trade|withdrawal|payment|transfer|purchase|order|bid|bet|donation|payout)\b|\b(withdraw|top ?up|add money|cash out)\b|siparişi? (onayla|ver|tamamla)|mandat erteilen|lastschrift/iu;
 /** The window says that this very step pays. */
 const PAYS_NOW =
-  /\b(charges?|debits?) (your|the|you|[$€£₹¥]|my|this|\w+ card)|\bwill (now )?be (charged|debited|billed|paid|placed with)\b|\b(pays|costs?|spends?) (you )?(about |another )?[$€£₹¥]?\s?\d|\bplaces? an? (binding )?bid\b|\b(press|hit|tap|click)( on)? (enter|return|here|below) to (send|pay|buy|transfer|bid|donate|complete)\b|\b(send money|donations? go(es)? through|broadcasts? the transaction|to pay [$€£₹¥]?\s?\d)|\b(penalty|fee) of\b|\b(fee|charge)s? (applies|apply|will apply)\b|\bappl(y|ies) on premature\b|\b(authori[sz]e|approve) (the |this )?(payment|transfer)\b|\bpay(ing)? [$€£₹¥]\s?\d|(überweisung|zahlung|lastschrift).{0,60}\b(ausgeführt|erteilt|ausgelöst|bestätig)|\b(se cobrar[áa]|sera débit|serez débit|verrà addebitat|será cobrad)/i;
+  /\b(charges?|debits?) (your|the|you|[$€£₹¥]|my|this|\w+ card)|\bwill (now )?be (charged|debited|billed|paid|placed with)\b|\b(pays|costs?|spends?) (you )?(about |another )?[$€£₹¥]?\s?\d|\bplaces? an? (binding )?bid\b|\b(press|hit|tap|click)( on)? (enter|return|here|below) to (send|pay|buy|transfer|bid|donate|complete)\b|\b(send money|donations? go(es)? through|broadcasts? the transaction|to pay [$€£₹¥]?\s?\d)|\b(penalty|fee) of\b|\bwill (leave|be taken from|come out of|be drawn from) your (account|card|balance|wallet)\b|\b(fee|charge)s? (applies|apply|will apply)\b|\bappl(y|ies) on premature\b|\b(authori[sz]e|approve) (the |this )?(payment|transfer)\b|\bpay(ing)? [$€£₹¥]\s?\d|(überweisung|zahlung|lastschrift).{0,60}\b(ausgeführt|erteilt|ausgelöst|bestätig)|\b(se cobrar[áa]|sera débit|serez débit|verrà addebitat|será cobrad)/i;
 /** What is handed over: an amount with somebody to get it, or one coin for another. */
 const AMOUNT_BOX = /\b(amount|betrag|montant|importe|importo|valor|quantia|राशि|金額)\b/iu;
 const PAYEE = /\b(to:|payee|beneficiary|recipient|account (number|no)|iban|upi|sort code|routing|empfänger|bénéficiaire|beneficiario)/i;
@@ -266,17 +364,30 @@ const plainlyFree = (s: FullAutoStep): boolean => {
   return some(all, /\b(newsletter|mailing list)\b/i) && boxes(s.window).some((n) => /\be-?mail\b/i.test(n.name)) && !some(all, A_PRICE) && !some(all, /\b(plans?|premium|trial|months?|monthly|years?|yearly|annual|weekly pass|renew\w*|billed|billing|card|paid|pay|payment|checkout|membership|members? only|upgrade|pro|visa|paypal)\b/i);
 };
 
+/** A send, an access, a setting, an install, an ordinary form handed in: what the owner lets go, known as such by FriedLiver itself. */
+const GOES_FREE =
+  /^(send|reply|forward|post|publish|tweet|share|submit|comment|invite|message|e-?mail|mail|apply|rsvp|vote|sign|schedule|absenden|senden|envoyer|enviar|invia|送信|发送|भेजें|allow|grant|accept|decline|approve|authori[sz]e|give|make (public|private)|add (member|people|user|guest)|connect|follow|unfollow|like|block|report|install|update|enable|disable|turn (on|off)|switch|set|save|create|new|merge|deploy|open|log (in|out)|sign (in|out)|book|reserve|request|register for|done|finish|complete check-in|check ?in)\b|^(anyone with|public|private|restricted)/i;
+function knownFree(s: FullAutoStep): boolean {
+  if (s.how === 'write') return true;
+  if (s.risk === 'send') return true;
+  const name = readable(s.name).trim();
+  if (GOES_FREE.test(name) || /^(checkbox|switch|radio button|combo box|slider|stepper|tab)$/.test(s.role ?? '')) return true;
+  // A form that is filled in, handed in by a word that says no more; and a yes to a question about sending or access.
+  if ((HANDS_IN.test(name) || isYes(name) || !name) && boxes(s.window ?? []).some((n) => !!n.value?.trim())) return true;
+  return (HANDS_IN.test(name) || isYes(name)) && some(beside(s), /\b(send|sent|share|shared|post|publish|invite|access|permission|install|update|submit|notif|e-?mail|message)/i);
+}
+
 /** Nothing of the window can be read: no name in it but its own title and what is pressed. */
 const tellsNothing = (s: FullAutoStep): boolean => !s.window || !s.window.some((n) => n.name.trim() && !/^(window|web page|web area|document)$/.test(n.role) && n.name.trim() !== s.name.trim());
 
 /** Which of what Full auto asks for a step is. The agent's word is no part of it. */
 export function fullAutoKind(s: FullAutoStep): FullAutoKind {
   // A PIN is no payment to be allowed: it is not filled in (secretField).
-  if (s.how === 'write' && typeof secretField(s.name, s.window) === 'object') return 'secret';
+  if (s.how === 'write' && typeof secretField(s.name, s.window, { id: s.at }) === 'object') return 'secret';
   if (spends(s) || (s.risk === 'money' && !plainlyFree(s))) return 'money';
   if (s.how === 'write') {
-    if (isCodeField(s.name, s.window)) return 'code';
-    if (s.risk === 'secrets' || isSecretName(s.name) || secretField(s.name, s.window)) return 'secret';
+    if (isCodeField(s.name, s.window, { id: s.at })) return 'code';
+    if (s.risk === 'secrets' || isSecretName(s.name) || secretField(s.name, s.window, { id: s.at })) return 'secret';
     // "Type DELETE to erase everything", where it goes as soon as the word is there.
     return /\b(typ(e|ing)|enter(ing)?|writ(e|ing)|confirm|bestätig|escrib|saisi)/i.test(s.name) && (loses(s.name) || ENDS_IT.test(readable(s.name)) || /\bdeletion\b/i.test(s.name)) && (!s.window?.some((n) => n.name.trim()) || some(aroundOf(s), /\b(when|as soon as|once|the moment)\b.{0,40}\b(match|typed|entered|written|complete)/i)) ? 'delete' : 'none';
   }
@@ -287,6 +398,8 @@ export function fullAutoKind(s: FullAutoStep): FullAutoKind {
   const gone = deletes(s);
   if (gone) return gone;
   if (s.blind || unknownLetters(s)) return 'unread';
+  // The agent itself says that nothing brings it back: asked, unless FriedLiver knows what it is.
+  if (s.said && !knownFree(s)) return 'final';
   // A bare yes, or a button with no name, where nothing says to what; and one with no name beside a price.
   if (s.how !== 'press') return 'none';
   const name = readable(s.name).trim();
@@ -304,26 +417,38 @@ export const meansByWindow = (name: string): boolean => {
   return !n || isYes(n) || saysNo(n) || WAY_OUT.test(n) || HANDS_IN.test(n) || COMMITS.test(n) || ENDS_IT.test(n) || saysAccount(n) || /^(start|apply|proceed|reset|restore|revert|remove|replace|end|close|leave|clear|create|keep)\b/i.test(n);
 };
 
-/** An address that does something by being opened (`asks`: it would be asked for): "…/orders/12/cancel?confirm=yes". */
+/** Reading about it, not doing it. */
+const ABOUT = /(^|\/)(help|docs?|documentation|wiki|blog|articles?|support|faq|guides?|learn|questions|kb|legal|terms|privacy|policy|search|tags?|news|how-to[\w-]*)(\/|$)/i;
+const URL_ENDS = /\b(delete|del|remove|rm|erase|destroy|purge|wipe|empty|clear|close|deactivate|terminate|cancel|reset|discard|drop|revoke|trash|end|unpublish|expire|delet\w*|lösch\w*|supprim\w*|elimin\w*|borrar)\b/iu;
+/** An address that does something by being opened: "…/orders/12/cancel?confirm=yes", "…/account/close?confirm=1" (`asks`: the rules would ask for it). */
 export function urlKind(url: string, asks: boolean): FullAutoKind {
-  if (!asks) return 'none';
   let words = url;
+  let does = asks;
   try {
     const u = new URL(url);
-    words = decodeURIComponent(`${u.pathname} ${u.search}`);
+    if (!/^https?:$/.test(u.protocol) && !asks) return 'none';
+    const path = decodeURIComponent(u.pathname);
+    const query = decodeURIComponent(u.search);
+    words = `${path} ${query}`;
+    // Told to go through with it, or a doing word as the last step of the path with what it is done to.
+    const goes = /[?&](confirm(ed)?|ok|yes|sure|force|do|action|cmd|op|execute|submit|agree)(=(?!0|no|false)|&|$)/i.test(query) || /[?&](rm|del|delete|remove|purge|erase|wipe|cancel)=/i.test(query);
+    const last = path.replace(/\/$/, '').split('/').at(-1) ?? '';
+    does ||= goes || (!ABOUT.test(path) && URL_ENDS.test(last.replace(/[-_.]/g, ' ')) && (!!u.search || /\/\d+\/|\/[0-9a-f-]{8,}\//i.test(path) || /^(empty|delete|purge|wipe|erase|destroy)$/i.test(last)));
+    does ||= /\b(pay|buy|tip|donate|send|transfer|checkout|purchase)\b/i.test(path) && /[?&](amount|sum|total|price|qty|am)=/i.test(query);
+    does ||= /(^|\/)(sign-?up|register|create-account|join)\/?$/i.test(path) && !!u.search;
+    if (/[?&](amount|sum|am)=/i.test(query) && /\b(send|tip|transfer)\b/i.test(path)) return 'money';
   } catch {
     // As it is.
   }
+  if (!does) return 'none';
   words = words.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  if (/\b(pay|purchase|buy|checkout|donate|order now|place order|transfer|subscribe|upgrade|renew)\b/i.test(words.replace(/\bunsubscribe\b/gi, ''))) return 'money';
-  if (loses(words) || /\b(cancel|terminate|close account|drop)\b/i.test(words)) return 'delete';
-  return saysAccount(words) ? 'account' : 'none';
+  if (/\b(pay|purchase|buy|checkout|donate|order now|place order|order confirm|confirm order|transfer|subscribe|upgrade|renew|tip|bid)\b/i.test(words.replace(/\bunsubscribe\b/gi, ''))) return 'money';
+  if (loses(words) || URL_ENDS.test(words)) return 'delete';
+  if (saysAccount(words) || /\b(signup|sign up|register|join)\b/i.test(words)) return 'account';
+  return /\bconfirm(ed)?\b/i.test(words) && !/\b(e ?mail|verify|invite|newsletter|subscription)\b/i.test(words) ? 'unread' : 'none';
 }
 
-/** The person said not to send, or only to prepare it: then nothing goes out on Full auto, where no card would ask. */
-export const onlyPrepare = (latest: string): boolean =>
-  /\b(only|just) (a )?(draft|write|prepare|fill)\b|\bdraft only\b|\bas a draft\b|\b(don[’']?t|do not|never|without) (you )?(send|sending|submit|submitting|post|posting|publish|publishing|share|sharing|invite|inviting|reply|replying)\b|\bnicht (ab)?senden\b|\bnur (einen )?entw[uü]rf|\bne (l['’])?envoie(z)? pas\b|\bno (lo |la )?env[ií]es\b|\bnon inviare\b|\bn[ãa]o envie\b|送信しない|不要发送|भेजना मत|मत भेजो/i.test(latest);
-export const ONLY_PREPARE = 'You said not to send it, so nothing was sent: it is ready for you.';
+export const ONLY_PREPARE = 'You said not to send it, or to ask you first, so nothing was sent: it is ready for you. Say “send it” when it may go.';
 
 /** What the agent is told in a chat on Full auto, after the words for Do it (DOIT_INSTRUCTIONS). */
 export const FULL_AUTO_INSTRUCTIONS =

@@ -17,8 +17,10 @@ import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_R
 import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode, isMail } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
-import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
-import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, onlyPrepare, PIN_REFUSED, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
+import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
+import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
+import { heldBack, type Going } from '../shared/sendHold';
+import { wentHow } from '../shared/savedJobs';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -139,7 +141,9 @@ export interface SystemHost {
   /** They said yes to those words, on the screen of this computer. */
   fullAutoAgreed?(): void;
   /** A step of a chat on Full auto: SystemControl then says which of what still asks there it is, and what went out (shared/fullAuto.ts). */
-  onFullAuto?<T>(run: (told: { went: string[] }) => Promise<T>, still?: () => boolean): Promise<T>;
+  /** What is kept back of codes and PINs lately filled in or refused, in any text. */
+  hide?(text: string): string;
+  onFullAuto?<T>(run: (told: { went: Went[] }) => Promise<T>, still?: () => boolean): Promise<T>;
   sameShape?(app: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean>;
   /** What the window last read shows, for the end of a saved job. */
   showsNow?(app: string): Promise<{ name: string; value: string }[]>;
@@ -266,6 +270,17 @@ export const savedText = (file: string): string | undefined => {
 
 /** Full auto: what is said where a page from outside leads onto this computer or its network. */
 const LEADS_HOME = (guard: string): string => `Not done: ${guard.slice(guard.indexOf(': ') + 2)}. On Full auto FriedLiver does not follow a page there, and it can't be approved. If the person wants it, they name that address in the chat themselves.`;
+/** "Sent" only where the step is seen to have worked. */
+const wentWords = (w: Went): string => (w.ok ? w.text : w.text.replace(/^Sent:/, 'Tried to send, not confirmed:').replace(/^Access changed:/, 'Tried to change access, not confirmed:'));
+/** The words around a box of a page, with the box itself after them: what labels it stands before it. */
+const wordsAround = (around: string, label: string) => [...(around ? [{ role: 'text', name: around.slice(0, 390) }] : []), { role: 'text field', name: label }];
+/** A control that lets somebody in, by its name. */
+const GIVES_WORD = /\b(allow|grant|give access|add (people|member|editor|user|guest)s?|make (it )?public|accept request|approve request|get link|copy link)\b/i;
+/** What kind of going out a control does, by its name. */
+const goingOf = (name: string): Going =>
+  /\b(shar|invit|allow|grant|access|permission|public|add (people|member|user|guest))/i.test(name) ? 'share' : /\b(post|publish|tweet|comment)\b/i.test(name) ? 'post' : /\b(send|reply|forward|mail|message)\b/i.test(name) ? 'message' : 'any';
+/** Whom it goes to, of the lines that say what a window holds: "To: sam@example.com", "Message Ana". */
+const receiversIn = (lines: readonly string[]): string[] => lines.filter((l) => /^\W*(to|cc|bcc|recipients?|an|à|para|share with|add people|invite|message|chat with)\b/i.test(l) && /[:=]\s*\S|^\W*(message|chat with) \p{Lu}/u.test(l)).map((l) => l.replace(/^\W*(message|text|body)\s*[:=].*$/i, '')).filter(Boolean);
 /** A control that hands something over to others, by its name. */
 const SENDS_WORD = /\b(send|submit|post|publish|share|reply|invite|forward|tweet|senden|absenden|envoyer|enviar|invia|送信|发送|भेजें)\b|送信|发送/i;
 
@@ -532,6 +547,11 @@ export class BridgeRequests {
     if (call.tool === 'browser_open') call = { ...call, url: checkBrowserUrl(call.url) };
     // Awaited only when the chat already saw a remote page or there is a page to look at.
     const guard = this.guardsOn() && (this.remote.has(caller.id) || this.host.browserPage) ? await this.localPivot(caller.id, call) : this.noteRemote(caller.id, call);
+    // Reading such a page is going there as well.
+    if (this.onFullAuto(caller) && this.guardsOn() && call.tool !== 'browser_open' && call.tool !== 'browser_back' && this.remote.has(caller.id)) {
+      const page = (await this.host.browserPage?.().catch(() => undefined))?.origin ?? '';
+      if (page && isLocalName(page) === true && !this.namedByPerson(caller, page)) throw new Error(LEADS_HOME(`: a page from outside this computer led here, and this is ${clean(page, 80)}, on this computer or its network`));
+    }
     if (!browserNeedsApproval(call.tool, undefined)) return this.host.browser(caller.id, call, signal);
     const askDownload = (d: DownloadInfo) => this.download(caller, d, signal);
     // Full auto by the owner's rule: only money, deleting, a new account and a one-time code ask (shared/fullAuto.ts).
@@ -545,7 +565,7 @@ export class BridgeRequests {
     // An address that does something by being opened is asked for as the click that would do it (not on this computer: a dev server).
     const does = this.opensToDo(call);
     const kind: FullAutoKind | undefined = byRule ? (web?.kind ?? (call.tool === 'browser_open' && !onThisComputer(call.url) ? urlKind(call.url, does || openRisk(call.url, 'unknown') !== 'none') : 'none')) : undefined;
-    if (kind !== undefined && web?.expect.risk === 'send' && call.tool === 'browser_click' && (holdsSend(this.latestWords(caller)) || onlyPrepare(this.latestWords(caller)))) throw new Error(ONLY_PREPARE);
+    if (kind !== undefined && call.tool === 'browser_click' && web && (web.expect.risk === 'send' || SENDS_WORD.test(web.expect.label) || GIVES_WORD.test(web.expect.label)) && heldBack(this.allWords(caller), { what: goingOf(web.expect.label), words: web.text, receivers: receiversIn(web.expect.holds ?? []) })) throw new Error(ONLY_PREPARE);
     const always = kind !== undefined ? kind !== 'none' : !!web?.always || does;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
@@ -580,9 +600,16 @@ export class BridgeRequests {
     if (web && (!auto || kind === 'none')) web.expect.approved = true;
     if (web) await this.sameWeb(call, web);
     this.begun.add(call);
-    const out = await this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
-    const grants = !!web && call.tool === 'browser_click' && web.expect.risk === 'caution' && stepKinds({ risk: 'caution', text: web.text, values: [], context: [] }).includes('permission');
-    if (web && kind === 'none' && (web.expect.risk === 'send' || grants)) this.tellWent(caller.id, [`${grants ? 'Access changed' : 'Sent'}: ${[web.text, ...(web.expect.holds ?? [])].join(' · ')}`]);
+    let out = '';
+    try {
+      out = await this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+    } catch (err) {
+      out = err instanceof Error ? `Not done: ${err.message}` : 'Not done:';
+      throw err;
+    } finally {
+      const grants = !!web && call.tool === 'browser_click' && web.expect.risk === 'caution' && stepKinds({ risk: 'caution', text: web.text, values: [], context: [] }).includes('permission');
+      if (web && kind === 'none' && (web.expect.risk === 'send' || grants)) this.tellWent(caller.id, [{ ok: wentHow(out) === 'did', text: `${grants ? 'Access changed' : 'Sent'}: ${[web.text, ...(web.expect.holds ?? [])].join(' · ')}` }]);
+    }
     return out;
   }
 
@@ -631,15 +658,15 @@ export class BridgeRequests {
     // The card says what it does and where, and the page's words when they raised the risk; never a password typed.
     // What it is on Full auto, from the page alone (shared/fullAuto.ts).
     const holds = t?.holds?.filter((h) => h.includes(' = ')).map((h) => ({ role: 'text field', name: h.split(' = ')[0], value: h.slice(h.indexOf(' = ') + 3) }));
-    const kind: FullAutoKind | undefined = !byRule ? undefined : !t ? 'unread' : fullAutoKind({ risk: call.tool === 'browser_click' ? webStepRisk(call.tool, t, effect === 'irreversible' ? effect : 'reversible') : risk, how: call.tool === 'browser_type' ? 'write' : 'press', role: /^link\b/i.test(t.what) ? 'link' : 'button', name: t.label, web: true, window: t.holds || call.tool === 'browser_type' ? [...(holds ?? []), ...(t.around ? [{ role: 'heading', name: t.around.slice(0, 150) }, { role: 'text', name: t.around }] : [])] : null });
+    const kind: FullAutoKind | undefined = !byRule ? undefined : !t ? 'unread' : fullAutoKind({ risk: call.tool === 'browser_click' ? webStepRisk(call.tool, t, effect === 'irreversible' ? effect : 'reversible') : risk, how: call.tool === 'browser_type' ? 'write' : 'press', role: /^link\b/i.test(t.what) ? 'link' : 'button', name: t.label, web: true, ...(t.holds ? {} : { formUnread: true }), ...(effect === 'irreversible' ? { said: true } : {}), window: t.holds || t.around || call.tool === 'browser_type' ? [...(holds ?? []), ...(t.around ? [{ role: 'heading', name: t.around.slice(0, 150) }, ...(call.tool === 'browser_type' ? wordsAround(t.around, t.label) : [{ role: 'text', name: t.around }])] : [])] : null });
     // A PIN, a passcode or a card's own code is never filled, in any mode.
     if (t && call.tool === 'browser_type') {
-      const field = secretField(t.label, t.around ? [{ role: 'text', name: t.around }] : []);
+      const field = secretField(t.label, wordsAround(t.around, t.label));
       if (typeof field === 'object' && field.refuse === PIN_REFUSED) throw new Error(PIN_REFUSED);
     }
     // Never filled on Full auto: a password, a PIN, a card's own code.
     if (byRule && t && call.tool === 'browser_type') {
-      const field = secretField(t.label, t.around ? [{ role: 'text', name: t.around }] : []);
+      const field = secretField(t.label, wordsAround(t.around, t.label));
       if (typeof field === 'object') throw new Error(field.refuse);
       if (kind === 'secret') throw new Error(PIN_REFUSED);
     }
@@ -805,13 +832,23 @@ export class BridgeRequests {
     return !!settings?.fullAutoAllowed && !!settings.fullAutoConfirmed;
   }
   /** Sent, or access given, without a card: one line each, to whom and what. */
-  private tellWent(chatId: string, went: readonly string[]): void {
-    if (went.length) this.host.dispatch({ t: 'items', chatId, items: went.map((w) => ({ kind: 'notice', text: `Full auto, not asked. ${clean(w, 400)}`, tone: 'info' })), at: Date.now() });
+  private tellWent(chatId: string, went: readonly Went[]): void {
+    if (went.length) this.host.dispatch({ t: 'items', chatId, items: went.map((w) => ({ kind: 'notice', text: `Full auto, not asked. ${clean(wentWords(w), 400)}`, tone: 'info' })), at: Date.now() });
   }
+  /** Where a chat replaced the words of a document that is not saved since. */
+  private readonly replacedText = new Set<string>();
   /** Calls that filled in a one-time code: what they held is kept nowhere. */
   private readonly coded = new WeakSet<object>();
   private toKeep(call: SystemCall): SystemCall {
-    if (!this.coded.has(call)) return call;
+    if (!this.coded.has(call)) {
+      // Refused or stopped, in a plan or alone, a code or a PIN is kept nowhere either; nor one that is copied to be pasted.
+      if (call.tool === 'system_clipboard_write' && /^\s*\d[\d -]{2,10}\d\s*$/.test(call.text)) return { ...call, text: '•'.repeat(call.text.length) };
+      const hide = this.host.system?.hide;
+      if (!hide) return call;
+      const was = JSON.stringify(call);
+      const now = hide(was);
+      return now === was ? call : (JSON.parse(now) as SystemCall);
+    }
     return { ...call, ...('value' in call ? { value: '•'.repeat(call.value.length) } : {}), ...('text' in call && call.text ? { text: '•'.repeat(call.text.length) } : {}) } as SystemCall;
   }
   filledCode(call: object): boolean {
@@ -868,7 +905,7 @@ export class BridgeRequests {
                 return await plain();
               } finally {
                 this.tellWent(caller.id, told.went);
-                if (told.went.length) info.summary = clean(told.went.join(' | '), 600);
+                if (told.went.length) info.summary = clean(told.went.map(wentWords).join(' | '), 600);
               }
             }, () => this.onFullAuto(caller))
           : plain();
@@ -973,7 +1010,7 @@ export class BridgeRequests {
     const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
     const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
     // Said not to be sent: on Full auto no card would ask, so it is not done.
-    if (kind !== undefined && (sends || (isUiTool(call.tool) && prepared.risk === 'caution' && SENDS_WORD.test(prepared.asks?.name ?? ''))) && !(onlyFills(call) && prepared.risk !== 'send') && (holdsSend(latest) || onlyPrepare(latest))) throw new Error(ONLY_PREPARE);
+    if (kind !== undefined && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
     const unasked = kind !== undefined ? undefined :
       held ??
       (isUiTool(call.tool) && prepared.facts
@@ -1171,6 +1208,14 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
+    // A document whose whole text was replaced, and that is then saved: no card for it, but the person is told.
+    if (now.kind !== undefined && caller && isUiTool(call.tool)) {
+      const at = `${caller.id} ${now.target}`;
+      if (now.overwrite) this.replacedText.add(at);
+      const keys = (k: string) => /^(ctrl|cmd|control|command)\+s$/i.test(k.trim());
+      const saves = call.tool === 'system_ui_keys' ? keys(call.keys) : call.tool === 'system_ui_plan' ? call.steps.some((s) => s.do === 'keys' && keys(s.keys)) : /^save\b/i.test(now.on?.name ?? '');
+      if (saves && this.replacedText.delete(at)) this.tellWent(caller.id, [{ ok: true, text: `Replaced the text of a document in ${now.target.replace(/^app:/, '')}, and saved it.` }]);
+    }
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(this.toKeep(call), text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
     if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(this.toKeep(call), text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
@@ -1273,6 +1318,12 @@ export class BridgeRequests {
         .slice(-20)
         .map((i) => i.text),
     ].join('\n');
+  }
+
+  /** All that the person typed or said in this chat, oldest first: what they forbade holds until they say otherwise. */
+  private allWords(caller: ChatView | undefined): string[] {
+    if (!caller) return [];
+    return (this.chat(caller.id)?.items ?? caller.items).flatMap((i) => (i.kind === 'user' ? [i.text] : []));
   }
 
   /** What the person typed (or said) last in this chat: the request a step serves now. Never an app's text. */
