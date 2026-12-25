@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { barItemFor, searchHitFor, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { barItemFor, firstHit, searchHitFor, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import type { WorkMode } from '../src/shared/appControlMode';
 
 const signal = new AbortController().signal;
@@ -35,6 +35,7 @@ function control(o: Over) {
   mkdirSync(path.join(apps, 'Notes.app'));
   const runs: Exec[] = [];
   let reads = 0;
+  let enteredOn = '';
   const running = JSON.stringify({
     apps: [{ name: 'Finder', pid: 701 }, { name: 'Spotlight', pid: 660 }, { name: 'Dock', pid: 650 }, ...(o.notesRunning ? [{ name: 'Notes', pid: 702 }] : [])],
     windows: o.notesRunning ? [{ id: 91, app: 'Notes', pid: 702, title: 'Notes' }] : [],
@@ -66,6 +67,9 @@ function control(o: Over) {
             // The person's app has the keyboard, not Notes, unless the test says Notes is in front.
             // Notes keeps a focused field of its own in the background too (as Mac apps do): only `front` says it is in front.
             return ok(e.args[1] === '702' ? { role: 'text area', name: '', front: !!o.notesFront } : { role: 'search field', name: 'Spotlight Search', front: true });
+          case 'keys':
+            if (e.args[3] === 'return') enteredOn = (o.hitsAt?.(reads) ?? o.hits ?? ['Notes'])[0];
+            return ok({ ok: true });
           case 'type':
             if (o.stopWhileTyping) sys.stop('Stopped by the person (Esc twice).');
             return o.failType ? ok({ error: 'nowindow' }) : ok({ ok: true });
@@ -83,7 +87,7 @@ function control(o: Over) {
   });
   const ui = () => runs.filter((r) => r.file === UI).map((r) => r.args[0]);
   const keys = () => runs.filter((r) => r.file === UI && r.args[0] === 'keys').map((r) => r.args[3]);
-  return { sys, runs, ui, keys, opened: () => runs.filter((r) => r.file === OPEN) };
+  return { sys, runs, ui, keys, enteredOn: () => enteredOn, opened: () => runs.filter((r) => r.file === OPEN) };
 }
 
 const open = async (c: ReturnType<typeof control>) => (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal);
@@ -106,7 +110,7 @@ describe('opening an app as a person does', () => {
 
   it('Spotlight does not list it by that name: no Return, search is closed with Escape, and it is opened directly', async () => {
     const c = control({ notesRunning: false, byHand: true, hits: ['Notes.txt', 'Notes Helper', 'Search the web for “Notes”'] });
-    expect(await open(c)).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” by that name.)');
+    expect(await open(c)).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” first, but “Notes.txt”.)');
     expect(c.keys()).toEqual(['escape']);
     expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
   });
@@ -123,6 +127,23 @@ describe('opening an app as a person does', () => {
     expect(voided, 'the late result came between the approval and the Return at least once').toBeGreaterThan(0);
   });
 
+  it('Return opens what is first, so the app has to be: not one below another result, before or after the Return was voided', async () => {
+    for (const top of ['Notes for Monday.docx', 'Console'])
+      for (let late = 1; late <= 8; late++) {
+        const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => (n >= late ? [top, 'Notes'] : ['Notes']) });
+        const said = await open(c);
+        // Pressed only while it was still the first; from then on nothing of the list is opened.
+        if (said.includes('Opened directly')) expect(c.keys(), `${top} at read ${late}`).toEqual(['escape']);
+        else expect(c.enteredOn(), `${top} at read ${late}`).toBe('Notes');
+      }
+  });
+
+  it('what is typed in the box is no result', () => {
+    const box = { role: 'search field', name: 'Spotlight Search', value: 'Notes' };
+    expect(firstHit([{ role: 'window', name: 'Spotlight' }, box])).toBeUndefined();
+    expect(firstHit([box, { role: 'heading', name: 'Top Hit' }, { role: 'text', name: 'Applications' }, { role: 'row', name: '' }, { role: 'text', name: 'Notes' }])?.name).toBe('Notes');
+  });
+
   it('a list that never stands still gets no Return, however often it is tried', async () => {
     const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => ['Notes', `Result ${n}`] });
     expect(await open(c)).toMatch(/^Opened Notes\. \(Opened directly: the Dock or Spotlight did not work here/);
@@ -134,7 +155,7 @@ describe('opening an app as a person does', () => {
       const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => (n >= late ? ['Console'] : ['Notes']) });
       const said = await open(c);
       if (c.sys.authority.tally.changed) {
-        expect(said).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” by that name.)');
+        expect(said).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” first, but “Console”.)');
         expect(c.keys()).toEqual(['escape']);
       }
     }

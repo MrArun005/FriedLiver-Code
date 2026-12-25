@@ -55,7 +55,8 @@ export const JOB_STEPS_MAX = 120;
  * (the audit of 2026-12-25). What is not known to have never begun is unsure.
  */
 export function wentHow(said: string): 'did' | 'not' | 'unsure' {
-  const own = said.split(/\n\s*\n/)[0];
+  // What a control or a file is called is not FriedLiver's word on how it went.
+  const own = said.split(/\n\s*\n/)[0].replace(/“[^”]*”/g, '“”');
   if (/\bmay have been done\b|\bcut off part way\b/i.test(own)) return 'unsure';
   if (NEVER_BEGAN.test(own)) return 'not';
   return UNSURE.test(own) ? 'unsure' : 'did';
@@ -64,7 +65,7 @@ export function wentHow(said: string): 'did' | 'not' | 'unsure' {
 const NEVER_BEGAN =
   /needs its own approval|it changed since it was approved|was not on the card|would now replace text already|\bnot there any more\b|\bNothing was (?:done|run|typed|opened|clicked)\b|\bso nothing was (?:typed|done)\b|\bso no keys were sent\b|\bit was not done\b|\bwas not approved\b|^(?:Error: )?(?:The user did not allow|Nobody answered|There is no (?:window|file|Shortcut)|MCP error|FriedLiver does not (?:read|type|fill|open))|\bis disabled in\b|\bhas no window on screen\b/i;
 const UNSURE =
-  /^Not (?:done|confirmed)\b|^Stopped at step|\bnot all were seen to arrive\b|\bsome keys did not arrive\b|\bread back\b.*\b(?:not what was|holds nothing)\b|\bnot read back\b|\bcould not read .{0,80} afterwards\b|\bNobody had read\b|\bmay (?:have been done|not have worked|have worked)\b|\bis still starting\b|\bFriedLiver could not find “/i;
+  /(?:^|[.:]\s+)Not (?:done|confirmed)\b|^Stopped at step|\bnothing FriedLiver saw shows\b|\bmay not have done anything\b|\bdid not answer in time\b|\bnot all were seen to arrive\b|\bsome keys did not arrive\b|\bread back\b.*\b(?:not what was|holds nothing)\b|\bnot read back\b|\bcould not read .{0,80} afterwards\b|\bNobody had read\b|\bmay (?:have been done|not have worked|have worked)\b|\bis still starting\b|\bFriedLiver could not find “/i;
 
 /** Which of a plan's `count` steps nothing was seen to change after (0 for the first), from its answer. */
 export function quietSteps(said: string, count: number): number[] {

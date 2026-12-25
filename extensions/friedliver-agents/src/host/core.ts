@@ -1606,7 +1606,7 @@ export class AgentCore {
       if (did === undefined && how === 'not') return said;
       const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
       const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
-      const quiet = done.tool === 'system_ui_plan' ? quietSteps(said, done.steps.length) : [];
+      const quiet = quietSteps(said, done.tool === 'system_ui_plan' ? done.steps.length : 1);
       if (done.tool === 'system_ui_plan' && quiet.length && quiet.length === done.steps.length) {
         record.cannot = NOT_SURE;
         return said;
@@ -1657,6 +1657,10 @@ export class AgentCore {
     let at = 0;
     /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
     const doubts: JobStep[] = [];
+    const doubt = (said: string, step: JobStep & { quiet?: true }) => {
+      sure(said);
+      if (quietSteps(said, 1).length && !step.quiet) doubts.push(step);
+    };
     try {
       // The window its app has open, when the job only presses things there: opening gave another calculator each time.
       const open = job.steps[0];
@@ -1675,7 +1679,7 @@ export class AgentCore {
         signal.throwIfAborted();
         const step = job.steps[at];
         if (step.do === 'call') {
-          sure(await this.bridgeCall(chatId, step.call, signal));
+          doubt(await this.bridgeCall(chatId, step.call, signal), step);
           perfMark('job:call');
           at++;
           continue;
@@ -1705,7 +1709,7 @@ export class AgentCore {
           const before = Number(alone[1]) - 1;
           if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
           else {
-            sure(await this.bridgeCall(chatId, single(step.app, steps[0]), signal));
+            doubt(await this.bridgeCall(chatId, single(step.app, steps[0]), signal), step);
             at++;
             continue;
           }
@@ -1718,12 +1722,15 @@ export class AgentCore {
         // Stopped only because the next step is asked about on its own: it is, next time round.
         if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
       }
+      // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
+      // words may stand there from the time before, with the "Save" after them of no effect.
+      if (doubts.length) throw new Error(`all steps were sent, but nothing was seen to change after ${doubts.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
       // Every step went through; whether it came to the same is told by the words it was to write.
       if (job.shows?.texts.length) {
         const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
         const lacks = job.shows.texts.filter((t) => !now.includes(t));
         if (lacks.length) throw new Error(`all steps were done, but ${job.shows.app} does not show ${lacks.slice(0, 3).map((t) => `“${t.slice(0, 60)}”`).join(', ')}, as it did when this was saved`);
-      } else if (doubts.length) throw new Error(`all steps were sent, but nothing was seen to change after ${doubts.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
+      }
       perfMark('job:end', { steps: at });
     } catch (err) {
       throw new JobStopped(at, messageOf(err));

@@ -5619,11 +5619,13 @@ export class SystemControl {
       await step({ tool: 'system_ui_type', app: host, text: name });
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
+      let first = '';
       const isListed = async () => {
         for (let i = 0; i < 4; i++) {
           await pause(500);
-          const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: host }));
-          if (nodes.some((n) => searchHitFor(n, name))) return true;
+          const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
+          if (top && searchHitFor(top, name)) return true;
+          first = top?.name || top?.value || '';
         }
         return false;
       };
@@ -5633,10 +5635,19 @@ export class SystemControl {
       for (let tries = 1; ; tries++) {
         if (!(await isListed())) {
           await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-          return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} by that name` };
+          return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} first${first ? `, but ${quote(plain(first, 60))}` : ''}` };
         }
         try {
-          await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
+          // Prepared with the list as it is now, and the app first in it after that: what Return is held to is a list with it on top.
+          const enter = await this.prepare({ tool: 'system_ui_keys', app: host, keys: 'return' });
+          const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
+          if (!top || !searchHitFor(top, name)) {
+            if (tries < 3) continue;
+            await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+            return { why: `${mac ? 'Spotlight' : 'Start'} did not keep ${quote(name)} first` };
+          }
+          enter.authorize?.('plan');
+          await enter.run(signal);
           break;
         } catch (err) {
           if (tries === 3 || signal.aborted || this.halted || !(err instanceof NotAuthorized && err.kind === 'changed')) throw err;
@@ -7139,6 +7150,12 @@ export function barItemFor(n: { role: string; name: string }, app: string, mac: 
   const want = app.trim().toLowerCase().replace(/\.app$/, '');
   if (mac ? !/dock item|button/.test(n.role) : !/button|menu item/.test(n.role)) return false;
   return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
+}
+
+/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list. */
+export function firstHit<N extends { role: string; name: string; value?: string }>(nodes: readonly N[]): N | undefined {
+  const box = nodes.findIndex((n) => /^(search field|text field|combo box)$/.test(n.role));
+  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^(top hits?|best match|apps|applications|suggest(ed|ions))$/i.test((n.name || n.value || '').trim()));
 }
 
 /**
