@@ -83,6 +83,35 @@ describe('a repeat', () => {
   it('is not done when they are not, though every step went through', async () => {
     await expect(core([], () => [{ name: '', value: 'Daily notes' }]).me.repeatJob('c', job, signal)).rejects.toThrow(/does not show “one two three”/);
   });
+  it.each([
+    'Done: all 4 steps in Mousepad. Step 4 changed nothing FriedLiver could see.',
+    'Done: all 4 steps in Mousepad. Steps 1, 3, 4 changed nothing FriedLiver could see.',
+    'Done: all 4 steps in Mousepad. The window reads the same as before them: check below that this is what was wanted.',
+  ])('is not done when a step of it did nothing now, though its words stand there: %s', async (said) => {
+    const save = { do: 'press', app: APP, at: { id: '0.1', role: 'button', name: 'One' } } as JobStep;
+    const shows = () => [{ name: '', value: 'Daily notes one two three' }];
+    await expect(core(['Opened.', said], shows).me.repeatJob('c', { ...job, steps: [...steps, save] }, signal)).rejects.toThrow(/nothing was seen to change after/);
+    // What did nothing to be seen when it was taught need not now.
+    const quiet = [...steps, save].map((s) => ({ ...s, quiet: true as const }));
+    await expect(core(['Opened.', said], shows).me.repeatJob('c', { ...job, steps: quiet }, signal)).resolves.toBeUndefined();
+  });
+  it('a field that held the same already is no doubt; words typed again are', async () => {
+    const set = { do: 'set_value', app: APP, at: { id: '0.1', role: 'button', name: 'One' }, value: 'one two three' } as JobStep;
+    const now = () => [{ name: '', value: 'Daily notes one two three' }];
+    const shows = { app: APP, texts: ['one two three'] };
+    const said = 'Done: all 1 steps in Mousepad. Step 1 changed nothing FriedLiver could see.';
+    await expect(core(['Opened.', said], now).me.repeatJob('c', { ...job, shows, steps: [steps[0], set] }, signal)).resolves.toBeUndefined();
+    await expect(core(['Opened.', said], now).me.repeatJob('c', { ...job, shows, steps: [steps[0], steps[3]] }, signal)).rejects.toThrow(/nothing was seen to change/);
+  });
+  it.each([
+    ['unsure', 'The mail was asked to be sent, and nothing FriedLiver saw shows yet that it was submitted: a window that closed is no sign of it. Done: Press button “Send” in Mail.'],
+    ['unsure', 'Resumed by itself after the person took over: this step was checked again. Not confirmed: x'],
+    ['unsure', 'Done: Press button “Save” in X, but the page changes by itself, so it may not have done anything.'],
+    ['unsure', 'The app did not answer in time'],
+    ['did', 'Done: Press button “Nothing was done” in X.'],
+    ['did', 'Done: Press button “Not confirmed: later” in X.'],
+    ['did', 'Done: Press button “Save” in X.'],
+  ])('%s: %s', (how, said) => expect(wentHow(said)).toBe(how));
   it('is not done when a step alone could not be confirmed', async () => {
     const c = core(['Opened.', new Error('Step 1 (Type) needs its own approval.'), 'Not confirmed: Typed 11 characters in Mousepad, but nothing changed.'], () => []);
     await expect(c.me.repeatJob('c', { ...job, shows: undefined }, signal)).rejects.toThrow(/Not confirmed/);

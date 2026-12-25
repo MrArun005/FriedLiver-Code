@@ -1614,7 +1614,7 @@ export class AgentCore {
       if (did === undefined && how === 'not') return said;
       const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
       const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
-      const quiet = done.tool === 'system_ui_plan' ? quietSteps(said, done.steps.length) : [];
+      const quiet = quietSteps(said, done.tool === 'system_ui_plan' ? done.steps.length : 1);
       if (done.tool === 'system_ui_plan' && quiet.length && quiet.length === done.steps.length) {
         record.cannot = NOT_SURE;
         return said;
@@ -1668,6 +1668,10 @@ export class AgentCore {
     let reused = false;
     /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
     const doubts: JobStep[] = [];
+    const doubt = (said: string, step: JobStep & { quiet?: true }) => {
+      sure(said);
+      if (quietSteps(said, 1).length && !step.quiet) doubts.push(step);
+    };
     /**
      * One step by itself. Where it is asked for only because nothing says what it does, the person's own click on its card is
      * kept for it (jobProofs.ts), if nothing changed but what it sets; the next time the same step in the same window goes
@@ -1680,13 +1684,14 @@ export class AgentCore {
       const proving: ProvingStep = { proof: this.jobProofs?.of(job, at) };
       const go = () => this.bridgeCall(chatId, call, signal);
       try {
-        sure(await (system.provingStep ? system.provingStep(proving, go) : go()));
+        doubt(await (system.provingStep ? system.provingStep(proving, go) : go()), kept);
       } catch (err) {
         await this.jobProofs?.drop(job, at);
         throw err;
       }
       const { mark } = proving;
       if (!this.jobProofs) return;
+      const seen = doubts.at(-1) !== kept;
       const same = async (): Promise<boolean> => !!mark && 'at' in kept && ((await system.sameShape?.(app, step.do, { ...kept.at, id: 'id' in step ? step.id : kept.at.id }, mark).catch(() => false)) ?? false);
       if (proving.used) {
         // It went on a yes given before: looked at as it was then, each time.
@@ -1694,7 +1699,8 @@ export class AgentCore {
         await this.jobProofs.drop(job, at);
         throw new Error(`“${stepWords(kept)}” changed something else this time than when you said yes to it`);
       }
-      const learns = !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && this.requests.personSaid(call);
+      // What showed nothing is no evidence of what it does.
+      const learns = seen && !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && this.requests.personSaid(call);
       if (learns && (await same())) await this.jobProofs.add(job, at, mark.print);
       else await this.jobProofs.drop(job, at);
     };
@@ -1716,7 +1722,7 @@ export class AgentCore {
         signal.throwIfAborted();
         const step = job.steps[at];
         if (step.do === 'call') {
-          sure(await this.bridgeCall(chatId, unsaidCall(step.call), signal));
+          doubt(await this.bridgeCall(chatId, unsaidCall(step.call), signal), step);
           perfMark('job:call');
           at++;
           continue;
@@ -1775,12 +1781,18 @@ export class AgentCore {
         // Stopped only because the next step is asked about on its own: it is, next time round.
         if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
       }
+      // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
+      // words may stand there from the time before, with the "Save" after them of no effect.
+      // A field that is set to what it held already shows that itself. Typed words may not have come a second time.
+      const held = doubts.some((s) => s.do === 'set_value') && job.shows ? ((await this.jobShows(chatId, job.steps, signal))?.texts ?? []) : [];
+      const left = doubts.filter((s) => !(s.do === 'set_value' && s.value.trim().length >= 3 && s.value.split(/\r?\n/).every((l) => l.trim().length < 3 || held.includes(l.trim()))));
+      if (left.length) throw new Error(`all steps were sent, but nothing was seen to change after ${left.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
       // Every step went through; whether it came to the same is told by the words it was to write.
       if (job.shows?.texts.length) {
         const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
         const lacks = job.shows.texts.filter((t) => !now.includes(t));
         if (lacks.length) throw new Error(`all steps were done, but ${job.shows.app} does not show ${lacks.slice(0, 3).map((t) => `“${t.slice(0, 60)}”`).join(', ')}, as it did when this was saved`);
-      } else if (doubts.length) throw new Error(`all steps were sent, but nothing was seen to change after ${doubts.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
+      }
       perfMark('job:end', { steps: at });
     } catch (err) {
       throw new JobStopped(at, messageOf(err));

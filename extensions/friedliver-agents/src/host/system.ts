@@ -2762,7 +2762,8 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
 });
-const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
+/** A name in quotes. Its own quotes are made single ones: what stands outside is FriedLiver's own word (savedJobs.ts wentHow). */
+const quote = (s: string, max = 80) => `“${(s.length > max ? `${s.slice(0, max - 1)}…` : s).replace(/“/g, '‘').replace(/”/g, '’')}”`;
 
 /**
  * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while
@@ -5009,7 +5010,7 @@ export class SystemControl {
     const v = await this.wholeWindow(app.pid).catch(() => undefined);
     const nodes = (v?.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
     const yes = nodes.filter(hit);
-    for (const n of yes) { const found = askedAround(nodes, n.id); if (found.asks) return found; }
+    for (const n of yes) { const found = askedAround(nodes, n.id); if (found.asks) return found; if (found.unread) return undefined; }
     return !v || (v.truncated && !letter && !yes.length) ? undefined : {};
   }
 
@@ -5684,17 +5685,40 @@ export class SystemControl {
       await step({ tool: 'system_ui_type', app: host, text: name });
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
-      let listed = false;
-      for (let i = 0; i < 4 && !listed; i++) {
-        await pause(500);
-        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: host }));
-        listed = nodes.some((n) => searchHitFor(n, name));
+      let first = '';
+      const isListed = async () => {
+        for (let i = 0; i < 4; i++) {
+          await pause(500);
+          const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
+          if (top && searchHitFor(top, name)) return true;
+          first = top?.name || top?.value || '';
+        }
+        return false;
+      };
+      // Search goes on adding results while it is read. One that comes in just before Return voids that Return, and
+      // nothing is done: the list is read again and the app must still be in it. Three tries, each checked in full
+      // (CI run 51687878942: "Console" came in late, and the app was then opened directly).
+      for (let tries = 1; ; tries++) {
+        if (!(await isListed())) {
+          await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+          return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} first${first ? `, but ${quote(plain(first, 60))}` : ''}` };
+        }
+        try {
+          // Prepared with the list as it is now, and the app first in it after that: what Return is held to is a list with it on top.
+          const enter = await this.prepare({ tool: 'system_ui_keys', app: host, keys: 'return' });
+          const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
+          if (!top || !searchHitFor(top, name)) {
+            if (tries < 3) continue;
+            await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+            return { why: `${mac ? 'Spotlight' : 'Start'} did not keep ${quote(name)} first` };
+          }
+          enter.authorize?.('plan');
+          await enter.run(signal);
+          break;
+        } catch (err) {
+          if (tries === 3 || signal.aborted || this.halted || !(err instanceof NotAuthorized && err.kind === 'changed')) throw err;
+        }
       }
-      if (!listed) {
-        await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-        return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} by that name` };
-      }
-      await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
       return { how: mac ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : 'Opened from Start (the Windows key, its name, Enter), as a person would.' };
     } catch (err) {
       // Stopped, or the person took over: nothing more is done, the app is not opened behind their back.
@@ -7338,6 +7362,12 @@ export function barItemFor(n: { role: string; name: string }, app: string, mac: 
   const want = app.trim().toLowerCase().replace(/\.app$/, '');
   if (mac ? !/dock item|button/.test(n.role) : !/button|menu item/.test(n.role)) return false;
   return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
+}
+
+/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list. */
+export function firstHit<N extends { role: string; name: string; value?: string }>(nodes: readonly N[]): N | undefined {
+  const box = nodes.findIndex((n) => /^(search field|text field|combo box)$/.test(n.role));
+  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^(top hits?|best match|apps|applications|suggest(ed|ions))$/i.test((n.name || n.value || '').trim()));
 }
 
 /**
