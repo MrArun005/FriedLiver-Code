@@ -347,6 +347,8 @@ export function frontApp(apps: string): string | undefined {
 
 /** A saved job's control is waited for this long (an app still opening) before the agent takes over. */
 const JOB_WAIT_MS = 8000;
+/** How long a window may stay exactly as it is before a control that is not in it is given up on. */
+const JOB_STILL_MS = 2500;
 
 /** A saved job stopped before its end: how many of its steps were done, and why. */
 export class JobStopped extends Error {
@@ -1712,17 +1714,23 @@ export class AgentCore {
         }
         let steps: PlanStep[] = [];
         let why = `“${stepWords(step)}”: that is not in the window`;
+        let stood = '';
+        let since = Date.now();
         for (const until = Date.now() + JOB_WAIT_MS; !steps.length; await new Promise((r) => setTimeout(r, 150))) {
           signal.throwIfAborted();
           try {
             await this.bridgeCall(chatId, { tool: 'system_ui_read', app: step.app }, signal);
             perfMark('job:read');
-            steps = nextTogether(job.steps, at, await system.controlsNow(step.app));
+            const now = await system.controlsNow(step.app);
+            steps = nextTogether(job.steps, at, now);
+            // A window that has stood still for a while is not going to show it: no use waiting to the end.
+            const looks = JSON.stringify([...now]);
+            if (looks !== stood || !now.size) [stood, since] = [looks, Date.now()];
           } catch (err) {
             why = messageOf(err);
             if (refused(why)) throw err;
           }
-          if (steps.length || Date.now() > until) break;
+          if (steps.length || Date.now() > until || (stood && Date.now() - since > JOB_STILL_MS)) break;
         }
         if (!steps.length) throw new Error(why);
         // A step the person has said yes to before goes alone, held to that yes; those before it go together.

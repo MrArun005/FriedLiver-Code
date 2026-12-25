@@ -245,6 +245,29 @@ it('a program that runs others says nothing of which one it is', () => {
   expect(programNow('/usr/bin/mixer', stat)).toBe('/usr/bin/mixer 1 1 1');
 });
 
+describe('the only place to write in, in a new tab', () => {
+  const area = (id: string, value: string): UiNode => ({ id, role: 'text area', name: '', value });
+  const tab = (...areas: UiNode[]): Win => ({ title: 'Untitled 2 — Mixer', dialog: '', nodes: [{ id: '0', role: 'window', name: 'Mixer' }, { id: '0.1', role: 'button', name: 'Blend' }, ...areas] });
+  const job: SavedJob = { ...JOB, steps: [{ do: 'set_value', app: 'Mixer', at: { id: '0.4.0', role: 'text area', name: '', only: true }, value: 'milk' }] };
+  it('is filled when it is empty; words that stand there are asked about before they go', async () => {
+    const { again, p } = repeats(desk());
+    expect((await again(job, tab(area('0.4.1', '')))).cards).toBe(0);
+    p.answer = 'no';
+    const r = await again(job, tab(area('0.4.1', 'my letter')));
+    expect(r.cards).toBe(1);
+    expect(p.cards.at(-1)!.guard).toMatch(/replaces text already in the document/);
+  });
+  it('is not guessed between two, nor in a window that was not read whole, and that is said soon', async () => {
+    for (const w of [tab(area('0.4.1', ''), area('0.4.2', '')), { ...tab(area('0.4.1', '')), cut: true }]) {
+      const d = desk();
+      const began = Date.now();
+      expect((await repeats(d).again(job, w)).end).toMatch(/is not in the window/);
+      expect(d.did).toEqual([]);
+      expect(Date.now() - began).toBeLessThan(5000);
+    }
+  });
+});
+
 describe('where it is kept', () => {
   const store = (text?: string): ProofStore & { text?: string } => { const s = { text, get: async () => s.text, store: async (t: string) => void (s.text = t) }; return s; };
   it('across a restart, as fingerprints only', async () => {

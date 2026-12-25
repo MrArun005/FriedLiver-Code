@@ -4133,7 +4133,7 @@ export class SystemControl {
         // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
-        this.noteControl(call.app, call.id, role, label);
+        this.noteControl(call.app, call.id, role, label, this.onlyText(app.pid) === call.id);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         // The window changed after the agent's last read (an earlier step did something): an id from that read must
         // still name the same control, or nothing is done until the window is read again.
@@ -5132,18 +5132,24 @@ export class SystemControl {
   }
 
   /** What each id a step used was at the time, the latest last (shared/savedJobs.ts keeps controls by what they are). */
-  private readonly controls: { at: number; app: string; id: string; role: string; name: string }[] = [];
+  private readonly controls: { at: number; app: string; id: string; role: string; name: string; only?: true }[] = [];
 
-  private noteControl(app: string, id: string, role: string, name: string): void {
-    this.controls.push({ at: Date.now(), app, id, role, name });
+  /** The one place to write a text in of the window last read, where it was read whole and has no other. */
+  private onlyText(pid: number): string | undefined {
+    if (this.cut.has(pid)) return undefined;
+    const texts = [...(this.known.get(pid) ?? [])].filter(([, n]) => /^(text area|document)$/.test(plain(n.role ?? '', 40)));
+    return texts.length === 1 ? texts[0][0] : undefined;
+  }
+  private noteControl(app: string, id: string, role: string, name: string, only = false): void {
+    this.controls.push({ at: Date.now(), app, id, role, name, ...(only ? { only: true } : {}) });
     if (this.controls.length > 400) this.controls.splice(0, 100);
   }
 
   /** What `id` was in `app` in the steps since `since`; undefined when it was two different things, or not used. */
-  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string } | undefined {
+  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string; only?: true } | undefined {
     const seen = this.controls.filter((c) => c.at >= since && c.app === app && c.id === id);
     const last = seen.at(-1);
-    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name } : undefined;
+    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name, ...(seen.every((c) => c.only) ? { only: true as const } : {}) } : undefined;
   }
 
   /** Whether an app of that name is running (the window list, at most 2 s old). */
@@ -5153,9 +5159,11 @@ export class SystemControl {
   }
 
   /** The controls of an app's window as last read (system_ui_read), by id. */
-  async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string }>> {
-    const nodes = this.known.get((await this.uiApp(name)).pid) ?? new Map<string, UiNode>();
-    return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120) }]));
+  async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string; only?: true }>> {
+    const { pid } = await this.uiApp(name);
+    const nodes = this.known.get(pid) ?? new Map<string, UiNode>();
+    const only = this.onlyText(pid);
+    return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120), ...(id === only ? { only: true as const } : {}) }]));
   }
 
   /** What the window last read shows: each control's name and what it holds. For a saved job's end, on this computer only. */

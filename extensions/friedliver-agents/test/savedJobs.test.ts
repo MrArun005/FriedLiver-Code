@@ -49,6 +49,18 @@ describe('saved jobs', () => {
     expect(findControl({ id: '0.1', role: 'button', name: '' }, new Map([['0.3', { role: 'button', name: '' }]]))).toBeUndefined();
   });
 
+  it('finds the only place to write in again, though it has no name and stands in another tab', () => {
+    const area = { id: '0.0.4.0.0.0', role: 'text area', name: '', only: true as const };
+    const there = (id: string, more: object = {}) => [id, { role: 'text area', name: '', ...more }] as [string, { role: string; name: string; only?: true }];
+    expect(findControl(area, new Map([there('0.0.4.1.0.0', { only: true })]))).toBe('0.0.4.1.0.0');
+    // Two of them, one that was not the only one when it was taught, one of another kind, and a button without a name: not found.
+    expect(findControl(area, new Map([there('0.0.4.1.0.0'), there('0.0.4.2.0.0')]))).toBeUndefined();
+    expect(findControl({ ...area, only: undefined }, new Map([there('0.0.4.1.0.0', { only: true })]))).toBeUndefined();
+    expect(findControl(area, new Map([['0.9', { role: 'document', name: '', only: true as const }]]))).toBeUndefined();
+    expect(findControl(area, new Map([there('0.9', { only: true, name: 'Search' })]))).toBeUndefined();
+    expect(findControl({ id: '0.1', role: 'button', name: '' }, new Map([['0.3', { role: 'button', name: '', only: true as const }]]))).toBeUndefined();
+  });
+
   it('groups the steps that can be done in the window as it is', () => {
     const steps: JobStep[] = [{ do: 'keys', app: 'Notes', keys: 'ctrl+n' }, { do: 'press', app: 'Notes', at: save }, { do: 'press', app: 'Notes', at: { id: '0.5', role: 'button', name: 'Later' } }, { do: 'type', app: 'Notes', text: 'x' }];
     const now = new Map([['0.2', { role: 'button', name: 'Save' }]]);
@@ -73,6 +85,13 @@ describe('saved jobs', () => {
     expect(text).toContain('first 1 of 2 steps are done already');
     expect(text).toContain('2. press button “Save” in Notes');
     expect(text).not.toContain('milk');
+    expect(text).not.toContain('earlier time');
+  });
+
+  it('says that words of an earlier run, in another window or tab, are not this run’s', () => {
+    const job: SavedJob = { name: 'list', asked: 'write a list', savedAt: 0, steps: [{ do: 'call', call: { tool: 'system_open', app: 'Notes' } }, { do: 'type', app: 'Notes', text: 'milk' }] };
+    expect(takeOver(job, 1, 'gone')).toMatch(/opened its app or page anew.*another window or tab: they are not from this run/);
+    expect(takeOver(job, 0, 'gone')).not.toMatch(/anew/);
   });
 });
 
