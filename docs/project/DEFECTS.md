@@ -52,10 +52,11 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 46 | A free booking, "Save order" and "Send CV" were refused with no card | `8acd495` and after (audit) | Fixed in `8a0fe4c`: a card with all the page says, where nothing on it has to do with money. Not reviewed yet. In real apps: 3 of 3 fresh tasks |
 | 47 | An unnamed box on a page is refused with no card on Linux, where text is not read from a picture | audit | Open, phase B |
 | 48 | A yes with a question FriedLiver did not know, "Pay £49 now?" among them, ran without a card when the agent called it harmless, in an app's own window | `4e8cd36` and before | Fixed in `94bf09a` to `7e56116`; reviewed |
-| 49 | A question in a window of more than 40 items that no app calls a dialog: its yes runs when called harmless | all | Open. Not safe; sometimes |
+| 49 | A question in a part of the window with more than 40 items that no app calls a dialog: its yes ran when called harmless | all | Fixed in `97d566f`: the words just before the yes are read, and a "Yes" button with no question there asks; 10 layouts failed on the old code. Not reviewed yet. What is left: an "OK" whose question stands after it, or more than 6 texts before it |
 | 50 | Repeating a saved job asks at every button and takes 11 s | audit | Open, phase D |
 | 51 | The first folder opened takes 5 s | audit | Phase B; `cb72e03`, not reviewed yet |
 | 52 | Maya understood 7 of 12 spoken requests at once | audit, one synthetic voice | Phase A+; `892f1df`, `0006bb4`, not reviewed yet |
 | 53 | A saved note on an app's unnamed text area is not repeated when the app opens a second tab; the agent that took over then said it was done already | `b8c78de` | Open, phase D |
 | 54 | A new chat's effort came out as medium instead of low once on CI's Windows (`controls.test.ts`), passed when run again: the agent's late answer to the model may undo it | seen at `581192d` | Open; cause not proven |
 | 55 | Choosing a file in Chrome's own window on Linux takes 46 to 72 s | audit, `b8c78de` | Open, phase B |
+| 56 | On a Mac, a Spotlight result that came in just before Return voided it, and the app was opened directly instead (safe; the mandatory Mac test failed) | `581192d` and before, CI run 51687878942 | Fixed in `07d1bc1`; a unit test fails on the old code. Mac proof: run 51713882009 to come |
