@@ -269,7 +269,10 @@ class HerVoice {
     const same = heard.filter((w) => said.has(w)).length / Math.max(1, heard.length);
     if (heard.length >= 4 && same >= 0.8) return true;
     // A few words made of a little of her are often wrong ones ("I can't." of "I could stop…"): then the sound decides.
-    return this.follows(pcm, to, then) >= (same >= 0.6 ? 0.6 : HERS);
+    const alike = this.follows(pcm, to, then);
+    if (alike >= (same >= 0.6 ? 0.6 : HERS)) return true;
+    // A word or two that whisper made of the start of her own "Stop" ("Up."), where she was paused in it.
+    return heard.length <= 2 && alike >= 0.5 && then.some((p) => (p.words || []).some((w) => p.at + w.at >= from - LAG_MS && p.at + w.at <= to));
   }
 
   /**

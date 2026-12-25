@@ -142,7 +142,10 @@ public struct HerVoice {
         let heard = ControlWords.words(text)
         let same = Double(heard.filter(said.contains).count) / Double(max(1, heard.count))
         if heard.count >= 4, same >= 0.8 { return true }
-        return follows(samples, to: to) >= (same >= 0.6 ? 0.6 : HerVoice.hersFrom)
+        let alike = follows(samples, to: to)
+        if alike >= (same >= 0.6 ? 0.6 : HerVoice.hersFrom) { return true }
+        // A word or two made of the start of her own "Stop" ("Up."), where she was paused in it.
+        return heard.count <= 2 && alike >= 0.5 && around(from, to).contains { p in p.phrases.contains { p.at + $0.at >= from - HerVoice.lagMs && p.at + $0.at <= to } }
     }
 
     /// How closely the sound that ended at `to` follows her loudness then (0 to 1), whatever the delay up to lagMs.
