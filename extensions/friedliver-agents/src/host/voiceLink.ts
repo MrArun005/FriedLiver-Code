@@ -54,7 +54,7 @@ export interface VoiceLinkDeps {
   /** How many Companions are linked now (said hello, still open): the editor's sign that Maya runs. */
   linked?(count: number): void;
   /** Whether voice's work runs, and whether a "wait" holds it: a Companion that connects again is told, so that its "stop" and "go on" are for it. */
-  state?(): { working?: boolean; held?: boolean };
+  state?(): { working?: boolean; held?: boolean; recovered?: boolean };
 }
 
 export class VoiceLink {

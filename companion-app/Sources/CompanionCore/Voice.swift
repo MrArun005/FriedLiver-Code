@@ -79,6 +79,8 @@ public struct VoiceExtra: Equatable {
     public var held = false
     /// On `stopped`: what was already done comes next, as `said`.
     public var telling = false
+    /// On `ready`: the FriedLiver before this one crashed at work; what was done is said next, by it.
+    public var recovered = false
     /// On `held`: the answer to a quiet one.
     public var quiet = false
     public init() {}
@@ -180,6 +182,7 @@ public enum VoiceWire {
         e.held = o["held"] as? Bool == true
         e.telling = o["telling"] as? Bool == true
         e.quiet = o["quiet"] as? Bool == true
+        e.recovered = o["recovered"] as? Bool == true
         return e
     }
 

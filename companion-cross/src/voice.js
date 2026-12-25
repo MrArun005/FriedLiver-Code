@@ -57,7 +57,7 @@ function parseReply(text) {
   const s = (k) => clean(typeof o[k] === 'string' ? o[k] : '');
   switch (o.type) {
     // `acks`: this editor answers `got` for a typed line with an id; an older one leaves it out and never answers.
-    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true, ...(o.holds === true ? { holds: true } : {}), ...(o.held === true ? { held: true } : {}), ...(o.working === true ? { working: true } : {}) };
+    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true, ...(o.holds === true ? { holds: true } : {}), ...(o.held === true ? { held: true } : {}), ...(o.working === true ? { working: true } : {}), ...(o.recovered === true ? { recovered: true } : {}) };
     case 'got': return id ? { type: 'got', id } : null;
     case 'started': return { type: 'started', agent: s('agent'), text: s('text') };
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;

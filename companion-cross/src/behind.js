@@ -42,11 +42,13 @@ const TIMES = 3;
 const AGAIN_MS = 10 * 60_000;
 /** After its connection went: this long until it is known whether it ended, was closed, or only loads its window anew. */
 const LOOK_MS = 2000;
+/** Listening again, it says hello within this long, and whether it knows what was done before. */
+const READY_MS = 1500;
 
 class Behind {
   /** `restart()`: starts it, resolves whether it listens; `ended(link)`: 'crashed', 'closed' or null (it still runs). */
-  constructor({ restart, ended = whyEnded, say, now = Date.now, lookMs = LOOK_MS }) {
-    Object.assign(this, { restart, ended, say, now, lookMs });
+  constructor({ restart, ended = whyEnded, say, now = Date.now, lookMs = LOOK_MS, readyMs = READY_MS }) {
+    Object.assign(this, { restart, ended, say, now, lookMs, readyMs });
     this.work = []; // what was asked and has not ended, as FriedLiver took it
     this.again = [];
     this.looking = null;
@@ -54,6 +56,7 @@ class Behind {
 
   /** What FriedLiver answers: what is under way. */
   heard(r) {
+    if (r.type === 'ready') { this.recovered = !!r.recovered; this.isReady?.(); }
     if (r.type === 'started' && r.text) this.work.push(r.text);
     else if (r.type === 'sent' && r.text && this.work.length) this.work.push(r.text);
     else if (['done', 'stopped', 'error'].includes(r.type) && !r.working) this.work = [];
@@ -78,7 +81,13 @@ class Behind {
     const was = work.length ? ` You had asked: “${short(work[0])}”${work.length > 1 ? ` and ${work.length - 1} more` : ''}. I don’t know how much of it was done, and I did not start it again.` : '';
     if (this.again.length >= TIMES) { this.say(`FriedLiver stopped again. It keeps stopping, so I leave it closed until you ask for something.${was}`, true); return; }
     this.again.push(at);
+    const ready = new Promise((done) => { this.isReady = () => done(true); setTimeout(done, this.readyMs).unref?.(); });
+    this.recovered = false;
     const ok = await this.restart();
+    if (ok) await ready;
+    this.isReady = null;
+    // It wrote down what it did, and says that itself next, with what may have gone through (the editor's journal.ts).
+    if (ok && this.recovered) { this.say('FriedLiver stopped unexpectedly. It runs again.', false); return; }
     this.say(ok ? `FriedLiver stopped unexpectedly. It runs again.${was}` : `FriedLiver stopped unexpectedly and did not start again: open it yourself.${was}`, !!was || !ok);
   }
 

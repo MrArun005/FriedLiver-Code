@@ -66,8 +66,8 @@ export type VoiceIn =
   | { type: 'notes'; id: string; partial: boolean; started: number; ended: number; segments: NotesSegment[] };
 
 export type VoiceOut =
-  /** `holds`: this editor knows `hold` and `go`. `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). */
-  | { type: 'ready'; workspace: string; acks?: boolean; holds?: boolean; held?: boolean; working?: boolean }
+  /** `holds`: this editor knows `hold` and `go`. `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). `recovered`: the one before it crashed at work, and what was done is said next. */
+  | { type: 'ready'; workspace: string; acks?: boolean; holds?: boolean; held?: boolean; working?: boolean; recovered?: boolean }
   /** The typed line with this id reached the editor's voice handling: the Companion may clear its draft. */
   | { type: 'got'; id: string }
   /** A new request began with these words. */

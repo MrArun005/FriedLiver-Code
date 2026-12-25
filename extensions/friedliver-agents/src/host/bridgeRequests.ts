@@ -18,6 +18,8 @@ import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORD
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
+import type { Journal, MayHave } from './journal';
+import { endedStep, LOOKS } from './stepLog';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -56,6 +58,8 @@ export const CUT_OFF_WORDS =
 /** A step that cannot be taken back, allowed before the person said "wait": it is asked about again. */
 export const HELD_SINCE = 'The person asked you to wait after this was allowed, so that no longer counts. Nothing was done. Read the window again, then ask again.';
 /** With a plan's answer, when the person's "wait" ended it early. */
+/** On the card of a step that may have been done just before a crash (journal.ts). */
+const mayHaveWords = (m: MayHave): string => `This may already be done: at ${new Date(m.at).toTimeString().slice(0, 5)}, just before FriedLiver stopped unexpectedly, “${clean(m.what, 80)}” had begun. Look there first.`;
 /** The hold was for a voice or a noise that asked for nothing, and is over by now. */
 const HEARD_PLAN = '\n\nThe work was held for a moment because a voice was heard, which is why the rest was not done; nobody sent a new request. Read the window again and do the rest.';
 const HELD_PLAN = '\n\nThe person asked you to wait, which is why the rest was not done; it is not a new request. Your next step waits until they say to go on. Then read the window again and do the rest.';
@@ -119,6 +123,8 @@ export interface ToolHost {
   holding?(): boolean;
   /** Whether the person asked for it: not while it is only being heard whether they did. Absent: always. */
   askedToWait?(): boolean;
+  /** What is written down before a step begins, and what may have been done just before a crash (journal.ts). */
+  journal?: Pick<Journal, 'begin' | 'mayHave' | 'settled'>;
   /** How many waits there were so far. */
   holds?(): number;
   /** Whether the person sent this busy chat a message that waits (it would go when the turn ends): a redirect. */
@@ -554,7 +560,10 @@ export class BridgeRequests {
     // Money, sending, deleting for good, passwords, or a step the person never asked for: every time, in every mode.
     // An address that does something by being opened is asked for as the click that would do it (not on this computer: a dev server).
     const does = this.opensToDo(call);
-    const always = !!web?.always || does;
+    const forGood = !!web?.final || !!web?.money || does;
+    const place = `web:${web ? web.expect.origin ?? '' : call.tool === 'browser_open' ? siteOrigin(call.url) ?? '' : ''}`;
+    const before = forGood ? this.host.journal?.mayHave(place) : undefined;
+    const always = !!web?.always || does || !!before;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
     const careful = !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
@@ -564,7 +573,7 @@ export class BridgeRequests {
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
     const auto = allowed || !!remembered;
     if (!auto) this.room(caller.id);
-    const why = guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined);
+    const why = (before && mayHaveWords(before)) ?? guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined);
     const item: BridgeItem = {
       kind: 'bridge',
       requestId: this.host.id('bridge'),
@@ -580,7 +589,9 @@ export class BridgeRequests {
       ...(web?.money && web.moneyLine ? { moneyLine: web.moneyLine } : {}),
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
-    settled(await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
+    const answer = await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful);
+    if (before && answer !== 'timeout') this.host.journal?.settled(place);
+    settled(answer);
     const holds = this.host.holds?.();
     // Either can change while the user decides.
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
@@ -589,8 +600,12 @@ export class BridgeRequests {
     if (web && !auto) web.expect.approved = true;
     // Said "wait" since it was asked about: it waits like a step in an app, and is then looked at again.
     await this.whenUnheld(caller.id, always || careful, holds, signal, async () => web && this.sameWeb(call, web));
+    const wrote = this.host.journal?.begin({ chatId: caller.id, what: `${call.tool === 'browser_open' ? 'Open' : call.tool === 'browser_type' ? 'Type into' : 'Click'} ${clean(call.tool === 'browser_type' ? call.selector : text, 160)}`, target: place, final: forGood });
     this.begun.add(call);
-    return this.acts(caller.id, () => this.host.browser!(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect));
+    return this.acts(caller.id, () => this.host.browser!(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect)).then(
+      (said) => (wrote?.('done'), said),
+      (err: unknown) => (wrote?.(/Nothing was done/.test(String(err)) ? undefined : 'cut'), Promise.reject(err instanceof Error ? err : new Error(String(err)))),
+    );
   }
 
   private opensToDo(call: BrowserCall): boolean {
@@ -914,7 +929,10 @@ export class BridgeRequests {
     // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
     const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
     const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
+    // It may have been done already, just before FriedLiver crashed: the person decides, in every mode.
+    const before = cannotUndo(prepared.risk, prepared.text) ? this.host.journal?.mayHave(prepared.target) : undefined;
     const unasked =
+      (before && mayHaveWords(before)) ??
       held ??
       (isUiTool(call.tool) && prepared.facts
         ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller, settings.instructions), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
@@ -998,6 +1016,7 @@ export class BridgeRequests {
       // That very card, and no other reason on it.
       if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
+      if (before && answer !== 'timeout') this.host.journal?.settled(prepared.target);
       settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
       if (spend) sys.spent?.add({ at: Date.now(), ...spend });
@@ -1145,13 +1164,20 @@ export class BridgeRequests {
     const nodes = [...(was?.texts?.() ?? [])];
     this.begun.add(call);
     let cut = false;
+    const journaled = LOOKS.test(call.tool) ? undefined : this.host.journal?.begin({ chatId: meterKey, what: now.summary, target: now.target, final: cannotUndo(now.risk, now.text) });
+    const ended = (e: { ok: boolean; result?: string; error?: string }) => journaled?.(endedStep({ at: 0, chatId: meterKey, call, summary: now.summary, ...e })?.ended);
     try {
       text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree) : now.run(signal, { redirected: () => redirected() || (!!this.host.holding?.() && (cut = true)), ...approved })));
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
-      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
+      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) {
+        ended({ ok: false, error: CUT_OFF_WORDS });
+        throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
+      }
+      ended({ ok: false, error: err instanceof Error ? err.message : String(err) });
       throw err;
     }
+    ended({ ok: true, result: text });
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
     if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(call, text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;

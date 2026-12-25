@@ -207,6 +207,7 @@ final class VoiceController {
 
     static var keepsBehind: Bool { UserDefaults.standard.object(forKey: "behind") as? Bool ?? true }
     private var behind = Behind()
+    private var recovered = false
     /// A start nobody asked for in words: who waits for it instead of the panel.
     private var behindStarted: ((Bool) -> Void)?
 
@@ -229,8 +230,13 @@ final class VoiceController {
         }
         guard next.restart else { return tell(Behind.line(restarted: nil, was: next.was)) }
         startBehind { [weak self] ok in
-            let line = Behind.line(restarted: ok, was: next.was)
-            if next.was.isEmpty, ok { self?.say(line) } else { self?.tell(line) }
+            // Its hello is on the way: whether it wrote down what was done, and says that itself.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard let self else { return }
+                let itself = ok && self.recovered
+                let line = Behind.line(restarted: ok, was: itself ? "" : next.was)
+                if ok, itself || next.was.isEmpty { self.say(line) } else { self.tell(line) }
+            }
         }
     }
 
@@ -343,6 +349,7 @@ final class VoiceController {
         case .ready:
             editorHolds = extra.holds
             work.connected(held: extra.held)
+            recovered = extra.recovered
             if extra.working { running = true }
         case .started, .sent: sentAt = .distantPast
         case .stopped, .done, .error:

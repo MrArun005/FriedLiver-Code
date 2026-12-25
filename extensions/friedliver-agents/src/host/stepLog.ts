@@ -4,7 +4,7 @@ import type { EndedStep } from '../shared/stopped';
 import { CUT_OFF_WORDS, type SystemRecord } from './bridgeRequests';
 
 /** Looking changes nothing: not told. */
-const LOOKS = /^system_(?:apps|ui_read|screenshot\w*|notify)$/;
+export const LOOKS = /^system_(?:apps|ui_read|screenshot\w*|notify)$/;
 const KEPT = 200;
 
 /** How a step ended, or undefined when nothing was done by it (refused, or it only looked). */

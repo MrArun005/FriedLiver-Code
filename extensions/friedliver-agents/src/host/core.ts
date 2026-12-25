@@ -235,6 +235,7 @@ export interface CoreOptions {
   index?: ToolHost['index'];
   /** The system_* tools (system.ts, the user's settings, the audit log). */
   system?: ToolHost['system'];
+  journal?: ToolHost['journal'];
   /** Whether the project index is on (friedliver.index.enabled); without it, sessions aren't offered the index_* tools. On when absent and `index` is given. */
   indexEnabled?(): boolean;
   /** A file (absolute) a chat's agent read or wrote: it has seen this version (projectIndexHost.ts observe). */
@@ -621,6 +622,7 @@ export class AgentCore {
       browserTarget: options.browserTarget,
       index: options.index,
       system: options.system,
+      journal: options.journal,
       held: (signal, chatId) => this.heldNow(signal, chatId),
       holding: () => !!this.holding,
       askedToWait: () => !!this.holding?.asked,

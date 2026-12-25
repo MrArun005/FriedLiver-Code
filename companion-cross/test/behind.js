@@ -30,8 +30,8 @@ module.exports = (async () => {
 
   let how = 'crashed', starts = 0, ok = true, now = 0;
   const said = [];
-  const w = new b.Behind({ restart: async () => { starts++; return ok; }, ended: () => how, say: (text, aloud) => said.push([text, !!aloud]), now: () => now, lookMs: 5 });
-  const goes = async () => { w.gone({ pid: 1 }); w.gone({ pid: 1 }); await tick(20); };
+  const w = new b.Behind({ readyMs: 25, restart: async () => { starts++; return ok; }, ended: () => how, say: (text, aloud) => said.push([text, !!aloud]), now: () => now, lookMs: 5 });
+  const goes = async () => { w.gone({ pid: 1 }); w.gone({ pid: 1 }); await tick(80); };
   w.heard({ type: 'started', text: 'Email the report to Dana' });
   w.heard({ type: 'sent', text: 'and copy Lee' });
   await goes();
@@ -42,6 +42,14 @@ module.exports = (async () => {
   w.heard({ type: 'done' });
   await goes();
   assert.deepStrictEqual(said.pop(), ['FriedLiver stopped unexpectedly. It runs again.', false], 'nothing under way: shown, not said');
+  // It knows itself what was done: that is said by it, and only that it runs again by her.
+  w.heard({ type: 'started', text: 'Pay the bill' });
+  w.restart = async () => { starts++; setTimeout(() => w.heard({ type: 'ready', recovered: true }), 1); return true; };
+  await goes();
+  await tick(20);
+  assert.deepStrictEqual(said.pop(), ['FriedLiver stopped unexpectedly. It runs again.', false]);
+  w.restart = async () => { starts++; return ok; };
+  w.again = w.again.slice(1); starts--;
   how = 'closed';
   await goes();
   how = null;
