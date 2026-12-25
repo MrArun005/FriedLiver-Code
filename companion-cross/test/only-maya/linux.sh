@@ -52,6 +52,9 @@ newest() { ls -t "$link"/voice-*.json 2>/dev/null | head -1; }
 sent() { wc -l < "$PAPER_MAIL_LOG"; }
 sends() { grep -c 'call system_ui_act' "$ONLY_MAYA_LOG"; }
 spoke() { grep -c "maya says: .*$1" "$HOME/maya.log"; }
+procs() { pgrep -f "$APP/friedliver" || true; pgrep -f "electron/dist/electron" || true; }
+ticks() { for p in $(procs); do sed 's/.*) //' "/proc/$p/stat" 2>/dev/null; done | awk '{t+=$12+$13} END {print t+0}'; }
+idle() { a=$(ticks); sleep "$1"; b=$(ticks); t "idle for $1 s: $(( (b - a) * 100 / $(getconf CLK_TCK) / $1 )) % of a core, $(for p in $(procs); do awk '/^Pss:/{print $2}' "/proc/$p/smaps_rollup" 2>/dev/null; done | awk '{m+=$1} END {printf "%d", m/1024}') MB, what they share counted once"; }
 card() { wait_ 30 '[ -n "$(window)" ]' && sleep 3; }
 allow() { eval "$(xdotool getwindowgeometry --shell "$(window)")"; at=$(node "$here/allow.js" "$X" "$Y" "$WIDTH" "$HEIGHT"); t "clicks Allow at ${at:-nowhere}"; [ -n "$at" ] && xdotool mousemove $at click 1; }
 
@@ -59,7 +62,7 @@ cd "$here/../.." || exit 1
 "$(node -p "require('electron')")" . --no-sandbox > "$HOME/maya.log" 2>&1 & pids+=($!)
 ok "FriedLiver listens" "wait_ 60 '[ -n \"\$(newest)\" ]'"; first=$(newest)
 ok "whisper is ready" "wait_ 120 'grep -q \"companion-mic): open\" \"\$HOME/maya.log\"'"; sleep 10
-ok "no window" '[ -z "$(window)" ]'; shot 1-behind
+ok "no window" '[ -z "$(window)" ]'; shot 1-behind; sleep 20; idle 20
 
 say note
 ok "the note is written" "wait_ 30 'grep -q \"said system_ui_type .*Typed 16\" \"\$ONLY_MAYA_LOG\"'"; sleep 2; shot 2-note
@@ -88,6 +91,11 @@ ok "nothing was sent again" '[ "$(sent)" = 2 ]'
 say invoice
 ok "asked for again, it waits on a card" "wait_ 40 '[ \"\$(sends)\" = 3 ]' && card"; shot 6-again
 ok "not sent without a click" '[ "$(sent)" = 2 ]'
+# Long enough for the app to have remembered which windows it has: the card's must not come back without its card.
+sleep 65; again=$(newest); pkill -9 -f "$APP/friedliver"; t "FriedLiver killed, a minute into the card"
+ok "it is back again" "wait_ 40 '[ -n \"\$(newest)\" ] && [ \"\$(newest)\" != \"$again\" ]'"; sleep 6
+ok "again with no window" '[ -z "$(window)" ]'; shot 7-back
+ok "still nothing sent" '[ "$(sent)" = 2 ]'
 grep -o "maya says: .*" "$HOME/maya.log"
 ps -eo pcpu,rss,args | grep -E "$APP/friedliver|electron.*\.( |$)" | grep -v grep | awk '{c+=$1; r+=$2} END {printf "together: %.1f %% of a core since they started, %d MB\n", c, r/1024}'
 t "$bad wrong"; [ "$bad" = 0 ]

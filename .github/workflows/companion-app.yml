@@ -6,7 +6,7 @@ on:
   pull_request:
     paths: ['companion-app/**', 'companion-cross/src/powers.js', 'companion-cross/keywords/**', '.github/workflows/companion-app.yml']
   push:
-    branches: [main, feat/a-plus-ears] # this branch: for now, to compile its last changes to the Mac app
+    branches: [main, feat/a-plus-ears] # this branch: for now, until its last changes to the Mac app are compiled
     paths: ['companion-app/**', 'companion-cross/src/powers.js', 'companion-cross/keywords/**', '.github/workflows/companion-app.yml']
   workflow_dispatch:
 
