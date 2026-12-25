@@ -143,3 +143,65 @@ describe('what a yes does, by its words', () => {
       expect(yesRisk(t, false), t).toBe('none');
   });
 });
+
+describe('that a deletion can be taken back is shown by the window, not said by the agent', () => {
+  const at = (app: string, name: string, more: R[] = [], role = 'button'): Scene => ({ app, title: app, at: '0.9', focus: '0.8', nodes: ([['0.1', 'text', 'Sam Lee'], ['0.2', 'button', 'Edit'], ...more, ['0.8', 'button', 'Close'], ['0.9', role, name]] as R[]).map(([id, role, name]) => ({ id, role, name })) } as Scene);
+  const ways = (app: string) => [{ tool: 'system_ui_act', app, id: '0.9', action: 'press' }, { tool: 'system_ui_point', app, action: 'click', x: 5, y: 5 }];
+  it.each(['Delete', 'Delete contact', 'Erase', 'Remove account', 'Remove this event', 'Permanently delete', 'Confirm delete', '🗑 Delete', 'Remove', 'Remove selected', 'Remove Dana Miller', 'Clear history', 'Clear all', 'Reset settings', 'Destroy', 'Throw away', 'Forget this network', 'Unlink device', 'Leave group', 'Kontakt löschen', 'Supprimer', 'Eliminar', 'Borrar', 'Elimina', 'Excluir', 'Apagar', 'Verwijderen', 'Usuń', 'Удалить', '削除', '删除', '삭제', 'हटाएँ', 'حذف'])('“%s” asks, whatever is said of it', async (name) => {
+    for (const app of ['Contacts'])
+      for (const role of ['button', 'menu item'])
+        for (const c of ways(app)) for (const effect of ['read_only', 'reversible', 'unknown']) expect(await go(at(app, name, [], role), { ...c, effect } as unknown as SystemCall), `${app}, ${role}, ${c.tool}, ${effect}`).toBe('asked');
+  });
+  it('a button that ends in “…” asks, a menu\'s entry opens its dialog', async () => {
+    const [c] = ways('Contacts');
+    expect(await go(at('Contacts', 'Delete…'), { ...c, effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+    expect(await go(at('Contacts', 'Delete…', [], 'menu item'), { ...c, effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
+  });
+  it('where there is an undo, it does not', async () => {
+    for (const c of ways('Inkscape')) expect(await go(at('Inkscape', 'Delete', [['0.3', 'menu item', 'Undo']]), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');
+  });
+  it.each(['Undo close tab', 'Undo send', "Can't Undo"])('“%s” is no undo of it', async (undo) => {
+    expect(await go(at('Contacts', 'Delete contact', [['0.3', 'button', undo]]), { ...ways('Contacts')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it('the Delete key on something chosen in a list asks, and not in a text or a cell', async () => {
+    const list = (app: string, role: string, more: R[] = []): Scene => ({ app, title: app, focus: '0.1.1', at: '0.1.1', nodes: ([['0.1', 'list', 'Items'], ['0.1.1', role, 'Dana Miller'], ...more] as R[]).map(([id, role, name]) => ({ id, role, name })) } as Scene);
+    const key = (app: string, keys: string) => ({ tool: 'system_ui_keys', app, keys, effect: 'reversible' }) as unknown as SystemCall;
+    for (const keys of ['delete', 'forwarddelete', 'shift+forwarddelete']) expect(await go(list('Contacts', 'list item'), key('Contacts', keys)), keys).toBe('asked');
+    expect(await go(list('Dia', 'list item', [['0.3', 'menu item', 'Undo']]), key('Dia', 'forwarddelete'))).toBe('DONE');
+    // GTK's lists answer for themselves, and an app may say nothing at all of what is chosen.
+    for (const role of ['table', 'image', 'list', 'outline', 'grid', 'cell', 'table cell', 'group', 'control', '']) expect(await go(list('Contacts', role), key('Contacts', 'forwarddelete')), role).toBe('asked');
+    for (const role of ['text area', 'cell']) expect(await go(list('Gnumeric', role), key('Gnumeric', 'forwarddelete')), role).toBe('DONE');
+    expect(await go(list('Contacts', 'text field'), key('Contacts', 'forwarddelete'))).toBe('DONE');
+  });
+  it.each(['Delete table', 'Delete row', 'Delete page', 'Delete column', 'Delete comment'])('“%s” is a part of a document only in one', async (name) => {
+    for (const app of ['DB Browser', 'pgAdmin', 'Team Wiki', 'LibreOffice Base']) expect(await go(at(app, name, [['0.3', 'button', 'Insert']]), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
+    expect(await go(at('LibreOffice Writer', name), { ...ways('LibreOffice Writer')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
+  });
+  it.each(['Delete File', 'Delete folder', 'Delete project', 'Delete branch', 'Delete Sheet', 'Delete user', 'Remove account', 'Remove Dana Miller', 'Reset settings', 'Clear history', 'Drop table'])('“%s” is no part of a document, in a document\'s app and beside an undo', async (name) => {
+    for (const app of ['Visual Studio Code', 'Figma', 'Microsoft Excel']) expect(await go(at(app, name), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
+    if (!/Dana|settings/.test(name)) expect(await go(at('Tool', name, [['0.3', 'menu item', 'Undo']]), { ...ways('Tool')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it('a word of an app\'s name makes it no document\'s app, and a database is none', async () => {
+    for (const app of ['Phone Numbers', 'Word Mail', 'My Code Vault', 'QR Code Reader', 'Google Docs Sync', 'Sketch Cloud']) expect(await go(at(app, 'Delete'), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
+    const base = { ...at('LibreOffice', 'Delete Row'), title: 'members.odb - LibreOffice Base' } as Scene;
+    expect(await go(base, { ...ways('LibreOffice')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it('the Delete key in a code editor: a file of its tree asks, a cell or a drawing does not', async () => {
+    const on = (app: string, role: string): Scene => ({ app, title: app, focus: '0.1.1', at: '0.1.1', nodes: [{ id: '0.1', role: 'group', name: 'Explorer' }, { id: '0.1.1', role, name: 'main.ts' }] } as Scene);
+    const key = (app: string) => ({ tool: 'system_ui_keys', app, keys: 'forwarddelete', effect: 'reversible' }) as unknown as SystemCall;
+    for (const role of ['tree item', 'row', 'list item', 'tree', 'outline']) expect(await go(on('Visual Studio Code', role), key('Visual Studio Code')), role).toBe('asked');
+    expect(await go(on('Inkscape', 'canvas'), key('Inkscape'))).toBe('DONE');
+  });
+  it('what says that it is for good asks beside an undo too', async () => {
+    for (const name of ['Permanently delete', 'Delete forever', 'Endgültig löschen']) expect(await go(at('Inkscape', name, [['0.3', 'menu item', 'Undo']]), { ...ways('Inkscape')[0], effect: 'reversible' } as unknown as SystemCall), name).toBe('asked');
+  });
+  it.each(['Drop table', 'Truncate table', 'Bin contact', 'Empty list', 'Del', '🗑', 'Dissolve group', 'Restore defaults', 'Delete account and all coupons', 'Delete songs from playlist', 'মুছুন', 'நீக்கு', 'తొలగించు', 'ಅಳಿಸಿ', 'ഇല്ലാതാക്കുക', 'કાઢી નાખો', 'ਮਿਟਾਓ', 'Törlés', 'Fjern', 'پاک کردن'])('“%s” asks', async (name) => {
+    expect(await go(at('Contacts', name), { ...ways('Contacts')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it.each(['Preliminary report', 'Entfernung messen', 'Удалённый доступ', 'Trash', 'Remove background', 'Remove reaction'])('“%s” is no deletion', async (name) => {
+    expect(await go(at('Tool', name), { ...ways('Tool')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
+  });
+  it.each(['Remove filter', 'Remove formatting', 'Clear', 'Move to Trash', 'Erase Tool'])('“%s” keeps nobody from anything', async (name) => {
+    for (const c of ways('Gnumeric')) expect(await go(at('Gnumeric', name), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');
+  });
+});

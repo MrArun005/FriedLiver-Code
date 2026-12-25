@@ -17,8 +17,10 @@ describe('what wipes everything', () => {
   it('a menu item that takes something away is not only looking, unless it opens a dialog first', () => {
     for (const name of ['Delete', 'Delete Project', 'Remove Account', 'Clear Browsing Data', 'Empty Spam', 'Drop Table', 'Uninstall App', 'Purge deleted', 'Expunge', 'Initialize Disk', 'Format C:', 'Alles löschen', 'Tout effacer', 'Borrar todo', 'すべて削除', 'Clear All', 'Delete page', 'Delete table', 'Delete comment', 'Delete saved search']) expect(risk('menu item', name, 'read_only'), name).toBe('caution');
     for (const name of ['Delete…', 'Delete Project...', 'Remove Account…', 'Clear Formatting', 'Clear Highlights', 'Löschen…', 'Format Cells']) expect(risk('menu item', name, 'read_only'), name).toBe('none');
-    // Said to be undone where it is done: as before.
-    expect(risk('menu item', 'Delete', 'reversible')).toBe('none');
+    // Said to be undone: only where the window shows an undo (yes.test.ts has it through the gate). Stricter since 2026-12-25.
+    expect(risk('menu item', 'Delete', 'reversible')).toBe('caution');
+    const undo = { effect: 'reversible', app: 'Tool', web: false, how: 'press', role: 'menu item', name: 'Delete', base: 'none', suspected: controlRisk('Delete'), form: null, page: '' } satisfies Step;
+    expect(decide({ ...undo, seen: { undoes: true } as Step['seen'] }).risk).toBe('none');
   });
   it.each(['Discard Selected', 'Discard Changes', 'Discard All Changes', 'Discard all', 'Discard 3 files', 'Discard project', 'Discard unsaved changes', 'Throw away changes', 'Abandon all edits', 'Discard Staged Changes', 'Discard Hunk', 'Discard last recording', 'Discard and Close', 'Close without saving', 'Don’t Save', "Don't Save", 'Änderungen verwerfen', 'Descartar cambios', '変更を破棄'])('"%s" asks, whatever the agent says of it', (name) => {
     for (const role of ['menu item', 'button', 'link']) for (const said of ['read_only', 'reversible', 'irreversible', 'unknown'] as const) expect(risk(role, name, said), `${role}, ${said}`).toBe('caution');
@@ -40,7 +42,9 @@ describe('what wipes everything', () => {
       expect(step(name, false), name).toBe('caution');
     }
     const beside = (near: string) => decide({ effect: 'read_only', app: 'Tool', web: false, how: 'press', role: 'menu item', name: 'Delete Row', base: 'none', suspected: controlRisk('Delete Row'), form: [{ role: 'menu item', name: near }], page: '' }).risk;
-    expect(beside('Insert Row')).toBe('none');
+    // An Insert beside it is in a database's window too: only an undo tells a document. Stricter since 2026-12-25.
+    expect(beside('Insert Row')).toBe('caution');
+    expect(decide({ effect: 'read_only', app: 'LibreOffice Calc', web: false, how: 'press', role: 'menu item', name: 'Delete Row', base: 'none', suspected: controlRisk('Delete Row'), form: [{ role: 'menu item', name: 'Insert Row' }], page: '' }).risk).toBe('none');
     expect(beside('Export Row')).toBe('caution');
   });
 });
