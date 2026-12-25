@@ -20,7 +20,8 @@ export type Instant =
   /** `key`: a name from PRESS_KEYS' values, or one letter or digit (only with a modifier other than shift). */
   | { kind: 'press'; mods: PressMod[]; key: string }
   | { kind: 'type'; text: string }
-  | { kind: 'open'; app: string }
+  /** `the`: said as "the calculator", so perhaps a thing and no app: only an app of exactly that name counts. */
+  | { kind: 'open'; app: string; the?: true }
   /** A web address said as one ("open github.com"): always https unless http:// was said. */
   | { kind: 'site'; url: string }
   | { kind: 'again' }
@@ -41,6 +42,9 @@ const words = (text: string): string =>
 const POLITE = /^(?:(?:ok(?:ay)?|now|please|and|then|just|can you|could you)\s+)*(.*?)(?:\s+(?:please|now|thanks|thank you))*$/;
 /** "open the settings", "open it", "open a new file": requests for the agent, not an app's name. */
 const NOT_APPS = new Set(['the', 'a', 'an', 'my', 'it', 'this', 'that', 'these', 'those', 'new', 'file', 'files', 'folder', 'tab', 'window', 'settings', 'up', 'some', 'all', 'and']);
+
+/** "The report", "my email": a thing to find, not an app, when it is the whole name. */
+const THINGS = new Set(['document', 'documents', 'report', 'page', 'link', 'image', 'picture', 'photo', 'spreadsheet', 'sheet', 'same', 'other', 'last', 'first', 'next', 'latest', 'one', 'email', 'message', 'website', 'site', 'app', 'program', 'door']);
 
 /** POLITE's lead, on the words as said (case and punctuation kept): "Okay, type …", "Please open github.com". */
 const LEAD = /^(?:(?:ok(?:ay)?|now|please|and|then|just|can you|could you)\b[\s,]*)+/i;
@@ -166,9 +170,11 @@ export function matchInstant(text: string): Instant | null {
   if (m) return { kind: 'more', little: !!m[1] && /little|bit/.test(m[1]) };
   m = /^(?:open|launch|start) ([\p{L}\p{N}' ]{2,30})$/u.exec(said);
   if (m) {
-    const app = m[1].trim();
+    // "Open the calculator", "start my browser": the word before a name, unless what follows is no app either ("the file").
+    const the = /^(?:the|my) (?=\S)/.exec(m[1].trim());
+    const app = m[1].trim().slice(the?.[0].length ?? 0);
     const first = app.split(' ')[0];
-    if (!NOT_APPS.has(first) && app.split(' ').length <= 3 && !/ (?:in|on|with|and|to|for|from) /.test(` ${app} `)) return { kind: 'open', app: (POLITE.exec(app)?.[1] ?? app).replace(/\b\p{L}/gu, (c) => c.toUpperCase()) };
+    if (!NOT_APPS.has(first) && !(the && (THINGS.has(app) || /^(?:same|other|last|first|next|latest|new) /.test(app))) && app.split(' ').length <= 3 && !/ (?:in|on|with|and|to|for|from) /.test(` ${app} `)) return { kind: 'open', app: (POLITE.exec(app)?.[1] ?? app).replace(/\b\p{L}/gu, (c) => c.toUpperCase()), ...(the ? { the: true as const } : {}) };
   }
   return null;
 }

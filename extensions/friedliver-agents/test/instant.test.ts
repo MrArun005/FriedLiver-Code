@@ -252,6 +252,18 @@ describe('open a website', () => {
     }
   });
 
+  it('"the calculator" is an app said with its article; "the report" and "the settings" are the agent\'s', () => {
+    expect(matchInstant('Open the calculator.')).toEqual({ kind: 'open', app: 'Calculator', the: true });
+    expect(matchInstant('Okay, start my text editor please.')).toEqual({ kind: 'open', app: 'Text Editor', the: true });
+    expect(matchInstant('open the image viewer')).toEqual({ kind: 'open', app: 'Image Viewer', the: true });
+    expect(matchInstant('Open Photo Booth')).toEqual({ kind: 'open', app: 'Photo Booth' });
+    for (const t of ['open the report', 'open my email', 'open the file', 'open the new window', 'open the calculator and add two and two', 'open the settings', 'open the same one', 'open the']) {
+      expect(matchInstant(t), t).toBeNull();
+    }
+    // Through the same call, and so the same approvals, as "open Calculator".
+    expect(instantCall({ kind: 'open', app: 'Calculator', the: true }, undefined)?.call).toEqual({ tool: 'system_open', app: 'Calculator' });
+  });
+
   it('becomes one system_open call with the url, no app in front needed', () => {
     const plan = instantCall({ kind: 'site', url: 'https://github.com/' }, undefined);
     expect(plan?.call).toEqual({ tool: 'system_open', url: 'https://github.com/' });
@@ -310,6 +322,18 @@ describe('instant commands in the editor', () => {
       { type: 'said', agent: 'FriedLiver', text: 'Pressed pagedown in chrome.' },
       { type: 'said', agent: 'FriedLiver', text: 'Pressed down in chrome.' },
     ]);
+  });
+
+  it('"open the reports": no app of that name, so the agent, never one that only sounds like it', async () => {
+    const { core, calls } = fakeCore(async () => {
+      throw new Error('No app named "Reports" is installed.');
+    });
+    core.appBySound = async () => (calls.push('by sound'), 'Report Viewer');
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {} });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Open the reports.' });
+    await run.idle();
+    run.dispose();
+    expect(calls).toEqual(['create "Open the reports."', 'chat-1 {"tool":"system_open","app":"Reports"}', 'followUp chat-1 Open the reports.']);
   });
 
   it('hands the words to the agent when the command cannot be done, but not when the person said no', async () => {

@@ -487,6 +487,35 @@ describe('a request said with pauses: one request', () => {
     expect(s.tickFor(900 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'And then run them.', first: false, utterance: 'u1' }]);
   });
 
+  it('a finished request does not wait again for quiet the Companion already heard', () => {
+    const s = new VoiceSession();
+    // The last word 900 ms ago: 300 ms more; long ago: at once. Without `ago` (an older Companion): as before.
+    expect(s.takeFor({ ...final('u1', 'Open the budget sheet.'), ago: 900 } as VoiceIn, 0)).toEqual([]);
+    expect(s.tick(299)).toEqual([]);
+    expect(s.tick(300)).toEqual([{ kind: 'send', text: 'Open the budget sheet.', first: true }]);
+    expect(s.take({ ...final('u2', 'Add a total.'), ago: 1500 } as VoiceIn, 1000)).toEqual([{ kind: 'send', text: 'Add a total.', first: true }]);
+    expect(s.take(final('u3', 'Make it bold.'), 2000)).toEqual([]);
+    expect(s.tick(2000 + DEFAULT_VOICE_TIMING.continueMs - 1)).toEqual([]);
+    // One that stops mid-thought waits as long as ever.
+    const t = new VoiceSession();
+    t.take({ ...final('u1', 'Hi, please open'), ago: 3200 } as VoiceIn, 0);
+    expect(t.tick(DEFAULT_VOICE_TIMING.unfinishedMs - 1)).toEqual([]);
+  });
+
+  it('waits for the words of a person who has begun to speak on; not when they were for nobody', () => {
+    const s = new VoiceSession();
+    s.take({ ...final('u1', 'Open the budget sheet.'), ago: 900 } as VoiceIn, 0);
+    expect(s.take({ type: 'speaking', utterance: 'u2' }, 200)).toEqual([]);
+    expect(s.tick(3000)).toEqual([]);
+    expect(s.take(final('u2', 'and then add a total'), 3500)).toEqual([]);
+    expect(s.tick(3500 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'Open the budget sheet. and then add a total', first: true }]);
+    s.take({ ...final('u3', 'Make it bold.'), ago: 900 } as VoiceIn, 10_000);
+    s.take({ type: 'speaking', utterance: 'u4' }, 10_100);
+    expect(s.take({ type: 'cancel', utterance: 'u4' }, 10_900)).toEqual([{ kind: 'send', text: 'Make it bold.', first: true }]);
+    // Nothing waiting: it is nothing.
+    expect(s.take({ type: 'speaking', utterance: 'u5' }, 11_000)).toEqual([]);
+  });
+
   it('a reused utterance id does not lose what is held', () => {
     const s = new VoiceSession();
     s.take(final('wake-1', 'Open VS Code and make a game.'), 0);

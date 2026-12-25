@@ -405,7 +405,8 @@ export class VoiceRun {
         return;
       }
       // The app's name was heard as other words: the one installed app it sounds like is opened.
-      const meant = plan.call.tool === 'system_open' && 'app' in plan.call ? await core.appBySound?.(id, text) : undefined;
+      // (Not after "the": "open the reports" is no app that sounds like it.)
+      const meant = plan.call.tool === 'system_open' && 'app' in plan.call && !(plan.did.kind === 'open' && plan.did.the) ? await core.appBySound?.(id, text) : undefined;
       if (meant && !stop.signal.aborted) {
         try {
           const done = await core.bridgeCall!(id, { tool: 'system_open', app: meant }, stop.signal);
