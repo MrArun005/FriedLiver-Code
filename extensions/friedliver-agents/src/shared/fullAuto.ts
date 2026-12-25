@@ -154,7 +154,7 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   }
   // By its own name: as today where the rules ask, and by a plain word for it whatever the agent says of it. Not a calculator's
   // key, a part of a document whose undo stands there, nor what opens a dialog about it.
-  const parts = A_PART.test(name) && !/\b(repo|account|database|project|bucket|all|every|permanently)\b/i.test(name);
+  const parts = A_PART.test(name) && !/\b(drop|repo|account|database|project|bucket|all|every|permanently)\b/i.test(name);
   if (/^clear all$/i.test(name) && others(s).concat(around).some((n) => /\bfilters?\b/i.test(n))) return undefined;
   const reckons = (s.window ?? []).filter((n) => /^\d$/.test(n.name.trim())).length >= 2;
   if (gated && presses && (loses(name) || ENDS_IT.test(name)) && !(parts && undoes)) return 'delete';
