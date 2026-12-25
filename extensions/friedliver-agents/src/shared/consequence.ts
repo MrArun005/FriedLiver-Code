@@ -65,14 +65,17 @@ export const saidAround = (form: readonly Near[], app = '', pressed = ''): strin
   const keys = CALCULATORS.test(app.trim()) && (/^\d$/.test(pressed.trim()) || RECKONS.test(pressed.trim())) && calculates(form);
   return form.map((n, i) => (i && keys && ownName(n) && ownName(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
 };
+/** The systems' own calculators where the system keeps its programs: any other program may call itself one. */
+const CALCULATOR_FILES =
+  /^\/usr\/bin\/(gnome-calculator|mate-calc|kcalc|galculator|qalculate(-gtk|-qt)?|speedcrunch|xcalc)$|^\/System\/Applications\/Calculator\.app(\/Contents\/MacOS\/Calculator)?\/?$|^[A-Z]:\\Program Files\\WindowsApps\\Microsoft\.WindowsCalculator_[^\\]+\\Calculator(App)?\.exe$/i;
 /** Calculators, by the names systems give them: a till, a telephone and a page have the same keys. */
 const CALCULATORS = /^(calculator(app)?|(gnome|mate)-calculator|mate-calc|kcalc|galculator|qalculate!?(-gtk|-qt)?|speedcrunch|xcalc|rechner|calculadora|calculatrice|calcolatrice|rekenmachine)$/i;
 /**
- * A key of a calculator that FriedLiver knows by its name and by all its keys, read now: it changes only what is shown there.
+ * A key of a calculator that FriedLiver knows by the program it runs and by all its keys, read now: it changes only what is shown there.
  * Some have their keys as switches, which elsewhere set something. No agent's word is needed for it, nor taken.
  */
-export const isSumKey = (o: { app: string; web: boolean; name: string; question?: string; seen?: InWindow }): boolean =>
-  !o.web && !o.question && !!o.seen?.sums && CALCULATORS.test(o.app.trim()) && (/^[\d+−–×÷*/%=.,()√-]$/.test(o.name.trim()) || RECKONS.test(o.name.trim()));
+export const isSumKey = (o: { app: string; program?: string; web: boolean; name: string; question?: string; seen?: InWindow }): boolean =>
+  !o.web && !o.question && !!o.seen?.sums && CALCULATORS.test(o.app.trim()) && CALCULATOR_FILES.test(o.program ?? '') && (/^[\d+−–×÷*/%=.,()√-]$/.test(o.name.trim()) || RECKONS.test(o.name.trim()));
 /** All of it: ten digits, an equals and two signs, as buttons or as switches. */
 const allKeys = (nodes: readonly Near[]): boolean => {
   const names = new Set(nodes.filter((n) => isButton(n) || n.role === 'switch').map((n) => n.name.trim().toLowerCase()));

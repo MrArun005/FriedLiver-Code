@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
+import { markOf as markWindow, programNow, type ProvingStep, type StepMark } from './jobProofs';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -2473,6 +2474,8 @@ export interface Prepared {
   risk?: UiRisk;
   /** Why it asks, when FriedLiver's own words say it better than the risk's. */
   why?: string;
+  /** It is asked for only because nothing says what it does. */
+  unsaid?: true;
   run(signal: AbortSignal, hooks?: RunHooks): Promise<string>;
   /**
    * What the second checker (secondCheck.ts) weighs against the person's own words: what this writes (`values`),
@@ -4247,10 +4250,21 @@ export class SystemControl {
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const weigh = (how: 'press' | 'select' | 'set_value'): Decision => settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
-          : decide({ effect, app: app.name, web, forGood, how, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question: finds ? '' : question, opens: (call.action === 'press' || chosenByPress) && (!!opensMenu || role !== 'menu item'), ...stands });
-        const decided = weigh(call.action === 'focus' ? 'press' : chooses ? 'select' : call.action);
+          : decide({ effect, app: app.name, program: app.path, web, forGood, how, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question: finds ? '' : question, opens: (call.action === 'press' || chosenByPress) && (!!opensMenu || role !== 'menu item'), ...stands });
+        let decided = weigh(call.action === 'focus' ? 'press' : chooses ? 'select' : call.action);
         chosenByPress &&= worse(decided.risk, weigh('press').risk) === decided.risk;
         if (chosenByPress) exec = this.uiExec(['act', String(app.pid), call.id, 'press', ...expect]);
+        // Repeating a saved job, with nobody to say what the step does: the person did, for this very step in this very window.
+        const proving = SystemControl.proving.getStore();
+        const step = proving?.of === this && decided.unsaid && (call.action === 'press' || call.action === 'select') ? proving.step : undefined;
+        if (step) {
+          const mark = await this.markOf(app, call.action, call.id, role, label, question);
+          step.moved ||= !!step.mark && step.mark.print !== mark?.print;
+          step.mark = mark;
+        }
+        const proven = !!step?.mark && step.mark.print === step.proof;
+        if (step) step.used = proven;
+        if (proven) decided = { risk: appRisk(app) };
         const risk = decided.risk;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
@@ -4263,21 +4277,21 @@ export class SystemControl {
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         // The check again just before acting: the control described again. Where this prepare read more than the control
         // (the page around a vague button, a window's unsaved work, what a document holds), it is prepared again in full.
-        const more = around || closing === 'window' || (call.action === 'set_value' && /^(text area|document)$/.test(role));
+        const more = proven || around || closing === 'window' || (call.action === 'set_value' && /^(text area|document)$/.test(role));
         const unchanged = more ? undefined : this.unchangedBy(app, memo, ['describe', String(app.pid), call.id], c, call.observation);
         return {
           ...(unchanged ? { unchanged } : {}),
           ...(unchanged && this.platform === 'linux' ? { still: () => this.uiMemo(app, call.id) === memo && (!call.observation || !this.observed.get(app.pid)?.expired) } : {}),
           // Checked: a press, a selection or a fill that changed nothing in the window is not reported as done.
-          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal, hooks.asDescribed) : call.action === 'focus' ? `${await act(signal, hooks?.asDescribed)} ${READ_AGAIN}` : this.effect(app, await act(signal, hooks?.asDescribed), signal))),
+          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal, hooks.asDescribed || proven) : call.action === 'focus' ? `${await act(signal, hooks?.asDescribed)} ${READ_AGAIN}` : this.effect(app, await act(signal, hooks?.asDescribed || proven), signal))),
           risk,
           on: { id: call.id, role, name: label, label: `${label} ${question}`.trim() },
           facts,
           once: asksEveryTime('careful', risk),
           ...(overwrite ? { overwrite: true, writes: [call.value] } : {}),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }), price: paidPrice(label, page || question) } : {}),
-          ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
-          thenRead: this.thenRead(app, act),
+          ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID, unsaid: true as const } : {}),
+          thenRead: this.thenRead(app, (signal) => act(signal, proven)),
         };
       }
       case 'system_ui_keys': {
@@ -7040,6 +7054,29 @@ export class SystemControl {
     return `It keeps values only, no formulas or formatting: those are still in the open window. The file as it was before is in ${copy}.`;
   }
 
+  /** The one step of a saved job that is being repeated (AgentCore.repeatJob): an agent's steps never run in here. */
+  private static readonly proving = new AsyncLocalStorage<{ of: SystemControl; step: ProvingStep }>();
+  provingStep<T>(step: ProvingStep, run: () => Promise<T>): Promise<T> {
+    return SystemControl.proving.run({ of: this, step }, run);
+  }
+  /** The window as the step meets it (jobProofs.ts). Linux only, where the control is compared once more in the very request that presses it; never where a site, a message, a setting or a secret may be behind it. */
+  private async markOf(app: RunningApp, action: string, id: string, role: string, name: string, question: string): Promise<StepMark | undefined> {
+    if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || isDangerousApp(app.name) || (await this.isSite(app.name, app.pid))) return undefined;
+    const program = programNow(app.path);
+    try {
+      const v = await this.wholeWindow(app.pid);
+      return markWindow({ app: app.name, program, action, id, role, name, question, title: plain(v.title ?? '', 200), truncated: !!v.truncated || !v.nodes?.length, nodes: (v.nodes ?? []).map((n) => tidyNode(n)) });
+    } catch {
+      return undefined;
+    }
+  }
+  /** The same, after the step: whether nothing but numbers changed. */
+  async sameShape(name: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean> {
+    const app = await this.uiApp(name);
+    const now = await this.markOf(app, action, at.id, at.role, at.name, '');
+    return !!now && now.shape === was.shape;
+  }
+
   /** A control's value now (one read of it), or undefined when it cannot be read. */
   private async valueNow(app: RunningApp, id: string): Promise<string | undefined> {
     try {
@@ -7509,7 +7546,7 @@ function onlyFolder(dir: string | undefined, name: string): boolean {
     return false;
   }
 }
-interface UiWindow { nodes?: UiNode[]; truncated?: boolean }
+interface UiWindow { title?: string; nodes?: UiNode[]; truncated?: boolean }
 /** Deletes what is selected, by its name, in an app that has a trash: "Trash" itself, and what brings back, do not. */
 const deletesHere = (app: Pick<RunningApp, 'name' | 'web'>, name: string): boolean => (isFileManager(app.name) || isMessaging(app.name) || appRisk(app) === 'browser') && (/\b(delete|erase|remove|shred|wipe)\b/i.test(name) || OTHER_LANGUAGES.caution.test(name));
 /** What Return in a file manager is pressed on: a rename is written in a field, and ends there. */

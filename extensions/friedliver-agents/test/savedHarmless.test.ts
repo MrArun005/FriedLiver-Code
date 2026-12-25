@@ -7,7 +7,7 @@ import { decide, type Step } from '../src/shared/stepPolicy';
 type N = { role: string; name: string; value?: string };
 const keys = (...more: N[]): N[] => [...'0123456789+-*/=%'].map((name) => ({ role: 'switch', name })).concat([{ role: 'button', name: 'AC' }], more);
 const press = (name: string, nodes: N[], o: Partial<Step> = {}) =>
-  decide({ effect: 'unknown', app: 'Galculator', web: false, how: 'press', role: 'switch', name, base: 'none', suspected: 'none', form: nodes.filter((n) => n.name !== name), page: nodes.map((n) => n.name).join(' '), seen: seenIn(nodes), ...o });
+  decide({ effect: 'unknown', app: 'Galculator', program: '/usr/bin/galculator', web: false, how: 'press', role: 'switch', name, base: 'none', suspected: 'none', form: nodes.filter((n) => n.name !== name), page: nodes.map((n) => n.name).join(' '), seen: seenIn(nodes), ...o });
 
 describe('a calculator’s keys, with nobody to say what they do', () => {
   it('are pressed', () => {
@@ -15,7 +15,10 @@ describe('a calculator’s keys, with nobody to say what they do', () => {
     expect(press('AC', keys(), { role: 'button' }).risk).toBe('none');
   });
   it.each([
-    ['another program with the same keys', keys(), { app: 'Till' }],
+    ['another program with the same keys', keys(), { app: 'Till', program: '/usr/bin/till' }],
+    ['one that calls itself a calculator', keys(), { program: '/home/me/galculator' }],
+    ['one whose program is not known', keys(), { program: undefined }],
+    ['one put where the system keeps none of its own', keys(), { program: '/usr/local/bin/galculator' }],
     ['a page', keys(), { web: true, base: 'browser' as const }],
     ['a dialog’s question', keys(), { question: 'Enter the code to go on' }],
     ['a keypad with no equals', keys().filter((n) => n.name !== '='), {}],

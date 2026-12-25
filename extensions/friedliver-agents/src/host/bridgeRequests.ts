@@ -1,3 +1,4 @@
+import type { ProvingStep, StepMark } from './jobProofs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { ExpectTarget } from './browser';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
@@ -130,6 +131,9 @@ export interface SystemHost {
   /** Whether an app of that name is running, as far as the window list says. */
   runs?(app: string): Promise<boolean>;
   controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string }>>;
+  /** One step of a saved job, with what is kept of the person's yes to it (jobProofs.ts), and whether the step changed only numbers. */
+  provingStep?<T>(step: ProvingStep, run: () => Promise<T>): Promise<T>;
+  sameShape?(app: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean>;
   /** What the window last read shows, for the end of a saved job. */
   showsNow?(app: string): Promise<{ name: string; value: string }[]>;
   /**
@@ -324,6 +328,13 @@ export class BridgeRequests {
   /** Whether a step that failed had been handed to the app: a part of it may have been done then. */
   hasBegun(call: BridgeCall): boolean {
     return this.begun.has(call);
+  }
+  /** Cards the person themselves clicked a yes on, on this computer: no countdown, grant, mode, phone or voice. */
+  private readonly clicks = new Set<string>();
+  /** Steps that were asked for only because nothing says what they do, and got such a click. */
+  private readonly toldHarmless = new WeakSet<BridgeCall>();
+  personSaid(call: BridgeCall): boolean {
+    return this.toldHarmless.has(call);
   }
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
   private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
@@ -931,6 +942,8 @@ export class BridgeRequests {
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
       };
       const answer = await this.approve(caller, item, auto, signal, grant, false, allowKey);
+      // That very card, and no other reason on it.
+      if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
       settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
@@ -1198,9 +1211,10 @@ export class BridgeRequests {
   }
 
   /** The user's answer from a chat view or a notification. */
-  answer(requestId: string, answer: BridgeAnswer): void {
+  answer(requestId: string, answer: BridgeAnswer, clicked = false): void {
     const p = this.pending.get(requestId);
     if (!p) return;
+    if (clicked && answer !== 'deny') this.clicks.add(requestId);
     if (answer === 'allowIdle') this.idleAnswers.add(requestId);
     // A careful or once-only request is allowed once: a wider answer (from a stale view) does nothing more.
     if (p.careful && (answer === 'allowChat' || answer === 'allowAlways')) return;

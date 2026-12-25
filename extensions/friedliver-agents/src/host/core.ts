@@ -54,8 +54,9 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, unsaidCall, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { refused } from '../shared/instant';
+import { JobProofs, type ProvingStep } from './jobProofs';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
@@ -190,6 +191,8 @@ export interface CoreUi {
 }
 
 export interface CoreOptions {
+  /** What is kept of the person's yes to steps of saved jobs (jobProofs.ts); without it only until the editor closes. */
+  jobProofs?: JobProofs;
   folders(): string[];
   /** This system (process.platform unless a test says): agents it can't run are refused by name. */
   platform?: NodeJS.Platform;
@@ -397,6 +400,7 @@ export class AgentCore {
   private readonly output = new Map<string, string>();
   /** Hand-off context waiting for the chat's first message. */
   private readonly preambles = new Map<string, string>();
+  private readonly jobProofs: JobProofs;
   /** Chats whose Stop came while their turn was still on its way to the agent. */
   private readonly stopping = new Set<string>();
   private readonly checkpoints: Checkpoints;
@@ -453,6 +457,7 @@ export class AgentCore {
   }
 
   constructor(private readonly options: CoreOptions) {
+    this.jobProofs = options.jobProofs ?? new JobProofs();
     const limits = options.limits();
     this.checkpoints = new Checkpoints({
       log: options.log,
@@ -1542,8 +1547,9 @@ export class AgentCore {
   }
 
   /** The user's answer to an agent's request to reach another agent or chat. */
-  answerBridge(requestId: string, answer: BridgeAnswer): void {
-    this.requests.answer(requestId, answer);
+  /** `clicked`: by the person on the card or its notification here, not from a phone or by anything else. */
+  answerBridge(requestId: string, answer: BridgeAnswer, clicked = false): void {
+    this.requests.answer(requestId, answer, clicked);
   }
 
   /** A FriedLiver tool call made by `chatId`'s agent; the bridge server calls this. */
@@ -1653,10 +1659,34 @@ export class AgentCore {
   async repeatJob(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void> {
     const system = this.options.system;
     perfMark('job:start');
+    await this.jobProofs?.ready;
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
     /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
     const doubts: JobStep[] = [];
+    /**
+     * One step by itself. Where it is asked for only because nothing says what it does, the person's own click on its card is
+     * kept for it (jobProofs.ts), if only numbers changed by it; the next time the same step in the same window goes without
+     * one. A no, an answer that is not a plain "done", or another window ends that.
+     */
+    const byItself = async (step: PlanStep): Promise<void> => {
+      const kept = job.steps[at];
+      const app = 'app' in kept ? kept.app : '';
+      const call = single(app, step);
+      const proving: ProvingStep = { proof: this.jobProofs?.of(job, at) };
+      const go = () => this.bridgeCall(chatId, call, signal);
+      try {
+        sure(await (system.provingStep ? system.provingStep(proving, go) : go()));
+      } catch (err) {
+        await this.jobProofs?.drop(job, at);
+        throw err;
+      }
+      const { mark } = proving;
+      if (proving.used || !this.jobProofs) return;
+      const learns = !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && 'at' in kept && this.requests.personSaid(call);
+      if (learns && (await system.sameShape?.(app, step.do, { ...kept.at, id: step.id }, mark).catch(() => false))) await this.jobProofs.add(job, at, mark.print);
+      else await this.jobProofs.drop(job, at);
+    };
     try {
       // The window its app has open, when the job only presses things there: opening gave another calculator each time.
       const open = job.steps[0];
@@ -1675,7 +1705,7 @@ export class AgentCore {
         signal.throwIfAborted();
         const step = job.steps[at];
         if (step.do === 'call') {
-          sure(await this.bridgeCall(chatId, step.call, signal));
+          sure(await this.bridgeCall(chatId, unsaidCall(step.call), signal));
           perfMark('job:call');
           at++;
           continue;
@@ -1695,6 +1725,14 @@ export class AgentCore {
           if (steps.length || Date.now() > until) break;
         }
         if (!steps.length) throw new Error(why);
+        // A step the person has said yes to before goes alone, held to that yes; those before it go together.
+        if (this.jobProofs?.of(job, at)) {
+          await byItself(steps[0]);
+          at++;
+          continue;
+        }
+        const own = steps.findIndex((_, i) => i > 0 && this.jobProofs?.of(job, at + i) !== undefined);
+        if (own > 0) steps = steps.slice(0, own);
         let said: string;
         try {
           said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps }, signal);
@@ -1705,7 +1743,7 @@ export class AgentCore {
           const before = Number(alone[1]) - 1;
           if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
           else {
-            sure(await this.bridgeCall(chatId, single(step.app, steps[0]), signal));
+            await byItself(steps[0]);
             at++;
             continue;
           }

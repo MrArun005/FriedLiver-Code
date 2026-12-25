@@ -1,3 +1,4 @@
+import { JobProofs } from './host/jobProofs';
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
@@ -423,6 +424,7 @@ export class Controller {
       folders: () => this.folders(),
       noFolderCwd,
       permissions: this.permissions,
+      jobProofs: new JobProofs({ get: () => context.secrets.get(JOB_PROOFS), store: (text) => context.secrets.store(JOB_PROOFS, text) }),
       clientVersion: String(context.extension.packageJSON.version ?? '0.0.0'),
       demoAgentScript: context.asAbsolutePath(path.join('dist', 'demo-agent.js')),
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
@@ -460,6 +462,8 @@ export class Controller {
         controlSince: (app, id, since) => system.controlSince(app, id, since),
         controlsNow: (app) => system.controlsNow(app),
         showsNow: (app) => system.showsNow(app),
+        provingStep: (step, run) => system.provingStep(step, run),
+        sameShape: (app, action, at, was) => system.sameShape(app, action, at, was),
         runs: (app) => system.runs(app),
         named: (call) => system.named(call),
         paused: () => system.paused(),
@@ -1441,7 +1445,7 @@ export class Controller {
           return;
         }
         case 'bridge':
-          this.core.answerBridge(m.requestId, m.answer);
+          this.core.answerBridge(m.requestId, m.answer, true);
           return;
         case 'archive':
           this.core.archive(m.chatId, m.archived);
@@ -2121,7 +2125,7 @@ export class Controller {
       ...(ask.careful
         ? []
         : [
-            { title: 'Allow', run: () => this.core.answerBridge(ask.requestId, 'allow') },
+            { title: 'Allow', run: () => this.core.answerBridge(ask.requestId, 'allow', true) },
             ...(item?.once ? [] : [{ title: 'Allow for this chat', run: () => this.core.answerBridge(ask.requestId, 'allowChat') }]),
             ...(always ? [{ title: 'Always allow', run: () => this.core.answerBridge(ask.requestId, 'allowAlways') }] : []),
           ]),
@@ -2972,6 +2976,8 @@ export class Controller {
 }
 
 /** The person's saved jobs (globalState; shared/savedJobs.ts). */
+/** Which steps of saved jobs the person said yes to: in the editor's secret storage, on this computer and out of every file (jobProofs.ts). */
+const JOB_PROOFS = 'friedliver.jobProofs';
 const SAVED_JOBS = 'friedliver.savedJobs';
 /** Where a task typed with no folder open waits for the folder (globalState). */
 const PENDING_TASK = 'friedliver.pendingTask';

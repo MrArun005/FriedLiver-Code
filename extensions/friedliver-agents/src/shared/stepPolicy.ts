@@ -29,6 +29,8 @@ export const EFFECT_WORDS =
 export interface Step {
   effect: Effect;
   app: string;
+  /** The file its process runs, or its bundle: what it calls itself is no evidence of what it is. */
+  program?: string;
   /** In a page, or an app for messages. */
   web: boolean;
   how: 'press' | 'set_value' | 'select' | 'key' | 'type' | 'click';
@@ -283,7 +285,7 @@ function weigh(given: Step): Decision {
   // A program can hide what it is ("setup"): opened from a file manager only when somebody says that it is none.
   if (s.effect === 'unknown' && s.opens && isFileManager(s.app) && !OPENS_ONLY.test(s.name.trim())) return { risk: 'caution', unsaid: true };
   // A calculator's key only reckons: FriedLiver sees that itself.
-  if (s.effect === 'unknown' && s.how === 'press' && isSumKey({ app: s.app, web: s.web || s.base !== 'none', name: s.name, question: s.question, seen: s.seen })) return { risk: known };
+  if (s.effect === 'unknown' && s.how === 'press' && isSumKey({ app: s.app, program: s.program, web: s.web || s.base !== 'none', name: s.name, question: s.question, seen: s.seen })) return { risk: known };
   if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click', question: s.question, reckons: s.seen?.reckons })) return { risk: 'caution', unsaid: true };
   if (s.effect === 'unknown' && sets(s) && mayTakeAtOnce(s.name, s.form)) return { risk: 'caution', unsaid: true };
   return { risk: known };

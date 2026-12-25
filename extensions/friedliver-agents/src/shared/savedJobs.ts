@@ -94,6 +94,12 @@ const lasting = (e: PlanCheck | undefined): { expect?: PlanCheck } => (e && e.id
  */
 const final = (s: { effect?: string }): { effect?: 'irreversible' } => (s.effect === 'irreversible' ? { effect: 'irreversible' } : {});
 
+/** A whole call without that word, as it is kept and as it is done again: a job's file may hold anything. A plan's steps too. */
+export function unsaidCall(call: SystemCall): SystemCall {
+  const bare = <T extends object>(x: T): object => ({ ...Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'effect')), ...final(x as { effect?: string }) });
+  return { ...bare(call), ...('steps' in call ? { steps: call.steps.map(bare) } : {}) } as SystemCall;
+}
+
 /**
  * The steps to keep for a call that was done, or why it cannot be repeated. `control` says what an id was when the call
  * used it, undefined when that is not known for sure.
@@ -128,9 +134,9 @@ export function jobSteps(call: SystemCall, control: (app: string, id: string) =>
     case 'system_ui_point':
       return 'it clicked at places in a picture, which may be somewhere else next time';
     case 'system_focus':
-      return 'window' in call ? 'it used one window that will not be the same next time' : [{ do: 'call', call }];
+      return 'window' in call ? 'it used one window that will not be the same next time' : [{ do: 'call', call: unsaidCall(call) }];
     default:
-      return [{ do: 'call', call }];
+      return [{ do: 'call', call: unsaidCall(call) }];
   }
 }
 
@@ -171,7 +177,7 @@ export function nextTogether(steps: readonly JobStep[], from: number, now: Reado
   for (let i = from; i < steps.length && out.length < PLAN_MAX; i++) {
     const s = steps[i];
     if (s.do === 'call' || s.app !== first.app) break;
-    const expect = { ...(s.expect ? { expect: s.expect } : {}), ...('effect' in s && s.effect ? { effect: s.effect } : {}) };
+    const expect = { ...(s.expect ? { expect: s.expect } : {}), ...('effect' in s ? final(s) : {}) };
     if (s.do === 'keys') out.push({ do: 'keys', keys: s.keys, ...expect });
     else if (s.do === 'type') out.push({ do: 'type', text: s.text, ...expect });
     else if (s.do === 'wait') out.push({ do: 'wait', ms: s.ms, ...expect });
