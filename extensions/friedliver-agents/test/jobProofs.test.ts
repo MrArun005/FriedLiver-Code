@@ -70,7 +70,7 @@ function person(sys: SystemControl) {
   let state: AppState = reduce(EMPTY_STATE, { t: 'created', chat: { id: 'c', title: 'c', agent: 'claude', status: 'idle', approval: 'ask', items: [], createdAt: 0, updatedAt: 0 } as never });
   let n = 0;
   const cards: BridgeItem[] = [];
-  const p = { answer: 'click' as Answer, cards, mode: 'doit', before: undefined as (() => void) | undefined };
+  const p = { answer: 'click' as Answer, cards, mode: 'doit', before: undefined as (() => void) | undefined, /** What a step's answer says besides. */ says: undefined as ((said: string, c: SystemCall) => string) | undefined };
   const host = {
     get state() { return state; },
     policy: () => 'allow', id: (x: string) => `${x}-${++n}`, notify: () => {}, consultation: () => undefined, consult: async () => '', message: () => {}, cancel: async () => {},
@@ -99,7 +99,7 @@ const press = (name = 'Fine', id = '0.1', app = 'Mixer', role = 'radio button') 
 const JOB: SavedJob = { name: 'mix', asked: 'mix it', savedAt: 1, steps: [press()] };
 function repeats(d: ReturnType<typeof desk>, proofs = new JobProofs()) {
   const p = person(d.sys);
-  const core = { options: { system: { controlsNow: (a: string) => d.sys.controlsNow(a), provingStep: d.sys.provingStep.bind(d.sys), sameShape: d.sys.sameShape.bind(d.sys) } }, jobProofs: proofs, requests: p.requests, bridgeCall: (_: string, call: SystemCall) => p.call(call) };
+  const core = { options: { system: { controlsNow: (a: string) => d.sys.controlsNow(a), provingStep: d.sys.provingStep.bind(d.sys), sameShape: d.sys.sameShape.bind(d.sys) } }, jobProofs: proofs, requests: p.requests, bridgeCall: async (_: string, call: SystemCall) => { const said = await p.call(call); return call.tool === 'system_ui_act' && p.says ? p.says(said, call) : said; } };
   /** Does the job in a window as the app opens it; how many cards that took, and how it ended. */
   const again = async (job: SavedJob = JOB, w: Win | null = window1()) => {
     if (w) d.win = w;
@@ -265,6 +265,26 @@ describe('what is not taken for the person’s yes to a harmless step', () => {
     const second = await again();
     expect(second).toMatchObject({ cards: 0, end: expect.stringMatching(/changed something else this time/) });
     expect((await again()).cards).toBe(1);
+  });
+  // A repeat stops on a step that was not seen to work (savedJobs.ts), whoever said yes to it, and learns nothing from one.
+  describe.each([
+    ['Not confirmed: Press radio button “Fine” in Mixer, but nothing in Mixer’s window changed afterwards, so it may not have worked.', /^Not confirmed/],
+    ['Done: Press radio button “Fine” in Mixer. Step 1 changed nothing FriedLiver could see.', /nothing was seen to change after/],
+  ])('a step of which it is said: %s', (words, why) => {
+    it('on a yes given before, it is not called done', async () => {
+      const { d, p, again } = await taught();
+      p.says = () => words;
+      expect(await again()).toEqual({ end: expect.stringMatching(why), cards: 0 });
+      expect(d.did).toEqual(['press Fine', 'press Fine']);
+    });
+    it('with a yes given now, that yes is not kept', async () => {
+      const { p, again, proofs } = repeats(desk());
+      p.says = () => words;
+      expect(await again()).toEqual({ end: expect.stringMatching(why), cards: 1 });
+      expect(proofs.of(JOB, 0)).toBeUndefined();
+      p.says = undefined;
+      expect(await again()).toEqual({ end: 'done', cards: 1 });
+    });
   });
   it.each(
     ['Public', 'Everyone', 'For everyone', 'Microphone', 'Charge', 'Settle', 'Sign', 'Betalen', 'Оплатить', 'Transmit', 'Dispatch', 'Broadcast', 'Stuur', 'Move to Bin', 'Verwijderen', 'Удалить', '모두 삭제', 'Run', 'Execute', 'Push', 'Yes', 'OK', 'Continue', 'Live', 'Record', 'Sync', 'Camera', 'Location', 'Shared', '公開', 'عام', 'Ρublic', 'Fine and publish', 'Bold move', '', 'R', '…'],
