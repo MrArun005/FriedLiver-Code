@@ -154,7 +154,7 @@ function speechStart(file) {
     for (let i = 0; parts.has('work') && i < n; i++) {
       say({ type: 'started', agent: '', text: 'x' });
       await sleep(3500);
-      const c = said[(i * 7 + 2) % said.length];
+      const c = said[(i * 11 + 3) % said.length]; // (not a multiple of 7: that many clips each voice has)
       const from = Date.now();
       const p = play(c);
       const r = await word('a task at work', c, p, from);

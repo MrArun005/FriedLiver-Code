@@ -366,8 +366,9 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   in words. It follows the listener itself (`WakeListener.onState`), not only the setting. On Windows the tray's tooltip
   says it (`companion-cross/src/wake-controls.js`); on Linux too, with how her name is heard there and why it waits
   when the speech model is not here yet (`voice-linux.js` `trayWords`).
-- **One-click mute.** While the wake word is on, *Mute Wake Word* sits at the top level of the menu (no submenu), and
-  **⌃⌥M** (Ctrl+Alt+M on Windows) mutes or unmutes it from any app. Muted, the microphone is let go at once and the
+- **One-click mute.** On Windows and Linux the microphone on the orb, *Mute the Microphone* in the menu and Ctrl+Alt+M from any
+  app close every microphone of hers ([Stop without her name](#stop-without-her-name)). On the Mac, while the wake word is on, *Mute Wake Word*
+  sits at the top level of the menu (no submenu), and **⌃⌥M** mutes or unmutes it from any app. Muted, the microphone is let go at once and the
   wake word stays on, so unmuting needs no other setting.
 - **Sensitivity** (*Wake Word › Sensitivity*: Low, Normal, High; Normal by default) → the recognizer's confidence:
   - Mac: Apple's recognizer gives word confidences only on its final result. **High** takes the first partial result
@@ -761,44 +762,45 @@ which end. *Hear "Stop" While I Talk or Work* turns only these words off.
 | Nothing of yours: a download is asked for | huggingface.co: whisper's model, once; on Linux also Maya's voice, once. github.com: updates | At first use; updates as set in the menu |
 | What she says | Nowhere: her voice, and the system's voice that stands in for it, are made on this computer | |
 
-**Measured** (2026-12-25). One computer with 4 cores that also did other work; whisper base.en; spoken clips made by
-Piper, 12 voices. No real person, room, loudspeaker or microphone.
+**Measured** (2026-12-25). One computer with 4 cores that also did other work; spoken clips made by Piper, 12 voices.
+No real person, room, loudspeaker or microphone.
 
 The real Companion on Linux, her real voice, through a virtual sound device where her sound comes straight back into the
-microphone (`companion-cross/test/stop-linux.js`). Eight tries for the first two rows is few: they find faults, they do
-not prove a rate.
+microphone (`companion-cross/test/stop-linux.js`). "Stop", "cancel" and "wait" in turn, alone and as "Maya, stop", "stop
+it", "okay, stop", "cancel that", "hold on". Times are from the end of the word; before it ended is below 0. *Held*: no further step begins.
 
-| Said | Right | Time |
-|---|---|---|
-| A stop, over her voice | 7 of 8; once she did not hear it | Silent 0.36 s after the voice began (middle; 0.69 s at most), before the word had ended. FriedLiver was told 1.7 s after the word (middle; 4.5 s at most) |
-| Other words over her voice | 8 of 8: silent, no stop | Silent after 0.48 s (0.59 s at most) |
-| Nobody; she says "stop" and "wait" herself | 4 of 4: she does not stop herself | |
-| A stop while a task runs and she is quiet | 4 of 4 | FriedLiver told after 0.95 s (0.99 s at most) |
-| "Hold on" while a task runs, then "go on" | 4 of 4, and 4 of 4 | After 1.22 s (1.36 s at most) |
+| Said | Computer | Right | Held (middle / worst) | Known as stop or wait (middle / worst) |
+|---|---|---|---|---|
+| Over her voice | idle | 23 of 24; the other was held and not cancelled | -0.22 / 0.25 s | 0.27 / 1.23 s |
+| Over her voice | 2 of 4 cores busy | 24 of 24 | -0.18 / 0.60 s | 0.41 / 1.88 s |
+@@WORK@@
 
-The same test on the last code (`d48203d`) was worse, while other work ran on the computer: a stop over her was taken in 6 of
-8 tries, and other words silenced her in 4 of 8. In the other six she had not begun to speak within 15 s, so there was
-nothing to interrupt. Once in 4 she took her own echo ("No.") for a person and fell silent; in the four runs before,
-never in 16. **Open:** why her long answers start late or not at all on a busy computer. Not shown yet: her voice also runs with a
-thread for every core (`maya.js`), which is what made whisper ten times slower.
+None was lost: every one held the work. Over 1 s to know the word: 2 of 24 idle and 5 of 24 busy, those the small
+recognizer did not hear and whisper had to. Before (`5224fde`): 20 of 24 taken, 1.3 to 1.7 s in the middle, 4.5 s at worst, and nothing held meanwhile.
 
-So she is silent in time, but the task is told later than the 1 s aimed at when her voice is being made at the same
-time: both use every core.
-
-The recognizer alone, over the same clips mixed with noise or with some of her voice left in (a model of the sound):
+The two recognizers alone, over the same clips in a quiet room (a model of the time, not the app):
 
 | Case | Right |
 |---|---|
-| Stops, quiet room | 82 of 84; taken 0.93 s after the word (middle), 1.55 s (19 of 20) |
-| Waits, quiet room | 24 of 24, after 0.90 s |
-| "Go on", quiet room | 22 of 24, after 1.67 s (it is heard twice to be sure) |
-| Sentences that only hold the words, quiet room | 168 of 168 not taken |
-| Stops with talk behind, 20 / 10 / 5 dB louder than it | 24 / 23 / 23 of 24 |
-| Stops with a fan, the same | 24 / 22 / 24 of 24 |
-| Stops with her voice left at 20 / 10 dB under the person's | 21 / 22 of 24 |
-| Her alone saying the words, left at the same | 3 / 0 of 6 not taken: **if the echo cancelling fails, she can stop herself** |
-| Loud talk by many people holding the words, 12 s | 0 of 4 with no wrong stop or wait |
-| A loud fan alone, 12 s | 4 of 4 nothing taken (before: "go on" every time) |
+| Stops / waits | 84 of 84, 24 of 24; known 0.19 s after the word (middle), 0.96 s at worst |
+| Sentences that only hold the words, and "stop the music" (144) | 11 taken by mistake (6 of them holds); 85 held the work for about 1.2 s until whisper knew better |
+| Sentences that begin with one ("cancel my subscription email", "wait for the bus") | taken, as chosen above |
+| Stops with her voice left at 20 / 10 dB under the person's | 24 / 23 of 24 |
+| Stops while she says the words herself, the same | 11 / 11 of 12 |
+| Her alone saying the words, the same | 0 / 6 of 6 stopped her: **if the echo cancelling fails, she can stop herself** |
+| Loud talk by many people holding the words, 12 s | 4 of 4 with a needless stop or hold |
+| A loud fan alone, 12 s | 0 of 4 |
+
+The small recognizer looks at 0.32 s of sound at a time, and a short word that falls badly across two looks is missed
+(about 15 of 132 clips), so each stretch is heard twice, half a look apart (2 of 132). It takes about 12 % of one core while somebody speaks.
+
+**How soon she speaks.** Her long answers had not begun after 15 s in 6 of 16 tries. Three causes: her voice ran with a
+thread for every core, and such threads wait for the busiest one; nothing is heard before the first piece is whole, and
+that was a clause of 60 letters or more; and one computer's worth of sound took about as long to make as to say. Now it
+uses half the cores, and an answer's first piece is short. Her voice alone, from asked to first sound, 8 answers each:
+before 1.8 to 5.4 s, and 4.0 to 12.9 s with 2 of 4 cores busy; now 1.6 to 2.4 s, and 1.8 to 3.9 s. In the app, where the
+test makes her drop one line for the next, all 48 long answers began: after 3.2 s in the middle (5.7 s at most) idle, 6.8 s
+(9.3 s) busy. A piece that is being made when she is cut off is still made to its end first; that is not solved.
 
 **To try on a real computer** (Windows, or Linux with loudspeakers; not done yet). Turn the wake word on, headphones off,
 the loudspeaker at a normal level:
