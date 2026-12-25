@@ -1,0 +1,72 @@
+name: FriedLiver behind Maya, checked
+
+# Only on this branch, while it is made: the newest app behind-maya.yml built, with this commit's extension in it, started
+# as Maya starts it on real Windows, Mac and Linux desktops: what shows and what does not (behind-live.js).
+on:
+  push:
+    branches: [feat/a-plus-ears]
+    paths: ['companion-cross/test/only-maya/behind-live.js', 'extensions/friedliver-agents/src/host/cardBeside.ts', '.github/workflows/behind-maya-check.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: behind-maya-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux }
+          - { os: windows-latest, name: windows }
+          - { os: macos-latest, name: mac }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The Agents extension of this commit
+        working-directory: extensions/friedliver-agents
+        run: npm ci && node esbuild.mjs
+      - name: The newest build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: behind-maya-${{ matrix.name }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=1" --jq '.artifacts[0].id')
+          mkdir app && cd app
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -y a.zip > /dev/null; else unzip -q a.zip; fi
+          if [ "$RUNNER_OS" = macOS ]; then ditto -x -k behind.zip .; else tar -xzf behind.tar.gz; fi
+          case "$RUNNER_OS" in
+            macOS) app=$(ls -d "$PWD"/*.app); inside="$app/Contents/Resources/app"; program="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")" ;;
+            Windows) inside="$PWD/VSCode-win32-x64/resources/app"; [ -d "$inside" ] || inside=$(find "$PWD/VSCode-win32-x64" -maxdepth 4 -type d -path '*resources/app' | head -1); program=$(cygpath -w "$PWD/VSCode-win32-x64/FriedLiver.exe") ;;
+            *) inside="$PWD/VSCode-linux-x64/resources/app"; program="$PWD/VSCode-linux-x64/friedliver" ;;
+          esac
+          cp -R ../extensions/friedliver-agents/dist ../extensions/friedliver-agents/package.json "$inside/extensions/friedliver-agents/"
+          if [ "$RUNNER_OS" = macOS ]; then codesign --force --deep --sign - "$app"; fi
+          echo "PROGRAM=$program" >> "$GITHUB_ENV"
+      - name: Started as Maya starts it
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool openbox imagemagick dbus-x11
+            xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session sh -c 'openbox & sleep 1; node companion-cross/test/only-maya/behind-live.js "$PROGRAM" behind-live'
+          else node companion-cross/test/only-maya/behind-live.js "$PROGRAM" behind-live; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: behind-live-${{ matrix.name }}
+          path: behind-live/
+          if-no-files-found: warn

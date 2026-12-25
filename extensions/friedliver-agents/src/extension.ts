@@ -64,6 +64,7 @@ import { testAgentsOn, userSetting } from './host/settings';
 import { LeftBehind, takeStartHidden } from './host/startHidden';
 import { StepLog } from './host/stepLog';
 import { crashedLine, Journal, type Left } from './host/journal';
+import { besideLine } from './shared/voice';
 import { voiceModel } from './shared/voiceModel';
 import { voiceModeOf } from './shared/likeAPerson';
 import { researchSettingsOf } from './shared/research';
@@ -74,6 +75,7 @@ import { addSpent, readSpent, SPENT_FILE } from './host/spentLog';
 import { SPEND_CURRENCIES, spendLimitOf } from './shared/spendLimit';
 import { installCommandFor } from './host/signin';
 import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
+import { CardBeside } from './host/cardBeside';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
 import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Surface } from './host/webviews';
@@ -254,6 +256,20 @@ export class Controller {
   private mayaButton?: MayaButton;
   /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
   private startedHidden = false;
+  /** A card that needs the person while FriedLiver works behind Maya, in a small window under her (patches/0250). */
+  private readonly beside = new CardBeside({
+    behind: () => this.startedHidden && !!this.leftBehind,
+    open: async (chatId, id) => {
+      const there = this.chatTabs.get(chatId);
+      // A tab of its own, also where the chats' list would show it: the list is in the window nobody sees.
+      if (!there) this.chatTabs.open(chatId);
+      await this.showChat(chatId, id);
+      if (!there) await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+    },
+    close: (chatId) => this.chatTabs.get(chatId)?.dispose(),
+    say: (title) => this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: besideLine(title) }),
+    error: (err) => this.log.warn(`Card under Maya: ${messageOf(err)}`),
+  });
   /** Started with no window at all: ends by itself once she is gone (host/startHidden.ts). */
   private leftBehind: LeftBehind | undefined;
   /** The Live panel: pages and drawings agents write, played back line by line (liveWrite.ts). */
@@ -770,7 +786,7 @@ export class Controller {
       }
       if (h) this.log.info('Started hidden by the Companion: no pages open until the window is brought forward.');
     });
-    context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && (this.startedHidden = false)));
+    context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && !this.beside.isOpen && (this.startedHidden = false)));
     if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) {
       setTimeout(() => void hidden.then((h) => h || (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce())), 1500);
     }
@@ -1098,7 +1114,10 @@ export class Controller {
     this.addSurface(surface, panel.title, panel);
     this.retitle();
     panel.onDidDispose(() => {
-      if (chatId) this.chatTabs.closed(chatId, panel);
+      if (chatId) {
+        this.chatTabs.closed(chatId, panel);
+        this.beside.closed(chatId);
+      }
       if (this.tasksPanel === panel) this.tasksPanel = undefined;
       if (this.welcomePanel === panel) this.welcomePanel = undefined;
       if (this.commandPanel === panel) this.commandPanel = undefined;
@@ -1990,6 +2009,7 @@ export class Controller {
   private updateDecisions(): void {
     this.updateStatus();
     const waiting = this.core.decisions();
+    this.beside.update(waiting);
     // Every batch of agent updates comes here; most change nothing the status item or the badge show.
     const key = JSON.stringify(waiting.map((d) => d.title));
     if (this.shownDecisions?.key === key && this.shownDecisions.view === this.agentsView) return;

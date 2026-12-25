@@ -321,6 +321,12 @@ export function waitingLine(ask: string): string {
   return `It needs your click in FriedLiver: ${what.length > 120 ? `${what.slice(0, 119)}…` : what}. Click Allow there; a spoken yes can't allow it.`;
 }
 
+/** What is said when a card opens under Maya, FriedLiver having no window. */
+export function besideLine(title: string): string {
+  const what = cleanSpoken(title).replace(/[.!?]+$/, '');
+  return `It needs your click: ${what.length > 120 ? `${what.slice(0, 119)}…` : what}. The card is under me.`;
+}
+
 /**
  * Where the words not yet handled begin. `handled` is the letters of what was handled already; a recognizer
  * may have respelled those words since ("TextEdit" → "text edit"), so they are counted by letters, not words.
