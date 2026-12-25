@@ -31,7 +31,8 @@ module.exports = (async () => {
   let how = 'crashed', starts = 0, ok = true, now = 0;
   const said = [];
   const w = new b.Behind({ readyMs: 25, restart: async () => { starts++; return ok; }, ended: () => how, say: (text, aloud) => said.push([text, !!aloud]), now: () => now, lookMs: 5 });
-  const goes = async () => { w.gone({ pid: 1 }); w.gone({ pid: 1 }); await tick(80); };
+  // Until something was said, or, where nothing should be, long enough for it.
+  const goes = async (quiet = false) => { w.gone({ pid: 1 }); w.gone({ pid: 1 }); const from = said.length; for (let i = 0; i < (quiet ? 20 : 400) && said.length === from; i++) await tick(10); };
   w.heard({ type: 'started', text: 'Email the report to Dana' });
   w.heard({ type: 'sent', text: 'and copy Lee' });
   await goes();
@@ -51,9 +52,9 @@ module.exports = (async () => {
   w.restart = async () => { starts++; return ok; };
   w.again = w.again.slice(1); starts--;
   how = 'closed';
-  await goes();
+  await goes(true);
   how = null;
-  await goes();
+  await goes(true);
   assert.deepStrictEqual([starts, said.length], [2, 0], 'closed by the person, or only loaded anew: nothing');
   how = 'crashed';
   ok = false;

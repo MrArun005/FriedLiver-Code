@@ -121,6 +121,8 @@ function download(dir, { id = DEFAULT_MODEL, fetchImpl = globalThis.fetch, onPro
     // A full disk or a folder it may not write: the download fails and says so, instead of waiting for ever.
     const broke = new Promise((_, reject) => out.on('error', reject));
     broke.catch(() => {});
+    // Windows neither moves nor removes a file that is still open.
+    const closed = new Promise((r) => out.once('close', r));
     let got = 0;
     let shown = 0;
     try {
@@ -132,12 +134,14 @@ function download(dir, { id = DEFAULT_MODEL, fetchImpl = globalThis.fetch, onPro
         if (got - shown >= 512 * 1024 || got === m.bytes) { shown = got; onProgress({ got, total: m.bytes }); }
       }
       await Promise.race([broke, new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())))]);
+      await closed;
       const sum = hash.digest('hex');
       if (got !== m.bytes || sum !== m.sha256) throw new Error(`the download did not match its checksum (${got} bytes, sha256 ${sum.slice(0, 12)}…)`);
       fs.renameSync(part, final);
       return final;
     } catch (err) {
       out.destroy();
+      await closed;
       try { fs.unlinkSync(part); } catch { /* not written */ }
       throw err;
     }
