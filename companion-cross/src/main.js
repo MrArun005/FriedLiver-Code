@@ -1303,7 +1303,7 @@ function linuxMic() {
 // ever becomes a request or an answer. Shown on the orb and in the tray while it is open; muted, it is not.
 const her = new ears.HerVoice({ listen: (samples, rate, done) => spotter().hear(samples, rate, done) });
 /** Kept from one answer to the next: whether her own sound comes back to the microphone at all. */
-const echoGuard = new ears.EchoGuard(her);
+const echoGuard = new ears.EchoGuard(her, { none: settings.noEcho === true, onChange: (none) => { settings.noEcho = none; saveSettings(); } });
 const timing = new Timing({ print: process.env.COMPANION_DEBUG ? (l) => console.log(l) : null });
 let earsMic = null;
 let earsNow = null;

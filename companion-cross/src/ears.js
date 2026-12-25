@@ -631,7 +631,10 @@ const GUARD_LOUD = 0.01;
  * that nothing of her comes back, the sound as it is counts, until her voice is in it again (the headphones came off).
  */
 class EchoGuard {
-  constructor(her) { this.her = her; this.none = false; this.quiet = 0; this.kept = []; }
+  /** `none`: as it was when the app ran last (a wrong one is put right within a second of her voice); `onChange(none)`. */
+  constructor(her, { none = false, onChange = () => {} } = {}) { Object.assign(this, { her, none, onChange, quiet: 0, kept: [] }); }
+
+  set(none) { if (this.none === none) return; this.none = none; this.quiet = 0; this.onChange(none); }
 
   /** Both 16 kHz, 16-bit, of the same moment; the one to listen to. */
   pick(clean, raw) {
@@ -639,13 +642,13 @@ class EchoGuard {
     const now = this.her.now();
     const ms = raw.length / BYTES_PER_MS;
     if (this.her.heldAt != null || !this.her.known() || this.her.loudest(now - ms - 200, now) < GUARD_LOUD) { this.kept = []; return this.none ? raw : clean; }
-    if (vad.rms(raw, 0, raw.length / 2) < NO_ECHO) { this.quiet += ms; if (this.quiet >= GUARD_MS) this.none = true; }
+    if (vad.rms(raw, 0, raw.length / 2) < NO_ECHO) { this.quiet += ms; if (this.quiet >= GUARD_MS) this.set(true); }
     else {
       this.quiet = 0;
       // Loud: hers, or somebody's. Hers when it follows her.
       this.kept.push(raw);
       this.kept = this.kept.slice(-Math.ceil(GUARD_HEAR_MS / ms));
-      if (this.kept.length * ms >= GUARD_HEAR_MS && this.her.follows(Buffer.concat(this.kept), now, this.her.around(now - GUARD_HEAR_MS, now)) >= 0.75) this.none = false;
+      if (this.kept.length * ms >= GUARD_HEAR_MS && this.her.follows(Buffer.concat(this.kept), now, this.her.around(now - GUARD_HEAR_MS, now)) >= 0.75) this.set(false);
     }
     return this.none ? raw : clean;
   }

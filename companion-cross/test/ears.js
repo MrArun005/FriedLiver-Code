@@ -423,6 +423,16 @@ module.exports = (async () => {
     assert.ok(over(1500, (at) => long.subarray((at - 100) * 32, (at - 100) * 32 + 640)) < 40, 'the headphones came off: her own sound is in it');
     assert.strictEqual(over(500, (at) => long.subarray((at - 100) * 32, (at - 100) * 32 + 640)), 0);
     assert.strictEqual(guard.pick(faint, null), faint, 'only one sound: that one');
+    // Remembered from the last time: right from her first word, and put right when it is not so any more.
+    const changes = [];
+    const next = new ears.HerVoice({ now: () => now });
+    const again = new ears.EchoGuard(next, { none: true, onChange: (n) => changes.push(n) });
+    next.said({ text: 'Another answer.', samples: asHers(long), rate: 24000 });
+    const began = now;
+    const taken = (ms, raw) => { let n = 0; for (let t = 0; t < ms; t += 20) { const r = raw(now - began); now += 20; if (again.pick(clean(r.length), r) === r) n++; } return n; };
+    assert.strictEqual(taken(400, () => faint), 20);
+    assert.ok(taken(1500, (at) => long.subarray((at - 100) * 32, (at - 100) * 32 + 640)) < 40);
+    assert.deepStrictEqual(changes, [false]);
   }
 
   // ---- main.js: what is heard here only ends, holds or lets go ----

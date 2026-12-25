@@ -870,7 +870,8 @@ that the test's own way of pressing it. Linux, the same commit: 16 of 17; "Stop 
 **Headphones.** With nothing of her voice in the microphone, Chromium's echo cancelling took parts of the person's words away
 while she spoke: 4 of 10 words over her were lost in that test on Linux ("Hold on" came as "Hold."), and one of 5 on Windows. The
 sound without echo cancelling now comes beside it and counts once 3 s of her speech were not in it, until it follows hers
-again (`ears.js` EchoGuard). In the first 3 s she ever speaks after a start, a word may still be lost so.
+again (`ears.js` EchoGuard). She remembers which it was the last time; only in the first 3 s
+she ever speaks with headphones may a word still be lost so.
 
 **With her own sound back in the microphone, after all this** (the real app on Linux, computer shared with other jobs): over her
 9 of 9 (in a tenth try she had not begun to speak after 15 s), while a task ran 10 of 10; held 0.31 s after the word at worst,
