@@ -714,7 +714,7 @@ While Maya speaks, or a task voice started runs, a few words work with no "Hey M
 1. *Hold at once.* As soon as a voice begins over hers (160 ms of it), she falls silent and FriedLiver begins no further
    step, before anybody knows what is being said. While she is quiet and a task runs, the same happens at the word itself.
 2. *Then the word decides.* A small recognizer that knows only these phrases (`src/keywords.js`,
-   `src/keywords/SOURCE.txt`; 5 MB, on this computer, in a process of its own) says so 0.2 s after a "stop", "cancel" or
+   `keywords/SOURCE.txt`; 5 MB, on this computer, in a process of its own) says so 0.2 s after a "stop", "cancel" or
    "wait" said on its own. Said inside more words, or missed by it, whisper decides from the whole ("the stop button is
    red" lets the work go on; "stop the payment" stops it). Every stretch of speech is looked at, none is dropped for a newer one.
 

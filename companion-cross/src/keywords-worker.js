@@ -1,5 +1,5 @@
 // The small recognizer behind src/keywords.js, in a process of its own (Electron's utilityProcess; a plain Node child in
-// the tests): it takes sound and answers with the phrases of src/keywords/keywords.txt it heard, nothing else. In
+// the tests): it takes sound and answers with the phrases of keywords/keywords.txt it heard, nothing else. In
 // memory only. In: { kind: 'open', id }, { kind: 'sound', id, samples } (16 kHz, -1 to 1), { kind: 'close', id }.
 // Out: { kind: 'ready' }, { kind: 'word', id, means, phrase, firstMs, lastMs } (ms into that stretch), { kind: 'error', message }.
 const fs = require('fs');
@@ -7,7 +7,7 @@ const path = require('path');
 
 const port = process.parentPort;
 const send = port ? (m) => port.postMessage(m) : (m) => process.send(m);
-const dir = path.join(__dirname, 'keywords').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+const dir = /[\\/]app\.asar[\\/]/.test(__dirname) ? path.join(process.resourcesPath, 'keywords') : path.join(__dirname, '..', 'keywords');
 let spotter = null;
 let now = null; // { id, streams }
 /**
@@ -42,7 +42,7 @@ function take(m) {
 }
 
 try {
-  // Real files: they are kept out of the app archive (package.json asarUnpack), which this recognizer cannot read into.
+  // Real files, beside the app's archive (package.json extraResources), which this recognizer cannot read into.
   const file = (f) => path.join(dir, f);
   spotter = require('sherpa-onnx').createKws({
     featConfig: { samplingRate: 16000, featureDim: 80 },

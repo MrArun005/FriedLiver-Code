@@ -173,6 +173,10 @@ jobs:
             ort=dist/linux-unpacked/resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/linux/x64
             scripts/check-glibc.sh 2.39 "$w/whisper-cli" "$ort/onnxruntime_binding.node" "$ort"/libonnxruntime.so*
             if ls "$ort" | grep -E 'providers_(cuda|tensorrt)'; then echo "::error::onnxruntime's GPU providers are shipped though Maya runs on the CPU"; exit 1; fi
+            # The unpacked app itself starts the recognizer that hears "stop" (maya-selftest.js; her voice is not in it).
+            COMPANION_MAYA_SELFTEST="$RUNNER_TEMP/self.json" timeout 120 xvfb-run -a dist/linux-unpacked/friedliver-companion --no-sandbox || true
+            cat "$RUNNER_TEMP/self.json"
+            grep -q '"stopWords":"ready"' "$RUNNER_TEMP/self.json" || { echo "::error::the packaged app could not start the recognizer for stop"; exit 1; }
             # Maya's voice is downloaded on first use on Linux: neither package carries it.
             if find dist/linux-unpacked -name model_fp16.onnx -o -name af_heart.bin | grep .; then echo "::error::Maya's voice is in the Linux app; it is downloaded on first use"; exit 1; fi
             if dpkg-deb -c dist/*.deb | grep -E 'model_fp16\.onnx|af_heart\.bin'; then echo "::error::the .deb carries Maya's voice"; exit 1; fi

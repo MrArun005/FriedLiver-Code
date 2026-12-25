@@ -1,15 +1,23 @@
-// The packaged app's own check of Maya's voice (run by scripts/check-package.js with COMPANION_MAYA_SELFTEST set to a
+// The packaged app's own check of Maya's voice, and of the recognizer that hears "stop" (run by scripts/check-package.js with COMPANION_MAYA_SELFTEST set to a
 // file): her model and runtime are found where the installer put them, one sentence is made in her own process, and
 // what happened is written to that file. Nothing else of the app starts; it quits when done.
 const { app, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const maya = require('./maya.js');
+const { Keywords } = require('./keywords.js');
 
 function run(out) {
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     const dir = path.join(process.resourcesPath, 'maya');
-    const result = { dir, present: maya.present(dir), pieces: 0, samples: 0, firstMs: null, error: null };
+    const result = { dir, present: maya.present(dir), pieces: 0, samples: 0, firstMs: null, stopWords: null, error: null };
+    // The recognizer starts with its model from resources/keywords, in its own process.
+    result.stopWords = await new Promise((resolve) => {
+      const k = new Keywords({ fork: () => utilityProcess.fork(path.join(__dirname, 'keywords-worker.js'), [], { serviceName: 'Stop words self-test', stdio: 'ignore' }), onFailure: (err) => resolve(err.message) });
+      k.start();
+      const look = setInterval(() => { if (k.ready) { clearInterval(look); k.stop(); resolve('ready'); } }, 50);
+      setTimeout(() => { clearInterval(look); resolve('timed out'); }, 60_000);
+    });
     const write = () => { fs.writeFileSync(out, JSON.stringify(result)); app.quit(); };
     if (!result.present) { result.error = 'the model is not in resources/maya'; write(); return; }
     const child = utilityProcess.fork(path.join(__dirname, 'maya-worker.js'), [`--maya-dir=${dir}`], { serviceName: 'Maya self-test', stdio: 'ignore' });
