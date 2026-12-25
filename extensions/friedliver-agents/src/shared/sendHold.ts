@@ -22,9 +22,9 @@ const STRONG = new RegExp(`\\b(?:${ANY})(?:ing|ting|es|s)?\\b`, 'gi');
 /** "Never send it without asking me." */
 const NOT_WITHOUT = /\b(?:never|not|don[’']?t|dont|nothing)\b.{0,60}\bwithout (?:asking|checking|showing|telling|my|me)\b/i;
 /** It goes out, in other words than sending: "don't let it out", "I don't want this going out yet". */
-const GOES_OUT = new RegExp(`\\b(?:${NOT}|nothing|none of (?:it|this)|rather (?:it|this) didn[’']?t|shouldn[’']?t|must ?n[’']?t|isn[’']?t|mustn[’']?t)\\b.{0,40}\\b(?:go(?:es|ing)? (?:out|off|live|anywhere|to \\w+)|leaves?|leaving|out (?:of|the door)|out yet|fire (?:it |this |that )?off|let (?:it|this|that) (?:go|out|loose)|get (?:it|this|that) out|deliver\\w*|transmit\\w*|release|reach(?:es)? (?:him|her|them|\\p{Lu}\\p{L}+)|hit(?:ting)? (?:it|enter|return|the button)|press(?:ing)? (?:it|enter|return|the button)|the (?:send )?button)\\b`, 'iu');
+const GOES_OUT = new RegExp(`\\b(?:${NOT}|nothing|none of (?:it|this)|rather (?:it|this) didn[’']?t|shouldn[’']?t|must ?n[’']?t|isn[’']?t|mustn[’']?t)\\b.{0,40}\\b(?:go(?:es|ing)? (?:out|off|live|anywhere|to \\w+)|leaves?|leaving|out (?:of|the door)|out yet|fire (?:it |this |that )?off|let (?:it|this|that) (?:go|out|loose)|get (?:it|this|that) out|deliver\\w*|transmit\\w*|release|reach(?:es)? (?:him|her|them|\\p{Lu}\\p{L}+)|(?:hit|press|click|tap|push)(?:ting|ing|ping)? (?:it|enter|return|anything|any button|the \\w+ ?button|the button|buttons?)|the (?:send )?button)\\b`, 'iu');
 /** All but the sending. */
-const ALL_BUT = /\b(?:except(?: for)?|apart from|all but|short of|other than|everything but|up to(?: the point of)?|minus|excluding|bar) (?:the |actually |the actual )?(?:send|sending|submit|submitting|post|posting|publish|publishing|last (?:step|click|button)|final (?:step|click|button)|button)|\b(?:leave|keep) (?:the |that |your hands off the )?(?:send(?:ing)?(?: button)?|button|last (?:step|click)|submit(?:ting)?(?: button)?)\b.{0,20}\b(?:alone|to me|for me|unpressed|untouched|out)\b|\bstop (?:there|here|right there|short|at (?:that|the))\b|\bhands off\b|\b(?:hold|holding|park|freeze|delay|postpone|sit on) (?:the |this |that |my |your |it\b|onto|on to)|\b(?:hang on|hang fire|not so fast|easy)\b|\bcompose (?:it |this )?only\b|\b(?:for|as) (?:a |my )?(?:preview|review|approval|sign-?off|proofreading)\b/i;
+const ALL_BUT = /\b(?:except(?: for)?|apart from|all but|short of|other than|everything but|up to(?: the point of)?|minus|excluding|bar) (?:the |actually |the actual )?(?:send|sending|submit|submitting|post|posting|publish|publishing|last (?:step|click|button)|final (?:step|click|button)|button)|\b(?:leave|keep) (?:the |that |your hands off the )?(?:send(?:ing)?(?: button)?|button|last (?:step|click)|submit(?:ting)?(?: button)?)\b.{0,20}\b(?:alone|to me|for me|unpressed|untouched|out)\b|\bstop (?:there|here|right there|short|at (?:that|the))\b|\bhands off\b|\b(?:hold|holding|park|freeze|delay|postpone|sit on) (?:the |this |that |my |your |it\b|onto|on to)|\b(?:hang on|hang fire|hold (?:your )?fire|not so fast|easy)\b|\bcompose (?:it |this )?only\b|\b(?:for|as) (?:a |my )?(?:preview|review|approval|sign-?off|proofreading)\b/i;
 /** The person's own part in it comes first, or last: their look, their word, their hand. */
 const MY_PART = /\b(?:my|mine)\b.{0,24}\b(?:ok(?:ay)?|approval|go-?ahead|say-?so|permission|consent|sign-?off|blessing|word|review|call|decision|turn|job|part|final look|check)\b|\bi[’']?(?: |d |ll |m |ve )(?:\w+ ){0,4}?(?:last|final|first) (?:word|say|look|check|read)\b|\bi[’']?(?:ll|d| will| would| want to| need to| prefer to| can| shall|m going to)?\b(?: \w+){0,3} (?:take (?:it|over|care of)|handle|finish|press|click|hit|push|personally|myself|on my own|by hand)\b|\bi[’']d rather\b|\b(?:chance|time|moment|opportunity) (?:for me )?to (?:look|read|check|see|review|think|edit|change)\b|\b(?:after|once|when|until|till|unless|as soon as|the moment) (?:i|you[’']?(?:ve|re)? (?:have |are )?(?:ask|show|check|hear|told|clear))\b/i;
 const FIRST = [
@@ -54,6 +54,8 @@ const kindOf = (clause: string): Going => {
   const m = new RegExp(`\\b(?:${MESSAGE})(?:ing|ting|es|s)?\\b`, 'i').test(clause);
   const s = new RegExp(`\\b(?:${SHARE})(?:ing|ting|es|s)?\\b`, 'i').test(clause) && /\b(?:shar|invit|access|permission|grant|upload|public|edit(?:or|ing)? rights?|disclos|expos|let|give|add|allow|open)/i.test(clause);
   const p = new RegExp(`\\b(?:${POST})(?:ing|es|s)?\\b`, 'i').test(clause);
+  // "Don't share", with nothing said of what, is about whatever goes out.
+  if (new RegExp(`\\b(?:${ANY})(?:ing|ting|es|s)?\\W*$`, 'i').test(clause)) return 'any';
   return Number(m) + Number(s) + Number(p) !== 1 ? 'any' : m ? 'message' : s ? 'share' : 'post';
 };
 /** Whom a clause names: "to Ana", "message Sam", an address. "him" and "anyone" name nobody. */
@@ -68,8 +70,9 @@ const unquoted = (t: string): string => t.replace(/"[^"]*"|“[^”]*”|„[^�
 export function holds(said: readonly string[]): Hold[] {
   let now: Hold[] = [];
   for (const message of said) {
-    const text = unquoted(message);
-    const parts = text.split(CLAUSE).map((c) => c.trim()).filter(Boolean);
+    const text = unquoted(message).replace(/^\W*(?:(?:hey|hi|ok(?:ay)?) )?maya\b[,!. ]*/i, '');
+    // A bare "stop" ends what is being done (handled where it is heard); it says nothing of what is asked for later.
+    const parts = text.split(CLAUSE).map((c) => c.trim()).filter((c) => c && !/^\W*(?:stop|cancel)(?: it| that| now)?\W*$/i.test(c));
     const found: (Hold | { frees: Going; to?: string[] })[] = [];
     for (const c of parts) {
       const wanted = ASKS_FOR_IT.test(c) && !NOT_WITHOUT.test(c);

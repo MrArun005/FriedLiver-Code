@@ -203,7 +203,7 @@ describe('one-time codes', () => {
   const SENT = [{ role: 'text', name: 'We texted a code to •••12' }];
   it('which fields are for one', () => {
     for (const f of ['OTP', 'Enter OTP', 'Verification code', 'One-time password', 'One-time passcode', 'Bestätigungscode', '確認コード', 'SMS code', 'Authenticator code', 'otp_input']) expect(secretField(f), f).toBe('code');
-    for (const f of ['Postcode', 'Promo code', 'Country code', 'Code', 'Card number', 'Shopping list', 'Spinner', 'Pin to top', 'Pin title', 'Delivery PIN code', 'Palabras clave']) expect(secretField(f), f).toBeUndefined();
+    for (const f of ['Postcode', 'Promo code', 'Country code', 'Code', 'Card number', 'Shopping list', 'Spinner', 'Pin to top', 'Pin title', 'Password hint', 'Password length', 'Delivery PIN code', 'Palabras clave']) expect(secretField(f), f).toBeUndefined();
     expect(secretField('Pincode', [{ role: 'text', name: 'Check delivery to your address' }])).toBeUndefined();
     for (const f of ['Code', '6-digit code', 'Digit 1', 'Zahlung bestätigen: Code', 'Login code']) expect(secretField(f, SENT), f).toBe('code');
   });

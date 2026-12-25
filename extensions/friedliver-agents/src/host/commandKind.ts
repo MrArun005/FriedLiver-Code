@@ -60,11 +60,11 @@ function byItsWords(program: string, args: readonly string[], part: string): Com
     if (/^-/.test(a)) {
       flags.push(a);
       // A title, a message or a name is no order.
-      if (/^(--?(title|body|message|description|name|label|labels|grep|search|query|filter|comment|reason|notes?|display-name|data|header|output|format|tags?)|-[tbmlkdHo])$/i.test(a)) i++;
+      if (/^(--?(title|body|message|description|name|label|labels|grep|search|query|filter|comment|reason|notes?|display-name|data|header|output|format|tags?)|-[tbmlkdHo])$/i.test(a) && !(/^-\w$/.test(a) && ENDS.test(bare(args[i + 1] ?? '')))) i++;
     } else if (!/\s/.test(a)) words.push(a);
   }
   // "apps:destroy", "terminate-instances", "delete_user", "db.reset", "migrate:fresh".
-  const said = words.flatMap((w) => (/[/\\]|\.\w{2,4}$/.test(w) && !/^\w+[:.]\w+$/.test(w) ? [] : [w, ...w.split(/[:._-]|(?<=[a-z])(?=[A-Z])/)]));
+  const said = [...(HAS_WORDS.test(program) ? [] : program.split(/[._-]/).slice(0, 6)), ...words].flatMap((w) => (/[/\\]|\.\w{2,4}$/.test(w) && !/^\w+[:.]\w+$/.test(w) ? [] : [w, ...w.split(/[:._-]|(?<=[a-z])(?=[A-Z])/)]));
   const flag = flags.find((f) => /^--?(delete\w*|destroy|purge|remove-orphans-data|force-reset|wipe|reset|erase|prune-data|zap(-all)?|mir|clobber)\b/i.test(f)) ?? args.map(bare).find((a) => /^\/(mir|purge|delete)$/i.test(a));
   const known = HAS_WORDS.test(program);
   const far = REMOTE.test(part.replace(/^\S+/, ''));
@@ -72,8 +72,10 @@ function byItsWords(program: string, args: readonly string[], part: string): Com
   if (ends && !(/^(reset|restore|cancel|revoke|expire|discard|flush\w*)$/i.test(ends) && !known && !far) && (known || far)) return gone(`it deletes, ends or resets something (${program} ${words.slice(0, 3).join(' ')})`.replace(/\s+\)/, ')'));
   if (/^(docker|podman|nerdctl|docker-compose)$/i.test(program) && said.includes('down') && flags.some((f) => /^(-\w*v|--volumes|--rmi)/.test(f))) return gone('it deletes the volumes (down -v)');
   if (MAKES.test(said.find((w) => MAKES.test(w)) ?? '') && said.some((w) => AN_ACCOUNT.test(w)) && !/^(kubectl|k|oc|helm|terraform|docker)$/i.test(program)) return account(`it creates an account (${program} ${words.slice(0, 3).join(' ')})`);
-  const pay = said.find((w) => PAYS.test(w));
+  const chain = /^(cast|solana|spl-token|bitcoin-cli|litecoin-cli|lncli|lightning-cli|near|aptos|sui|starkli|monero-wallet-cli)$/i.test(program);
+  const pay = said.find((w) => PAYS.test(w) || (chain && /^(send\w*|publish)$/i.test(w)));
   const looksOnly = said.some((w) => /^(list|ls|get|show|describe|status|view|retrieve|history|help|export|search|find|log|logs|info)$/i.test(w));
+  if (pay && chain && !looksOnly) return pays(`it sends money (${program})`);
   if (pay && !looksOnly && (/^(stripe|paypal|square|adyen|razorpay|wise|bitcoin-cli|litecoin-cli|lncli|lightning-cli|cast|solana|spl-token|monero-wallet-cli|coinbase|kraken|binance|alpaca|ibkr)$/i.test(program) || /\d/.test(args.join(' ')) || /--(amount|price|sum|to)\b/i.test(part)) && (known || far || /--(amount|price|sum)\b|\b\d+([.,]\d+)?\b/i.test(part))) return pays(`it pays or orders something (${program} ${words.slice(0, 3).join(' ')})`);
   if (/\b(purchase-|register-domain|buy-)/i.test(words.join(' '))) return pays(`it buys something (${program} ${words.slice(0, 3).join(' ')})`);
   return NONE;
@@ -246,6 +248,12 @@ export function commandKind(line: string, cwd: string | undefined, fresh: Readon
         if (inner.kind !== 'none') return inner;
       } else if (n > 0 && DELETES.test(bare(a).replace(/^.*[/\\]/, '')) && !/^(rm|del|erase|unlink|format)$/i.test(bare(args[n]))) return gone(`it deletes (${bare(a)})`);
       else if (/^(rm|rmdir|shred)$/.test(bare(a).replace(/^.*\//, '')) && (n > 0 || !HAS_WORDS.test(program))) return gone(`it deletes (${program} ${args.slice(0, 3).map(bare).join(' ')})`);
+    }
+    // On another machine: what stands after its name.
+    if (/^ssh$/i.test(program) && depth < 3) {
+      const host = args.findIndex((a, n) => !/^-/.test(a) && !/^-[bcDEeFIiJLlmOopQRSWw]$/.test(args[n - 1] ?? ''));
+      const inner = host >= 0 && host + 1 < args.length ? commandKind(args.slice(host + 1).map(bare).join(' '), undefined, fresh, depth + 1) : NONE;
+      if (inner.kind !== 'none') return inner;
     }
     // npx prisma …, python manage.py …, php artisan …, npm run db:reset: the tool is the next word.
     const next = args.findIndex((a) => !/^-/.test(a));

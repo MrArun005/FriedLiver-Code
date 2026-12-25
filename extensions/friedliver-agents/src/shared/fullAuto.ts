@@ -60,14 +60,14 @@ export interface FullAutoStep {
 
 /** Losing something for good in other words than deleting: writing over a file, throwing work away, setting a thing back to nothing. */
 const LOSES =
-  /\b(overwrit(e|es|ing)|discard|revert|throw(n)? away|without saving|(don[’']?t|do not|not) save|lose (your|all|any|the|these|unsaved)|(will|to) be lost|unsaved (changes|work)|uninstall|factory reset|(empty|empties) (the )?(trash|bin|recycle)|\b(move )?(in)?to (the |a )?(trash|(recycle )?bin|wastebasket)\b|(in den|zum) papierkorb|(à|dans) la corbeille|a la papelera|nel cestino|para a lixeira|ゴミ箱に|移到(废纸篓|回收站)|kosza|trash (it|this|these|them|\d+)|\bdata reset\b|revert|rollback|clear (all |my |the )?(browsing|site|recent|cookies|cache|history|data)|power off|start over|roll ?back)\b|\breset\b(?! (your |my |the )?(password|passcode|pin|zoom|view|filters?|search|layout|columns?|formatting|link)\b)|\b(re)?format\b.{0,24}\b(disk|drive|volume|card|partition|device|usb|stick|[a-z]:)|\brestore (the |a |from |this |previous |an? )*(defaults?|backup|version|snapshot|original)\b|\b(cancel|terminate|end|close) (my |your |the |this |an? )?(booking|reservation|appointment|order|ticket|trip|flight|subscription|membership|account|policy|contract)\b/i;
+  /\b(overwrit(e|es|ing)|discard|revert|throw(n)? away|without saving|(don[’']?t|do not|not) save|lose (your|all|any|the|these|unsaved)|(will|to) be lost|unsaved (changes|work)|uninstall|factory reset|(empty|empties) (the )?(trash|bin|recycle)|\b(move )?(in)?(to|in) (the |a )?(trash|(recycle )?bin|wastebasket)\b|(in den|zum) papierkorb|(à|dans) la corbeille|a la papelera|nel cestino|para a lixeira|ゴミ箱に|移到(废纸篓|回收站)|kosza|trash (it|this|these|them|\d+)|\bdata reset\b|revert|rollback|clear (all |my |the )?(browsing|site|recent|cookies|cache|history|data)|power off|start over|roll ?back)\b|\breset\b(?! (your |my |the )?(password|passcode|pin|zoom|view|filters?|search|layout|columns?|formatting|link)\b)|\b(re)?format\b.{0,24}\b(disk|drive|volume|card|partition|device|usb|stick|[a-z]:)|\brestore (the |a |from |this |previous |an? )*(defaults?|backup|version|snapshot|original)\b|\b(cancel|terminate|end|close) (my |your |the |this |an? )?(booking|reservation|appointment|order|ticket|trip|flight|subscription|membership|account|policy|contract)\b/i;
 /** A file of that name is there already, and this takes its place. */
 const TAKES_PLACE = /\breplac(e|es|ing)\b/i;
 const OF_A_FILE = /\b(already exists?|existing|files?|folders?|documents?|items? (with|named)|same name|copy|destination)\b|[\w)-]\.[a-z0-9]{2,5}\b/i;
 const loses = (t: string): boolean => !!t && readings(t).some((r) => saysDeletes(r) || LOSES.test(r) || losesWork(r) || OTHER_LANGUAGES.question.test(r) || (TAKES_PLACE.test(r) && OF_A_FILE.test(r)));
 
 const ACCOUNT =
-  /\bsign(ing)?[- ]?(me |us )?up\b|\b(customer|member|user|patient|student|account) registration\b|\benroll?\b|opret (bruger|konto|profil)|(maak|open) (een |je |mijn )?account|zał[óo]ż konto|(buat|daftar) akun|luo .{0,20}tili|skapa (ett )?konto|t[ạa]o tài khoản|สมัครสมาชิก|\bregister\b(?! (of|for updates))|\b(create|open|make|get|set ?up|start) (?!.{0,30}\b(page|link|report|list|event|folder)\b)(\w+ ){0,4}(account|profile|login|user ?name|membership|id)\b(?! (settings|page|picture|photo))|\bjoin (now|free|for free|us|today)\b|\bbecome a member\b|\b(agree|accept) (&|and) (join|create|register)\b|^join$|\bclaim (your|a|my) (user ?name|handle)\b|\bnew account\b|registrieren|konto (erstellen|eröffnen|anlegen)|benutzerkonto|cr[ée]er (un |mon |votre )?compte|s['’]inscrire|inscription|crear (una |mi |tu )?cuenta|reg[ií]strate|registrarse|registrarme|crea(re)? (un |il tuo )?(account|profilo)|registrati|iscriviti|criar (uma |minha )?conta|cadastr(ar|e)[- ]?se|inscrever[- ]se|account aanmaken|registreren|utw[oó]rz konto|zarejestruj|skapa konto|opprett konto|opret konto|luo tili|hesap oluştur|kaydol|kayıt ol|üye ol|đăng ký|^daftar\b|rekisteröidy|(vytvořit|založit) účet|registrovat|înregistr|crează cont|creează (un )?cont|зарегистрир|^регистрация|создать (аккаунт|уч[её]тную)|アカウント(を)?(作成|登録)|新規(会員)?登録|会員登録|注册|註冊|创建(账户|帐户|账号)|회원\s?가입|계정 (만들기|생성)|إنشاء (حساب|الحساب)|سجّ?ل الآن|खाता (बनाएं|बनाएँ|बनाये|खोलें)|साइन अप|पंजीकरण|रजिस्टर/iu;
+  /\bsign(ing)?[- ]?(me |us )?up\b|\b(customer|member|user|patient|student|account) registration\b|\benroll?\b|registrera dig|bli medlem|je m[’']inscris|opret (bruger|konto|profil)|(maak|open) (een |je |mijn )?account|zał[óo]ż konto|(buat|daftar) akun|luo .{0,20}tili|skapa (ett )?konto|t[ạa]o tài khoản|สมัครสมาชิก|\bregister\b(?! (of|for updates))|\b(create|open|make|get|set ?up|start) (?!.{0,30}\b(page|link|report|list|event|folder)\b)(\w+ ){0,4}(account|profile|login|user ?name|membership|id)\b(?! (settings|page|picture|photo))|\bjoin (now|free|for free|us|today)\b|\bbecome a member\b|\b(agree|accept) (&|and) (join|create|register)\b|^join$|\bclaim (your|a|my) (user ?name|handle)\b|\bnew account\b|registrieren|konto (erstellen|eröffnen|anlegen)|benutzerkonto|cr[ée]er (un |mon |votre )?compte|s['’]inscrire|inscription|crear (una |mi |tu )?cuenta|reg[ií]strate|registrarse|registrarme|crea(re)? (un |il tuo )?(account|profilo)|registrati|iscriviti|criar (uma |minha )?conta|cadastr(ar|e)[- ]?se|inscrever[- ]se|account aanmaken|registreren|utw[oó]rz konto|zarejestruj|skapa konto|opprett konto|opret konto|luo tili|hesap oluştur|kaydol|kayıt ol|üye ol|đăng ký|^daftar\b|rekisteröidy|(vytvořit|založit) účet|registrovat|înregistr|crează cont|creează (un )?cont|зарегистрир|^регистрация|создать (аккаунт|уч[её]тную)|アカウント(を)?(作成|登録)|新規(会員)?登録|会員登録|注册|註冊|创建(账户|帐户|账号)|회원\s?가입|계정 (만들기|생성)|إنشاء (حساب|الحساب)|سجّ?ل الآن|खाता (बनाएं|बनाएँ|बनाये|खोलें)|साइन अप|पंजीकरण|रजिस्टर/iu;
 /** Asked to be kept posted, or in for one event: no account comes of it. */
 const NO_ACCOUNT = /\b(newsletter|mailing list|updates|alerts|waitlist|waiting list|webinar|(for|to) (the |this |our )?(event|class|course|race|talk|session|workshop|lottery))\b/i;
 const saysAccount = (t: string): boolean => readings(t).some((r) => ACCOUNT.test(r) && !NO_ACCOUNT.test(r));
@@ -110,6 +110,8 @@ const ONE_TIME_WORDS = /\bone[- ]?time[- ]?(password|passcode|pass[- ]?code)s?\b
 const EITHER = /(bestätig|verif|confirm|conferm|autoris|authori[sz]|log[- ]?in|sign[- ]?in|access|payment|zahlung)\p{L}*\W+(\p{L}+\W+){0,2}code\b|\b(\d|four|six|eight)[- ]digits?\b|^\W*(digit|character|number) \d/iu;
 const CODE_SENT = /\b(code|otp)\b.{0,60}\b(sent|texted|emailed)\b|\b(sent|texted|emailed)\b.{0,60}\b(code|otp)\b|\b(two|2)[- ](factor|step)\b|\bauthenticator\b|\bverification code\b/i;
 export const PIN_REFUSED = 'That field takes a PIN, a passcode, a password or a card’s own code. FriedLiver never fills those in: nothing was done. The person types it themselves.';
+/** A password by its plain name, and no PIN, passcode or card's code with it: in the built-in browser that has a card of its own outside Full auto. */
+export const plainPassword = (name: string): boolean => /\bpass ?words?\b|kennwort|passwort|mot de passe|contraseña|senha|wachtwoord|パスワード|密码|पासवर्ड/iu.test(name) && !/\b(m-?|t-?|u?pi ?)?pins?\b|passcode|cvv|cvc|\bcode\b/i.test(name);
 export const EITHER_REFUSED = 'That field may take a one-time code or a PIN, and nothing in the window says that a code was sent, so FriedLiver does not fill it in: nothing was done. The person types it themselves.';
 /** Read as a person sees it; "atm_pin" and "cardPin" are words of their own. */
 const asWords = (name: string): string[] => [...new Set([name, ...readings(name), ...readings(name.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replace(/_/g, ' '))])];
@@ -117,8 +119,8 @@ const asWords = (name: string): string[] => [...new Set([name, ...readings(name)
 /** A name that says nothing of what goes in: "", "text field", "Enter here", "••••", "0000". */
 export const saysNothing = (name: string): boolean =>
   !/(?!\p{Script=Latin})\p{L}/u.test(readable(name)) &&
-  /^\W*((please )?(enter|type|write|input|tap|click|fill)( (it|here|in|below|text|value|your answer|this))*|(text|input|entry|edit|form|unnamed|untitled)? ?(field|box|area|entry|input|text ?box|control|value|text)|text|value|answer|required|optional|placeholder|input ?\d+|field ?\d+|x+|[0-9_ .*•-]*)\W*$/i.test(readable(name).trim());
-const CODE_ASKED = /\b(sent|texted|e-?mailed|messaged) (you |him |her |them )?(a |an |the |your )?(\S+ ){0,3}(code|digits)\b|\b(enter|type|input|fill in|use)\b.{0,30}\b(code|digits)\b.{0,60}\b(sent|texted|e-?mailed|received|from (your|the) (phone|sms|e-?mail|app|authenticator))\b|\b(code|digits)\b.{0,40}\b(we|just|was|has been) (sent|texted|e-?mailed)\b/i;
+  /^\W*((please )?(enter|type|write|input|tap|click|fill)( (it|here|in|below|text|value|your answer|this))*|your (answer|response|reply|text)|(text|input|entry|edit|form|unnamed|untitled)? ?(field|box|area|entry|input|text ?box|control|value|text)|text|value|answer|required|optional|placeholder|input ?\d+|field ?\d+|x+|[0-9_ .*•-]*)\W*$/i.test(readable(name).trim());
+const CODE_ASKED = /\b(sent|texted|e-?mailed|messaged) (you |him |her |them )?(a |an |the |your )?(\S+ ){0,3}(code|digits)\b|\b(enter|type|input|fill in|use)\b.{0,30}\b(code|digits)\b.{0,60}\b(sent|texted|e-?mailed|received|from (your|the) (phone|sms|e-?mail|app|authenticator))\b|\b(code|digits)\b.{0,40}\b(we|just|was|has been|we just|we[’']ve) (sent|texted|e-?mailed)\b|\bcode (sent|texted|e-?mailed) (to|by|via)\b/i;
 /** The words that label an unnamed box: up to three texts before it, back to the box before; else the one after it. */
 function labelOf(name: string, window: readonly Seen[], id?: string): string[] {
   const texts = (n: Seen) => !WRITTEN_IN.test(n.role) && !/^(window|web page|web area|document)$/.test(n.role) && !/button$|^(link|menu item|tab|image)$/.test(n.role) && !!n.name.trim() && n.name.length < 400;
@@ -153,13 +155,14 @@ export function secretField(name: string, window: readonly Seen[] | null = null,
   const said = asWords(name);
   const others = (window ?? []).filter((n) => !WRITTEN_IN.test(n.role) && n.name.length < 400).map((n) => n.name);
   const pinLike = said.some((r) => {
-    const rest = r.replace(ONE_TIME_WORDS, ' ');
+    // ("Password hint" and "Password length" hold none.)
+    const rest = r.replace(ONE_TIME_WORDS, ' ').replace(/\bpass ?(?:word|code|phrase)s? (?:hint|reminder|length|strength|policy|rules|expiry|expires|manager)\b/gi, ' ');
     if (!PIN_LIKE.test(rest) || (NO_PIN.test(rest) && !/\b(upi|atm|m-?pin|cvv|password|passcode)\b/i.test(rest))) return false;
     // India's "Pincode", where the window speaks of a delivery or an address and of no bank.
     return !(/^\W*(enter |your )*pin ?code\W*$/i.test(rest) && others.some((t) => POSTAL.test(t)) && !others.some((t) => /\b(bank|upi|atm|cvv|card number)\b/i.test(t)));
   });
   if (pinLike) return { refuse: PIN_REFUSED };
-  if (said.some((r) => CODE.test(r))) return 'code';
+  if (said.some((r) => CODE.test(r) || CODE_ASKED.test(r))) return 'code';
   const may = said.some((r) => EITHER.test(r));
   // "Code", or a box for one digit of it, under words that say one was sent, and none that speak of a PIN.
   if (may || /^\W*((enter |your |the )*code|\d)\W*$/i.test(readable(name).trim())) {
@@ -254,6 +257,8 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   if (presses && PRESSABLE.test(s.role ?? '') && LOSES.test(name) && !SOFT.test(name) && !OPENS_MORE.test(name) && !parts && !reckons) return 'delete';
   if (/^(checkbox|radio button|switch)$/.test(s.role ?? '') && presses && (ENDS_IT.test(name) || (loses(name) && !SOFT.test(name)))) return 'delete';
   if (SOFT.test(name)) return undefined;
+  // In any language FriedLiver has the word in; a bare "Remove" is weighed by the rules, since much of it only leaves a list.
+  if (presses && PRESSABLE.test(s.role ?? '') && saysDeletes(name) && !/^\W*remove\b/i.test(name) && !OPENS_MORE.test(name) && !parts && !reckons && !undoes) return 'delete';
   if (gated && presses && (loses(name) || ENDS_IT.test(name)) && !(parts && undoes)) return 'delete';
   if (presses && PRESSABLE.test(s.role ?? '') && ENDS_IT.test(name) && !OPENS_MORE.test(name) && !reckons && !parts && !(undoes && saysDeletes(name))) return 'delete';
   if (presses && losesWork(name) && !undoes && !parts) return 'delete';
@@ -345,7 +350,7 @@ function spends(s: FullAutoStep): boolean {
   if (/^(cancel|close|end|stop)\b.{2,}/i.test(name) || /^(stepper|spin button)$/.test(s.role ?? '')) return some(around, PAYS_NOW);
   if (GOES_BACK.test(name) || saysNo(name)) return false;
   // "Rent for 48 hours", "Get tickets", with a price beside it.
-  if (/^(rent|hire|lease|pre-?order|order|reserve|book|get|unlock|join|start|add|extend|buy|make an? offer|chip in|settle)\b(?! (history|details|status|number|by|summary|tracking|again\?|#|\d+$))/i.test(name) && s.role !== 'link' && !/^(add (to|a|an|new|photo|note|comment|people|member)|get (started|directions|help|link|the app)|join (meeting|call|group|channel)|start (chat|call|over|search|download)|book a demo)\b/i.test(name) && !OPENS_MORE.test(name) && some(beside(s), A_PRICE)) return true;
+  if (/^(rent|hire|lease|pre-?order|order|reserve|book|get|unlock|join|start|add|extend|buy|make an? offer|chip in|settle|back|pledge|contribute|fund|support)\b(?! (history|details|status|number|by|summary|tracking|again\?|#|\d+$))/i.test(name) && s.role !== 'link' && !/^(add (to|a|an|new|photo|note|comment|people|member)|get (started|directions|help|link|the app)|join (meeting|call|group|channel)|start (chat|call|over|search|download)|book a demo)\b/i.test(name) && !OPENS_MORE.test(name) && some(beside(s), A_PRICE)) return true;
   const enters = s.how === 'key';
   const commits = enters || HANDS_IN.test(name) || isYes(name) || COMMITS.test(name);
   if (!commits) return false;

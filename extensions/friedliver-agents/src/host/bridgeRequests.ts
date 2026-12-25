@@ -18,7 +18,7 @@ import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORD
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
-import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
+import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
 import { heldBack, type Going } from '../shared/sendHold';
 import { wentHow } from '../shared/savedJobs';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -662,7 +662,8 @@ export class BridgeRequests {
     // A PIN, a passcode or a card's own code is never filled, in any mode.
     if (t && call.tool === 'browser_type') {
       const field = secretField(t.label, wordsAround(t.around, t.label));
-      if (typeof field === 'object' && field.refuse === PIN_REFUSED) throw new Error(PIN_REFUSED);
+      // (A password keeps the card it had outside Full auto.)
+      if (typeof field === 'object' && field.refuse === PIN_REFUSED && !plainPassword(t.label)) throw new Error(PIN_REFUSED);
     }
     // Never filled on Full auto: a password, a PIN, a card's own code.
     if (byRule && t && call.tool === 'browser_type') {

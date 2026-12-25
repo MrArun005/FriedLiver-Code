@@ -124,6 +124,12 @@ describe('E. what the person forbade holds until they say to send', () => {
     for (const free of ['OK, send it', 'send it now', 'Go ahead and send it', 'looks good, send it']) expect(heldBack([said, 'make it shorter', free], sam), free).toBe(false);
   });
   it.each(['Send it to Sam', "Send it to Sam, don't send it to Ana", "Just write 'hi' to Sam and send it", 'Only write to Sam and send', 'Draft a reply and send it', "Don't forget to send it", "Why don't you send it?", "Send the mail but don't share the file", 'Write "don\'t send money" to Sam and send it', "Don't make it long, just send it", "Don't add a heading", "Don't tell him about the price, but send it", 'Open the page'])('not held: %s', (said) => expect(heldBack([said], sam)).toBe(false));
+  it('a bare “stop” forbids nothing later, and Maya’s name before an order changes nothing', () => {
+    expect(heldBack(['stop', 'Write to Sam'], sam)).toBe(false);
+    expect(heldBack(["Don't send it", 'Hey Maya, send it to Sam'], sam)).toBe(false);
+    expect(heldBack(["Maya, don't send it"], sam)).toBe(true);
+    expect(heldBack(['wait'], sam)).toBe(true);
+  });
   it('is about the ones it names, and holds where it is not known to whom a step goes', () => {
     const said = ["Send it to Sam, don't send it to Ana"];
     expect(heldBack(said, { ...sam, receivers: ['To: ana@example.com'] })).toBe(true);
