@@ -4391,10 +4391,11 @@ export class SystemControl {
         // itself ("table", "image" on Linux) or nothing FriedLiver knows: only a text is known to be none.
         const deleteKey = /^(delete|forwarddelete)$/.test(keys.key);
         const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.role ?? '', 40);
-        const deletesItem = deleteKey && !editsText(onWhat) && !/^(terminal|editor|entry|paragraph|heading|text|label)$/.test(onWhat);
+        const deletesItem = !deleteKey || editsText(onWhat) || /^(terminal|editor|entry|paragraph|heading|text|label)$/.test(onWhat) ? undefined
+          : /^(list|list item|tree|tree item|tree table|outline|outline row|row|table row|table|browser|option|icon)$/.test(onWhat) ? 'list' as const : 'other' as const;
         const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), () => ({})) : {};
         const weighed = decide({
-          ...(asks ?? { unread: true }), ...around, deletesItem,
+          ...(asks ?? { unread: true }), ...around, ...(deletesItem ? { deletesItem } : {}),
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
           role: focus.role, name: button || (question && keys.key.length === 1 ? '' : !asks || asks.asks ? (isYes(focus.name) && keys.key.length > 1 ? focus.name : 'Yes') : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.

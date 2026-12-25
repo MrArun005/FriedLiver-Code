@@ -9,7 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
-import { editsDocuments, saysDeletes, saysForGood } from './deletes';
+import { editsDocuments, outsideDocument, saysDeletes, saysForGood } from './deletes';
 import { isYes, saysYes, yesRisk } from './yes';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
@@ -71,8 +71,8 @@ export interface Step {
   chosen?: boolean;
   /** It puts what is selected in the trash, from where it can be had back. */
   trashes?: boolean;
-  /** The Delete key on something chosen in a list, no letter of a text. */
-  deletesItem?: boolean;
+  /** The Delete key where no text is known to have it: `list` on what is chosen in a list or a tree, `other` anywhere else. */
+  deletesItem?: 'list' | 'other';
   /** It deletes, and the window is the trash itself: from there nothing comes back. */
   forGood?: boolean;
   /** Return where it only starts a new line: a mail's body, Shift+Return in a chat. */
@@ -130,14 +130,23 @@ const ENTERS = new Set<Step['how']>(['key', 'type']);
  * part of a document (a layer, a row; KEPT_RECORDS has a database's), a calculator's key, or a menu's way to a dialog. "Move to trash" says where it can be found again.
  */
 const hadBack = (s: Step): boolean => {
-  const undo = !!s.seen?.undoes || !!s.seen?.editing || isFileManager(s.app) || editsDocuments(s.app);
+  const undo = !!s.seen?.undoes || !!s.seen?.editing;
+  const files = isFileManager(s.app);
+  // LibreOffice names all its windows alike on the Mac: its Base is a database, and shows that in the window's title.
+  const document = editsDocuments(s.app) && !s.seen?.base && !(/^(libre|open)office$/i.test(s.app.trim()) && !s.seen);
   // The Delete key: what is chosen has a name, and no name of its own says what the key does.
-  if (s.deletesItem) return undo || !!s.seen?.reckons;
+  if (s.deletesItem) return files || undo || !!s.seen?.reckons || (document && s.deletesItem === 'other');
   const name = readable(s.name).trim();
   if (saysForGood(name)) return false;
+  if (files) return true;
   const digits = !!s.seen?.reckons || (s.form?.filter((n) => /^\d$/.test(n.name.trim())).length ?? 0) >= 2;
-  return undo || /\bexpressions?( \d+)?\W*$/i.test(name) || /\b(move|send)\b.*\bto (the )?(trash|(recycle )?bin)\W*$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (digits && /^del(ete)?$/i.test(name));
+  if (/\b(move|send)\b.*\bto (the )?(trash|(recycle )?bin)\W*$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (digits && /^del(ete)?$/i.test(name))) return true;
+  // "Drop" and "Truncate" are a database's words, wherever they stand.
+  if (outsideDocument(name) || /\b(drop|truncate)\b/i.test(name)) return false;
+  return undo || /\bexpressions?( \d+)?\W*$/i.test(name) || (document && (IN_A_DOCUMENT.test(name) || OF_THE_DOCUMENT.test(name)));
 };
+/** What a document's app takes out of the document that is open. */
+const IN_A_DOCUMENT = /^\W*(delete|erase|clear|remove|cut)\W*$|\b(paths?|shapes?|objects?|selection|frames?|clips?|tracks?|labels?|images?|pictures?|nodes?|guides?|channels?|links?|bookmarks?|footnotes?|alpha channel|anchors?|segments?|notes?|measures?|bars?)\W*$/i;
 /** In a document that is being edited, where undo brings it back. */
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
 /** Leaves a page on which nothing was written, and nothing is under way. */
