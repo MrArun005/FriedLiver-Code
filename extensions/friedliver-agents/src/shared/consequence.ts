@@ -68,6 +68,7 @@ export const saidAround = (form: readonly Near[], app = '', pressed = ''): strin
 /** The systems' own calculators where the system keeps its programs: any other program may call itself one. */
 const CALCULATOR_FILES =
   /^\/usr\/bin\/(gnome-calculator|mate-calc|kcalc|galculator|qalculate(-gtk|-qt)?|speedcrunch|xcalc)$|^\/System\/Applications\/Calculator\.app(\/Contents\/MacOS\/Calculator)?\/?$|^[A-Z]:\\Program Files\\WindowsApps\\Microsoft\.WindowsCalculator_[^\\]+\\Calculator(App)?\.exe$/i;
+export const isCalculatorFile = (file: string | undefined): boolean => CALCULATOR_FILES.test(file ?? '');
 /** Calculators, by the names systems give them: a till, a telephone and a page have the same keys. */
 const CALCULATORS = /^(calculator(app)?|(gnome|mate)-calculator|mate-calc|kcalc|galculator|qalculate!?(-gtk|-qt)?|speedcrunch|xcalc|rechner|calculadora|calculatrice|calcolatrice|rekenmachine)$/i;
 /**

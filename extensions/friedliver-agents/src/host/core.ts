@@ -1670,8 +1670,8 @@ export class AgentCore {
     const doubts: JobStep[] = [];
     /**
      * One step by itself. Where it is asked for only because nothing says what it does, the person's own click on its card is
-     * kept for it (jobProofs.ts), if only numbers changed by it; the next time the same step in the same window goes without
-     * one. A no, an answer that is not a plain "done", or another window ends that.
+     * kept for it (jobProofs.ts), if nothing changed but what it sets; the next time the same step in the same window goes
+     * without one. A no, an answer that is not a plain "done", or another window ends that.
      */
     const byItself = async (step: PlanStep): Promise<void> => {
       const kept = job.steps[at];
@@ -1686,9 +1686,16 @@ export class AgentCore {
         throw err;
       }
       const { mark } = proving;
-      if (proving.used || !this.jobProofs) return;
-      const learns = !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && 'at' in kept && this.requests.personSaid(call);
-      if (learns && (await system.sameShape?.(app, step.do, { ...kept.at, id: step.id }, mark).catch(() => false))) await this.jobProofs.add(job, at, mark.print);
+      if (!this.jobProofs) return;
+      const same = async (): Promise<boolean> => !!mark && 'at' in kept && ((await system.sameShape?.(app, step.do, { ...kept.at, id: 'id' in step ? step.id : kept.at.id }, mark).catch(() => false)) ?? false);
+      if (proving.used) {
+        // It went on a yes given before: looked at as it was then, each time.
+        if (await same()) return;
+        await this.jobProofs.drop(job, at);
+        throw new Error(`“${stepWords(kept)}” changed something else this time than when you said yes to it`);
+      }
+      const learns = !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && this.requests.personSaid(call);
+      if (learns && (await same())) await this.jobProofs.add(job, at, mark.print);
       else await this.jobProofs.drop(job, at);
     };
     try {

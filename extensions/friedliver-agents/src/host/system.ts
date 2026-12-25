@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { markOf as markWindow, programNow, type ProvingStep, type StepMark } from './jobProofs';
+import { markOf as markWindow, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -4182,10 +4182,12 @@ export class SystemControl {
         const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
           await reading;
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
-          answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c) : exec, s);
+          answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c, heldTo) : exec, s);
           this.noteDrew(app.pid, answer);
         });
         let expecting = false;
+        /** The whole window, as the yes it goes on was given for (jobProofs.ts). */
+        let heldTo: string | undefined;
         const act = async (signal: AbortSignal, asDescribed = false) => {
           expecting = asDescribed;
           this.selectedAll.delete(app.pid);
@@ -4260,11 +4262,12 @@ export class SystemControl {
         const step = proving?.of === this && decided.unsaid && (call.action === 'press' || call.action === 'select') ? proving.step : undefined;
         if (step) {
           const mark = await this.markOf(app, call.action, call.id, role, label, question);
-          step.moved ||= !!step.mark && step.mark.print !== mark?.print;
-          step.mark = mark;
+          step.moved ||= !!step.mark && !sameAsBefore(step.mark, mark);
+          step.mark = step.mark && mark && !step.moved ? { ...step.mark, window: mark.window } : mark;
         }
         const proven = !!step?.mark && step.mark.print === step.proof;
         if (step) step.used = proven;
+        if (proven) heldTo = step!.mark!.window;
         if (proven) decided = { risk: appRisk(app) };
         const risk = decided.risk;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
@@ -6369,8 +6372,8 @@ export class SystemControl {
   }
 
   /** This control run as `exec`, only if it is still exactly `was` (the helper's FL_UI_EXPECT). */
-  private expecting(exec: Exec, was: object): Exec {
-    const e: Exec = { ...exec, env: { ...exec.env, FL_UI_EXPECT: JSON.stringify(was) } };
+  private expecting(exec: Exec, was: object, window?: string): Exec {
+    const e: Exec = { ...exec, env: { ...exec.env, FL_UI_EXPECT: JSON.stringify(was), ...(window ? { FL_UI_EXPECT_WINDOW: window, FL_UI_VALUE_MAX: String(WHOLE_TEXT) } : {}) } };
     const pid = this.execPids.get(exec);
     if (pid !== undefined) this.execPids.set(e, pid);
     if (this.actingExecs.has(exec)) this.actingExecs.add(e);
@@ -7070,16 +7073,20 @@ export class SystemControl {
   }
   /** The window as the step meets it (jobProofs.ts). Linux only, where the control is compared once more in the very request that presses it; never where a site, a message, a setting or a secret may be behind it. */
   private async markOf(app: RunningApp, action: string, id: string, role: string, name: string, question: string): Promise<StepMark | undefined> {
-    if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || isDangerousApp(app.name) || (await this.isSite(app.name, app.pid))) return undefined;
+    if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || isDangerousApp(app.name) || isFileManager(app.name) || (await this.isSite(app.name, app.pid))) return undefined;
     const program = programNow(app.path);
+    if (!program) return undefined;
     try {
-      const v = await this.wholeWindow(app.pid);
-      return markWindow({ app: app.name, program, action, id, role, name, question, title: plain(v.title ?? '', 200), truncated: !!v.truncated || !v.nodes?.length, nodes: (v.nodes ?? []).map((n) => tidyNode(n)) });
+      // Read whole, as for an approval: which row is chosen is told only then.
+      const exec = this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT);
+      const v = await this.ui<UiWindow & { print?: string }>({ ...exec, env: { ...exec.env, FL_UI_PRINT: '1' } }, new AbortController().signal);
+      const title = String(v.title ?? '');
+      return markWindow({ app: app.name, program, action, id, role, name, question, title, truncated: !!v.truncated || !v.nodes?.length || title.length > 190, window: v.print || undefined, nodes: v.nodes ?? [] });
     } catch {
       return undefined;
     }
   }
-  /** The same, after the step: whether nothing but numbers changed. */
+  /** The same, after the step: whether nothing changed but what it sets itself. */
   async sameShape(name: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean> {
     const app = await this.uiApp(name);
     const now = await this.markOf(app, action, at.id, at.role, at.name, '');

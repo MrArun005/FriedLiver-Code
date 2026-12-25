@@ -1,6 +1,7 @@
 // A step of a saved job whose card the person clicked a yes on goes without one the next time, where it is the same step in the
 // same window of the same program (host/jobProofs.ts). Through the real acting layer, the real approvals and repeatJob; only
 // the desktop is made up. Every way round it must bring the card back.
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { AgentCore } from '../src/host/core';
-import { JobProofs, markOf, programNow, type ProofStore } from '../src/host/jobProofs';
+import { JobProofs, markOf, programNow, saysOnlyLook, type ProofStore, type WholeNode } from '../src/host/jobProofs';
 import { SystemControl, type Exec } from '../src/host/system';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { jobSteps, unsaidCall, type SavedJob } from '../src/shared/savedJobs';
@@ -18,12 +19,16 @@ const signal = new AbortController().signal;
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-interface Win { title: string; dialog: string; nodes: UiNode[]; cut?: boolean }
+interface Win { title: string; dialog: string; nodes: WholeNode[]; cut?: boolean }
 const window1 = (): Win => ({
   title: 'report.txt — Mixer', dialog: '',
-  nodes: [{ id: '0', role: 'window', name: 'Mixer' }, { id: '0.0', role: 'text field', name: 'Amount', value: '5' }, { id: '0.1', role: 'button', name: 'Blend' }, { id: '0.2', role: 'button', name: 'Stir' }, { id: '0.3', role: 'text', name: 'Turns: 0' }],
+  nodes: [{ id: '0', role: 'window', name: 'Mixer' }, { id: '0.0', role: 'text field', name: 'Amount', value: '5' }, { id: '0.1', role: 'radio button', name: 'Fine', value: 'off' }, { id: '0.2', role: 'radio button', name: 'Coarse', value: 'on' }, { id: '0.3', role: 'text', name: 'Turns: 0' }],
 });
-/** `onPress` changes the window as the app does; by default it counts. */
+/** As the helper tells of the whole window in one number. */
+const printOf = (w: Win): string => createHash('sha256').update(JSON.stringify([w.title, w.nodes])).digest('hex');
+/** One of a choice is on, the others are off. */
+const choose = (w: Win, name: string): void => w.nodes.forEach((n) => { if (n.role === 'radio button') n.value = n.name === name ? 'on' : 'off'; });
+/** `onPress` changes the window as the app does; by default it chooses. */
 function desk(o: { app?: string; onPress?: (w: Win, name: string) => void } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'job-proofs-'));
   dirs.push(dir);
@@ -40,15 +45,16 @@ function desk(o: { app?: string; onPress?: (w: Win, name: string) => void } = {}
     const [cmd, , id, how] = e.args;
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: file }], windows: [{ id: 1, pid: 7, app, title: d.win.title }] };
-      if (cmd === 'read') return { title: d.win.title, truncated: !!d.win.cut, window: '1', windows: ['1'], nodes: id === '-' ? d.win.nodes : d.win.nodes.filter((n) => n.id === id) };
+      if (cmd === 'read') return { title: d.win.title, truncated: !!d.win.cut, window: '1', windows: ['1'], ...(e.env?.FL_UI_PRINT ? { print: d.win.cut ? '' : printOf(d.win) } : {}), nodes: (id === '-' ? d.win.nodes : d.win.nodes.filter((n) => n.id === id)).map((n) => (e.env?.FL_UI_VALUE_MAX ? n : { ...n, selected: undefined })) };
       if (cmd === 'describe') return described(id);
       if (cmd === 'act') {
         d.beforeAct?.();
         const now = described(id);
         if (e.env?.FL_UI_EXPECT && JSON.stringify({ trusted: true, ...now }) !== JSON.stringify(JSON.parse(e.env.FL_UI_EXPECT))) return { error: 'changed' };
+        if (e.env?.FL_UI_EXPECT_WINDOW && e.env.FL_UI_EXPECT_WINDOW !== printOf(d.win)) return { error: 'changed' };
         const name = of(id)?.name ?? '';
         d.did.push(`${how} ${name}`);
-        (o.onPress ?? ((w) => (w.nodes.at(-1)!.name = `Turns: ${d.did.length}`)))(d.win, name);
+        (o.onPress ?? choose)(d.win, name);
       }
       return { ok: true };
     };
@@ -64,7 +70,7 @@ function person(sys: SystemControl) {
   let state: AppState = reduce(EMPTY_STATE, { t: 'created', chat: { id: 'c', title: 'c', agent: 'claude', status: 'idle', approval: 'ask', items: [], createdAt: 0, updatedAt: 0 } as never });
   let n = 0;
   const cards: BridgeItem[] = [];
-  const p = { answer: 'click' as Answer, cards, mode: 'doit' };
+  const p = { answer: 'click' as Answer, cards, mode: 'doit', before: undefined as (() => void) | undefined };
   const host = {
     get state() { return state; },
     policy: () => 'allow', id: (x: string) => `${x}-${++n}`, notify: () => {}, consultation: () => undefined, consult: async () => '', message: () => {}, cancel: async () => {},
@@ -80,6 +86,7 @@ function person(sys: SystemControl) {
       for (const i of state.chats[0].items)
         if (i.kind === 'bridge' && i.state === 'awaiting' && !cards.some((k) => k.requestId === i.requestId)) {
           cards.push(i);
+          p.before?.();
           requests.answer(i.requestId, p.answer === 'no' ? 'deny' : 'allow', p.answer === 'click');
         }
     }, 1);
@@ -88,7 +95,7 @@ function person(sys: SystemControl) {
   return Object.assign(p, { requests, call });
 }
 
-const press = (name = 'Blend', id = '0.1', app = 'Mixer') => ({ do: 'press' as const, app, at: { id, role: 'button', name } });
+const press = (name = 'Fine', id = '0.1', app = 'Mixer', role = 'radio button') => ({ do: 'press' as const, app, at: { id, role, name } });
 const JOB: SavedJob = { name: 'mix', asked: 'mix it', savedAt: 1, steps: [press()] };
 function repeats(d: ReturnType<typeof desk>, proofs = new JobProofs()) {
   const p = person(d.sys);
@@ -116,16 +123,23 @@ describe('a step the person said yes to', () => {
     const { d, again } = await taught();
     expect(await again()).toEqual({ end: 'done', cards: 0 });
     expect(await again()).toEqual({ end: 'done', cards: 0 });
-    expect(d.did).toEqual(['press Blend', 'press Blend', 'press Blend']);
+    expect(d.did).toEqual(['press Fine', 'press Fine', 'press Fine']);
   });
-  it('that is one of a choice: its being on is what it does; found on already, it asks', async () => {
-    const box = (on: string): Win => ({ ...window1(), nodes: [...window1().nodes, { id: '0.4', role: 'radio button', name: 'Fine', value: on }, { id: '0.5', role: 'radio button', name: 'Coarse', value: on === 'on' ? 'off' : 'on' }] });
-    const job: SavedJob = { ...JOB, steps: [{ do: 'press', app: 'Mixer', at: { id: '0.4', role: 'radio button', name: 'Fine' } }] };
-    const d = desk({ onPress: (w) => void ((w.nodes[5].value = 'on'), (w.nodes[6].value = 'off')) });
-    const { again } = repeats(d);
-    expect(await again(job, box('off'))).toEqual({ end: 'done', cards: 1 });
-    expect(await again(job, box('off'))).toEqual({ end: 'done', cards: 0 });
-    expect((await again(job, box('on'))).cards).toBe(1);
+  it('found on already, it asks', async () => {
+    const { again } = await taught();
+    const w = window1();
+    choose(w, 'Fine');
+    expect((await again(JOB, w)).cards).toBe(1);
+  });
+  it('whose click on the card took the keyboard from the app', async () => {
+    const w = (): Win => ({ ...window1(), nodes: window1().nodes.map((n) => (n.id === '0.0' ? { ...n, focused: true } : n)) });
+    const d = desk();
+    const { again, p } = repeats(d);
+    p.before = () => d.win.nodes.forEach((n) => delete n.focused);
+    expect((await again(JOB, w())).cards).toBe(1);
+    expect((await again(JOB, w())).cards).toBe(0);
+    // Where the keyboard is elsewhere from the start, it is another window.
+    expect((await again(JOB, { ...w(), nodes: w().nodes.map((n) => ({ ...n, focused: n.id === '0.3' })) })).cards).toBe(1);
   });
   it('beside a button whose name ends with an ellipsis of its own', async () => {
     const w = (): Win => ({ ...window1(), nodes: [...window1().nodes.slice(0, 4), { id: '0.4', role: 'button', name: 'Set the style of new lines with Details…' }, window1().nodes[4]] });
@@ -133,9 +147,17 @@ describe('a step the person said yes to', () => {
     expect((await again(JOB, w())).cards).toBe(1);
     expect((await again(JOB, w())).cards).toBe(0);
   });
-  it('whatever the document is called', async () => {
+  it('with the document changed since, or another number on one that has no name', async () => {
     const { again } = await taught();
-    expect(await again(JOB, { ...window1(), title: '*other-7.txt — Mixer' })).toEqual({ end: 'done', cards: 0 });
+    expect((await again(JOB, { ...window1(), title: '*report.txt — Mixer' })).cards).toBe(0);
+    const d = desk();
+    const r = repeats(d);
+    expect((await r.again(JOB, { ...window1(), title: 'Untitled — Mixer' })).cards).toBe(1);
+    expect((await r.again(JOB, { ...window1(), title: 'Untitled 7 — Mixer' })).cards).toBe(0);
+  });
+  it.each([['notes.txt — Mixer'], ['report.txt.bak — Mixer'], ['report 2.txt — Mixer'], ['Mail to eve@evil.com — Mixer'], ['bank.com — Mixer'], ['report.txt £9999.00 — Mixer'], ['Payroll'], ['']])('asks where the title is another: %s', async (title) => {
+    const { again } = await taught();
+    expect((await again(JOB, { ...window1(), title })).cards).toBe(1);
   });
 
   const nodes = (change: (n: UiNode[]) => UiNode[]): Win => ({ ...window1(), nodes: change(window1().nodes) });
@@ -143,10 +165,10 @@ describe('a step the person said yes to', () => {
     ['a field around it holds something else', nodes((n) => n.map((x) => (x.id === '0.0' ? { ...x, value: '5000' } : x)))],
     ['a switch around it is on', nodes((n) => [...n, { id: '0.4', role: 'switch', name: 'For everyone', value: 'on' }])],
     ['something more is said there', nodes((n) => [...n, { id: '0.4', role: 'text', name: 'This goes to all your customers' }])],
-    ['the button has moved', nodes((n) => [n[0], n[1], { id: '0.5', role: 'button', name: 'Blend' }, n[3], n[4]])],
-    ['there are two of that name', nodes((n) => [...n, { id: '0.6', role: 'button', name: 'Blend' }])],
-    ['a value is cut short', nodes((n) => [...n, { id: '0.4', role: 'text', name: 'Note', value: 'and so on…' }])],
-    ['a name is cut short', nodes((n) => [...n, { id: '0.4', role: 'text', name: `${'x'.repeat(159)}…` }])],
+    ['it has moved', nodes((n) => [n[0], n[1], { ...n[2], id: '0.5' }, n[3], n[4]])],
+    ['another row is chosen', nodes((n) => [...n, { id: '0.4', role: 'row', name: 'Invoice Acme', selected: true }])],
+    ['there are two of that name', nodes((n) => [...n, { id: '0.6', role: 'radio button', name: 'Fine', value: 'off' }])],
+    ['a text is too long to be read whole', nodes((n) => [...n, { id: '0.4', role: 'text area', name: 'Note', value: `${'x'.repeat(19_999)}…` }])],
     ['a dialog is around it', { ...window1(), dialog: 'Blend for good?' }],
     ['the window is another', { ...window1(), title: 'Payroll' }],
     ['the window was not read whole', { ...window1(), cut: true }],
@@ -158,6 +180,11 @@ describe('a step the person said yes to', () => {
     expect(r.end).not.toBe('done');
     expect(r.cards + (/can't be approved/.test(r.end) ? 1 : 0)).toBe(1);
   });
+  it.each(['selected', 'focused'] as const)('asks again where another row is %s', async (how) => {
+    const rows = (n: number): Win => nodes((all) => [...all, ...['Invoice Acme', 'Invoice Beta'].map((name, i) => ({ id: `0.4.${i}`, role: 'row', name, ...(i === n ? { [how]: true } : {}) }))]);
+    const { again } = repeats(desk());
+    expect([(await again(JOB, rows(0))).cards, (await again(JOB, rows(0))).cards, (await again(JOB, rows(1))).cards]).toEqual([1, 0, 1]);
+  });
   it('asks again when the program is another version, or runs from elsewhere', async () => {
     const { d, p, again } = await taught();
     writeFileSync(d.file, 'version 2');
@@ -168,7 +195,7 @@ describe('a step the person said yes to', () => {
     const { d, again } = await taught();
     d.beforeAct = () => (d.win.dialog = 'Delete all blends?');
     expect((await again()).end).not.toBe('done');
-    expect(d.did).toEqual(['press Blend']);
+    expect(d.did).toEqual(['press Fine']);
     // And that ends the yes.
     d.beforeAct = undefined;
     expect((await again()).cards).toBe(1);
@@ -182,6 +209,17 @@ describe('what is not taken for the person’s yes to a harmless step', () => {
     expect(await again()).toEqual({ end: 'done', cards: 1 });
     expect(await again()).toEqual({ end: 'done', cards: 1 });
   });
+  it.each([
+    ['a field changes', (d: ReturnType<typeof desk>) => void (d.win.nodes[1].value = '5000')],
+    ['a warning appears', (d: ReturnType<typeof desk>) => void d.win.nodes.push({ id: '0.9', role: 'text', name: 'This sends to all' })],
+    ['the title changes', (d: ReturnType<typeof desk>) => void (d.win.title = 'Payroll')],
+    ['another row is chosen', (d: ReturnType<typeof desk>) => void d.win.nodes.push({ id: '0.9', role: 'row', name: 'Invoice Beta', selected: true })],
+  ])('a press before which, after the last look, %s: it is not done', async (_why, change) => {
+    const { d, again } = await taught();
+    d.beforeAct = () => change(d);
+    expect((await again()).end).not.toBe('done');
+    expect(d.did).toEqual(['press Fine']);
+  });
   it('a no, which also ends a yes given before', async () => {
     const { p, again } = await taught();
     p.answer = 'no';
@@ -190,25 +228,72 @@ describe('what is not taken for the person’s yes to a harmless step', () => {
     expect((await again()).cards).toBe(1);
   });
   it.each([
-    ['said something', (w: Win) => void (w.nodes.at(-1)!.name = 'Sent to 40 people')],
+    ['said something', (w: Win) => (choose(w, 'Fine'), void (w.nodes.at(-1)!.name = 'Sent to 40 people'))],
+    ['changed a number', (w: Win) => (choose(w, 'Fine'), void (w.nodes.at(-1)!.name = 'Turns: 7'))],
     ['opened a dialog', (w: Win) => void ((w.title = 'Are you sure?'), (w.nodes = [{ id: '0', role: 'dialog', name: 'Are you sure?' }, { id: '0.1', role: 'button', name: 'OK' }]))],
-    ['took something away', (w: Win) => void w.nodes.pop()],
-    ['turned something on', (w: Win) => void (w.nodes[4] = { id: '0.3', role: 'switch', name: 'Live', value: 'on' })],
+    ['took something away', (w: Win) => (choose(w, 'Fine'), void w.nodes.pop())],
+    ['turned something on', (w: Win) => (choose(w, 'Fine'), void (w.nodes[4] = { id: '0.3', role: 'switch', name: 'Live', value: 'on' }))],
   ])('a step that %s', async (_why, onPress) => {
     const { again } = repeats(desk({ onPress }));
     expect((await again()).cards).toBe(1);
     expect((await again()).cards).toBe(1);
   });
+  const two = (): Win => ({ ...window1(), nodes: [window1().nodes[0], ...(['Quality:Coarse:Fine', 'Visibility:Private:Public'] as const).flatMap((g, i) => { const [name, a, b] = g.split(':'); return [{ id: `0.${i + 5}`, role: 'group', name }, { id: `0.${i + 5}.1`, role: 'radio button', name: a, value: 'on' }, { id: `0.${i + 5}.2`, role: 'radio button', name: b, value: 'off' }]; })] });
+  const flip = (w: Win, ...names: string[]) => w.nodes.forEach((n) => { if (names.includes(n.name)) n.value = n.value === 'on' ? 'off' : 'on'; });
+  it('one that chooses in another group too; in its own alone, it is', async () => {
+    const job: SavedJob = { ...JOB, steps: [press('Fine', '0.5.2')] };
+    const own = repeats(desk({ onPress: (w) => flip(w, 'Coarse', 'Fine') }));
+    expect((await own.again(job, two())).cards).toBe(1);
+    expect((await own.again(job, two())).cards).toBe(0);
+    const both = repeats(desk({ onPress: (w) => flip(w, 'Coarse', 'Fine', 'Private', 'Public') }));
+    expect((await both.again(job, two())).cards).toBe(1);
+    expect((await both.again(job, two())).cards).toBe(1);
+  });
+  it('a switch or a box that turns a choice elsewhere', async () => {
+    const w = (): Win => ({ ...two(), nodes: [...two().nodes, { id: '0.9', role: 'switch', name: 'Grid', value: 'off' }] });
+    const job: SavedJob = { ...JOB, steps: [press('Grid', '0.9', 'Mixer', 'switch')] };
+    const other = repeats(desk({ onPress: (x) => flip(x, 'Grid', 'Private', 'Public') }));
+    expect([(await other.again(job, w())).cards, (await other.again(job, w())).cards]).toEqual([1, 1]);
+    const alone = repeats(desk({ onPress: (x) => flip(x, 'Grid') }));
+    expect([(await alone.again(job, w())).cards, (await alone.again(job, w())).cards]).toEqual([1, 0]);
+  });
+  it('one that did more the next time: it is not called done, and the yes ends', async () => {
+    let n = 0;
+    const d = desk({ onPress: (w, name) => { choose(w, name); if (++n === 2) w.nodes.push({ id: '0.9', role: 'text', name: 'Sent to all customers' }); } });
+    const { again } = repeats(d);
+    expect(await again()).toEqual({ end: 'done', cards: 1 });
+    const second = await again();
+    expect(second).toMatchObject({ cards: 0, end: expect.stringMatching(/changed something else this time/) });
+    expect((await again()).cards).toBe(1);
+  });
+  it.each(
+    ['Public', 'Everyone', 'For everyone', 'Microphone', 'Charge', 'Settle', 'Sign', 'Betalen', 'Оплатить', 'Transmit', 'Dispatch', 'Broadcast', 'Stuur', 'Move to Bin', 'Verwijderen', 'Удалить', '모두 삭제', 'Run', 'Execute', 'Push', 'Yes', 'OK', 'Continue', 'Live', 'Record', 'Sync', 'Camera', 'Location', 'Shared', '公開', 'عام', 'Ρublic', 'Fine and publish', 'Bold move', '', 'R', '…'],
+  )('a control called “%s”', async (name) => {
+    expect(saysOnlyLook(name)).toBe(false);
+    for (const role of ['switch', 'button']) {
+      const w = (): Win => ({ ...window1(), nodes: [...window1().nodes, { id: '0.9', role, name, ...(role === 'switch' ? { value: 'off' } : {}) }] });
+      const { again, proofs } = repeats(desk({ onPress: (x) => void (role === 'switch' ? (x.nodes.at(-1)!.value = 'on') : (x.nodes[4].name = 'Turns: 1')) }));
+      const job: SavedJob = { ...JOB, steps: [press(name, '0.9', 'Mixer', role)] };
+      await again(job, w());
+      expect(proofs.of(job, 0), role).toBeUndefined();
+    }
+  });
+  it('a plain button, by whatever name: nothing it shows says that this was all', async () => {
+    const w = (): Win => ({ ...window1(), nodes: [...window1().nodes, { id: '0.9', role: 'button', name: 'Smooth' }] });
+    const { again } = repeats(desk({ onPress: (x) => void (x.nodes[4].name = 'Turns: 1') }));
+    const job: SavedJob = { ...JOB, steps: [press('Smooth', '0.9', 'Mixer', 'button')] };
+    expect([(await again(job, w())).cards, (await again(job, w())).cards]).toEqual([1, 1]);
+  });
   it('another step, the job saved again, or the job changed', async () => {
     const { again } = await taught();
     expect((await again({ ...JOB, savedAt: 2 })).cards).toBe(1);
-    expect((await again({ ...JOB, steps: [press('Stir', '0.2')] })).cards).toBe(1);
+    expect((await again({ ...JOB, steps: [press('Coarse', '0.2')] })).cards).toBe(1);
     expect((await again({ ...JOB, name: 'other' })).cards).toBe(1);
   });
   it('a proof written into the job by hand', async () => {
     const d = desk();
     const { again } = repeats(d);
-    const print = markOf({ app: 'Mixer', program: programNow(d.file), action: 'press', id: '0.1', role: 'button', name: 'Blend', question: '', title: window1().title, truncated: false, nodes: window1().nodes })!.print;
+    const print = markOf({ app: 'Mixer', program: programNow(d.file), action: 'press', id: '0.1', role: 'radio button', name: 'Fine', question: '', title: window1().title, truncated: false, window: printOf(window1()), nodes: window1().nodes })!.print;
     const job = { ...JOB, proof: print, steps: [{ ...press(), proof: print, effect: 'reversible' }] } as unknown as SavedJob;
     expect((await again(job)).cards).toBe(1);
   });
@@ -225,9 +310,9 @@ it('what an agent said of a step is not kept, nor taken from a job that says it'
 describe('what no yes lifts', () => {
   it.each([['Pay now'], ['Send'], ['Delete'], ['Delete account'], ['Share with everyone'], ['Log out'], ['Allow access']])('“%s” asks, or is refused, each time', async (name) => {
     const d = desk();
-    const w = (): Win => ({ ...window1(), nodes: window1().nodes.map((n) => (n.name === 'Blend' ? { ...n, name } : n)) });
+    const w = (): Win => ({ ...window1(), nodes: window1().nodes.map((n) => (n.name === 'Fine' ? { ...n, role: 'button', value: undefined, name } : n)) });
     const { again, p, proofs } = repeats(d);
-    const job = { ...JOB, steps: [press(name)] };
+    const job = { ...JOB, steps: [press(name, '0.1', 'Mixer', 'button')] };
     for (let i = 0; i < 3; i++) {
       const r = await again(job, w());
       expect(r.cards === 1 || /can't be approved/.test(r.end), `${name}: ${JSON.stringify(r)}`).toBe(true);
@@ -241,7 +326,7 @@ describe('what no yes lifts', () => {
     expect((await final.again(job)).cards).toBe(1);
     expect((await final.again(job)).cards).toBe(1);
     const chat = repeats(desk({ app: 'Slack' }));
-    const there: SavedJob = { ...JOB, steps: [press('Blend', '0.1', 'Slack')] };
+    const there: SavedJob = { ...JOB, steps: [press('Fine', '0.1', 'Slack')] };
     await chat.again(there);
     const r = await chat.again(there);
     expect(r.cards === 1 || /can't be approved/.test(r.end)).toBe(true);
@@ -257,6 +342,7 @@ describe('what no yes lifts', () => {
 
 it('a program that runs others says nothing of which one it is', () => {
   const stat = () => ({ size: 1, mtimeMs: 1, ino: 1, isFile: () => true });
+  for (const p of ['pypy3', 'pythonw', 'julia', 'R', 'octave-gui', 'luajit', 'guile', 'racket', 'erl', 'beam.smp', 'qemu-system-x86_64', 'VirtualBoxVM', 'zenity', 'yad', 'kdialog', 'busybox', 'AppRun', 'ld-linux-x86-64.so.2', 'nw', 'godot', 'steam', 'soffice.bin', 'matlab', 'wineserver', 'dart', 'jupyter', 'electron28', 'chrome', 'code']) expect(programNow(`/usr/bin/${p}`, stat), p).toBeUndefined();
   for (const p of ['/usr/bin/python3.12', '/usr/bin/node', '/usr/lib/jvm/bin/java', '/usr/bin/gjs-console', '/bin/bash', '/usr/bin/wine64-preloader', '', undefined]) expect(programNow(p, stat), String(p)).toBeUndefined();
   expect(programNow('/usr/bin/mixer', stat)).toBe('/usr/bin/mixer 1 1 1');
 });
@@ -265,7 +351,7 @@ it('a job that ends as its open window began is done, and is said to be', async 
   // In, then out: the window reads at the end as at the start, as after the same sum again in a calculator.
   const d = desk({ onPress: (w, name) => { const n = w.nodes.at(-1)!; n.name = `Zoom ${Number(/\d+/.exec(n.name)![0]) + (name === 'Zoom in' ? 10 : -10)}`; } });
   const w: Win = { title: 'Mixer', dialog: '', nodes: [{ id: '0', role: 'window', name: 'Mixer' }, { id: '0.1', role: 'button', name: 'Zoom in' }, { id: '0.2', role: 'button', name: 'Zoom out' }, { id: '0.3', role: 'text', name: 'Zoom 100' }] };
-  const job: SavedJob = { ...JOB, steps: [{ do: 'call', call: { tool: 'system_open', app: 'Mixer' } }, press('Zoom in', '0.1'), press('Zoom out', '0.2')] };
+  const job: SavedJob = { ...JOB, steps: [{ do: 'call', call: { tool: 'system_open', app: 'Mixer' } }, press('Zoom in', '0.1', 'Mixer', 'button'), press('Zoom out', '0.2', 'Mixer', 'button')] };
   const { again } = repeats(d);
   expect(await again(job, w)).toEqual({ end: 'done', cards: 0 });
   expect(await again(job, null)).toEqual({ end: 'done', cards: 0 });

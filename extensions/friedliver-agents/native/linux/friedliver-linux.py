@@ -21,6 +21,7 @@
 # keys and typing into an app that did not come to the front. It decides nothing: FriedLiver asks the person first.
 
 import glob
+import hashlib
 import json
 import os
 import re
@@ -2666,14 +2667,8 @@ def ui_main():
         if not app or not front:
             fail('noaccessibility')
 
-    if cmd == 'read':
-        if len(ARGS) not in (6, 7) or not ARGS[4].isdigit() or not ARGS[5].isdigit():
-            usage()
-        need_tree()
-        frm, menus, depth_limit, node_limit = ARGS[2], ARGS[3] == '1', int(ARGS[4]), int(ARGS[5])
-        settle = min(5000, int(ARGS[6])) / 1000 if len(ARGS) == 7 and ARGS[6].isdigit() else 0
-        deadline = time.time() + READ_DEADLINE_S
-
+    def reading(frm, menus, depth_limit, node_limit, deadline):
+        """One read of the window (or of what is inside `frm`): its controls, and whether some were left out."""
         def read_once():
             nodes, cut_any = [], False
 
@@ -2742,10 +2737,26 @@ def ui_main():
                 if menus and root_list[1]:
                     walk(root_list[1], '1', 0)
             return nodes, cut_any
+        return read_once
+
+    def window_print(nodes, cut):
+        """The window in one number: all that a read of it shows, with its title, in no more words than these. '' where it was not read whole."""
+        said = json.dumps([front.get_name() or '', window_identity(front), nodes], sort_keys=True)
+        return '' if cut or any(n.get('more') for n in nodes) else hashlib.sha256(said.encode('utf-8', 'surrogatepass')).hexdigest()
+
+    if cmd == 'read':
+        if len(ARGS) not in (6, 7) or not ARGS[4].isdigit() or not ARGS[5].isdigit():
+            usage()
+        need_tree()
+        frm, menus, depth_limit, node_limit = ARGS[2], ARGS[3] == '1', int(ARGS[4]), int(ARGS[5])
+        settle = min(5000, int(ARGS[6])) / 1000 if len(ARGS) == 7 and ARGS[6].isdigit() else 0
+        deadline = time.time() + READ_DEADLINE_S
+
+        read_once = reading(frm, menus, depth_limit, node_limit, deadline)
 
         nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
-        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
+        finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, **({'print': window_print(nodes, truncated)} if ENV.get('FL_UI_PRINT') else {}), 'window': str(w or ''), 'windows': seen, **dialog_window(w, pid, front)})
 
     def described(e, name=None):
         """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
@@ -2790,6 +2801,10 @@ def ui_main():
             fail('secure')
         # Exactly the control the card was made from, in the same moment it is acted on: anything else, and nothing is done.
         if ENV.get('FL_UI_EXPECT') and json.loads(json.dumps(described(e))) != json.loads(ENV['FL_UI_EXPECT']):
+            fail('changed')
+        # A step that goes on a yes given before is held to the whole window it was given in, read now: a field, a chosen row
+        # or a sentence that is not the same, and nothing is done.
+        if ENV.get('FL_UI_EXPECT_WINDOW') and window_print(*reading('-', False, 60, 2500, time.time() + READ_DEADLINE_S)()) != ENV['FL_UI_EXPECT_WINDOW']:
             fail('changed')
         if not ENV.get('FL_UI_BACKGROUND') and w:
             bring_to_front(pid, w)
