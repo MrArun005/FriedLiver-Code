@@ -6,8 +6,7 @@ on:
   pull_request:
     paths: ['companion-app/**', 'companion-cross/src/powers.js', 'companion-cross/keywords/**', '.github/workflows/companion-app.yml']
   push:
-    # feat/a-plus-ears: while "stop" without her name is made for the Mac; to go when that branch is merged.
-    branches: [main, feat/a-plus-ears]
+    branches: [main]
     paths: ['companion-app/**', 'companion-cross/src/powers.js', 'companion-cross/keywords/**', '.github/workflows/companion-app.yml']
   workflow_dispatch:
 
