@@ -49,7 +49,7 @@ module.exports = (async () => {
   is(null, ['Can you cancel my subscription on the site?', 'Could you wait for the download and open it?'], true);
   // What whisper wrote where the small recognizer heard one of the words.
   for (const [want, list] of [['stop', ['Top.', 'I think you should top.', 'Can you stop?']], ['wait', ['Weight.', 'Can you please weight?']], ['ask', ['He told me to stop.', 'Make that stop.', 'You can cancel any time.', 'Somebody wait.']],
-    [null, ["Don't stop.", 'Do not stop.', 'A bus stop.', 'There is a bus stop.', 'The stop button is red.', 'The weight is wrong.', "I can't wait.", 'They put me on hold.', 'Open Notes.', '']]]) for (const t of list) assert.strictEqual(ears.spottedWord(t), want, t);
+    [null, ["Don't stop.", 'Do not stop.', 'A bus stop.', 'There is a bus stop.', 'The stop button is red.', 'The weight is wrong.', "I can't wait.", 'They put me on hold.', 'Open Notes.', 'Stop the music.', 'Maya, stop the timer.', 'Can you stop the music?', 'Stop listening.', '']]]) for (const t of list) assert.strictEqual(ears.spottedWord(t), want, t);
   is(null, ['Stop. Open Notes instead.', 'stop and then open notes'], true);
   is('stop', ['No, stop.', 'Stop! Stop it!'], true);
   // The editor's own stops are all stops here (shared/voice.ts STOPS).
@@ -402,6 +402,25 @@ module.exports = (async () => {
     m.close();
     for (const w of Object.values(windows)) w.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- with headphones: nothing of her comes back, so the sound as it is counts, until it does ----
+  {
+    let now = 50_000;
+    const her = new ears.HerVoice({ now: () => now });
+    const guard = new ears.EchoGuard(her);
+    const long = speech(9000, 3);
+    her.said({ text: 'A long answer.', samples: asHers(long), rate: 24000 });
+    const clean = (n) => Buffer.alloc(n, 1), faint = Buffer.alloc(640);
+    /** `ms` of `raw(at)`; how many of the pieces were taken as they are. */
+    const over = (ms, raw) => { let n = 0; for (let t = 0; t < ms; t += 20) { const r = raw(now - 50_000); now += 20; if (guard.pick(clean(r.length), r) === r) n++; } return n; };
+    assert.strictEqual(over(700, () => faint), 0, 'not known yet: her sound may still be on its way');
+    assert.ok(over(600, () => faint) > 10, 'nothing came back');
+    const person = speech(700, 6);
+    assert.strictEqual(over(680, (at) => person.subarray((at % 640) * 32, (at % 640) * 32 + 640)), 34, 'the person speaks over her: every bit of it as it is');
+    assert.ok(over(1500, (at) => long.subarray((at - 100) * 32, (at - 100) * 32 + 640)) < 40, 'the headphones came off: her own sound is in it');
+    assert.strictEqual(over(500, (at) => long.subarray((at - 100) * 32, (at - 100) * 32 + 640)), 0);
+    assert.strictEqual(guard.pick(faint, null), faint, 'only one sound: that one');
   }
 
   // ---- main.js: what is heard here only ends, holds or lets go ----

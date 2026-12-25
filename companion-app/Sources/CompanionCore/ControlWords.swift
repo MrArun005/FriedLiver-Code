@@ -41,6 +41,11 @@ public enum ControlWords {
         return ["you", "thank you", "thanks for watching", "bye", "the", "so", "i", "a"].contains(w.joined(separator: " ")) ? [] : w
     }
 
+    private static func hersToDo(_ said: String) -> Bool { has(said, own) || NotesCommand(said) != nil || Talk.ends(said) }
+    private static func parts(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "[.!?;,…\\n]+|\\s[-–—]\\s", with: "\n", options: .regularExpression).split(separator: "\n").map(String.init)
+    }
+
     static func clause(_ clause: String, only: Bool = false) -> Means? {
         var w: [String] = []
         for x in words(clause) where x != w.last { w.append(x) }
@@ -57,7 +62,7 @@ public enum ControlWords {
             let means = ControlWords.clause(rest)
             return means == .go ? nil : means
         }
-        if has(said, own) || NotesCommand(said) != nil || Talk.ends(said) { return nil }
+        if hersToDo(said) { return nil }
         if has(said, beginsStop) { return .stop }
         return has(said, beginsWait) || has(said, beginsDont) ? .wait : nil
     }
@@ -67,8 +72,7 @@ public enum ControlWords {
     public static func means(_ text: String, only: Bool = false) -> Means? {
         let all = text.replacingOccurrences(of: "^\\s*my a(?=\\s)", with: "Maya", options: [.regularExpression, .caseInsensitive])
         if has(all.lowercased(), "^\\W*no\\W+no\\W+no\\W*$") { return .wait }
-        let clauses = all.replacingOccurrences(of: "[.!?;,…\\n]+|\\s[-–—]\\s", with: "\n", options: .regularExpression)
-            .split(separator: "\n").map(String.init).filter { words($0).contains { !around.contains($0) } }
+        let clauses = parts(all).filter { words($0).contains { !around.contains($0) } }
         let means = clauses.map { clause($0, only: only) }
         if means.contains(.stop) {
             let more = means.contains(nil) || clauses.contains { words($0).contains("and") || words($0).contains("then") }
@@ -86,7 +90,8 @@ public enum ControlWords {
         let heard = text.replacingOccurrences(of: "\\b(?:top|stopp|stopped it)\\b", with: "stop", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: "\\b(?:weight|waite|wade)\\b", with: "wait", options: [.regularExpression, .caseInsensitive])
         if let m = means(heard), m == .stop || m == .wait { return .word(m) }
-        let w = words(heard)
+        // "Stop the music" is plain too: hers to do, and none of the work's.
+        let w = parts(heard).filter { !hersToDo(words($0).filter { !around.contains($0) }.joined(separator: " ")) }.flatMap(words)
         for (i, x) in w.enumerated() where ["stop", "cancel", "wait", "hold"].contains(x) && !noOrder(x, i > 0 ? w[i - 1] : "", i > 1 ? w[i - 2] : "") { return .ask }
         return .nothing
     }

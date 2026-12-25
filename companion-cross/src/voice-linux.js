@@ -218,10 +218,10 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
     if (process.env.COMPANION_DEBUG) console.log(`microphone (${partition}): open`);
     settle((c) => { c.started = true; c.resolve({ close: () => stop(c.id) }); });
   });
-  ipcMain.on('mic:audio', (e, id, samples, rate) => {
+  ipcMain.on('mic:audio', (e, id, samples, rate, raw) => {
     if (!mine(e.sender) || !current || current.id !== id || !current.started) return;
     const floats = asFloats(samples);
-    if (floats && okRate(rate)) current.onAudio(floats, rate);
+    if (floats && okRate(rate)) current.onAudio(floats, rate, raw === undefined ? null : asFloats(raw));
   });
   ipcMain.on('mic:error', (e, id, message) => {
     if (!mine(e.sender) || !current || current.id !== id) return;

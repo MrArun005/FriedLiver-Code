@@ -7,6 +7,8 @@
 // audio input, its samples handed to the app as numbers, in memory only; nothing is recorded to a file.
 // Opened as mic.html#echo (ears.js, "stop" while Maya speaks): the browser's echo cancelling is on, which takes what
 // this app plays (her voice) out of the sound, and the sound comes in smaller pieces, so sooner.
+// The same sound without it comes beside it (`raw`): with headphones there is no echo, and the cancelling then takes parts
+// of the person's own words away while she speaks (ears.js EchoGuard picks).
 // Otherwise the browser's echo cancelling, noise suppression and gain control are off: the app's endpointing (vad.js) and its
 // thresholds were set on the raw microphone Windows' helper gives (waveIn), so the same sound reaches it here.
 // The processing node has one input channel (its channel count is explicit in the Web Audio spec), so a stereo
@@ -18,7 +20,7 @@ function stop() {
   now = null;
   if (!n) return;
   try { n.node && (n.node.onaudioprocess = null); } catch { /* gone */ }
-  for (const t of n.stream ? n.stream.getTracks() : []) { try { t.stop(); } catch { /* gone */ } }
+  for (const t of [n.stream, n.raw].flatMap((s) => (s ? s.getTracks() : []))) { try { t.stop(); } catch { /* gone */ } }
   if (n.ctx) n.ctx.close().catch(() => {});
 }
 async function start(id) {
@@ -28,15 +30,29 @@ async function start(id) {
   try {
     n.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: echo, noiseSuppression: false, autoGainControl: false }, video: false });
     if (now !== n) { for (const t of n.stream.getTracks()) t.stop(); return; }
+    if (echo) {
+      n.raw = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false }).catch(() => null);
+      if (now !== n) { for (const t of [n.stream, n.raw].flatMap((s) => (s ? s.getTracks() : []))) t.stop(); return; }
+    }
     n.ctx = new AudioContext();
     const source = n.ctx.createMediaStreamSource(n.stream);
-    n.node = n.ctx.createScriptProcessor(echo ? 1024 : 4096, 1, 1);
+    n.node = n.ctx.createScriptProcessor(echo ? 1024 : 4096, n.raw ? 2 : 1, 1);
     // Connected on to the output (a processing node left hanging may not run in Chromium; unverified here), through a
     // gain of 0, so nothing is played.
     const mute = n.ctx.createGain();
     mute.gain.value = 0;
-    n.node.onaudioprocess = (e) => { if (now === n) window.mic.audio(id, Array.from(e.inputBuffer.getChannelData(0)), n.ctx.sampleRate); };
-    source.connect(n.node);
+    n.node.onaudioprocess = (e) => { if (now === n) window.mic.audio(id, Array.from(e.inputBuffer.getChannelData(0)), n.ctx.sampleRate, n.raw ? Array.from(e.inputBuffer.getChannelData(1)) : undefined); };
+    if (n.raw) {
+      // One node, two channels: both sounds of the same moment.
+      const both = n.ctx.createChannelMerger(2);
+      for (const [i, from] of [source, n.ctx.createMediaStreamSource(n.raw)].entries()) {
+        const one = n.ctx.createGain();
+        [one.channelCount, one.channelCountMode] = [1, 'explicit'];
+        from.connect(one);
+        one.connect(both, 0, i);
+      }
+      both.connect(n.node);
+    } else source.connect(n.node);
     n.node.connect(mute);
     mute.connect(n.ctx.destination);
     if (n.ctx.state !== 'running') await n.ctx.resume();

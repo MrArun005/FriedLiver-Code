@@ -834,6 +834,23 @@ The two recognizers alone, over the same clips in a quiet room (a model of the t
 The small recognizer looks at 0.32 s of sound at a time, and a short word that falls badly across two looks is missed
 (about 15 of 132 clips), so each stretch is heard twice, half a look apart (2 of 132). It takes about 12 % of one core while somebody speaks.
 
+**Her own other words.** At 20 dB below her voice the small recognizer made a "stop" of her "red button" and she cut herself
+off (4 of 12 answers with that sentence). A word she did not say is now hers when its sound follows hers and is no louder
+than hers comes back: 0 of 40 answers full of the words stopped or paused her at 20 dB. In the real app on Linux, with 4
+cores shared with other jobs, 1 of 20 answers stopped her: the sound came back to the microphone 1.8 s late, more than the 0.7 s
+that is allowed for. Not solved.
+
+**On a real Mac** (GitHub's, Apple silicon, `companion-app/scripts/ears-check.sh`, run 51750845434): the real app, with
+spoken clips put in where the microphone's sound comes. Eight words while a task ran: no further step began 0.03 to 0.15 s after
+the word; 7 were told to FriedLiver 0.03 to 0.21 s after it, the eighth ("Maya, stop") was held and asked about, and is mended since.
+"Stop" over her voice 0.10 s. ⌃⌥M's control closed the microphone in 0.003 s. The microphone opened with macOS's
+echo cancelling on. **Not shown there:** a real voice, a room, her voice coming back through a loudspeaker.
+
+**On a real Windows** (GitHub's, `companion-cross/test/stop-file.js`, run 51749704456): the real app, its microphone read from a
+file by Chromium. While a task ran 6 of 6 right: no further step 0.14 s after the word or sooner, told 0.23 s after it.
+While she spoke 5 of 6: the first "Stop", 4 s after the microphone opened, was not heard. Muted by the key in 0.3 s.
+**Not shown there:** her name, a real microphone, her voice coming back.
+
 **How soon she speaks.** Her long answers had not begun after 15 s in 6 of 16 tries. Three causes: her voice ran with a
 thread for every core, and such threads wait for the busiest one; nothing is heard before the first piece is whole, and
 that was a clause of 60 letters or more; and one computer's worth of sound took about as long to make as to say. Now it

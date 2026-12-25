@@ -95,6 +95,9 @@ const ASKED = /^(?:(?:can|could|will|would) you(?: please| just| maybe)*|(?:i|we
 const TOLD = /^(?:i think )?you (?:can|could|should|must|may|have to|need to|ought to|better)(?: please| just)* /;
 const ALONE = /^(?:(?:stop|cancel|wait|pause|hold on|hang on|hold it|quit)(?: (?:it|that|this|please|here|there|now|right now|(?:for )?(?:a|one) (?:second|sec|moment|minute)|with that|doing (?:it|that|this)))*|never ?mind)$/;
 
+const hersToDo = (said) => !!(ownCommand(said) || notesCommand(said) || endsTalk(said));
+const CLAUSES = /[.!?;,…\n]+|\s[-–—]\s/;
+
 /** One clause as one of the words: 'stop', 'wait', 'go' or null. `only`: controlWord. */
 function clauseMeans(clause, only = false) {
   const w = words(clause).filter((x, i, all) => i === 0 || x !== all[i - 1]);
@@ -113,7 +116,7 @@ function clauseMeans(clause, only = false) {
     return means === 'go' ? null : means;
   }
   // The Companion's own, about something else: "stop the timer", "pause the music", "stop taking notes", "stop listening".
-  if (ownCommand(said) || notesCommand(said) || endsTalk(said)) return null;
+  if (hersToDo(said)) return null;
   return BEGINS_STOP.test(said) ? 'stop' : BEGINS_WAIT.test(said) || BEGINS_DONT.test(said) ? 'wait' : null;
 }
 
@@ -126,7 +129,7 @@ function controlWord(text, only = false) {
   // "My a stop": "Maya, stop", as whisper base.en wrote it on 3 of 12 spoken clips.
   const all = String(text == null ? '' : text).replace(/^\s*my a(?=\s)/i, 'Maya');
   if (/^\W*no\W+no\W+no\W*$/i.test(all)) return 'wait';
-  const clauses = all.split(/[.!?;,…\n]+|\s[-–—]\s/).filter((c) => words(c).some((w) => !AROUND.has(w)));
+  const clauses = all.split(CLAUSES).filter((c) => words(c).some((w) => !AROUND.has(w)));
   const means = clauses.map((c) => clauseMeans(c, only));
   if (means.includes('stop')) return only && (means.includes(null) || clauses.some((c) => / (?:and|then) /.test(` ${words(c).join(' ')} `))) ? null : 'stop';
   if (means.includes('wait')) return 'wait';
@@ -143,7 +146,8 @@ function spottedWord(text) {
   const as = String(text == null ? '' : text).replace(/\b(?:top|stopp|stopped it)\b/gi, 'stop').replace(/\b(?:weight|waite|wade)\b/gi, 'wait');
   const means = controlWord(as);
   if (means === 'stop' || means === 'wait') return means;
-  const w = words(as);
+  // "Stop the music" is plain too: hers to do, and none of the work's.
+  const w = as.split(CLAUSES).filter((c) => !hersToDo(words(c).filter((x) => !AROUND.has(x)).join(' '))).flatMap(words);
   return w.some((x, i) => ['stop', 'cancel', 'wait', 'hold'].includes(x) && !noOrder(x, w[i - 1] || '', w[i - 2] || '')) ? 'ask' : means;
 }
 /** "Don't stop", "can't wait", "the stop button", "the next stop", "on hold". */
@@ -610,7 +614,40 @@ class ControlEars {
   }
 }
 
+/** The microphone without echo cancelling, no louder than this (of 32768) while she speaks: none of her sound comes back. */
+const NO_ECHO = 200;
+/** So much of her own sound must have been compared, in ms, and it must have been this loud. */
+const GUARD_MS = 800; // longer than her sound may take to come back (LAG_MS)
+const GUARD_LOUD = 0.01;
+
+/**
+ * Which of the microphone's two sounds is listened to: the one the browser took her voice out of, or the one as it is.
+ * With headphones, or her sound turned low, there is nothing to take out, and what the browser then takes are parts of
+ * the person's words: in the real app 4 of 10 short words said while she spoke were gone (docs/VOICE.md). So once it is seen
+ * that nothing of her comes back, the sound as it is counts, until her voice is in it again (the headphones came off).
+ */
+class EchoGuard {
+  constructor(her) { this.her = her; this.none = false; this.quiet = 0; this.kept = []; }
+
+  /** Both 16 kHz, 16-bit, of the same moment; the one to listen to. */
+  pick(clean, raw) {
+    if (!raw || raw.length !== clean.length) return clean;
+    const now = this.her.now();
+    const ms = raw.length / BYTES_PER_MS;
+    if (this.her.heldAt != null || !this.her.known() || this.her.loudest(now - ms - 200, now) < GUARD_LOUD) { this.kept = []; return this.none ? raw : clean; }
+    if (vad.rms(raw, 0, raw.length / 2) < NO_ECHO) { this.quiet += ms; this.kept = []; if (this.quiet >= GUARD_MS) this.none = true; }
+    else {
+      this.quiet = 0;
+      // Loud: hers, or somebody's. Hers when it follows her.
+      this.kept.push(raw);
+      const all = Buffer.concat(this.kept);
+      if (all.length >= 600 * BYTES_PER_MS) { this.kept = []; if (this.her.follows(all, now, this.her.around(now - 600, now)) >= 0.7) this.none = false; }
+    }
+    return this.none ? raw : clean;
+  }
+}
+
 /** What whisper is told came before: the words it listens for, as said, so a short "Stop." is not taken for "Up." */
 const PROMPT = 'Stop. Cancel that. Wait. Hold on. Go on. Maya, stop.';
 
-module.exports = { BARGE_MS, realWords, controlWord, spottedWord, clauseMeans, envelope, HerVoice, ControlEars, PROMPT, STOPS, WAITS, GOES, PAUSE_MS, END_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS, SAME_MS };
+module.exports = { BARGE_MS, realWords, controlWord, spottedWord, clauseMeans, envelope, HerVoice, EchoGuard, ControlEars, PROMPT, STOPS, WAITS, GOES, PAUSE_MS, END_MS, MAX_MS, AGAIN_MS, LAG_MS, HERS, SAME_MS };

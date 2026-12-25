@@ -1302,6 +1302,8 @@ function linuxMic() {
 // too: the helper's has none) hears only a few words: they stop, hold, or let go of what was held. Nothing heard here
 // ever becomes a request or an answer. Shown on the orb and in the tray while it is open; muted, it is not.
 const her = new ears.HerVoice({ listen: (samples, rate, done) => spotter().hear(samples, rate, done) });
+/** Kept from one answer to the next: whether her own sound comes back to the microphone at all. */
+const echoGuard = new ears.EchoGuard(her);
 const timing = new Timing({ print: process.env.COMPANION_DEBUG ? (l) => console.log(l) : null });
 let earsMic = null;
 let earsNow = null;
@@ -1397,6 +1399,7 @@ function earsUpdate() {
   }
   const opening = (earsOpen = 'opening');
   let resampler = null;
+  let rawResampler = null;
   let src = null;
   const lost = (message) => {
     console.error('ears microphone', message);
@@ -1408,9 +1411,10 @@ function earsUpdate() {
     wakeShown();
   };
   earsMic.open({
-    onAudio: (floats, rate) => {
-      if (!resampler || resampler.from !== rate) resampler = new voiceLinux.Resampler(rate);
-      earsNow.push(resampler.push(floats));
+    onAudio: (floats, rate, raw) => {
+      if (!resampler || resampler.from !== rate) [resampler, rawResampler] = [new voiceLinux.Resampler(rate), new voiceLinux.Resampler(rate)];
+      const clean = resampler.push(floats);
+      earsNow.push(echoGuard.pick(clean, raw && rawResampler.push(raw)));
     },
     onError: lost,
   }).then((s) => {

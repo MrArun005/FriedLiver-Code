@@ -30,7 +30,7 @@ final class ControlWordsTests: XCTestCase {
         all(["Can you cancel my subscription on the site?", "Could you wait for the download and open it?"], nil, only: true)
         for (want, list) in [(ControlWords.Spotted.word(.stop), ["Top.", "I think you should top.", "Can you stop?"]), (.word(.wait), ["Weight.", "Can you please weight?"]),
                              (.ask, ["He told me to stop.", "Make that stop.", "You can cancel any time.", "Somebody wait."]),
-                             (.nothing, ["Don't stop.", "Do not stop.", "A bus stop.", "There is a bus stop.", "The stop button is red.", "The weight is wrong.", "I can't wait.", "They put me on hold.", "Open Notes.", ""])] {
+                             (.nothing, ["Don't stop.", "Do not stop.", "A bus stop.", "There is a bus stop.", "The stop button is red.", "The weight is wrong.", "I can't wait.", "They put me on hold.", "Open Notes.", "Stop the music.", "Maya, stop the timer.", "Stop listening.", ""])] {
             for t in list { XCTAssertEqual(ControlWords.spotted(t), want, t) }
         }
     }
