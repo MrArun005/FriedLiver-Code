@@ -6628,7 +6628,8 @@ export class SystemControl {
         this.authority.allow(now, 'plan');
         return '';
       };
-      for (const [i, step] of call.steps.entries()) {
+      for (let i = 0; i < call.steps.length; i++) {
+        const step = call.steps[i];
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done${still.length ? `; ${stillWords()}` : ''})` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
