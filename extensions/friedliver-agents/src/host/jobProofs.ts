@@ -30,8 +30,8 @@ export function programNow(file: string | undefined, stat: (f: string) => { size
   }
 }
 
-/** A long name that ends so was cut; a short one is a button that opens something ("Print…"). */
-const cutName = (n: string): boolean => n.length > 90 && n.endsWith('…');
+/** Names are cut at 160 characters, with this at the end; a shorter one that ends so is whole ("Print…", "… with Details…"). */
+const cutName = (n: string): boolean => n.length >= 150 && n.endsWith('…');
 /** A document's name in a title says nothing of the step: "*report.odt — Editor", "Untitled 2 — Editor". */
 const titled = (t: string): string => t.replace(/^\*+\s*/, '').replace(/[^\s/\\—–|]+\.[A-Za-z0-9]{1,5}(?=\s|$)/g, '#').replace(/\buntitled( \d+)?\b/gi, '#').trim();
 const numbers = (t: string): string => t.replace(/[\d.,:+\-−–×÷*/=%()\s]+/g, '');

@@ -127,6 +127,12 @@ describe('a step the person said yes to', () => {
     expect(await again(job, box('off'))).toEqual({ end: 'done', cards: 0 });
     expect((await again(job, box('on'))).cards).toBe(1);
   });
+  it('beside a button whose name ends with an ellipsis of its own', async () => {
+    const w = (): Win => ({ ...window1(), nodes: [...window1().nodes.slice(0, 4), { id: '0.4', role: 'button', name: 'Set the style of new lines with Details…' }, window1().nodes[4]] });
+    const { again } = repeats(desk());
+    expect((await again(JOB, w())).cards).toBe(1);
+    expect((await again(JOB, w())).cards).toBe(0);
+  });
   it('whatever the document is called', async () => {
     const { again } = await taught();
     expect(await again(JOB, { ...window1(), title: '*other-7.txt — Mixer' })).toEqual({ end: 'done', cards: 0 });
@@ -140,6 +146,7 @@ describe('a step the person said yes to', () => {
     ['the button has moved', nodes((n) => [n[0], n[1], { id: '0.5', role: 'button', name: 'Blend' }, n[3], n[4]])],
     ['there are two of that name', nodes((n) => [...n, { id: '0.6', role: 'button', name: 'Blend' }])],
     ['a value is cut short', nodes((n) => [...n, { id: '0.4', role: 'text', name: 'Note', value: 'and so on…' }])],
+    ['a name is cut short', nodes((n) => [...n, { id: '0.4', role: 'text', name: `${'x'.repeat(159)}…` }])],
     ['a dialog is around it', { ...window1(), dialog: 'Blend for good?' }],
     ['the window is another', { ...window1(), title: 'Payroll' }],
     ['the window was not read whole', { ...window1(), cut: true }],
