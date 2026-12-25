@@ -475,7 +475,7 @@ window.companion.onMaya(({ id, samples, rate, last }) => {
   const mine = mayaAudio;
   src.onended = () => {
     mine.sources = mine.sources.filter((s) => s !== src);
-    if (last && mayaAudio === mine) { mayaAudio = null; console.log(`maya: said in full, ${mine.count} pieces`); window.companion.spoke(); }
+    if (last && mayaAudio === mine) { mayaAudio = null; console.log(`maya: said in full, ${mine.count} pieces`); window.companion.spoke(id); }
   };
 });
 window.companion.onPower(() => usePower());

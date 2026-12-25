@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('companion', {
   // Somebody speaks over her: her sound pauses (true), or goes on where it was (false).
   onMayaHold: (fn) => ipcRenderer.on('maya-hold', (_e, on) => fn(!!on)),
   // An answer was said in full (not cut off): Keep Listening may listen for more.
-  spoke: () => ipcRenderer.send('spoke'),
+  spoke: (id) => ipcRenderer.send('spoke', id),
   // Her sound begins, or was cut off (timing.js: from the last word to her first sound, and to silence).
   sound: (on) => ipcRenderer.send('sound', !!on),
   // A click on a bubble that leads somewhere (to the editor, for an agent that waits).

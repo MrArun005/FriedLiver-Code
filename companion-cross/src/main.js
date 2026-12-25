@@ -2016,6 +2016,8 @@ function startEditorForVoice() {
     if (voicePanel && voicePanel.isVisible()) { voiceNow.status = talkingTo(); voiceUpdate(); }
   }, { behind: !!program });
 }
+/** Whose sound she is to make now (maya.js; null: the system's voice): the end of the one before it is not the end of hers. */
+let answerNow = null;
 /** Speak Replies (on unless turned off): the answer said aloud with Windows' own voice, never while the mic listens. */
 function speakReply(r) {
   if (settings.speakReplies === false) return;
@@ -2037,12 +2039,13 @@ function speakReply(r) {
   speakingUntil = Date.now() + Math.min(60_000, 3000 + words.length * 90);
   her.next();
   setTimeout(earsUpdate, 0);
+  answerNow = null;
   if (!mayaOn()) { mayaFetch(); her.said({ text: words }); characterWin?.webContents.send('speak', words); return; }
   const host = mayaHost();
-  const id = host.say(words, {
+  const id = answerNow = host.say(words, {
     onPiece: (p) => { speakingUntil = Math.max(speakingUntil, Date.now() + 15_000 + (hushedAt ? 5000 : 0)); her.said({ text: p.text, samples: p.samples, rate: p.rate }); characterWin?.webContents.send('maya', { id, samples: p.samples, rate: p.rate, last: p.last }); },
     // Nothing said yet: the system's voice says it instead; cut off midway, the rest is only shown.
-    onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) { her.said({ text: words }); characterWin?.webContents.send('speak', words); } },
+    onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) { if (answerNow === id) answerNow = null; her.said({ text: words }); characterWin?.webContents.send('speak', words); } },
   });
 }
 function hush() { hushedAt = 0; waitingReply = null; her.cut(); speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
@@ -2919,7 +2922,7 @@ ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
 ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
 // The character window said an answer in full (Keep Listening).
 ipcMain.on('sound', (e, on) => { if (e.sender !== characterWin?.webContents) return; if (process.env.COMPANION_DEBUG) console.log(`maya: sound ${on ? 'on' : 'off'}`); if (on) timing.mark('sound'); else timing.stopped('silent'); });
-ipcMain.on('spoke', (e) => { if (e.sender !== characterWin?.webContents) return; if (process.env.COMPANION_DEBUG) console.log('maya: said in full'); spokeReply(); });
+ipcMain.on('spoke', (e, id) => { if (e.sender !== characterWin?.webContents) return; if (process.env.COMPANION_DEBUG) console.log('maya: said in full'); if ((id ?? null) === answerNow) spokeReply(); });
 ipcMain.on('voice', (e, action) => {
   if (!fromCharacter(e)) return;
   if (action === 'toggle') voiceToggle();
