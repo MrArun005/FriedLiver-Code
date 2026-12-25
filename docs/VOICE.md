@@ -773,9 +773,12 @@ it", "okay, stop", "cancel that", "hold on". Times are from the end of the word;
 |---|---|---|---|---|
 | Over her voice | idle | 23 of 24; the other was held and not cancelled | -0.22 / 0.25 s | 0.27 / 1.23 s |
 | Over her voice | 2 of 4 cores busy | 24 of 24 | -0.18 / 0.60 s | 0.41 / 1.88 s |
-@@WORK@@
+| While a task runs | idle | 20 of 20 | -0.04 / 0.25 s | 0.19 / 1.35 s |
+| While a task runs | 2 of 4 cores busy | 20 of 20 | 0.17 / 0.67 s | 0.23 / 0.87 s |
+| "Go on" after a wait | both | 6 of 8 | | 1.6 / 3.15 s |
+| Ctrl+Alt+M | busy | closed after 0.025 s; a "stop" said then did nothing (one try) | | |
 
-None was lost: every one held the work. Over 1 s to know the word: 2 of 24 idle and 5 of 24 busy, those the small
+None was lost: every one held the work. Over 1 s to know the word: 3 of 44 idle and 5 of 44 busy, nearly all of them those the small
 recognizer did not hear and whisper had to. Before (`5224fde`): 20 of 24 taken, 1.3 to 1.7 s in the middle, 4.5 s at worst, and nothing held meanwhile.
 
 The two recognizers alone, over the same clips in a quiet room (a model of the time, not the app):
