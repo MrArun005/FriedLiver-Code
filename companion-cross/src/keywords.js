@@ -12,6 +12,7 @@ class Keywords {
     this.failed = 0;
     this.id = 0;
     this.opened = null; // { id, onWord }
+    this.hearing = new Map();
   }
 
   start() {
@@ -22,6 +23,8 @@ class Keywords {
       this.child = null;
       this.ready = false;
       this.opened = null;
+      for (const done of this.hearing.values()) done([]);
+      this.hearing.clear();
       this.failed++;
       this.onFailure(new Error(message));
       try { child.kill(); } catch { /* gone */ }
@@ -30,6 +33,7 @@ class Keywords {
       if (this.child !== child || !m) return;
       if (m.kind === 'ready') { this.ready = true; this.failed = 0; }
       else if (m.kind === 'error') lost(m.message);
+      else if (m.kind === 'heard') { this.hearing.get(m.id)?.(m.words); this.hearing.delete(m.id); }
       else if (m.kind === 'word' && this.opened && m.id === this.opened.id) this.opened.onWord(m);
     });
     child.on('exit', () => lost('the recognizer for “stop” ended'));
@@ -61,6 +65,18 @@ class Keywords {
     if (!this.opened) return;
     this.tell({ kind: 'close', id: this.opened.id });
     this.opened = null;
+  }
+
+  /** The phrases in sound that is at hand (her own voice): done(words) with the same as open's onWord; [] when not ready. */
+  hear(samples, rate, done) {
+    this.start();
+    if (!this.ready) { done([]); return; }
+    const n = Math.floor((samples.length * 16000) / rate);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = (i * rate) / 16000, j = Math.floor(x); out[i] = samples[j] * (1 - (x - j)) + (samples[j + 1] || 0) * (x - j); }
+    const id = ++this.id;
+    this.hearing.set(id, done);
+    this.tell({ kind: 'hear', id, samples: out });
   }
 
   stop() {

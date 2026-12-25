@@ -152,6 +152,10 @@ function alike(a, b, at) {
 const LAG_MS = 700;
 /** From here on the sound follows hers so closely that it is hers. Measured: docs/VOICE.md, "Stop without her name". */
 const HERS = 0.8;
+/** This much louder than her voice comes back, and it is somebody else (6 dB). */
+const LOUDER = 2;
+/** Words of hers that the small recognizer may take for one of its own. */
+const NEAR = { stop: /stop|top\b|cancel|abort|mind/, wait: /w(?:ai|eigh)t|hold|hang|on\b|pau|second|moment|minute|don't/ };
 /** Her words are kept this long after they were said. */
 const KEEP_MS = 5000;
 
@@ -160,7 +164,8 @@ const KEEP_MS = 5000;
  * the player ({ text, samples, rate }; without samples for the system's own voice), cut() when she is silenced.
  */
 class HerVoice {
-  constructor({ now = Date.now } = {}) { this.now = now; this.pieces = []; this.until = 0; this.heldAt = null; this.answer = 0; }
+  /** listen(samples, rate, (words) => …): the small recognizer over her own sound (keywords.js hear), or null. */
+  constructor({ now = Date.now, listen = null } = {}) { this.now = now; this.listen = listen; this.pieces = []; this.until = 0; this.heldAt = null; this.answer = 0; this.ratios = []; this.window = null; }
 
   /** A new answer begins: cut() ends the one before, and the pauses for nothing are counted again. */
   next() { this.cut(); this.answer++; }
@@ -175,7 +180,10 @@ class HerVoice {
       for (let i = 0; i < env.length; i++) { let sum = 0; for (let k = i * hop; k < (i + 1) * hop; k++) sum += samples[k] * samples[k]; env[i] = Math.sqrt(sum / hop); }
       ms = (samples.length / rate) * 1000;
     }
-    this.pieces.push({ text, env, at, end: at + ms });
+    const piece = { text, env, at, end: at + ms, words: null };
+    this.pieces.push(piece);
+    // When she says one of the words, from her sound itself: what the microphone hears of it comes just after.
+    if (env && this.listen && Object.values(NEAR).some((re) => re.test(fold(text)))) this.listen(samples, rate, (w) => { piece.words = w.map((x) => ({ means: x.means, at: x.firstMs + (piece.skipped || 0) })); });
     this.until = at + ms;
     this.pieces = this.pieces.filter((p) => p.end > this.now() - KEEP_MS);
   }
@@ -191,7 +199,7 @@ class HerVoice {
     if (this.heldAt == null) return;
     const late = this.now() - this.heldAt;
     // The piece it paused in is taken as said from here on: its first part is over.
-    for (const p of this.pieces) if (p.end > this.heldAt) { if (p.at < this.heldAt && p.env) { p.env = p.env.subarray(Math.floor((this.heldAt - p.at) / 20)); p.at = this.heldAt; } p.at += late; p.end += late; }
+    for (const p of this.pieces) if (p.end > this.heldAt) { if (p.at < this.heldAt && p.env) { const gone = this.heldAt - p.at; p.env = p.env.subarray(Math.floor(gone / 20)); p.skipped = (p.skipped || 0) - gone; for (const w of p.words || []) w.at -= gone; p.at = this.heldAt; } p.at += late; p.end += late; }
     if (this.until > this.heldAt) this.until += late;
     this.heldAt = null;
   }
@@ -200,19 +208,54 @@ class HerVoice {
 
   /**
    * Whether the stretch heard from `from` to `to` (ms, this clock), taken as `means`, was her own voice. Only where what
-   * she was saying then holds a word of that kind; then by how closely the sound follows hers. No sound of hers to
-   * compare with (the system's voice): hers.
+   * she was saying then holds a word of that kind; then by how closely the sound follows hers, and, where that is not
+   * clear, by whether she said that very word just before (`wordAt`, its start in the microphone: the end may be cut off where she was paused) and it is no louder than
+   * her voice comes back here. No sound of hers to compare with (the system's voice): hers.
    */
-  spoke(means, pcm, from, to, loose = false) {
+  spoke(means, pcm, from, to, loose = false, wordAt = null) {
     const then = this.around(from, to);
     const kinds = { stop: /\b(?:stop|cancel|abort|halt|never ?mind|quiet|shut up)\b/, wait: /\b(?:wait|hold on|hang on|one (?:moment|second)|pause)\b/, go: /\b(?:go on|carry on|continue|keep going|resume)\b/ };
     // Loosely: any word of hers that the small recognizer may have taken it from ("stopped", "top", "weight").
-    const near = { stop: /stop|top\b|cancel|abort|mind/, wait: /w(?:ai|eigh)t|hold|hang|on\b|pau|second|moment|minute|don't/ };
-    const holds = then.filter((p) => (loose ? near : kinds)[means].test(fold(p.text)));
+    const holds = then.filter((p) => (loose ? NEAR : kinds)[means].test(fold(p.text)));
     if (!holds.length) return { hers: false, alike: 0 };
     if (holds.some((p) => !p.env)) return { hers: true, alike: 1 };
     const best = this.follows(pcm, to, then);
-    return { hers: best >= HERS, alike: Math.round(best * 100) / 100 };
+    const said = holds.some((p) => (p.words || []).some((w) => w.means === means && (wordAt == null ? p.at + w.at >= from - LAG_MS && p.at + w.at <= to : wordAt - (p.at + w.at) >= -200 && wordAt - (p.at + w.at) <= LAG_MS)));
+    const louder = this.louder(pcm, from, to);
+    return { hers: best >= HERS || (said && (louder == null ? best >= 0.5 : !louder)), alike: Math.round(best * 100) / 100 };
+  }
+
+  /** How loud she was from `from` to `to`, at most, with the delay her sound may have. */
+  loudest(from, to) {
+    const over = this.heldAt ?? Infinity;
+    let max = 0;
+    for (const p of this.pieces) for (let i = Math.max(0, Math.floor((from - LAG_MS - p.at) / 20)); p.env && i < p.env.length && p.at + i * 20 < Math.min(to, p.end, over); i++) max = Math.max(max, p.env[i]);
+    return max;
+  }
+
+  /** The microphone while nobody is known to speak over her: how much of her comes back, learnt half a second at a time. */
+  heard(pcm) {
+    const now = this.now();
+    if (this.heldAt != null || !this.known()) { this.window = null; return; }
+    this.window ??= { from: now, sum: 0, n: 0 };
+    for (let i = 0; i + 1 < pcm.length; i += 2) { const s = pcm.readInt16LE(i) / 32768; this.window.sum += s * s; }
+    this.window.n += pcm.length / 2;
+    if (now - this.window.from < 500) return;
+    const { from, sum, n } = this.window;
+    this.window = null;
+    let hers = 0, frames = 0;
+    for (const p of this.pieces) for (let i = 0; p.env && i < p.env.length; i++) { const t = p.at + i * 20 + 150; if (t >= from && t < now) { hers += p.env[i] * p.env[i]; frames++; } }
+    if (frames < 20 || hers / frames < 1e-4) return;
+    this.ratios = [...this.ratios, Math.sqrt(sum / n / (hers / frames))].slice(-40);
+  }
+
+  /** Whether this sound is louder than her own voice comes back here; null while that is not known yet. */
+  louder(pcm, from, to) {
+    // The lower ones: in the others somebody may have spoken too.
+    if (this.ratios.length < 4) return null;
+    const back = [...this.ratios].sort((a, b) => a - b)[Math.floor(this.ratios.length * 0.4)];
+    const loud = [...envelope(pcm)].sort((a, b) => b - a);
+    return loud[Math.floor(loud.length / 5)] / 32768 > LOUDER * back * this.loudest(from, to);
   }
 
   /** What she was saying then: what she had paused before is not. */
@@ -229,19 +272,24 @@ class HerVoice {
     return this.follows(pcm, to, then) >= (same >= 0.6 ? 0.6 : HERS);
   }
 
-  /** How closely the sound that ended at `to` follows her loudness then (0 to 1), whatever the delay up to LAG_MS. */
+  /**
+   * How closely the sound that ended at `to` follows her loudness then (0 to 1), whatever the delay up to LAG_MS. Paused
+   * since, her sound stopped there, but for what was already on its way: the better of the two counts.
+   */
   follows(pcm, to, then) {
     // Her loudness from LAG_MS before the stretch to its end, and the best fit of the stretch in it.
     const mic = envelope(pcm);
     const start = to - mic.length * 20 - LAG_MS;
-    const hers = new Float32Array(mic.length + Math.ceil(LAG_MS / 20) + 5);
-    for (const p of then) {
-      if (!p.env) continue;
-      const first = Math.round((p.at - start) / 20);
-      for (let i = 0; i < p.env.length; i++) if (first + i >= 0 && first + i < hers.length && p.at + i * 20 < p.end) hers[first + i] = p.env[i];
-    }
     let best = 0;
-    for (let at = 0; at + mic.length <= hers.length; at++) best = Math.max(best, alike(mic, hers, at));
+    for (const over of this.heldAt == null ? [Infinity] : [this.heldAt, Infinity]) {
+      const hers = new Float32Array(mic.length + Math.ceil(LAG_MS / 20) + 5);
+      for (const p of then) {
+        if (!p.env) continue;
+        const first = Math.round((p.at - start) / 20);
+        for (let i = 0; i < p.env.length; i++) if (first + i >= 0 && first + i < hers.length && p.at + i * 20 < Math.min(p.end, over)) hers[first + i] = p.env[i];
+      }
+      for (let at = 0; at + mic.length <= hers.length; at++) best = Math.max(best, alike(mic, hers, at));
+    }
     return best;
   }
 }
@@ -286,6 +334,7 @@ class ControlEars {
     }
     const ep = this.ep;
     this.keep(pcm);
+    if (!this.barge) this.her?.heard?.(pcm);
     const events = ep.push(pcm);
     if (events.some((ev) => ev.type === 'start')) this.spotFrom(ep, events.find((ev) => ev.type === 'start').atMs - 60);
     else if (this.st && !this.st.over) this.feed(this.st, pcm);
@@ -308,7 +357,7 @@ class ControlEars {
       }
     }
     if (this.st && !this.st.over) this.sure(this.st, ep);
-    if (ep.heardSpeech && !ep.paused && !this.barge && ep.speechEndMs - this.startMs >= BARGE_MS && this.mayHush()) {
+    if (ep.heardSpeech && !ep.paused && !this.barge && ep.speechEndMs - this.startMs >= BARGE_MS && this.mayHush() && this.overHer(ep)) {
       this.barge = { at: this.now() };
       this.her.hold();
       this.onHush();
@@ -355,7 +404,7 @@ class ControlEars {
     const sound = Buffer.concat(ep.kept);
     const to = this.now();
     if (sound.length && this.her) {
-      const whose = this.her.spoke(w.means, sound, to - sound.length / BYTES_PER_MS, to, true);
+      const whose = this.her.spoke(w.means, sound, to - sound.length / BYTES_PER_MS, to, true, to - (ep.nowMs - first));
       if (whose.hers) { this.onDropped(`her own voice (${whose.alike})`, w.phrase); return; }
     }
     const was = st.doubt;
@@ -396,6 +445,13 @@ class ControlEars {
     this.recent.push(Buffer.from(pcm));
     this.recentBytes += pcm.length;
     while (this.recentBytes > RECENT_MS * BYTES_PER_MS) { const p = this.recent.shift(); this.recentBytes -= p.length; p.fill(0); }
+  }
+
+  /** The voice now is no quieter than somebody's over her would be: what is left of her own does not silence her. */
+  overHer(ep) {
+    const sound = Buffer.concat(ep.kept.slice(-Math.ceil(BARGE_MS / 20)));
+    const now = this.now();
+    return this.her.louder?.(sound, now - BARGE_MS, now) !== false;
   }
 
   mayHush() {
@@ -473,7 +529,7 @@ class ControlEars {
         if (!realWords(text).length && !(this.barge && words(text).length > 1 && voiceMs >= UNHEARD_MS)) { this.onDropped('no words', text); return; }
         // Only "Maya" or "okay" so far: she stays silent, and what she is told comes next ("Maya … stop"; push).
         if (this.barge && words(text).every((w) => AROUND.has(w))) { this.barge.named ??= { at: this.now(), from: job.from }; this.onDropped('goes on', text); return; }
-        if (this.her.echoes(text, job.pcm, job.from, job.to)) { this.onDropped('her own words', text); return; }
+        if (this.her.echoes(text, job.pcm, job.from, job.to) || (!this.barge && this.her.louder?.(job.pcm, job.from, job.to) === false)) { this.onDropped('her own words', text); return; }
         this.words(text, job.from);
         return;
       }

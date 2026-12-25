@@ -1300,7 +1300,7 @@ function linuxMic() {
 // While she speaks or a task voice started runs, a microphone of its own with the browser's echo cancelling (Windows
 // too: the helper's has none) hears only a few words: they stop, hold, or let go of what was held. Nothing heard here
 // ever becomes a request or an answer. Shown on the orb and in the tray while it is open; muted, it is not.
-const her = new ears.HerVoice();
+const her = new ears.HerVoice({ listen: (samples, rate, done) => spotter().hear(samples, rate, done) });
 const timing = new Timing({ print: process.env.COMPANION_DEBUG ? (l) => console.log(l) : null });
 let earsMic = null;
 let earsNow = null;
