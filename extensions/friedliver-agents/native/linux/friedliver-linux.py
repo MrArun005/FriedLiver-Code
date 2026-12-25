@@ -3540,7 +3540,11 @@ def window_shot(w, file):
 # Nothing leaves the computer. Password fields are blacked out before the picture is read, as on the Mac and Windows.
 
 OCR_SURE = 40  # of 100: a word Tesseract is less sure of is left out
+OCR_SURE_SHORT = 80  # and one or two letters or digits alone, which icons and borders are taken for
 OCR_SCALE = 2  # screen text is small for it
+# What stands out from the ground around it, dark on white whichever of the two was lighter: white words on a coloured button
+# ("Show details", "Save") were not seen at all.
+TEXT_ALONE = ['(', '+clone', '-statistic', 'Median', '11x11', ')', '-compose', 'difference', '-composite', '-negate', '-level', '30%,100%']
 
 
 def password_places(front):
@@ -3583,7 +3587,7 @@ def words_as_lines(tsv, scale, hidden=()):
         a, b, c, d = left // scale, top // scale, max(1, wide // scale), max(1, high // scale)
         if sure < OCR_SURE or any(a < h[0] + h[2] and h[0] < a + c and b < h[1] + h[3] and h[1] < b + d for h in hidden):
             continue
-        rows.setdefault(tuple(f[1:5]), []).append((a, b, c, d, f[11].strip()))
+        rows.setdefault(tuple(f[1:5]), []).append((a, b, c, d, f[11].strip(), sure))
     lines = []
     for words in rows.values():
         words.sort()
@@ -3594,7 +3598,8 @@ def words_as_lines(tsv, scale, hidden=()):
                 part.append(w)
                 continue
             text = ' '.join(p[4] for p in part)
-            if any(ch.isalnum() for ch in text):
+            said = sum(ch.isalnum() for ch in text)
+            if said > 2 or (said and all(p[5] >= OCR_SURE_SHORT for p in part)):
                 x0, y0 = min(p[0] for p in part), min(p[1] for p in part)
                 lines.append({'text': text, 'x': x0, 'y': y0, 'width': max(p[0] + p[2] for p in part) - x0, 'height': max(p[1] + p[3] for p in part) - y0})
             part = [w]
@@ -3627,7 +3632,7 @@ def read_picture(w, pid, front, file):
             fail('noshot')
         big = f'{file}.ocr.png'
         boxes = [q for h in hidden for q in ('-draw', f'rectangle {h[0]},{h[1]} {h[0] + h[2]},{h[1] + h[3]}')]
-        r = x('convert', file, *(['-fill', 'black', *boxes] if boxes else []), '-colorspace', 'Gray', '-resize', f'{OCR_SCALE * 100}%', big, timeout=20)
+        r = x('convert', file, *(['-fill', 'black', *boxes] if boxes else []), '-colorspace', 'Gray', *TEXT_ALONE, '-resize', f'{OCR_SCALE * 100}%', big, timeout=20)
         if r.returncode != 0:
             fail('the picture could not be made ready')
     finally:

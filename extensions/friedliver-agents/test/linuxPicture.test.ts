@@ -86,11 +86,12 @@ describe('what a window on Linux shows, read from its picture', () => {
 describe.runIf(python)('the Linux helper reading a picture', () => {
   it("makes lines of Tesseract's words: apart where they stand apart, in the picture's own pixels, without what it is unsure of", () => {
     const word = (line: number, left: number, top: number, width: number, sure: number, text: string) => ['5', '1', '1', '1', String(line), '1', String(left), String(top), String(width), '24', String(sure), text].join('\t');
-    const tsv = ['level\tpage\tblock\tpar\tline\tword\tleft\ttop\twidth\theight\tconf\ttext', '4\t1\t1\t1\t1\t0\t0\t0\t900\t24\t-1\t', word(1, 20, 10, 60, 96, 'File'), word(1, 120, 10, 60, 96, 'Edit'), word(2, 20, 100, 100, 95, 'Start'), word(2, 130, 100, 80, 91, 'game'), word(3, 20, 200, 90, 12, 'smudge'), word(4, 20, 300, 20, 90, '|'), word(5, 20, 400, 200, 90, 'hunter2')].join('\n');
+    const tsv = ['level\tpage\tblock\tpar\tline\tword\tleft\ttop\twidth\theight\tconf\ttext', '4\t1\t1\t1\t1\t0\t0\t0\t900\t24\t-1\t', word(1, 20, 10, 60, 96, 'File'), word(1, 120, 10, 60, 96, 'Edit'), word(2, 20, 100, 100, 95, 'Start'), word(2, 130, 100, 80, 91, 'game'), word(3, 20, 200, 90, 12, 'smudge'), word(4, 20, 300, 20, 90, '|'), word(6, 20, 500, 20, 55, 'oO'), word(7, 20, 600, 20, 95, '7'), word(5, 20, 400, 200, 90, 'hunter2')].join('\n');
     expect(py(`print(json.dumps(h.words_as_lines(${JSON.stringify(tsv)}, 2, [(0, 190, 200, 30)])))`)).toEqual([
       { text: 'File', x: 10, y: 5, width: 30, height: 12 },
       { text: 'Edit', x: 60, y: 5, width: 30, height: 12 },
       { text: 'Start game', x: 10, y: 50, width: 95, height: 12 },
+      { text: '7', x: 10, y: 300, width: 10, height: 12 },
     ]);
   });
 
