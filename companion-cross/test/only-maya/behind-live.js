@@ -86,7 +86,7 @@ async function link(after = []) {
 
 (async () => {
   fs.mkdirSync(path.join(data, 'User'), { recursive: true });
-  fs.writeFileSync(path.join(data, 'User', 'settings.json'), JSON.stringify({ 'friedliver.agents.claude.command': process.execPath, 'friedliver.agents.claude.args': [path.join(__dirname, 'agent.mjs')], 'friedliver.voice.agent': 'claude', 'security.workspace.trust.enabled': false, 'update.mode': 'none', 'telemetry.telemetryLevel': 'off' }));
+  fs.writeFileSync(path.join(data, 'User', 'settings.json'), JSON.stringify({ 'friedliver.agents.claude.command': process.execPath, 'friedliver.agents.claude.args': [path.join(__dirname, 'agent.mjs')], 'friedliver.voice.agent': 'claude', 'friedliver.voice.mode': 'agent', 'security.workspace.trust.enabled': false, 'update.mode': 'none', 'telemetry.telemetryLevel': 'off' }));
   try {
     let began = Date.now();
     let app = start(true);

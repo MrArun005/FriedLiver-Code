@@ -4,7 +4,7 @@
 // is told, and the same step is asked about on a card, whatever the mode, until they answered it.
 // One file for each FriedLiver process, in ~/.friedliver/journal, for this user only: the request's words and FriedLiver's
 // own words for each step, never what was typed. Emptied when a request ends.
-import { existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import type { EndedStep } from '../shared/stopped';
 
@@ -131,7 +131,8 @@ export class Journal {
     if (!this.under) return;
     this.under = false;
     this.try(() => {
-      if (this.fd !== undefined && !this.open.size) ftruncateSync(this.fd);
+      // By its name: Windows does not let what was opened for adding be cut.
+      if (this.fd !== undefined && !this.open.size) truncateSync(this.file);
       else this.write({ t: 'over', at: this.now() });
     });
   }
@@ -155,7 +156,7 @@ export class Journal {
       if (!this.open.delete(n)) return;
       this.try(() => {
         this.write({ t: 'end', n, ended: ended ?? 'not' }, s.final);
-        if (!this.under && !this.open.size && this.fd !== undefined) ftruncateSync(this.fd);
+        if (!this.under && !this.open.size && this.fd !== undefined) truncateSync(this.file);
       });
     };
   }

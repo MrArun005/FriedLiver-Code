@@ -267,7 +267,10 @@ export class Controller {
       if (!there) await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
     },
     close: (chatId) => this.chatTabs.get(chatId)?.dispose(),
-    say: (title) => this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: besideLine(title) }),
+    say: (title, chatId) => {
+      const chat = this.core.chat(chatId);
+      this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: besideLine((chat && cardAsk(this.core.snapshot, chat)) ?? title) });
+    },
     error: (err) => this.log.warn(`Card under Maya: ${messageOf(err)}`),
   });
   /** Started with no window at all: ends by itself once she is gone (host/startHidden.ts). */
@@ -472,6 +475,7 @@ export class Controller {
       indexTurnEnded: (chatId) => this.projectIndex?.turnEnded(chatId),
       primer: async (_chatId, text, maxTokens) => this.projectIndex?.primer(text, maxTokens),
       journal: this.journal,
+      goOn: () => void this.voiceRun?.take({ type: 'go' }),
       system: {
         settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
         // Hands-free's purchases within the spending limit, in one file for every window (spentLog.ts).

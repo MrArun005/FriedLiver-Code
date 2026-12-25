@@ -123,6 +123,8 @@ export interface ToolHost {
   holding?(): boolean;
   /** Whether the person asked for it: not while it is only being heard whether they did. Absent: always. */
   askedToWait?(): boolean;
+  /** Ends that wait, as "go on" does: the person clicked Allow on a card after they had said "wait". */
+  goOn?(): void;
   /** What is written down before a step begins, and what may have been done just before a crash (journal.ts). */
   journal?: Pick<Journal, 'begin' | 'mayHave' | 'settled'>;
   /** How many waits there were so far. */
@@ -592,6 +594,7 @@ export class BridgeRequests {
     const answer = await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful);
     if (before && answer !== 'timeout') this.host.journal?.settled(place);
     settled(answer);
+    if (!auto) this.clickedOn();
     const holds = this.host.holds?.();
     // Either can change while the user decides.
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
@@ -1034,6 +1037,7 @@ export class BridgeRequests {
       settled(answer);
     }
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
+    if (!auto) this.clickedOn();
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     // Said "wait" while it was asked about: it waits, and is looked at again afterwards as after any wait.
     const holds = this.host.holds?.();
@@ -1108,6 +1112,14 @@ export class BridgeRequests {
     const since = holds !== this.host.holds?.();
     if ((asked || since) && asksAgain) throw new Error(HELD_SINCE);
     return !!held || since;
+  }
+
+  /**
+   * The person's click on Allow came after their "wait": it is their latest word, for this very step, so the wait is over.
+   * Else the step waited for a "go on" they had no reason to say, and was then refused as allowed before it.
+   */
+  private clickedOn(): void {
+    if (this.host.holding?.() && this.host.askedToWait?.()) this.host.goOn?.();
   }
 
   /** Waits the "wait" out, then looks; when the person said it during that look, all of it once more. */

@@ -283,40 +283,42 @@ an older one through its `friedliver://open` link with the same note, and its wi
 
 ## Only Maya
 
-Starting Maya is enough: FriedLiver works behind her, with no window, until you ask to see it. **This is being built in
-parts; the first one is there, the others are not.**
+Starting Maya is enough: FriedLiver works behind her, with no window, until you ask to see it.
 
-**Part 1: there, and back again after a crash.**
-- *No window.* Three seconds after she starts, Maya starts FriedLiver with `--behind-maya` (`companion-cross/src/behind.js`).
-  Its window works and is on no screen and in no taskbar (`patches/0250-start-behind-maya.patch`). It shows when somebody
-  asks for it: *Open FriedLiver* in her menu, a click on a chat or a waiting card on her island, or starting FriedLiver as
-  usual (that shows this window, not a second one). Only a FriedLiver that says it can is started so (`behindMaya` in its
-  extension's `package.json`). *Keep FriedLiver Running Behind Me* in her menu turns it off.
-- *A crash.* FriedLiver closed by you takes its link file away; ended in any other way it leaves it, with nobody behind
-  it. Then she starts it again, at most 3 times in 10 minutes, and says so, with what you had asked. She does not ask
-  for it again: how much of it was done is not known to her.
-- *Not left behind.* A FriedLiver nobody ever saw ends by itself when she has been gone for a minute and nothing runs
-  (`host/startHidden.ts` LeftBehind).
+**No window.** Three seconds after she starts, Maya starts FriedLiver with `--behind-maya` (`companion-cross/src/behind.js`; the
+Mac: `VoiceLinkClient.swift`). Its window works and is on no screen, in no taskbar and, on the Mac, has no icon in the Dock
+(`patches/0250-start-behind-maya.patch`). It shows when somebody asks for it: *Open FriedLiver* in her menu, a chat on her
+island, a `friedliver://` link, or starting FriedLiver as usual (that shows this window, not a second one). Only a FriedLiver
+that says it can is started so (`behindMaya` in its extension's `package.json`); an older one as before. *Keep FriedLiver
+Running Behind Me* in her menu turns it off. A FriedLiver nobody ever saw ends by itself when she has been gone for a
+minute and nothing runs (`host/startHidden.ts` LeftBehind). Closing the window of one that was shown ends FriedLiver, as
+always; she starts it again at your next word.
 
-- *The Mac* does the same with macOS's own way of hiding a started app (`VoiceLinkClient.swift`, `CompanionCore/Behind.swift`):
-  no window, but its icon is in the Dock, and there it stays when she is gone.
+**A card.** When something needs your yes, the chat it is in opens in a small window under her, above the others, without
+taking the keyboard, and she says what it is about (`host/cardBeside.ts`). It is the card as FriedLiver always draws it, with
+everything on it, and it closes a moment after your answer.
 
-*Tried for real once on Linux* (a copy of the installed FriedLiver with this patch and this extension, only Maya started): FriedLiver
-listened 7.1 s after she was started, with no window on the screen. Killed, it listened again after 4.9 s, still with none, and
-she showed "FriedLiver stopped unexpectedly. It runs again." A clicked `friedliver://` link showed its window. With Maya ended,
-it ended by itself after a minute. Not tried: Windows,
-the Mac, a crash with work under way, a task by voice from such a start.
+*How another program is kept from answering it.* Maya does not draw the card and her link cannot answer one: there is no
+message for it (`test/cardBeside.test.ts`). The window is FriedLiver's own, and the click goes from its page to FriedLiver
+inside its own process, to the same check as ever (`host/authority.ts`: this one step, once, as it was shown, refused if
+anything changed). So a program that reads the link's token from the disk, as any program of yours can, gains nothing by
+it: a spoken or sent "yes" only says where to click. What stays as it was: a program that may move your mouse can click
+there, as it can on any window. Windows and X11 let every program of yours do that, the Mac only those you allowed.
+
+**A crash.** What voice's work does is written down as it goes, in `~/.friedliver/journal`, for your user only: what you asked and
+FriedLiver's own words for each step, never what was typed (`host/journal.ts`). A step that cannot be taken back is on the
+disk before it is begun, or it is not begun. The file is emptied when the request is over. FriedLiver closed by you takes
+its link file away; ended in any other way it leaves it. Then Maya starts it again, at most 3 times in 10 minutes, and it
+says what was done, and first of all what may have gone through. **Nothing is done again by itself.** Where such a step was
+under way, the next one in the same app or on the same site that cannot be taken back asks on a card in every mode, Full auto too,
+until you answered one: "This may already be done: at 14:03, …. Look there first."
 
 **Not there yet:**
-- *What was under way, for real.* After a crash she knows what was asked, not what was done. FriedLiver has its own record of
-  steps (`host/stepLog.ts`), in memory only. Part 2 writes each begun and ended step of voice's work to a file of its own
-  before and after it, so that the FriedLiver that comes back can say "2 of 5 steps were done; the mail may have gone out".
-- *Cards on her own.* A card that needs you is still answered in FriedLiver's window; from her island a click opens it.
-  Part 3 shows the card itself in a panel of Maya's: the same words, with the buttons answered only by a real click there
-  (never by voice, a key or the link alone). For that the link needs a message of its own that carries the card's id and
-  a hash of the exact text shown, and FriedLiver checks both against the card as it is at that moment. The rules for what
-  gets a card stay FriedLiver's.
-- *Closing the window* of a FriedLiver that was shown ends FriedLiver, as today; she starts it again at your next word.
+- A step an agent does by its own commands or its own tools (not FriedLiver's) is not written down.
+- The journal does not know whether the step worked, only that it was begun: Maya asks you to look.
+- The agent is not told by itself what was under way: it hears it when its step is refused or asked about.
+- One engine for each person, which editor windows join, and FriedLiver staying when its window is closed.
+- What it uses when idle is not brought down yet.
 
 ## Privacy
 

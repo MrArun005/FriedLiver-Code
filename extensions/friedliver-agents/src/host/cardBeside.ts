@@ -11,7 +11,7 @@ export interface BesideDeps {
   open(chatId: string, id: string): Promise<void>;
   close(chatId: string): void;
   /** Maya says that a card waits, once for each. */
-  say(title: string): void;
+  say(title: string, chatId: string): void;
   error?(err: unknown): void;
 }
 
@@ -50,7 +50,7 @@ export class CardBeside {
       });
       if (!this.said.has(next.id)) {
         this.said.add(next.id);
-        this.deps.say(next.title);
+        this.deps.say(next.title, next.chatId);
       }
       return;
     }

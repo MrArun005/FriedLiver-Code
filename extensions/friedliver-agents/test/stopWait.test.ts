@@ -500,6 +500,18 @@ describe('"wait" and "go on"', () => {
     }
   });
 
+  it('a click on Allow after the "wait" is the latest word: it ends the wait and the step is done, once', async () => {
+    for (const risk of ['send', 'money', 'app']) {
+      const s = steps(risk, 0, { goOn: () => s.go() });
+      const done = s.call();
+      await expect.poll(() => s.card()).toBeTruthy();
+      s.hold();
+      s.requests.answer(s.card()!.requestId, 'allow');
+      await done;
+      expect(s.ran, risk).toEqual(['ran']);
+    }
+  });
+
   it('also when it is said while an approved step is looked at a second time, even if it is over by then', async () => {
     for (const risk of ['send', 'money', 'caution', 'app'])
       for (const short of [false, true]) {
