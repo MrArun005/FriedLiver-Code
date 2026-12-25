@@ -26,7 +26,7 @@ public final class ControlEars {
     static let prerollMs = 360
     /// Where nobody hears the whole (no recognizer for the Mac's language, Dictation off): a word this soon after the voice
     /// began counts too ("Maya, stop"): a needless stop is better than one that is only asked about.
-    static let aloneMs = 1200
+    static let aloneMs = 1000
 
     public var onControl: (Taken) -> Void = { _ in }
     public var onPause: () -> Void = {}
