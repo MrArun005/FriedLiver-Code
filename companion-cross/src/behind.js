@@ -12,6 +12,7 @@ const path = require('path');
 
 /** Where each installer puts it (product.json's applicationName and win32DirName); nothing guessed. */
 function places(platform = process.platform, env = process.env) {
+  if (env.COMPANION_FRIEDLIVER_BIN) return [env.COMPANION_FRIEDLIVER_BIN]; // a build being tried
   if (platform === 'linux') return ['/usr/share/friedliver/friedliver'];
   if (platform !== 'win32') return [];
   const w = path.win32;

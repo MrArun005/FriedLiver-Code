@@ -723,6 +723,12 @@ Synthetic voices are not real people, and no real microphone or room was used. "
 | Last word to the start of the work, middle / 19 of 20 | 6.0 / 10.1 s | 1.8 / 3.0 s; busy 2.2 / 2.8 s |
 | Taken though not for her | 2 of 10 | 2 of 10 ("Can you open the window …" in an open conversation; "Hey, my order …") |
 
+**"Hey, my order arrived" (Linux).** Whisper, told to expect "Hey Maya", wrote that for "Hey, my …", "Hey, may I …" and "Hey
+Mia" too: 32 of 192 spoken sentences without her name woke her. Now a name with more words after it that do not begin as a
+request ("open", "scroll") is heard once more without being told (`wake-linux.js` anotherWord): 0 of 192 woke her, and the
+55 of 60 "Hey Maya" clips that did before still do. Such a request ("Hey Maya, what time is it?") begins one whisper run
+later (0.7 to 1.7 s on the busy test computer). Windows and the Mac listen with their own recognizers, not measured with these.
+
 The audit's own sayings with 2 of 4 cores busy (11 requests; "Maya, stop" is counted above): the words arrived at once for 10 of
 11 on `f4c54e8`. "Hey Maya, gross" was missed and mended after. On `d48203d` 7 of 7 arrived, that one too; the test's time limit then
 closed the app, so the other 4 were not tried. Not measured again: the time to the first action with the AI in it.
@@ -850,6 +856,10 @@ echo cancelling on. **Not shown there:** a real voice, a room, her voice coming 
 file by Chromium. While a task ran 6 of 6 right: no further step 0.14 s after the word or sooner, told 0.23 s after it.
 While she spoke 5 of 6: the first "Stop", 4 s after the microphone opened, was not heard. Muted by the key in 0.3 s.
 **Not shown there:** her name, a real microphone, her voice coming back.
+
+**Headphones.** With nothing of her voice in the microphone, Chromium's echo cancelling took parts of the person's words away
+while she spoke: 4 of 10 words over her were lost in the same test on Linux ("Hold on" came as "Hold."), and the one above. The
+sound without echo cancelling now comes beside it and counts once 3 s of her speech were not in it (`ears.js` EchoGuard).
 
 **How soon she speaks.** Her long answers had not begun after 15 s in 6 of 16 tries. Three causes: her voice ran with a
 thread for every core, and such threads wait for the busiest one; nothing is heard before the first piece is whole, and

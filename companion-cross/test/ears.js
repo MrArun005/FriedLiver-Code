@@ -185,6 +185,8 @@ module.exports = (async () => {
   };
   assert.strictEqual(await whose('Stop.', mine), 0, 'her own "stop", 160 ms later in the room: not a stop');
   assert.strictEqual(await whose('Stop.', speech(500, 5)), 1, "the person's, while she says the same word: a stop");
+  assert.strictEqual(await whose('Stopped.', mine), 0, 'her own "Stopped.", heard as "Stop.": not a stop, or it goes round for ever');
+  assert.strictEqual(await whose('Stopped.', speech(500, 5)), 1, "the person's, over it");
   assert.strictEqual(await whose('The report is ready.', mine), 1, 'she says no such word: whoever it was, it stops');
   assert.strictEqual(await whose('Say stop to end it.', mine, { noSound: true }), 0, "the system's voice says it, with no sound to compare: hers");
   assert.strictEqual(await whose('It is saved.', mine, { noSound: true }), 1);
@@ -414,8 +416,8 @@ module.exports = (async () => {
     const clean = (n) => Buffer.alloc(n, 1), faint = Buffer.alloc(640);
     /** `ms` of `raw(at)`; how many of the pieces were taken as they are. */
     const over = (ms, raw) => { let n = 0; for (let t = 0; t < ms; t += 20) { const r = raw(now - 50_000); now += 20; if (guard.pick(clean(r.length), r) === r) n++; } return n; };
-    assert.strictEqual(over(700, () => faint), 0, 'not known yet: her sound may still be on its way');
-    assert.ok(over(600, () => faint) > 10, 'nothing came back');
+    assert.strictEqual(over(2900, () => faint), 0, 'not known yet: her sound may still be on its way');
+    assert.ok(over(900, () => faint) > 10, 'nothing came back');
     const person = speech(700, 6);
     assert.strictEqual(over(680, (at) => person.subarray((at % 640) * 32, (at % 640) * 32 + 640)), 34, 'the person speaks over her: every bit of it as it is');
     assert.ok(over(1500, (at) => long.subarray((at - 100) * 32, (at - 100) * 32 + 640)) < 40, 'the headphones came off: her own sound is in it');

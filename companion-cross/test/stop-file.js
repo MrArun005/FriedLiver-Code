@@ -115,7 +115,9 @@ function press(key) {
         const taken = logged(from, w.means === 'stop' ? /^ears: stop by/ : /^ears: wait by/);
         const asked = here.find((m) => m.type === (w.means === 'stop' ? 'stop' : 'hold') && !m.quiet);
         const first = here.find((m) => m.type === 'hold' || m.type === 'stop');
-        const ok = w.means ? !!asked && !!taken && taken.at < from + GAP_MS : !here.some((m) => m.type === 'stop' || (m.type === 'hold' && !m.quiet && round === 'a task at work'));
+        // Other words stop nothing. Said while she spoke ("Going on." may still be on her lips), they hold the work and she asks.
+        const over = !!logged(from, /^ears: spoken over/);
+        const ok = w.means ? !!asked && !!taken && taken.at < from + GAP_MS : !here.some((m) => m.type === 'stop' || (m.type === 'hold' && !m.quiet && round === 'a task at work' && !over));
         const row = { case: round, text: w.text, ok, lineMs: asked && Math.round(asked.at - open.at - w.wordEnd), heldMs: first && Math.round(first.at - open.at - w.wordEnd), app: taken && w.means ? taken.l : undefined, got: here.map((m) => m.type + (m.quiet ? '?' : '')).join(' '), ...(round === 'while she speaks' ? { spoke: !!logged(from - GAP_MS, /^maya: sound on/) } : {}) };
         rows.push(row);
         console.log(JSON.stringify(row));

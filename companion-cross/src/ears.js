@@ -254,6 +254,8 @@ class HerVoice {
     // Loosely: any word of hers that the small recognizer may have taken it from ("stopped", "top", "weight").
     const holds = then.filter((p) => (loose ? NEAR : kinds)[means].test(fold(p.text)));
     if (!holds.length) {
+      // Her "Stopped." comes back as "Stop." to whisper: hers when the sound is; she would stop, say so, and hear it again.
+      if (!loose && then.some((p) => p.env && NEAR[means]?.test(fold(p.text)))) { const alike = this.follows(pcm, to, then); return { hers: alike >= HERS, alike: Math.round(alike * 100) / 100 }; }
       // The small recognizer makes a "stop" of other words too ("red button", heard from the middle on): hers when the
       // sound is hers, and no louder than hers comes back here.
       const alike = loose && then.some((p) => p.env) ? this.follows(pcm, to, then) : 0;
@@ -617,7 +619,9 @@ class ControlEars {
 /** The microphone without echo cancelling, no louder than this (of 32768) while she speaks: none of her sound comes back. */
 const NO_ECHO = 200;
 /** So much of her own sound must have been compared, in ms, and it must have been this loud. */
-const GUARD_MS = 800; // longer than her sound may take to come back (LAG_MS)
+const GUARD_MS = 3000; // much longer than her sound may take to come back: 1.8 s was seen on a busy computer
+/** Of a loud sound this much is compared with hers. */
+const GUARD_HEAR_MS = 600;
 const GUARD_LOUD = 0.01;
 
 /**
@@ -635,13 +639,13 @@ class EchoGuard {
     const now = this.her.now();
     const ms = raw.length / BYTES_PER_MS;
     if (this.her.heldAt != null || !this.her.known() || this.her.loudest(now - ms - 200, now) < GUARD_LOUD) { this.kept = []; return this.none ? raw : clean; }
-    if (vad.rms(raw, 0, raw.length / 2) < NO_ECHO) { this.quiet += ms; this.kept = []; if (this.quiet >= GUARD_MS) this.none = true; }
+    if (vad.rms(raw, 0, raw.length / 2) < NO_ECHO) { this.quiet += ms; if (this.quiet >= GUARD_MS) this.none = true; }
     else {
       this.quiet = 0;
       // Loud: hers, or somebody's. Hers when it follows her.
       this.kept.push(raw);
-      const all = Buffer.concat(this.kept);
-      if (all.length >= 600 * BYTES_PER_MS) { this.kept = []; if (this.her.follows(all, now, this.her.around(now - 600, now)) >= 0.7) this.none = false; }
+      this.kept = this.kept.slice(-Math.ceil(GUARD_HEAR_MS / ms));
+      if (this.kept.length * ms >= GUARD_HEAR_MS && this.her.follows(Buffer.concat(this.kept), now, this.her.around(now - GUARD_HEAR_MS, now)) >= 0.75) this.none = false;
     }
     return this.none ? raw : clean;
   }

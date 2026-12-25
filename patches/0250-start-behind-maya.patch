@@ -1,4 +1,3 @@
-Only in b: dev
 diff --git a/src/vs/platform/environment/common/argv.ts b/src/vs/platform/environment/common/argv.ts
 --- a/src/vs/platform/environment/common/argv.ts
 +++ b/src/vs/platform/environment/common/argv.ts
@@ -24,7 +23,17 @@ diff --git a/src/vs/platform/environment/node/argv.ts b/src/vs/platform/environm
 diff --git a/src/vs/platform/launch/electron-main/launchMainService.ts b/src/vs/platform/launch/electron-main/launchMainService.ts
 --- a/src/vs/platform/launch/electron-main/launchMainService.ts
 +++ b/src/vs/platform/launch/electron-main/launchMainService.ts
-@@ -138,6 +138,17 @@
+@@ -68,6 +68,9 @@
+ 		if (urlsToOpen.length) {
+ 			let whenWindowReady: Promise<unknown> = Promise.resolve();
+ 
++			// FriedLiver: a link was clicked: what works behind Maya is shown.
++			this.windowsMainService.getWindows().filter(window => window.isBehind).forEach(window => window.focus());
++
+ 			// Create a window if there is none
+ 			if (this.windowsMainService.getWindowCount() === 0) {
+ 				const window = (await this.windowsMainService.openEmptyWindow({ context: OpenContext.DESKTOP })).at(0);
+@@ -138,6 +141,17 @@
  			forceTempProfile: args['profile-temp']
  		};
  
