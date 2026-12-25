@@ -766,7 +766,7 @@ which end. *Hear "Stop" While I Talk or Work* turns only these words off.
 No real person, room, loudspeaker or microphone.
 
 The real Companion on Linux, her real voice, through a virtual sound device where her sound comes straight back into the
-microphone (`companion-cross/test/stop-linux.js`). "Stop", "cancel" and "wait" in turn, alone and as "Maya, stop", "stop
+microphone (`companion-cross/test/stop-live.js`). "Stop", "cancel" and "wait" in turn, alone and as "Maya, stop", "stop
 it", "okay, stop", "cancel that", "hold on". Times are from the end of the word; before it ended is below 0. *Held*: no further step begins.
 
 | Said | Computer | Right | Held (middle / worst) | Known as stop or wait (middle / worst) |

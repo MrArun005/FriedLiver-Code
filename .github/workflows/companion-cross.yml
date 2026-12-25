@@ -122,6 +122,22 @@ jobs:
       - name: Check Maya's voice (Windows)
         if: runner.os == 'Windows'
         run: node test/maya-live.js
+      # "Stop", "cancel", "wait" and "go on" over her voice and while a task runs, her own words, and the mute key, in the
+      # real app: the virtual cable carries what is played to the microphone, as a loudspeaker in a room would. The rows
+      # are printed and kept; it does not hold back the packages (the cable is not always there).
+      - name: Say "stop" to the Companion (Windows)
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 14
+        run: node test/stop-live.js windows - stop-live 10
+        env:
+          MUTE_KEY: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Windows'
+        with:
+          name: companion-win-stop-live
+          path: companion-cross/stop-live/
+          if-no-files-found: warn
       - name: Check Claude's notifications on a real desktop (Linux)
         if: runner.os == 'Linux'
         run: |
