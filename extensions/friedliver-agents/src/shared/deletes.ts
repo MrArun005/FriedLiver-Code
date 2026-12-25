@@ -20,7 +20,15 @@ export const saysDeletes = (name: string): boolean => {
 /** It says itself that nothing brings it back: then no undo beside it counts. */
 export const saysForGood = (name: string): boolean => FOR_GOOD.test(name.normalize('NFC'));
 
-/** Apps in which a document is edited, where a row, a layer or a page is a part of it and undo brings it back. Not a database's, nor a wiki's. */
+/**
+ * Apps in which a document is edited, by their whole name: "Numbers" is one and "Phone Numbers" is none. A row, a layer or a page
+ * is a part of the document there, and undo brings it back. Not a database's, nor a wiki's.
+ */
 const DOCUMENTS =
-  /\b(excel|numbers|gnumeric|calc|(google )?sheets|word|writer|(google )?docs|powerpoint|keynote|impress|(google )?slides|photoshop|illustrator|indesign|gimp|gnu image manipulation program|inkscape|krita|scribus|affinity|figma|sketch|pixelmator|procreate|dia|draw|drawio|draw\.io|excalidraw|desmos|geogebra|librecad|freecad|autocad|blender|audacity|garageband|musescore|visual studio code|vs ?code|code|xcode|sublime text|gedit|kate|mousepad|notepad(\+\+)?|textedit|text editor|libreoffice|openoffice|onlyoffice|friedliver)\b/i;
-export const editsDocuments = (app: string): boolean => DOCUMENTS.test(app) && !/\bbase\b|database/i.test(app);
+  /^(microsoft |google |apple |adobe |gnu |the )?(libreoffice|openoffice|onlyoffice|((libreoffice|openoffice|onlyoffice) )?(calc|writer|impress|draw|math)|excel|numbers|gnumeric|sheets|word|docs|pages|powerpoint|keynote|slides|photoshop|illustrator|indesign|gimp|(gnu )?image manipulation program|inkscape|krita|scribus|affinity (designer|photo|publisher)|figma|sketch|pixelmator( pro)?|procreate|draw\.?io|excalidraw|desmos|geogebra|librecad|freecad|autocad|blender|audacity|garageband|musescore( studio)?|visual studio code|vs ?code|xcode|sublime text|gedit|kate|mousepad|notepad(\+\+)?|textedit|text editor|friedliver)( desktop)?( v?\d[\d.]*)?( cc)?$/i;
+export const editsDocuments = (app: string): boolean => DOCUMENTS.test(app.trim());
+
+/** Kept outside the document that is open: an undo of what is written brings none of these back. A sheet of Excel's neither. */
+const OUTSIDE =
+  /\b(files?|folders?|director(y|ies)|disks?|drives?|devices?|projects?|teams?|branch(es)?|repositor(y|ies)|repos?|workspaces?|versions?|histor(y|ies)|backups?|documents?|templates?|sheets?|notebooks?|librar(y|ies)|accounts?|users?|members?|contacts?|databases?|settings|datei(en)?|ordner|konto|fichiers?|dossiers?|comptes?|archivos?|carpetas?|cuentas?)\W*$/i;
+export const outsideDocument = (name: string): boolean => OUTSIDE.test(name.replace(/(…|\.{3})\W*$/, ''));

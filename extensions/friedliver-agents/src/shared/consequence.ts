@@ -123,6 +123,8 @@ export interface InWindow {
   editing: boolean;
   /** It shows a way to undo: a button or a menu's entry. */
   undoes: boolean;
+  /** A database made with LibreOffice Base is open in it. */
+  base?: boolean;
   /** Something is written in a field, other than what is searched for. */
   written: boolean;
   /** A place to write a text in, empty or not. */
@@ -141,6 +143,7 @@ export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string):
   return {
     editing: named(/^undo\b/i) && named(/^redo\b/i) && (nodes.some((n) => n.role === 'document') || (named(/^file$/i) && named(/^edit$/i))),
     undoes: nodes.some((n) => /^undo( (last|the last))?( (action|change|step))?(\s*(ctrl|⌘|cmd|\().*)?$/i.test(readable(n.name).trim()) && /button|menu item/.test(n.role)),
+    ...(nodes.some((n) => n.role === 'window' && /\b(libre|open)office base\b|\.odb\b/i.test(n.name)) ? { base: true } : {}),
     written: fields.some((n) => !!n.value?.trim()),
     composer: fields.some((n) => COMPOSES.test(n.role)),
     more: nodes.some((n) => n.id !== id && n.role !== 'window' && !/^(web page|web area)$/.test(n.role) && !!n.name.trim()),

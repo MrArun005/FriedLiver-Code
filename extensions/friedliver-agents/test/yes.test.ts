@@ -177,6 +177,21 @@ describe('that a deletion can be taken back is shown by the window, not said by 
     for (const app of ['DB Browser', 'pgAdmin', 'Team Wiki', 'LibreOffice Base']) expect(await go(at(app, name, [['0.3', 'button', 'Insert']]), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
     expect(await go(at('LibreOffice Writer', name), { ...ways('LibreOffice Writer')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
   });
+  it.each(['Delete File', 'Delete folder', 'Delete project', 'Delete branch', 'Delete Sheet', 'Delete user', 'Remove account', 'Remove Dana Miller', 'Reset settings', 'Clear history', 'Drop table'])('“%s” is no part of a document, in a document\'s app and beside an undo', async (name) => {
+    for (const app of ['Visual Studio Code', 'Figma', 'Microsoft Excel']) expect(await go(at(app, name), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
+    if (!/Dana|settings/.test(name)) expect(await go(at('Tool', name, [['0.3', 'menu item', 'Undo']]), { ...ways('Tool')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it('a word of an app\'s name makes it no document\'s app, and a database is none', async () => {
+    for (const app of ['Phone Numbers', 'Word Mail', 'My Code Vault', 'QR Code Reader', 'Google Docs Sync', 'Sketch Cloud']) expect(await go(at(app, 'Delete'), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
+    const base = { ...at('LibreOffice', 'Delete Row'), title: 'members.odb - LibreOffice Base' } as Scene;
+    expect(await go(base, { ...ways('LibreOffice')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it('the Delete key in a code editor: a file of its tree asks, a cell or a drawing does not', async () => {
+    const on = (app: string, role: string): Scene => ({ app, title: app, focus: '0.1.1', at: '0.1.1', nodes: [{ id: '0.1', role: 'group', name: 'Explorer' }, { id: '0.1.1', role, name: 'main.ts' }] } as Scene);
+    const key = (app: string) => ({ tool: 'system_ui_keys', app, keys: 'forwarddelete', effect: 'reversible' }) as unknown as SystemCall;
+    for (const role of ['tree item', 'row', 'list item', 'tree', 'outline']) expect(await go(on('Visual Studio Code', role), key('Visual Studio Code')), role).toBe('asked');
+    expect(await go(on('Inkscape', 'canvas'), key('Inkscape'))).toBe('DONE');
+  });
   it('what says that it is for good asks beside an undo too', async () => {
     for (const name of ['Permanently delete', 'Delete forever', 'Endgültig löschen']) expect(await go(at('Inkscape', name, [['0.3', 'menu item', 'Undo']]), { ...ways('Inkscape')[0], effect: 'reversible' } as unknown as SystemCall), name).toBe('asked');
   });
