@@ -209,6 +209,24 @@ describe('a plan on Linux', () => {
     expect(said).not.toContain('could not be read');
   });
 
+  it('no key goes to another window of the app once the plan closed the one it was in', async () => {
+    for (const app of ['Files', 'Mousepad', 'Visual Studio Code'])
+      for (const keys of ['delete', 'shift+forwarddelete', 'return', 'space', 'escape'])
+        for (const wait of [[], [{ do: 'wait' as const, ms: 1 }]]) {
+          const d = desk({ '0.1': { role: 'button', name: 'Save' }, '0.2': { role: 'text field', name: 'Name' } }, {
+            app,
+            onPress: () => (d.state.gone = true),
+            answer: (cmd, e) => (d.state.gone && cmd !== 'apps' && e.env?.FL_UI_WINDOW === '50' ? { trusted: true, error: 'window-gone' } : undefined),
+          });
+          await d.read();
+          const steps = [{ do: 'press' as const, id: '0.1', effect: 'reversible' as const }, ...wait, { do: 'keys' as const, keys, effect: 'reversible' as const }];
+          const said = await d.sys.prepare({ tool: 'system_ui_plan', app, steps }).then((x) => x.run(d.signal)).catch((e: Error) => e.message);
+          // One that asks for the closed window by its number is refused there.
+          expect(d.state.runs.filter((r) => r.args[0] === 'keys' && r.env?.FL_UI_WINDOW !== '50').length, `${app}, ${keys}: ${said.slice(0, 200)}`).toBe(0);
+          expect(said, `${app}, ${keys}`).not.toMatch(/^Done/);
+        }
+  });
+
   it('presses nothing where another control took the place of the approved one', async () => {
     const d = desk(keys(), { onPress: (id) => id === '0.1' && (d.state.controls['0.2'] = { role: 'button', name: 'Delete everything' }) });
     await d.read();
