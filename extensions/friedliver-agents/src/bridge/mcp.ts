@@ -858,7 +858,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
             items: {
               type: 'object',
               properties: {
-                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait'] },
+                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait', 'save_as'] },
+                path: { type: 'string', maxLength: 1000, description: 'For "save_as": the whole path to save the document as (system_ui_save).' },
                 ms: { type: 'integer', minimum: 100, maximum: PLAN_WAIT_MAX_MS, description: 'For "wait": how long at most (with expect: until it holds).' },
                 id: { type: 'string', pattern: UI_ID.source },
                 name: { type: 'string', maxLength: 200, description: 'Instead of id, for a control that an earlier step brings: its exact name ("Save").' },
@@ -880,6 +881,23 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
           },
         },
         ['app', 'steps'],
+      ),
+    },
+    {
+      name: 'system_ui_save',
+      title: 'Save a document as a file',
+      description:
+        'Saves the document open in an app as `path`, all in one call: opens its Save As dialog, sets the kind of file and the name, presses Save, and looks that the file is there. ' +
+        'Use it instead of pressing cmd+s and filling the dialog yourself. It never overwrites: for a file that is there, save with cmd+s. If the app asks something else, it stops and shows you the window.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          app: NAME,
+          path: { type: 'string', minLength: 1, maxLength: 1000, description: 'The whole path, with folder and ending: /home/kim/notes.txt' },
+          keys: { type: 'string', maxLength: 40, description: 'Only when the app has other keys for it (GIMP exports with ctrl+shift+e).' },
+          effect: EFFECT,
+        },
+        ['app', 'path', 'effect'],
       ),
     },
   ];

@@ -299,6 +299,11 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       const steps = a.steps.map(planStep);
       return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
     }
+    // A plan of one step: weighed, shown and done as that.
+    case 'system_ui_save': {
+      const step = name(a.app) && only(a, ['app', 'path', 'keys', 'effect']) ? planStep({ do: 'save_as', path: a.path, ...(a.keys === undefined ? {} : { keys: a.keys }), effect: a.effect }) : null;
+      return step ? { tool: 'system_ui_plan', app: a.app as string, steps: [step] } : null;
+    }
     case 'system_ui_annotate':
       return parseAnnotate(a, name);
     case 'system_window':
@@ -439,6 +444,7 @@ function planStep(raw: unknown): PlanStep | null {
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && !!parseKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
   if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;
   if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
   return null;

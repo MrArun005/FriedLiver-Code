@@ -17,6 +17,7 @@ import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { fits, nameWords } from '../shared/namedSteps';
+import { asksSomething, isSaveDialog, nameBox, neverSaved, otherType, outOfSight, saveButtons, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -2552,6 +2553,14 @@ export interface Prepared {
 const PLAN_CATCH_UP_MS = 1500;
 /** How long a control that a plan's step names is waited for. */
 const NAMED_MS = 4000;
+/** How long a file is waited for once Save was pressed; and how far saving one has come: what the last part of it was. */
+const FILE_MS = 8000;
+interface Saving {
+  at: 'new' | 'asked' | 'kinds' | 'kind' | 'named' | 'pressed';
+  began: number;
+  /** Save was tried too, as no Save As came. */
+  plain?: true;
+}
 /** How long a plan goes on with the app it found before it is looked up again. */
 const PLAN_APP_MS = 3000;
 /** How long a file that was just saved is looked for. */
@@ -6546,7 +6555,7 @@ export class SystemControl {
 
   private async preparePlanIn(app: RunningApp, call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
     const mode = this.deps.appControl?.() ?? 'careful';
-    const asCall = (s: Exclude<PlanStep, { do: 'wait' }>): SystemCall =>
+    const asCall = (s: Exclude<PlanStep, { do: 'wait' | 'save_as' }>): SystemCall =>
       s.do === 'keys'
         ? { tool: 'system_ui_keys', app: call.app, keys: s.keys, effect: effectOf(s.effect) }
         : s.do === 'type'
@@ -6565,6 +6574,13 @@ export class SystemControl {
       let p: Prepared | undefined;
       // A wait touches nothing: nothing to prepare or approve.
       if (step.do === 'wait') {
+        shown.push(undefined);
+        continue;
+      }
+      // Its parts are put in its place as they come up, and each is weighed then.
+      if (step.do === 'save_as') {
+        const no = await this.cannotSaveAs(step.path);
+        if (no) throw new Error(`Step ${i + 1}: ${no}`);
         shown.push(undefined);
         continue;
       }
@@ -6605,6 +6621,7 @@ export class SystemControl {
     const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.ownDocument(app.pid) && !(await this.emptyNow(app)));
     const line = (step: PlanStep, i: number, steady: boolean) => {
       if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
+      if (step.do === 'save_as') return `${i + 1}. Save the document as ${quote(step.path, 400)}: ${step.keys ?? 'Save As'}, its kind and name, then Save, each checked as if asked for alone. Nothing is overwritten.`;
       const p = shown[i];
       const words = p ? (steady ? (p.steady ?? p.text) : p.text) : 'on' in step && step.on ? `${step.do} ${nameWords(step.on)}${step.do === 'set_value' ? ` with ${quote(step.value, 400)}` : ''} (not there yet: found, named and checked when it is reached)` : `${step.do} #${'id' in step ? step.id : ''} (${off.has(i) ? `${this.calledNow(app.pid, 'id' in step ? step.id : '')}off now: checked` : 'not there yet: named and checked'} when it is reached)`;
       return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
@@ -6624,6 +6641,8 @@ export class SystemControl {
       /** Waits that ended because what they were for had come: told, so that the agent does not take the time for passed. */
       const early: string[] = [];
       let settledAt = -2;
+      let saving: Saving | undefined;
+      const saved: string[] = [];
       const looked = (said: string, i: number) => {
         unmoved = /^Not confirmed\b/.test(said);
         if (unmoved) still.push(i + 1);
@@ -6646,10 +6665,26 @@ export class SystemControl {
         return '';
       };
       for (let i = 0; i < call.steps.length; i++) {
-        const step = call.steps[i];
+        let step = call.steps[i];
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done${still.length ? `; ${stillWords()}` : ''})` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
+        // Saving under a name: its next part takes its place in the plan, until the file is there.
+        let part: UiNode | true | undefined;
+        if (step.do === 'save_as') {
+          const next = await this.nextOfSaving(app, step, (saving ??= { at: 'new', began: 0 }), signal);
+          if ('stop' in next) return `${stop(`${next.stop}`)}\n\n${await this.windowNow(app, signal)}`;
+          if ('saved' in next) {
+            saved.push(next.saved);
+            saving = undefined;
+            call.steps.splice(i, 1);
+            shown.splice(i--, 1);
+            continue;
+          }
+          call.steps.splice(i, 0, next.step);
+          shown.splice(i, 0, undefined);
+          [step, part] = [next.step, next.on ?? true];
+        }
         if (step.do === 'wait') {
           // The wait before this one ended because the window had changed and held still: the rest of it has nothing to wait for.
           if (!step.expect && settledAt === i - 1) {
@@ -6671,11 +6706,11 @@ export class SystemControl {
         // Named by what it is: the only one that fits, in the window as it is now. From here on it goes by its id, and is
         // weighed as if it were asked for alone.
         const byName = 'on' in step && !!step.on && !step.id;
-        let named: UiNode | undefined;
+        let named: UiNode | undefined = part === true ? undefined : part;
         if (byName) {
-          const found = await this.findNamed(app, step.on!, step.do, signal);
+          const found = await this.findNamed(app, (step as { on: ControlName }).on, step.do, signal);
           if (typeof found === 'string') return `${stop(`${found} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
-          step.id = found.id;
+          (step as { id: string }).id = found.id;
           named = found;
         }
         // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
@@ -6711,9 +6746,9 @@ export class SystemControl {
           p = late;
         }
         // Looked at again for this, it is still the one that was found.
-        if (named && (p.on?.name !== undefined ? p.on.name !== named.name || p.on.role !== named.role : !p.text.includes(named.name))) return `${stop(`${nameWords((step as { on: ControlName }).on)} is not where it was found any more. Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (named && (p.on?.name !== undefined ? p.on.name !== named.name || p.on.role !== named.role : !p.text.includes(named.name))) return `${stop(`${nameWords((step as { on?: ControlName }).on ?? named)} is not where it was found any more. Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
         // One that was only named says on the card what it was called, not what it would do: whatever is asked about anywhere is asked for on its own.
-        if (p.risk && (STOPS.has(p.risk) || (byName && GATED.has(p.risk)))) return byName ? `${stop(`${p.text} needs its own approval. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}` : stop(`${p.text} needs its own approval. Ask for it on its own.`);
+        if (p.risk && (STOPS.has(p.risk) || ((byName || part) && GATED.has(p.risk)))) return byName || part ? `${stop(`${p.text} needs its own approval. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}` : stop(`${p.text} needs its own approval. Ask for it on its own.`);
         const was = shown[i];
         // Typing's field may read differently now: after the plan put the cursor in a field, it is that field; else the
         // step looks again with its app in front and types only into the field on the card.
@@ -6766,7 +6801,7 @@ export class SystemControl {
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
       const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
+      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -6781,15 +6816,120 @@ export class SystemControl {
       risk,
       ...(overwrite ? { overwrite: true, writes: call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) } : {}),
       once: asksEveryTime('careful', risk),
-      ...(call.steps.some((s) => s.do === 'keys' || s.do === 'type') ? { screen: true } : {}),
+      ...(call.steps.some((s) => s.do === 'keys' || s.do === 'type' || s.do === 'save_as') ? { screen: true } : {}),
       // Every step's own facts, and what each fills or types.
       facts: {
-        values: call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])),
+        values: call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : s.do === 'save_as' ? [s.path] : [])),
         context: [...new Set(shown.flatMap((p) => p?.facts?.context ?? []))],
         ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}),
       },
       run,
     };
+  }
+
+  /** The file a step saves to, in full, or why it is not saved to in one step. */
+  private saveTarget(asked: string): string {
+    const p = this.platform === 'win' ? path.win32 : path.posix;
+    return p.normalize(asked.trim().replace(/^~(?=[/\\])/, () => this.deps.home));
+  }
+  private async cannotSaveAs(asked: string): Promise<string> {
+    const p = this.platform === 'win' ? path.win32 : path.posix;
+    const file = this.saveTarget(asked);
+    if (!p.isAbsolute(file) || /[/\\]$/.test(file)) return `give the whole path of the file to save, with its folder (not ${quote(asked, 200)}).`;
+    if (outOfSight(file)) return `${quote(file, 200)} is a hidden file or in a hidden folder: save it with the app's own steps.`;
+    if (!(await stat(p.dirname(file)).then((s) => s.isDirectory(), () => false))) return `there is no folder ${quote(p.dirname(file), 200)}.`;
+    // A link that leads nowhere is something too.
+    if (await lstat(file).then(() => true, (err: NodeJS.ErrnoException) => err.code !== 'ENOENT')) return `there is something called ${quote(file, 200)} already, and this never overwrites. To save the same document again, use its Save (cmd+s); to replace another, do the app's own steps, and the person is asked.`;
+    return '';
+  }
+
+  /**
+   * The next part of saving a document under a name: the shortcut, the kind, the name, the button, each a step for the plan
+   * to weigh and do; then whether the file is there. Any dialog but the one that saves, or anything there are two of, stops it.
+   */
+  private async nextOfSaving(app: RunningApp, step: Extract<PlanStep, { do: 'save_as' }>, st: Saving, signal: AbortSignal): Promise<{ step: Exclude<PlanStep, { do: 'save_as' | 'wait' }>; on?: UiNode } | { stop: string } | { saved: string }> {
+    const file = this.saveTarget(step.path);
+    const p = this.platform === 'win' ? path.win32 : path.posix;
+    const ext = p.extname(file).slice(1);
+    const effect = step.effect === undefined ? {} : { effect: step.effect };
+    const press = (keys: string) => ({ step: { do: 'keys' as const, keys, ...effect } });
+    /** The window as it is once `ready` says so, or after `ms`. */
+    const look = async (ready: (nodes: UiNode[]) => boolean, ms: number): Promise<{ nodes: UiNode[]; title: string }> => {
+      for (let tries = 0, until = Date.now() + ms; ; tries++) {
+        if (signal.aborted || this.halted) throw signal.reason instanceof Error ? signal.reason : new Error(`${this.halted ?? 'Stopped.'}`);
+        const read = await this.readWindow(app, undefined, false, signal, tries ? 0 : SETTLE_MS).then(() => true, (err: unknown) => {
+          if (err instanceof WindowGone) return false;
+          throw err;
+        });
+        const now = read ? this.seen.get(app.pid) : undefined;
+        if (now && (ready(now.nodes) || Date.now() >= until)) return now;
+        if (Date.now() >= until) return { nodes: [], title: '' };
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    };
+    const file_ = quote(file, 200);
+    if (st.at === 'pressed') {
+      for (const until = Date.now() + FILE_MS; ; ) {
+        const s = await stat(file).catch(() => undefined);
+        // It was not there when the button was pressed.
+        if (s?.isFile() && s.mtimeMs >= st.began - 1000) {
+          const now = await look((nodes) => !asksSomething(nodes), 2000);
+          if (asksSomething(now.nodes)) return { stop: `${file_} is there, but a dialog is still open in ${app.name}: see what it asks.` };
+          const size = (await stat(file).catch(() => s)).size;
+          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes.` };
+        }
+        const now = await look(() => true, 0);
+        if (asksSomething(now.nodes) && !isSaveDialog(now.nodes)) return { stop: `${app.name} asks something before it saves: ${file_} is not there yet. Answer it as the person wants.` };
+        if (Date.now() >= until) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const others = (await readdir(p.dirname(file), { withFileTypes: true }).catch(() => [])).filter((f) => f.isFile() && !f.name.startsWith('.'));
+      const fresh: string[] = [];
+      for (const f of others.slice(0, 2000)) if (((await stat(p.join(p.dirname(file), f.name)).catch(() => undefined))?.mtimeMs ?? 0) >= st.began - 1000) fresh.push(f.name);
+      return { stop: `Save was pressed, but ${file_} is not there${fresh.length ? ` (new or changed in that folder: ${fresh.slice(0, 4).map((n) => quote(n)).join(', ')})` : ''}: do not say that it is saved.` };
+    }
+    const there = await this.cannotSaveAs(step.path);
+    if (there) return { stop: there.replace(/^./, (c) => c.toUpperCase()) };
+    const asked = st.at === 'asked';
+    const now = await look((nodes) => !asked || asksSomething(nodes), asked ? NAMED_MS : 0);
+    if (this.cut.has(app.pid)) return { stop: `${app.name}'s window was not read whole, so FriedLiver cannot tell what saves it. Do it step by step.` };
+    if (st.at === 'kinds') {
+      const { nodes } = typesFor(now.nodes, ext).length ? now : await look((n) => typesFor(n, ext).length > 0, 2000);
+      const kinds = typesFor(nodes, ext);
+      if (kinds.length !== 1) return { stop: `${kinds.length ? `${kinds.length} kinds` : 'No kind'} of file in the list end${kinds.length ? '' : 's'} in .${ext}: choose the one the person means.` };
+      st.at = 'kind';
+      return { step: { do: 'select', id: kinds[0].id, ...effect }, on: kinds[0] };
+    }
+    if (!isSaveDialog(now.nodes)) {
+      if (asksSomething(now.nodes)) return { stop: `A dialog is open in ${app.name} that is not one FriedLiver knows to save a file.` };
+      if (st.at === 'new') {
+        st.at = 'asked';
+        return press(step.keys ?? 'cmd+shift+s');
+      }
+      // Its Save asks for a name where the document has none, and only there.
+      if (st.at === 'asked' && !step.keys && !st.plain && neverSaved(now.title)) {
+        st.plain = true;
+        return press('cmd+s');
+      }
+      return { stop: `No dialog to save a file came in ${app.name}. Open it another way (its menu: Save As, or Export), then save_as again: it goes on from the open dialog.` };
+    }
+    const kind = st.at === 'kind' || st.at === 'named' ? undefined : otherType(now.nodes, ext);
+    if (kind) {
+      st.at = 'kinds';
+      return { step: { do: 'press', id: kind.id, ...effect }, on: kind };
+    }
+    if (st.at !== 'named') {
+      const box = nameBox(now.nodes)!;
+      st.at = 'named';
+      return { step: { do: 'set_value', id: box.id, value: file, ...effect }, on: box };
+    }
+    const { nodes } = await look((n) => saveButtons(n).some((b) => !b.disabled), 2000);
+    const holds = nameBox(nodes)?.value;
+    if (!isSaveDialog(nodes) || (holds !== undefined && holds !== file && holds !== p.basename(file))) return { stop: `The box for the name holds ${quote(holds ?? 'nothing', 200)}, not ${file_}: nothing was saved.` };
+    const button = saveButtons(nodes)[0];
+    st.at = 'pressed';
+    st.began = Date.now();
+    return { step: { do: 'press', id: button.id, ...effect }, on: button };
   }
 
   /**

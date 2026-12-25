@@ -1,49 +1,10 @@
 // A plan's step on a control that an earlier step brings, named by what it is ("Save" in the dialog that opens): the only
 // one that fits when the plan gets there, weighed there as if it were asked for alone (shared/namedSteps.ts, host/system.ts).
-import os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { parseCall, type SystemCall } from '../src/bridge/protocol';
-import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { fits } from '../src/shared/namedSteps';
 import type { PlanStep, UiNode } from '../src/shared/system';
+import { appWith, type Win } from './helpers/appWindow';
 
-interface Win { title: string; nodes: UiNode[]; dialog?: string }
-const signal = new AbortController().signal;
-/** An app whose window is `state.win`; `onDo` is told of every key and press, and may change it. */
-export function appWith(win: Win, onDo: (what: string, state: { win: Win; did: string[] }) => void, app = 'Notes', mode: 'doit' | 'careful' = 'doit') {
-  const state = { win, did: [] as string[] };
-  const described = (id: string) => {
-    const n = state.win.nodes.find((x) => x.id === id);
-    return n ? { trusted: true, role: n.role, name: n.name, secure: false, disabled: !!n.disabled, window: state.win.title, dialog: state.win.dialog ?? '', default: '' } : { trusted: true, error: 'gone' };
-  };
-  const answer = (e: Exec): object => {
-    const [cmd, , ...rest] = e.args;
-    if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/usr/bin/notes' }], windows: [{ id: 50, app, pid: 7, title: state.win.title }] };
-    if (cmd === 'read') return { title: state.win.title, window: '50', windows: ['50'], nodes: rest[0] === '-' ? state.win.nodes : state.win.nodes.filter((n) => n.id === rest[0]) };
-    if (cmd === 'describe') return rest[0] === '-' ? { role: 'text area', name: '', secure: false, dialog: state.win.dialog ?? '' } : rest.length > 1 ? { many: Object.fromEntries(rest.map((id) => [id, described(id)])) } : described(rest[0]);
-    if (cmd === 'act' || cmd === 'keys') {
-      const now = cmd === 'act' ? described(rest[0]) : undefined;
-      if (now && 'error' in now) return now;
-      if (cmd === 'act' && e.env?.FL_UI_EXPECT && JSON.stringify(now) !== JSON.stringify(JSON.parse(e.env.FL_UI_EXPECT))) return { error: 'changed' };
-      const what = cmd === 'keys' ? `keys ${rest.join(' ')}` : `${rest[1]} ${state.win.nodes.find((n) => n.id === rest[0])!.name}${rest[1] === 'set' ? ` = ${e.input}` : ''}`;
-      state.did.push(what);
-      if (rest[1] === 'set') state.win = { ...state.win, nodes: state.win.nodes.map((n) => (n.id === rest[0] ? { ...n, value: e.input ?? '' } : n)) };
-      onDo(what, state);
-      return { ok: true, drew: true };
-    }
-    return { ok: true };
-  };
-  const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':99', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiSettleMs: 0, uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', appControl: () => mode, processStart: () => '1', run: async (e): Promise<ExecResult> => ({ code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...answer(e) })}\n` }) });
-  const read = async () => (await sys.prepare({ tool: 'system_ui_read', app })).run(signal);
-  const plan = async (steps: unknown[]) => {
-    const call = parseCall('system_ui_plan', { app, steps }) as SystemCall;
-    expect(call, 'the steps are taken').toBeTruthy();
-    const p = await sys.prepare(call);
-    p.authorize?.('plan');
-    return { p, call: call as Extract<SystemCall, { tool: 'system_ui_plan' }>, said: () => p.run(signal) };
-  };
-  return { sys, state, read, plan };
-}
 const main = (...more: UiNode[]): Win => ({ title: 'a.txt', nodes: [{ id: '0', role: 'window', name: 'a.txt' }, { id: '0.0', role: 'button', name: 'Options' }, ...more] });
 const box = (question: string, ...more: UiNode[]): Win => ({ title: 'Options', dialog: question, nodes: [{ id: '0', role: 'dialog', name: 'Options' }, { id: '0.1', role: 'button', name: 'Cancel' }, ...more] });
 const open: PlanStep = { do: 'press', id: '0.0', effect: 'reversible' };

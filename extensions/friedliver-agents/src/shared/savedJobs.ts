@@ -132,6 +132,8 @@ export function jobSteps(call: SystemCall, control: (app: string, id: string) =>
         if (s.do === 'keys') out.push({ do: 'keys', app: call.app, keys: s.keys, ...lasting(s.expect), ...final(s) });
         else if (s.do === 'type') out.push({ do: 'type', app: call.app, text: s.text, ...lasting(s.expect), ...final(s) });
         else if (s.do === 'wait') out.push({ do: 'wait', app: call.app, ms: s.ms, ...lasting(s.expect) });
+        // One that was done has become its parts by now (system.ts).
+        else if (s.do === 'save_as') return 'it began to save a file and did not finish';
         else {
           const at = control(call.app, s.id);
           if (!at) return unknown;

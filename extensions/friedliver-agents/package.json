@@ -1739,6 +1739,11 @@
               "default": true,
               "description": "Run several steps in an app with one approval, checking the window after each (macOS and Windows; stops before anything that spends, cannot be taken back, or holds secrets)"
             },
+            "system_ui_save": {
+              "type": "boolean",
+              "default": true,
+              "description": "Save a document under a new name through the app's own dialog, in one step (each part is checked; never over a file that is there)"
+            },
             "system_window": {
               "type": "boolean",
               "default": true,
@@ -1763,6 +1768,7 @@
             "system_ui_point": true,
             "system_ui_type": true,
             "system_ui_plan": true,
+            "system_ui_save": true,
             "system_ui_annotate": true,
             "system_window": true,
             "system_ui_say": true
