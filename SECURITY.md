@@ -133,7 +133,12 @@ vendors' own permission settings as part of your setup.
   costs:** a message can reach the wrong person, a page or a mail can trick the
   agent into sending one, and it cannot be called back. "Don't send it" in the
   person's latest words is kept: the step is refused. A one-time code is shown,
-  logged and kept nowhere; a password is never filled. The points below that
+  logged and kept nowhere; a password, a PIN, a passcode or a card's own code
+  is never filled, nor a field that may be one. It holds only after the person
+  confirmed these words once, by a click on the screen, never by voice; until
+  then a chat on Full auto asks as it did before. A page from outside that
+  leads onto this computer or its network is refused there, unless the person
+  named that address in the chat. The points below that
   say "in every mode" hold for every other chat.
 - **The browser: money, sending, deleting for good and passwords always ask**
   (FL-39). Agents' clicks and typing in FriedLiver's built-in browser go through

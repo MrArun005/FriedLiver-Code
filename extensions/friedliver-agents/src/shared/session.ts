@@ -20,6 +20,7 @@ export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
 /**
  * With friedliver.system.fullAutoAllowed on (the owner, 2026-12-25): what Full auto asks for, and what goes out without a
  * question, with what that can cost. Said by the confirmation, the setting and a phone's request alike.
+ * It holds only once the person confirmed it (fullAutoAgreed).
  */
 export const FULL_AUTO_ASKS = 'It asks only before it spends money, deletes something or loses work, creates an account, or fills in a one-time code, and where FriedLiver can’t read what a step would do.';
 export const FULL_AUTO_GOES =
@@ -31,6 +32,18 @@ export const FULL_AUTO_BROWSER = "Browser clicks and typing go through too, exce
 
 /** What Full auto means, as the setting now has it. */
 export const fullAutoMeans = (allowed: boolean): string => (allowed ? `${FULL_AUTO_ASKS} ${FULL_AUTO_GOES} Passwords are never filled in.` : FULL_AUTO_BROWSER);
+
+/** globalState: which wording of those words the person confirmed, once for all chats. Older confirmations promised that sends ask. */
+export const FULL_AUTO_AGREED_KEY = 'friedliver.fullAuto.agreed';
+export const FULL_AUTO_WORDING = 1;
+export const fullAutoAgreed = (kept: unknown): boolean => kept === FULL_AUTO_WORDING;
+/** The one question for the chats that were on Full auto before. */
+export const FULL_AUTO_NEW = {
+  offer: 'Full auto can now ask you only for money, deleting, new accounts and one-time codes. Until you confirm it, it also asks before it sends or gives access, as before.',
+  look: 'Read and Decide',
+  title: 'Let Full auto ask for less?',
+  button: 'Use the New Full Auto',
+} as const;
 
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {
   return v === 'ask' || v === 'edits' || v === 'full';

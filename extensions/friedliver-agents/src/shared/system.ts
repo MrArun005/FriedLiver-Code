@@ -3,6 +3,7 @@
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 import { isSettingsApp } from './screenRisk';
+import { fullAutoMeans } from './session';
 import type { Effect } from './stepPolicy';
 import { BACK_TO, LOOKING_UP } from './likeAPerson';
 import { DEFAULT_RESEARCH, likeAPersonOwnTools, NO_RESEARCH, researchSteps, type ResearchMode, type ResearchSettings } from './research';
@@ -284,12 +285,14 @@ export const HANDS_FREE_CONFIRM = {
     '• App control works as Do it: apps, web pages, windows, the volume, notifications, copying text and pictures of the screen.',
     '• A step that needs the mouse and keys while you work waits until you pause, then runs.',
     '• Chats you start by voice run on Full auto. By default (Voice: Mode "Like a person") they work only on the screen, where you can watch; with Voice: Mode "Agent" they edit files and run commands without asking. Full auto\'s limits still ask before downloads, installs and reaching your local network.',
-    '• While “Chats in Full auto may use your computer without asking” is on, those chats ask only for what the next lines say in brackets. They send messages and mail, post, share, give access and install with nobody asked. A message can reach the wrong person, and a page can trick the agent into sending one; what was sent cannot be called back. You see it afterwards in the chat.',
     '',
-    'Still asked every time, on screen: paying or buying, deleting or overwriting, apps that hold secrets, steps you never asked for, and the step after you take over the mouse. (Full auto: spending money, deleting or losing work, creating an account, filling in a one-time code, and what FriedLiver can\'t read.) Passwords are never typed. A spoken "yes" never approves anything.',
+    'Still asked every time, on screen: paying or buying, deleting or overwriting, apps that hold secrets, steps you never asked for, and the step after you take over the mouse. Passwords are never typed. A spoken "yes" never approves anything.',
   ].join('\n'),
   button: 'Turn On Hands-Free',
 } as const;
+
+/** The words of that dialog; with chats on Full auto allowed to use the computer, what those ask for goes before the rest. */
+export const handsFreeDetail = (fullAuto: boolean): string => (fullAuto ? `${HANDS_FREE_CONFIRM.detail}\n\nFor chats on Full auto, those you start by voice among them, this goes before what is said above. ${fullAutoMeans(true)}` : HANDS_FREE_CONFIRM.detail);
 
 export function handsFreeHarmless(tool: SystemTool, target: string): boolean {
   if (!HANDS_FREE_HARMLESS.has(tool)) return false;

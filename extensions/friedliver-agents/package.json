@@ -418,6 +418,11 @@
         "category": "FriedLiver"
       },
       {
+        "command": "friedliver.system.confirmFullAuto",
+        "title": "Confirm What Full Auto Asks For…",
+        "category": "FriedLiver"
+      },
+      {
         "command": "friedliver.system.handsFreeOff",
         "title": "Turn Off Hands-Free",
         "category": "FriedLiver"
@@ -1350,7 +1355,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On (the default): chats in Full auto use your computer, your apps and the web without asking. They ask only before they spend money, delete something or lose work, create an account or fill in a one-time code, and where FriedLiver can't read what a step would do. Everything else goes ahead: sending messages and mail, posting, sharing, inviting, giving access, submitting forms, settings, installs and commands. A message can reach the wrong person, and a page can trick the agent into sending one; what was sent cannot be called back. You see it afterwards in the chat and in the action history. Passwords are never filled in. Off: they ask before they touch anything outside the project, and before every payment, message, deletion and change of access. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On (the default): chats in Full auto use your computer, your apps and the web without asking. Once you have confirmed it, on the screen and once for all chats (until then they also ask before they send or give access), they ask only before they spend money, delete something or lose work, create an account or fill in a one-time code, and where FriedLiver can't read what a step would do. Everything else goes ahead: sending messages and mail, posting, sharing, inviting, giving access, submitting forms, settings, installs and commands. A message can reach the wrong person, and a page can trick the agent into sending one; what was sent cannot be called back. You see it afterwards in the chat and in the action history. Passwords are never filled in. Off: they ask before they touch anything outside the project, and before every payment, message, deletion and change of access. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]

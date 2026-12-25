@@ -18,7 +18,7 @@ import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORD
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
-import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, onlyPrepare, urlKind, type FullAutoKind } from '../shared/fullAuto';
+import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, onlyPrepare, PIN_REFUSED, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -134,6 +134,10 @@ export interface SystemHost {
   controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string; only?: true }>>;
   /** One step of a saved job, with what is kept of the person's yes to it (jobProofs.ts), and whether the step changed only numbers. */
   provingStep?<T>(step: ProvingStep, run: () => Promise<T>): Promise<T>;
+  /** A chat on Full auto acts and that is not confirmed yet: the person may be asked, on the screen, once. Waits for nothing. */
+  offerFullAuto?(): void;
+  /** They said yes to those words, on the screen of this computer. */
+  fullAutoAgreed?(): void;
   /** A step of a chat on Full auto: SystemControl then says which of what still asks there it is, and what went out (shared/fullAuto.ts). */
   onFullAuto?<T>(run: (told: { went: string[] }) => Promise<T>, still?: () => boolean): Promise<T>;
   sameShape?(app: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean>;
@@ -153,6 +157,8 @@ export interface SystemHost {
   settings(): {
     enabled: boolean;
     fullAutoAllowed: boolean;
+    /** The person confirmed once, on the screen, what Full auto asks for since 2026-12-25 and what it does not. Without it such a chat works as it did before. */
+    fullAutoConfirmed?: boolean;
     doitOnlyListedSites?: boolean;
     doitSites?: string[];
     appControl?: UiMode;
@@ -258,6 +264,8 @@ export const savedText = (file: string): string | undefined => {
   }
 };
 
+/** Full auto: what is said where a page from outside leads onto this computer or its network. */
+const LEADS_HOME = (guard: string): string => `Not done: ${guard.slice(guard.indexOf(': ') + 2)}. On Full auto FriedLiver does not follow a page there, and it can't be approved. If the person wants it, they name that address in the chat themselves.`;
 /** A control that hands something over to others, by its name. */
 const SENDS_WORD = /\b(send|submit|post|publish|share|reply|invite|forward|tweet|senden|absenden|envoyer|enviar|invia|送信|发送|भेजें)\b|送信|发送/i;
 
@@ -526,9 +534,11 @@ export class BridgeRequests {
     const guard = this.guardsOn() && (this.remote.has(caller.id) || this.host.browserPage) ? await this.localPivot(caller.id, call) : this.noteRemote(caller.id, call);
     if (!browserNeedsApproval(call.tool, undefined)) return this.host.browser(caller.id, call, signal);
     const askDownload = (d: DownloadInfo) => this.download(caller, d, signal);
-    // Awaited only for a click or typing on a page the host can read (no wait before the card otherwise).
     // Full auto by the owner's rule: only money, deleting, a new account and a one-time code ask (shared/fullAuto.ts).
     const byRule = this.onFullAuto(caller);
+    // A page from outside that leads onto this computer or its network is not followed there, with no card for it, unless the person named the place.
+    if (byRule && guard && !this.namedByPerson(caller, call.tool === 'browser_open' ? call.url : ((await this.host.browserPage?.().catch(() => undefined))?.origin ?? ''))) throw new Error(LEADS_HOME(guard));
+    // Awaited only for a click or typing on a page the host can read (no wait before the card otherwise).
     const web = this.weighs(call) ? await this.webStep(caller, call, signal, byRule) : undefined;
     const text = web?.text ?? (call.tool === 'browser_open' ? call.url : call.tool === 'browser_click' ? (call.selector ?? `"${call.text}"`) : call.tool === 'browser_type' ? `${call.selector} ← ${call.text}` : '');
     // Money, sending, deleting for good, passwords, or a step the person never asked for: every time, in every mode.
@@ -576,6 +586,22 @@ export class BridgeRequests {
     return out;
   }
 
+  /** Whether the person's own words in this chat name that very address: its host, and its port where it has one. */
+  private namedByPerson(caller: ChatView, url: string): boolean {
+    let host: string;
+    try {
+      host = new URL(url).host.toLowerCase();
+    } catch {
+      return false;
+    }
+    const said = this.personsWords(caller).toLowerCase();
+    for (let i = said.indexOf(host); i >= 0; i = said.indexOf(host, i + 1)) {
+      // "10.0.0.1" is no "10.0.0.12", and "localhost" no "localhost:9200" or "localhost.evil.com".
+      if (!/[\w.-]/.test(said[i - 1] ?? '') && !/^([\w-]|[.:][\w])/.test(said.slice(i + host.length))) return true;
+    }
+    return false;
+  }
+
   private opensToDo(call: BrowserCall): boolean {
     return call.tool === 'browser_open' && !onThisComputer(call.url) && openRisk(call.url, call.effect) !== 'none';
   }
@@ -606,6 +632,12 @@ export class BridgeRequests {
     // What it is on Full auto, from the page alone (shared/fullAuto.ts).
     const holds = t?.holds?.filter((h) => h.includes(' = ')).map((h) => ({ role: 'text field', name: h.split(' = ')[0], value: h.slice(h.indexOf(' = ') + 3) }));
     const kind: FullAutoKind | undefined = !byRule ? undefined : !t ? 'unread' : fullAutoKind({ risk: call.tool === 'browser_click' ? webStepRisk(call.tool, t, effect === 'irreversible' ? effect : 'reversible') : risk, how: call.tool === 'browser_type' ? 'write' : 'press', role: /^link\b/i.test(t.what) ? 'link' : 'button', name: t.label, web: true, window: t.holds || call.tool === 'browser_type' ? [...(holds ?? []), ...(t.around ? [{ role: 'heading', name: t.around.slice(0, 150) }, { role: 'text', name: t.around }] : [])] : null });
+    // Never filled on Full auto: a password, a PIN, a card's own code.
+    if (byRule && t && call.tool === 'browser_type') {
+      const field = secretField(t.label, t.around ? [{ role: 'text', name: t.around }] : []);
+      if (typeof field === 'object') throw new Error(field.refuse);
+      if (kind === 'secret') throw new Error(PIN_REFUSED);
+    }
     const typed = call.tool === 'browser_type' ? (risk === 'secrets' || kind === 'code' ? `•••••••• (${call.text.length} characters)` : `“${clean(call.text, 200)}”`) : '';
     const site = t ? ` on ${clean(t.origin.replace(/^https?:\/\//, ''), 80)}` : '';
     const raised = t && call.tool === 'browser_click' && webRisk(call.tool, t) !== 'none' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
@@ -623,7 +655,7 @@ export class BridgeRequests {
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
     // A money card leads with one line, "Book · ₹9,028 · EaseMyTrip"; the page's words go behind "Details".
     const moneyLine = risk === 'money' ? clean(moneySummary({ label: t?.label || what, around: t?.around ?? '', ...(t ? { site: t.origin } : {}) }), 160) : undefined;
-    return { text, ...(kind !== undefined ? { kind } : {}), always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}), ...(t?.holds ? { holds: t.holds } : {}) } };
+    return { text, ...(kind !== undefined ? { kind } : {}), always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money' && kind !== 'none', ...(moneyLine && kind !== 'none' ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}), ...(t?.holds ? { holds: t.holds } : {}) } };
   }
 
   /**
@@ -760,10 +792,12 @@ export class BridgeRequests {
     return this.host.browser(id, call, signal, undefined, askDownload);
   }
 
-  /** Whether system_ui_read of this app would go ahead without asking now: on, not asked every time, and allowed (or Do it). */
-  /** A chat on Full auto, with friedliver.system.fullAutoAllowed on, as it is now: the owner's rule of 2026-12-25 holds for it and for no other. */
+  /** A chat on Full auto, with friedliver.system.fullAutoAllowed on and the words confirmed once, as it is now: the owner's rule of 2026-12-25 holds for it and for no other. */
   private onFullAuto(caller: ChatView): boolean {
-    return (this.chat(caller.id) ?? caller).approval === 'full' && !!this.host.system?.settings().fullAutoAllowed;
+    if ((this.chat(caller.id) ?? caller).approval !== 'full') return false;
+    const settings = this.host.system?.settings();
+    if (settings?.fullAutoAllowed && !settings.fullAutoConfirmed) this.host.system?.offerFullAuto?.();
+    return !!settings?.fullAutoAllowed && !!settings.fullAutoConfirmed;
   }
   /** Sent, or access given, without a card: one line each, to whom and what. */
   private tellWent(chatId: string, went: readonly string[]): void {
@@ -915,7 +949,7 @@ export class BridgeRequests {
     // is selected" is not Full auto). What asks in every mode still asks: money, caution, secrets, the second check.
     const chatFullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed;
     // What this step is by the owner's rule for Full auto (shared/fullAuto.ts): only that asks there. Absent in every other mode.
-    const kind: FullAutoKind | undefined = chatFullAuto ? prepared.kind : undefined;
+    const kind: FullAutoKind | undefined = chatFullAuto && settings.fullAutoConfirmed ? prepared.kind : undefined;
     if (kind === 'code') this.coded.add(call);
     const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.

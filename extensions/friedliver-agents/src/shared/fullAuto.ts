@@ -83,17 +83,47 @@ function makesAccount(s: FullAutoStep): boolean {
   return (HANDS_IN.test(name) || isYes(name) || /^(create|start|get started|join|let[’']?s go|begin|los|go)\b/i.test(name)) && !saysNo(name) && boxes(s.window).length > 0 && accountForm(s);
 }
 
-/** A field for a code that is sent for this once. A bank card's own number at the back, a PIN and a password are none: they stay unfilled. */
+/** A PIN, a card's own code, a passcode and a password: never filled, under any name and of any length (the owner, 2026-12-25: a PIN is a password). */
+const PIN_LIKE =
+  /(?<![\p{L}\p{N}])([amut]?[- ]?pin|pin ?codes?|passcodes?|pass ?words?|pass ?phrases?|cvv2?|cvc2?|cvn|csc|security codes?|personal identification number|kennwort|passwort|geheimzahl|geheimnummer|sicherheitscode|kartenprüfnummer|mot de passe|code secret|code pin|code de sécurité|cryptogramme|contraseña|(?<!palabras? )clave|código de seguridad|senha|código de segurança|codice (segreto|di sicurezza)|wachtwoord|beveiligingscode|has[łl]o|nip|пин|пароль|пин-?код|şifre)(?![\p{L}\p{N}])|\w*pin(?=\W*$)(?<=\b(upi|atm|tele|net|card|user)pin)|पिन|पासवर्ड|暗証番号|パスワード|セキュリティコード|密码|密碼|安全码|口令|비밀번호|كلمة (المرور|السر)|الرمز السري/iu;
+/** The pin of a map or a board, and the postal code of India: no secret. */
+const NO_PIN = /\b(pin (to (the )?(top|home|start|taskbar|profile|board|dashboard|sidebar)|this|title|description|location|note|message|board|name)\b|(map|board|pinned) pin)|\b(delivery|postal|post|area|shipping|address|city|zip|location)\b.{0,20}\bpin ?code\b|\bpin ?code\b.{0,20}\b(delivery|area|address|city|location)\b/i;
+const POSTAL = /\b(deliver(y|s)?|shipping|address|city|state|district|postal|pincode|courier|serviceab)/i;
+/** A code sent for this once: by its own name. */
 const CODE =
-  /(bestätig|verif|confirm|conferm|autoris|authori[sz])\p{L}*\W+(\p{L}+\W+){0,2}code\b|\b(otp|o\.t\.p|one[- ]?time[- ]?(pass)?[- ]?(code|password|pin)|(sms|text|email|e-mail|mfa|2fa|two[- ](factor|step)|totp|authenticator|authentication|verification|login|sign[- ]?in)[- ](code|pin|token)|(\d|four|six|eight)[- ]digit (code|number|pin)|m?tan)\b|best[äa]tigungscode|einmalcode|code de v[ée]rification|code [àa] usage unique|c[óo]digo de (verificaci[óo]n|verifica[çc][ãa]o|un solo uso)|codice (di verifica|monouso)|確認コード|認証コード|ワンタイム|验证码|驗證碼|رمز التحقق|ओटीपी|सत्यापन कोड|인증\s?번호|код подтверждения/iu;
-const CARD_CODE = /\b(cvv2?|cvc2?|csc|card|security code)\b/i;
-const CODE_SENT = /\b(code|otp)\b.{0,60}\b(sent|texted|emailed)\b|\b(sent|texted|emailed)\b.{0,60}\bcode\b|\b(two|2)[- ](factor|step)\b|\bauthenticator\b|\bverification code\b/i;
-export function isCodeField(name: string, window: readonly Seen[] | null = null): boolean {
-  if (readings(name).some((r) => CARD_CODE.test(r) || /\b(password|passphrase|kennwort|passwort)\b/i.test(r.replace(/\bone[- ]?time[- ]?password\b/i, '')))) return false;
-  if (readings(name).some((r) => CODE.test(r))) return true;
-  // "Code", or a box for one digit of it, under words that say one was sent.
-  return /^\W*((enter |your |the )*code|(digit|character|number) \d.{0,12}|\d)\W*$/i.test(readable(name).trim()) && !!window?.some((n) => !WRITTEN_IN.test(n.role) && n.name.length < 400 && CODE_SENT.test(n.name));
+  /\b(otp|o\.t\.p|one[- ]?time[- ]?(pass)?[- ]?(code|password)|(sms|text message|email|e-mail|mfa|2fa|two[- ](factor|step)|totp|authenticator|authentication|verification)[- ](code|token)|m?tan)\b|best[äa]tigungscode|einmal(code|passwort|kennwort)|code de v[ée]rification|code [àa] usage unique|c[óo]digo de (verificaci[óo]n|verifica[çc][ãa]o|un solo uso)|codice (di verifica|monouso)|確認コード|認証コード|ワンタイム|验证码|驗證碼|رمز التحقق|ओटीपी|सत्यापन कोड|인증\s?번호|код подтверждения/iu;
+/** Its own words, taken out before a password or a PIN is looked for in the same name. */
+const ONE_TIME_WORDS = /\bone[- ]?time[- ]?(password|passcode|pass[- ]?code)s?\b|einmal(passwort|kennwort)|ワンタイムパスワード/giu;
+/** May be such a code, or a PIN, or something else: known only where the window says that one was sent. */
+const EITHER = /(bestätig|verif|confirm|conferm|autoris|authori[sz]|log[- ]?in|sign[- ]?in|access|payment|zahlung)\p{L}*\W+(\p{L}+\W+){0,2}code\b|\b(\d|four|six|eight)[- ]digits?\b|^\W*(digit|character|number) \d/iu;
+const CODE_SENT = /\b(code|otp)\b.{0,60}\b(sent|texted|emailed)\b|\b(sent|texted|emailed)\b.{0,60}\b(code|otp)\b|\b(two|2)[- ](factor|step)\b|\bauthenticator\b|\bverification code\b/i;
+export const PIN_REFUSED = 'That field takes a PIN, a passcode, a password or a card’s own code. FriedLiver never fills those in: nothing was done. The person types it themselves.';
+export const EITHER_REFUSED = 'That field may take a one-time code or a PIN, and nothing in the window says that a code was sent, so FriedLiver does not fill it in: nothing was done. The person types it themselves.';
+/** Read as a person sees it; "atm_pin" and "cardPin" are words of their own. */
+const asWords = (name: string): string[] => [...new Set([...readings(name), ...readings(name.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').replace(/_/g, ' '))])];
+
+/** What a field that is written in is: a code sent for this once ('code'), what is never filled in, with why, or neither. */
+export function secretField(name: string, window: readonly Seen[] | null = null): 'code' | { refuse: string } | undefined {
+  const said = asWords(name);
+  const others = (window ?? []).filter((n) => !WRITTEN_IN.test(n.role) && n.name.length < 400).map((n) => n.name);
+  const pinLike = said.some((r) => {
+    const rest = r.replace(ONE_TIME_WORDS, ' ');
+    if (!PIN_LIKE.test(rest) || (NO_PIN.test(rest) && !/\b(upi|atm|m-?pin|cvv|password|passcode)\b/i.test(rest))) return false;
+    // India's "Pincode", where the window speaks of a delivery or an address and of no bank.
+    return !(/^\W*(enter |your )*pin ?code\W*$/i.test(rest) && others.some((t) => POSTAL.test(t)) && !others.some((t) => /\b(bank|upi|atm|cvv|card number)\b/i.test(t)));
+  });
+  if (pinLike) return { refuse: PIN_REFUSED };
+  if (said.some((r) => CODE.test(r))) return 'code';
+  const may = said.some((r) => EITHER.test(r));
+  // "Code", or a box for one digit of it, under words that say one was sent, and none that speak of a PIN.
+  if (may || /^\W*((enter |your |the )*code|\d)\W*$/i.test(readable(name).trim())) {
+    const sent = others.some((t) => CODE_SENT.test(t));
+    if (sent && !others.some((t) => PIN_LIKE.test(t.replace(ONE_TIME_WORDS, ' ')) && !NO_PIN.test(t))) return 'code';
+    if (sent || may) return { refuse: EITHER_REFUSED };
+  }
+  return undefined;
 }
+export const isCodeField = (name: string, window: readonly Seen[] | null = null): boolean => secretField(name, window) === 'code';
 
 const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 /** The words beside a button that say nothing of itself: only those that say what is lost, or paid. */
@@ -226,15 +256,27 @@ function spends(s: FullAutoStep): boolean {
 const unknownLetters = (s: FullAutoStep): boolean =>
   s.how === 'press' && /button$/.test(s.role ?? '') && /[^\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Common}\p{Script=Inherited}]/u.test(s.name) && /\p{L}{2}/u.test(s.name);
 
+/** What the word or the price beside it makes look like money, and the page plainly shows to be none: a mail marked as read, a newsletter with no price and no plan. */
+const plainlyFree = (s: FullAutoStep): boolean => {
+  if (s.how !== 'press') return false;
+  const name = readable(s.name).trim();
+  if (/^mark (all |it |this )?(as )?(un)?read$/i.test(name)) return true;
+  if (!s.window || !/^subscribe( now)?$/i.test(name)) return false;
+  const all = [s.title ?? '', s.question ?? '', ...s.window.flatMap((n) => [n.name, n.value ?? ''])];
+  return some(all, /\b(newsletter|mailing list)\b/i) && boxes(s.window).some((n) => /\be-?mail\b/i.test(n.name)) && !some(all, A_PRICE) && !some(all, /\b(plans?|premium|trial|months?|monthly|years?|yearly|annual|weekly pass|renew\w*|billed|billing|card|paid|pay|payment|checkout|membership|members? only|upgrade|pro|visa|paypal)\b/i);
+};
+
 /** Nothing of the window can be read: no name in it but its own title and what is pressed. */
 const tellsNothing = (s: FullAutoStep): boolean => !s.window || !s.window.some((n) => n.name.trim() && !/^(window|web page|web area|document)$/.test(n.role) && n.name.trim() !== s.name.trim());
 
 /** Which of what Full auto asks for a step is. The agent's word is no part of it. */
 export function fullAutoKind(s: FullAutoStep): FullAutoKind {
-  if (s.risk === 'money' || spends(s)) return 'money';
+  // A PIN is no payment to be allowed: it is not filled in (secretField).
+  if (s.how === 'write' && typeof secretField(s.name, s.window) === 'object') return 'secret';
+  if (spends(s) || (s.risk === 'money' && !plainlyFree(s))) return 'money';
   if (s.how === 'write') {
     if (isCodeField(s.name, s.window)) return 'code';
-    if (s.risk === 'secrets' || isSecretName(s.name) || /\b[mt]?-?pin\b/i.test(s.name)) return 'secret';
+    if (s.risk === 'secrets' || isSecretName(s.name) || secretField(s.name, s.window)) return 'secret';
     // "Type DELETE to erase everything", where it goes as soon as the word is there.
     return /\b(typ(e|ing)|enter(ing)?|writ(e|ing)|confirm|bestätig|escrib|saisi)/i.test(s.name) && (loses(s.name) || ENDS_IT.test(readable(s.name)) || /\bdeletion\b/i.test(s.name)) && (!s.window?.some((n) => n.name.trim()) || some(aroundOf(s), /\b(when|as soon as|once|the moment)\b.{0,40}\b(match|typed|entered|written|complete)/i)) ? 'delete' : 'none';
   }

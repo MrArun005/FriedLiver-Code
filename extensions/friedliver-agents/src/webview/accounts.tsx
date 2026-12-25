@@ -233,7 +233,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
           <h3>Chats in Full auto may use your computer without asking</h3>
           <Switch label="Chats in Full auto may use your computer without asking" on={on && s.fullAutoAllowed} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'fullAutoAllowed', value })} />
         </div>
-        <p class="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. On: {fullAutoMeans(true)}</p>
+        <p class="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. On, once you have confirmed it: {fullAutoMeans(true)}</p>
         <p class="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log

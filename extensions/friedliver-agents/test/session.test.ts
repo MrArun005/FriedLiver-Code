@@ -288,7 +288,9 @@ describe('the Full auto confirmation (finding FL-39)', () => {
   it('with the setting on it says what still asks, what no longer does, and what that can cost (the owner, 2026-12-25)', async () => {
     for (const w of ['spends money', 'deletes something', 'creates an account', 'one-time code', 'sending messages', 'giving access', 'the wrong person', 'trick the agent', 'cannot be called back', 'Passwords are never filled in']) expect(fullAutoMeans(true)).toContain(w);
     const { readFileSync } = await import('node:fs');
-    for (const file of ['src/host/accountsPage.ts', 'src/webview/accounts.tsx']) expect(readFileSync(file, 'utf8'), file).toMatch(/fullAutoMeans\(true\)/);
+    for (const file of ['src/extension.ts', 'src/webview/accounts.tsx']) expect(readFileSync(file, 'utf8'), file).toMatch(/fullAutoMeans\(true\)/);
+    // The setting's page asks with those same words.
+    expect(readFileSync('src/host/accountsPage.ts', 'utf8')).toMatch(/executeCommand\('friedliver\.system\.confirmFullAuto'\)\) !== true/);
     const { contributes } = JSON.parse(readFileSync('package.json', 'utf8')) as { contributes: { configuration: { properties?: Record<string, { markdownDescription?: string }> }[] | { properties: Record<string, { markdownDescription?: string }> } } };
     const says = [contributes.configuration].flat().map((c) => c.properties?.['friedliver.system.fullAutoAllowed']?.markdownDescription).find(Boolean);
     expect(says).toMatch(/can reach the wrong person.*can trick the agent.*cannot be called back/);

@@ -42,7 +42,7 @@ import { AGENT_TITLES, MAYA, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './s
 import { draftFrom, homePath, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
-import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
+import { HANDS_FREE_CONFIRM, handsFreeDetail, isUiTool } from './shared/system';
 import type { ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
@@ -81,7 +81,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, FULL_AUTO_CONFIRM, fullAutoMeans, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_AGREED_KEY, FULL_AUTO_CONFIRM, FULL_AUTO_NEW, FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -447,7 +447,9 @@ export class Controller {
       indexTurnEnded: (chatId) => this.projectIndex?.turnEnded(chatId),
       primer: async (_chatId, text, maxTokens) => this.projectIndex?.primer(text, maxTokens),
       system: {
-        settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
+        settings: () => ({ ...systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)), fullAutoConfirmed: fullAutoAgreed(this.context.globalState.get(FULL_AUTO_AGREED_KEY)) }),
+        offerFullAuto: () => void this.offerFullAuto(),
+        fullAutoAgreed: () => this.agreeFullAuto(),
         // Hands-free's purchases within the spending limit, in one file for every window (spentLog.ts).
         spent: {
           list: () => readSpent(path.join(os.homedir(), '.friedliver', SPENT_FILE)),
@@ -716,11 +718,15 @@ export class Controller {
     });
     // Hands-free ("Hey Jarvis, do it"): on only after a click on this modal, never by voice; off at once.
     command('friedliver.system.handsFreeOn', async () => {
-      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: HANDS_FREE_CONFIRM.detail }, HANDS_FREE_CONFIRM.button);
+      const allowed = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).fullAutoAllowed;
+      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: handsFreeDetail(allowed) }, HANDS_FREE_CONFIRM.button);
       if (yes !== HANDS_FREE_CONFIRM.button) return;
+      if (allowed) this.agreeFullAuto();
       await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', true, vscode.ConfigurationTarget.Global);
       void vscode.window.setStatusBarMessage('$(rocket) Hands-free is on: say what to do; money, deleting and secrets still ask on screen.', 8000);
     });
+    // What Full auto asks for since 2026-12-25: confirmed once, by a click, also from the setting's page.
+    command('friedliver.system.confirmFullAuto', () => this.confirmFullAutoWords());
     command('friedliver.system.handsFreeOff', async () => {
       await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', false, vscode.ConfigurationTarget.Global);
       void vscode.window.setStatusBarMessage('Hands-free is off: app control asks as your settings say.', 6000);
@@ -2234,7 +2240,28 @@ export class Controller {
       },
       FULL_AUTO_CONFIRM.button,
     );
+    // One yes to these words holds for every chat on Full auto.
+    if (picked === FULL_AUTO_CONFIRM.button && allowed) this.agreeFullAuto();
     return picked === FULL_AUTO_CONFIRM.button;
+  }
+
+  private agreeFullAuto(): void {
+    void this.context.globalState.update(FULL_AUTO_AGREED_KEY, FULL_AUTO_WORDING);
+  }
+  /** The words of Full auto as it is now, on their own: only a click here says yes to them. */
+  private async confirmFullAutoWords(): Promise<boolean> {
+    const picked = await vscode.window.showWarningMessage(FULL_AUTO_NEW.title, { modal: true, detail: `This is for every chat on Full auto, those you start by voice among them. ${fullAutoMeans(true)}` }, FULL_AUTO_NEW.button);
+    if (picked !== FULL_AUTO_NEW.button) return false;
+    this.agreeFullAuto();
+    return true;
+  }
+  private fullAutoOffered = false;
+  /** A chat is on Full auto and the person has not confirmed the new words: asked on the screen, once in this window, while the chat goes on as before. */
+  private async offerFullAuto(): Promise<void> {
+    if (this.fullAutoOffered) return;
+    this.fullAutoOffered = true;
+    const picked = await vscode.window.showInformationMessage(FULL_AUTO_NEW.offer, FULL_AUTO_NEW.look);
+    if (picked === FULL_AUTO_NEW.look) await this.confirmFullAutoWords();
   }
 
   /** A new task's level: Full auto is confirmed once for all its chats, here. Null: the user said no; undefined: the default. */
@@ -2908,8 +2935,9 @@ export class Controller {
       if (now.handsFree) return 'Hands-free is already on: say it and I do it.';
       // Asking less is the person's click, on screen (the one Allow). The window may be hidden: the system tells them it waits.
       void this.systemControl?.waitingAlert({ body: 'Turn on hands-free? Click in FriedLiver to decide.', careful: true, pids: [process.ppid] }).catch(() => {});
-      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: `${HANDS_FREE_CONFIRM.detail}\n\nThis was asked by voice: only your click decides.` }, HANDS_FREE_CONFIRM.button);
+      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: `${handsFreeDetail(now.fullAutoAllowed)}\n\nThis was asked by voice: only your click decides.` }, HANDS_FREE_CONFIRM.button);
       if (yes !== HANDS_FREE_CONFIRM.button) return 'Hands-free stays off: it was not confirmed.';
+      if (now.fullAutoAllowed) this.agreeFullAuto();
       await set('handsFree', true);
       return 'Hands-free is on: say it and I do it, no Allow at each step. Paying, deleting and secrets still ask.';
     }

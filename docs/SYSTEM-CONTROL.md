@@ -1065,7 +1065,9 @@ Companion's window driven through UI Automation on Windows: `companion-win-setup
 
 The owner, 2026-12-25: "On full auto only for money delete create should get cards and for nothing else"; create is
 "creating an account or filling otps"; for messages and giving access "no cards for either". This holds for a chat on Full
-auto while `friedliver.system.fullAutoAllowed` is on. Every other chat is as the tables above say, card for card
+auto while `friedliver.system.fullAutoAllowed` is on, and only after you confirmed the new words once: in Full auto's or
+hands-free's own dialog, with the setting, or with **FriedLiver: Confirm What Full Auto Asks For…**. That is one click on the
+screen for all chats, never by voice. Until then a chat on Full auto asks as it did before, sends and access included. Every other chat is as the tables above say, card for card
 (`test/otherModes.test.ts`).
 
 | Asks, every time | Goes ahead |
@@ -1073,7 +1075,7 @@ auto while `friedliver.system.fullAutoAllowed` is on. Every other chat is as the
 | Money: paying, buying, ordering, subscribing, bidding, transferring. A payment whose amount cannot be read is refused | Sending, posting, replying, sharing, inviting |
 | Deleting and losing work: files, records, accounts, messages; replacing a file, closing without saving, resetting, cancelling a booking or a subscription. In a terminal what deletes or writes over a file | Giving access, permissions, settings, installs, downloads |
 | Creating an account: the last step that hands in the form | New files, folders and documents, filling and submitting an ordinary form |
-| Filling in a one-time code: the card says where it goes, never the code | Commands that delete nothing, the clipboard, pictures of the screen |
+| Filling in a one-time code that was sent for this once: the card says where it goes, never the code. A PIN, a passcode, a password and a card's own code are refused, and so is a field that may be either | Commands that delete nothing, the clipboard, pictures of the screen |
 | What cannot be read at all, and an app that keeps passwords | An unknown button, and "irreversible" said of something that is none of the four |
 
 `fullAutoKind` (`src/shared/fullAuto.ts`) says which it is, for every way to act; `commandKind` (`src/host/commandKind.ts`)
@@ -1081,6 +1083,7 @@ does it for commands. The agent's word is no part of it, and a page's words can 
 ahead is let go by an approval of its own kind (`authority.ts`, `full-auto`), once, for what was prepared, and looked at again
 just before it is done. Each message sent and each access given is told in the chat ("Full auto, not asked. Sent: …") and in the
 action history. "Don't send it" or "only draft it" in your latest words is kept: the step is refused, with no card.
+A page from outside that leads onto this computer or its network is refused, unless you named that address in the chat.
 A message can reach the wrong person, a page can trick the agent into sending one, and it cannot be called back.
 `test/fixtures/fullAutoCases.txt` lists every labelled case with what it is.
 

@@ -27,7 +27,6 @@ import { plainText } from './notify';
 import { installCommandFor } from './signin';
 import { controlPlatform, systemSettings } from './system';
 import { cleanSites, siteHost } from '../shared/doitSites';
-import { fullAutoMeans } from '../shared/session';
 import { webviewHtml, webviewOptions } from './webviews';
 import { userSetting } from './settings';
 import { DEFAULT_SEARCH_URL, researchSettingsOf, searchUrlProblem, type ResearchChange, type ResearchView } from '../shared/research';
@@ -240,16 +239,8 @@ export class AccountsPage implements vscode.Disposable {
       return this.refresh();
     }
     if (key === 'fullAutoAllowed' && value) {
-      const ok = await vscode.window.showWarningMessage(
-        'Let Full auto chats act on your computer without asking?',
-        {
-          modal: true,
-          detail:
-            `Agents in chats on Full auto will use your apps, your files and the web without asking. ${fullAutoMeans(true)} Every action is logged in "FriedLiver: System Actions".`,
-        },
-        'Allow on Full auto',
-      );
-      if (ok !== 'Allow on Full auto') return this.refresh();
+      // The same words and the same one yes as everywhere else (extension.ts confirmFullAutoWords).
+      if ((await vscode.commands.executeCommand('friedliver.system.confirmFullAuto')) !== true) return this.refresh();
     }
     if (key === 'enabled' || key === 'fullAutoAllowed') {
       await config.update(key, value, vscode.ConfigurationTarget.Global);

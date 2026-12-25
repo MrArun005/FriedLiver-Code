@@ -24,7 +24,7 @@ describe('the labelled cases on Full auto', () => {
     for (const c of CASES) {
       const { desk, call } = caseDesk(c);
       const sys = control(desk);
-      const r = await chatIn({ approval: 'full', fullAutoAllowed: true, appControl: 'careful' }, sys).call(call);
+      const r = await chatIn({ approval: 'full', fullAutoAllowed: true, fullAutoConfirmed: true, appControl: 'careful' }, sys).call(call);
       const kind = Object.keys(sys.fullAutoTally).join('+') || 'refused';
       expect(r.cards.length, `${c.what}: ${kind}, ${r.end}`).toBeLessThanOrEqual(1);
       if (kind === 'none') expect(r.cards, c.what).toEqual([]);

@@ -33,8 +33,8 @@ export function control(d: Desk, did: string[] = []): SystemControl {
   return new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', processStart: () => '1', run: async (e) => ({ code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say(e) })}\n` }) });
 }
 
-export interface Mode { approval: 'ask' | 'edits' | 'full'; fullAutoAllowed: boolean; appControl: 'careful' | 'readonly' | 'doit'; handsFree?: boolean }
-export interface Asked { cards: BridgeItem[]; end: string; notices: string[]; history: { by: string; call: unknown; summary: string }[]; log: string[] }
+export interface Mode { approval: 'ask' | 'edits' | 'full'; fullAutoAllowed: boolean; appControl: 'careful' | 'readonly' | 'doit'; handsFree?: boolean; /** The new words of Full auto were confirmed once. */ fullAutoConfirmed?: boolean }
+export interface Asked { cards: BridgeItem[]; end: string; notices: string[]; history: { by: string; call: unknown; summary: string }[]; log: string[]; /** How often the new words of Full auto were offered. */ offers: number }
 /** One chat in that mode, whose person answers each card with `answer`. */
 export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | 'deny'; said?: string; browser?: object } = {}) {
   let state: AppState = reduce(EMPTY_STATE, { t: 'created', chat: { id: 'c', title: 'c', agent: 'claude', status: 'idle', approval: mode.approval, items: [], createdAt: 0, updatedAt: 0 } as never });
@@ -43,13 +43,14 @@ export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | '
   const cards: BridgeItem[] = [];
   const history: Asked['history'] = [];
   const log: string[] = [];
+  let offers = 0;
   const host = {
     get state() { return state; },
     policy: () => 'allow', id: (x: string) => `${x}-${++n}`, notify: () => {}, consultation: () => undefined, consult: async () => '', message: () => {}, cancel: async () => {},
     dispatch: (a: never) => { state = reduce(state, a); },
     system: {
-      settings: () => ({ enabled: true, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), secondCheck: 'rules', appControl: mode.appControl, fullAutoAllowed: mode.fullAutoAllowed, ...(mode.handsFree ? { handsFree: true } : {}) }),
-      prepare: (c: SystemCall) => sys.prepare(c), audit: (l: string) => void log.push(l), done: () => {}, record: (r: Asked['history'][number]) => void history.push(r),
+      settings: () => ({ enabled: true, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), secondCheck: 'rules', appControl: mode.appControl, fullAutoAllowed: mode.fullAutoAllowed, ...(mode.handsFree ? { handsFree: true } : {}), ...(mode.fullAutoConfirmed ? { fullAutoConfirmed: true } : {}) }),
+      prepare: (c: SystemCall) => sys.prepare(c), offerFullAuto: () => void offers++, audit: (l: string) => void log.push(l), done: () => {}, record: (r: Asked['history'][number]) => void history.push(r),
       ...('onFullAuto' in sys ? { onFullAuto: (run: never, still: never) => (sys as unknown as { onFullAuto(r: never, s: never): Promise<never> }).onFullAuto(run, still) } : {}),
     },
     ...o.browser,
@@ -62,7 +63,7 @@ export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | '
       for (const i of state.chats[0].items) if (i.kind === 'bridge' && i.state === 'awaiting' && !cards.some((k) => k.requestId === i.requestId)) { cards.push(i); requests.answer(i.requestId, o.answer ?? 'deny', true); }
     }, 0);
     const end = await requests.call('c', c, new AbortController().signal).then((t) => `done: ${t}`, (e: Error) => e.message).finally(() => clearInterval(timer));
-    return { cards: cards.slice(was), end, notices: state.chats[0].items.flatMap((i) => (i.kind === 'notice' ? [i.text] : [])), history, log };
+    return { cards: cards.slice(was), end, notices: state.chats[0].items.flatMap((i) => (i.kind === 'notice' ? [i.text] : [])), history, log, offers };
   };
   return { call, requests, setApproval };
 }

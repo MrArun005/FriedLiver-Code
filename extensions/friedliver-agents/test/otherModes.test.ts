@@ -23,6 +23,8 @@ const MODES: Record<string, Mode> = {
   'Do it': { approval: 'ask', fullAutoAllowed: true, appControl: 'doit' },
   'Do it, edits on their own': { approval: 'edits', fullAutoAllowed: true, appControl: 'doit' },
   'Full auto that may not use the computer': { approval: 'full', fullAutoAllowed: false, appControl: 'careful' },
+  'Full auto whose new words nobody confirmed': { approval: 'full', fullAutoAllowed: true, appControl: 'careful' },
+  'the same with hands-free on': { approval: 'full', fullAutoAllowed: true, appControl: 'doit', handsFree: true },
   'the same with Do it': { approval: 'full', fullAutoAllowed: false, appControl: 'doit' },
 };
 const FILE = path.join(__dirname, 'fixtures', 'otherModes.json');

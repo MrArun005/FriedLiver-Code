@@ -38,7 +38,7 @@ import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, 
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { stepKinds } from '../shared/secondCheck';
-import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
+import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, secretField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
 import { commandKind } from './commandKind';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
 import { addressOf, cleanSites, plainAddress, siteFromOutline } from '../shared/doitSites';
@@ -3715,7 +3715,8 @@ export class SystemControl {
   private async kinded(call: SystemCall, prepared: Prepared): Promise<Prepared> {
     const is = (kind: FullAutoKind): Prepared => {
       if (!this.planApp.getStore() || call.tool === 'system_ui_plan') this.fullAutoTally[kind] = (this.fullAutoTally[kind] ?? 0) + 1;
-      if (kind === 'none') return { ...prepared, kind };
+      // (Money by a word of the rules that the page plainly shows to be none: no payment is let go by it.)
+      if (kind === 'none') return { ...prepared, kind, ...(prepared.risk === 'money' ? { risk: 'caution' as const } : {}) };
       return { ...prepared, kind, once: true, risk: prepared.risk && GATED.has(prepared.risk) ? prepared.risk : 'caution', ...(kind === 'money' ? {} : { why: FULL_AUTO_WORDS[kind], unsaid: undefined }) };
     };
     // A terminal, the disks or the registry are no store of passwords: what is done there goes by what it does.
@@ -4327,6 +4328,8 @@ export class SystemControl {
         // treated as a password field even when the app does not mark it secure.
         // On Full auto a one-time code is a card of its own, and shown nowhere (the owner, 2026-12-25); a password is never filled.
         const code = call.action === 'set_value' && !!this.onAuto.getStore() && isCodeField(label, [...(this.known.get(app.pid)?.values() ?? [])]);
+        const never = call.action === 'set_value' && this.onAuto.getStore() ? secretField(label, [...(this.known.get(app.pid)?.values() ?? [])]) : undefined;
+        if (typeof never === 'object') throw new Error(never.refuse);
         if (call.action === 'set_value' && isSecretName(label) && !code) throw new Error(PASSWORD_FIELD);
         this.noteControl(call.app, call.id, role, label, this.onlyText(app.pid) === call.id);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
@@ -7083,7 +7086,9 @@ export class SystemControl {
       if (f.secure) throw new Error(PASSWORD_FIELD);
       const role = plain(f.role ?? '', 40);
       const label = plain(f.name ?? '', 120);
-      if (isSecretName(label) && !(auto && isCodeField(label))) throw new Error(PASSWORD_FIELD);
+      const never = auto ? secretField(label, [...(this.known.get(app.pid)?.values() ?? [])]) : undefined;
+      if (typeof never === 'object') throw new Error(never.refuse);
+      if (isSecretName(label) && never !== 'code') throw new Error(PASSWORD_FIELD);
       const spot = !f.none && role && Array.isArray(f.frame) ? `${role} ${f.frame.map(Number).join(',')}` : undefined;
       return { f, role, label, spot, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
     };

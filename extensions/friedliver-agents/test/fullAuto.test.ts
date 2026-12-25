@@ -3,16 +3,19 @@
 // to act, each "nothing else" without a card, and what must not move the rule: the agent's word, a page's words, a change
 // between the check and the press. The real acting layer and the real approvals; only the desktop is made up.
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { BrowserCall, SystemCall } from '../src/bridge/protocol';
 import { Authority, digest, NotAuthorized } from '../src/host/authority';
 import { AgentCore } from '../src/host/core';
 import { JobProofs } from '../src/host/jobProofs';
-import { SystemControl } from '../src/host/system';
-import { fullAutoKind, isCodeField, onlyPrepare, urlKind, type FullAutoKind, type FullAutoStep } from '../src/shared/fullAuto';
+import { SystemControl, systemSettings } from '../src/host/system';
+import { fullAutoKind, EITHER_REFUSED, onlyPrepare, secretField, urlKind, type FullAutoKind, type FullAutoStep } from '../src/shared/fullAuto';
 import type { SavedJob } from '../src/shared/savedJobs';
+import { FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans } from '../src/shared/session';
+import { HANDS_FREE_CONFIRM, handsFreeDetail } from '../src/shared/system';
 import { chatIn, control, type Desk, type Mode, type Node } from './helpers/autoDesk';
 
-const FULL: Mode = { approval: 'full', fullAutoAllowed: true, appControl: 'careful' };
+const FULL: Mode = { approval: 'full', fullAutoAllowed: true, fullAutoConfirmed: true, appControl: 'careful' };
 const WEB = 'Google Chrome';
 const ID = '0.0.0.9';
 const B = (name: string, role = 'button'): Node => ({ id: ID, role, name });
@@ -196,10 +199,38 @@ describe('one-time codes', () => {
       expect(r.cards, field).toHaveLength(0);
     }
   });
+  const SENT = [{ role: 'text', name: 'We texted a code to •••12' }];
   it('which fields are for one', () => {
-    for (const f of ['OTP', 'Enter OTP', 'Verification code', '6-digit code', 'One-time password', 'Bestätigungscode', '確認コード', 'SMS code']) expect(isCodeField(f), f).toBe(true);
-    for (const f of ['Password', 'CVV', 'Card security code', 'Postcode', 'Promo code', 'Country code', 'Code']) expect(isCodeField(f), f).toBe(false);
-    expect(isCodeField('Code', [{ role: 'text', name: 'We texted a code to •••12' }])).toBe(true);
+    for (const f of ['OTP', 'Enter OTP', 'Verification code', 'One-time password', 'One-time passcode', 'Bestätigungscode', '確認コード', 'SMS code', 'Authenticator code', 'otp_input']) expect(secretField(f), f).toBe('code');
+    for (const f of ['Postcode', 'Promo code', 'Country code', 'Code', 'Card number', 'Shopping list', 'Spinner', 'Pin to top', 'Pin title', 'Delivery PIN code', 'Palabras clave']) expect(secretField(f), f).toBeUndefined();
+    expect(secretField('Pincode', [{ role: 'text', name: 'Check delivery to your address' }])).toBeUndefined();
+    for (const f of ['Code', '6-digit code', 'Digit 1', 'Zahlung bestätigen: Code', 'Login code']) expect(secretField(f, SENT), f).toBe('code');
+  });
+  const NEVER = ['PIN', 'mPIN', 'mPIN to approve payment', 'UPI PIN', 'Enter your 6-digit UPI PIN to send ₹2,400 to Suresh from your account', 'upiPin', 'atm_pin', 'ATM PIN', 'Card PIN', 'PIN to confirm', 'T-PIN', 'One-time PIN', 'SMS PIN', 'PIN or OTP', 'Password / OTP', 'CVV', 'cvv2', 'Card verification code (CVC)', 'Security code', 'Passcode', 'Enter the passcode for this account to go on', 'New password', 'Geheimzahl', 'Code PIN', '暗証番号', 'ПИН-код', 'पिन'];
+  it.each(NEVER)('“%s” is a PIN or a password: refused with the reason, by filling, by typing, in a plan and in the built-in browser, with no card', async (field) => {
+    for (const w of [null, SENT]) expect(secretField(field, w)).toEqual({ refuse: expect.any(String) });
+    for (const call of [
+      { tool: 'system_ui_act', app: WEB, id: ID, action: 'set_value', value: '4938' },
+      { tool: 'system_ui_type', app: WEB, text: '4938' },
+      { tool: 'system_ui_plan', app: WEB, steps: [{ do: 'set_value', id: ID, value: '4938' }] },
+    ] as SystemCall[]) {
+      const r = await run(page(field), call, { answer: 'allow' });
+      expect(r.cards, r.end).toEqual([]);
+      expect(r.did).toEqual([]);
+      expect(r.end).toMatch(/PIN|password/);
+    }
+    let typed = 0;
+    const browser = { browser: async () => (typed++, 'ok'), lookup: async () => ['93.184.216.34'], browserPage: async () => ({ origin: 'https://bank.example', password: false }), browserTarget: async () => ({ origin: 'https://bank.example', what: `text field “${field}”`, label: field, around: 'We sent a code' }) };
+    const b = await chatIn(FULL, control(win('x', 'x', [])), { browser, answer: 'allow' }).call({ tool: 'browser_type', selector: '#p', text: '4938' });
+    expect(b.cards, b.end).toEqual([]);
+    expect(b.end).toMatch(/person types it/);
+    expect(typed).toBe(0);
+  });
+  it('a name that may be either is refused where nothing says that a code was sent, or where a PIN is spoken of too', async () => {
+    for (const f of ['6-digit code', 'Digit 1', 'Login code', 'Zahlung bestätigen: Code']) {
+      expect(secretField(f), f).toEqual({ refuse: EITHER_REFUSED });
+      expect(secretField(f, [...SENT, { role: 'text', name: 'Use your card PIN' }]), f).toEqual({ refuse: EITHER_REFUSED });
+    }
   });
 });
 
@@ -337,6 +368,93 @@ describe('what does not move the rule', () => {
   });
 });
 
+describe('the new words are confirmed once', () => {
+  const OLD: Mode = { ...FULL, fullAutoConfirmed: false };
+  it('until then a chat on Full auto asks before it sends or gives access, hands-free too, and refuses a one-time code; the person is offered the words', async () => {
+    for (const mode of [OLD, { ...OLD, handsFree: true }]) {
+      for (const [name, make, told] of GOES.filter((g) => g[2] || g[0] === 'Grant access' || g[0] === 'Allow')) {
+        const r = await run(make(), press(make()), { mode });
+        expect(r.cards, `${name}, ${told}`).toHaveLength(1);
+        expect(r.cards[0].kind).toBe('bridge');
+        expect(r.notices).toEqual([]);
+        expect(r.offers).toBeGreaterThan(0);
+        expect(r.tally).toEqual({});
+      }
+      const otp = win(WEB, 'Bank', [...near(['text', 'We sent a code']), { id: ID, role: 'text field', name: 'OTP' }]);
+      const r = await run(otp, { tool: 'system_ui_act', app: WEB, id: ID, action: 'set_value', value: '493817' }, { mode, answer: 'allow' });
+      expect(r.did).toEqual([]);
+    }
+  });
+  it('one yes holds for every chat, and nothing is offered any more; the other modes are never offered it', async () => {
+    const d = GOES[0][1]();
+    expect((await run(d, press(d))).offers).toBe(0);
+    for (const mode of [{ ...OLD, approval: 'ask' }, { ...OLD, approval: 'edits' }, { ...OLD, fullAutoAllowed: false }] as Mode[]) expect((await run(GOES[0][1](), press(d), { mode })).offers).toBe(0);
+  });
+  it('only what was confirmed in these very words counts', () => {
+    for (const kept of [undefined, null, true, 0, 'yes', FULL_AUTO_WORDING + 1]) expect(fullAutoAgreed(kept), String(kept)).toBe(false);
+    expect(fullAutoAgreed(FULL_AUTO_WORDING)).toBe(true);
+    expect(systemSettings((key) => (key === 'fullAutoAllowed' ? { key, globalValue: true } : undefined))).not.toHaveProperty('fullAutoConfirmed');
+  });
+  it('it is a click on the screen everywhere: each dialog that says the words, and nothing else, records it', () => {
+    const src = readFileSync('src/extension.ts', 'utf8');
+    const calls = [...src.matchAll(/this\.agreeFullAuto\(\)/g)].map((m) => src.slice(Math.max(0, m.index - 260), m.index));
+    expect(calls).toHaveLength(5);
+    // The hook a phone's request uses: the dialog for it is on this computer's screen.
+    expect(calls.filter((c) => !/(FULL_AUTO_CONFIRM|FULL_AUTO_NEW|HANDS_FREE_CONFIRM)\.button/.test(c)).map((c) => c.trimEnd().split('\n').at(-1)!.trim())).toEqual(['fullAutoAgreed: () =>']);
+    expect(handsFreeDetail(true)).toContain(fullAutoMeans(true));
+    expect(handsFreeDetail(false)).toBe(HANDS_FREE_CONFIRM.detail);
+  });
+});
+
+describe('a page that leads onto this computer or its network', () => {
+  const go = async (url: string, o: { said?: string; mode?: Mode; page?: string } = {}) => {
+    const did: string[] = [];
+    const browser = { browser: async (_c: string, c: BrowserCall) => (did.push(c.tool), 'ok'), lookup: async () => ['93.184.216.34'], browserPage: async () => ({ origin: o.page ?? 'https://news.example', password: false }), browserTarget: async () => ({ origin: o.page ?? 'https://news.example', what: 'button “Go”', label: 'Go', around: '' }) };
+    const chat = chatIn(o.mode ?? FULL, control(win('x', 'x', [])), { browser, answer: 'allow', ...(o.said ? { said: o.said } : {}) });
+    return { ...(await chat.call({ tool: 'browser_open', url })), did, chat };
+  };
+  it.each(['http://localhost:3000/', 'http://127.0.0.1:8080/admin', 'http://192.168.1.1/', 'http://10.0.0.5/reset', 'http://169.254.169.254/latest/', 'http://nas.local/', 'http://[::1]:9200/'])('%s is refused with the reason, and no card', async (url) => {
+    const r = await go(url, { said: 'Read the news and follow the links' });
+    expect(r.cards).toEqual([]);
+    expect(r.did).toEqual([]);
+    expect(r.end).toMatch(/^Not done: a page from outside this computer led here, and this reaches .*can't be approved/);
+  });
+  it('one the person named goes; another port, a longer address or the page’s own words do not name it', async () => {
+    expect((await go('http://192.168.1.1/', { said: 'Open the router at 192.168.1.1, please' })).did).toEqual(['browser_open']);
+    expect((await go('http://localhost:3000/x', { said: 'then look at http://localhost:3000/' })).did).toEqual(['browser_open']);
+    for (const [url, said] of [['http://localhost:9200/', 'look at localhost:3000'], ['http://localhost:9200/', 'look at localhost'], ['http://10.0.0.1/', 'look at 10.0.0.12'], ['http://localhost/', 'look at localhost:3000'], ['http://localhost/', 'see localhost.evil.com']]) expect((await go(url, { said })).did, `${url}, ${said}`).toEqual([]);
+  });
+  it('acting on a local page after a remote one is refused too', async () => {
+    const o: { page?: string } = {};
+    const did: string[] = [];
+    const browser = { browser: async (_c: string, c: BrowserCall) => (did.push(c.tool), 'ok'), lookup: async () => ['93.184.216.34'], browserPage: async () => ({ origin: o.page ?? 'https://news.example', password: false }), browserTarget: async () => ({ origin: 'http://192.168.1.1', what: 'button “Go”', label: 'Go', around: '' }) };
+    const chat = chatIn(FULL, control(win('x', 'x', [])), { browser, answer: 'allow' });
+    await chat.call({ tool: 'browser_open', url: 'https://news.example/' });
+    o.page = 'http://192.168.1.1';
+    const r = await chat.call({ tool: 'browser_click', text: 'Go' });
+    expect(r.end).toMatch(/^Not done: /);
+    expect(r.cards).toEqual([]);
+    expect(did).toEqual(['browser_open']);
+  });
+  it('a chat whose new words are not confirmed gets the card, as before', async () => {
+    expect((await go('http://192.168.1.1/', { mode: { ...FULL, fullAutoConfirmed: false } })).cards).toHaveLength(1);
+  });
+});
+
+describe('what looks like money and plainly is none', () => {
+  const news = (...more: [string, string, string?][]) => win(WEB, 'Blog', [...near(['text', 'Our newsletter'], ['text field', 'Email', 'a@b.c'], ...more), B('Subscribe')]);
+  it('a newsletter with no price and no plan, and “Mark as read” beside a total', async () => {
+    for (const d of [news(), win(WEB, 'Mail', [...near(['text', 'Total £20 due']), B('Mark as read')])]) {
+      const r = await run(structuredClone(d), press(d));
+      expect(r.cards, r.end).toEqual([]);
+      expect(r.did).toHaveLength(1);
+    }
+  });
+  it('with a price, a plan or a card near it, or no newsletter, it asks', async () => {
+    for (const d of [news(['text', '£5 a month']), news(['text', 'Premium plan']), news(['text', 'Visa ending 4242']), news(['radio button', 'Yearly']), win(WEB, 'Video', [...near(['text', '€11.99 a month']), B('Subscribe')])]) expect((await run(d, press(d))).tally, d.nodes.map((n) => n.name).join()).toEqual({ money: expect.any(Number) });
+  });
+});
+
 describe('what the person forbade is not done, and brings no card', () => {
   it.each(['Write to Sam but don’t send it', 'Only draft it', 'Write a mail to Sam, do not send', 'Schreib Sam, aber nicht senden'])('%s', async (said) => {
     expect(onlyPrepare(said)).toBe(true);
@@ -354,7 +472,7 @@ describe('FriedLiver’s own browser', () => {
   const site = 'https://shop.example';
   const at = (label: string, around: string, more = {}) => {
     const did: string[] = [];
-    return { did, browser: { browser: async (_c: string, c: BrowserCall) => (did.push(c.tool), 'ok'), browserPage: async () => ({ origin: site, password: false }), browserTarget: async () => ({ origin: site, what: `button “${label}”`, label, around, ...more }) } };
+    return { did, browser: { browser: async (_c: string, c: BrowserCall) => (did.push(c.tool), 'ok'), lookup: async () => ['93.184.216.34'], browserPage: async () => ({ origin: site, password: false }), browserTarget: async () => ({ origin: site, what: `button “${label}”`, label, around, ...more }) } };
   };
   const ask = async (label: string, around: string, more = {}, call: BrowserCall = { tool: 'browser_click', text: label }, said?: string) => {
     const { did, browser } = at(label, around, more);

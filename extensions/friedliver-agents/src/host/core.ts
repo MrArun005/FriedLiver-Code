@@ -1261,8 +1261,11 @@ export class AgentCore {
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
-      const ok = await this.confirmRemote(via, { title: FULL_AUTO_CONFIRM.title(chatRef(chat)), detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${fullAutoMeans(this.options.system?.settings().fullAutoAllowed === true)}`, button: FULL_AUTO_CONFIRM.button });
+      const allowed = this.options.system?.settings().fullAutoAllowed === true;
+      const ok = await this.confirmRemote(via, { title: FULL_AUTO_CONFIRM.title(chatRef(chat)), detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${fullAutoMeans(allowed)}`, button: FULL_AUTO_CONFIRM.button });
       if (ok) this.confirmedFull.add(chat.id);
+      // Those words were on this computer's screen, and a click there said yes to them.
+      if (ok && allowed) this.options.system?.fullAutoAgreed?.();
       return ok;
     }
     if (this.confirmedFull.has(chat.id)) return true;
@@ -3167,9 +3170,12 @@ export class AgentCore {
     this.options.ui.liveWrite?.(file, decision.content ?? req.content, { agent: chat?.label ?? 'Agent', isNew: before === null });
   }
 
-  /** A chat on Full auto where friedliver.system.fullAutoAllowed is on: then only what shared/fullAuto.ts names asks. */
+  /** A chat on Full auto where friedliver.system.fullAutoAllowed is on and its words were confirmed once: then only what shared/fullAuto.ts names asks. */
   private fullAutoRule(chat: ChatView | undefined): boolean {
-    return chat?.approval === 'full' && this.options.system?.settings().fullAutoAllowed === true;
+    if (chat?.approval !== 'full') return false;
+    const settings = this.options.system?.settings();
+    if (settings?.fullAutoAllowed && !settings.fullAutoConfirmed) this.options.system?.offerFullAuto?.();
+    return settings?.fullAutoAllowed === true && settings.fullAutoConfirmed === true;
   }
   /** What that rule stops an agent's own step for: a deletion, or a command that cannot be read. `why` is undefined where it goes. */
   private fullAutoStop(chatId: string | undefined, kind: string | undefined, detail: PermissionDetail, cwd: string | undefined): { why?: string } {

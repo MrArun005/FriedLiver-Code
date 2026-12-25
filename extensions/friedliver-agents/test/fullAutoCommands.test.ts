@@ -61,9 +61,9 @@ describe('which commands ask', () => {
 });
 
 describe('in a chat', () => {
-  const system = (fullAutoAllowed: boolean) => ({ settings: () => ({ enabled: true, fullAutoAllowed, tools: {}, appControl: 'doit' }), prepare: async () => { throw new Error('none'); }, audit: () => {}, done: () => {} }) as unknown as SystemHost;
-  const chat = async (allowed: boolean) => {
-    const core = makeCore(await gitRepo(), { system: system(allowed), ui: { showReview: () => {}, closeReview: () => {}, confirmFullAuto: async () => true } });
+  const system = (fullAutoAllowed: boolean, fullAutoConfirmed = true) => ({ settings: () => ({ enabled: true, fullAutoAllowed, fullAutoConfirmed, tools: {}, appControl: 'doit' }), prepare: async () => { throw new Error('none'); }, audit: () => {}, done: () => {} }) as unknown as SystemHost;
+  const chat = async (allowed: boolean, confirmed = true) => {
+    const core = makeCore(await gitRepo(), { system: system(allowed, confirmed), ui: { showReview: () => {}, closeReview: () => {}, confirmFullAuto: async () => true } });
     const c = await core.createChat('demo');
     await core.setApproval(c.id, 'full');
     const perm = () => core.chat(c.id)!.items.filter((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission').at(-1);
@@ -82,8 +82,8 @@ describe('in a chat', () => {
     core.answerPermission(perm()!.requestId, 'reject');
     await turn;
   });
-  it('with the setting off, an install asks as it did', async () => {
-    const { core, id, perm } = await chat(false);
+  it.each([[false, true], [true, false]])('with the setting off, or the new words not confirmed, an install asks as it did (%s, %s)', async (allowed, confirmed) => {
+    const { core, id, perm } = await chat(allowed, confirmed);
     const turn = core.send(id, `native-perm execute ${JSON.stringify({ command: 'npm install left-pad' })}`);
     await waitFor(() => core.decisions().length === 1);
     expect(perm()!.detail?.guard).toMatch(/installs or fetches packages/);
