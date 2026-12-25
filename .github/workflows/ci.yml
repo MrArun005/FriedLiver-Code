@@ -94,7 +94,7 @@ jobs:
         with:
           name: app-control-tasks-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/app-control-tasks
-          if-no-files-found: warn
+          if-no-files-found: error
       # The first-run setup on a real desktop: its permission checks against the OS (Windows: UI Automation's self-test
       # on the taskbar and the microphone switches; the Mac: Accessibility, which this runner grants), and the try-it task
       # done for real: TextEdit / Notepad opened, a new document, the line filled in and read back, with the FriedLiver
@@ -233,7 +233,7 @@ jobs:
       # .txt files (an OpenWith dialog), which the suite's tasks would then meet instead of Notepad.
       # The coverage suite (docs/ACTION-COVERAGE.md): what a person does on a computer, one task an action group, on the
       # real desktop, through the host code (appControlCoverage.test.ts). Each task is reported works or fails with its
-      # seconds; only a broken safety rule fails the step. Recorded like the benchmark.
+      # seconds; one that fails fails the step. Recorded like the benchmark.
       - name: Install for the coverage suite alone
         if: inputs.coverage_only && runner.os != 'Linux'
         working-directory: extensions/friedliver-agents
@@ -253,7 +253,7 @@ jobs:
         with:
           name: app-control-coverage-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/app-control-coverage
-          if-no-files-found: warn
+          if-no-files-found: error
       # A tester's real run replayed (test/realRun.test.ts): four everyday requests in "Do it" with the person's work
       # pausing the agent, the person answering each card with a real click on a stand-in for FriedLiver's window. The
       # cards each request stopped on and whether it got done go to the log and up as real-run-<os>. Also on a
@@ -275,7 +275,7 @@ jobs:
         with:
           name: real-run-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/real-run
-          if-no-files-found: warn
+          if-no-files-found: error
       # The owner's scenario (test/scenario.test.ts, docs/APP-CONTROL-PLAN.md): five requests spoken with a wake word
       # ("Hey Maya"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
       # app control into an editor, Chrome and a drawing app, the agent's thinking scripted (no model key on CI).
@@ -510,13 +510,11 @@ jobs:
   # App control on Linux (native/linux/friedliver-linux.py) on a real X11 desktop: Xvfb, openbox, the AT-SPI bus, the
   # helper installed by native/linux/install.sh, Mousepad (the .txt default) and the runner's own Firefox, with
   # accessibility on. The coverage suite (appControlCoverage.test.ts) runs the tasks that have a Linux counterpart and
-  # reports every other one "skipped" with why. On ubuntu-24.04, like the Linux build. Not a release gate (only the
-  # jobs scripts/platforms.mjs names are), and continue-on-error while it settles: the report it uploads is its result,
-  # and a broken safety rule still shows as this job failing.
+  # reports every other one "skipped" with why. On ubuntu-24.04, like the Linux build. A task that fails fails the
+  # job and the run, and a release needs it (scripts/release-gate.mjs).
   app-control-linux:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 60
     env:
       DISPLAY: ':99'
@@ -579,4 +577,4 @@ jobs:
         with:
           name: app-control-coverage-linux
           path: ${{ runner.temp }}/app-control-coverage
-          if-no-files-found: warn
+          if-no-files-found: error

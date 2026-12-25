@@ -161,11 +161,7 @@ jobs:
           "FRIEDLIVER_APP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # The Companion's setup (one click, for this user). Its own scripts are what the scenario uses on Windows.
           $c = Start-Process -FilePath $env:FL_COMPANION_PACKAGE -ArgumentList '/S' -Wait -PassThru
-          if ($c.ExitCode -ne 0) {
-            # Seen once (0xC0000005, a crash): reported, and run again once as a person would.
-            Write-Output "::warning title=Companion setup::the Companion's setup exited with $($c.ExitCode); running it again"
-            $c = Start-Process -FilePath $env:FL_COMPANION_PACKAGE -ArgumentList '/S' -Wait -PassThru
-          }
+          # Not run again when it fails: the crash it hid (0xC0000005) was the installer's own.
           if ($c.ExitCode -ne 0) { throw "the Companion's setup exited with $($c.ExitCode)" }
           Start-Sleep -Seconds 5
           $asar = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Filter app.asar -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "$dir\*" } | Select-Object -First 1

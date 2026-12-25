@@ -194,6 +194,10 @@ jobs:
           TARGET: ${{ matrix.name }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           GH_TOKEN: ''
+      # As people install it: the Setup .exe and the .deb, started, and still up (companion-release.yml does the same).
+      - name: The package installs and starts
+        shell: bash
+        run: scripts/install-check.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-${{ matrix.name }}

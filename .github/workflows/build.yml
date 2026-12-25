@@ -5,7 +5,7 @@ name: Build FriedLiver
 # upload them. About an hour per OS, so it never runs on a branch push: only from
 # a release (workflow_call), a manual run or a pushed tag. A pushed tag vX.Y.Z or
 # vX.Y.Z-N (the upstream version, then FriedLiver's own build number) builds the
-# same way and then publishes a GitHub release.
+# same way and publishes nothing: only the Release workflow does, after its gate.
 # The Release workflow (release.yml) calls this one with a version, a main commit,
 # notes and the platforms: it builds that commit for those platforms and publishes the
 # release with their files only, creating the tag. A pushed tag or a manual run builds
@@ -488,7 +488,7 @@ jobs:
   # control's answer when Windows asks, and "open it in Notepad" (test/exactApp.test.ts).
   windows-install:
     needs: [plan, build]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.version && needs.plan.outputs.windows == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.windows == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -537,18 +537,93 @@ jobs:
           npx vitest run test/exactApp.test.ts -t 'Select an app'
           if ($LASTEXITCODE -ne 0) { throw 'the app-control check failed' }
 
-  # Only the platforms this run built (every one of them must have built): their files, and SHA256SUMS.txt over just
+  # The packages people download, installed as they install them, before anything is published.
+  linux-install:
+    needs: [plan, build]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.linux == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: friedliver-fork-linux-x64*
+          path: packages
+          merge-multiple: true
+      - name: The .deb installs and runs; so does the portable app
+        run: |
+          set -euo pipefail
+          debs=(packages/friedliver_*_amd64.deb)
+          [ "${#debs[@]}" -eq 1 ] || { echo "::error::${#debs[@]} .deb files"; exit 1; }
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "./${debs[0]}"
+          friedliver --version
+          mkdir portable
+          tar -xzf packages/friedliver-fork-linux-x64.tar.gz -C portable --strip-components 1
+          portable/bin/friedliver --version
+
+  mac-install:
+    needs: [plan, build]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.mac == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: friedliver-fork-macos-arm64*
+          path: packages
+          merge-multiple: true
+      - name: The app in the .dmg and in the zip is whole and runs
+        run: |
+          set -euo pipefail
+          dmgs=(packages/FriedLiver-darwin-arm64-*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::${#dmgs[@]} .dmg files"; exit 1; }
+          mkdir mnt unzipped
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/mnt" "${dmgs[0]}"
+          ditto -x -k packages/friedliver-fork-macos-arm64.zip unzipped
+          for dir in mnt unzipped; do
+            apps=("$dir"/*.app)
+            [ "${#apps[@]}" -eq 1 ] || { echo "::error::$dir holds ${#apps[@]} apps"; exit 1; }
+            codesign --verify --deep --strict --verbose=2 "${apps[0]}"
+            "${apps[0]}/Contents/Resources/app/bin/friedliver" --version
+          done
+          hdiutil detach "$PWD/mnt"
+
+  # Only for release.yml (its version), only when each platform it holds built and its packages were checked, and only
+  # once the owner approved this version at this commit: the "release" environment waits for them
+  # (scripts/release-gate.mjs checks that it does). A pushed tag or a manual run publishes nothing.
+  # Only the platforms this run built: their files, and SHA256SUMS.txt over just
   # those. Marked "latest" only when it has every platform: apps before the partial releases ask GitHub for the latest
   # release alone, and one without their platform's installer would offer them an update they can't install. Newer
   # apps pick the newest release that has their own platform's files (updateCheck.ts, pickRelease).
   release:
-    needs: [plan, build]
-    if: inputs.version || github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    name: Publish ${{ inputs.version }} at ${{ inputs.sha }}
+    needs: [plan, build, downloads-probe, windows-install, linux-install, mac-install]
+    if: >-
+      ${{ !cancelled() && inputs.version && inputs.sha
+      && needs.plan.result == 'success' && needs.build.result == 'success'
+      && (needs.plan.outputs.probe == '[]' || needs.downloads-probe.result == 'success')
+      && (needs.plan.outputs.windows != 'true' || needs.windows-install.result == 'success')
+      && (needs.plan.outputs.linux != 'true' || needs.linux-install.result == 'success')
+      && (needs.plan.outputs.mac != 'true' || needs.mac-install.result == 'success') }}
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.sha }}
+      # Hours may have passed since the first time: a test may have been run again and failed.
+      - name: Every check still holds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRODUCT: editor
+          SHA: ${{ inputs.sha }}
+        run: node scripts/release-gate.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: friedliver-fork-*
@@ -580,7 +655,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.version || github.ref_name }}
+          TAG: ${{ inputs.version }}
           SHA: ${{ inputs.sha }}
           NOTES: ${{ inputs.notes }}
           LATEST: ${{ needs.plan.outputs.all }}
@@ -593,17 +668,16 @@ jobs:
             echo "::error::Release tags look like v1.142.0 or v1.142.0-2, not $TAG"
             exit 1
           fi
-          if [[ -n "$SHA" && ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::Not a commit: $SHA"
             exit 1
           fi
+          # Approved was this version at this commit: a release that is out already is never changed.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber
-          elif [ -n "$SHA" ]; then
-            # release.yml: the release creates the tag on that commit, so a failed build leaves no tag behind.
-            # (A tag made with the workflow token starts no other workflow, so this doesn't build twice.)
-            printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
-            gh release create "$TAG" release/* --target "$SHA" --title "FriedLiver ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST"
-          else
-            gh release create "$TAG" release/* --verify-tag --title "FriedLiver ${TAG#v}" --generate-notes --latest="$LATEST"
+            echo "::error::$TAG is already released"
+            exit 1
           fi
+          # The release creates the tag on that commit, so a failed build leaves no tag behind.
+          # (A tag made with the workflow token starts no other workflow, so this doesn't build twice.)
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" release/* --target "$SHA" --title "FriedLiver ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST"

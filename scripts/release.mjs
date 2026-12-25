@@ -135,8 +135,7 @@ function main() {
 		// ponytail: hand merges carry no PR; their first-parent subjects stand in.
 		items = sh('git', ['log', '--first-parent', '--format=%s', range]).split('\n').filter(Boolean).reverse().map(title => ({ title }));
 	}
-	const override = (process.env.CI_OVERRIDE || '').trim();
-	const notes = (override ? `> **Released without green CI** on main, on the owner's word: ${override}\n\n` : '') + releaseNotes({ version, previous, repo, items, platforms });
+	const notes = releaseNotes({ version, previous, repo, items, platforms });
 	if (!process.env.GITHUB_OUTPUT) {
 		process.stdout.write(`version=${version}\nprevious=${previous}\nplatforms=${platforms.join(',')}\n\n${notes}`);
 		return;

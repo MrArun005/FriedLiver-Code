@@ -399,7 +399,7 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
         if (!trusted) {
           blocked = 'macOS has not granted Accessibility to this process: the app-control tasks were NOT run.';
           console.warn(`::warning::${blocked}`);
-          if (process.env.FRIEDLIVER_REQUIRE_AX) throw new Error(`${blocked} (FRIEDLIVER_REQUIRE_AX is set: CI's runner grants it, so this is a regression.)`);
+          if (process.env.FRIEDLIVER_REQUIRE_AX || process.env.CI) throw new Error(`${blocked} (FRIEDLIVER_REQUIRE_AX is set: CI's runner grants it, so this is a regression.)`);
         }
       }
     }

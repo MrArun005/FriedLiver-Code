@@ -53,6 +53,9 @@ jobs:
             exit 1
           fi
           kill "$pid"
+      # As people install it: the zip unpacked into Applications and opened (companion-release.yml does the same).
+      - name: The zip installs and starts
+        run: scripts/install-check.sh dist/Companion-macos.zip
       # Claude's notifications on a real Mac desktop: two events are left where Claude Code's hook leaves them;
       # the app must take them in and stay up. A picture of the screen is kept.
       - name: Claude's notifications show
