@@ -1,3 +1,123 @@
+diff --git a/src/vs/code/electron-main/app.ts b/src/vs/code/electron-main/app.ts
+--- a/src/vs/code/electron-main/app.ts
++++ b/src/vs/code/electron-main/app.ts
+@@ -564,6 +564,12 @@
+ 
+ 			// Mac only event: open new window when we get activated
+ 			if (!hasVisibleWindows) {
++				// FriedLiver: what works behind Maya is shown, instead of one more window beside it.
++				const behind = this.windowsMainService?.getWindows().filter(window => window.isBehind) ?? [];
++				if (behind.length) {
++					behind.forEach(window => window.focus());
++					return;
++				}
+ 				await this.windowsMainService?.openEmptyWindow({ context: OpenContext.DOCK });
+ 			}
+ 		});
+@@ -856,6 +862,8 @@
+ 		const app = this;
+ 		urlService.registerHandler({
+ 			async handleURL(uri: URI, options?: IOpenURLOptions): Promise<boolean> {
++				// FriedLiver: a link was clicked: what works behind Maya is shown.
++				windowsMainService.getWindows().filter(window => window.isBehind).forEach(window => window.focus());
+ 				return app.handleProtocolUrl(windowsMainService, dialogMainService, urlService, uri, options);
+ 			}
+ 		});
+diff --git a/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindow.ts b/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindow.ts
+--- a/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindow.ts
++++ b/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindow.ts
+@@ -38,6 +38,8 @@
+ 		private readonly webContents: WebContents,
+ 		private readonly windowOptions: BrowserWindowConstructorOptions | undefined,
+ 		private readonly disableMaximize: boolean,
++		/** FriedLiver: shown beside Maya while the main window works behind her: never takes the keyboard. */
++		private readonly besideMaya: boolean,
+ 		@IEnvironmentMainService environmentMainService: IEnvironmentMainService,
+ 		@ILogService logService: ILogService,
+ 		@IConfigurationService configurationService: IConfigurationService,
+@@ -74,7 +76,7 @@
+ 				// that contains that info in `window-fullscreen`. However, we can
+ 				// probe the `options.show` value for whether the window should be maximized
+ 				// or not because we never show maximized windows initially to reduce flicker.
+-				mode: effectiveOptions.show === false ? WindowMode.Maximized : WindowMode.Normal
++				mode: effectiveOptions.show === false && !this.besideMaya ? WindowMode.Maximized : WindowMode.Normal
+ 			});
+ 		}
+ 	}
+@@ -91,6 +93,10 @@
+ 			// Remember
+ 			this.setWin(window, options);
+ 
++			if (this.besideMaya) {
++				window.showInactive();
++			}
++
+ 			// Disable Menu
+ 			window.setMenu(null);
+ 			if ((isWindows || isLinux) && hasNativeTitlebar(this.configurationService, options?.titleBarStyle === 'hidden' ? TitlebarStyle.CUSTOM : undefined /* unknown */)) {
+diff --git a/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.ts b/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.ts
+--- a/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.ts
++++ b/src/vs/platform/auxiliaryWindow/electron-main/auxiliaryWindowsMainService.ts
+@@ -3,7 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, WebContents, app } from 'electron';
++import { BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, WebContents, app, screen } from 'electron';
+ import { Emitter, Event } from '../../../base/common/event.js';
+ import { Disposable, DisposableStore, toDisposable } from '../../../base/common/lifecycle.js';
+ import { FileAccess } from '../../../base/common/network.js';
+@@ -11,6 +11,7 @@
+ import { AuxiliaryWindow, IAuxiliaryWindow } from './auxiliaryWindow.js';
+ import { IAuxiliaryWindowsMainService } from './auxiliaryWindows.js';
+ import { IInstantiationService } from '../../instantiation/common/instantiation.js';
++import { IEnvironmentMainService } from '../../environment/electron-main/environmentMainService.js';
+ import { ILogService } from '../../log/common/log.js';
+ import { IWindowState, WindowMode, defaultAuxWindowState } from '../../window/electron-main/window.js';
+ import { IDefaultBrowserWindowOptionsOverrides, WindowStateValidator, defaultBrowserWindowOptions, getLastFocused } from '../../windows/electron-main/windows.js';
+@@ -36,11 +37,12 @@
+ 
+ 	private readonly windows = new Map<number /* webContents ID */, AuxiliaryWindow>();
+ 
+-	private readonly pendingWindowOptionsQueue: { readonly options: BrowserWindowConstructorOptions; readonly disableMaximize: boolean }[] = [];
++	private readonly pendingWindowOptionsQueue: { readonly options: BrowserWindowConstructorOptions; readonly disableMaximize: boolean; readonly besideMaya: boolean }[] = [];
+ 
+ 	constructor(
+ 		@IInstantiationService private readonly instantiationService: IInstantiationService,
+-		@ILogService private readonly logService: ILogService
++		@ILogService private readonly logService: ILogService,
++		@IEnvironmentMainService private readonly environmentMainService: IEnvironmentMainService
+ 	) {
+ 		super();
+ 
+@@ -97,7 +99,17 @@
+ 		const options = this.instantiationService.invokeFunction(defaultBrowserWindowOptions, state, overrides, {
+ 			preload: FileAccess.asFileUri('vs/base/parts/sandbox/electron-browser/preload-aux.js').fsPath
+ 		});
+-		this.pendingWindowOptionsQueue.push({ options, disableMaximize });
++
++		// FriedLiver: while the main window works behind Maya and is not shown, a window opened from it (a card that needs the
++		// person) is a small one under her, above the others, and leaves the keyboard where it is.
++		const besideMaya = !!this.environmentMainService.args['behind-maya'] && !BrowserWindow.getAllWindows().some(window => window.isVisible() && !this.getWindowByWebContents(window.webContents));
++		if (besideMaya) {
++			const { x, y, width, height } = screen.getPrimaryDisplay().workArea;
++			const size = { width: Math.min(480, width), height: Math.min(620, height - 72) };
++			Object.assign(options, { ...size, x: x + Math.round((width - size.width) / 2), y: y + 72, alwaysOnTop: true, show: false });
++		}
++
++		this.pendingWindowOptionsQueue.push({ options, disableMaximize, besideMaya });
+ 		return options;
+ 	}
+ 
+@@ -169,7 +181,7 @@
+ 
+ 		const pendingWindowOptions = this.pendingWindowOptionsQueue.shift();
+ 
+-		const auxiliaryWindow = this.instantiationService.createInstance(AuxiliaryWindow, webContents, pendingWindowOptions?.options, pendingWindowOptions?.disableMaximize ?? false);
++		const auxiliaryWindow = this.instantiationService.createInstance(AuxiliaryWindow, webContents, pendingWindowOptions?.options, pendingWindowOptions?.disableMaximize ?? false, pendingWindowOptions?.besideMaya ?? false);
+ 
+ 		this.windows.set(auxiliaryWindow.id, auxiliaryWindow);
+ 		disposables.add(toDisposable(() => this.windows.delete(auxiliaryWindow.id)));
 diff --git a/src/vs/platform/environment/common/argv.ts b/src/vs/platform/environment/common/argv.ts
 --- a/src/vs/platform/environment/common/argv.ts
 +++ b/src/vs/platform/environment/common/argv.ts
@@ -23,17 +143,7 @@ diff --git a/src/vs/platform/environment/node/argv.ts b/src/vs/platform/environm
 diff --git a/src/vs/platform/launch/electron-main/launchMainService.ts b/src/vs/platform/launch/electron-main/launchMainService.ts
 --- a/src/vs/platform/launch/electron-main/launchMainService.ts
 +++ b/src/vs/platform/launch/electron-main/launchMainService.ts
-@@ -68,6 +68,9 @@
- 		if (urlsToOpen.length) {
- 			let whenWindowReady: Promise<unknown> = Promise.resolve();
- 
-+			// FriedLiver: a link was clicked: what works behind Maya is shown.
-+			this.windowsMainService.getWindows().filter(window => window.isBehind).forEach(window => window.focus());
-+
- 			// Create a window if there is none
- 			if (this.windowsMainService.getWindowCount() === 0) {
- 				const window = (await this.windowsMainService.openEmptyWindow({ context: OpenContext.DESKTOP })).at(0);
-@@ -138,6 +141,17 @@
+@@ -138,6 +138,17 @@
  			forceTempProfile: args['profile-temp']
  		};
  
@@ -105,31 +215,32 @@ diff --git a/src/vs/platform/windows/electron-main/windowImpl.ts b/src/vs/platfo
  		if (state.mode === WindowMode.Maximized || state.mode === WindowMode.Fullscreen) {
  
  			// this call may or may not show the window, depends
-@@ -467,6 +484,10 @@
- 			return;
- 		}
+@@ -412,6 +429,10 @@
+ 	}
  
-+		if (this.behind && !this.leaveBehind()) {
+ 	focus(options?: { mode: FocusMode }): void {
++		if (this.behind && (options?.mode === FocusMode.Notify || !this.leaveBehind())) {
 +			return;
 +		}
 +
- 		if (win.isMinimized()) {
- 			win.restore();
- 		}
-@@ -791,6 +812,12 @@
+ 		switch (options?.mode ?? FocusMode.Transfer) {
+ 			case FocusMode.Transfer:
+ 				this.doFocusWindow();
+@@ -791,6 +812,13 @@
  			}
  			this._iconPath = iconPath ? URI.file(iconPath) : undefined;
  
-+			// Not on the Mac: there the whole app is started hidden (the Companion's VoiceLinkClient).
-+			if (config.behind && !isMacintosh) {
++			if (config.behind) {
 +				this.behind = {};
 +				options.show = false;
++				options.webPreferences = { ...options.webPreferences, backgroundThrottling: false }; // it works all the same
++				electron.app.dock?.hide(); // macOS: no icon either
 +			}
 +
  			// Create the browser window
  			mark('code/willCreateCodeBrowserWindow');
  			this._win = new electron.BrowserWindow(options);
-@@ -835,6 +862,19 @@
+@@ -835,6 +863,20 @@
  		this.registerListeners();
  	}
  
@@ -139,6 +250,7 @@ diff --git a/src/vs/platform/windows/electron-main/windowImpl.ts b/src/vs/platfo
 +		}
 +		const { maximize } = this.behind ?? {};
 +		this.behind = undefined;
++		void electron.app.dock?.show();
 +		if (maximize) {
 +			this._win.maximize();
 +		}
