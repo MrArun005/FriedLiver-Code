@@ -11,7 +11,7 @@ import type { UiNode } from '../shared/system';
 
 const digest = (x: unknown): string => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 
-/** A window as one step met it. `print`: all of it. `shape`: all but its numbers, to know what the step changed. */
+/** A window as one step met it. `print`: all of it. `shape`: all but its numbers, and whether the control itself (or one of a choice) is on, to know what the step changed. */
 export interface StepMark {
   print: string;
   shape: string;
@@ -44,9 +44,10 @@ export function markOf(o: { app: string; program: string | undefined; action: st
   if (nodes.some((n) => n.more || /…$/.test(n.value ?? '') || /…$/.test(n.name) || /^(web page|web area)$/.test(n.role))) return undefined;
   const same = nodes.filter((n) => n.role === o.role && n.name === o.name);
   if (same.length !== 1 || same[0].id !== o.id || same[0].disabled) return undefined;
-  const all = (t: (s: string) => string) => nodes.map((n) => [n.id, n.role, t(n.name), t(n.value ?? ''), !!n.disabled]);
+  const chosen = (n: UiNode) => (n.id === o.id || n.role === 'radio button') && /^(on|off)$/.test(n.value ?? '');
+  const all = (t: (s: string) => string, shape = false) => nodes.map((n) => [n.id, n.role, t(n.name), shape && chosen(n) ? 'on or off' : t(n.value ?? ''), !!n.disabled]);
   const what = [o.app, o.program, o.action, o.id, o.role, o.name, o.question, titled(o.title)];
-  return { print: digest([what, all((s) => s)]), shape: digest([what, all(numbers)]) };
+  return { print: digest([what, all((s) => s)]), shape: digest([what, all(numbers, true)]) };
 }
 
 /** Where the proofs are kept: on this computer, where no agent, page, job file or synced setting writes (the editor's secret storage). */

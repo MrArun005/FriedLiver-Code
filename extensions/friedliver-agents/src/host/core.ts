@@ -1664,6 +1664,8 @@ export class AgentCore {
     await this.jobProofs?.ready;
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
+    /** Done in the window that was open: it may show the end of the last repeat. */
+    let reused = false;
     /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
     const doubts: JobStep[] = [];
     /**
@@ -1698,7 +1700,7 @@ export class AgentCore {
           await this.bridgeCall(chatId, { tool: 'system_focus', app }, signal);
           await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
           // Its first controls are there: else it is opened, as when it was taught.
-          if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) at = 1;
+          if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) [at, reused] = [1, true];
         } catch (err) {
           if (signal.aborted || refused(messageOf(err))) throw err;
         }
@@ -1741,6 +1743,8 @@ export class AgentCore {
         }
         const own = steps.findIndex((_, i) => i > 0 && this.jobProofs?.of(job, at + i) !== undefined);
         if (own > 0) steps = steps.slice(0, own);
+        // The same sum again ends as the window began, which would look as if nothing had been done: its first step goes ahead alone.
+        if (reused && at === 1) steps = steps.slice(0, 1);
         let said: string;
         try {
           said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps }, signal);

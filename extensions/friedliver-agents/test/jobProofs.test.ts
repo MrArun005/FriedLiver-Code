@@ -94,7 +94,7 @@ function repeats(d: ReturnType<typeof desk>, proofs = new JobProofs()) {
   const p = person(d.sys);
   const core = { options: { system: { controlsNow: (a: string) => d.sys.controlsNow(a), provingStep: d.sys.provingStep.bind(d.sys), sameShape: d.sys.sameShape.bind(d.sys) } }, jobProofs: proofs, requests: p.requests, bridgeCall: (_: string, call: SystemCall) => p.call(call) };
   /** Does the job in a window as the app opens it; how many cards that took, and how it ended. */
-  const again = async (job: SavedJob = JOB, w: Win | undefined = window1()) => {
+  const again = async (job: SavedJob = JOB, w: Win | null = window1()) => {
     if (w) d.win = w;
     const was = p.cards.length;
     const end = await AgentCore.prototype.repeatJob.call(core as never, 'c', job, signal).then(() => 'done', (e: Error) => e.message);
@@ -117,6 +117,15 @@ describe('a step the person said yes to', () => {
     expect(await again()).toEqual({ end: 'done', cards: 0 });
     expect(await again()).toEqual({ end: 'done', cards: 0 });
     expect(d.did).toEqual(['press Blend', 'press Blend', 'press Blend']);
+  });
+  it('that is one of a choice: its being on is what it does; found on already, it asks', async () => {
+    const box = (on: string): Win => ({ ...window1(), nodes: [...window1().nodes, { id: '0.4', role: 'radio button', name: 'Fine', value: on }, { id: '0.5', role: 'radio button', name: 'Coarse', value: on === 'on' ? 'off' : 'on' }] });
+    const job: SavedJob = { ...JOB, steps: [{ do: 'press', app: 'Mixer', at: { id: '0.4', role: 'radio button', name: 'Fine' } }] };
+    const d = desk({ onPress: (w) => void ((w.nodes[5].value = 'on'), (w.nodes[6].value = 'off')) });
+    const { again } = repeats(d);
+    expect(await again(job, box('off'))).toEqual({ end: 'done', cards: 1 });
+    expect(await again(job, box('off'))).toEqual({ end: 'done', cards: 0 });
+    expect((await again(job, box('on'))).cards).toBe(1);
   });
   it('whatever the document is called', async () => {
     const { again } = await taught();
@@ -243,6 +252,17 @@ it('a program that runs others says nothing of which one it is', () => {
   const stat = () => ({ size: 1, mtimeMs: 1, ino: 1, isFile: () => true });
   for (const p of ['/usr/bin/python3.12', '/usr/bin/node', '/usr/lib/jvm/bin/java', '/usr/bin/gjs-console', '/bin/bash', '/usr/bin/wine64-preloader', '', undefined]) expect(programNow(p, stat), String(p)).toBeUndefined();
   expect(programNow('/usr/bin/mixer', stat)).toBe('/usr/bin/mixer 1 1 1');
+});
+
+it('a job that ends as its open window began is done, and is said to be', async () => {
+  // In, then out: the window reads at the end as at the start, as after the same sum again in a calculator.
+  const d = desk({ onPress: (w, name) => { const n = w.nodes.at(-1)!; n.name = `Zoom ${Number(/\d+/.exec(n.name)![0]) + (name === 'Zoom in' ? 10 : -10)}`; } });
+  const w: Win = { title: 'Mixer', dialog: '', nodes: [{ id: '0', role: 'window', name: 'Mixer' }, { id: '0.1', role: 'button', name: 'Zoom in' }, { id: '0.2', role: 'button', name: 'Zoom out' }, { id: '0.3', role: 'text', name: 'Zoom 100' }] };
+  const job: SavedJob = { ...JOB, steps: [{ do: 'call', call: { tool: 'system_open', app: 'Mixer' } }, press('Zoom in', '0.1'), press('Zoom out', '0.2')] };
+  const { again } = repeats(d);
+  expect(await again(job, w)).toEqual({ end: 'done', cards: 0 });
+  expect(await again(job, null)).toEqual({ end: 'done', cards: 0 });
+  expect(d.did).toEqual(['press Zoom in', 'press Zoom out', 'press Zoom in', 'press Zoom out']);
 });
 
 describe('the only place to write in, in a new tab', () => {
