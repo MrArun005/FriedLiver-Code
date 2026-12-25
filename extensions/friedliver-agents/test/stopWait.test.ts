@@ -358,6 +358,8 @@ describe('"wait" and "go on"', () => {
     let let_ = () => {};
     const ran: string[] = [];
     let during = async () => {};
+    type Hooks = { redirected(): boolean };
+    let plan: ((hooks: Hooks) => Promise<string>) | undefined;
     const h = {
       get state() {
         return state;
@@ -378,7 +380,7 @@ describe('"wait" and "go on"', () => {
     } as unknown as ToolHost;
     h.system = {
       settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'careful', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean> }),
-      prepare: async () => (looks++ && slow && (await tick(slow)), { tool: 'system_ui_act', target: 'app:Mail', text: 'Press button', summary: 'Press button in Mail', risk, run: async () => (ran.push('ran'), await during(), 'Done.') }),
+      prepare: async () => (looks++ && slow && (await tick(slow)), { tool: 'system_ui_act', target: 'app:Mail', text: 'Press button', summary: 'Press button in Mail', risk, run: async (_s: unknown, hooks: Hooks) => (ran.push('ran'), await during(), plan ? plan(hooks) : 'Done.') }),
       audit: () => {},
       done: () => {},
     } as unknown as SystemHost;
@@ -386,7 +388,7 @@ describe('"wait" and "go on"', () => {
     const hold = (quiet = false) => void (holds += quiet ? 0 : 1, asked = !quiet, gone = new Promise<void>((r) => (let_ = () => ((gone = undefined), r()))));
     const card = () => state.chats[0].items.find((i) => i.kind === 'bridge' && i.state === 'awaiting') as { requestId: string } | undefined;
     const call = () => requests.call('c', { tool: 'system_ui_act', app: 'Mail', id: '1', action: 'press' } as Parameters<BridgeRequests['call']>[1], new AbortController().signal);
-    return { call, card, hold, count: () => void (holds++, (asked = true)), running: (f: () => Promise<void>) => void (during = f), go: () => let_(), requests, ran };
+    return { call, card, hold, count: () => void (holds++, (asked = true)), running: (f: () => Promise<void>) => void (during = f), plan: (f: typeof plan) => void (plan = f), go: () => let_(), requests, ran };
   }
 
   it('a step allowed while held waits, then goes', async () => {
@@ -443,6 +445,23 @@ describe('"wait" and "go on"', () => {
     expect([core.holds, core.holding?.asked]).toEqual([1, true]);
     core.hold(false);
     expect(core.holding).toBeUndefined();
+  });
+
+  it('a plan cut off by a noise is told as that, not as a new instruction, and one cut off by "wait" as that', async () => {
+    for (const real of [false, true]) {
+      const s = steps('app');
+      s.plan(async (hooks) => {
+        s.hold(true);
+        const cut = hooks.redirected();
+        if (real) s.count();
+        s.go();
+        return cut ? 'Stopped at step 2 of 3 (step 1 was done): the person sent a new instruction, so steps 2–3 were not run.' : 'Done.';
+      });
+      const done = s.requests.call('c', { tool: 'system_ui_plan', app: 'Mail', steps: [] } as unknown as Parameters<BridgeRequests['call']>[1], new AbortController().signal);
+      await expect.poll(() => s.card()).toBeTruthy();
+      s.requests.answer(s.card()!.requestId, 'allow');
+      expect(await done).toMatch(real ? /The person asked you to wait/ : /because a voice was heard.*nobody sent a new request/);
+    }
   });
 
   it('says that a step still ends only when one acts, not when it waits for a yes', async () => {

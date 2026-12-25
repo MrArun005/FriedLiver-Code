@@ -95,11 +95,14 @@ function press(key) {
     // What that press listens to is the file as well: let it end first.
     await wait(() => seen.some((m) => m.type === 'final' || m.type === 'cancel' || m.type === 'stop'), 20_000);
     const ears = () => log.filter((e) => /^microphone \(companion-ears-mic\): (open|closed)/.test(e.l)).at(-1);
-    for (const round of ['a task at work', 'while she speaks']) {
-      // The microphone closes once nothing runs and she is silent; opened anew, the file begins again.
+    /** Nothing runs and she is silent: the microphone is closed, and has been for a while (opened anew, the file begins again). */
+    const settled = async () => {
       say({ type: 'stopped' });
-      if (!(await wait(() => !ears() || /closed$/.test(ears().l), 30_000))) throw new Error(`${round}: the microphone for these words stayed open with nothing to hear`);
-      await sleep(1000);
+      let since = Date.now();
+      return !!(await wait(() => { if (ears() && !/closed$/.test(ears().l)) since = Date.now(); return Date.now() - since > 3500; }, 40_000));
+    };
+    for (const round of ['a task at work', 'while she speaks']) {
+      if (!(await settled())) throw new Error(`${round}: the microphone for these words stayed open with nothing to hear`);
       const began = Date.now();
       say({ type: 'started', agent: 'Claude', text: 'x' });
       const open = await wait(() => logged(began, /^microphone \(companion-ears-mic\): open/), 15_000);
@@ -122,9 +125,7 @@ function press(key) {
     // The microphone opens as she begins to speak, with nothing of her voice in it, as with headphones: is the first word
     // said over her heard while the echo cancelling still learns the room?
     for (let i = 0; i < 4; i++) {
-      say({ type: 'stopped' });
-      if (!(await wait(() => /closed$/.test(ears()?.l || 'closed'), 30_000))) break;
-      await sleep(1000);
+      if (!(await settled())) break;
       const began = Date.now();
       say({ type: 'said', agent: 'ci', text: LONG });
       const open = await wait(() => logged(began, /^microphone \(companion-ears-mic\): open/), 15_000);

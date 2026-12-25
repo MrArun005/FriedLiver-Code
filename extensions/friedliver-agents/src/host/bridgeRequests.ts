@@ -55,6 +55,8 @@ export const CUT_OFF_WORDS =
 /** A step that cannot be taken back, allowed before the person said "wait": it is asked about again. */
 export const HELD_SINCE = 'The person asked you to wait after this was allowed, so that no longer counts. Nothing was done. Read the window again, then ask again.';
 /** With a plan's answer, when the person's "wait" ended it early. */
+/** The hold was for a voice or a noise that asked for nothing, and is over by now. */
+const HEARD_PLAN = '\n\nThe work was held for a moment because a voice was heard, which is why the rest was not done; nobody sent a new request. Read the window again and do the rest.';
 const HELD_PLAN = '\n\nThe person asked you to wait, which is why the rest was not done; it is not a new request. Your next step waits until they say to go on. Then read the window again and do the rest.';
 /** How long an agent waits on another one that waits on the person, before it hears so and goes on: they may be about to answer. */
 export const BLOCKED_AFTER_MS = 10_000;
@@ -1107,8 +1109,9 @@ export class BridgeRequests {
     // As it is now: what the window holds is read anew by the step.
     const nodes = [...(was?.texts?.() ?? [])];
     this.begun.add(call);
+    let cut = false;
     try {
-      text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree) : now.run(signal, { redirected: () => redirected() || !!this.host.holding?.(), ...approved })));
+      text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree) : now.run(signal, { redirected: () => redirected() || (!!this.host.holding?.() && (cut = true)), ...approved })));
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
@@ -1118,7 +1121,7 @@ export class BridgeRequests {
     if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(call, text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
-    else if (call.tool === 'system_ui_plan' && !!this.host.holding?.()) text += HELD_PLAN;
+    else if (call.tool === 'system_ui_plan' && (cut || !!this.host.holding?.())) text += (this.host.holding?.() ? (this.host.askedToWait?.() ?? true) : holds !== this.host.holds?.()) ? HELD_PLAN : HEARD_PLAN;
     sys.done(now.summary);
     if (isUiTool(call.tool)) {
       this.meter.step(meterKey, Date.now());

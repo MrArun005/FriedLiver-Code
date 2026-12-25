@@ -24,6 +24,9 @@ public final class ControlEars {
     static let bargeMs = 160, bargeWaitMs = 4000.0, namedMs = 1500.0, misfires = 2, edgesMs = 400, unheardMs = 250
     static let leadMs = 600, tailMs = 300, sureMs = 200, settleMs = 500, doubtMs = 5000.0, sameMs = 1200.0
     static let prerollMs = 360
+    /// Where nobody hears the whole (no recognizer for the Mac's language, Dictation off): a word this soon after the voice
+    /// began counts too ("Maya, stop"): a needless stop is better than one that is only asked about.
+    static let aloneMs = 1200
 
     public var onControl: (Taken) -> Void = { _ in }
     public var onPause: () -> Void = {}
@@ -55,7 +58,7 @@ public final class ControlEars {
         var goes = false
         var over = false
         var noneAt: Double?
-        var doubt: (means: Means, phrase: String, at: Double, starts: Bool, last: Double)?
+        var doubt: (means: Means, phrase: String, at: Double, starts: Bool, near: Bool, last: Double)?
         init(startMs: Int, spotMs: Int) { self.startMs = startMs; self.spotMs = spotMs; froms = [startMs] }
     }
     private struct Look { let samples: [Float]; let part: Int?; let stretch: Stretch?; let wordEndAt, from, to: Double }
@@ -136,7 +139,7 @@ public final class ControlEars {
             feed(st, sound)
         } else if let st = stretch, !st.over { feed(st, samples) }
         if !ep.started { trim(toLastMs: ControlEars.prerollMs) }
-        if let st = stretch, let doubt = st.doubt, at - doubt.at > ControlEars.doubtMs { unsure(st) }
+        if let st = stretch, let doubt = st.doubt, at - doubt.at > ControlEars.doubtMs { unheard(st) }
         for event in events {
             switch event.kind {
             case .start: break
@@ -156,8 +159,7 @@ public final class ControlEars {
                 if let st = stretch {
                     st.over = true
                     sure(st)
-                    // Nobody will hear the whole of it: it stays held, and she asks.
-                    if transcribe == nil { unsure(st) }
+                    if transcribe == nil { unheard(st) }
                 }
                 let kept = part
                 fresh()
@@ -196,7 +198,7 @@ public final class ControlEars {
     }
 
     /// Whether a word there is the first of what was said, or the first after a pause ("Maya … stop").
-    private func opens(_ st: Stretch, _ at: Double) -> Bool { st.froms.contains { at > Double($0) - 150 && at - Double($0) <= Double(ControlEars.leadMs) } }
+    private func opens(_ st: Stretch, _ at: Double, within ms: Int = ControlEars.leadMs) -> Bool { st.froms.contains { at > Double($0) - 150 && at - Double($0) <= Double(ms) } }
 
     private func spotted(_ st: Stretch, _ phrases: [SpottedPhrase]) {
         for w in phrases {
@@ -208,7 +210,10 @@ public final class ControlEars {
             }
             if w.means == .none {
                 st.noneAt = last
-                if let d = st.doubt, abs(d.last - last) < 400 { st.doubt?.starts = false }
+                if let d = st.doubt, abs(d.last - last) < 400 {
+                    st.doubt?.starts = false
+                    st.doubt?.near = false
+                }
                 continue
             }
             let to = now()
@@ -217,7 +222,8 @@ public final class ControlEars {
                 continue
             }
             let was = st.doubt
-            st.doubt = (w.means, w.phrase, was?.at ?? to, opens(st, first) && !(st.noneAt.map { abs($0 - last) < 400 } ?? false), last)
+            let told = !(st.noneAt.map { abs($0 - last) < 400 } ?? false)
+            st.doubt = (w.means, w.phrase, was?.at ?? to, told && opens(st, first), told && opens(st, first, within: ControlEars.aloneMs), last)
             if was == nil { onPause() }
             sure(st)
         }
@@ -243,6 +249,12 @@ public final class ControlEars {
         took = (means, at)
         barge = nil
         onControl(Taken(means: means, heard: heard, wordEndAt: wordEndAt, at: at, by: by))
+    }
+
+    /// Nobody hears the whole of it: near the start of the words it counts; else it stays held, and she asks.
+    private func unheard(_ st: Stretch) {
+        guard let d = st.doubt, d.near else { return unsure(st) }
+        taken(st, d.means, d.phrase, now())
     }
 
     private func unsure(_ st: Stretch) {
@@ -326,7 +338,7 @@ public final class ControlEars {
             if ControlWords.real(text).isEmpty {
                 // Nothing could be written down, but the small one heard it: at the start of the words it counts.
                 if d.starts, heard != nil || st.over || !ep.started { return taken(st, d.means, d.phrase, job.wordEndAt) }
-                if heard != nil || st.over || !ep.started { unsure(st) }
+                if heard != nil { unsure(st) } else if st.over || !ep.started { unheard(st) }
             } else if job.to >= d.at, spotted == .ask, barge == nil,
                       !(her.talking(now: now()) && her.echoes(text, samples: job.samples, from: job.from, to: job.to)) {
                 // The word is there, and it is not plain what was meant: it stays held, and she asks.
