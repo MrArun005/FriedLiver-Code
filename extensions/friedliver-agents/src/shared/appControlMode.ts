@@ -138,7 +138,7 @@ function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts). A long name
   // that only mentions a money word further in is a title, not a command (CI, a real Amazon search: the product link
   // "Silkland USB C … 20Gbps USB C Data Transfer Cable, 240W PD Charging …" came up as a payment). A price still counts.
-  const said = MONEY.test(name) || OTHER_LANGUAGES.money.test(name);
+  const said = MONEY.test(name) || OTHER_LANGUAGES.money.test(name) || /^\W*reservieren\W*$/i.test(name);
   if ((said && !titleOnly(name)) || PRICE.test(name) || OTHER_PRICE.test(name)) return 'money';
   // Leaving full screen quits nothing (CI: TextEdit's View ▸ "Exit Full Screen" was asked as if it quit the app).
   const plainWords = name.replace(/\bexit (full[ -]?screen|fullscreen)\b/gi, ' ');

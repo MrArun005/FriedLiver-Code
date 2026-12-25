@@ -70,6 +70,12 @@ const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (orde
  */
 const MAY_COST =
   /^\W*(?:(?:book|reserve|request|order|claim|get) (?:(?:the|a|an|this|my|your|our|free|\d{1,2}) )*(?:(?:study|meeting|class|reading|music|sports?|parking|library) )?(?:rooms?|seats?|places?|spots?|tables?|slots?|desks?|courts?|lockers?|copy|copies|catalogues?|catalogs?|brochures?|leaflets?|samples?))\W*$/i;
+/** The same in other languages: a word for booking alone, or with what is booked for nothing as often as for money. */
+const BOOKS =
+  /^\W*((jetzt |verbindlich |platz |plätze |tisch |raum |zimmer |termin )*(buchen|reservieren)|(hacer (una |la )?)?reserv(ar?|as)( (ahora|plaza|sala|mesa|cita|agora|lugar|mesa))?|(je )?réserver?( (maintenant|une place|une salle|une table|ma place))?|prenot(a|are)( (ora|un posto|il posto|una sala|un tavolo))?|reserveren|zarezerwuj|забронировать|записаться|予約(する|を?確定(する)?|を?申し込む|を?完了(する)?)?|(立即|确认|確認)?(预订|预约|預訂|預約)|예약(하기|하다)?|बुक करें|आरक्षित करें|احجز( الآن)?)\W*$/iu;
+/** What says in those languages that something costs, beside riskWords.ts: a fee, a price, a sum with its money's name. */
+const FEES =
+  /\b(preise?|gebühr(en)?|kosten(?!los)|eintritt|precios?|tarifas?|coste?s?|importe|prix|tarifs?|frais|prezz[oi]|costi?|tariff[ae]|preços?|taxas?|valor|prijs|prijzen|opłat[ay]|cena)\b|цен[аы]|стоимость|оплат|руб|料金|有料|入場料|参加費|費用|\d\s?円|费用|收费|票价|\d\s?元|요금|유료|\d\s?원|(?<!निः|नि:|नि)शुल्क|कीमत|मूल्य|रुप[यए]|رسوم|سعر|تكلفة|ريال|درهم/iu;
 /** Keeps the order of a list. What stands in the list is anything ("Call the bank"): only a shop's own words speak against it. */
 const KEEPS_ORDER = /^\W*(?:save|keep|apply|store) (?:(?:the|this|my|your|new) )*order(?: of (?:the )?\w+)?\W*$/i;
 const SHOP_SIGN = /[$€£₹¥₩₿฿₫₺₴₦¢]|\b(pay|payments?|paid|prices?|priced|costs?|total|subtotal|amount|check ?out|cart|basket|buy|bought|purchase[ds]?|shipping|delivery|postage|invoices?|cards?|credit|debit|quantity|qty|items? ordered|order (no|number|total|summary|form)|customers?|suppliers?|stock|units?)\b/i;
@@ -541,8 +547,11 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const buttons = on?.keyboard && !on.label && !(at && /button/.test(at.role)) ? inPage.filter((n) => n.role === 'button' && !backsOut(n.name) && controlRisk(n.name) !== 'none').map((n) => n.name) : [label];
     const spoken = `${title} ${addressOf(nodes)} ${words}`.replace(NO_BANK_CARD, ' ');
     const keeps = buttons.length > 0 && buttons.every((b) => KEEPS_ORDER.test(b)) && !SHOP_SIGN.test(spoken);
-    const mayCost = (keeps || (buttons.length > 0 && buttons.every((b) => MAY_COST.test(b)))) && !saysHidden(inPage);
-    if (!priced && buttons.length && (mayCost || (buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)))) && (keeps || !MONEY_SIGN.test(spoken)) && !MONEY_LIKE.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
+    const mayCost = (keeps || (buttons.length > 0 && buttons.every((b) => MAY_COST.test(b) || BOOKS.test(b)))) && !saysHidden(inPage);
+    // The word for booking is no word for paying by itself there: what else the page says decides.
+    const besides = mayCost && !keeps ? inPage.filter((n) => !BOOKS.test(n.name)).map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' \n ').replace(/予約|预订|预约|預訂|預約|예약|बुक|आरक्ष\S*|احجز|\b(buch\w*|reserv\w*|réserv\w*|prenot\w*)/giu, ' ') : spoken;
+    const costs = OTHER_LANGUAGES.money.test(besides) || (mayCost && !keeps && FEES.test(spoken));
+    if (!priced && buttons.length && (mayCost || (buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)))) && (keeps || !MONEY_SIGN.test(spoken)) && !MONEY_LIKE.test(spoken) && !costs) {
       const held = inPage.filter((n) => HOLDS.test(n.role) && n.value !== 'off');
       // Said by whatever stands there, a chip or a link as well as a text: who it goes to, a file that goes with it, what it does.
       const goesTo = [...new Set(inPage.filter((n) => !HOLDS.test(n.role) && !isPage(n) && n.name && (GOES_TO.test(n.name) || ADDRESS.test(n.name) || (!TEXT.test(n.role) && FILE.test(n.name)) || (/^(toggle button|button)$/.test(n.role) && /^(on|pressed|true)$/i.test(n.value ?? '')) || statesHarm(n.name) || (mayCost && (!/button|link/.test(n.role) || (n !== at && mayBePrice(n)))))).map((n) => `${GOES_TO.test(n.name) ? '' : 'Says: '}${oneLine(mayCost && n.value && n.value !== n.name ? `${n.name} ${n.value}` : n.name)}`))];
