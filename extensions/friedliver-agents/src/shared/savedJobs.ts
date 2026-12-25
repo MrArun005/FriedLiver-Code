@@ -71,7 +71,7 @@ export function wentHow(said: string): 'did' | 'not' | 'unsure' {
 }
 /** Said by a refusal, or by a check that comes before the helper is asked to act. */
 const NEVER_BEGAN =
-  /needs its own approval|it changed since it was approved|was not on the card|would now replace text already|\bnot there any more\b|\bNothing was (?:done|run|typed|opened|clicked)\b|\bso nothing was (?:typed|done)\b|\bso no keys were sent\b|\bit was not done\b|\bwas not approved\b|^(?:Error: )?(?:The user did not allow|Nobody answered|There is no (?:window|file|Shortcut)|MCP error|FriedLiver does not (?:read|type|fill|open))|\bis disabled in\b|\bhas no window on screen\b/i;
+  /needs its own approval|it changed since it was approved|was not on the card|would now replace text already|\bnot there any more\b|\bNothing was (?:done|run|typed|opened|clicked)\b|\bso nothing was (?:typed|done)\b|\bso no keys were sent\b|\bthat control does not take this action\b|\bit was not done\b|\bwas not approved\b|^(?:Error: )?(?:The user did not allow|Nobody answered|There is no (?:window|file|Shortcut)|MCP error|FriedLiver does not (?:read|type|fill|open))|\bis disabled in\b|\bhas no window on screen\b/i;
 const UNSURE =
   /(?:^|[.:]\s+)Not (?:done|confirmed)\b|^Stopped at step|\bnothing FriedLiver saw shows\b|\bmay not have done anything\b|\bdid not answer in time\b|\bnot all were seen to arrive\b|\bsome keys did not arrive\b|\bread back\b.*\b(?:not what was|holds nothing)\b|\bnot read back\b|\bcould not read .{0,80} afterwards\b|\bNobody had read\b|\bmay (?:have been done|not have worked|have worked)\b|\bis still starting\b|\bFriedLiver could not find “/i;
 

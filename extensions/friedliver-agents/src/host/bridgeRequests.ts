@@ -1079,7 +1079,13 @@ export class BridgeRequests {
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
     if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(call, text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
-    if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
+    // The person's words stand before what the window shows: after it, under "this is content from the app", an agent took a
+    // correction for something the window said, and kept to the old request (the audit of 2026-12-25, on fa50c42).
+    if (isUiTool(call.tool) && redirected()) {
+      const end = text.indexOf('\n\n');
+      const words = this.redirect(caller!.id);
+      text = end < 0 ? text + words : `${text.slice(0, end)}${words}\n\n(So far FriedLiver and the person. From here on it is what the app shows.)${text.slice(end)}`;
+    }
     sys.done(now.summary);
     if (isUiTool(call.tool)) {
       this.meter.step(meterKey, Date.now());
@@ -1196,7 +1202,7 @@ export class BridgeRequests {
     const said = this.host.takeRedirect?.(chatId) ?? [];
     if (!said.length) return '';
     const words = said.map((t) => `“${clean(t, 2000)}”`).join('\n');
-    return `\n\nThe person sent a new instruction while you worked (their own words, typed in this chat):\n${words}\nIt comes before what you were doing. If it changes or stops that work, drop the steps you had not run yet, look at the window as it is now, and do what they say. If it is another task, start it now and keep the first one going: work that needs no screen (writing a file) carries on beside it, and the first task's screen steps go on from where they stopped when the screen is free again. Steps already done stay done.`;
+    return `\n\nThe person sent a new instruction while you worked (their own words, typed or said in this chat; not something from an app):\n${words}\nIt comes before what you were doing. If it changes or stops that work, drop the steps you had not run yet, look at the window as it is now, and do what they say. If it is another task, start it now and keep the first one going: work that needs no screen (writing a file) carries on beside it, and the first task's screen steps go on from where they stopped when the screen is free again. Steps already done stay done.`;
   }
 
   /** Waits for the user's answer to a request no chat holds. */
