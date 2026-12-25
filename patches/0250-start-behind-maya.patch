@@ -274,3 +274,37 @@ diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/v
  			});
  			mark('code/didCreateCodeWindow');
  
+diff --git a/src/vs/workbench/browser/parts/editor/editorParts.ts b/src/vs/workbench/browser/parts/editor/editorParts.ts
+--- a/src/vs/workbench/browser/parts/editor/editorParts.ts
++++ b/src/vs/workbench/browser/parts/editor/editorParts.ts
+@@ -461,13 +461,29 @@
+ 		this.whenRestoredPromise.complete();
+ 	}
+ 
++	/**
++	 * FriedLiver: started by Maya to work behind her (`--behind-maya`): windows of their own are neither opened again nor
++	 * remembered in this run. What she started stays unseen, and a card's window left by a crash does not come back without
++	 * its card; the person's own ones are there again at the next ordinary start.
++	 */
++	private get startedBehind(): boolean {
++		const configuration = (mainWindow as unknown as { vscode?: { context?: { configuration(): { 'behind-maya'?: boolean; isInitialStartup?: boolean } | undefined } } }).vscode?.context?.configuration();
++		return !!configuration?.['behind-maya'] && !!configuration.isInitialStartup;
++	}
++
+ 	private loadState(): IEditorPartsUIState | undefined {
++		if (this.startedBehind) {
++			return undefined;
++		}
++
+ 		return this.workspaceMemento[EditorParts.EDITOR_PARTS_UI_STATE_STORAGE_KEY];
+ 	}
+ 
+ 	protected override saveState(): void {
+ 		const state = this.createState();
+-		if (state.auxiliary.length === 0) {
++		if (this.startedBehind) {
++			// keep what an ordinary run left
++		} else if (state.auxiliary.length === 0) {
+ 			delete this.workspaceMemento[EditorParts.EDITOR_PARTS_UI_STATE_STORAGE_KEY];
+ 		} else {
+ 			this.workspaceMemento[EditorParts.EDITOR_PARTS_UI_STATE_STORAGE_KEY] = state;

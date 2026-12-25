@@ -21,8 +21,8 @@ echo '{"setupDone":true,"wakeWord":true,"wakeSensitivity":"high","accurateSpeech
 cat > "$HOME/data/User/settings.json" <<J
 {"friedliver.agents.claude.command":"$(command -v node)","friedliver.agents.claude.args":["$here/agent.mjs"],"friedliver.voice.agent":"claude","friedliver.system.enabled":true,"friedliver.system.appControl":"doit","security.workspace.trust.enabled":false,"update.mode":"none","telemetry.telemetryLevel":"off"}
 J
-export PAPER_MAIL_LOG=$HOME/sent.log ONLY_MAYA_LOG=$OUT/agent.log; : > "$PAPER_MAIL_LOG"; : > "$ONLY_MAYA_LOG"
-printf '[Desktop Entry]\nType=Application\nName=Paper Mail\nExec=/usr/bin/python3 %s/paper-mail.py\nTerminal=false\nCategories=Network;\n' "$here" > "$XDG_DATA_HOME/applications/paper-mail.desktop"
+PAPER_MAIL_LOG=$HOME/sent.log; export ONLY_MAYA_LOG=$OUT/agent.log; : > "$PAPER_MAIL_LOG"; : > "$ONLY_MAYA_LOG"
+printf '[Desktop Entry]\nType=Application\nName=Paper Mail\nExec=/usr/bin/python3 %s/paper-mail.py %s\nTerminal=false\nCategories=Network;\n' "$here" "$PAPER_MAIL_LOG" > "$XDG_DATA_HOME/applications/paper-mail.desktop"
 [ -z "$PYTHON_GI" ] || sed -i "s#/usr/bin/python3 #$PYTHON_GI #" "$XDG_DATA_HOME/applications/paper-mail.desktop"
 # The app as Maya starts it, with folders of its own; its files are where she looks for them, beside the program.
 ln -s "$APP/resources" "$HOME/bin/resources"

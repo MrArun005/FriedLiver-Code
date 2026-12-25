@@ -1,6 +1,7 @@
-# A mail app on paper for test/only-maya: two fields, a message and a Send button. Each press of it adds one line to PAPER_MAIL_LOG at
-# once, and its window answers a moment later, as a mail app that talks to its server. Nothing goes anywhere.
-import os, time
+# A mail app on paper for test/only-maya: two fields, a message and a Send button. Each press of it adds one line at once to
+# the file it was given (FriedLiver starts apps without its own environment), and its window answers a moment later, as a mail
+# app that talks to its server. Nothing goes anywhere.
+import sys, time
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
@@ -27,7 +28,7 @@ send = Gtk.Button(label="Send")
 
 
 def pressed(_):
-    with open(os.environ["PAPER_MAIL_LOG"], "a") as f:
+    with open(sys.argv[1], "a") as f:
         f.write("%d %s | %s\n" % (time.time() * 1000, fields["To"].get_text(), fields["Subject"].get_text()))
 
     def sent():
