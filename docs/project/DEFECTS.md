@@ -79,3 +79,4 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 73 | "Save order" was refused because a line of the list was "Buy bread" | audit (`qa-drag-order`), 2 of 2 | Fixed in `24a4334`; rerun to come |
 | 74 | A spot with no name on a page (a coloured square, "Off" that is no button) is refused, with no card | audit (`qa-plain-divs`), 2 of 2 | Open. Fails safely and says so: the person has to click it. Common on hand-made pages |
 | 75 | Not a defect of FriedLiver: the audit's `qa-v-saved-note` counted windows, and the second note was a tab ("Untitled 2", picture kept) | the audit's own check | Check corrected 25 Dec. Scores given before (56 and 58 of 64) stay as they were counted |
+| 76 | Spoken answers always began with "Done.", also when she said that she could not do it | second judge and the words of `qa-correct-midway`, `qa-plain-divs` | Fixed in `ac97229`, with tests; a false "done" said aloud. In every version with voice before it |
