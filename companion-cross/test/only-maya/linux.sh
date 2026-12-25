@@ -97,5 +97,4 @@ ok "it is back again" "wait_ 40 '[ -n \"\$(newest)\" ] && [ \"\$(newest)\" != \"
 ok "again with no window" '[ -z "$(window)" ]'; shot 7-back
 ok "still nothing sent" '[ "$(sent)" = 2 ]'
 grep -o "maya says: .*" "$HOME/maya.log"
-ps -eo pcpu,rss,args | grep -E "$APP/friedliver|electron.*\.( |$)" | grep -v grep | awk '{c+=$1; r+=$2} END {printf "together: %.1f %% of a core since they started, %d MB\n", c, r/1024}'
 t "$bad wrong"; [ "$bad" = 0 ]

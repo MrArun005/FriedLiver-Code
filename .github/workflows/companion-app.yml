@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel # this branch, for now: no arm64 Mac was to be had
     timeout-minutes: 20
     defaults:
       run:

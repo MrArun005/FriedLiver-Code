@@ -316,19 +316,20 @@ until you answered one: "This may already be done: at 14:03, …. Look there fir
 A window of its own is neither opened again nor remembered in a run Maya started, so a card's does not come back empty.
 
 **Measured** (2026-12-25, `companion-cross/test/only-maya/linux.sh`: a real build on CI's Linux, spoken clips through a
-virtual sound device, a scripted agent in the AI's place, one run, all right). FriedLiver listened 5.9 s after Maya's start, with no
-window. A note was written in Mousepad 3.5 s after the words. A send waited on the card; a spoken "yes" sent nothing; the click
-sent it once, after 0.2 s. Killed right after the next click, it was back in 3.8 s, said what may have gone through, sent
-nothing again, and the same send asked for again waited on a card that says so. Windows and the Mac (`behind-live.js`, no
-voice): listening after 4.7 s and 5.5 s, no window, no Dock icon, back after a kill in 3.9 s and 4.6 s. Maya and FriedLiver together took
-about 2.0 GB, and 30 to 36 % of a core over such a run.
+virtual sound device, a scripted agent in the AI's place; two runs, all right in both, the times of the second). FriedLiver
+listened 8.0 s after Maya's start, with no window. A note was written in Mousepad 4.1 s after the words. A send waited on the card; a
+spoken "yes" sent nothing; the click sent it once, after 0.2 s. Killed right after the next click, it was back in 4.4 s, said
+what may have gone through, sent nothing again, and the same send asked for again waited on a card that says so. Killed once more, a
+minute into that card, it came back with no window. Idle, the two together took 7 % of a core and 1054 MB (what their
+processes share counted once). Windows and the Mac (`behind-live.js`, no voice): listening after 4.7 s and 5.5 s, no window, no
+Dock icon, back after a kill in 3.9 s and 4.6 s.
 
 **Not there yet:**
 - A step an agent does by its own commands or its own tools (not FriedLiver's) is not written down.
 - The journal does not know whether the step worked, only that it was begun: Maya asks you to look.
 - The agent is not told by itself what was under way: it hears it when its step is refused or asked about.
 - One engine for each person, which editor windows join, and FriedLiver staying when its window is closed.
-- What it uses when idle is not measured apart, nor brought down: 2.0 GB is far more than it should be.
+- What it uses when idle is not brought down yet: 7 % of a core and 1 GB, on Linux.
 
 ## Privacy
 
