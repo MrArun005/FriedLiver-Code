@@ -58,9 +58,10 @@ function wakePromptBare(names) {
 
 /**
  * "Hey" as whisper base.en wrote it on CI's Linux runner: "Pay Maya." and "Pay Maya. Open the text editor." for "Hey
- * Maya, open the text editor and type hello" (run 50911116529, every play of that clip). Only what was seen is here.
+ * Maya, open the text editor and type hello" (run 50911116529, every play of that clip); "A Maya. Open the text editor."
+ * (run 51727952206, and 7 of 60 clips made anew the same way, 2026-12-25). Only what was seen is here.
  */
-const MISHEARD = ['pay'];
+const MISHEARD = ['pay', 'a'];
 
 /**
  * What whisper heard, { text, words }, with a misheard greeting put right ("Pay Maya. Open Notes." → "Hey Maya. Open

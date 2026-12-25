@@ -236,6 +236,8 @@ jobs:
           curl -fsSL -o "$voice/v.onnx.json" "$base/en_US-ljspeech-high.onnx.json"
           printf '%s  %s\n' 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a "$voice/v.onnx" 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 "$voice/v.onnx.json" | sha256sum -c
           printf '%s\n' 'Hey Maya, open the text editor and type hello.' | "$RUNNER_TEMP/piper/bin/python" -m piper -m "$voice/v.onnx" -c "$voice/v.onnx.json" --length-scale 1.1 --sentence-silence 0.35 -f "$RUNNER_TEMP/hey-maya.wav"
+          # Kept with what came of it: the voice says it a little differently each time, and about one in ten is hard to hear.
+          mkdir -p hey-maya && cp "$RUNNER_TEMP/hey-maya.wav" hey-maya/
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/hey-maya-linux.js "$RUNNER_TEMP/hey-maya.wav" maya_sink hey-maya'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
