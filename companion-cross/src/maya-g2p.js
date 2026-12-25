@@ -356,9 +356,24 @@ const SHORT_CLAUSE = 30;
 /** A greeting, then who speaks: "Hi, I'm…", "Hello, I am…", "Hi I'm…". Not "Hi, please open…". */
 const GREETING = /^(Hi|Hello|Hey),?\s+(?=(?:I'm|I’m|I am|my name)\b)/i;
 const GREETS = /^(?:Hi|Hello|Hey),$/i;
+/**
+ * The first piece of an answer is short, so that she begins soon: her sound takes about as long to make as to say on a
+ * small or busy computer, and nothing is heard before the first piece is whole. Cut where a voice may break off without
+ * a comma: before a joining word.
+ */
+const FIRST_LONG = 42;
+const FIRST_MIN = 18;
+function shortFirst(pieces) {
+  const at = pieces.findIndex((p) => !GREETS.test(p));
+  const first = pieces[at];
+  if (!first || first.length <= FIRST_LONG) return pieces;
+  const cuts = [...first.matchAll(/ (?=(?:and|but|or|so|because|which|that|while|when|with|from|into|is|are|was|were|has|have|in|on|at|for|to) )/g)].map((m) => m.index).filter((i) => i >= FIRST_MIN && first.length - i > 12);
+  const cut = cuts.find((i) => i <= FIRST_LONG);
+  return cut === undefined ? pieces : [...pieces.slice(0, at), first.slice(0, cut), first.slice(cut + 1), ...pieces.slice(at + 1)];
+}
 function chunks(lexicon, text) {
   const out = [];
-  for (const sentence of sentences(text)) {
+  for (const sentence of shortFirst(sentences(text))) {
     const ps = phonemize(lexicon, sentence);
     if (!ps) continue;
     if (GREETS.test(sentence)) { out.push({ text: sentence, phonemes: ps, greeting: true }); continue; }

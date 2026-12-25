@@ -518,11 +518,13 @@ export class VoiceRun {
       if (this.holding) {
         // "Yes" to a card: told where to click, and the wait stays.
         if (isSpokenYes(action.text) && this.cardWaiting()) continue;
-        if (!(this.deps.separateTasks?.() && this.cards.length && isStatusQuestion(action.text))) this.saidAfter(action.utterance);
-        else {
+        // A question about the work, or one named agent told to stop: neither waits, and the wait stays.
+        const named = this.deps.crew?.route(action.text, action.to ?? (action.utterance ? this.targets.get(action.utterance)?.name : undefined)).kind;
+        if (named === 'stop' || named === 'status' || (this.deps.separateTasks?.() && this.cards.length && isStatusQuestion(action.text))) {
           this.queue(() => this.act(action), 'aside');
           continue;
         }
+        this.saidAfter(action.utterance);
       }
       this.queue(() => this.act(action), 'work');
     }

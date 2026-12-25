@@ -48,14 +48,17 @@ final class SpeechListener {
             onError("Speech recognizer is not available right now")
             return
         }
+        // Never Apple's servers: without an on-device model for this language nothing is listened to (docs/VOICE.md, Privacy).
+        guard recognizer.supportsOnDeviceRecognition else {
+            onError("This Mac can't recognize speech on its own for your language yet: turn on Dictation once in System Settings › Keyboard")
+            return
+        }
         stop()
         lastTranscript = ""
         didFinish = false
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            req.requiresOnDeviceRecognition = true
-        }
+        req.requiresOnDeviceRecognition = true
         request = req
 
         let input = engine.inputNode

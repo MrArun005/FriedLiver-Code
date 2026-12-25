@@ -81,6 +81,7 @@ class VoiceLink {
           if (this.socket === socket) this.heard(r);
           // `got` is the link's own: it settles a typed line and is never shown.
           if (r.type === 'ready' && r.held) this.holding.set(link.address, { socket, on: true });
+          if (['stopped', 'done', 'error'].includes(r.type) && !r.working) this.holding.delete(link.address);
           if (r.type === 'held' && this.holding.has(link.address)) this.heldBy(link.address, r);
           else if (r.type !== 'got') this.onReply(r);
         }

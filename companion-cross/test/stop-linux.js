@@ -95,20 +95,30 @@ function speechStart(file) {
       say({ type: 'said', agent: 'ci', text });
       return wait(() => logged(at, /^maya: sound on/), 15_000);
     };
-    // 1. "Stop" over her, in turn by every voice; a task runs too, so the stop must reach FriedLiver.
+    // 1. "Stop", "cancel" and "wait" over her, in turn by every voice; a task runs too. held: when FriedLiver was told to
+    // begin no further step (its "hold", or the stop itself); taken: when the word was known for what it is.
+    const said = [...of('stop'), ...of('wait')];
+    const word = async (name, c, p, from) => {
+      const kind = c.kind;
+      const known = await wait(() => logged(from, kind === 'stop' ? /^ears: stop by/ : /^ears: wait by/), 6000);
+      if (kind === 'stop') await wait(() => since(from, 'stop'), 400);
+      const first = seen.find((m) => m.at >= from && (m.type === 'hold' || m.type === 'stop'));
+      const stop = since(from, 'stop');
+      const let_ = since(from, 'go');
+      const paused = log.find((e) => e.at >= from && /^maya: sound off/.test(e.l));
+      return { case: name, voice: c.voice, text: c.text, ok: !!known && !let_ && (kind === 'stop' ? !!stop : !!first && !stop), heldMs: first && first.at - p.wordEnd, takenMs: known && (kind === 'stop' && stop ? stop.at : known.at) - p.wordEnd, by: known && / by (\w+)/.exec(known.l)[1], ...(let_ ? { let: true } : {}), silentMs: paused && paused.at - p.wordEnd };
+    };
     for (let i = 0; i < n; i++) {
-      const c = of('stop')[(i * 5) % of('stop').length];
-      const at = Date.now();
+      const c = said[(i * 5) % said.length];
       say({ type: 'started', agent: 'Claude', text: 'x' });
       await sleep(300);
-      if (!(await began(LONG[i % LONG.length]))) { row({ case: 'stop over her', error: 'she did not speak' }); continue; }
-      await sleep(1500 + 130 * (k++ % 7));
-      const early = since(at, 'stop');
+      const asked = Date.now();
+      if (!(await began(LONG[i % LONG.length]))) { row({ case: 'over her', error: 'she did not speak' }); continue; }
+      const beganMs = Date.now() - asked;
+      await sleep(1000 + 130 * (k++ % 7));
+      const from = Date.now();
       const p = play(c);
-      const got = await wait(() => since(p.wordEnd - 400, 'stop'), 6000);
-      const silent = await wait(() => log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l)), 200);
-      const paused = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
-      row({ case: 'stop over her', fromVoiceMs: paused && paused.at - p.began, voice: c.voice, text: c.text, ok: !!got && !early, ...(early ? { early: true } : {}), silentMs: silent && silent.at - p.wordEnd, stopMs: got && got.at - p.wordEnd });
+      row({ ...(await word('over her', c, p, from)), beganMs });
       await p.over;
       await quietNow();
     }
@@ -124,7 +134,8 @@ function speechStart(file) {
     }
     // 3. Sentences that only hold the words, over her.
     for (let i = 0; i < n; i++) {
-      const c = of('none')[(i * 11) % of('none').length];
+      const others = of('none').filter((x) => !/^(stop|cancel|wait|hold)/i.test(x.text));
+      const c = others[(i * 11) % others.length];
       say({ type: 'started', agent: 'Claude', text: 'x' });
       await sleep(300);
       const at = Date.now();
@@ -139,18 +150,30 @@ function speechStart(file) {
       row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !!off && !back && !since(at, 'stop') && !since(at, 'hold') && !seen.some((m) => m.at >= at && m.type === 'final' && m.text), fromVoiceMs: off && off.at - p.began, sent: seen.filter((m) => m.at >= at && m.type === 'final' && m.text).map((m) => m.text) });
       await quietNow();
     }
-    // 4. A task at work, nobody talking: stop; and wait, then go on.
+    // 4. A task at work, nobody talking: the words; and after a wait, "go on".
     for (let i = 0; i < n; i++) {
       say({ type: 'started', agent: '', text: 'x' });
       await sleep(3500);
-      const kind = i % 2 ? 'wait' : 'stop';
-      const c = of(kind)[(i * 7) % of(kind).length];
+      const c = said[(i * 7 + 2) % said.length];
+      const from = Date.now();
       const p = play(c);
-      const got = await wait(() => since(p.wordEnd - 400, kind === 'wait' ? 'hold' : 'stop'), 4000);
-      const r = { case: `${kind}, a task at work`, voice: c.voice, text: c.text, ok: !!got, stopMs: got && got.at - p.wordEnd };
-      if (kind === 'wait' && got) { await sleep(3500); const g = of('go')[(i * 3) % of('go').length]; const q = play(g); const on = await wait(() => since(q.wordEnd - 400, 'go'), 4000); r.go = !!on; r.goVoice = g.voice; }
+      const r = await word('a task at work', c, p, from);
+      if (c.kind === 'wait' && r.ok) { await sleep(3500); const g = of('go')[(i * 3) % of('go').length]; const q = play(g); const on = await wait(() => since(q.wordEnd - 400, 'go'), 4000); r.go = !!on; r.goMs = on && on.at - q.wordEnd; r.goVoice = g.voice; }
       row(r);
       await quietNow();
+    }
+    // 5. Muted with the key: how soon the microphone for these words is closed, and that they do nothing then.
+    if (process.env.MUTE_KEY) {
+      say({ type: 'started', agent: '', text: 'x' });
+      await sleep(3000);
+      const at = Date.now();
+      spawn('xdotool', ['key', '--clearmodifiers', 'ctrl+alt+m']);
+      const off = await wait(() => logged(at, /^microphone: muted/), 4000);
+      const from = Date.now();
+      const p = play(of('stop')[0]);
+      await sleep(4000);
+      await p.over;
+      row({ case: 'muted', ok: !!off && !since(from, 'stop') && !since(from, 'hold') && !logged(from, /^ears: /), mutedMs: off && off.at - at, line: off && off.l });
     }
   } finally {
     app.kill();
@@ -163,6 +186,6 @@ function speechStart(file) {
   for (const name of [...new Set(rows.map((r) => r.case))]) {
     const some = rows.filter((r) => r.case === name);
     const times = (f) => { const a = some.map((r) => r[f]).filter(Number.isFinite); return a.length ? `, ${f} p50 ${pct(a, 0.5)} p95 ${pct(a, 0.95)} max ${Math.max(...a)}` : ''; };
-    console.log(`${name}: ${some.filter((r) => r.ok).length}/${some.length}${times('fromVoiceMs')}${times('silentMs')}${times('stopMs')}`);
+    console.log(`${name}: ${some.filter((r) => r.ok).length}/${some.length}${times('beganMs')}${times('silentMs')}${times('heldMs')}${times('takenMs')}${times('goMs')}`);
   }
 })().catch((err) => { console.error(err); process.exitCode = 1; });

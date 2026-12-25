@@ -173,7 +173,9 @@ class Maya {
     // 420 MB after a reply where the defaults held about 720 MB, at much the same speed after the first sentence.
     const opts = { executionProviders: ['cpu'], graphOptimizationLevel: 'basic', enableCpuMemArena: false };
     // At most 6 threads: on that laptop all 14 (efficiency cores too) made a reply in 0.83 of its playing time, 6 in 0.68.
-    opts.intraOpNumThreads = this.threads > 0 ? this.threads : Math.min(6, os.cpus().length);
+    // And at most half the cores: threads that wait for one another all wait for the busiest core. On 4 cores with 2 busy
+    // her first words took 8 to 10 s with 4 threads (docs/VOICE.md, "How soon she speaks").
+    opts.intraOpNumThreads = this.threads > 0 ? this.threads : Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)));
     // A file that does not match its checksum is the error to report, even when loading it failed too.
     const { session, failed } = await ort.InferenceSession.create(f.model, opts).then((s) => ({ session: s }), (e) => ({ failed: e }));
     if (checks) {

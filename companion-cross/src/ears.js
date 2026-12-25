@@ -51,7 +51,7 @@ const EDGES_MS = 400;
 const UNHEARD_MS = 250;
 /** The sound kept while she speaks, so that what was said over her is heard from its first word. */
 const RECENT_MS = 8000;
-/** A phrase the small recognizer (keywords.js) heard counts at once when it began this soon after the voice did… */
+/** A phrase the small recognizer (keywords.js) heard counts at once when it began this soon after the voice did, or after a pause in it… */
 const LEAD_MS = 600;
 /** …and nothing longer than "it" or "that" came after it. Else whisper hears the whole first, and the work waits for that. */
 const TAIL_MS = 300;
@@ -292,7 +292,7 @@ class ControlEars {
     if (this.st?.doubt && this.now() - this.st.doubt.at > DOUBT_MS) this.unsure(this.st);
     for (const ev of events) {
       if (ev.type === 'start') { this.startMs = ev.atMs - 60; this.lookedMs = this.startMs; }
-      else if (ev.type === 'resume') this.part++;
+      else if (ev.type === 'resume') { this.part++; this.st?.froms.push(ev.atMs - 20); }
       else if (ev.type === 'pause') { if (this.st) { this.st.pads.push(this.st.fed); this.st.fed += SETTLE_MS; } this.spot?.settle(SETTLE_MS); if (ep.speechEndMs - this.startMs >= WORD_MS) this.look(ep.audio(100), ep.nowMs - ep.speechEndMs, this.part); }
       else if (ev.type === 'end') {
         const long = ep.speechEndMs - this.startMs;
@@ -330,24 +330,28 @@ class ControlEars {
   /** The small recognizer hears each stretch from a little before its first sound. */
   spotFrom(ep, startMs) {
     const sound = Buffer.concat([...ep.kept, ep.pending]);
-    const st = (this.st = { startMs, spotMs: ep.nowMs - ep.keptBytes / BYTES_PER_MS, taken: null, doubt: null, over: false, fed: 0, pads: [] });
+    const st = (this.st = { startMs, spotMs: ep.nowMs - ep.keptBytes / BYTES_PER_MS, taken: null, doubt: null, over: false, fed: 0, pads: [], froms: [startMs] });
     if (!this.spot?.open((w) => { if (this.on) this.spotted(st, ep, w); })) return;
     this.feed(st, sound);
   }
 
   feed(st, pcm) { st.fed += pcm.length / BYTES_PER_MS; this.spot?.push(pcm); }
 
+  /** Whether a word there is the first of what was said, or the first after a pause ("Maya … stop"). */
+  opens(st, at) { return st.froms.some((from) => at > from - 150 && at - from <= LEAD_MS); }
+
   /** A moment in what the small recognizer heard, by the sound's own clock: without the quiet it was given to decide. */
-  when(st, ms) { return st.spotMs + ms - SETTLE_MS * st.pads.filter((at) => at < ms).length; }
+  when(st, ms) { return st.spotMs + ms - st.pads.reduce((n, at) => n + Math.max(0, Math.min(SETTLE_MS, ms - at)), 0); }
 
   /** The small recognizer heard one of its phrases in this stretch. */
   spotted(st, ep, w) {
     // Only with whisper is "go on" one: it lets something begin.
-    if (w.means === 'go') { st.go = this.when(st, w.firstMs) - st.startMs <= LEAD_MS; return; }
+    if (w.means === 'go') { st.go = this.opens(st, this.when(st, w.firstMs)); return; }
     if (st.taken === 'stop' || st.taken === w.means || !this.allowed()) return;
-    if (w.means === 'none') return; // "don't stop"
     const first = this.when(st, w.firstMs);
     const last = this.when(st, w.lastMs);
+    // "Don't stop": the "stop" in it, which one of its two looks may hear alone, is whisper's to judge.
+    if (w.means === 'none') { st.none = last; if (st.doubt && Math.abs(st.doubt.last - last) < 400) st.doubt.starts = false; return; }
     const sound = Buffer.concat(ep.kept);
     const to = this.now();
     if (sound.length && this.her) {
@@ -355,7 +359,7 @@ class ControlEars {
       if (whose.hers) { this.onDropped(`her own voice (${whose.alike})`, w.phrase); return; }
     }
     const was = st.doubt;
-    st.doubt = { means: w.means, phrase: w.phrase, at: was?.at ?? to, starts: first - st.startMs <= LEAD_MS, last };
+    st.doubt = { means: w.means, phrase: w.phrase, at: was?.at ?? to, starts: this.opens(st, first) && !(Math.abs((st.none ?? -Infinity) - last) < 400), last };
     if (!was) this.onPause();
     this.sure(st, ep);
   }

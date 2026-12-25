@@ -425,6 +425,10 @@ window.companion.onSpeak((words) => {
   // Said in full (a cut-off answer's end was dropped above): the Companion may listen for more.
   u.onstart = () => { if (speaking === u) window.companion.sound(true); };
   u.onend = () => { if (speaking === u) { speaking = null; window.companion.spoke(); } };
+  // Made on this computer, never by a voice that sends the words away.
+  const local = speechSynthesis.getVoices().filter((v) => v.localService);
+  const voice = local.find((v) => v.default) || local.find((v) => /^en/i.test(v.lang));
+  if (voice) u.voice = voice;
   speaking = u;
   speechSynthesis.speak(u);
 });

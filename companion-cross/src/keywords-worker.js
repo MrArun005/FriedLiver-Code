@@ -9,28 +9,36 @@ const port = process.parentPort;
 const send = port ? (m) => port.postMessage(m) : (m) => process.send(m);
 const dir = path.join(__dirname, 'keywords').replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
 let spotter = null;
-let now = null; // { id, stream }
+let now = null; // { id, streams }
+/**
+ * The model looks at 320 ms at a time, and a short word that falls badly across two looks is missed: 15 of 132 spoken clips.
+ * So each stretch is heard twice, the second time half a look later: 2 of 132 (docs/VOICE.md).
+ */
+const SHIFTS_MS = [0, 160];
 
 function end() {
-  now?.stream.free();
+  for (const s of now?.streams || []) s.free();
   now = null;
 }
 
 function take(m) {
   if (!m || typeof m !== 'object' || !spotter) return;
-  if (m.kind === 'open') { end(); now = { id: m.id, stream: spotter.createStream() }; return; }
+  if (m.kind === 'open') { end(); now = { id: m.id, streams: SHIFTS_MS.map((ms) => { const s = spotter.createStream(); if (ms) s.acceptWaveform(16000, new Float32Array(ms * 16)); return s; }) }; return; }
   if (!now || m.id !== now.id) return;
   if (m.kind === 'close') { end(); return; }
   if (m.kind !== 'sound') return;
-  now.stream.acceptWaveform(16000, m.samples);
-  while (spotter.isReady(now.stream)) {
-    spotter.decode(now.stream);
-    const r = spotter.getResult(now.stream);
-    if (!r.keyword) continue;
-    const cut = r.keyword.indexOf('_');
-    send({ kind: 'word', id: now.id, means: r.keyword.slice(0, cut), phrase: r.keyword.slice(cut + 1).replace(/_/g, ' '), firstMs: Math.round((r.timestamps[0] || 0) * 1000), lastMs: Math.round((r.timestamps[r.timestamps.length - 1] || 0) * 1000) });
-    spotter.reset(now.stream);
-  }
+  now.streams.forEach((stream, i) => {
+    stream.acceptWaveform(16000, m.samples);
+    while (spotter.isReady(stream)) {
+      spotter.decode(stream);
+      const r = spotter.getResult(stream);
+      if (!r.keyword) continue;
+      const cut = r.keyword.indexOf('_');
+      const ms = (t) => Math.round((t || 0) * 1000) - SHIFTS_MS[i];
+      send({ kind: 'word', id: now.id, means: r.keyword.slice(0, cut), phrase: r.keyword.slice(cut + 1).replace(/_/g, ' '), firstMs: ms(r.timestamps[0]), lastMs: ms(r.timestamps[r.timestamps.length - 1]) });
+      spotter.reset(stream);
+    }
+  });
 }
 
 try {
