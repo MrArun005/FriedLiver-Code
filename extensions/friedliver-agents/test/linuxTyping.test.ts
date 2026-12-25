@@ -370,38 +370,50 @@ describe.skipIf(!python)('a Return that moves the keyboard on to a password fiel
 });
 
 /** The helper's whole `type` into a field that held `before`, with the cursor at `at` (or [from, to] selected), and holds `after` once it was typed. */
-const typedInto = (before: string, at: number | [number, number], value: string, after: string) => {
-  const [a, b] = typeof at === 'number' ? [at, at] : at;
-  return py(`
+type Typing = { before: string; at: number | [number, number]; typed: string; after: string };
+type Typed = { ok?: boolean; held?: boolean; rewritten?: string; error?: string; typed?: number };
+/** Each case in a process of its own, forked from one that has the helper loaded: loading it for each took half a minute on a slow Mac. */
+const typedAll = (cases: readonly Typing[]) => py(`
 import io, contextlib, os
 ${THERE}
-sent = []
-class F:
-    def clear_cache_single(self): pass
-f = F()
-class K:
-    PASSWORD, mute = '', False
-    def __init__(self, pid, within=None): self.within = None
-class Text:
-    @staticmethod
-    def get_n_selections(e): return ${a === b ? 0 : 1}
-    @staticmethod
-    def get_selection(e, n): return type('R', (), {'start_offset': ${a}, 'end_offset': ${b}})
-    @staticmethod
-    def get_caret_offset(e): return ${a}
-h.Atspi = type('A', (), {'Text': Text, 'set_timeout': lambda *q: None})
-h.Keyboard, h.type_text, h.WORKER, h.MODE, h.ARRIVE_S = K, lambda *q: sent.append(q[0]), True, 'ui', 0.1
-h.ARGS, h.INPUT, h.read_stdin = ['type', str(os.getpid())], {'ui': ()}, lambda: ${JSON.stringify(value)}
-h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F(), None], lambda w: False
-h.bring_to_front, h.focused_in, h.is_secure, h.takes_text, h.has = lambda p, w: True, lambda g: f, lambda e: False, lambda e: True, lambda e, name, st=None: name == 'FOCUSED'
-h.text_of, h.picture, h.focused_pid = lambda e: ${JSON.stringify(after)} if sent else ${JSON.stringify(before)}, lambda w: None, lambda: os.getpid()
-said = io.StringIO()
-try:
-    with contextlib.redirect_stdout(said): h.ui_main()
-except h.Finished: pass
-print(json.dumps(json.loads(said.getvalue())))
-`) as { ok?: boolean; held?: boolean; rewritten?: string; error?: string; typed?: number };
-};
+def case(before, a, b, value, after):
+  sent = []
+  class F:
+      def clear_cache_single(self): pass
+  f = F()
+  class K:
+      PASSWORD, mute = '', False
+      def __init__(self, pid, within=None): self.within = None
+  class Text:
+      @staticmethod
+      def get_n_selections(e): return 0 if a == b else 1
+      @staticmethod
+      def get_selection(e, n): return type('R', (), {'start_offset': a, 'end_offset': b})
+      @staticmethod
+      def get_caret_offset(e): return a
+  h.Atspi = type('A', (), {'Text': Text, 'set_timeout': lambda *q: None})
+  h.Keyboard, h.type_text, h.WORKER, h.MODE, h.ARRIVE_S = K, lambda *q: sent.append(q[0]), True, 'ui', 0.1
+  h.ARGS, h.INPUT, h.read_stdin = ['type', str(os.getpid())], {'ui': ()}, lambda: value
+  h.front_window, h.window_title, h.atspi_app, h.roots, h.other_app_in_front = lambda p: 5, lambda w: '', lambda p: 1, lambda *q: [F(), None], lambda w: False
+  h.bring_to_front, h.focused_in, h.is_secure, h.takes_text, h.has = lambda p, w: True, lambda g: f, lambda e: False, lambda e: True, lambda e, name, st=None: name == 'FOCUSED'
+  h.text_of, h.picture, h.focused_pid = lambda e: after if sent else before, lambda w: None, lambda: os.getpid()
+  said = io.StringIO()
+  try:
+      with contextlib.redirect_stdout(said): h.ui_main()
+  except h.Finished: pass
+  return json.loads(said.getvalue())
+out = []
+for c in json.loads(${JSON.stringify(JSON.stringify(cases.map((c) => [c.before, ...(typeof c.at === 'number' ? [c.at, c.at] : c.at), c.typed, c.after])))}):
+  r, w = os.pipe()
+  if not os.fork():
+    try: os.write(w, json.dumps(case(*c)).encode())
+    finally: os._exit(0)
+  os.close(w)
+  with os.fdopen(r) as f: out.append(json.loads(f.read()))
+  os.wait()
+print(json.dumps(out))
+`) as Typed[];
+const typedInto = (before: string, at: number | [number, number], typed: string, after: string) => typedAll([{ before, at, typed, after }])[0];
 
 describe.skipIf(!python)('typed text read back on Linux', () => {
   it('a character that did not arrive is said, also where the field held the same text before', () => {
@@ -420,8 +432,10 @@ describe.skipIf(!python)('typed text read back on Linux', () => {
   });
 
   it('is judged by the same rule as on Windows and the Mac', () => {
-    for (const c of TYPED_CASES) {
-      const r = typedInto(c.before, c.at, c.typed, c.after);
+    const all = typedAll(TYPED_CASES);
+    expect(all).toHaveLength(TYPED_CASES.length);
+    for (const [i, c] of TYPED_CASES.entries()) {
+      const r = all[i];
       const is = r.error ? 'wrong' : r.rewritten ? 'rewritten' : r.held ? 'in' : '';
       expect(is, `${c.typed} in ${c.before}: ${c.after}`).toBe(c.is);
     }
