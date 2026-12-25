@@ -10,6 +10,10 @@ final class VoiceLinkClient {
     private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friedliver/companion")
 
     var onReply: (VoiceReply) -> Void = { _ in }
+    /// What the line of the reply being told says beside it (set before onReply).
+    private(set) var extra = VoiceExtra()
+    /// Whether an editor listens now.
+    var isOpen: Bool { fd >= 0 }
     private var fd: Int32 = -1
     private var connectedTo: VoiceLinkInfo?
     private let writes = DispatchQueue(label: "dev.friedliver.companion.voice-out")
@@ -180,7 +184,13 @@ final class VoiceLinkClient {
                 while let newline = buffer.firstIndex(of: 10) {
                     let line = String(decoding: buffer[..<newline], as: UTF8.self)
                     buffer.removeSubrange(...newline)
-                    if let reply = VoiceWire.reply(line) { DispatchQueue.main.async { self?.onReply(reply) } }
+                    if let reply = VoiceWire.reply(line) {
+                        let extra = VoiceWire.extra(line)
+                        DispatchQueue.main.async {
+                            self?.extra = extra
+                            self?.onReply(reply)
+                        }
+                    }
                 }
             }
             DispatchQueue.main.async { if self?.fd == sock { self?.close() } }

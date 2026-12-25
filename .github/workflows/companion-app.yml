@@ -4,10 +4,11 @@ name: Companion app
 # see that it stays up, and keeps the app as an artifact to download and try. Only when its files change.
 on:
   pull_request:
-    paths: ['companion-app/**', 'companion-cross/src/powers.js', '.github/workflows/companion-app.yml']
+    paths: ['companion-app/**', 'companion-cross/src/powers.js', 'companion-cross/keywords/**', '.github/workflows/companion-app.yml']
   push:
-    branches: [main]
-    paths: ['companion-app/**', 'companion-cross/src/powers.js', '.github/workflows/companion-app.yml']
+    # feat/a-plus-ears: while "stop" without her name is made for the Mac; to go when that branch is merged.
+    branches: [main, feat/a-plus-ears]
+    paths: ['companion-app/**', 'companion-cross/src/powers.js', 'companion-cross/keywords/**', '.github/workflows/companion-app.yml']
   workflow_dispatch:
 
 permissions:
@@ -28,13 +29,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The small recognizer for "stop" and "wait": its libraries (pinned, checked), then the tests run it over spoken clips.
+      - name: Fetch the small recognizer
+        run: scripts/fetch-keywords.sh
       - name: Tests
-        run: swift test
+        run: |
+          export KEYWORDS_LIB="$PWD/vendor/keywords" KEYWORDS_MODEL="$PWD/../companion-cross/keywords" KEYWORDS_CLIPS="$PWD/../companion-cross/test/fixtures/keywords"
+          swift test
       # whisper-cli for Wake Word › Accurate Speech, from whisper.cpp's pinned source; bundle.sh puts it in the app.
       - name: Build whisper.cpp
         run: ../companion-cross/scripts/build-whisper.sh
       - name: Build the app
         run: scripts/bundle.sh
+      # "Stop", "wait", "go on" and the mute control in the real app, with spoken clips in place of a microphone and a
+      # stand-in FriedLiver; and what the runner's own microphone gives. Not the room, a person or macOS's echo cancelling.
+      - name: Stop, wait and mute in the real app
+        run: scripts/ears-check.sh dist/Companion.app
       # The first launch (no settings): its setup window (Set Up Maya: "Hey Maya", no character to pick, the helper
       # hidden) shows by itself, is used through Accessibility as a person's clicks would (Show the Helper on and off,
       # then Done) where the runner allows it, the helper's look chosen in FriedLiver's setup is taken by itself without

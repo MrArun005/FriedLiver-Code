@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // With only the orb, the panel over the character never shows: the words and answers show in the orb's chip.
         voice.panelHidden = { [weak self] in self?.onlyMaya ?? false }
         voice.typeInstead = { [weak self] draft in self?.orb.openTypeBox(draft) }
+        voice.muted = { [weak self] in self?.wakeMuted ?? false }
         voice.wakeNames = { [weak self] in [self?.wakeName ?? Wake.defaultName] + (VoiceLinkClient.current()?.agents ?? []) }
         if UserDefaults.standard.bool(forKey: "accurateSpeech") { WhisperRunner.shared.prepare(progress: { _ in }, done: { _ in }) }
         // Maya's own voice, when it is already on this Mac (checked by SHA-256 first); nothing is downloaded here.
@@ -159,10 +160,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Play: talk now, no name needed (as the menu's Talk to FriedLiver); muted, it listens again first.
         orb.onListen = { [weak self] in
             guard let self else { return }
-            if !self.voice.isListening, self.wakeOn, self.wakeMuted { self.toggleWakeMute() }
+            if !self.voice.isListening, self.wakeMuted { self.toggleWakeMute() }
             self.recent.add("orb: listen")
             self.voice.toggle()
         }
+        orb.sound = { [weak self] in
+            guard let self, Orb.voiceOk(microphone: self.voiceAccess.microphone, speech: self.voiceAccess.speech) else { return .none }
+            return self.wakeMuted ? .muted : self.voice.isListening || self.wake.isOn || self.voice.ears.isOpen ? .open : .closed
+        }
+        orb.onMute = { [weak self] in self?.toggleWakeMute() }
         orb.onStop = { [weak self] in
             self?.voiceConversationActive = false
             self?.voice.stopAll()
@@ -204,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func orbInput() -> Orb.Input {
         Orb.Input(voiceOk: Orb.voiceOk(microphone: voiceAccess.microphone, speech: voiceAccess.speech), wakeOn: wakeOn, muted: wakeMuted,
                   hearing: voice.isListening, level: Double(voice.level), speaking: voice.isSpeaking, working: voice.working,
-                  name: wakeName, bare: false, tasks: agents.chats) // it says "Hey Maya"; her name alone wakes her too
+                  name: wakeName, bare: false, tasks: agents.chats, held: voice.held) // it says "Hey Maya"; her name alone wakes her too
     }
 
     /// The helper hidden (on): it goes (and the panel over it); shown (off): it comes back where it was. The wake word
@@ -356,15 +362,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !self.voice.isListening { self.listenForWake() }
         }
         listenForWake()
+        voice.ears.feedFromEnvironment(connect: { [weak self] in _ = self?.voice.link.connect() }, mute: { [weak self] in self?.toggleWakeMute() })
     }
 
-    /// One click (or ⌃⌥M): stop listening at once, or listen again. Turning the wake word off is under Wake Word.
+    /// The one control of the microphone, ⌃⌥M from any app, the menu or the orb: muted, every microphone of hers is closed at
+    /// once (her name, a request being heard, which is dropped, "stop" and "wait", and notes, which end).
     private func toggleWakeMute() {
         UserDefaults.standard.set(!wakeMuted, forKey: "wakeMuted")
         wake.stop()
+        if wakeMuted {
+            voice.mute()
+            if notes.isOn { notes.toggle() }
+        }
+        voice.updateEars()
         listenForWake()
-        guard wakeOn else { return }
-        character?.say(wakeMuted ? "Muted: I'm not listening for “\(Wake.phrase(wakeName))”. ⌃⌥M to listen again." : Wake.listeningLine(wakeName), sticky: true)
+        character?.say(wakeMuted ? "Microphone muted. ⌃⌥M, or the microphone on the orb, to hear again." : wakeOn ? Wake.listeningLine(wakeName) : "Microphone on again.", sticky: true)
     }
 
     private func setWakeSensitivity(_ s: WakeSensitivity) {
@@ -606,9 +618,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ])
     }
 
-    /// One click to mute or unmute, at the top of the menu while the wake word is on.
+    /// One click to mute or unmute, at the top of the menu.
     private func wakeMuteItem() -> NSMenuItem {
-        let item = action(wakeMuted ? "Unmute Wake Word" : "Mute Wake Word", symbol: wakeMuted ? "mic.slash" : "mic", help: "⌃⌥M from any app") { [weak self] in self?.toggleWakeMute() }
+        let item = action("Mute the Microphone", symbol: wakeMuted ? "mic.slash" : "mic", help: "⌃⌥M from any app") { [weak self] in self?.toggleWakeMute() }
         item.state = wakeMuted ? .on : .off
         return item
     }
@@ -817,7 +829,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
     private func characterActions() -> [NSMenuItem] {
         // The helper hidden: nothing to move or show; what is left is how she is called.
-        if onlyMaya { return [voiceShortcutItem(), wakeItem()] + (wakeOn ? [wakeMuteItem()] : []) + [appControlItem()] }
+        if onlyMaya { return [voiceShortcutItem(), wakeItem(), wakeMuteItem(), appControlItem()] }
         var items: [NSMenuItem] = []
         if character?.hasMove == true {
             let move = action("Do Its Move", symbol: "sparkles", help: "Play its move") { [weak self] in self?.character?.showMove() }
@@ -837,7 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring it out") { [weak self] in self?.character?.bringOut() })
         }
-        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), wakeItem()] + (wakeOn ? [wakeMuteItem()] : []) + [appControlItem(), .separator()]
+        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), wakeItem(), wakeMuteItem(), appControlItem(), .separator()]
     }
 
     /// How it behaves, as two ticks.

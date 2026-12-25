@@ -299,6 +299,60 @@ private final class OrbClose: NSView {
 }
 
 /// The type box's field: a press in it starts typing, the only time the panel takes the keyboard.
+/// The microphone at the orb's top right, always there: green while anything of hers hears, struck through on red while
+/// muted. A click mutes every microphone at once, or lets her hear again (AppDelegate.toggleWakeMute).
+private final class OrbMic: NSView {
+    var onClick: () -> Void = {}
+    var sound = OrbController.Sound.none {
+        didSet {
+            guard sound != oldValue else { return }
+            isHidden = sound == .none
+            needsDisplay = true
+            let says = sound == .muted ? "Microphone muted. Click to hear again (⌃⌥M)" : "\(sound == .open ? "Microphone on" : "Microphone closed until she needs it"). Click to mute (⌃⌥M)"
+            toolTip = says
+            setAccessibilityLabel(says)
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isHidden = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick() }
+    override func accessibilityPerformPress() -> Bool {
+        onClick()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let disc = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
+        (sound == .muted ? NSColor(rgb: 0xE5484D) : NSColor(rgb: 0x28292E, alpha: 0.95)).setFill()
+        disc.fill()
+        let ink = sound == .muted ? NSColor.white : sound == .open ? NSColor(rgb: OrbButton.mint) : NSColor(rgb: 0xB4B4BB)
+        ink.setStroke()
+        let x = bounds.midX, y = bounds.midY
+        let mic = NSBezierPath(roundedRect: NSRect(x: x - 1.6, y: y - 1, width: 3.2, height: 5.4), xRadius: 1.6, yRadius: 1.6)
+        mic.move(to: NSPoint(x: x - 3.2, y: y + 0.4))
+        mic.curve(to: NSPoint(x: x + 3.2, y: y + 0.4), controlPoint1: NSPoint(x: x - 3, y: y - 3.4), controlPoint2: NSPoint(x: x + 3, y: y - 3.4))
+        mic.move(to: NSPoint(x: x, y: y - 2.6))
+        mic.line(to: NSPoint(x: x, y: y - 4.6))
+        if sound == .muted {
+            mic.move(to: NSPoint(x: x - 4.4, y: y + 4.6))
+            mic.line(to: NSPoint(x: x + 4.4, y: y - 4.6))
+        }
+        mic.lineWidth = 1.2
+        mic.lineCapStyle = .round
+        mic.stroke()
+    }
+}
+
 private final class OrbField: NSTextField {
     var onPress: () -> Void = {}
 
@@ -452,6 +506,10 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     var onListen: () -> Void = {}
     /// The stop square and the ×.
     var onStop: () -> Void = {}
+    /// The microphone, all of it: what its button shows, and a click on it.
+    enum Sound { case none, open, closed, muted }
+    var sound: () -> Sound = { .none }
+    var onMute: () -> Void = {}
     /// Sent from the type box; `done(true)` once FriedLiver has the line, `done(false)` when it could not take it (the
     /// words then stay in the box).
     var onSend: (String, @escaping (Bool) -> Void) -> Void = { _, done in done(false) }
@@ -467,6 +525,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     private let panel: OrbKeyPanel
     private let content = NSView()
     private let orb = OrbButton(frame: NSRect(x: 0, y: 0, width: OrbButton.width, height: OrbButton.height))
+    private let mic = OrbMic(frame: NSRect(x: 0, y: 0, width: 17, height: 17))
     private let close = OrbClose(frame: NSRect(x: 0, y: 0, width: 15, height: 15))
     private let box = NSView()
     private let field = OrbField()
@@ -603,6 +662,8 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         close.onClick = { [weak self] in self?.stopNow() }
         close.isHidden = true
         content.addSubview(close)
+        mic.onClick = { [weak self] in self?.onMute() }
+        content.addSubview(mic)
 
         chip.alphaValue = 0
         chip.onClick = { [weak self] in self?.chipClicked() }
@@ -714,6 +775,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         let at = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
         var hover = [orb.frame]
         if !close.isHidden { hover.append(close.frame) }
+        if !mic.isHidden { hover.append(mic.frame) }
         if !box.isHidden { hover.append(NSRect(x: box.frame.minX, y: box.frame.minY, width: box.frame.width, height: orb.frame.minY - box.frame.minY)) }
         let onChip = chipTakes && chip.alphaValue > 0.5 && chip.frame.insetBy(dx: -1, dy: -1).contains(at)
         let onHer = hover.contains { $0.insetBy(dx: -1, dy: -1).contains(at) } || onChip || dragging
@@ -735,6 +797,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     }
 
     private func refresh() {
+        mic.sound = sound()
         // "Done" shows once she is idle again, for a moment (Orb.ackNow).
         var input = state()
         let acked = Orb.ackNow(ack, busy: Orb.view(input).busy, now: Date())
@@ -816,6 +879,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         orb.frame = NSRect(x: ((Orb.width - OrbButton.width) / 2).rounded(), y: top - OrbButton.height, width: OrbButton.width, height: OrbButton.height)
         box.setFrameOrigin(NSPoint(x: ((Orb.width - OrbController.boxWidth) / 2).rounded(), y: orb.frame.minY - 6 - OrbController.boxHeight))
         close.frame = NSRect(x: orb.frame.minX - 4, y: orb.frame.maxY + 4 - 15, width: 15, height: 15)
+        mic.frame = NSRect(x: orb.frame.maxX - 12, y: orb.frame.maxY + 5 - 17, width: 17, height: 17)
         let above = box.isHidden ? orb.frame.minY : box.frame.minY
         chip.frame = NSRect(x: ((Orb.width - chipSize.width) / 2).rounded(), y: above - 6 - chipSize.height, width: chipSize.width, height: chipSize.height)
         chip.arrange()

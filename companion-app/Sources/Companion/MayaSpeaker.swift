@@ -28,6 +28,9 @@ final class MayaSpeaker {
     private var onFinish: (() -> Void)?
     private var onFailed: (() -> Void)?
 
+    /// Each piece as it goes to the loudspeaker (its text, sound and rate), for the ears that listen for "stop" meanwhile.
+    var onPiece: (String, [Float], Int) -> Void = { _, _, _ in }
+
     private(set) var lexicon: MayaLexicon?
     private(set) var voice: [Float] = []
     private(set) var model: MayaModel?
@@ -86,6 +89,13 @@ final class MayaSpeaker {
         return g == generation
     }
 
+    /// Silent for a moment, because somebody speaks over her (`true`), and going on where she was.
+    func hold(_ on: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        guard talking else { return }
+        if on { node.pause() } else { node.play() }
+    }
+
     func stop() {
         lock.lock(); defer { lock.unlock() }
         silence()
@@ -118,15 +128,18 @@ final class MayaSpeaker {
         self.onFailed = onFailed
         let g = generation
         work.async { [weak self] in
+            var afterGreeting = false
             for piece in lexicon.chunks(text) {
                 guard let self, self.current(g) else { return }
                 let ids = MayaTokens.ids(piece.phonemes)
-                guard let samples = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1),
-                      !samples.isEmpty,
+                let made = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1)
+                let samples = MayaPause.trimmed(made ?? [], greeting: piece.greeting, afterGreeting: afterGreeting)
+                afterGreeting = piece.greeting
+                guard !samples.isEmpty,
                       let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
                 buffer.frameLength = AVAudioFrameCount(samples.count)
                 samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-                self.schedule(buffer, g)
+                self.schedule(buffer, g, piece.text, samples)
             }
             DispatchQueue.main.async { [weak self] in self?.step(g, played: false) }
         }
@@ -135,9 +148,10 @@ final class MayaSpeaker {
 
     /// A made piece to the player, unless its reply was stopped: looked at and scheduled on one lock, so it never lands
     /// in the next reply. The player's callback takes no lock itself: node.stop() may wait for it.
-    private func schedule(_ buffer: AVAudioPCMBuffer, _ g: Int) {
+    private func schedule(_ buffer: AVAudioPCMBuffer, _ g: Int, _ text: String, _ samples: [Float]) {
         lock.lock(); defer { lock.unlock() }
         guard g == generation else { return }
+        onPiece(text, samples, MayaFiles.rate)
         playback.scheduled()
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.step(g, played: true) }

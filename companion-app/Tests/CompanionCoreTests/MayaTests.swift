@@ -100,6 +100,21 @@ final class MayaTests: XCTestCase {
         XCTAssertEqual(pieces.map(\.phonemes), ["həlˈO wˈɜɹld.", "ˌɪz ɪt ɹˈɛd?"])
     }
 
+    func testAGreetingIsAPieceOfItsOwnAndTheFirstPieceIsShort() {
+        for t in ["Hi, I'm Maya.", "Hi, I am Maya.", "Hello, I'm Maya."] {
+            let pieces = lexicon.chunks(t)
+            XCTAssertEqual(pieces.map(\.greeting), [true, false], t)
+        }
+        for t in ["Hi, please open it.", "Hi.", "He said hi, I think."] { XCTAssertFalse(lexicon.chunks(t).contains { $0.greeting }, t) }
+        XCTAssertEqual(lexicon.chunks("The total of the five prices is four thousand two hundred and ten, and the sheet is saved as costs in your folder.").first?.text, "The total of the five prices")
+        XCTAssertEqual(lexicon.chunks("Done. The report is saved in your Documents folder.").map(\.text), ["Done.", "The report is saved in your Documents folder."])
+        // About a third of a second between the words, whatever quiet the model leaves around them.
+        let word = [Float](repeating: 0.2, count: 2400), quiet = [Float](repeating: 0, count: 12_000)
+        let hi = MayaPause.trimmed(quiet + word + quiet, greeting: true, afterGreeting: false)
+        let name = MayaPause.trimmed(quiet + word + quiet, greeting: false, afterGreeting: true)
+        XCTAssertEqual(hi.reversed().prefix { $0 == 0 }.count + name.prefix { $0 == 0 }.count, 350 * 24)
+    }
+
     func testThePinnedFilesAreTheOnesTheOtherCompanionsUse() {
         XCTAssertEqual(MayaFiles.commit, "1939ad2a8e416c0acfeecc08a694d14ef25f2231")
         XCTAssertEqual(MayaFiles.model.sha256, "ba4527a874b42b21e35f468c10d326fdff3c7fc8cac1f85e9eb6c0dfc35c334a")

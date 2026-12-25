@@ -114,6 +114,201 @@ final class VoiceController {
     /// The voice's loudness now, 0 to 1, while it listens (the orb swells with it).
     private(set) var level: Float = 0
 
+    // MARK: - "Stop" and "wait" without her name (ControlListener; the same rules as companion-cross/src/main.js)
+
+    let ears = ControlListener()
+    /// Muted: no microphone of hers is open (AppDelegate.toggleWakeMute).
+    var muted: () -> Bool = { false }
+    static var stopByVoice: Bool { UserDefaults.standard.object(forKey: "stopByVoice") as? Bool ?? true }
+    /// Work waits for the person's "go on".
+    private(set) var held = false
+    /// Held since then because a voice came, or a word that may be "stop" or "wait", before it is known what was said.
+    private var probing: Date?
+    /// What the person did not ask for aloud (that hold, and its end) is not told aloud either.
+    private var quietGo = false
+    private var editorHolds = false
+    private var waitedAt = Date.distantPast
+    /// The last request left at this time and the editor has not answered it yet: a stop must reach it too.
+    private var sentAt = Date.distantPast
+    private var hushed = false
+    /// "Go on" with no name counts this long after the "wait": later, it may be a television that says "Continue".
+    static let goSeconds: TimeInterval = 30
+    private var earsWatch: Timer?
+
+    /// Something voice started runs, waits, or is on its way: what "stop" is for.
+    private var taskRuns: Bool {
+        if link.isStarting { return Date().timeIntervalSince(sentAt) < 40 }
+        return link.isOpen && (held || running || Date().timeIntervalSince(sentAt) < 15)
+    }
+
+    private func setUpEars() {
+        ears.onEvent = { [weak self] in self?.eared($0) }
+        speaker.onBegin = { [weak self] in self?.ears.sheBegins() }
+        speaker.onPiece = { [weak self] text, samples, rate in self?.ears.sheSays(text, samples: samples, rate: rate) }
+        speaker.onSilenced = { [weak self] in
+            self?.hushed = false
+            self?.ears.sheStops()
+        }
+        ears.prepare { [weak self] why in if why != nil { self?.recent("stop words: small recognizer missing") } }
+        earsWatch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.updateEars() }
+    }
+
+    /// The microphone for these words is open only while she speaks or a task runs; muted, never.
+    func updateEars() {
+        let speaking = speaker.isSpeaking
+        let wanted = VoiceController.stopByVoice && !muted() && busy() == nil && (speaking || taskRuns)
+        // A request of the person's own is heard by its listener, which takes these words too (heard).
+        ears.setHeardElsewhere(isListening && !speaking && !(followUp && taskRuns))
+        if wanted { ears.open() } else if ears.isOpen {
+            ears.close()
+            if hushed { goOnSpeaking() }
+        }
+        // Whatever became of what was being heard: a hold the person did not ask for is not kept without a word.
+        if let probing, Date().timeIntervalSince(probing) > 6, !hushed, !isListening { askWait() }
+    }
+
+    private func eared(_ event: ControlListener.Event) {
+        switch event {
+        case .control(let c): controlSaid(c.means, heard: c.heard, byEars: true)
+        case .pause(let over):
+            if over {
+                hushed = true
+                speaker.hold(true)
+            }
+            probe()
+        case .resume(let over):
+            if over { goOnSpeaking() }
+            probed()
+        case .unsure: askWait()
+        case .words(let text): spokenOver(text)
+        case .failed(let why): recent("stop words: \(why)")
+        }
+    }
+
+    private func goOnSpeaking() {
+        guard hushed else { return }
+        hushed = false
+        speaker.hold(false)
+    }
+
+    /// Somebody may be saying "stop" or "wait": FriedLiver begins no further step until that is known. Nothing is said of it.
+    private func probe() {
+        guard !held, editorHolds, taskRuns else { return }
+        probing = Date()
+        held = true
+        link.send(VoiceWire.hold())
+    }
+
+    /// It was nothing of the kind: the work goes on.
+    private func probed() {
+        guard probing != nil else { return }
+        probing = nil
+        held = false
+        quietGo = true
+        link.send(VoiceWire.go())
+    }
+
+    /// Nobody can tell what was said: the work stays held, and the person is asked.
+    private func askWait() {
+        guard probing != nil else { return }
+        probing = nil
+        waitedAt = Date()
+        let text = "I heard you and I’m waiting. Say “go on”, or “stop”."
+        say(text)
+        if VoiceController.speaksReplies { speaker.speak(text, mayAsk: false) }
+    }
+
+    /// Other words over her: she stays silent. They are a request only when said to her by name.
+    private func spokenOver(_ text: String) {
+        recent("voice: spoken over")
+        speaker.stop()
+        let verdict = FollowUp.judge(text, confidence: nil, named: false, names: wakeNames(), bare: true, asked: false)
+        if verdict.send, ControlWords.named(text), !isListening, link.connect() {
+            probing = nil // the editor lets go of its hold with the new words
+            sentAt = Date()
+            return link.send(VoiceWire.ended(utterance: ids.make(), seq: 0, text: Wake.matchAny(text, names: wakeNames(), bare: true)?.rest ?? text, front: VoiceController.appInFront()))
+        }
+        if !text.isEmpty { say("Not sent: “\(ClipboardHistory.label(for: text, max: 40))”") }
+        askWait()
+    }
+
+    /// "Stop", "wait" or "go on" was said while she spoke or a task ran. It only ever ends, holds or lets go.
+    private func controlSaid(_ means: ControlWords.Means, heard: String, byEars: Bool) {
+        let speaking = speaker.isSpeaking, runs = taskRuns
+        guard means == .go ? held : speaking || runs else { return }
+        if means == .go, byEars, Date().timeIntervalSince(waitedAt) > VoiceController.goSeconds, !ControlWords.named(heard) {
+            return say("Still waiting: say “Maya, go on”, or “stop”.")
+        }
+        recent("voice: \(means.rawValue)")
+        speaker.stop()
+        if isListening, !byEars || speaking { dropListening() }
+        probing = nil
+        switch means {
+        case .go:
+            held = false
+            link.send(VoiceWire.go())
+        case .wait where runs:
+            waitedAt = Date()
+            // Said again: what was asked since the last one waits too.
+            if editorHolds { link.send(VoiceWire.hold()) } else { say("This FriedLiver can’t wait in the middle: say “stop” to stop it.") }
+        case .stop where runs:
+            held = false
+            sentAt = .distantPast
+            link.dropHeld()
+            running = false
+            working = false
+            if link.connect() { link.send(VoiceWire.stop()) }
+        default: listenOnInTalk()
+        }
+    }
+
+    /// What was being heard was only one of these words: it ends, and nothing of it is sent.
+    private func dropListening() {
+        guard let id = utterance else { return }
+        listener.cancel()
+        link.send(VoiceWire.cancel(utterance: id))
+        stopListening()
+        panel.hide()
+    }
+
+    /// The microphone is muted: what is being heard is dropped, and the ears close, at once.
+    func mute() {
+        dropListening()
+        talkUntil = .distantPast
+        updateEars()
+    }
+
+    /// What a reply changes for the ears; false: it is told to nobody (a hold nobody asked for in words, or its end).
+    private func earsHeard(_ reply: VoiceReply) -> Bool {
+        let extra = link.extra
+        switch reply {
+        case .ready:
+            editorHolds = extra.holds
+            if extra.held {
+                held = true
+                waitedAt = Date()
+            }
+            if extra.working { running = true }
+        case .started, .sent: sentAt = .distantPast
+        case .stopped, .done, .error:
+            sentAt = .distantPast
+            if !extra.working {
+                held = false
+                probing = nil
+            }
+        case .held(let on, _, _, _):
+            let quiet = on ? probing != nil : quietGo || probing != nil
+            held = on
+            if !on {
+                quietGo = false
+                probing = nil
+            }
+            return !quiet
+        default: break
+        }
+        return true
+    }
+
     init() {
         listener.onPartial = { [weak self] text in self?.heard(text, final: false) }
         listener.onFinal = { [weak self] text, named in self?.heard(text, final: true, named: named) }
@@ -132,6 +327,7 @@ final class VoiceController {
             if !ok { return self.problem("FriedLiver did not start: open it, then try again.") }
             if self.panel.isVisible { self.panel.setStatus(self.talkingTo) }
         }
+        setUpEars()
         panel.onClose = { [weak self] in self?.close() }
         panel.onType = { [weak self] text in
             self?.type(text) { [weak self] ok in
@@ -257,6 +453,11 @@ final class VoiceController {
     private func heard(_ heardText: String, final: Bool, named: Bool = false) {
         guard let id = utterance else { return }
         let text = prefix.isEmpty ? heardText : heardText.isEmpty ? prefix : "\(prefix) \(heardText)"
+        // "Stop", "wait", "go on" on their own while something runs: as the ears take them (not "Hey Pilot, stop").
+        if final, to == nil, let means = ControlWords.means(text, only: true), means == .go ? held : speaker.isSpeaking || taskRuns {
+            dropListening()
+            return controlSaid(means, heard: named ? "Maya, \(text)" : text, byEars: false)
+        }
         // The Companion's own commands are never sent as a request (the editor holds them back while they may be one).
         // "That's all", "thanks, bye": done talking; the name wakes it again.
         if final, Talk.ends(text) {
@@ -297,6 +498,7 @@ final class VoiceController {
         link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to, front: front) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
         seq += 1
         if final {
+            if !text.isEmpty { sentAt = Date() }
             let wasFollowUp = followUp
             stopListening()
             if text.isEmpty, wasFollowUp {
@@ -349,6 +551,9 @@ final class VoiceController {
         stoppedAt = Date()
         recent("orb: stop")
         speaker.stop()
+        held = false
+        probing = nil
+        sentAt = .distantPast
         if isListening { close() }
         link.dropHeld() // after close(): its cancel is held too while FriedLiver starts
         talkUntil = .distantPast
@@ -485,6 +690,8 @@ final class VoiceController {
     }
 
     private func speak(_ reply: VoiceReply) {
+        // What was already done comes next, as an answer.
+        if reply == .stopped, link.extra.telling { return }
         guard VoiceController.speaksReplies, let words = VoiceWire.spoken(reply) else { return }
         if isListening {
             // Listening for more in a conversation, nothing said yet: the mic pauses for the answer, then listens
@@ -498,12 +705,13 @@ final class VoiceController {
     }
 
     private func replied(_ reply: VoiceReply) {
+        guard earsHeard(reply) else { return }
         // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
         if VoiceWire.spoken(reply) != nil {
             if case .said(_, let text) = reply { lastReplyAsked = FollowUp.asks(text) } else { lastReplyAsked = false }
         }
         speak(reply)
-        running = VoiceSession.running(running, after: reply)
+        running = VoiceSession.running(running, after: reply) || (link.extra.working && running)
         let ran = working
         working = Orb.workingAfter(working, reply: reply)
         onReplied(reply, ran)

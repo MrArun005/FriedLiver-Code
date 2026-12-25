@@ -56,6 +56,9 @@ public enum VoiceReply: Equatable {
     /// `into`: "turn" (into the running request), "queue" (right after it) or "next" (the chat's next turn).
     case sent(text: String, into: String)
     case stopped
+    /// Work waits for the person's "go on" (`on`; `running`: a step had begun and still ends), or goes on. Not `on`: `nothing`
+    /// ran to be held, or what was held is `over`.
+    case held(on: Bool, running: Bool = false, nothing: Bool = false, over: Bool = false)
     /// The voice chat's turn ended and nothing more runs: the session shortcut starts a new request again.
     case done
     /// An answer in words from a named agent ("Hey Scout, how's it going?"), or who just stopped.
@@ -65,6 +68,18 @@ public enum VoiceReply: Equatable {
     case notesWorking(id: String, agent: String)
     case notes(id: String, partial: Bool, markdown: String)
     case notesError(id: String, message: String)
+}
+
+/// What a line from the editor says beside the reply itself (its shared/voice.ts VoiceOut).
+public struct VoiceExtra: Equatable {
+    /// Other work voice started goes on after this `stopped` or `error`; on `ready`: some runs.
+    public var working = false
+    /// On `ready`: this editor knows `hold` and `go`, and whether a "wait" holds its work now.
+    public var holds = false
+    public var held = false
+    /// On `stopped`: what was already done comes next, as `said`.
+    public var telling = false
+    public init() {}
 }
 
 public enum VoiceWire {
@@ -110,6 +125,9 @@ public enum VoiceWire {
     public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
     /// The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does.
     public static func stop() -> String { line(["type": "stop"]) }
+    /// "Wait" and "go on": no new step begins until then. Neither starts, answers or allows anything.
+    public static func hold() -> String { line(["type": "hold"]) }
+    public static func go() -> String { line(["type": "go"]) }
     /// A call's transcript (text only), for the editor's agent to make notes of.
     public static func notes(id: String, partial: Bool, started: Date, ended: Date, segments: [NotesSegment]) -> String {
         let ms = { (d: Date) in Int((d.timeIntervalSince1970 * 1000).rounded()) }
@@ -143,11 +161,22 @@ public enum VoiceWire {
             let into = o["into"] as? String ?? ""
             return ["turn", "queue", "next"].contains(into) ? .sent(text: text("text"), into: into) : nil
         case "stopped": return .stopped
+        case "held": return .held(on: o["on"] as? Bool == true, running: o["running"] as? Bool == true, nothing: o["nothing"] as? Bool == true, over: o["over"] as? Bool == true)
         case "done": return .done
         case "said": return .said(agent: String(text("agent").prefix(30)), text: String(text("text").prefix(300)))
         case "error": return .error(String(text("message").prefix(300)))
         default: return nil
         }
+    }
+
+    public static func extra(_ line: String) -> VoiceExtra {
+        var e = VoiceExtra()
+        guard line.utf8.count <= 16 * 1024, let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { return e }
+        e.working = o["working"] as? Bool == true
+        e.holds = o["holds"] as? Bool == true
+        e.held = o["held"] as? Bool == true
+        e.telling = o["telling"] as? Bool == true
+        return e
     }
 
     /// The line the bubble shows for a reply.
@@ -157,6 +186,8 @@ public enum VoiceWire {
         case .started(let agent, let text): return "\(agent.isEmpty ? "The agent" : agent) is on it: \(ClipboardHistory.label(for: text, max: 60))"
         case .sent(_, let into): return into == "turn" ? "Added to the running request" : into == "queue" ? "Comes right after this step" : "Sent"
         case .stopped: return "Stopped"
+        case .held(let on, let running, let nothing, let over):
+            return on ? (running ? "Waiting after this step: say “go on”, or “stop”" : "Waiting: say “go on”, or “stop”") : nothing ? "Nothing is running" : over ? "It ended while waiting" : "Going on"
         case .done: return "Done"
         case .said(_, let text): return text
         case .error(let message): return message.isEmpty ? "FriedLiver could not take that" : message
@@ -172,6 +203,7 @@ public enum VoiceWire {
         switch reply {
         case .started(let agent, _): return "\(agent.isEmpty ? "On it" : "\(agent) is on it")."
         case .stopped: return "Stopped."
+        case .held(let on, let running, let nothing, let over): return on ? (running ? "Waiting, once this step has ended." : "Waiting.") : nothing ? "Nothing is running." : over ? nil : "Going on."
         case .said(_, let text): return text.isEmpty ? nil : String(clean(text).prefix(300))
         case .error: return say(reply)
         case .notes(_, let partial, _): return partial ? nil : "Notes ready."

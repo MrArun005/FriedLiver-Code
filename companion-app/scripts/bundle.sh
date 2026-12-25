@@ -30,6 +30,13 @@ if [ -x ../companion-cross/vendor/whisper/whisper-cli ]; then
   mkdir -p "$app/Contents/Resources/whisper"
   cp ../companion-cross/vendor/whisper/whisper-cli ../companion-cross/vendor/whisper/LICENSE.txt ../companion-cross/vendor/whisper/SOURCE.txt "$app/Contents/Resources/whisper/"
 fi
+# The small recognizer for "stop" and "wait" (scripts/fetch-keywords.sh), with the model the other Companions use.
+if [ -f vendor/keywords/libsherpa-onnx-c-api.dylib ]; then
+  mkdir -p "$app/Contents/Resources/keywords"
+  cp vendor/keywords/* ../companion-cross/keywords/* "$app/Contents/Resources/keywords/"
+else
+  echo "warning: no small recognizer for stop and wait in this build (scripts/fetch-keywords.sh)" >&2
+fi
 if [ -n "$version" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
 fi
@@ -39,9 +46,11 @@ if [ -n "$identity" ]; then
   args=(--force --sign "$identity" --timestamp=none --identifier dev.friedliver.companion)
   if [ -n "${MACOS_SIGN_KEYCHAIN:-}" ]; then args+=(--keychain "$MACOS_SIGN_KEYCHAIN"); fi
   [ -x "$app/Contents/Resources/whisper/whisper-cli" ] && codesign "${args[@]}" "$app/Contents/Resources/whisper/whisper-cli"
+  for lib in "$app"/Contents/Resources/keywords/*.dylib; do [ -f "$lib" ] && codesign "${args[@]}" "$lib"; done
   codesign "${args[@]}" "$app"
 else
   [ -x "$app/Contents/Resources/whisper/whisper-cli" ] && codesign --force --sign - "$app/Contents/Resources/whisper/whisper-cli"
+  for lib in "$app"/Contents/Resources/keywords/*.dylib; do [ -f "$lib" ] && codesign --force --sign - "$lib"; done
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict "$app"

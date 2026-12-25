@@ -251,4 +251,42 @@ public enum MayaText {
         }
         return out
     }
+
+    static func greets(_ s: String) -> Bool { s.range(of: "^(?:Hi|Hello|Hey),$", options: [.regularExpression, .caseInsensitive]) != nil }
+
+    /// "Hi, I'm Maya.": the greeting is a piece of its own, with a clear pause after it (maya-g2p.js GREETING). Not "Hi, please open…".
+    static func greeted(_ sentences: [String]) -> [String] {
+        sentences.flatMap { s -> [String] in
+            guard let r = s.range(of: "^(?:Hi|Hello|Hey),?\\s+(?=(?:I'm|I\u{2019}m|I am|my name)\\b)", options: [.regularExpression, .caseInsensitive]) else { return [s] }
+            let word = s[r].trimmingCharacters(in: CharacterSet(charactersIn: ", ").union(.whitespaces))
+            return ["\(word),", String(s[r.upperBound...])]
+        }
+    }
+
+    /// The first piece of an answer is short, so that she begins soon: nothing is heard before it is whole (maya-g2p.js
+    /// shortFirst). Cut where a voice may break off without a comma: before a joining word.
+    static func shortFirst(_ pieces: [String]) -> [String] {
+        guard let at = pieces.firstIndex(where: { !greets($0) }), pieces[at].utf16.count > 42 else { return pieces }
+        let first = pieces[at] as NSString
+        let joins = try! NSRegularExpression(pattern: " (?=(?:and|but|or|so|because|which|that|while|when|with|from|into|is|are|was|were|has|have|in|on|at|for|to) )")
+        guard let cut = joins.matches(in: first as String, range: NSRange(location: 0, length: first.length)).map(\.range.location)
+            .first(where: { $0 >= 18 && first.length - $0 > 12 }), cut <= 42 else { return pieces }
+        return pieces[..<at] + [first.substring(to: cut), first.substring(from: cut + 1)] + pieces[(at + 1)...]
+    }
+}
+
+/// The pause between "Hi," and "I'm Maya", which play one right after the other: the silence left at the end of the one
+/// and the start of the other (maya.js trimmed, GREETING_MS).
+public enum MayaPause {
+    public static let ms = 350
+    static let silent: Float = 0.004
+
+    /// The sound of a piece with what is left of its own quiet: 100 ms after a greeting, the rest before the piece after it.
+    public static func trimmed(_ samples: [Float], greeting: Bool, afterGreeting: Bool) -> [Float] {
+        guard greeting || afterGreeting, let first = samples.firstIndex(where: { abs($0) >= silent }), let last = samples.lastIndex(where: { abs($0) >= silent }) else { return samples }
+        let perMs = MayaFiles.rate / 1000
+        let from = afterGreeting ? max(0, first - (ms - 100) * perMs) : 0
+        let to = greeting ? min(samples.count, last + 1 + 100 * perMs) : samples.count
+        return Array(samples[from..<to])
+    }
 }

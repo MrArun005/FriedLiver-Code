@@ -75,7 +75,7 @@ final class MayaRuntimeTests: XCTestCase {
         XCTAssertEqual(MayaFeeds.inputNames, ["input_ids", "style", "speed"])
         XCTAssertEqual(MayaFeeds.outputName, "waveform")
         XCTAssertEqual(MayaFeeds.threads(cores: 14), 6)
-        XCTAssertEqual(MayaFeeds.threads(cores: 4), 4)
+        XCTAssertEqual(MayaFeeds.threads(cores: 4), 2, "half: threads that wait for one another all wait for the busiest core")
         XCTAssertEqual(MayaFeeds.threads(cores: 0), 1)
     }
 

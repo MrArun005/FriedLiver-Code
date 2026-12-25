@@ -8,7 +8,9 @@ let package = Package(
     name: "Companion",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "CompanionCore"),
+        // The small recognizer for "stop" and "wait": what is called of its library (Sources/CSherpa).
+        .target(name: "CSherpa"),
+        .target(name: "CompanionCore", dependencies: ["CSherpa"]),
         .executableTarget(name: "Companion", dependencies: ["CompanionCore"]),
         .testTarget(name: "CompanionCoreTests", dependencies: ["CompanionCore"]),
     ]

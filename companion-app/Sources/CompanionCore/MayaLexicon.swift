@@ -290,15 +290,21 @@ public final class MayaLexicon {
     }
 
     /// A piece Maya says: the sentence it comes from and its phonemes.
-    public struct Piece: Equatable { public let text: String; public let phonemes: String }
+    public struct Piece: Equatable {
+        public let text: String
+        public let phonemes: String
+        /// "Hi," before who speaks: a clear pause follows it (MayaPause).
+        public var greeting = false
+    }
 
     /// The pieces of a reply, in order: sentences, a long one cut at a comma, then a space (maya-g2p.js chunks).
     public func chunks(_ text: String) -> [Piece] {
         var out: [Piece] = []
         let max = MayaLexicon.maxPhonemes
-        for sentence in MayaText.sentences(text) {
+        for sentence in MayaText.shortFirst(MayaText.greeted(MayaText.sentences(text))) {
             let ps = phonemize(sentence)
             if ps.isEmpty { continue }
+            if MayaText.greets(sentence) { out.append(Piece(text: sentence, phonemes: ps, greeting: true)); continue }
             var rest = Array(ps.unicodeScalars)
             if rest.count <= max { out.append(Piece(text: sentence, phonemes: ps)); continue }
             func str(_ a: ArraySlice<Unicode.Scalar>) -> String {
