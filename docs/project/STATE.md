@@ -1,8 +1,22 @@
 # Project state
 
-Updated 2026-12-24, 07:44 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-25, 09:55 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
-## Now
+## Now, 25 December
+
+- **Phase A: `37ab1b5` is frozen** (`frozen/phase-a-37ab1b5`). On this machine 6,671 unit tests and the real-Chrome suite (27) pass.
+  The reviewer's rounds 38 to 45 ended with one point, fixed in it, and no need to see it again. **Still to come:** Windows,
+  Linux and Mac on this commit (run 51723037732), the 100 tasks (`phK`, running), the owner's MacBook, the blind test.
+- **Not passed before it:** `581192d` failed one test on Apple silicon (defect 56); `370cc97` failed on Windows and the Intel Mac
+  because of two tests, which `37ab1b5` corrects.
+- **Phase B** (`speed/b-execution`, `4bffe73`): reviewed in round 43, its two points fixed. No gain in whole tasks is shown.
+- **Phase C** (`speed/c-ai-overhead`, `674aa13`): the kept yes is accepted for Linux by round 46 after one more fix. A, B and C are
+  being joined on `integrate/abc`.
+- **Phase A+** (`feat/a-plus-ears`, `5224fde`): not ready by round 41. What it must pass: [A-PLUS-REQUIREMENTS.md](A-PLUS-REQUIREMENTS.md).
+- **Measurements on Linux were made as root**, where Nautilus sleeps 7 s before its window (defect 67).
+- Nothing is merged or released.
+
+## Before, to 24 December
 
 - **Phase A, step A.1 (risk decisions): open.** The work is on `feat/hears-and-finds`; the reviewed commit is `8b8a4aa`.
   The independent reviewer cleared the safety gate on it. It closes only when every platform passes on one commit; then
