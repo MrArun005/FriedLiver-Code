@@ -60,6 +60,7 @@ const INSTRUCTIONS = {
     '(an app that draws its own interface: a canvas, a game, a remote desktop), read it again with ocr: true, which reads the text on ' +
     'this computer and still gives you text. Take a window\'s screenshot only to see what words cannot say (a drawing, a picture, ' +
     'colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  asks: 'The user is asked to allow a system_* step first, where their settings do not already. On Linux these tools need FriedLiver\'s Linux helper, and in a Wayland session only listing apps and reading and pressing their controls work.',
   // Where text cannot be read from a picture (Linux): not offered, so not tried and refused (15 times in 100 tasks).
   seeNoOcr:
     'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
@@ -91,7 +92,7 @@ export function instructionsFor(tools: readonly { name: string }[], livePanel = 
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
   const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
   const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -358,7 +359,8 @@ function withPlainIds(raw: unknown): unknown {
 }
 
 function systemTools() {
-  const ASKS = ' The user is asked to allow it first. On Linux it needs FriedLiver\'s Linux helper; in a Wayland session only listing apps and reading and pressing their controls work.';
+  // Said once, in the instructions (INSTRUCTIONS.asks): in fifteen descriptions it was sent again with every model step.
+  const ASKS = '';
   const NAME = { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name };
   const WINDOW = { type: 'integer', minimum: 1, maximum: 0x7fffffff, description: 'A window id from system_apps.' };
   // No top-level oneOf (Claude's API refuses it): "exactly one of" is in the words and checked by parseCall.
