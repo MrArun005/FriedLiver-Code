@@ -121,16 +121,26 @@ export function askLine(reply: string): string | undefined {
   return sentences.length > 1 ? `${cutAt(sentences[0], 160)} ${question}` : question;
 }
 
+/** A sentence that says that something was not done, could not be, or is left: never said after "Done.". */
+const NOT_DONE =
+  /\b(not|cannot|unable|fail(s|ed|ure)?|refused?|stopped|blocked|never|nothing|unchanged|instead|unfinished|still (needs?|open|off|on|to)|left (for|to) (you|do)|needs? you|your turn|only you)\b|n['’]t\b|^\W*(no|sorry|unfortunately)\b|\b(nicht|kein\w*|leider|konnte|ne|n['’]\w+ pas|pas|impossible|não|nao|nada|non|nessun\w*|no (pude|se|he|hay|puedo)|niet|geen|nie|не|değil)\b|नहीं|न हो|ません|できな|なかった|没有|没能|无法|不能|未能|안 |못|없|لم |لا |تعذر/iu;
+/** An answer to FriedLiver or a nod, not what became of the task. */
+const NOD = /^(understood|ok(ay)?|got it|sure|right|all right|yes|you['’]re right|thanks?( you)?|done)\W*$/i;
+
 /**
- * What is said when a voice request is done: "Done." and the first sentence of the agent's answer, without its
- * Markdown, code or links, at most about 160 characters; just "Done." when the answer is code or nothing.
+ * What is said when a voice request has ended: "Done." and the first sentence of the agent's answer, without its
+ * Markdown, code or links, at most about 160 characters; just "Done." when the answer is code or nothing. Where the
+ * answer says early that something was not done, that is said, and no "Done.": "I couldn't set the lamp."
  */
 export function doneLine(reply: string): string {
   const flat = spokenProse(reply);
-  if (!/[a-z]/i.test(flat)) return 'Done.';
-  const first = /^.+?[.!?](?=\s|$)/.exec(flat)?.[0] ?? flat;
-  const cut = first.length > 160 ? `${first.slice(0, 159).replace(/\s+\S*$/, '')}…` : first;
-  return `Done. ${cut}`;
+  if (!/\p{L}/u.test(flat)) return 'Done.';
+  const all = flat.split(/(?<=[.!?。！？।]["”’)]?)\s+|(?<=[。！？])/).map((s) => s.trim()).filter(Boolean);
+  const said = all.filter((s) => !NOD.test(s));
+  const [first] = said.length ? said : all;
+  if (NOT_DONE.test(first)) return cutAt(first, 160);
+  const but = said.slice(1, 4).find((s) => NOT_DONE.test(s) && !OFFER.test(s));
+  return but ? `${cutAt(first, 160)} ${cutAt(but, 160)}` : `Done. ${cutAt(first, 160)}`;
 }
 
 /** One line from the Companion, checked: anything else is null and ignored. */
