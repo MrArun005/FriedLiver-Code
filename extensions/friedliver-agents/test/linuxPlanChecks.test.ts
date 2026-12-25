@@ -96,6 +96,110 @@ describe('a plan on Linux', () => {
     expect(await (await same.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [wait] })).run(same.signal)).toMatch(/^Done: all 1 steps in Calc\.\n/);
   });
 
+  // LibreCAD's Save box, 3 of 3 in the benchmark's traces: still up at the check's first look, gone at its next. The
+  // plan was refused with "Nothing was done" though the drawing was saved, and the agent went to look for it.
+  it('tells a step as done where its window closes while it is checked', async () => {
+    const run = async (title: string, then: object[] = [], how: 'expect' | 'wait' = 'expect', open = true) => {
+      let looks = 0;
+      const d = desk(keys(), {
+        answer: (cmd, e) => {
+          if (cmd !== 'read' || !d.state.pressed.length) return undefined;
+          if (e.env?.FL_UI_WINDOW === '50') return ++looks > 1 ? { trusted: true, error: 'window-gone' } : { trusted: true, title: 'Save As', window: '50', windows: ['50'], nodes: [{ id: '0.1', role: 'button', name: 'One' }] };
+          return open ? { trusted: true, title: 'plate.dxf - Calc', window: '51', windows: ['51'], nodes: [{ id: '0.1', role: 'button', name: 'One' }] } : { trusted: true, error: 'no-window' };
+        },
+      });
+      await d.read();
+      const press = { do: 'press', id: '0.1', effect: 'reversible' };
+      const steps = [...(how === 'expect' ? [{ ...press, expect: { title } }] : [press, { do: 'wait', ms: 900, expect: { title } }]), ...then];
+      const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps } as never)).run(d.signal);
+      return { said, pressed: d.state.pressed };
+    };
+    const saved = await run('plate');
+    expect(saved.said).toMatch(/^Done: all 1 steps in Calc\. The window they were in closed\./);
+    expect(saved.said).toContain('plate.dxf');
+    expect((await run('plate', [], 'wait')).said).toMatch(/^Done: all 2 steps in Calc\. The window they were in closed\./);
+    // Not what was expected, or no window left to look at: the step was done all the same, and is not said not to be.
+    for (const other of [await run('other'), await run('plate', [], 'expect', false)]) {
+      expect(other.said).toMatch(/^Stopped at step 1 of 1: after “Press button “One”/);
+      expect(other.said).not.toContain('Nothing was done');
+      expect(other.pressed).toEqual(['One']);
+    }
+    // A step after it was meant for the window that closed: never done in the app's other one.
+    for (const how of ['expect', 'wait'] as const) {
+      const more = await run('plate', [{ do: 'press', id: '0.1', effect: 'reversible' }], how);
+      expect(more.said).toMatch(/^Stopped at step \d of \d.*the window it was in closed, and Calc shows what step \d expects\. Step \d was meant for the window that closed, so it was not done\./);
+      expect(more.pressed).toEqual(['One']);
+    }
+  });
+
+  it('says that the last cell of a sheet is still open, which a save would leave out', async () => {
+    const run = async (app: string, text: string) => {
+      const d = desk({ '0.1': { role: 'text field', name: 'Cell' } }, { app, answer: (cmd) => (cmd === 'focused' ? { trusted: true, role: 'table', name: 'Sheet1', frame: [0, 0, 9, 9] } : cmd === 'type' ? { trusted: true, ok: true, unchecked: true, drew: true } : undefined) });
+      await d.read();
+      return (await d.sys.prepare({ tool: 'system_ui_plan', app, steps: [{ do: 'type', text, effect: 'reversible' }] })).run(d.signal);
+    };
+    expect(await run('Gnumeric', '10')).toMatch(/^Done: all 1 steps in Gnumeric\. If the last text went into a cell, that cell is still open: press Return/);
+    expect(await run('Gnumeric', '10\n')).not.toContain('still open');
+    expect(await run('Mousepad', '10')).not.toContain('still open');
+  });
+
+  it('goes on to a button that an earlier step turns on (Save, once the name is in), and weighs it when it gets there', async () => {
+    const run = async (name: string, on: boolean, effect: 'reversible' | 'unknown' = 'reversible') => {
+      const controls: Record<string, Control> = { '0.1': { role: 'text field', name: 'Name:' }, '0.2': { role: 'button', name } };
+      let filled = false;
+      const d = desk(controls, {
+        app: 'Depot',
+        answer: (cmd, e) => {
+          if (cmd === 'act' && e.args[3] === 'set') return ((filled = true), (controls['0.1'].value = 'a.txt'), { trusted: true, ok: true });
+          const of = (id: string) => ({ trusted: true, role: controls[id].role, name: controls[id].name, secure: false, disabled: id === '0.2' && !(filled && on), window: 'aaaaaaaaaaaaaaaa', dialog: '', default: '' });
+          if (cmd === 'describe' && e.args[2] !== '-') return e.args.length > 3 ? { trusted: true, many: Object.fromEntries(e.args.slice(2).map((id) => [id, of(id)])) } : of(e.args[2]);
+          return undefined;
+        },
+      });
+      await d.read();
+      const p = await d.sys.prepare({ tool: 'system_ui_plan', app: 'Depot', steps: [{ do: 'set_value', id: '0.1', value: 'a.txt', effect: 'reversible' }, { do: 'press', id: '0.2', effect }] });
+      return { text: p.text, said: await p.run(d.signal), pressed: d.state.pressed };
+    };
+    const saved = await run('Save', true);
+    expect(saved.text).toContain('2. press #0.2 (button “Save”, off now: checked when it is reached)');
+    expect(saved.said).toMatch(/^Done: all 2 steps/);
+    expect(saved.pressed).toEqual(['Save']);
+    // Never turned on, or one that would have been asked for on its own: not pressed.
+    const never = await run('Save', false);
+    expect(never.said).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): #0\.2 is disabled in Depot right now/);
+    expect(never.pressed).toEqual([]);
+    for (const name of ['Pay now', 'Delete', 'Send']) {
+      const r = await run(name, true, name === 'Delete' ? 'unknown' : 'reversible');
+      expect(r.said, name).toMatch(/^Stopped at step 2 of 2/);
+      expect(r.pressed, name).toEqual([]);
+    }
+  });
+
+  it('ends a plain wait when the helper sees that the window changed and holds still, says so, and does not wait again after it', async () => {
+    const wait = (ms: number) => ({ do: 'wait' as const, ms });
+    const press = { do: 'press' as const, id: '0.1', effect: 'reversible' as const };
+    const run = async (ended: boolean | undefined, steps: object[]) => {
+      const d = desk(keys(), { answer: (cmd) => (cmd === 'settled' ? (ended === undefined ? { trusted: true, error: 'window-gone' } : { trusted: true, ok: true, ended }) : undefined) });
+      await d.read();
+      const t = Date.now();
+      const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps } as never)).run(d.signal);
+      return { said, ms: Date.now() - t, asked: d.state.runs.filter((r) => r.args[0] === 'settled').map((r) => r.args.slice(2)), pressed: d.state.pressed };
+    };
+    const ready = await run(true, [wait(9000), wait(9000), press]);
+    expect(ready.ms).toBeLessThan(1500);
+    expect(ready.said).toMatch(/^Done: all 3 steps in Calc\..* The wait of step 1 ended after 0\.\d s of 9, as the window had changed and held still; step 2, another wait, was not needed\./);
+    expect(ready.asked).toEqual([['9000', 'any']]);
+    expect(ready.pressed).toHaveLength(1);
+    // Whatever goes to what has the keyboard waits for another window, not for any change.
+    expect((await run(true, [wait(9000), { do: 'keys', keys: 'escape', effect: 'read_only' }])).asked).toEqual([['9000', 'window']]);
+    // Nothing changed, or the helper cannot tell: the whole time, as before.
+    for (const ended of [false, undefined]) {
+      const whole = await run(ended, [wait(1000), wait(1000)]);
+      expect(whole.ms, String(ended)).toBeGreaterThanOrEqual(1990);
+      expect(whole.said, String(ended)).toMatch(/^Done: all 2 steps in Calc\.\n/);
+    }
+  });
+
   it('reads the app’s next window when the plan closed the one it was in', async () => {
     const d = desk(keys(), { onPress: () => (d.state.gone = true) });
     await d.read();
@@ -103,6 +207,24 @@ describe('a plan on Linux', () => {
     const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps })).run(d.signal);
     expect(said).toMatch(/The window it was in closed\. Calc's window now:/);
     expect(said).not.toContain('could not be read');
+  });
+
+  it('no key goes to another window of the app once the plan closed the one it was in', async () => {
+    for (const app of ['Files', 'Mousepad', 'Visual Studio Code'])
+      for (const keys of ['delete', 'shift+forwarddelete', 'return', 'space', 'escape'])
+        for (const wait of [[], [{ do: 'wait' as const, ms: 1 }]]) {
+          const d = desk({ '0.1': { role: 'button', name: 'Save' }, '0.2': { role: 'text field', name: 'Name' } }, {
+            app,
+            onPress: () => (d.state.gone = true),
+            answer: (cmd, e) => (d.state.gone && cmd !== 'apps' && e.env?.FL_UI_WINDOW === '50' ? { trusted: true, error: 'window-gone' } : undefined),
+          });
+          await d.read();
+          const steps = [{ do: 'press' as const, id: '0.1', effect: 'reversible' as const }, ...wait, { do: 'keys' as const, keys, effect: 'reversible' as const }];
+          const said = await d.sys.prepare({ tool: 'system_ui_plan', app, steps }).then((x) => x.run(d.signal)).catch((e: Error) => e.message);
+          // One that asks for the closed window by its number is refused there.
+          expect(d.state.runs.filter((r) => r.args[0] === 'keys' && r.env?.FL_UI_WINDOW !== '50').length, `${app}, ${keys}: ${said.slice(0, 200)}`).toBe(0);
+          expect(said, `${app}, ${keys}`).not.toMatch(/^Done/);
+        }
   });
 
   it('presses nothing where another control took the place of the approved one', async () => {

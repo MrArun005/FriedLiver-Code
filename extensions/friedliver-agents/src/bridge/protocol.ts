@@ -151,6 +151,10 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     const call = parseCall(tool, rest);
     return call && ({ ...call, effect: effectOf(effect) } as BridgeCall);
   }
+  // No window has the id 0: beside an app's name it says that none is meant.
+  if (tool === 'system_screenshot_window' && a.window === 0 && a.app !== undefined) {
+    return parseCall(tool, Object.fromEntries(Object.entries(a).filter(([k]) => k !== 'window')));
+  }
   switch (tool) {
     case 'list_agents':
     case 'list_chats':

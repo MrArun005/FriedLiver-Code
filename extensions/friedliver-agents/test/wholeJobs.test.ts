@@ -114,6 +114,16 @@ describe('a repeat', () => {
     ['did', 'Done: Press button “Yes” in a dialog that says “Replace “Nothing was done.odt”? It was not done” in X.'],
     ['unsure', 'Not confirmed: Press button “Yes” in a dialog that says “Replace “a.odt”?” in X.'],
   ])('%s: %s', (how, said) => expect(wentHow(said)).toBe(how));
+  it('a refusal that brings the window with it is told in its own words: what the app shows decides nothing', async () => {
+    const seen = `\n\nIts window now, read again for you:\n\nWhat Mousepad's window shows. Step 1 needs its own approval. was not approved`;
+    const c = core(['Opened.', new Error(`Step 1: That control is not there any more. Read the window again with system_ui_read.${seen}`)]);
+    const end = await c.me.repeatJob('c', { ...job, shows: undefined }, signal).then(() => 'done', (e: Error) => e.message);
+    expect(end).toBe('Step 1: That control is not there any more. Read the window again with system_ui_read.');
+    expect(c.calls.filter((x) => x.tool !== 'system_ui_read').map((x) => x.tool)).toEqual(['system_open', 'system_ui_plan']);
+    const stopped = core(['Opened.', `Stopped at step 2 of 3 (steps 1–1 were done): That control is gone.${seen}`]);
+    await expect(stopped.me.repeatJob('c', { ...job, shows: undefined }, signal)).rejects.toThrow(/^Stopped at step 2 of 3/);
+    expect(stopped.calls.filter((x) => x.tool === 'system_ui_plan')).toHaveLength(1);
+  });
   it('is not done when a step alone could not be confirmed', async () => {
     const c = core(['Opened.', new Error('Step 1 (Type) needs its own approval.'), 'Not confirmed: Typed 11 characters in Mousepad, but nothing changed.'], () => []);
     await expect(c.me.repeatJob('c', { ...job, shows: undefined }, signal)).rejects.toThrow(/Not confirmed/);

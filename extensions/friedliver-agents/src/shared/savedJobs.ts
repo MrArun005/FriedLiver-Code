@@ -12,6 +12,8 @@ export interface JobControl {
   id: string;
   role: string;
   name: string;
+  /** It was the window's only place to write a text in: found again as that, though it has no name and its id moved (another tab). */
+  only?: true;
 }
 export type JobStep =
   | { do: 'call'; call: SystemCall }
@@ -101,6 +103,12 @@ const lasting = (e: PlanCheck | undefined): { expect?: PlanCheck } => (e && e.id
  */
 const final = (s: { effect?: string }): { effect?: 'irreversible' } => (s.effect === 'irreversible' ? { effect: 'irreversible' } : {});
 
+/** A whole call without that word, as it is kept and as it is done again: a job's file may hold anything. A plan's steps too. */
+export function unsaidCall(call: SystemCall): SystemCall {
+  const bare = <T extends object>(x: T): object => ({ ...Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'effect')), ...final(x as { effect?: string }) });
+  return { ...bare(call), ...('steps' in call ? { steps: call.steps.map(bare) } : {}) } as SystemCall;
+}
+
 /**
  * The steps to keep for a call that was done, or why it cannot be repeated. `control` says what an id was when the call
  * used it, undefined when that is not known for sure.
@@ -135,9 +143,9 @@ export function jobSteps(call: SystemCall, control: (app: string, id: string) =>
     case 'system_ui_point':
       return 'it clicked at places in a picture, which may be somewhere else next time';
     case 'system_focus':
-      return 'window' in call ? 'it used one window that will not be the same next time' : [{ do: 'call', call }];
+      return 'window' in call ? 'it used one window that will not be the same next time' : [{ do: 'call', call: unsaidCall(call) }];
     default:
-      return [{ do: 'call', call }];
+      return [{ do: 'call', call: unsaidCall(call) }];
   }
 }
 
@@ -159,10 +167,10 @@ export function reusesWindow(steps: readonly JobStep[]): boolean {
 }
 
 /** Where the control is now: the same place when it still is that control, else the only one of that role and name. */
-export function findControl(at: JobControl, now: ReadonlyMap<string, { role: string; name: string }>): string | undefined {
+export function findControl(at: JobControl, now: ReadonlyMap<string, { role: string; name: string; only?: true }>): string | undefined {
   const same = (n: { role: string; name: string } | undefined) => !!n && n.role === at.role && n.name === at.name;
   if (same(now.get(at.id))) return at.id;
-  if (!at.name) return undefined;
+  if (!at.name) return at.only ? [...now].find(([, n]) => n.only && n.role === at.role && !n.name)?.[0] : undefined;
   const hits = [...now].filter(([, n]) => same(n));
   return hits.length === 1 ? hits[0][0] : undefined;
 }
@@ -171,14 +179,14 @@ export function findControl(at: JobControl, now: ReadonlyMap<string, { role: str
  * The next steps that can be done in one go in the window as it is now: all in one app, each control there. Empty when
  * the first one's control is not there (yet).
  */
-export function nextTogether(steps: readonly JobStep[], from: number, now: ReadonlyMap<string, { role: string; name: string }>): PlanStep[] {
+export function nextTogether(steps: readonly JobStep[], from: number, now: ReadonlyMap<string, { role: string; name: string; only?: true }>): PlanStep[] {
   const out: PlanStep[] = [];
   const first = steps[from];
   if (!first || first.do === 'call') return out;
   for (let i = from; i < steps.length && out.length < PLAN_MAX; i++) {
     const s = steps[i];
     if (s.do === 'call' || s.app !== first.app) break;
-    const expect = { ...(s.expect ? { expect: s.expect } : {}), ...('effect' in s && s.effect ? { effect: s.effect } : {}) };
+    const expect = { ...(s.expect ? { expect: s.expect } : {}), ...('effect' in s ? final(s) : {}) };
     if (s.do === 'keys') out.push({ do: 'keys', keys: s.keys, ...expect });
     else if (s.do === 'type') out.push({ do: 'type', text: s.text, ...expect });
     else if (s.do === 'wait') out.push({ do: 'wait', ms: s.ms, ...expect });
@@ -210,12 +218,14 @@ export function stepWords(s: JobStep): string {
   }
 }
 
+const opens = (s: JobStep | undefined): boolean => s?.do === 'call' && s.call.tool === 'system_open';
 /** What the agent is asked when a repeat stopped part way: what was asked, what is done, what is left, and why. */
 export function takeOver(job: SavedJob, done: number, why: string): string {
   return [
     `Finish my saved job “${job.name}” (when I first asked: “${job.asked}”).`,
     done ? `Its first ${done} of ${job.steps.length} steps are done already, do not do them again.` : 'None of its steps is done yet.',
     `It stopped because: ${why.slice(0, 600)}`,
+    ...(done && opens(job.steps[0]) ? ['This time the job opened its app or page anew. Words from an earlier time may still stand in another window or tab: they are not from this run, and no step below is done because of them.'] : []),
     `Look at the window as it is now, then do what is left:\n${job.steps.slice(done).map((s, i) => `${done + i + 1}. ${stepWords(s)}`).join('\n')}`,
   ].join('\n');
 }

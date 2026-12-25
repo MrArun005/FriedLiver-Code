@@ -65,8 +65,24 @@ export const saidAround = (form: readonly Near[], app = '', pressed = ''): strin
   const keys = CALCULATORS.test(app.trim()) && (/^\d$/.test(pressed.trim()) || RECKONS.test(pressed.trim())) && calculates(form);
   return form.map((n, i) => (i && keys && ownName(n) && ownName(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
 };
+/** The systems' own calculators where the system keeps its programs: any other program may call itself one. */
+const CALCULATOR_FILES =
+  /^\/usr\/bin\/(gnome-calculator|mate-calc|kcalc|galculator|qalculate(-gtk|-qt)?|speedcrunch|xcalc)$|^\/System\/Applications\/Calculator\.app(\/Contents\/MacOS\/Calculator)?\/?$|^[A-Z]:\\Program Files\\WindowsApps\\Microsoft\.WindowsCalculator_[^\\]+\\Calculator(App)?\.exe$/i;
+export const isCalculatorFile = (file: string | undefined): boolean => CALCULATOR_FILES.test(file ?? '');
 /** Calculators, by the names systems give them: a till, a telephone and a page have the same keys. */
 const CALCULATORS = /^(calculator(app)?|(gnome|mate)-calculator|mate-calc|kcalc|galculator|qalculate!?(-gtk|-qt)?|speedcrunch|xcalc|rechner|calculadora|calculatrice|calcolatrice|rekenmachine)$/i;
+/**
+ * A key of a calculator that FriedLiver knows by the program it runs and by all its keys, read now: it changes only what is shown there.
+ * Some have their keys as switches, which elsewhere set something. No agent's word is needed for it, nor taken.
+ */
+export const isSumKey = (o: { app: string; program?: string; web: boolean; name: string; question?: string; seen?: InWindow }): boolean =>
+  !o.web && !o.question && !!o.seen?.sums && CALCULATORS.test(o.app.trim()) && CALCULATOR_FILES.test(o.program ?? '') && (/^[\d+−–×÷*/%=.,()√-]$/.test(o.name.trim()) || RECKONS.test(o.name.trim()));
+/** All of it: ten digits, an equals and two signs, as buttons or as switches. */
+const allKeys = (nodes: readonly Near[]): boolean => {
+  const names = new Set(nodes.filter((n) => isButton(n) || n.role === 'switch').map((n) => n.name.trim().toLowerCase()));
+  const has = (re: RegExp) => [...names].filter((n) => re.test(n)).length;
+  return has(/^\d$/) === 10 && has(/^(equals?|=)$/) > 0 && has(/^(add|plus|subtract|minus|multiply|times|divide|[+−–×÷*/-])( by)?$/) > 1;
+};
 /** Ten digits, an equals and a sum's sign, the key itself left out. */
 const calculates = (form: readonly Near[]): boolean => {
   const names = form.filter(isButton).map((n) => n.name.trim());
@@ -117,6 +133,8 @@ export interface InWindow {
   more: boolean;
   /** A calculator: a button for each of the ten digits. */
   reckons: boolean;
+  /** All the keys of a sum, buttons or switches: a telephone and a door's lock have no equals and no signs. */
+  sums?: boolean;
 }
 const COMPOSES = /^(text area|document|entry|editor)$/;
 export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string): InWindow {
@@ -130,6 +148,7 @@ export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string):
     composer: fields.some((n) => COMPOSES.test(n.role)),
     more: nodes.some((n) => n.id !== id && n.role !== 'window' && !/^(web page|web area)$/.test(n.role) && !!n.name.trim()),
     reckons: new Set(nodes.filter((n) => isButton(n) && /^\d$/.test(n.name.trim())).map((n) => n.name.trim())).size === 10,
+    sums: allKeys(nodes),
   };
 }
 /**

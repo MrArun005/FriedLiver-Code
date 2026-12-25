@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { toolAnswer } from '../src/bridge/mcp';
 import { parseCall } from '../src/bridge/protocol';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { py, python } from './linuxPy';
 
 const PNG = Buffer.from('\x89PNG\r\n\x1a\npicture', 'latin1');
 const SAID = 'Screenshot of Kate — a.txt\nSaved to /tmp/x/window-1.png. Read that file to see it now: it is deleted after a while.';
@@ -50,5 +51,46 @@ describe('a window screenshot', () => {
     expect(await title()).toBe('Kate — b.txt');
     windows = [{ id: 12, pid: 701, app: 'Kate', title: 'Save As' }, ...windows];
     expect(await title()).toBe('Kate — Save As');
+  });
+});
+
+describe.runIf(python)("the Linux helper's own picture of a window", () => {
+  it('is a PNG of exactly the pixels X gave', () => {
+    expect(py(`
+import struct, zlib
+data = bytes(range(3 * 2 * 4))
+png = h.png_of(3, 2, data)
+at, parts = 8, {}
+while at < len(png):
+    n, kind = struct.unpack('>I4s', png[at:at + 8])
+    body = png[at + 8:at + 8 + n]
+    parts[kind.decode()] = body
+    assert struct.unpack('>I', png[at + 8 + n:at + 12 + n])[0] == zlib.crc32(kind + body)
+    at += 12 + n
+print(json.dumps([png[:8].hex(), list(struct.unpack('>IIBBBBB', parts['IHDR'])), list(zlib.decompress(parts['IDAT']))]))`)).toEqual([
+      '89504e470d0a1a0a',
+      [3, 2, 8, 2, 0, 0, 0],
+      // No filter, then red, green and blue of each pixel: X gives blue, green, red and one more.
+      [0, 2, 1, 0, 6, 5, 4, 10, 9, 8, 0, 14, 13, 12, 18, 17, 16, 22, 21, 20],
+    ]);
+  });
+
+  it('is had of a window that reaches past the screen: the part that shows, at its place, the rest black', () => {
+    // A screen of 10 by 8, each pixel its own value; a window of 6 by 6 at every place around and on it.
+    expect(py(`
+W, H, bad, seen = 10, 8, 0, 0
+h.root_size = lambda: {'width': W, 'height': H}
+class Lib:
+    def pixels(self, w, wide, high, left=0, top=0):
+        assert g['x'] + left >= 0 and g['y'] + top >= 0 and g['x'] + left + wide <= W and g['y'] + top + high <= H, 'X gives nothing past the screen'
+        return b''.join(bytes([(g['y'] + top + y) * W + g['x'] + left + x + 1] * 4) for y in range(high) for x in range(wide))
+for x in range(-8, 12):
+    for y in range(-8, 10):
+        g = {'x': x, 'y': y, 'width': 6, 'height': 6}
+        got = h.on_screen(Lib(), 1, g)
+        want = b''.join(bytes([(y + j) * W + x + i + 1 if 0 <= x + i < W and 0 <= y + j < H else 0] * 4) for j in range(6) for i in range(6))
+        bad += got != (want if any(want) else None)
+        seen += got is not None
+print(json.dumps([bad, seen]))`)).toEqual([0, 195]);
   });
 });

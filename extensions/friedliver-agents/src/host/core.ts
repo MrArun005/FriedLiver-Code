@@ -17,7 +17,7 @@ import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
-import { LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
+import { APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -54,8 +54,9 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, unsaidCall, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { refused } from '../shared/instant';
+import { JobProofs, type ProvingStep } from './jobProofs';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
@@ -190,6 +191,8 @@ export interface CoreUi {
 }
 
 export interface CoreOptions {
+  /** What is kept of the person's yes to steps of saved jobs (jobProofs.ts); without it only until the editor closes. */
+  jobProofs?: JobProofs;
   folders(): string[];
   /** This system (process.platform unless a test says): agents it can't run are refused by name. */
   platform?: NodeJS.Platform;
@@ -346,8 +349,27 @@ export function frontApp(apps: string): string | undefined {
 const HELD_LONG_MS = 30_000;
 const HELD_LONG = 'The person asked you to wait, and that is over now. It took a while, so this step was not begun. Nothing was done. Read the window again, then ask for the step again.';
 
+/** How long a chat's first request waits for the names of the apps, and how much of them goes along. */
+const APPS_FIRST_MS = 400;
+const APPS_FIRST_CHARS = 4000;
+
+/** What a first request is told of the apps here, from system_apps' answer: names only, no window's title. */
+export function appsNote(apps: string): string {
+  const { installed, running } = JSON.parse(apps.slice(apps.indexOf('{'), apps.lastIndexOf('}') + 1)) as { installed?: unknown; running?: unknown };
+  const names = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : []);
+  const all = names(installed);
+  if (!all.length) return '';
+  const fit: string[] = [];
+  let size = 0;
+  for (const n of all) if ((size += n.length + 3) <= APPS_FIRST_CHARS) fit.push(n);
+  const left = all.length - fit.length;
+  return `The apps on this computer, already listed for you (system_apps), for when the request is about one: open or read an app by its name here without listing them first. Installed: ${JSON.stringify(fit)}${left ? ` and ${left} more (system_apps lists all)` : ''}. Running: ${JSON.stringify(names(running).slice(0, 60))}. Their windows are not listed here.`;
+}
+
 /** A saved job's control is waited for this long (an app still opening) before the agent takes over. */
 const JOB_WAIT_MS = 8000;
+/** How long a window may stay exactly as it is before a control that is not in it is given up on. */
+const JOB_STILL_MS = 2500;
 
 /** A saved job stopped before its end: how many of its steps were done, and why. */
 export class JobStopped extends Error {
@@ -370,6 +392,10 @@ const looksOnly = (call: SystemCall): boolean => jobSteps(call, () => undefined)
 const sure = (said: string): void => {
   if (wentHow(said) !== 'did') throw new Error(said.split('\n')[0]);
 };
+
+/** FriedLiver's own part of an answer or a refusal: a window that was read for the agent may follow, and its words are the app's. */
+const ownPart = (said: string): string => said.split(/\n\s*\n/)[0];
+const ownWords = (err: unknown): string => ownPart(messageOf(err));
 
 /** One plan step as a call of its own. */
 const single = (app: string, s: PlanStep): SystemCall => {
@@ -401,6 +427,9 @@ export class AgentCore {
   private readonly output = new Map<string, string>();
   /** Hand-off context waiting for the chat's first message. */
   private readonly preambles = new Map<string, string>();
+  private readonly jobProofs: JobProofs;
+  /** Chats that were told the names of the apps with their first request (appsFirst). */
+  private readonly appsTold = new Set<string>();
   /** Chats whose Stop came while their turn was still on its way to the agent. */
   private readonly stopping = new Set<string>();
   private readonly checkpoints: Checkpoints;
@@ -457,6 +486,7 @@ export class AgentCore {
   }
 
   constructor(private readonly options: CoreOptions) {
+    this.jobProofs = options.jobProofs ?? new JobProofs();
     const limits = options.limits();
     this.checkpoints = new Checkpoints({
       log: options.log,
@@ -1536,6 +1566,7 @@ export class AgentCore {
     this.bridge?.revoke(chatId);
     this.worktrees.delete(chatId);
     this.preambles.delete(chatId);
+    this.appsTold.delete(chatId);
     this.lastPrompt.delete(chatId);
     this.turns.forget(chatId);
     this.trail.forget(chatId);
@@ -1550,8 +1581,9 @@ export class AgentCore {
   }
 
   /** The user's answer to an agent's request to reach another agent or chat. */
-  answerBridge(requestId: string, answer: BridgeAnswer): void {
-    this.requests.answer(requestId, answer);
+  /** `clicked`: by the person on the card or its notification here, not from a phone or by anything else. */
+  answerBridge(requestId: string, answer: BridgeAnswer, clicked = false): void {
+    this.requests.answer(requestId, answer, clicked);
   }
 
   /** A FriedLiver tool call made by `chatId`'s agent; the bridge server calls this. */
@@ -1728,13 +1760,48 @@ export class AgentCore {
   async repeatJob(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void> {
     const system = this.options.system;
     perfMark('job:start');
+    await this.jobProofs?.ready;
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
+    /** Done in the window that was open: it may show the end of the last repeat. */
+    let reused = false;
     /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
     const doubts: JobStep[] = [];
     const doubt = (said: string, step: JobStep & { quiet?: true }) => {
       sure(said);
       if (quietSteps(said, 1).length && !step.quiet) doubts.push(step);
+    };
+    /**
+     * One step by itself. Where it is asked for only because nothing says what it does, the person's own click on its card is
+     * kept for it (jobProofs.ts), if nothing changed but what it sets; the next time the same step in the same window goes
+     * without one. A no, an answer that is not a plain "done", or another window ends that.
+     */
+    const byItself = async (step: PlanStep): Promise<void> => {
+      const kept = job.steps[at];
+      const app = 'app' in kept ? kept.app : '';
+      const call = single(app, step);
+      const proving: ProvingStep = { proof: this.jobProofs?.of(job, at) };
+      const go = () => this.bridgeCall(chatId, call, signal);
+      try {
+        doubt(await (system.provingStep ? system.provingStep(proving, go) : go()), kept);
+      } catch (err) {
+        await this.jobProofs?.drop(job, at);
+        throw err;
+      }
+      const { mark } = proving;
+      if (!this.jobProofs) return;
+      const seen = doubts.at(-1) !== kept;
+      const same = async (): Promise<boolean> => !!mark && 'at' in kept && ((await system.sameShape?.(app, step.do, { ...kept.at, id: 'id' in step ? step.id : kept.at.id }, mark).catch(() => false)) ?? false);
+      if (proving.used) {
+        // It went on a yes given before: looked at as it was then, each time.
+        if (await same()) return;
+        await this.jobProofs.drop(job, at);
+        throw new Error(`“${stepWords(kept)}” changed something else this time than when you said yes to it`);
+      }
+      // What showed nothing is no evidence of what it does.
+      const learns = seen && !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && this.requests.personSaid(call);
+      if (learns && (await same())) await this.jobProofs.add(job, at, mark.print);
+      else await this.jobProofs.drop(job, at);
     };
     try {
       // The window its app has open, when the job only presses things there: opening gave another calculator each time.
@@ -1745,46 +1812,62 @@ export class AgentCore {
           await this.bridgeCall(chatId, { tool: 'system_focus', app }, signal);
           await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
           // Its first controls are there: else it is opened, as when it was taught.
-          if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) at = 1;
+          if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) [at, reused] = [1, true];
         } catch (err) {
-          if (signal.aborted || refused(messageOf(err))) throw err;
+          if (signal.aborted || refused(ownWords(err))) throw err;
         }
       }
       while (at < job.steps.length) {
         signal.throwIfAborted();
         const step = job.steps[at];
         if (step.do === 'call') {
-          doubt(await this.bridgeCall(chatId, step.call, signal), step);
+          doubt(await this.bridgeCall(chatId, unsaidCall(step.call), signal), step);
           perfMark('job:call');
           at++;
           continue;
         }
         let steps: PlanStep[] = [];
         let why = `“${stepWords(step)}”: that is not in the window`;
+        let stood = '';
+        let since = Date.now();
         for (const until = Date.now() + JOB_WAIT_MS; !steps.length; await new Promise((r) => setTimeout(r, 150))) {
           signal.throwIfAborted();
           try {
             await this.bridgeCall(chatId, { tool: 'system_ui_read', app: step.app }, signal);
             perfMark('job:read');
-            steps = nextTogether(job.steps, at, await system.controlsNow(step.app));
+            const now = await system.controlsNow(step.app);
+            steps = nextTogether(job.steps, at, now);
+            // A window that has stood still for a while is not going to show it: no use waiting to the end.
+            const looks = JSON.stringify([...now]);
+            if (looks !== stood || !now.size) [stood, since] = [looks, Date.now()];
           } catch (err) {
-            why = messageOf(err);
+            why = ownWords(err);
             if (refused(why)) throw err;
           }
-          if (steps.length || Date.now() > until) break;
+          if (steps.length || Date.now() > until || (stood && Date.now() - since > JOB_STILL_MS)) break;
         }
         if (!steps.length) throw new Error(why);
+        // A step the person has said yes to before goes alone, held to that yes; those before it go together.
+        if (this.jobProofs?.of(job, at)) {
+          await byItself(steps[0]);
+          at++;
+          continue;
+        }
+        const own = steps.findIndex((_, i) => i > 0 && this.jobProofs?.of(job, at + i) !== undefined);
+        if (own > 0) steps = steps.slice(0, own);
+        // The same sum again ends as the window began, which would look as if nothing had been done: its first step goes ahead alone.
+        if (reused && at === 1) steps = steps.slice(0, 1);
         let said: string;
         try {
           said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps }, signal);
         } catch (err) {
           // A step that is asked about on its own cannot be in a plan: up to it first, then it alone.
-          const alone = /^Step (\d+) .*needs its own approval/s.exec(messageOf(err));
+          const alone = /^Step (\d+) .*needs its own approval/s.exec(ownWords(err));
           if (!alone) throw err;
           const before = Number(alone[1]) - 1;
           if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
           else {
-            doubt(await this.bridgeCall(chatId, single(step.app, steps[0]), signal), step);
+            await byItself(steps[0]);
             at++;
             continue;
           }
@@ -1795,7 +1878,7 @@ export class AgentCore {
         doubts.push(...quietSteps(said, did ?? steps.length).map((i) => job.steps[at + i]).filter((s) => !s.quiet));
         at += did ?? steps.length;
         // Stopped only because the next step is asked about on its own: it is, next time round.
-        if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
+        if (did !== undefined && !(did > 0 && /needs its own approval/.test(ownPart(said)))) throw new Error(said.split('\n')[0]);
       }
       // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
       // words may stand there from the time before, with the "Save" after them of no effect.
@@ -1811,7 +1894,7 @@ export class AgentCore {
       }
       perfMark('job:end', { steps: at });
     } catch (err) {
-      throw new JobStopped(at, messageOf(err));
+      throw new JobStopped(at, ownWords(err));
     }
   }
 
@@ -2068,6 +2151,7 @@ export class AgentCore {
       gone = [];
       this.hub.resetSession(chatId);
       this.preambles.delete(chatId);
+      this.appsTold.delete(chatId);
       if (history) this.preambles.set(chatId, history);
       this.lastPrompt.delete(chatId);
       notes.push(
@@ -2326,6 +2410,7 @@ export class AgentCore {
           { name: BRIDGE_ENV, value: this.bridge.address },
           { name: TOKEN_ENV, value: token },
           ...(omit.length ? [{ name: OMIT_ENV, value: omit.join(',') }] : []),
+          ...(this.worksInApps(chatId) ? [{ name: APP_TOOLS_ENV, value: '1' }] : []),
           ...(this.options.liveWriting?.() ? [{ name: LIVE_ENV, value: '1' }] : []),
         ],
       },
@@ -2343,6 +2428,42 @@ export class AgentCore {
     return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : off;
   }
 
+  /**
+   * A chat most likely to be asked for work in apps: one voice started like a person, or any while the person has app
+   * control on "Do it". Others keep the app tools out of their context until they look for them.
+   */
+  private worksInApps(chatId: string): boolean {
+    const system = this.options.system?.settings();
+    return !!system?.enabled && (this.likeAPerson(chatId) || system.appControl === 'doit');
+  }
+
+  /**
+   * The names of the installed and the running apps, given with a chat's first request, where listing them is not asked
+   * about ("Do it"): the agent began nearly every task in an app by asking for them (an answer of the model, a second
+   * or more). Through the same call and checks as its own. Names only: what the windows are called can say a lot about the
+   * person, and is left for the agent to ask for. '' when it may not, was told before, or it takes too long.
+   */
+  private async appsFirst(chatId: string): Promise<string> {
+    const system = this.options.system?.settings();
+    if (this.appsTold.has(chatId) || !system?.enabled || system.appControl !== 'doit' || !system.tools.system_apps) return '';
+    // Which apps somebody has says something of them. A chat that was typed may be about code alone: there the agent asks when
+    // it needs to know. The owner's to widen.
+    if (!this.likeAPerson(chatId)) return '';
+    if (this.mustStayReadOnly(chatId) || !this.options.bridgeScript || this.policy() === 'off') return '';
+    this.appsTold.add(chatId);
+    let late: NodeJS.Timeout | undefined;
+    try {
+      // One that takes longer ends by itself, unused: cut off, the chat would show a step that failed.
+      const said = this.bridgeCall(chatId, { tool: 'system_apps' }, AbortSignal.timeout(10_000));
+      return await Promise.race([said.then(appsNote), new Promise<string>((r) => (late = setTimeout(() => r(''), APPS_FIRST_MS)))]);
+    } catch {
+      // The agent asks for itself, as before.
+      return '';
+    } finally {
+      clearTimeout(late);
+    }
+  }
+
   /** Whether a new session gets the FriedLiver tools at all (the project map's index_* advice needs them). */
   private toolsOffered(chatId: string): boolean {
     return !this.readOnlyChat(chatId) && !!this.options.bridgeScript && this.policy() !== 'off' && !this.omittedTools(chatId).includes('index_search');
@@ -2351,7 +2472,7 @@ export class AgentCore {
   /** Starts the bridge socket before the first session that could use it. A failure only costs the tools. */
   private ensureBridge(): Promise<void> {
     if (!this.options.bridgeScript || this.policy() === 'off') return Promise.resolve();
-    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId)).then(
+    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId), (chatId) => this.worksInApps(chatId)).then(
       (server) => {
         this.bridge = server;
       },
@@ -2398,6 +2519,7 @@ export class AgentCore {
     let notice: Item | null = null;
     let stopReason: acp.StopReason | null = null;
     try {
+      const apps = byUser ? this.appsFirst(chatId) : Promise.resolve('');
       // Before the agent can change anything: the checkpoint Undo goes back to.
       if (await this.checkpoints.begin(chatId, start.cwd, turnId)) this.dispatch({ t: 'checkpoint', chatId, turnId });
       await this.ensureBridge();
@@ -2411,7 +2533,8 @@ export class AgentCore {
         this.dispatch({ t: 'turnUsage', chatId, usage: { ...usage, ...(size ? { context: { used: used!, size } } : {}), ...(cost ? { cost } : {}) } });
         return result;
       };
-      let result = await ask(blocks);
+      const known = await apps;
+      let result = await ask(known ? [{ type: 'text', text: known }, ...blocks] : blocks);
       // It says it is done, and FriedLiver saw otherwise (or nobody looked): told so once, in the same turn.
       this.flushOutput();
       const open = result.stopReason === 'end_turn' && !this.stopping.has(chatId) ? this.requests.unchecked(chatId, this.lastWords(chatId)) : undefined;

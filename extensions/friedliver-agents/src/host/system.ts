@@ -8,13 +8,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
 import os from 'node:os';
 import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
+import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
+import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
@@ -36,7 +38,7 @@ import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, 
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
-import { cleanSites, siteFromOutline } from '../shared/doitSites';
+import { addressOf, cleanSites, plainAddress, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
 import { perfMark } from '@friedliver/main/perf';
 import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
@@ -2472,6 +2474,8 @@ export interface Prepared {
   risk?: UiRisk;
   /** Why it asks, when FriedLiver's own words say it better than the risk's. */
   why?: string;
+  /** It is asked for only because nothing says what it does. */
+  unsaid?: true;
   run(signal: AbortSignal, hooks?: RunHooks): Promise<string>;
   /**
    * What the second checker (secondCheck.ts) weighs against the person's own words: what this writes (`values`),
@@ -2679,6 +2683,9 @@ export const TEACH_REFUSAL =
 
 /** How long, at most, a window screenshot taken for the model is kept when no step uses it. */
 export const WINDOW_SHOT_MS = 10 * 60_000;
+/** A CSV larger than this is not copied before it is saved: it is asked about. How many copies are kept. */
+const CSV_COPY_MAX = 20 * 1024 * 1024;
+const CSV_COPIES = 20;
 /** The temp folders window screenshots go in (one per FriedLiver window, made with mkdtemp). */
 export const WINDOW_SHOTS_PREFIX = 'friedliver-window-shots-';
 
@@ -2703,6 +2710,12 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 export const OPEN_WAIT_MS = 10_000;
 /** How long a folder's window is looked for, at most. */
 const FOLDER_MS = 2_500;
+/** How long a page that was opened is waited for until it has loaded, before its window is handed back; and what is said before that. */
+const PAGE_LOAD_MS = 4_000;
+const PAGE_STARTED = / \((?:the page has started loading; )?read it with system_ui_read, app “[^”]*”, before acting on it\)/;
+/** After a page was opened that no window shows by a new title: when its address is looked for, and looked for again. */
+const AGAIN_MS = 900;
+const SAME_PAGE_MS = 1_200;
 /** A browser with no window yet gets this many times as long: its first start on a computer sets itself up (CI 51375172001: Chrome, over 10 s). */
 const COLD_BROWSER = 2.5;
 
@@ -2777,7 +2790,14 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 }
 
 /** The window a step was for is closed (ui(): "window-gone"). */
+/** Spreadsheet programs, by the names their windows go by. */
+const SHEETS = /\b(excel|numbers|gnumeric|calc)\b/i;
 class WindowGone extends Error {}
+/** What could not be read is not known; that the window worked in has closed is, and nothing goes to another one in its place. */
+const unlessGone = (err: unknown): undefined => {
+  if (err instanceof WindowGone) throw err;
+  return undefined;
+};
 /** Why a step that cannot be taken back is refused without a card: nobody could know what they allow. */
 const unreadable = (what: string): string =>
   `FriedLiver can't read ${what}, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the page in the built-in browser. If it still can't be read, tell the person what is ready and ask them to do this last step themselves.`;
@@ -2792,6 +2812,11 @@ const unlooked = (step: PlanStep | undefined): boolean => {
 };
 /** How old the read after a plan's last step may be to be told as its window now. */
 const PLAN_READ_MS = 300;
+/** What a plain wait answers that ended before its time (waitStep), and how long one is at least for that to be looked for. */
+const SETTLED = 'settled';
+/** The refusal of a step on a control that is off. */
+const OFF_NOW = /#[\d.]+ is disabled in .* right now\. Read the window again\.$/;
+const SETTLE_WAIT_MS = 1000;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
 const HANDS_FILE = 'This hands the chosen file to the website, and some sites send it at once: check that it is the right one. You decide.';
@@ -2918,6 +2943,14 @@ export class SystemControl {
       helper: this.screenHelper,
       running: (signal) => this.running(signal),
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
+      linuxOcr: async (app, file, signal) => {
+        const r = await this.run({ ...this.uiExec(['ocr', String(app.pid), file]), timeoutMs: 70_000 }, signal);
+        try {
+          return JSON.parse(r.stdout.trim().split('\n').pop() || '{"error":"no answer"}') as { error?: string };
+        } catch {
+          return { error: 'no answer' };
+        }
+      },
       guarded: (signal, run) => this.guarded(signal, run),
       ...(deps.windowShots ? { base: deps.windowShots } : {}),
       look: async (app) => this.look(await this.asWeb(app)),
@@ -3230,6 +3263,9 @@ export class SystemControl {
     if (this.workMode() === 'pause') this.watchInput();
     const stopper = this.stopper.signal;
     this.acting++;
+    // Known of the window until the next step in any app.
+    this.typeList = undefined;
+    this.savedBy = undefined;
     try {
       return await run(AbortSignal.any([signal, stopper]));
     } catch (err) {
@@ -3873,7 +3909,7 @@ export class SystemControl {
       case 'system_open': {
         // Opened, and its window handed back as a read would (where reading it is already allowed): opening an app to
         // use it was always followed by a look at the windows and a read.
-        const andRead = (of: Prepared, name: string, asked: string): Prepared => ({
+        const andRead = (of: Prepared, name: string, asked: string, page = false): Prepared => ({
           ...of,
           thenRead: {
             risk: appRisk(name),
@@ -3883,6 +3919,12 @@ export class SystemControl {
               if (!this.openWaitMs() || /is still starting/.test(said)) return said;
               try {
                 const app = await this.uiApp(asked);
+                if (page && p === 'linux') {
+                  // The page itself, not the blank window before it: until the browser says that it has loaded, for a while.
+                  const { loaded } = await this.ui<{ loaded?: boolean }>({ ...this.uiExec(['loaded', String(app.pid), String(PAGE_LOAD_MS)]), timeoutMs: PAGE_LOAD_MS + 5_000 }, signal);
+                  const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS);
+                  return `${said.replace(PAGE_STARTED, '')}${loaded === false ? ` The page is still loading after ${PAGE_LOAD_MS / 1000} s: more may come.` : ''} Its window now (up to date: act on these ids without reading it again):\n\n${now}`;
+                }
                 return `${said} Its window now (up to date: act on these ids without reading it again):\n\n${await this.readWindow(app, undefined, false, signal, SETTLE_MS)}`;
               } catch {
                 return said;
@@ -3923,12 +3965,35 @@ export class SystemControl {
             return andRead(done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => {
               const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
               await this.checked(exec, signal);
+              this.noteOpened(real);
               // Its window is waited for, as an app's is: the next step acts in it, not in what was there before.
               return this.openWaitMs() ? `Opened ${real} in ${app.name}. ${await this.openedApp(call.in!, app.name, before, signal, '', real)}` : `Opened ${real} in ${app.name}.`;
             }), app.name, call.in!);
           }
           if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
-          if (p === 'linux') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal), `Opened ${real}.`));
+          if (p === 'linux') {
+            const own = await this.opensIn(real);
+            // The app the person's desktop opens it in, started as the desktop would: known by name, so its window is waited for
+            // and handed back, as when the app is named. (Five seconds passed where one was slow to come, and then the agent
+            // looked for it in two more steps.)
+            if (own)
+              return andRead(done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
+                const before = await this.runningBefore(signal);
+                await this.checked(linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', own.path, real]), signal);
+                this.noteOpened(real);
+                return `Opened ${real} in ${own.name}. ${await this.openedApp(own.name, own.name, before, signal, '', real)}`;
+              }), own.name, own.name);
+            // Where the helper cannot tell, xdg-mime may.
+            const usual = await this.usualApp(real);
+            const opened = done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
+              const before = usual ? await this.runningBefore(signal) : undefined;
+              // Started directly, as a named app is: xdg-open hides which app it starts, and was waited for.
+              await this.checked(linuxLaunch(this.deps.uiHelper!, usual ? ['gio', 'launch', usual.path, real] : ['xdg-open', real]), signal);
+              this.noteOpened(real);
+              return usual ? `Opened ${real}. ${await this.openedApp(usual.name, usual.name, before, signal, '', real)}` : `Opened ${real}.`;
+            });
+            return usual ? andRead(opened, usual.name, usual.name) : opened;
+          }
           // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
           // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
           // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
@@ -3956,18 +4021,28 @@ export class SystemControl {
             await this.checked(exec, signal);
             if (!this.openWaitMs()) return `Opened ${href} in ${browser.name}.`;
             return this.openedPage(href, call.in!, browser.name, before, signal);
-          }), browser.name, call.in));
+          }), browser.name, call.in, true));
         }
         // As a person would (asAPerson): in their own browser, which app control can read and act in. FriedLiver's
         // browser is in FriedLiver's window, which app control never acts on (uiApp).
         const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser && !this.asPerson();
-        return asked(done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
+        // Linux: the person's own browser by name, so that the page is handed back with the answer, not read in another step.
+        const own = p === 'linux' && !inside ? await this.opensIn(href) : undefined;
+        if (own && appRisk(own.name) === 'browser')
+          return asked(andRead(done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
+            const before = await this.runningBefore(signal);
+            await this.checked(linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', own.path, href]), signal);
+            return this.openedPage(href, own.name, own.name, before, signal);
+          }), own.name, own.name, true));
+        const usual = p === 'linux' && !inside ? await this.usualApp(`x-scheme-handler/${url.protocol.slice(0, -1)}`) : undefined;
+        const page = done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
           await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : powershell(PS.openUrl, { url: href }, this.env), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
-        }));
+        });
+        return asked(usual && appRisk(usual.name) === 'browser' ? andRead(page, usual.name, usual.name, true) : page);
       }
       case 'system_apps':
         return done('', '', 'List apps and windows', async (signal) => {
@@ -4087,7 +4162,7 @@ export class SystemControl {
       }
       case 'system_ui_read': {
         const app = await this.uiApp(call.app);
-        if (call.ocr && p === 'linux') throw new Error("Reading a window's text from its picture (ocr) isn't on Linux yet. Read it without ocr, or take system_screenshot_window and look.");
+        if (call.ocr && p === 'linux' && linuxWayland(this.env)) throw new Error(LINUX_WAYLAND);
         if (call.ocr) return this.screen.prepareOcr(app);
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
         const risk = appRisk(app);
@@ -4115,10 +4190,13 @@ export class SystemControl {
         const movedOn = this.platform === 'win' && !this.stale.has(app.pid) && was && (was.role !== plain(c.role ?? 'control', 40) || !same(was.name, plain(c.name ?? '', 120))) ? was : undefined;
         const role = plain(movedOn ? movedOn.role : (c.role ?? 'control'), 40);
         const label = plain(movedOn ? movedOn.name : (c.name ?? ''), 120);
+        // A menu's item is chosen by pressing it: "selected" there it was only marked, the menu stayed open, and it was said
+        // to be done (a file type in a Save dialog, 24 Dec). Only where the press is weighed no more severely than the choice.
+        let chosenByPress = p === 'linux' && call.action === 'select' && role === 'menu item';
         // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
-        this.noteControl(call.app, call.id, role, label);
+        this.noteControl(call.app, call.id, role, label, this.onlyText(app.pid) === call.id);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         // The window changed after the agent's last read (an earlier step did something): an id from that read must
         // still name the same control, or nothing is done until the window is read again.
@@ -4155,7 +4233,7 @@ export class SystemControl {
         // turned off first.
         const saving = call.action === 'set_value' && isSaveNameField(role, label) ? askedFile(call.value) : undefined;
         const fill = saving && p === 'win' ? 'savename' : 'set';
-        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, fill, ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
+        let exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, fill, ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
         if (call.action === 'press' && role === 'tab' && this.intoConsole(app, '', label)) this.keepsLine.add(exec);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
         // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
@@ -4166,17 +4244,23 @@ export class SystemControl {
         const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
           await reading;
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
-          answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c) : exec, s);
+          answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c, heldTo) : exec, s);
           this.noteDrew(app.pid, answer);
         });
         let expecting = false;
+        /** The whole window, as the yes it goes on was given for (jobProofs.ts). */
+        let heldTo: string | undefined;
         const act = async (signal: AbortSignal, asDescribed = false) => {
           expecting = asDescribed;
           this.selectedAll.delete(app.pid);
+          // The list of file types of a dialog that saves, opened by this very press.
+          const opensTypes = call.action === 'press' && role === 'combo box' && !!question && isFileType(label) && savesFile([...(this.known.get(app.pid)?.values() ?? [])]);
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
           const at = Date.now();
+          const copy = csv ? await this.copyFirst(csv, app.pid) : '';
           await this.guarded(signal, shown);
+          if (opensTypes) this.typeList = { pid: app.pid, question };
           const before = await reading;
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           if (saving && (p === 'mac' || answer.save)) {
@@ -4186,6 +4270,7 @@ export class SystemControl {
           } else if (call.action === 'press') {
             saveNote = await this.checkSaved(app, signal);
           }
+          if (copy) saveNote = `${saveNote ? `${saveNote} ` : ''}${copy}`;
           const note = saveNote ? ` ${saveNote}` : '';
           // A filled field is read back: it must hold what was filled (a Save dialog's name in the quotes the helper put
           // round it, when it did), or the step failed.
@@ -4202,9 +4287,15 @@ export class SystemControl {
         const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
         // Putting words in a field named "Reply" or "Post" sends nothing: what sends is pressed after, and asked then.
         const onlyNamed = (r: UiRisk): UiRisk => (r === 'send' && call.action === 'set_value' && /^(text field|text area|document|search field|combo box)$/.test(role) ? 'none' : r);
-        const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
+        // A kind of file in the list of a dialog that saves ("Rich Text Format (.rtf)"): what the list asks is not what is chosen.
+        const type = role === 'menu item' && (call.action === 'press' || chosenByPress) && appRisk(app) === 'none' && (await this.choosesType(app, label, question));
+        // A CSV that FriedLiver opened, saved under its own name: a copy of the file as it is goes first.
+        const csv = call.action === 'press' && role === 'button' ? await this.keepsCsv(app, label, question) : undefined;
+        const finds = await this.onlyFinds(app, call.action, role, label, question);
+        const harmless = type || !!csv || finds;
+        const nameRisk: UiRisk = harmless ? 'none' : closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : onlyNamed(controlRisk(label));
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const suspected = worse(worse(appRisk(app), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, harmless ? 'none' : dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         // What the rules suspect, what the agent says the step does, and where it stands: stepPolicy.ts decides. A dialog's
         // answer, a window being closed and a security setting keep what they were found to be.
         const effect = effectOf(call.effect);
@@ -4214,7 +4305,7 @@ export class SystemControl {
         // A list or a slider given a value has something chosen in it, which a page may take at once: no field that is written in.
         const chooses = call.action === 'set_value' && !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(role);
         // A file manager's "Open" and "Run" open what is selected.
-        const opensMenu = isFileManager(app.name) && call.action === 'press' && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.name ?? '', 120) || 'something' : '';
+        const opensMenu = isFileManager(app.name) && (call.action === 'press' || chosenByPress) && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone))?.name ?? '', 120) || 'something' : '';
         // From the trash itself nothing comes back, and a trade that is closed stays closed, whatever the agent says.
         const forGood = call.action !== 'set_value' && call.action !== 'focus' && deletesHere(app, label) && (await this.inTrash(app, c.windowTitle));
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
@@ -4222,9 +4313,24 @@ export class SystemControl {
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
         const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label) || isYes(label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
-        const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
+        const weigh = (how: 'press' | 'select' | 'set_value'): Decision => settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
-          : decide({ effect, app: app.name, web, forGood, how: call.action === 'focus' ? 'press' : chooses ? 'select' : call.action, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question, opens: call.action === 'press' && (!!opensMenu || role !== 'menu item'), ...stands });
+          : decide({ effect, app: app.name, program: app.path, web, forGood, how, role, name: opensMenu ? `${label} ${opensMenu}`.trim() : label, ...(call.action === 'set_value' ? { value: call.value } : {}), chosen: chooses, base: appRisk(app), suspected, question: finds ? '' : question, opens: (call.action === 'press' || chosenByPress) && (!!opensMenu || role !== 'menu item'), ...stands });
+        let decided = weigh(call.action === 'focus' ? 'press' : chooses ? 'select' : call.action);
+        chosenByPress &&= worse(decided.risk, weigh('press').risk) === decided.risk;
+        if (chosenByPress) exec = this.uiExec(['act', String(app.pid), call.id, 'press', ...expect]);
+        // Repeating a saved job, with nobody to say what the step does: the person did, for this very step in this very window.
+        const proving = SystemControl.proving.getStore();
+        const step = proving?.of === this && decided.unsaid && (call.action === 'press' || call.action === 'select') ? proving.step : undefined;
+        if (step) {
+          const mark = await this.markOf(app, call.action, call.id, role, label, question);
+          step.moved ||= !!step.mark && !sameAsBefore(step.mark, mark);
+          step.mark = step.mark && mark && !step.moved ? { ...step.mark, window: mark.window } : mark;
+        }
+        const proven = !!step?.mark && step.mark.print === step.proof;
+        if (step) step.used = proven;
+        if (proven) heldTo = step!.mark!.window;
+        if (proven) decided = { risk: appRisk(app) };
         const risk = decided.risk;
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
@@ -4237,21 +4343,21 @@ export class SystemControl {
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         // The check again just before acting: the control described again. Where this prepare read more than the control
         // (the page around a vague button, a window's unsaved work, what a document holds), it is prepared again in full.
-        const more = around || closing === 'window' || (call.action === 'set_value' && /^(text area|document)$/.test(role));
+        const more = proven || around || closing === 'window' || (call.action === 'set_value' && /^(text area|document)$/.test(role));
         const unchanged = more ? undefined : this.unchangedBy(app, memo, ['describe', String(app.pid), call.id], c, call.observation);
         return {
           ...(unchanged ? { unchanged } : {}),
           ...(unchanged && this.platform === 'linux' ? { still: () => this.uiMemo(app, call.id) === memo && (!call.observation || !this.observed.get(app.pid)?.expired) } : {}),
           // Checked: a press, a selection or a fill that changed nothing in the window is not reported as done.
-          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal, hooks.asDescribed) : call.action === 'focus' ? `${await act(signal, hooks?.asDescribed)} ${READ_AGAIN}` : this.effect(app, await act(signal, hooks?.asDescribed), signal))),
+          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal, hooks.asDescribed || proven) : call.action === 'focus' ? `${await act(signal, hooks?.asDescribed)} ${READ_AGAIN}` : this.effect(app, await act(signal, hooks?.asDescribed || proven), signal))),
           risk,
           on: { id: call.id, role, name: label, label: `${label} ${question}`.trim() },
           facts,
           once: asksEveryTime('careful', risk),
           ...(overwrite ? { overwrite: true, writes: [call.value] } : {}),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }), price: paidPrice(label, page || question) } : {}),
-          ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
-          thenRead: this.thenRead(app, act),
+          ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID, unsaid: true as const } : {}),
+          thenRead: this.thenRead(app, (signal) => act(signal, proven)),
         };
       }
       case 'system_ui_keys': {
@@ -4284,7 +4390,7 @@ export class SystemControl {
         // Backspace and Delete where text is edited take letters back, and undo brings them again. Of everything that is
         // selected, in a list of files, or with Shift, they delete.
         if (keyRisk === 'caution' && !keys.mods.length && !this.selectedAll.has(app.pid)) {
-          const f = await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           if (f && editsText(plain(f.role ?? '', 40))) keyRisk = 'none';
           held = f;
           if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
@@ -4330,7 +4436,7 @@ export class SystemControl {
         const trashes = isFileManager(app.name) && !forGood && !keys.mods.includes('shift') && !keys.mods.includes('alt') && /^(delete|forwarddelete)$/.test(keys.key);
         const renames = keys.key === 'return' && !keys.mods.length && !question && isFileManager(app.name) && /^(text field|text area)$/.test(focus.role) && !goesByText(focus.name);
         if (!described && ((keys.key.length === 1 && !plainly) || opens)) {
-          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           if (f) {
             described = f;
             focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
@@ -4341,7 +4447,7 @@ export class SystemControl {
         }
         // Ctrl+M, Ctrl+J and Ctrl+O end a line at a prompt as Return does.
         if (/^[mjo]$/.test(keys.key) && (keys.mods.join() === 'ctrl' || (p !== 'mac' && keys.mods.join() === 'cmd')) && !question) {
-          const f = described ? undefined : await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = described ? undefined : await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
           if (consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...focus })) {
             described ??= f;
@@ -4352,7 +4458,7 @@ export class SystemControl {
         // Pasting writes in what has the keyboard, and an arrow steps a number: in a dialog that warns of what is written in it, as typing.
         const steps = !keys.mods.length && /^(up|down|left|right|pageup|pagedown|home|end)$/.test(keys.key) && [...(this.known.get(app.pid)?.values() ?? [])].some((n) => /^(stepper|slider)$/.test(n.role));
         if (!described && (steps || (keys.key === 'v' && keys.mods.some((m) => m === 'cmd' || m === 'ctrl')))) {
-          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           const says = plain(typeof f?.dialog === 'string' ? f.dialog : '', 400);
           const at = { role: plain(f?.role ?? '', 40), name: plain(f?.name ?? '', 120) };
           if (f && says && (!steps || /^(stepper|slider)$/.test(at.role)) && (await this.warnsWritten(app, says, at.name))) {
@@ -4378,6 +4484,7 @@ export class SystemControl {
           // Before the key: doing it forgets the lines.
           const line = ran && this.lineOf(app.pid, focus, ran.place);
           await this.guarded(signal, shown).catch(this.letGo(app.pid, signal, keys.mods));
+          if (p === 'linux' && keys.key === 's' && /^(cmd|ctrl)$/.test(keys.mods.join())) this.savedBy = app.pid;
           if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(line, '\n', ran.weighed));
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
@@ -4390,10 +4497,10 @@ export class SystemControl {
         // The Delete key deletes what is chosen, where in a text it takes a letter back. What has the keyboard may be the list
         // itself ("table", "image" on Linux) or nothing FriedLiver knows: only a text is known to be none.
         const deleteKey = /^(delete|forwarddelete)$/.test(keys.key);
-        const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.role ?? '', 40);
+        const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone))?.role ?? '', 40);
         const deletesItem = !deleteKey || editsText(onWhat) || /^(terminal|editor|entry|paragraph|heading|text|label)$/.test(onWhat) ? undefined
           : /^(list|list item|tree|tree item|tree table|outline|outline row|row|table row|table|browser|option|icon)$/.test(onWhat) ? 'list' as const : 'other' as const;
-        const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), () => ({})) : {};
+        const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), (err: unknown) => unlessGone(err) ?? {}) : {};
         const weighed = decide({
           ...(asks ?? { unread: true }), ...around, ...(deletesItem ? { deletesItem } : {}),
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
@@ -4536,6 +4643,8 @@ export class SystemControl {
    * read fresh now (never an earlier outline's: the agent may have typed since). Unknown when neither says.
    */
   private async unsaved(app: RunningApp, c: { edited?: unknown; windowTitle?: unknown }): Promise<Unsaved> {
+    // Saved as CSV without a card: its formulas and formatting are nowhere but in this window, whatever the app says.
+    if (this.onlyInWindow.has(app.pid)) return 'unknown';
     let title = typeof c.windowTitle === 'string' ? c.windowTitle : undefined;
     if (title === undefined) {
       try {
@@ -5096,18 +5205,24 @@ export class SystemControl {
   }
 
   /** What each id a step used was at the time, the latest last (shared/savedJobs.ts keeps controls by what they are). */
-  private readonly controls: { at: number; app: string; id: string; role: string; name: string }[] = [];
+  private readonly controls: { at: number; app: string; id: string; role: string; name: string; only?: true }[] = [];
 
-  private noteControl(app: string, id: string, role: string, name: string): void {
-    this.controls.push({ at: Date.now(), app, id, role, name });
+  /** The one place to write a text in of the window last read, where it was read whole and has no other. */
+  private onlyText(pid: number): string | undefined {
+    if (this.cut.has(pid)) return undefined;
+    const texts = [...(this.known.get(pid) ?? [])].filter(([, n]) => /^(text area|document)$/.test(plain(n.role ?? '', 40)));
+    return texts.length === 1 ? texts[0][0] : undefined;
+  }
+  private noteControl(app: string, id: string, role: string, name: string, only = false): void {
+    this.controls.push({ at: Date.now(), app, id, role, name, ...(only ? { only: true } : {}) });
     if (this.controls.length > 400) this.controls.splice(0, 100);
   }
 
   /** What `id` was in `app` in the steps since `since`; undefined when it was two different things, or not used. */
-  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string } | undefined {
+  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string; only?: true } | undefined {
     const seen = this.controls.filter((c) => c.at >= since && c.app === app && c.id === id);
     const last = seen.at(-1);
-    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name } : undefined;
+    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name, ...(seen.every((c) => c.only) ? { only: true as const } : {}) } : undefined;
   }
 
   /** Whether an app of that name is running (the window list, at most 2 s old). */
@@ -5117,9 +5232,11 @@ export class SystemControl {
   }
 
   /** The controls of an app's window as last read (system_ui_read), by id. */
-  async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string }>> {
-    const nodes = this.known.get((await this.uiApp(name)).pid) ?? new Map<string, UiNode>();
-    return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120) }]));
+  async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string; only?: true }>> {
+    const { pid } = await this.uiApp(name);
+    const nodes = this.known.get(pid) ?? new Map<string, UiNode>();
+    const only = this.onlyText(pid);
+    return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120), ...(id === only ? { only: true as const } : {}) }]));
   }
 
   /** What the window last read shows: each control's name and what it holds. For a saved job's end, on this computer only. */
@@ -5703,13 +5820,16 @@ export class SystemControl {
         const freshWindows = now.windows.filter((w) => !old.has(w.pid));
         // A new process first; one that was already running (the app had a window open) after a moment.
         const settled = Date.now() > end - this.openWaitMs() + 1500;
-        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
+        // Or a new window of one that was running already: it is there, so there is nothing to wait for.
+        const added = before?.windows ? now.windows.filter((w) => !there.has(w.id) && old.has(w.pid)) : [];
+        const addedApps = now.apps.filter((a) => added.some((w) => w.pid === a.pid));
+        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? runningMatch(asked, addedApps, added) ?? runningMatch(name, addedApps, added) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
         if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
         // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
         const asks = !found && about ? now.windows.find((w) => !there.has(w.id) && w.title.toLowerCase().includes(about) && begins(w.app)) : undefined;
         if (asks) found = now.apps.find((a) => a.pid === asks.pid);
-        const window = asks ?? (found && now.windows.find((w) => w.pid === found!.pid));
+        const window = asks ?? (found && (now.windows.find((w) => w.pid === found!.pid && !there.has(w.id)) ?? now.windows.find((w) => w.pid === found!.pid)));
         if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
           this.remember(asked, found);
           this.remember(name, found);
@@ -5741,6 +5861,7 @@ export class SystemControl {
     const wait = this.openWaitMs() * (cold ? COLD_BROWSER : 1);
     const start = Date.now();
     const end = start + wait;
+    let shown = false;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
       const now = await this.running(signal).catch(() => undefined);
@@ -5754,10 +5875,44 @@ export class SystemControl {
           return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
         }
       }
+      // A page that a window showed before, opened again: its title is no new one, and the whole wait passed for it. The
+      // address bar says that it is there, in two looks.
+      if (now && Date.now() - start >= (shown ? SAME_PAGE_MS : AGAIN_MS)) {
+        const at = now.windows.find((w) => (asked ? [asked, name].some((n) => appKey(n) === appKey(w.app)) : appRisk(w.app) === 'browser') && seen.has(`${w.pid} ${w.title}`));
+        const app = at && (now.apps.find((a) => a.pid === at.pid) ?? { name: at.app, pid: at.pid });
+        if (app && (await this.addressIs(app, at.id, href, signal))) {
+          if (shown) {
+            if (asked) this.remember(asked, app);
+            await this.pinFront(app, asked ?? app.name, signal);
+            return `Opened ${href} in ${name}: its window shows that address, ${quote(plain(at.title, 80))}, as a window did before (read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+          }
+          shown = true;
+        } else shown = false;
+      }
       if (Date.now() >= end) break;
       await new Promise((r) => setTimeout(r, openPollMs(start)));
     }
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(wait / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
+  }
+
+  /** Linux: the app that the person's desktop opens a file, a folder or a link in, where that is known and it may be worked in; else undefined. */
+  private async opensIn(real: string): Promise<{ name: string; path: string } | undefined> {
+    if (!this.openWaitMs()) return undefined;
+    const said = await this.ui<{ entry?: unknown }>({ file: this.deps.uiHelper!, args: ['handler', real], timeoutMs: 5_000 }, new AbortController().signal).catch(() => undefined);
+    if (typeof said?.entry !== 'string' || !/^[^/\\]{1,200}\.desktop$/.test(said.entry)) return undefined;
+    const app = (await this.installedApps()).find((a) => path.basename(a.path) === said.entry);
+    return app && !isDangerousApp(app.name) && !ownApp({ name: app.name, pid: 0 }) ? app : undefined;
+  }
+
+  /** Whether a browser's window has just this address in its address bar. */
+  private async addressIs(app: RunningApp, window: number, href: string, signal: AbortSignal): Promise<boolean> {
+    try {
+      const exec = this.uiExec(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), '120']);
+      const v = await this.ui<{ nodes?: UiNode[]; window?: unknown }>({ ...exec, env: { ...exec.env, FL_UI_WINDOW: String(window) } }, signal);
+      return addressOf(v.nodes ?? []) === plainAddress(href);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -6048,6 +6203,28 @@ export class SystemControl {
     throw new Error(notInstalledAnswer(name, installed.map((a) => a.name)));
   }
 
+  /**
+   * Linux, where the helper cannot say it (opensIn): the installed app that opens a file (or `x-scheme-handler/https`) when none is named, so that its window can be
+   * waited for and handed back as a named app's is. Undefined where the system does not say, for a folder, and for an app
+   * FriedLiver opens no files in: then it is opened as before, and nothing is read.
+   */
+  private async usualApp(of: string): Promise<{ name: string; path: string } | undefined> {
+    if (this.platform !== 'linux' || !this.openWaitMs()) return undefined;
+    const ask = async (...args: string[]) => {
+      const r = await this.run({ file: '/usr/bin/xdg-mime', args: ['query', ...args], timeoutMs: 3000 }, new AbortController().signal);
+      return r.code === 0 ? r.stdout.trim() : '';
+    };
+    try {
+      const kind = of.startsWith('x-scheme-handler/') ? of : (await ask('filetype', of)).split(';')[0];
+      if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind) || kind === 'inode/directory') return undefined;
+      const entry = await ask('default', kind);
+      const app = /^[\w.@+-]+\.desktop$/.test(entry) ? (await this.installedApps()).find((a) => path.basename(a.path) === entry) : undefined;
+      return app && !isDangerousApp(app.name) && !ownApp({ name: app.name, pid: 0 }) ? app : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** A running app by the name the person used (appMatch.ts); a message for the agent when it isn't one. */
   private async runningApp(name: string, apps: RunningApp[]): Promise<RunningApp> {
     const m = matchApp(name, apps);
@@ -6236,6 +6413,9 @@ export class SystemControl {
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
+    // On Linux, words read from a picture only ever add to what a step risks: they never make a place that nothing tells
+    // about known, nor stand for what a payment, a message or a deletion must show on its card.
+    const read = this.platform !== 'linux';
     // What OCR read there (system_ui_read with ocr), for an app that draws its own buttons: a canvas "Pay" is money.
     // Whatever the tree names there: a page's canvas can sit inside a named document, and its drawn words still count.
     const said = this.screen.wordsAt(app.pid, call.x, call.y);
@@ -6253,7 +6433,7 @@ export class SystemControl {
     // The Mac names nothing at all there, where the page itself is known and shows nothing else (Chrome's canvas): the same.
     const itself = onPage ? !!label.trim() && looked?.name === label.trim() : this.platform === 'mac' && !!at.area && !label.trim() && !!looked?.name && !looked.told;
     const sight = !label.trim() || itself ? looked : undefined;
-    const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said))) ? mayHide : 'none';
+    const unknown: UiRisk = presses && mayHide !== 'none' && (at.blind || (sight?.told === false && !(itself && said && read))) ? mayHide : 'none';
     // A vaguely named button takes the risk of the words around it, however it is pressed (system_ui_act does the same):
     // "Continue" under "Place order £49" spends.
     const page = presses && !at.blind && !at.area && appRisk(app) === 'browser' && isPressed(role) && isVagueControl(label) ? (at.id ? await this.freshAround(app.pid, at.id) : this.pageWords(app.pid)) : '';
@@ -6273,7 +6453,7 @@ export class SystemControl {
     const decided: Decision & { question?: string } = !presses || unknown !== 'none' || nameless !== 'none' || settings !== 'none' || call.action === 'drag' && GATED.has(suspected)
       ? { risk: suspected }
       : pressed
-        ? await this.weighSpot(app, { id: at.id, role, label, name: said ? `${label} ${said}`.trim() : label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) })
+        ? await this.weighDrawn(app, { id: at.id, role, label, effect: effectOf(call.effect), suspected, page: page ?? '', opens: call.action === 'double_click' || isFileManager(app.name) }, said)
         : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'press', role, name: label, base: appRisk(app), suspected, form: null, page: page ?? '' });
     const risk = decided.risk;
     if (decided.question) text += ` in a dialog that says ${quote(decided.question, 200)}`;
@@ -6287,8 +6467,8 @@ export class SystemControl {
       // Weighed against the person's own words like a press of the same control (secondCheck.ts).
       ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
       ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
-      on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${said} ${endName}`.trim() },
-      ...(sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
+      on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${this.platform === 'linux' ? '' : said} ${endName}`.replace(/\s+/g, ' ').trim() },
+      ...(read && sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
         const lines = await this.screen.drawnIn(app, now, new AbortController().signal);
         const there = this.screen.oneAt(app.pid, call.x, call.y);
         return lines && there ? { at: there, lines } : undefined;
@@ -6317,6 +6497,17 @@ export class SystemControl {
     };
   }
 
+  /**
+   * A click weighed by its control and by the words a picture shows there (`said`). On Linux it is weighed without them too,
+   * and the graver of the two counts.
+   */
+  private async weighDrawn(app: RunningApp, o: Omit<Parameters<SystemControl['weighSpot']>[1], 'name'>, said: string): ReturnType<SystemControl['weighSpot']> {
+    const drawn = await this.weighSpot(app, { ...o, name: said ? `${o.label} ${said}`.trim() : o.label });
+    if (!said || this.platform !== 'linux') return drawn;
+    const plainly = await this.weighSpot(app, { ...o, name: o.label });
+    return worse(drawn.risk, plainly.risk) === plainly.risk ? plainly : drawn;
+  }
+
   // ---- system_ui_plan: one approval for a run of ordinary steps, checked as it goes ----
 
   private async preparePlan(call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
@@ -6325,8 +6516,8 @@ export class SystemControl {
   }
 
   /** This control run as `exec`, only if it is still exactly `was` (the helper's FL_UI_EXPECT). */
-  private expecting(exec: Exec, was: object): Exec {
-    const e: Exec = { ...exec, env: { ...exec.env, FL_UI_EXPECT: JSON.stringify(was) } };
+  private expecting(exec: Exec, was: object, window?: string): Exec {
+    const e: Exec = { ...exec, env: { ...exec.env, FL_UI_EXPECT: JSON.stringify(was), ...(window ? { FL_UI_EXPECT_WINDOW: window, FL_UI_VALUE_MAX: String(WHOLE_TEXT) } : {}) } };
     const pid = this.execPids.get(exec);
     if (pid !== undefined) this.execPids.set(e, pid);
     if (this.actingExecs.has(exec)) this.actingExecs.add(e);
@@ -6369,6 +6560,8 @@ export class SystemControl {
             : { tool: 'system_ui_act', app: call.app, id: s.id, action: s.do, effect: effectOf(s.effect) };
     // What each step will do, where its control is there now; a later one (in a dialog the plan opens) is named when reached.
     const shown: (Prepared | undefined)[] = [];
+    /** The steps on a control that is there and off. */
+    const off = new Set<number>();
     await this.describeAll(app, call.steps);
     const once = this.planApp.getStore();
     if (once) once.sofar = new Map();
@@ -6382,7 +6575,10 @@ export class SystemControl {
       try {
         p = await this.prepare(asCall(step));
       } catch (err) {
-        if (!/not there any more/.test(String(err))) throw new Error(`Step ${i + 1}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+        // A button that an earlier step may enable (Save, once the name is filled in) is looked at when it is reached, as one
+        // that is not there yet: named then, weighed then, and stopped at if it would have to be asked for.
+        if (i > 0 && OFF_NOW.test(String(err))) off.add(i);
+        else if (!/not there any more/.test(String(err))) throw new Error(`Step ${i + 1}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       }
       // What a console's prompt holds once this step is done, for the steps after it.
       const plan = this.planApp.getStore();
@@ -6400,7 +6596,7 @@ export class SystemControl {
     const line = (step: PlanStep, i: number, steady: boolean) => {
       if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
       const p = shown[i];
-      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
+      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (${off.has(i) ? `${this.calledNow(app.pid, 'id' in step ? step.id : '')}off now: checked` : 'not there yet: named and checked'} when it is reached)`;
       return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
     };
     // Who a message goes to and what it says, as it stands now; what the plan's own steps fill in is on their lines.
@@ -6415,6 +6611,9 @@ export class SystemControl {
       /** The steps that showed nothing: each is told, not the last alone (shared/deeds.ts). */
       const still: number[] = [];
       const stillWords = () => (still.length ? `step${still.length > 1 ? 's' : ''} ${still.join(', ')} changed nothing FriedLiver could see` : '');
+      /** Waits that ended because what they were for had come: told, so that the agent does not take the time for passed. */
+      const early: string[] = [];
+      let settledAt = -2;
       const looked = (said: string, i: number) => {
         unmoved = /^Not confirmed\b/.test(said);
         if (unmoved) still.push(i + 1);
@@ -6436,13 +6635,39 @@ export class SystemControl {
         this.authority.allow(now, 'plan');
         return '';
       };
+      /** The window the plan was made for closed while a step was checked (Save, in a Save box). */
+      const at: { closed?: true } = {};
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done${still.length ? `; ${stillWords()}` : ''})` : ''}: ${why}`;
+        // A check of a step that was done: whatever comes of it, the step is told as done, never thrown as "Nothing was done".
+        const look = async (after: string, check: () => Promise<string>): Promise<string> => {
+          const failed = await check().catch((err: unknown) => {
+            if (signal.aborted || this.halted || wasCutOff(err) || err instanceof NotAuthorized) throw err;
+            return `its window could not be read to check it (${plain(err instanceof Error ? err.message : String(err), 200)}).`;
+          });
+          if (failed) return failed === SETTLED ? failed : `${after}${failed}`;
+          // What comes next was meant for the window that closed: not done in another one of the app unseen.
+          const left = at.closed ? call.steps.findIndex((s, n) => n > i && s.do !== 'wait') : -1;
+          return left < 0 ? '' : `${after}the window it was in closed, and ${app.name} shows what step ${i + 1} expects. Step ${left + 1} was meant for the window that closed, so it was not done.`;
+        };
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
         if (step.do === 'wait') {
-          const missed = await this.waitStep(app, step, signal);
-          if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
+          // The wait before this one ended because the window had changed and held still: the rest of it has nothing to wait for.
+          if (!step.expect && settledAt === i - 1) {
+            settledAt = i;
+            early.push(`step ${i + 1}, another wait, was not needed`);
+            continue;
+          }
+          const next = call.steps.slice(i + 1).find((s) => s.do !== 'wait');
+          const t = Date.now();
+          const missed = await look('', () => this.waitStep(app, step, signal, next?.do === 'keys' || next?.do === 'type', at));
+          if (missed === SETTLED) {
+            settledAt = i;
+            early.push(`the wait of step ${i + 1} ended after ${((Date.now() - t) / 1000).toFixed(1)} s of ${step.ms / 1000}, as the window had changed and held still`);
+            continue;
+          }
+          if (missed) return `${stop(at.closed && missed.startsWith('the window it was in closed') ? missed : `waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
           continue;
         }
         // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
@@ -6454,8 +6679,8 @@ export class SystemControl {
           try {
             const said = await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
             looked(said, i);
-            const failed = step.expect ? await this.check(app, step.expect, signal) : '';
-            if (failed) return `${stop(`after “${card.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
+            const failed = step.expect ? await look(`after “${card.text}”, `, () => this.check(app, step.expect!, signal, at)) : '';
+            if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
             continue;
           } catch (err) {
             // Neither of these did anything: the control changed, or is not there (yet).
@@ -6473,7 +6698,7 @@ export class SystemControl {
             p = await this.prepare(asCall(step));
           }
         } catch (err) {
-          const late = i > 0 && /not there any more/.test(String(err)) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
+          const late = i > 0 && (/not there any more/.test(String(err)) || OFF_NOW.test(String(err))) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
           if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
           p = late;
         }
@@ -6517,8 +6742,8 @@ export class SystemControl {
           return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
         }
         if (step.expect) {
-          const failed = await this.check(app, step.expect, signal);
-          if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
+          const failed = await look(`after “${p.text}”, `, () => this.check(app, step.expect!, signal, at));
+          if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
         }
       }
       const plan = this.planApp.getStore();
@@ -6530,7 +6755,10 @@ export class SystemControl {
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
       const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}\n\n${now}`;
+      // A sheet keeps what is typed in a cell only once it is left: saved before that, the file lacks the last one (Gnumeric).
+      const last = call.steps.findLast((s) => s.do !== 'wait');
+      const open = last?.do === 'type' && SHEETS.test(app.name) && !/\s$/.test(last.text) ? ' If the last text went into a cell, that cell is still open: press Return before you save or go on, or it is lost.' : '';
+      return `Done: all ${call.steps.length} steps in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -6556,6 +6784,12 @@ export class SystemControl {
     };
   }
 
+  /** A control by its last read name, for a card's line: 'button “Save”, ', or ''. */
+  private calledNow(pid: number, id: string): string {
+    const n = this.known.get(pid)?.get(id);
+    return n?.name ? `${plain(n.role, 40)} ${quote(plain(n.name, 120))}, ` : '';
+  }
+
   /** What `make` gives as soon as it does (a control of a dialog still opening), for at most PLAN_CATCH_UP_MS. */
   private async soon(make: () => Promise<Prepared>, signal: AbortSignal): Promise<Prepared | undefined> {
     for (const until = Date.now() + PLAN_CATCH_UP_MS; Date.now() < until && !signal.aborted && !this.halted; ) {
@@ -6563,7 +6797,7 @@ export class SystemControl {
       try {
         return await make();
       } catch (err) {
-        if (!/not there any more/.test(String(err))) return undefined;
+        if (!/not there any more/.test(String(err)) && !OFF_NOW.test(String(err))) return undefined;
       }
     }
     return undefined;
@@ -6571,10 +6805,10 @@ export class SystemControl {
 
   /**
    * A plan's wait (skydive: "wait for the expected window, menu, field, or dialog with a bounded deadline"): with
-   * `expect`, until the window shows it or `ms` runs out ('' once it does, else what is wrong); without, `ms`. Stopped
-   * at once by `signal`.
+   * `expect`, until the window shows it or `ms` runs out ('' once it does, else what is wrong); without, `ms`, or on Linux
+   * until the window has changed and holds still (SETTLED). Stopped at once by `signal`.
    */
-  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal): Promise<string> {
+  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal, beforeInput = false, at?: { closed?: true }): Promise<string> {
     // A Stop, Esc twice or the person taking over ends the wait, and with it the plan: what comes after is not run
     // on its own once app control resumes (as a step that was acting would be cut off: guarded).
     const halt = () => new Error(`${this.halted ?? 'Stopped.'} The plan was waiting; nothing more was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`);
@@ -6591,19 +6825,27 @@ export class SystemControl {
         both.addEventListener('abort', off, { once: true });
       });
     if (!step.expect) {
-      await pause(step.ms);
+      // Linux: the helper watches the window meanwhile. Before a key or typing, which go to whatever has the keyboard, only
+      // another window (a dialog that came up) ends the wait; whatever it cannot tell takes the whole time.
+      if (this.platform === 'linux' && step.ms >= SETTLE_WAIT_MS && !linuxWayland(this.env)) {
+        const exec = { ...this.uiExec(['settled', String(app.pid), String(step.ms), beforeInput ? 'window' : 'any']), timeoutMs: step.ms + 10_000 };
+        const said = await this.ui<{ ended?: boolean }>(exec, both).catch(() => undefined);
+        if (both.aborted) throw reason();
+        if (said?.ended === true && Date.now() < deadline) return SETTLED;
+      }
+      await pause(deadline - Date.now());
       return '';
     }
     let last = '';
     for (let tries = 0; Date.now() < deadline; tries++) {
-      last = await this.checkOnce(app, step.expect, both).catch((err: unknown) => {
+      last = await this.checkOnce(app, step.expect, both, at).catch((err: unknown) => {
         throw both.aborted ? reason() : err;
       });
       if (!last) return '';
       await pause(Math.min(lookAgainMs(tries), deadline - Date.now()));
     }
     if (both.aborted) throw reason();
-    return last || (await this.checkOnce(app, step.expect, both));
+    return last || (await this.checkOnce(app, step.expect, both, at));
   }
 
   /**
@@ -6629,10 +6871,10 @@ export class SystemControl {
   }
 
   /** What a plan's check found wrong, or '' when the window shows what it should. */
-  private async check(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
+  private async check(app: RunningApp, want: PlanCheck, signal: AbortSignal, at?: { closed?: true }): Promise<string> {
     // A moment for the window to catch up, a few times: a check is of where the window settles.
     for (let tries = 0, waited = 0; ; tries++) {
-      const last = await this.checkOnce(app, want, signal);
+      const last = await this.checkOnce(app, want, signal, at);
       if (!last || waited >= PLAN_CHECK_MS) return last;
       const wait = lookAgainMs(tries);
       waited += wait;
@@ -6640,10 +6882,17 @@ export class SystemControl {
     }
   }
 
-  /** One look at the window for a check: '' when it shows what it should, else what is wrong. */
-  private async checkOnce(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
+  /** One look at the window for a check: '' when it shows what it should, else what is wrong. `at.closed`: it was gone, and the app's next one was looked at. */
+  private async checkOnce(app: RunningApp, want: PlanCheck, signal: AbortSignal, at?: { closed?: true }): Promise<string> {
     const args = ['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)];
-    const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
+    const look = () => this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
+    // The step before closed the window it was in, a moment after it was done (Save, in a Save box; seen between two
+    // looks of one check): that is what it did, and the app's next one is looked at.
+    const v = await look().catch((err: unknown) => {
+      if (!at || !(err instanceof WindowGone)) throw err;
+      at.closed = true;
+      return look();
+    });
     const nodes = tidyNodes(v.nodes ?? []);
     const title = plain(v.title ?? '', 200);
     if (want.title !== undefined && !title.includes(want.title)) return `the window's title is “${title}”, not one with “${want.title}”.`;
@@ -6729,7 +6978,10 @@ export class SystemControl {
     const fileBox = /\b(save as|open( file)?|file name|folder path|address)\b/i.test(label);
     const oneLine = !f.none && (f.dialog === true || fileBox) && (role === 'text field' || role === 'combo box');
     // Whether it holds words is read afresh (emptyNow): the last read can be of a document since closed or left.
-    const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.ownDocument(app.pid) && !(await this.emptyNow(app));
+    const over = this.selectedAll.has(app.pid) && !oneLine && !this.ownDocument(app.pid) && !(await this.emptyNow(app));
+    // A field of one line whose words were read whole and are kept for "Undo last action" (shared/kept.ts) loses nothing.
+    const kept = over && !enters && !f.none ? await this.keptField(app, role, label) : undefined;
+    const overwrite = over && !kept;
     // The check again just before acting: what has the keyboard asked again. After select all, what the document holds
     // was read too (emptyNow): then it is prepared again in full.
     const unchanged = this.selectedAll.has(app.pid) ? undefined : this.unchangedBy(app, memo, ['focused', pid], f);
@@ -6777,6 +7029,11 @@ export class SystemControl {
           return typedWrong(nodes, call.text);
         };
         if (ran) await this.sameCommand(app, ran, on, call.text);
+        if (kept) {
+          // Not asked for because of what it held: the same field, still holding that, or nothing is typed.
+          const now = await this.keptField(app, role, label);
+          if (now?.id !== kept.id || now.value !== kept.value) throw new Error(`The field that has the keyboard in ${app.name} changed since it was read. Nothing was typed. Read the window again.`);
+        }
         this.noteWritten(app.pid, call.text);
         this.typedInto.add(app.pid);
         // Typed into a console, its prompt holds that too (not over what was selected); typed elsewhere, the prompts stay as they were.
@@ -6791,7 +7048,7 @@ export class SystemControl {
           if (!lost) this.linesLost.delete(app.pid);
         }
         if (place) this.lines.set(at, afterTyping(line, call.text, ran?.weighed));
-        this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
+        this.noteUndo(app, kept ? { kind: 'value', id: kept.id, before: kept.value, after: call.text, what: label ? `${role} ${quote(label)}` : `the ${role}` } : { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
         const back = await this.typedBack(app, call, typed, signal, `${app.pid} ${SystemControl.place(on)}`, !!hooks?.failed, !writes && KEYS_ONLY.test(role));
@@ -6920,6 +7177,122 @@ export class SystemControl {
     } catch {
       return this.emptyDocument(app.pid);
     }
+  }
+
+  /**
+   * The one-line field that has the keyboard, with what it holds (shared/kept.ts), where typing over it can be taken back.
+   * Linux only: there the toolkit says itself that a field has one line. Never in a browser, a page that runs as an app, an
+   * app for messages or one that holds secrets.
+   */
+  private async keptField(app: RunningApp, role: string, label: string): Promise<KeptLine | undefined> {
+    if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || (await this.runsPage(app.name, app.pid))) return undefined;
+    try {
+      // To the deepest: a field in a panel of a large app lies further down than an outline goes.
+      const k = keptLine((await this.wholeWindow(app.pid)).nodes ?? []);
+      return k && k.role === role && plain(k.name, 120) === label ? k : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The dialog that saves a file whose list of file types the last step opened (shared/kept.ts). */
+  private typeList?: { pid: number; question: string };
+
+  /** Whether a menu's item is a kind of file in that list, open now and holding nothing else: chosen again, it is taken back. Saving is weighed when Save is pressed. */
+  private async choosesType(app: RunningApp, label: string, question: string): Promise<boolean> {
+    if (!question || this.typeList?.pid !== app.pid || this.typeList.question !== question || !isFileType(label)) return false;
+    try {
+      const v = await this.wholeWindow(app.pid);
+      return !v.truncated && offersTypes((v.nodes ?? []).map((n) => tidyNode(n)), label);
+    } catch {
+      return false;
+    }
+  }
+
+  /** LibreOffice's Find and Replace, known by all that it holds (shared/kept.ts): opening it, writing in its two boxes and closing it change no text. Its Replace buttons are none of these. */
+  private async onlyFinds(app: RunningApp, action: string, role: string, label: string, question: string): Promise<boolean> {
+    if (this.platform !== 'linux' || !isLibreOffice(app.path)) return false;
+    if (action === 'press' && !question) return opensFindReplace(role, label);
+    if (!question || !((action === 'set_value' && role === 'text field' && !label) || (action === 'press' && role === 'button' && label === 'Close'))) return false;
+    try {
+      const v = await this.wholeWindow(app.pid);
+      return !v.truncated && isFindReplace((v.nodes ?? []).map((n) => tidyNode(n)));
+    } catch {
+      return false;
+    }
+  }
+
+  /** The CSV files opened here, by name; one name for two files is neither. */
+  private readonly openedCsv = new Map<string, string>();
+  private noteOpened(file: string): void {
+    const name = fileName(file);
+    if (/\.csv$/i.test(name)) this.openedCsv.set(name, this.openedCsv.has(name) && this.openedCsv.get(name) !== file ? '' : file);
+  }
+  /** The app whose last step here was Save's own shortcut: the question that came is about the document under its own name. */
+  private savedBy?: number;
+  /** Apps that hold what a file saved without a card does not (formulas, formatting): closing them asks, always. */
+  private readonly onlyInWindow = new Set<number>();
+
+  /**
+   * LibreOffice's "Use Text CSV Format": the file it writes, where FriedLiver opened that very CSV itself, the step before was
+   * its Save, and it is an ordinary file that can be copied. The document stays open with all it holds. Else undefined: asked.
+   */
+  private async keepsCsv(app: RunningApp, button: string, question: string): Promise<string | undefined> {
+    if (this.platform !== 'linux' || this.savedBy !== app.pid || !asksToKeepCsv(button, question) || !isLibreOffice(app.path)) return undefined;
+    try {
+      const { windows } = await this.running(new AbortController().signal);
+      const file = this.openedCsv.get(csvInTitle(windows.filter((w) => w.pid === app.pid).map((w) => w.title)) ?? '');
+      if (!file) return undefined;
+      // LibreOffice marks the file it has open beside it: another of the same name, opened by the person, is not this one.
+      if (!(await lstat(path.join(path.dirname(file), `.~lock.${fileName(file)}#`))).isFile()) return undefined;
+      const st = await lstat(file);
+      return st.isFile() && st.nlink === 1 && st.size <= CSV_COPY_MAX && (await realpath(file)) === file ? file : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The file as it is, copied to a private folder and compared, before it is written over. No copy: nothing is pressed. */
+  private async copyFirst(file: string, pid: number): Promise<string> {
+    const dir = path.join(this.deps.shotsBase, 'csv-copies');
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700);
+    // The oldest go once there are many: they are for putting a file back soon after.
+    const old = (await readdir(dir)).sort();
+    for (const name of old.slice(0, Math.max(0, old.length - CSV_COPIES + 1))) await rm(path.join(dir, name), { force: true });
+    const was = await readFile(file);
+    const copy = path.join(dir, `${Date.now()}-${fileName(file)}`);
+    await writeFile(copy, was, { mode: 0o600, flag: 'wx' });
+    if (!(await readFile(copy)).equals(was)) throw new Error(`${file} could not be copied first, so nothing was pressed.`);
+    this.onlyInWindow.add(pid);
+    return `It keeps values only, no formulas or formatting: those are still in the open window. The file as it was before is in ${copy}.`;
+  }
+
+  /** The one step of a saved job that is being repeated (AgentCore.repeatJob): an agent's steps never run in here. */
+  private static readonly proving = new AsyncLocalStorage<{ of: SystemControl; step: ProvingStep }>();
+  provingStep<T>(step: ProvingStep, run: () => Promise<T>): Promise<T> {
+    return SystemControl.proving.run({ of: this, step }, run);
+  }
+  /** The window as the step meets it (jobProofs.ts). Linux only, where the control is compared once more in the very request that presses it; never where a site, a message, a setting or a secret may be behind it. */
+  private async markOf(app: RunningApp, action: string, id: string, role: string, name: string, question: string): Promise<StepMark | undefined> {
+    if (this.platform !== 'linux' || appRisk(app) !== 'none' || isMessaging(app.name) || isSettingsApp(app.name) || isDangerousApp(app.name) || isFileManager(app.name) || (await this.isSite(app.name, app.pid))) return undefined;
+    const program = programNow(app.path);
+    if (!program) return undefined;
+    try {
+      // Read whole, as for an approval: which row is chosen is told only then.
+      const exec = this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT);
+      const v = await this.ui<UiWindow & { print?: string; others?: unknown }>({ ...exec, env: { ...exec.env, FL_UI_PRINT: '1' } }, new AbortController().signal);
+      const title = String(v.title ?? '');
+      return markWindow({ app: app.name, program, action, id, role, name, question, title, truncated: !!v.truncated || !v.nodes?.length || title.length > 190, window: v.print || undefined, nodes: v.nodes ?? [], others: v.others });
+    } catch {
+      return undefined;
+    }
+  }
+  /** The same, after the step: whether nothing changed but what it sets itself. */
+  async sameShape(name: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean> {
+    const app = await this.uiApp(name);
+    const now = await this.markOf(app, action, at.id, at.role, at.name, '');
+    return onlyItsOwn(was, now);
   }
 
   /** A control's value now (one read of it), or undefined when it cannot be read. */
@@ -7169,10 +7542,10 @@ export function barItemFor(n: { role: string; name: string }, app: string, mac: 
   return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
 }
 
-/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list. */
+/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list, nor what it says of itself ("Indexing…" on a new Mac, CI run 51723037732). */
 export function firstHit<N extends { role: string; name: string; value?: string }>(nodes: readonly N[]): N | undefined {
   const box = nodes.findIndex((n) => /^(search field|text field|combo box)$/.test(n.role));
-  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^(top hits?|best match|apps|applications|suggest(ed|ions))$/i.test((n.name || n.value || '').trim()));
+  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^((top hits?|best match|apps|applications|suggest(ed|ions))|(indexing|searching|loading)( .{0,40})?(…|\.{3}))$/i.test((n.name || n.value || '').trim()));
 }
 
 /**
@@ -7397,7 +7770,7 @@ function onlyFolder(dir: string | undefined, name: string): boolean {
     return false;
   }
 }
-interface UiWindow { nodes?: UiNode[]; truncated?: boolean }
+interface UiWindow { title?: string; nodes?: UiNode[]; truncated?: boolean }
 /** Deletes what is selected, by its name, in an app that has a trash: "Trash" itself, and what brings back, do not. */
 const deletesHere = (app: Pick<RunningApp, 'name' | 'web'>, name: string): boolean => (isFileManager(app.name) || isMessaging(app.name) || appRisk(app) === 'browser') && (/\b(delete|erase|remove|shred|wipe)\b/i.test(name) || OTHER_LANGUAGES.caution.test(name));
 /** What Return in a file manager is pressed on: a rename is written in a field, and ends there. */

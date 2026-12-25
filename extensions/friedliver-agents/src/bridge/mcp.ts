@@ -42,7 +42,8 @@ const INSTRUCTIONS = {
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for. " +
     'When the person names an app ("KCalc"), use exactly that one; when they name a kind ("the calculator", "a spreadsheet"), pick an installed one of that kind and go on, without asking which. ' +
-    'With no file tool, write files in an editor app. ' +
+    'With no file tool, write files in an editor app, and copy, move or rename them in the file manager as a person does: open the folder with system_open, whose answer shows its window, copy there, open the other folder, paste. ' +
+    'Having no tool of your own for something is no reason to hand the task back: an app here can often do it. That is about what you lack, never about what was refused. ' +
     "Save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
@@ -59,6 +60,16 @@ const INSTRUCTIONS = {
     '(an app that draws its own interface: a canvas, a game, a remote desktop), read it again with ocr: true, which reads the text on ' +
     'this computer and still gives you text. Take a window\'s screenshot only to see what words cannot say (a drawing, a picture, ' +
     'colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  asks: 'The user is asked to allow a system_* step first, where their settings do not already. On Linux these tools need FriedLiver\'s Linux helper, and in a Wayland session only listing apps and reading and pressing their controls work.',
+  // Where text cannot be read from a picture (Linux): not offered, so not tried and refused (15 times in 100 tasks).
+  seeNoOcr:
+    'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
+    '(an app that draws its own interface: a canvas, a game, a remote desktop), take a screenshot of its window; else only to see what words cannot say ' +
+    '(a drawing, a picture, colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  // Half of 100 tasks began by listing the apps, and then opened the one the person had named.
+  start:
+    'When the person names the app, begin with system_open and that name (a file for it in `path`, the app then in `in`): the answer shows its window, or says that there is no such app. ' +
+    'When they name none, list the apps first (system_apps) and choose the one best made for that work.',
   // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
   page:
     'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
@@ -76,11 +87,12 @@ export const LIVE_ENV = 'FRIEDLIVER_LIVE_WRITING';
  * The server's instructions, naming only the kinds of tools this session was offered; the Live panel only for the
  * editor's own chats with it on (an outside client's writes never pass through FriedLiver).
  */
-export function instructionsFor(tools: readonly { name: string }[], livePanel = false): string {
+export function instructionsFor(tools: readonly { name: string }[], livePanel = false, omit: readonly string[] = []): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
-  const see = tools.some((t) => t.name === 'system_ui_read');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_ui_') && APP_HABITS, see && INSTRUCTIONS.see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
+  const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -347,7 +359,8 @@ function withPlainIds(raw: unknown): unknown {
 }
 
 function systemTools() {
-  const ASKS = ' The user is asked to allow it first. On Linux it needs FriedLiver\'s Linux helper; in a Wayland session only listing apps and reading and pressing their controls work.';
+  // Said once, in the instructions (INSTRUCTIONS.asks): in fifteen descriptions it was sent again with every model step.
+  const ASKS = '';
   const NAME = { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name };
   const WINDOW = { type: 'integer', minimum: 1, maximum: 0x7fffffff, description: 'A window id from system_apps.' };
   // No top-level oneOf (Claude's API refuses it): "exactly one of" is in the words and checked by parseCall.
@@ -616,6 +629,8 @@ export const EXTERNAL_TOOLS = TOOLS.filter((t) => t.name.startsWith('browser_'))
 
 /** Tools left out of a session (`omit`, names): system_* this platform lacks or the user turned off, index_* with the index off. */
 export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
+/** In the same list: system_ui_read without its `ocr`, where this platform has none. No tool has this name. */
+export const NO_OCR = 'system_ui_read.ocr';
 
 /**
  * The tools a session is not offered, so tools/list (sent with every session, and counted against the
@@ -627,6 +642,7 @@ export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; s
   const off = new Set<string>(!o.system?.enabled ? SYSTEM_TOOLS : [...unsupportedOn(o.platform), ...SYSTEM_TOOLS.filter((t) => !o.system!.tools[t])]);
   // Checkpoints are for work in apps: with no tool that works in one, there is nothing for them to keep.
   if (!SYSTEM_TOOLS.some((t) => t.startsWith('system_ui_') && !off.has(t))) off.add('task_checkpoint');
+  if (o.platform === 'linux' && !off.has('system_ui_read')) off.add(NO_OCR);
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];
 }
@@ -640,6 +656,11 @@ export function offScreenTools(): string[] {
   return TOOLS.map((t) => t.name).filter((name) => !screenTool(name));
 }
 
+function withoutOcr(t: (typeof TOOLS)[number]): (typeof TOOLS)[number] {
+  const properties = Object.fromEntries(Object.entries((t.inputSchema as { properties: Record<string, object> }).properties).filter(([k]) => k !== 'ocr'));
+  return { ...t, inputSchema: { ...t.inputSchema, properties } as typeof t.inputSchema };
+}
+
 const listed = new Map<string, (typeof TOOLS)[number][]>();
 /** The tools a session is offered: `omit` taken out of TOOLS (or EXTERNAL_TOOLS). The same list object for the same ask. */
 export function toolsFor(omit: readonly string[] = [], external = false): (typeof TOOLS)[number][] {
@@ -650,13 +671,13 @@ export function toolsFor(omit: readonly string[] = [], external = false): (typeo
   if (!tools) {
     const out = new Set(omit);
     tools = base.filter((t) => !out.has(t.name));
+    if (out.has(NO_OCR)) tools = tools.map((t) => (t.name === 'system_ui_read' ? withoutOcr(t) : t));
     if (listed.size > 64) listed.clear();
     listed.set(key, tools);
   }
   return tools;
 }
 
-/** One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools. */
 interface JsonSchema {
   properties?: Record<string, { type?: string; enum?: readonly unknown[]; pattern?: string; minimum?: number; maximum?: number; maxLength?: number }>;
   required?: readonly string[];
@@ -687,7 +708,27 @@ export function schemaProblems(schema: JsonSchema, args: Record<string, unknown>
   return out.slice(0, 4);
 }
 
-export function handle(raw: unknown, external = false, omit: readonly string[] = []): Handled {
+/** What a tools server is told in its environment when its session gets the app tools at once (withAppTools). */
+export const APP_TOOLS_ENV = 'FRIEDLIVER_APP_TOOLS_FIRST';
+/** The tools nearly every task in an app begins and goes on with. */
+const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
+const loaded = new WeakMap<object, (typeof TOOLS)[number][]>();
+/**
+ * Claude keeps an MCP server's tools out of its prompt and searches for them first (an answer of the model, about a second,
+ * before anything happens). In a chat that works in apps the main ones are marked to be there from the start; the
+ * mark is Claude's own, and other clients leave it alone.
+ */
+export function withAppTools(tools: (typeof TOOLS)[number][]): (typeof TOOLS)[number][] {
+  let out = loaded.get(tools);
+  if (!out) loaded.set(tools, (out = tools.map((t) => (APP_TOOLS.has(t.name) ? { ...t, _meta: { 'anthropic/alwaysLoad': true } } : t))));
+  return out;
+}
+
+/**
+ * One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools,
+ * `appTools`: the session works in apps (withAppTools).
+ */
+export function handle(raw: unknown, external = false, omit: readonly string[] = [], appTools = false): Handled {
   const tools = toolsFor(omit, external);
   if (!isObj(raw)) return null;
   const m = raw as Message;
@@ -703,26 +744,30 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           protocolVersion: typeof asked === 'string' && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'friedliver', version: '1.0.0' },
-          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1'),
+          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1', omit),
         }),
       };
     }
     case 'ping':
       return { reply: result(id, {}) };
     case 'tools/list':
-      return { reply: result(id, { tools }) };
+      return { reply: result(id, { tools: appTools && !external ? withAppTools(tools) : tools }) };
     case 'tools/call': {
       const name = params.name;
       const tool = tools.find((t) => t.name === name);
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
       const raw = params.arguments === undefined ? {} : params.arguments;
       // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
-      const args = withPlainIds(raw);
+      let args = withPlainIds(raw);
+      let run = tool.name;
+      const tabbed = tool.name === 'system_ui_type' && tools.some((t) => t.name === 'system_ui_plan') ? asPlan(args) : undefined;
+      if (tabbed) [run, args] = ['system_ui_plan', tabbed];
       // The editor checks every call again; this is so the agent hears what is wrong at once.
-      if (!isObj(args) || !parseCall(tool.name, args)) {
+      if (!isObj(args) || !parseCall(run, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
         // Refused for what they do, not their form: said, or a model tries the same again.
         if (isObj(args) && !why.length) {
+          if (tool.name === 'system_open' && args.app !== undefined && (args.path !== undefined || args.url !== undefined)) why.push('to open a file or a link in an app, give `path` or `url`, and the app as `in` instead of `app`');
           const asked = tool.name === 'system_ui_keys' ? [args.keys] : tool.name === 'system_ui_plan' && Array.isArray(args.steps) ? (args.steps as unknown[]).map((s) => (isObj(s) && s.do === 'keys' ? s.keys : undefined)) : [];
           const bad = asked.find((k): k is string => typeof k === 'string' && !!keysRefusal(k));
           if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
@@ -731,11 +776,25 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};
-      return { call: tool.name as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };
+      return { call: run as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };
     }
     default:
       return { reply: error(id, -32601, 'Method not found') };
   }
+}
+
+/**
+ * Text with tabs in it (cells of a table), which is not typed as such, as the plan the agent was told to make of it: each
+ * piece typed, the Tab key between. Every step of a plan is weighed as if it were asked for alone. Undefined where that is
+ * no plan (too many steps, nothing but tabs, a piece that begins with a space, which on a button would press it), and then it is refused with the reason, as before.
+ */
+export function asPlan(args: unknown): Record<string, unknown> | undefined {
+  if (!isObj(args) || typeof args.text !== 'string' || !args.text.includes('\t') || Object.keys(args).some((k) => !['app', 'text', 'effect'].includes(k))) return undefined;
+  const effect = args.effect === undefined ? {} : { effect: args.effect };
+  if (args.text.split('\t').slice(1).some((t) => /^\s/.test(t))) return undefined;
+  const steps = args.text.split('\t').flatMap((text, i) => [...(i ? [{ do: 'keys', keys: 'tab', ...effect }] : []), ...(text ? [{ do: 'type', text, ...effect }] : [])]);
+  const plan = { app: args.app, steps };
+  return steps.some((s) => s.do === 'type') && parseCall('system_ui_plan', plan) ? plan : undefined;
 }
 
 /** The answer to a tool call. */

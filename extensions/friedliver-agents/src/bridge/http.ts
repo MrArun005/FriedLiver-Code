@@ -28,6 +28,8 @@ export interface HttpToolsOptions {
   call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<ToolResult>;
   /** Tools the chat's session isn't offered (mcp.ts toolsFor): unsupported or turned-off system_*, index_* with the index off. */
   omitFor?(chatId: string): string[];
+  /** Whether the chat works in apps, so that its agent has those tools at once (mcp.ts withAppTools). */
+  appToolsFor?(chatId: string): boolean;
   log?(line: string): void;
   /** For tests. */
   keepaliveMs?: number;
@@ -185,7 +187,7 @@ async function answer(req: IncomingMessage, res: ServerResponse, chatId: string,
   });
   const external = isExternal(chatId);
   const omit = o.omitFor?.(chatId) ?? [];
-  const handleOne = (m: unknown) => handle(m, external, omit);
+  const handleOne = (m: unknown) => handle(m, external, omit, o.appToolsFor?.(chatId));
   const run = async (handled: Exclude<ReturnType<typeof handle>, null>): Promise<object> => {
     if ('reply' in handled) return handled.reply;
     const call = parseCall(handled.call, handled.args);
