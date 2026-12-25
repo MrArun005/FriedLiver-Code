@@ -17,7 +17,7 @@ import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { dialogs, fits, nameWords } from '../shared/namedSteps';
-import { asksSomething, isSaveDialog, nameBox, neverSaved, otherKind, otherType, outOfSight, saveButtons, typesFor } from '../shared/saveSteps';
+import { asksSomething, documentAlone, documentName, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -2577,6 +2577,8 @@ interface Saving {
   plain?: true;
   /** Which kind was chosen, where more than one had the file's ending. */
   kind?: string;
+  /** Its menu was looked through for Save As, and whether it was there. */
+  menu?: 'none' | 'pressed';
 }
 /** How long a plan goes on with the app it found before it is looked up again. */
 const PLAN_APP_MS = 3000;
@@ -6603,6 +6605,8 @@ export class SystemControl {
     const off = new Set<number>();
     /** Where a save really goes, when its folder is a link. */
     const leads = new Map<PlanStep, string>();
+    /** Which document stood there when a save was asked for; undefined behind a dialog, or where nothing was read. */
+    const stood = new Map<PlanStep, string>();
     await this.describeAll(app, call.steps);
     const once = this.planApp.getStore();
     if (once) once.sofar = new Map();
@@ -6620,6 +6624,8 @@ export class SystemControl {
         const file = this.saveTarget(step.path);
         const real = await this.realTarget(file);
         if (real !== file) leads.set(step, real);
+        const last = this.seen.get(app.pid);
+        if (last && !asksSomething(ofTheApp(last.nodes))) stood.set(step, last.title);
         shown.push(undefined);
         continue;
       }
@@ -6728,7 +6734,9 @@ export class SystemControl {
         // Saving under a name: its next part takes its place in the plan, until the file is there.
         let part: UiNode | true | undefined;
         if (step.do === 'save_as') {
-          const next = await this.nextOfSaving(app, step, (saving ??= { at: 'new', began: 0 }), signal);
+          // One that the plan itself made new is the one that is meant.
+          const fresh = call.steps.slice(0, i).some((s) => s.do === 'keys' && /^(cmd|ctrl)\+n$/i.test(s.keys.replace(/\s/g, '')));
+          const next = await this.nextOfSaving(app, step, (saving ??= { at: 'new', began: 0 }), signal, stood.get(step), fresh);
           if ('stop' in next) return `${stop(`${next.stop}`)}\n\n${await this.windowNow(app, signal)}`;
           if ('saved' in next) {
             saved.push(next.saved);
@@ -6915,24 +6923,48 @@ export class SystemControl {
   }
 
   /**
+   * Why a document whose title says that it has no name may have a file all the same (its ending is hidden, and "Untitled"
+   * is what the file is called), or ''.
+   */
+  private async maybeSaved(title: string, file: string): Promise<string> {
+    if (showsFolder(title)) return `its title shows a folder (${quote(plain(title, 120))})`;
+    const p = this.platform === 'win' ? path.win32 : path.posix;
+    const home = this.deps.home;
+    const name = documentAlone(title).toLowerCase();
+    // Where the person's own folders are called otherwise (Linux).
+    const said = this.platform === 'linux' ? await readFile(p.join(home, '.config', 'user-dirs.dirs'), 'utf8').catch(() => '') : '';
+    const named = [...said.matchAll(/^XDG_(?:DOCUMENTS|DESKTOP|DOWNLOAD)_DIR="\$HOME\/([^"\n]+)"/gm)].map((m) => p.join(home, m[1]));
+    for (const dir of new Set([p.dirname(file), home, ...['Documents', 'Desktop', 'Downloads'].flatMap((d) => [p.join(home, d), p.join(home, 'OneDrive', d)]), ...named])) {
+      const there = (await readdir(dir).catch(() => [] as string[])).find((f) => f.toLowerCase() === name || p.parse(f).name.toLowerCase() === name);
+      if (there) return `there is a file ${quote(p.join(dir, there), 200)}`;
+    }
+    return '';
+  }
+
+  /**
    * The next part of saving a document under a name: the shortcut, the kind, the name, the button, each a step for the plan
    * to weigh and do; then whether the file is there. Any dialog but the one that saves, or anything there are two of, stops it.
    */
-  private async nextOfSaving(app: RunningApp, step: Extract<PlanStep, { do: 'save_as' }>, st: Saving, signal: AbortSignal): Promise<{ step: Exclude<PlanStep, { do: 'save_as' | 'wait' }>; on?: UiNode } | { stop: string } | { saved: string }> {
+  private async nextOfSaving(app: RunningApp, step: Extract<PlanStep, { do: 'save_as' }>, st: Saving, signal: AbortSignal, document?: string, fresh = false): Promise<{ step: Exclude<PlanStep, { do: 'save_as' | 'wait' }>; on?: UiNode } | { stop: string } | { saved: string }> {
     const file = this.saveTarget(step.path);
     const p = this.platform === 'win' ? path.win32 : path.posix;
     const ext = p.extname(file).slice(1);
     const effect = step.effect === undefined ? {} : { effect: step.effect };
     const press = (keys: string) => ({ step: { do: 'keys' as const, keys, ...effect } });
-    /** The window as it is once `ready` says so, or after `ms`. */
-    const look = async (ready: (nodes: UiNode[]) => boolean, ms: number): Promise<{ nodes: UiNode[]; title: string }> => {
+    /**
+     * The window as it is once `ready` says so, or after `ms`: only what the app itself shows in it. A page behind a save
+     * sheet has a box called “Name” and a button “Export” of its own. `drawn`: the page draws a dialog too.
+     */
+    const look = async (ready: (nodes: UiNode[]) => boolean, ms: number): Promise<{ nodes: UiNode[]; title: string; drawn?: boolean }> => {
       for (let tries = 0, until = Date.now() + ms; ; tries++) {
         if (signal.aborted || this.halted) throw signal.reason instanceof Error ? signal.reason : new Error(`${this.halted ?? 'Stopped.'}`);
         const read = await this.readWindow(app, undefined, false, signal, tries ? 0 : SETTLE_MS).then(() => true, (err: unknown) => {
           if (err instanceof WindowGone) return false;
           throw err;
         });
-        const now = read ? this.seen.get(app.pid) : undefined;
+        const whole = read ? this.seen.get(app.pid) : undefined;
+        const own = whole && ofTheApp(whole.nodes);
+        const now = whole && own && { title: whole.title, nodes: own, drawn: asksSomething(whole.nodes) && !asksSomething(own) };
         if (now && (ready(now.nodes) || Date.now() >= until)) return now;
         if (Date.now() >= until) return { nodes: [], title: '' };
         await new Promise((r) => setTimeout(r, 150));
@@ -6955,7 +6987,7 @@ export class SystemControl {
           }
           if (!size) return { saved: `${file_} is there now, but it is empty (0 bytes): say so, and do not call the document saved unless it is empty itself.` };
           const other = otherKind(ext, await headOf(file));
-          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes${st.kind ? ` (as ${st.kind})` : ''}.${other ? ` But it is no ${other} file inside, whatever its name says: the app saved another kind. Choose the kind in its dialog or export it, or say so.` : ' FriedLiver looked at the file itself: no need to open its folder to check.'}` };
+          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes${st.kind ? ` (as ${st.kind})` : ''}.${other ? ` But it does not begin like a ${other} file, whatever its name says: the app may have saved another kind. Choose the kind in its dialog or export it, or say so.` : ' FriedLiver looked at the file itself: no need to open its folder to check.'}` };
         }
         const now = await look(() => true, 0);
         if (asksSomething(now.nodes) && !isSaveDialog(now.nodes)) return { stop: `${app.name} asks something before it saves: ${file_} is not there yet. Answer it as the person wants.` };
@@ -6984,12 +7016,25 @@ export class SystemControl {
     }
     if (!isSaveDialog(now.nodes)) {
       if (asksSomething(now.nodes)) return { stop: `A dialog is open in ${app.name} that is not one FriedLiver knows to save a file.` };
+      if (asked && now.drawn) return { stop: `A web page draws a dialog in ${app.name} that is not one FriedLiver knows to save a file.` };
+      // Another document came in front since this was asked for (a step before, a tab that closed, the person): not that one.
+      if (now.title && (fresh ? !neverSaved(now.title) : document !== undefined && documentName(now.title).toLowerCase() !== documentName(document).toLowerCase()))
+        return { stop: `Another document is in front in ${app.name} now (${quote(plain(now.title, 120))})${document === undefined ? '' : `, not ${quote(plain(document, 120))}, which was there when this was asked for`}: nothing was saved. See which one is meant, then save_as again.` };
       if (st.at === 'new') {
         st.at = 'asked';
         return press(step.keys ?? 'cmd+shift+s');
       }
+      // No keys for it (Geany): its menu has it by name.
+      if (st.at === 'asked' && !step.keys && !st.menu) {
+        await this.readWindow(app, undefined, true, signal).catch(() => '');
+        const items = saveAsItems([...(this.known.get(app.pid)?.values() ?? [])]);
+        st.menu = items.length === 1 ? 'pressed' : 'none';
+        if (items.length === 1) return { step: { do: 'press', id: items[0].id, ...effect }, on: items[0] };
+      }
       // Its Save asks for a name where the document has none, and only there.
-      if (st.at === 'asked' && !step.keys && !st.plain && neverSaved(now.title)) {
+      if (st.at === 'asked' && !step.keys && !st.plain && st.menu === 'none' && neverSaved(now.title)) {
+        const own = await this.maybeSaved(now.title, file);
+        if (own) return { stop: `No dialog for Save As came in ${app.name}, and its Save was not pressed: ${own}, so the document may be that file and would be written over. See whether it has a file, or open Save As another way.` };
         st.plain = true;
         return press('cmd+s');
       }
@@ -7001,7 +7046,8 @@ export class SystemControl {
       return { step: { do: 'press', id: kind.id, ...effect }, on: kind };
     }
     if (st.at !== 'named') {
-      const box = nameBox(now.nodes)!;
+      const box = nameBox(now.nodes);
+      if (!box) return { stop: `The dialog in ${app.name} has no box for the file's name that FriedLiver can be sure of: nothing was saved.` };
       st.at = 'named';
       return { step: { do: 'set_value', id: box.id, value: file, ...effect }, on: box };
     }

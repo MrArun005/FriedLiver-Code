@@ -24,14 +24,14 @@ const saveBox = (kinds?: string, ...more: UiNode[]): Win => ({
 });
 interface Way { opens?: (keys: string) => Win | undefined; onSave?: (file: string, s: { win: Win }) => void; onOther?: (what: string, s: { win: Win; did: string[] }) => void }
 /** An app that asks for a name on Ctrl+Shift+S and writes the file on Save. */
-function editor(o: Way = {}, app = 'Notes', mode: 'doit' | 'careful' = 'doit', win = main()) {
+function editor(o: Way = {}, app = 'Notes', mode: 'doit' | 'careful' = 'doit', win = main(), home?: string) {
   return appWith(win, (what, s) => {
     if (what.startsWith('keys')) s.win = (o.opens ?? ((k) => (/shift/i.test(k) ? saveBox() : undefined)))(what) ?? s.win;
     else if (what === 'press Save') {
       const file = s.win.nodes.find((n) => n.role === 'text field')?.value ?? '';
       (o.onSave ?? ((f, st) => { writeFileSync(f, 'milk'); st.win = main(path.basename(f)); }))(file, s);
     } else o.onOther?.(what, s);
-  }, app, mode);
+  }, app, mode, home);
 }
 const as = (file: string, more: object = {}) => ({ do: 'save_as', path: file, effect: 'reversible', ...more });
 
@@ -233,10 +233,10 @@ describe('what the review of saving in one step found', () => {
       await a.read();
       return (await (await a.plan([as(path.join(folder(), name))])).said()).split('\n\n')[0];
     };
-    for (const name of ['a.pdf', 'a.docx', 'a.png', 'a.ods']) expect(await run(name, 'milk'), name).toMatch(new RegExp(`it is no \\.${name.slice(2)} file inside`));
+    for (const name of ['a.pdf', 'a.docx', 'a.png', 'a.ods']) expect(await run(name, 'milk'), name).toMatch(new RegExp(`it does not begin like a \\.${name.slice(2)} file`));
     expect(await run('a.pdf', 'milk')).not.toContain('no need to open');
     expect(await run('a.pdf', '%PDF-1.7')).toContain('no need to open its folder to check');
-    for (const [name, bytes] of [['a.pdf', '%PDF-1.7'], ['a.docx', 'PK\x03\x04x'], ['a.png', '\x89PNG\r\n'], ['a.txt', 'milk'], ['a.gnumeric', '<?xml'], ['a', 'milk']]) expect(await run(name, bytes), name).not.toContain('file inside');
+    for (const [name, bytes] of [['a.pdf', '%PDF-1.7'], ['a.docx', 'PK\x03\x04x'], ['a.png', '\x89PNG\r\n'], ['a.txt', 'milk'], ['a.gnumeric', '<?xml'], ['a', 'milk']]) expect(await run(name, bytes), name).not.toContain('does not begin like');
   }, 15_000);
   // Seen in the real dialogs of Kate and LibreOffice (25 Dec 2026).
   it('Kate: a window too big to be read whole is sent the keys, and its name box is no document', async () => {
@@ -274,5 +274,118 @@ describe('what the review of saving in one step found', () => {
     const takes = (keys: string) => !!parseCall('system_ui_plan', { app: 'Notes', steps: [as('/a/b.txt', { keys })] });
     expect(['cmd+shift+e', 'ctrl+e', 'cmd+s', 'alt+x'].filter((k) => !takes(k))).toEqual([]);
     expect(['delete', 'return', 'cmd+return', 'cmd+delete', 'space', 'shift+s', 'tab', 'f12', 'cmd+down'].filter(takes)).toEqual([]);
+  });
+});
+
+// The review of 2319381 (round 50).
+describe('what the second review found', () => {
+  const node = (id: string, role: string, name: string, value?: string): UiNode => ({ id, role, name, ...(value === undefined ? {} : { value }) });
+  const pages: [string, UiNode[]][] = [['nothing like it', [node('0.1.0', 'button', 'Buy')]], ['a box “Name”', [node('0.1.0', 'text field', 'Name')]], ['a button “Export”', [node('0.1.0', 'button', 'Export')]], ['both', [node('0.1.0', 'text field', 'Name'), node('0.1.1', 'button', 'Export')]], ['a box “Email”', [node('0.1.0', 'text field', 'Email')]]];
+  it.each(['Save As:', ''].flatMap((box) => [true, false].flatMap((pageFirst) => pages.map(([what, page]) => [box, pageFirst ? 'before' : 'after', what, page] as const))))('a save sheet (its box “%s”) with a page read %s it that has %s: only the sheet is used', async (box, order, _what, own) => {
+    const page = [node('0.1', 'web page', 'Shop'), ...own];
+    const sheet = [node('0.2', 'sheet', 'Save'), node('0.2.0', 'text field', box, 'Shop'), node('0.2.1', 'button', 'Cancel'), node('0.2.2', 'button', 'Save')];
+    const behind: Win = { title: 'Shop', nodes: [node('0', 'window', 'Shop'), ...page] };
+    const file = path.join(folder(), 'a.html');
+    const a = appWith(behind, (what, s) => {
+      if (what.startsWith('keys')) s.win = { title: 'Shop', dialog: box, nodes: [node('0', 'window', 'Shop'), ...(order === 'before' ? [...page, ...sheet] : [...sheet, ...page])] };
+      if (what === 'press Save') { writeFileSync(s.win.nodes.find((n) => n.id === '0.2.0')!.value!, 'x'); s.win = behind; }
+    }, 'Safari');
+    await a.read();
+    expect(await (await a.plan([as(file)])).said()).toMatch(/^Done: all 3 steps/);
+    expect(a.state.did.slice(1)).toEqual([`set ${box} = ${file}`, 'press Save']);
+  });
+  it('a dialog that a page always draws (cookies) stops no save, and is not taken for a question after it', async () => {
+    const page: Win = { title: 'Shop', nodes: [node('0', 'window', 'Shop'), node('0.1', 'web page', 'Shop'), node('0.1.0', 'dialog', 'Cookies')] };
+    const a = editor({ opens: () => saveBox(), onSave: (f, s) => { writeFileSync(f, 'x'); s.win = page; } }, 'Safari', 'doit', page);
+    await a.read();
+    expect(await (await a.plan([as(path.join(folder(), 'a.html'))])).said()).toMatch(/^Done: all 3 steps[^\n]*Saved as/);
+  });
+
+  const doc = (title: string): Win => ({ title, nodes: [node('0', 'window', title), node('0.0', 'text area', '', title), node('0.3', 'button', 'Done')] });
+  const after = async (from: string, to: string, first: object = { do: 'press', id: '0.3', effect: 'reversible' }) => {
+    const file = path.join(folder(), 'letter.txt');
+    const a = appWith(doc(from), (what, s) => {
+      if (s.did.length === 1) s.win = doc(to);
+      else if (what.startsWith('keys')) s.win = saveBox();
+      else if (what === 'press Save') { writeFileSync(file, 'x'); s.win = doc('letter.txt'); }
+    });
+    await a.read();
+    return { said: await (await a.plan([first, as(file)])).said(), did: a.state.did, there: existsSync(file) };
+  };
+  it('another document that came in front since is not saved under this one’s name', async () => {
+    const r = await after('letter - Writer', 'salaries - Writer');
+    expect(r.said).toMatch(/^Stopped at step 2 of 2.*Another document is in front in Notes now \(“salaries - Writer”\), not “letter - Writer”/);
+    expect(r).toMatchObject({ did: ['press Done'], there: false });
+  });
+  it('the same one with a mark of unsaved work is, and so is one that the plan made new', async () => {
+    for (const [from, to] of [['letter - Writer', '*letter - Writer'], ['letter', 'letter — Edited'], ['letter - Kate', 'letter [modified] - Kate']]) expect((await after(from, to)).there, to).toBe(true);
+    const n = { do: 'keys', keys: 'cmd+n', effect: 'reversible' };
+    expect((await after('letter - Writer', 'Untitled 2 - Writer', n)).there).toBe(true);
+    expect((await after('letter - Writer', 'salaries - Writer', n)).there).toBe(false);
+  });
+
+  /** An app whose Save As does nothing: whether Ctrl+S was pressed. */
+  const plainSave = async (title: string, before: (dir: string, home: string) => void = () => {}, more: Partial<Win> = {}) => {
+    const dir = folder();
+    const home = folder();
+    before(dir, home);
+    const a = editor({ opens: () => undefined }, 'Notes', 'doit', { ...main(title), ...more }, home);
+    await a.read();
+    const said = await (await a.plan([as(path.join(dir, 'x.txt'))])).said();
+    return { said, did: a.state.did };
+  };
+  it('“Untitled” that may be a file’s name is not written over: a folder in its title, or a file of that name', async () => {
+    expect((await plainSave('Untitled 1 - Notes')).did).toHaveLength(2);
+    const at = (...to: string[]) => (_dir: string, home: string) => { mkdirSync(path.join(home, ...to.slice(0, -1)), { recursive: true }); writeFileSync(path.join(home, ...to), 'theirs'); };
+    const cases: [string, ((dir: string, home: string) => void) | undefined, RegExp][] = [
+      ['Untitled Document 1 (~/Documents) - gedit', undefined, /its title shows a folder/],
+      ['Untitled 1 - Notes', (dir) => writeFileSync(path.join(dir, 'Untitled 1.odt'), 'theirs'), /there is a file “.*Untitled 1\.odt”/],
+      ['*Untitled - Notes', at('Documents', 'untitled.docx'), /there is a file/],
+      ['Untitled', at('Desktop', 'Untitled'), /there is a file/],
+      ['Document1 - Word', at('Downloads', 'Document1.docx'), /there is a file/],
+      ['Untitled 2 - Notes', at('Untitled 2.txt'), /there is a file/],
+      ['Untitled 2 - Notes', (dir, home) => { at('.config', 'user-dirs.dirs')(dir, home); writeFileSync(path.join(home, '.config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Dokumente"\n'); at('Dokumente', 'Untitled 2.txt')(dir, home); }, /Dokumente/],
+    ];
+    for (const [title, before, why] of cases) {
+      const r = await plainSave(title, before);
+      expect(r.did, title).toHaveLength(1);
+      expect(r.said, title).toMatch(why);
+      expect(r.said, title).toMatch(/^Stopped.*its Save was not pressed[\s\S]*window now:/);
+    }
+  }, 60_000);
+  it('Save As is taken from the menu where the app has no keys for it (Geany)', async () => {
+    const menus = [node('1', 'menu bar', ''), node('1.0', 'menu', 'File'), node('1.0.7', 'menu item', 'Save'), node('1.0.8', 'menu item', 'Save As...')];
+    const file = path.join(folder(), 'g.txt');
+    const start: Win = { ...main('fruits.txt - Geany'), menus };
+    const run = async (more: UiNode[]) => {
+      const a = appWith({ ...start, menus: [...menus, ...more] }, (what, s) => {
+        if (what === 'press Save As...') s.win = saveBox();
+        if (what === 'press Save') { writeFileSync(file, 'x'); s.win = main('g.txt - Geany'); }
+      }, 'Geany');
+      await a.read();
+      return { said: await (await a.plan([as(file)])).said(), did: a.state.did };
+    };
+    // Two of them: neither.
+    expect((await run([node('1.2.1', 'menu item', 'Save As…')])).did).toHaveLength(1);
+    const r = await run([]);
+    expect(r.said).toMatch(/^Done: all 4 steps in Geany.*Saved as/);
+    expect(r.did.slice(1)).toEqual(['press Save As...', `set Name: = ${file}`, 'press Save']);
+  }, 30_000);
+
+  it('“Save as note” is no box for a file’s name: what a person wrote there is asked about', async () => {
+    for (const [name, asks] of [['Save as note', true], ['Save as type:', true], ['File names to leave out', true], ['File name:', false], ['Save As:', false]] as const) {
+      const a = editor({}, 'Notes', 'doit', { title: 'x', dialog: 'Note', nodes: [node('0', 'dialog', 'x'), node('0.0', 'text area', name, 'their words')] });
+      await a.read();
+      expect(!!(await a.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.0', action: 'set_value', value: 'mine', effect: 'reversible' } as never)).overwrite, name).toBe(asks);
+    }
+  });
+  it('a dialog that keeps a preset in the app is none to save a file', async () => {
+    const one = (name: string) => isSaveDialog([node('0', 'dialog', name), node('0.0', 'text field', 'Name'), node('0.2', 'button', 'Save')]);
+    for (const name of ['Save preset', 'Save Preset As…', 'Save as Template', 'Export profiles', 'Save search', 'Save Theme', 'Vorlage speichern', 'Enregistrer le modèle']) expect(one(name), name).toBe(false);
+    for (const name of ['Save', 'Save As', 'Save File', 'Export Image', 'Save Drawing As', 'Save the current workbook as', 'Save “Template.odt” As', '']) expect(one(name), name).toBe(true);
+    const a = editor({ opens: () => ({ ...saveBox(), nodes: [node('0', 'dialog', 'Save preset'), node('0.0', 'text field', 'Name'), node('0.2', 'button', 'Save')] }) });
+    await a.read();
+    expect(await (await a.plan([as(path.join(folder(), 'x.txt'))])).said()).toMatch(/^Stopped at step 2 of 2.*not one FriedLiver knows/);
+    expect(a.state.did).toHaveLength(1);
   });
 });

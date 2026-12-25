@@ -8,7 +8,7 @@ const SAVES = /^(save|save as|export|speichern|sichern|enregistrer|guardar|salva
 const plainName = (n: string): string => n.normalize('NFKC').trim().replace(/\s*(…|\.{3})$/, '');
 const isDialog = (nodes: readonly UiNode[]): boolean => nodes.some((n) => /^(dialog|sheet|alert)$/.test(n.role));
 /** What the app itself shows: a web page in its window may draw a dialog that looks like one to save a file, and is none. */
-const ofTheApp = (nodes: readonly UiNode[]): UiNode[] => {
+export const ofTheApp = (nodes: readonly UiNode[]): UiNode[] => {
   const pages = nodes.filter((n) => /^(web page|web area)$/.test(n.role)).map((n) => `${n.id}.`);
   return pages.length ? nodes.filter((n) => !pages.some((p) => n.id.startsWith(p))) : [...nodes];
 };
@@ -19,10 +19,13 @@ const NAME_BOX = /^((file|datei)?\s?name|dateiname|nom( (du|de) fichier)?|nombre
 export const asksSomething = isDialog;
 /** The buttons that save, in a dialog that has a box for a name. */
 export const saveButtons = (nodes: readonly UiNode[]): UiNode[] => nodes.filter((n) => n.role === 'button' && SAVES.test(plainName(n.name)));
-/** Whether the window is the app's dialog to save a file: a dialog, a box for the name and one button that saves. */
+/** What apps keep in themselves under a name: a dialog that saves one of these has a name and a Save, and makes no file. */
+const KEPT_INSIDE = /(?<!\p{L})(preset|template|profile|style|theme|layout|workspace|search|filter|palette|brush|pattern|gradient|swatch|view|query|session|macro|snippet|scheme|scene|snapshot|version|bookmark|favou?rite|password|login|card|address|contact|voreinstellung|vorlage|profil|préréglage|modèle|preajuste|plantilla|perfil|predefinição|modelo)(e?s)?(?!\p{L})/iu;
+const keptInside = (nodes: readonly UiNode[]): boolean => nodes.some((n) => /^(dialog|sheet|alert)$/.test(n.role) && KEPT_INSIDE.test(n.name.normalize('NFKC').replace(/[“"«„].*?[”"»“]/g, '')));
+/** Whether the window is the app's dialog to save a file: a dialog, a box for the name and one button that saves, and not one for a preset. */
 export const isSaveDialog = (nodes: readonly UiNode[]): boolean => {
   const own = ofTheApp(nodes);
-  return isDialog(own) && !!nameBox(own) && saveButtons(own).length === 1;
+  return isDialog(own) && !keptInside(own) && !!nameBox(own) && saveButtons(own).length === 1;
 };
 
 /** The box the file's name goes in: the only one called so, or the only one there is, where it has no name at all. */
@@ -46,6 +49,18 @@ export const typesFor = (nodes: readonly UiNode[], ext: string): UiNode[] => nod
 
 /** A window's title that says its document was never saved: then Save asks for a name as well. One with a file's ending in it ("Untitled.txt") was. */
 export const neverSaved = (title: string): boolean => !/\.(?=[a-z0-9]*[a-z])[a-z0-9]{1,10}(?![a-z0-9])/i.test(title) && /^\W*(untitled|unnamed|unsaved|noname|new (document|file)|(document|book|presentation|spreadsheet|drawing|diagram|sketch) ?1)\b/i.test(title);
+/**
+ * What the window says its document is called, without the marks of unsaved work: to tell whether another one stands there
+ * now, and whether there is a file of that name.
+ */
+export const documentName = (title: string): string =>
+  title.normalize('NFKC').replace(/[([](modified|edited|changed|unsaved|not saved|geändert|modifié|modificado|modificato)[)\]]/gi, '').replace(/\s[—–-]\s*(edited|modified|saved|unsaved)\b/gi, '').replace(/[*•●]/g, '').replace(/\s+/g, ' ').trim();
+/** The document's own part of a title that names the app too ("Untitled 1 - Mousepad"). */
+export const documentAlone = (title: string): string => documentName(title).split(/\s+[—–-]\s+/)[0].trim();
+/** A title with a folder in brackets ("Untitled Document 1 (~/Documents) - gedit"): its document has a file there. */
+export const showsFolder = (title: string): boolean => [...documentName(title).matchAll(/[([]([^)\]]*)[)\]]/g)].some((m) => !/^\s*(\d*|read[- ]only|new( instance| file)?|untitled.*|compatibility mode)\s*$/i.test(m[1]));
+/** The menu's own way to it, where the app has no keys for it. */
+export const saveAsItems = (nodes: readonly UiNode[]): UiNode[] => nodes.filter((n) => n.role === 'menu item' && !n.disabled && /^(save as|speichern unter|sichern unter|enregistrer sous|guardar como|salvar como|salva con nome|opslaan als|spara som|gem som|lagre som|zapisz jako|сохранить как|farklı kaydet|名前を付けて保存|另存为|다른 이름으로 저장)$/i.test(plainName(n.name)));
 /** Folders and files the system keeps out of sight (settings, keys, what starts by itself): not saved to in one step. */
 export const outOfSight = (file: string): boolean => /(^|[/\\])\.[^/\\]/.test(file);
 
@@ -55,5 +70,6 @@ const STARTS: Record<string, string> = { pdf: '%PDF', png: '\x89PNG', jpg: '\xff
 export function otherKind(ext: string, head: Uint8Array | undefined): string {
   const kind = ext.toLowerCase();
   const start = ZIPPED.test(kind) ? 'PK' : STARTS[kind];
-  return start && head && !Buffer.from(head).toString('latin1').startsWith(start) ? `.${kind}` : '';
+  const begins = head && Buffer.from(head).toString('latin1');
+  return start && begins && !begins.startsWith(start) && !(kind === 'pdf' && begins.includes(start)) ? `.${kind}` : '';
 }
