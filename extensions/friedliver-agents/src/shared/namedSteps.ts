@@ -11,7 +11,8 @@ const kind = (role: string): string => KIND[role.trim().toLowerCase()] ?? role.t
 /** The name as a person reads it: no dots after it, no other case. Never more than that: "Save" is not "Save As". */
 const named = (n: string): string => n.normalize('NFKC').trim().replace(/\s+/g, ' ').replace(/\s*(…|\.{3})$/, '').toLowerCase();
 
-const dialogs = (nodes: readonly UiNode[]): string[] => nodes.filter((n) => /^(dialog|sheet|alert)$/.test(n.role)).map((n) => n.id);
+/** The dialogs a window holds, or is, by id. */
+export const dialogs = (nodes: readonly UiNode[]): string[] => nodes.filter((n) => /^(dialog|sheet|alert)$/.test(n.role)).map((n) => n.id);
 /** Whether a control stands in a dialog: the window is one, or it is in one that the window holds. */
 export const inDialog = (nodes: readonly UiNode[], id: string): boolean => dialogs(nodes).some((d) => id === d || id.startsWith(`${d}.`));
 

@@ -1124,6 +1124,45 @@ def ticked(e, kind):
     return None
 
 
+SHEET_ROWS, SHEET_COLS, SHEET_S = 40, 14, 0.4
+
+
+def sheet_rows(e, deadline):
+    """What the cells of a large table hold that are on the screen now, a row at a time ('row 2: A2 "Alpha", B2 "3"'): a sheet says
+    it has a billion cells, and only those of its first row were read. [] where the table does not tell."""
+    until = min(deadline, time.time() + SHEET_S)
+    try:
+        t, area = e.get_table_iface(), extents(e)
+        if not t or not area:
+            return []
+        first = e.get_component_iface().get_accessible_at_point(area[0] + 6, area[1] + 6, Atspi.CoordType.SCREEN)
+        i = first.get_index_in_parent() if first is not None and role_name(first) == 'table cell' else -1
+        top, left = (t.get_row_at_index(i), t.get_column_at_index(i)) if i >= 0 else (0, 0)
+        out, blank = [], 0
+        for r in range(max(0, top), min(t.get_n_rows(), max(0, top) + SHEET_ROWS)):
+            held, gap = [], 0
+            for c in range(max(0, left), min(t.get_n_columns(), max(0, left) + SHEET_COLS)):
+                if time.time() > until:
+                    return out + ['(more rows were not read)']
+                cell = t.get_accessible_at(r, c)
+                if cell is None or not has(cell, 'SHOWING'):
+                    break
+                text = clean(text_of(cell) or '', 60)
+                gap = 0 if text else gap + 1
+                if text:
+                    held.append(f'{clean(name_of(cell, "cell"), 12) or c + 1} "{text}"')
+                elif gap > 3:
+                    break
+            blank = 0 if held else blank + 1
+            if held:
+                out.append(f'row {r + 1}: ' + ', '.join(held))
+            elif blank > 3:
+                break
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def child_count(e):
     try:
         return max(0, int(e.get_child_count()))
@@ -2898,6 +2937,10 @@ def ui_main():
                         node['selected'] = True
                     if cut or n > PER_PARENT:
                         node['more'] = True
+                    if kind == 'table' and n > PER_PARENT and frm == '-':
+                        rows = sheet_rows(e, deadline)
+                        if rows:
+                            node['cells'] = rows
                     nodes.append(node)
                 if cut:
                     return

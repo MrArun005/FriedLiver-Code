@@ -507,6 +507,8 @@ export interface UiNode {
   focused?: boolean;
   /** Children were left out (depth or size): read again with `from` set to this id. */
   more?: boolean;
+  /** A sheet: what its cells on the screen hold, a line a row. */
+  cells?: string[];
 }
 
 /** How deep a read inside a container goes: to the deepest id there is (24 parts), at least as deep as a whole read. */
@@ -519,7 +521,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
   let cut = truncated;
   for (const n of nodes) {
     const depth = n.id.split('.').length - 1;
-    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}`;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > SYSTEM_LIMITS.uiBytes) {
       cut = true;
