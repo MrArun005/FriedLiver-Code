@@ -35,6 +35,8 @@ final class VoiceController {
     /// A reply from the editor (not one about notes), and whether the orb showed a request working before it: the orb's
     /// "Done" (Orb.ackAfter).
     var onReplied: (VoiceReply, Bool) -> Void = { _, _ in }
+    /// That reply's answer says that something was not done, or asks.
+    var leftUndone: Bool { link.extra.undone }
     /// When the orb last stopped everything (stopAll): for Orb.quietSeconds after it nothing listens again by itself.
     private var stoppedAt: Date?
     /// Whether the request runs in the editor (started or sent, until stopped, done or an error).
@@ -794,6 +796,8 @@ final class VoiceController {
         case .done: recent("voice: done")
         default: break
         }
+        // Its answer stays: it says what was not done.
+        if case .done = reply, link.extra.undone { return }
         let line = VoiceWire.say(reply)
         if case .ready = reply, isListening { return } // already says where it talks to
         if panel.isVisible {

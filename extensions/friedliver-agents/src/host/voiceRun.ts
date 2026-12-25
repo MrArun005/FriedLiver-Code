@@ -6,7 +6,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { JOBS_MAX, jobKey, matchJob, takeOver, type JobCommand, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
-import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, leftUndone, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import { stoppedLine, type EndedStep } from '../shared/stopped';
 import type { Route } from '../shared/workforce';
 import { goesOnFrom, moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_GOES_ON_MS, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
@@ -198,6 +198,8 @@ export class VoiceRun {
   private pending = 0;
   /** A request ended while something else still ran: `done` is told once nothing does. */
   private owesDone = false;
+  /** The last answer said that something was not done, or asked: the `done` after it says so too. */
+  private undone = false;
   /** Counts what voice started or added, so a stop's telling is dropped when the person already asked for more. */
   private asked = 0;
 
@@ -325,7 +327,8 @@ export class VoiceRun {
     const question = askLine(reply);
     if (question) this.asking = { chatId, at: this.now(), question };
     else if (this.asking?.chatId === chatId) this.asking = undefined;
-    this.deps.reply({ type: 'said', agent: chat.label, text: question ?? doneLine(reply) });
+    this.deps.reply({ type: 'said', agent: chat.label, text: question ?? doneLine(reply), ...(leftUndone(reply) ? { undone: true } : {}) });
+    this.undone = leftUndone(reply);
     // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
     // session shortcut starts anew instead of stopping (Companion voice.runningAfter, VoiceSession.running).
     setTimeout(() => {
@@ -731,7 +734,7 @@ export class VoiceRun {
       this.ended();
       this.deps.reply({ type: 'held', on: false, over: true, ...(quiet ? { quiet: true } : {}) });
     }
-    if (this.owesDone) this.deps.reply({ type: 'done' });
+    if (this.owesDone) this.deps.reply({ type: 'done', ...(this.undone ? { undone: true } : {}) });
     this.owesDone = false;
   }
 

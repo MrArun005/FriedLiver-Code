@@ -4,6 +4,7 @@ import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { parseOutline } from '../src/shared/outline';
+import { wentHow } from '../src/shared/savedJobs';
 
 const UI = '/app/bin/friedliver-ui';
 type Control = { role: string; name: string; value?: string; dialog?: string };
@@ -207,6 +208,15 @@ describe('a plan on Linux', () => {
     const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps })).run(d.signal);
     expect(said).toMatch(/The window it was in closed\. Calc's window now:/);
     expect(said).not.toContain('could not be read');
+  });
+
+  it('says how far it got when the app takes no such action, and nothing of it counts as begun', async () => {
+    const d = desk(keys(), { answer: (cmd, e) => (cmd === 'act' && e.args[2] === '0.3' ? { trusted: true, error: 'that control does not take this action' } : undefined) });
+    await d.read();
+    const said = await (await d.plan(['0.1', '0.2', '0.3'])).run(d.signal);
+    expect(said).toMatch(/^Stopped at step 3 of 3 \(steps 1–2 were done.*\): The app did not take it: that control does not take this action/);
+    expect(d.state.pressed).toHaveLength(2);
+    expect(wentHow(said)).toBe('not');
   });
 
   it('no key goes to another window of the app once the plan closed the one it was in', async () => {

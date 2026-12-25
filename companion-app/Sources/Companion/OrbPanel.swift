@@ -746,8 +746,8 @@ final class OrbController: NSObject, NSTextFieldDelegate {
 
     /// A reply from the editor (VoiceController.onReplied); `wasWorking`: a request voice started ran before it. A request
     /// answered or done is acknowledged with "Done" once she is idle; a new one, a stop or an error drop that (Orb.ackAfter).
-    func replied(_ reply: VoiceReply, wasWorking: Bool) {
-        ack = Orb.ackAfter(ack, wasWorking: wasWorking, reply: reply, now: Date())
+    func replied(_ reply: VoiceReply, wasWorking: Bool, undone: Bool = false) {
+        ack = Orb.ackAfter(ack, wasWorking: wasWorking, reply: reply, undone: undone, now: Date())
         refresh()
     }
 

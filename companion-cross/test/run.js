@@ -299,6 +299,8 @@ assert.deepStrictEqual(a.feedNews(chatsA, chatsB), [{ kind: 'needs-you', text: '
 assert.deepStrictEqual(a.feedNews(chatsB, chatsB), [], 'said once');
 const chatsC = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'done' }])], live);
 assert.deepStrictEqual(a.feedNews(chatsB, chatsC), [{ kind: 'done', text: 'Claude finished: Fix login' }]);
+assert.deepStrictEqual(a.feedNews(chatsB, chatsC.map((c) => ({ ...c, undone: true }))), [{ kind: 'answered', text: 'Claude answered: Fix login' }], 'something was not done: not "finished"');
+assert.deepStrictEqual([a.statusMark('done', 'done', true), a.statusMark('done', 'done')], ['· Answered', '✓ Done']);
 assert.deepStrictEqual(a.feedNews([], chatsC), [], 'a chat already done when the Companion starts is not news');
 assert.deepStrictEqual(a.feedNews([], chatsB).length, 1, 'one already waiting is');
 assert.strictEqual(a.statusMark('needs-you'), '● Needs you');
@@ -1406,6 +1408,13 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.deepStrictEqual(island.ackAfter(null, 50, { type: 'said', text: 'Done. The PDF is open.' }, 90), { text: 'Done', at: 90, shown: 0 });
   assert.strictEqual(island.ackAfter(null, 0, { type: 'said', text: 'Pilot is listening.' }, 90), null, 'an answer with nothing running: no "Done"');
   assert.deepStrictEqual(island.ackAfter(null, 0, { type: 'done' }, 90), { text: 'Done', at: 90, shown: 0 });
+  // An answer that says something was not done (the editor's `undone`), and the done after it: no "Done" of ours, no tick.
+  const { parseReply, sayReply } = require('../src/voice');
+  const couldNot = parseReply('{"v":1,"type":"said","agent":"Claude","text":"I couldn\'t set the lamp.","undone":true}');
+  const ended = parseReply('{"v":1,"type":"done","undone":true}');
+  assert.strictEqual(island.ackAfter(null, 50, couldNot, 90), null);
+  assert.strictEqual(island.ackAfter(null, 0, ended, 91), null);
+  assert.deepStrictEqual([sayReply(couldNot), sayReply(ended), sayReply({ type: 'done' })], ["I couldn't set the lamp.", '', 'Done']);
   const a = { text: 'Done', at: 90, shown: 0 };
   assert.strictEqual(island.ackAfter(a, 0, { type: 'done' }, 95), a, 'said, then done: one acknowledgement');
   for (const type of ['started', 'sent', 'stopped', 'error']) assert.strictEqual(island.ackAfter(a, 50, { type }, 95), null, type);

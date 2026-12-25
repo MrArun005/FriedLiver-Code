@@ -181,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         orb.onOpen = { AgentsWatcher.openEditor() }
         orb.onSetUp = { [weak self] in self?.setup.show() }
         // "Done" a moment once a request voice started is answered or done (Orb.ackAfter).
-        voice.onReplied = { [weak self] reply, ran in self?.orb.replied(reply, wasWorking: ran) }
+        voice.onReplied = { [weak self] reply, ran in self?.orb.replied(reply, wasWorking: ran, undone: self?.voice.leftUndone == true) }
         orb.menu = { [weak self] in
             let menu = NSMenu()
             menu.delegate = self // filled as it opens, the same as the menu bar's

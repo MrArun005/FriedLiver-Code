@@ -60,6 +60,8 @@ const ACK_WAIT_MS = 60_000;
 function ackAfter(ack, since, reply, now) {
   if (!reply || typeof reply.type !== 'string') return ack;
   if (['started', 'sent', 'stopped', 'error'].includes(reply.type)) return null;
+  // The answer says that something was not done, or asks: no "Done" for it.
+  if (reply.undone) return null;
   if ((reply.type === 'said' && since) || reply.type === 'done') return ack || { text: 'Done', at: now, shown: 0 };
   return ack;
 }

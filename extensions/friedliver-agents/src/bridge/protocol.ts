@@ -299,6 +299,11 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       const steps = a.steps.map(planStep);
       return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
     }
+    // A plan of one step: weighed, shown and done as that.
+    case 'system_ui_save': {
+      const step = name(a.app) && only(a, ['app', 'path', 'keys', 'effect']) ? planStep({ do: 'save_as', path: a.path, ...(a.keys === undefined ? {} : { keys: a.keys }), effect: a.effect }) : null;
+      return step ? { tool: 'system_ui_plan', app: a.app as string, steps: [step] } : null;
+    }
     case 'system_ui_annotate':
       return parseAnnotate(a, name);
     case 'system_window':
@@ -411,6 +416,12 @@ const fieldText = (v: unknown, max: number): v is string => typeof v === 'string
 const plainText = (v: unknown, max = 200): v is string => fieldText(v, max) && !/[\n\r\t]/.test(v);
 
 /** One step of system_ui_plan, checked as the single tools check theirs; null for anything else. */
+/** Keys that may open a dialog to save: a letter held with a command key. Never Return, Delete or a letter alone, which do something by themselves. */
+const savesByKeys = (keys: string): boolean => {
+  const k = parseKeys(keys);
+  return !!k && /^[a-z]$/i.test(k.key) && k.mods.some((m) => m === 'cmd' || m === 'ctrl' || m === 'alt');
+};
+
 function planStep(raw: unknown): PlanStep | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   if ('effect' in raw && raw.effect !== undefined) {
@@ -429,9 +440,17 @@ function planStep(raw: unknown): PlanStep | null {
     if (!Object.keys(check).length) return null;
   }
   const withCheck = <T extends object>(step: T) => ({ ...step, ...(check ? { expect: check } : {}) });
+  // A control that is not there yet, by what it is instead of an id: found when the plan gets there.
+  if (/^(press|select|focus|set_value)$/.test(String(s.do)) && s.id === undefined && s.name !== undefined) {
+    if (!only(s, ['do', 'name', 'role', 'dialog', 'value', 'expect']) || !plainText(s.name) || !s.name.trim() || (s.role !== undefined && !plainText(s.role, 60)) || (s.dialog !== undefined && typeof s.dialog !== 'boolean')) return null;
+    const on = { name: s.name, ...(s.role ? { role: s.role } : {}), ...(s.dialog ? { dialog: true as const } : {}) };
+    if (s.do === 'set_value') return fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: '', on, value: s.value }) : null;
+    return s.value === undefined ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: '', on }) : null;
+  }
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && savesByKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
   if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;
   if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
   return null;

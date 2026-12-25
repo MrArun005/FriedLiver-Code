@@ -633,7 +633,7 @@ function agentItems() {
   if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: () => openEditor() }];
   const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
   const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
-    label: `${alive.statusMark(c.status, c.state)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: () => openEditor(island.chatLink(c.id)),
+    label: `${alive.statusMark(c.status, c.state, c.undone)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: () => openEditor(island.chatLink(c.id)),
   }));
   return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: () => openEditor() }];
 }
@@ -2153,6 +2153,7 @@ function voiceReply(r) {
   if ((r.type === 'started' || r.type === 'sent') && voiceNow.utterance) voiceNow.sent.push(r.text);
   if (r.type === 'stopped' || r.type === 'done') recent.add(`voice: ${r.type}`);
   const line = voice.sayReply(r);
+  if (!line) return;
   if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
   if (voicePanel && voicePanel.isVisible()) {
     voiceNow.status = line;

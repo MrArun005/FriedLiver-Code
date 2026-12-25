@@ -334,5 +334,5 @@ export function savedNote(asked: string, folder: string, real: string | undefine
   return `FriedLiver could not find ${q(asked)} in ${folder} yet: read the window (a question may be open), and check before telling the person it is saved.`;
 }
 
-/** A Save dialog's file name field: "File name:" on Windows, "Save As:" in a Mac save panel. */
-export const isSaveNameField = (role: string, name: string): boolean => /^(text field|combo box|text area|edit)$/.test(role) && /^(file ?name|save as)\b/i.test(name.trim());
+/** A Save dialog's file name field: "File name:" on Windows, "Save As:" in a Mac save panel ("Save as note" and "Save as type:" are others). */
+export const isSaveNameField = (role: string, name: string): boolean => /^(text field|combo box|text area|edit)$/.test(role) && /^(file ?name\b|save as\s*[:：]?$)/i.test(name.trim());

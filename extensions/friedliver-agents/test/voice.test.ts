@@ -19,6 +19,7 @@ import {
   continuesThought,
   askLine,
   doneLine,
+  leftUndone,
   isSpokenYes,
   endsTalk,
   encodeVoice,
@@ -585,12 +586,35 @@ describe('what voice does in the editor', () => {
 
   it('"Done." says the first sentence of the answer as words: no code, links or Markdown, and short', () => {
     expect(doneLine('')).toBe('Done.');
+    expect(doneLine('Done.')).toBe('Done.');
     expect(doneLine('```ts\nconst x = 1;\n```')).toBe('Done.');
     expect(doneLine('Saved the file to `notes.md`. Anything else?')).toBe('Done. Saved the file to .');
     expect(doneLine('- **Opened** Spotify and started your playlist')).toBe('Done. Opened Spotify and started your playlist');
     const long = doneLine(`I ${'really '.repeat(40)}did it.`);
     expect(long.length).toBeLessThanOrEqual(167);
     expect(long.endsWith('…')).toBe(true);
+  });
+
+  it.each([
+    ["I couldn't set the lamp. The page's swatches are plain divs.", "I couldn't set the lamp."],
+    ['The bill is not paid. My last step did not work.', 'The bill is not paid.'],
+    ["Understood. I won't try Save order again.", "I won't try Save order again."],
+    ["The draft is saved with the invoice's details. I did not submit it.", "The draft is saved with the invoice's details. I did not submit it."],
+    ["I've written it in the message box. It is in the Dan Reeves chat. I haven't pressed Send.", "I've written it in the message box. I haven't pressed Send."],
+    ['FriedLiver stopped the last step.', 'FriedLiver stopped the last step.'],
+    ['No he podido guardar la nota.', 'No he podido guardar la nota.'],
+    ['Die Lampe konnte nicht eingeschaltet werden.', 'Die Lampe konnte nicht eingeschaltet werden.'],
+    ['予約できませんでした。', '予約できませんでした。'],
+  ])('what was not done is never said after "Done.": %s', (reply, said) => {
+    expect(doneLine(reply)).toBe(said);
+  });
+
+  it('what was done still is', () => {
+    for (const s of ['Saved the note as party.txt.', 'I moved three photos to Holiday.', 'La nota está guardada.', 'The total is 42.10.', 'Your home station is now Leeds.']) expect(doneLine(s)).toBe(`Done. ${s}`);
+    expect(doneLine('Opened it. Want me to print it too?')).toBe('Done. Opened it.');
+    // The Companion shows no "Done" of its own for these.
+    for (const s of ["I couldn't set the lamp.", 'Ich konnte die Lampe nicht einstellen.', 'Which Dana do you mean?']) expect(leftUndone(s), s).toBe(true);
+    for (const s of ['', 'Done.', 'Saved the note as party.txt.', 'Opened it. Want me to print it too?']) expect(leftUndone(s), s).toBe(false);
   });
 
   it('a question about the task is said as it is, after its first sentence, with no "Done."; an offer is not one', () => {
@@ -613,7 +637,7 @@ describe('what voice does in the editor', () => {
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), now: () => now });
     await run.take({ type: 'typed', text: 'email Dana the receipt' });
     await new Promise((r) => setTimeout(r, 0));
-    expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?' });
+    expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?', undone: true });
     // Six minutes later, past VOICE_CONTINUE_MS (within ANSWER_WAIT_MS): still the answer to that question.
     now += VOICE_CONTINUE_MS + 60_000;
     reply = 'Sent the receipt to Dana Park.';

@@ -169,6 +169,8 @@ function ofWrite(app: string, text: string, on: Control | undefined, seen: Seen,
 function ofStep(app: string, s: PlanStep, seen: Seen): Deed[] {
   if (s.do === 'keys') return ofKeys(app, s.keys, seen);
   if (s.do === 'type') return ofWrite(app, s.text, seen.on, seen, true);
+  // Not reached, or not finished: one that was done has become its parts (system.ts).
+  if (s.do === 'save_as') return [deed({ app, kind: 'save', what: 'save', button: true, say: 'saving' }, inWindow(seen))];
   if (s.do === 'set_value') return ofWrite(app, s.value, seen.on ?? withId(seen, s.id), seen, false);
   if (s.do === 'press' || s.do === 'select') {
     const on = seen.on ?? withId(seen, s.id);

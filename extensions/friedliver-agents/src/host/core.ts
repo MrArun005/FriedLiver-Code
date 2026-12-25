@@ -405,7 +405,7 @@ const single = (app: string, s: PlanStep): SystemCall => {
   const said = s.effect ? { effect: s.effect } : {};
   if (s.do === 'keys') return { tool: 'system_ui_keys', app, keys: s.keys, ...said };
   if (s.do === 'type') return { tool: 'system_ui_type', app, text: s.text, ...said };
-  if (s.do === 'wait') return { tool: 'system_ui_plan', app, steps: [s] };
+  if (s.do === 'wait' || s.do === 'save_as') return { tool: 'system_ui_plan', app, steps: [s] };
   return s.do === 'set_value' ? { tool: 'system_ui_act', app, id: s.id, action: 'set_value', value: s.value, ...said } : { tool: 'system_ui_act', app, id: s.id, action: s.do, ...said };
 };
 

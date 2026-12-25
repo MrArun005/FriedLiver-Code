@@ -24,6 +24,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_point',
   'system_ui_type',
   'system_ui_plan',
+  'system_ui_save',
   'system_ui_annotate',
   'system_window',
   'system_ui_say',
@@ -49,6 +50,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_point: 'Click, drag and scroll in an app',
   system_ui_type: 'Type text in an app',
   system_ui_plan: 'Run several steps in an app at once',
+  system_ui_save: 'Save a document under a new name',
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
   system_window: "Arrange an app's window (tile, full screen, maximize)",
   system_ui_say: 'Show short replies on the screen',
@@ -72,6 +74,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_point: 'use the pointer in',
   system_ui_type: 'type in',
   system_ui_plan: 'run these steps in',
+  system_ui_save: 'save a document in',
   system_ui_annotate: 'draw on the screen over',
   system_window: 'arrange the window of',
   system_ui_say: 'show a reply on the screen',
@@ -331,7 +334,7 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window', 'system_screen'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_save', 'system_ui_annotate', 'system_ui_say', 'system_window', 'system_screen'] as const satisfies readonly SystemTool[];
 
 /**
  * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),
@@ -369,10 +372,20 @@ export interface PlanCheck {
   /** Words the window's title must contain. */
   title?: string;
 }
+/** A control named by what it is, as it is not there yet when the plan is made (namedSteps.ts). */
+export interface ControlName {
+  name: string;
+  role?: string;
+  /** Only one that stands in a dialog. */
+  dialog?: true;
+}
 export type PlanStep = { effect?: Effect } & (
-  | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
-  | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
+  /** `id` is empty for a step on a named control until the plan gets there, and then that control's (system.ts). */
+  | { do: 'press' | 'select' | 'focus'; id: string; on?: ControlName; expect?: PlanCheck }
+  | { do: 'set_value'; id: string; on?: ControlName; value: string; expect?: PlanCheck }
   | { do: 'keys'; keys: string; expect?: PlanCheck }
+  /** The document saved under this name, in the app's own dialog (saveSteps.ts): becomes its keys, name and button as they are done. */
+  | { do: 'save_as'; path: string; keys?: string; expect?: undefined }
   | { do: 'type'; text: string; expect?: PlanCheck }
   /** A bounded wait: until `expect` holds (a window, a field, a value), or `ms` with nothing to wait for. */
   | { do: 'wait'; ms: number; expect?: PlanCheck }
@@ -494,6 +507,8 @@ export interface UiNode {
   focused?: boolean;
   /** Children were left out (depth or size): read again with `from` set to this id. */
   more?: boolean;
+  /** A sheet: what its cells on the screen hold, a line a row. */
+  cells?: string[];
 }
 
 /** How deep a read inside a container goes: to the deepest id there is (24 parts), at least as deep as a whole read. */
@@ -506,7 +521,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
   let cut = truncated;
   for (const n of nodes) {
     const depth = n.id.split('.').length - 1;
-    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}`;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > SYSTEM_LIMITS.uiBytes) {
       cut = true;

@@ -1360,7 +1360,8 @@ on a `final`, `front`, the app in front when the person spoke), `cancel` (`utter
 (`text`; `id`, to be answered `got`), `stop` (the session shortcut during a run; handled as a spoken "stop"), `hold`
 and `go` ("wait" and "go on": nothing in them but that). Editor to
 Companion: `ready` (`workspace`; `acks: true` when it answers `got`, `holds: true` when it knows `hold` and `go`), `got` (`id`: that typed line was taken), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped` (`telling: true` when what was already done follows as `said`),
-`held` (`on`), `acted` (the request's first step in an app was done, for the times), `done`
+`held` (`on`), `acted` (the request's first step in an app was done, for the times), `done` (it and `said` carry `undone: true`
+when the answer says that something was not done, or asks: the Companion then shows no "Done", tick or "finished" of its own)
 (the voice chat's turn ended and nothing runs: the session shortcut starts anew), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
 `started`, `ended`, `segments`: `{who: "you"|"others", at, text}`), which alone may be up to 2 MB and only after
 the token; the editor answers `notes-working` (`id`, `agent`), then `notes` (`id`, `partial`, `markdown`) or

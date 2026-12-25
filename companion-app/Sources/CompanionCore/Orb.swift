@@ -383,7 +383,9 @@ public enum Orb {
     /// The acknowledgement after a reply from the editor; `wasWorking`: a request voice started ran before this reply. A
     /// request that ran and was answered, or whose turn is done, is acknowledged; a new request, words added to one, a
     /// stop or an error drop it; anything else leaves it (island.js ackAfter).
-    public static func ackAfter(_ ack: Ack?, wasWorking: Bool, reply: VoiceReply, now: Date) -> Ack? {
+    /// `undone`: the answer says that something was not done, or asks: no "Done" for it.
+    public static func ackAfter(_ ack: Ack?, wasWorking: Bool, reply: VoiceReply, undone: Bool = false, now: Date) -> Ack? {
+        if undone { return nil }
         switch reply {
         case .started, .sent, .stopped, .error: return nil
         case .said: return wasWorking ? ack ?? Ack(at: now) : ack

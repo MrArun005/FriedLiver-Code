@@ -1,7 +1,8 @@
 // What the separate Companion app (companion-app/, companion-cross/) is told about your chats: which are
 // working, which wait for you and on what, which are done. It only ever reads this; nothing comes back.
-import { bridgeTitle, chatStatus, decisionOf, taskState, waitingItems, type AppState, type ChatStatus, type ChatView, type TaskContext, type TaskState } from './model';
+import { bridgeTitle, chatStatus, decisionOf, lastReply, taskState, waitingItems, type AppState, type ChatStatus, type ChatView, type TaskContext, type TaskState } from './model';
 import { lookupChip } from './likeAPerson';
+import { leftUndone } from './voice';
 
 export interface CompanionChat {
   id: string;
@@ -16,6 +17,8 @@ export interface CompanionChat {
    * an app · Open Notes. Type hello."), so a Companion that shows only its start still says what the card is.
    */
   ask?: string;
+  /** Done, and its answer says that something was not done, or asks (voice.ts leftUndone): the Companion says "answered", not "finished". */
+  undone?: true;
   /**
    * A working task voice started like a person (shared/likeAPerson.ts): what it is doing on screen, from its latest
    * look-up note, "Looking it up in docs.python.org…", "Searching: freeze top row excel…" or "Back to Set the column
@@ -78,7 +81,7 @@ export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: 
     const ask = asked && name ? line(`${asked} · ${name}`) : asked;
     const task = taskState(chat, ctx) ?? 'done';
     const doing = (chat.likeAPerson || chat.research === 'onScreen') && task === 'working' ? lookupChip(chat.progress) : undefined;
-    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, state: task, ...(ask ? { ask } : {}), ...(doing ? { doing: line(doing) } : {}) });
+    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, state: task, ...(ask ? { ask } : {}), ...(doing ? { doing: line(doing) } : {}), ...(status === 'done' && leftUndone(lastReply(chat)) ? { undone: true as const } : {}) });
   }
   return { version: 1, pid, updatedAt: now, chats: chats.slice(-COMPANION_FEED_MAX_CHATS) };
 }

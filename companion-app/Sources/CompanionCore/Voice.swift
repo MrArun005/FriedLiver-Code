@@ -83,6 +83,8 @@ public struct VoiceExtra: Equatable {
     public var recovered = false
     /// On `held`: the answer to a quiet one.
     public var quiet = false
+    /// On `said` and the `done` after it: the answer says that something was not done, or asks: no "Done" of ours for it.
+    public var undone = false
     public init() {}
 }
 
@@ -183,6 +185,7 @@ public enum VoiceWire {
         e.telling = o["telling"] as? Bool == true
         e.quiet = o["quiet"] as? Bool == true
         e.recovered = o["recovered"] as? Bool == true
+        e.undone = o["undone"] as? Bool == true
         return e
     }
 

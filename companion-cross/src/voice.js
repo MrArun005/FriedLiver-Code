@@ -69,8 +69,8 @@ function parseReply(text) {
     case 'held': return { type: 'held', on: o.on === true, ...Object.fromEntries(['running', 'nothing', 'over', 'quiet'].filter((k) => o[k] === true).map((k) => [k, true])) };
     // The request's first step in an app was done (timing.js).
     case 'acted': return { type: 'acted' };
-    case 'done': return { type: 'done' };
-    case 'said': return { type: 'said', agent: s('agent').slice(0, 30), text: s('text').slice(0, 300) };
+    case 'done': return { type: 'done', ...(o.undone === true ? { undone: true } : {}) };
+    case 'said': return { type: 'said', agent: s('agent').slice(0, 30), text: s('text').slice(0, 300), ...(o.undone === true ? { undone: true } : {}) };
     case 'error': return { type: 'error', message: s('message').slice(0, 300), ...(o.working === true ? { working: true } : {}) };
     case 'notes-working': return id ? { type: 'notes-working', id, agent: s('agent') } : null;
     case 'notes-error': return id ? { type: 'notes-error', id, message: s('message').slice(0, 300) } : null;
@@ -94,7 +94,7 @@ function sayReply(r) {
     case 'started': return `${r.agent || 'The agent'} is on it: ${cut(r.text, 60)}`;
     case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
     case 'stopped': return 'Stopped';
-    case 'done': return 'Done';
+    case 'done': return r.undone ? '' : 'Done'; // the answer stays: it says what was not done
     case 'held': return r.says ? r.says : r.unsure || r.lost ? heldUnknown(r) : r.on ? (r.running ? 'Waiting after this step: say “go on”, or “stop”' : 'Waiting: say “go on”, or “stop”') : r.nothing ? 'Nothing is running' : r.over ? 'It ended while waiting' : 'Going on';
     case 'said': return r.text;
     case 'error': return r.message || 'FriedLiver could not take that';
