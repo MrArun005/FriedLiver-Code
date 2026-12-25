@@ -27,6 +27,7 @@ import { plainText } from './notify';
 import { installCommandFor } from './signin';
 import { controlPlatform, systemSettings } from './system';
 import { cleanSites, siteHost } from '../shared/doitSites';
+import { fullAutoMeans } from '../shared/session';
 import { webviewHtml, webviewOptions } from './webviews';
 import { userSetting } from './settings';
 import { DEFAULT_SEARCH_URL, researchSettingsOf, searchUrlProblem, type ResearchChange, type ResearchView } from '../shared/research';
@@ -244,7 +245,7 @@ export class AccountsPage implements vscode.Disposable {
         {
           modal: true,
           detail:
-            'Agents in chats on Full auto will open apps, files and links, bring apps to the front, copy to the clipboard, show notifications, change the volume and run Shortcuts without asking. Reading the clipboard, window screenshots and terminal-like apps still ask every time. Every action is logged in "FriedLiver: System Actions".',
+            `Agents in chats on Full auto will use your apps, your files and the web without asking. ${fullAutoMeans(true)} Every action is logged in "FriedLiver: System Actions".`,
         },
         'Allow on Full auto',
       );

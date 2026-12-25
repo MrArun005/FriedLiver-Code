@@ -14,7 +14,8 @@ import { findProgram } from '@friedliver/main/agents/processes';
 import { allowedSignInUrl, signInMethods } from '@friedliver/main/agents/signIn';
 import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
 import { TurnLog } from '@friedliver/main/agents/turnLog';
-import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
+import { commandKind, type CommandKind } from './commandKind';
+import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
 import { APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
@@ -46,7 +47,7 @@ import {
   readOnlyChoice,
   claudeMetaFor,
   CLAUDE_READ_ONLY_META,
-  FULL_AUTO_BROWSER,
+  fullAutoMeans,
   FULL_AUTO_CONFIRM,
 } from '../shared/session';
 import { answerSummary, checkAnswer, questionFields, type QuestionField } from '../shared/questions';
@@ -1260,7 +1261,7 @@ export class AgentCore {
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
-      const ok = await this.confirmRemote(via, { title: FULL_AUTO_CONFIRM.title(chatRef(chat)), detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: FULL_AUTO_CONFIRM.button });
+      const ok = await this.confirmRemote(via, { title: FULL_AUTO_CONFIRM.title(chatRef(chat)), detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${fullAutoMeans(this.options.system?.settings().fullAutoAllowed === true)}`, button: FULL_AUTO_CONFIRM.button });
       if (ok) this.confirmedFull.add(chat.id);
       return ok;
     }
@@ -1627,6 +1628,11 @@ export class AgentCore {
     const since = Date.now();
     return result.then((said) => {
       if (record.cannot || looksOnly(call)) return said;
+      // Good for once, and kept nowhere.
+      if (this.requests.filledCode?.(call)) {
+        record.cannot = 'it filled in a one-time code';
+        return said;
+      }
       // Sent, but nothing showed that it worked, or that it did not: neither to be done again unseen nor to be left out unsaid.
       const how = wentHow(said);
       if (how === 'unsure') {
@@ -2655,6 +2661,8 @@ export class AgentCore {
     options: acp.PermissionOption[],
     files: { paths: string[]; access?: Access; complete: boolean },
     careful = false,
+    /** Full auto by the owner's rule: what stops there is in `detail.guard`, and nothing else does. */
+    byRule = false,
   ): { option: acp.PermissionOption; reason: string } | undefined {
     // Full auto's hard limits: no level, rule or "Accept all" answers these.
     if (!chat || kind === 'switch_mode' || detail.plan || detail.guard) return undefined;
@@ -2668,6 +2676,7 @@ export class AgentCore {
     // Accept all never covers a careful edit (secrets, keys, .git): that one is held and allowed on its own.
     if (edit && all === 'accept' && !careful) return { option: once, reason: 'Accept all' };
     // Nor does "Edit automatically": secrets, keys and .git ask every time. Only Full auto, the user's full access, answers them.
+    if (byRule) return { option: once, reason: APPROVAL_NAMES.full };
     if (edit && level !== 'ask' && !(careful && level === 'edits')) return { option: once, reason: APPROVAL_NAMES[level] };
     const outside = detail.command?.cwd !== undefined && insideRoots(detail.command.cwd, this.roots()) === null;
     if (level === 'full' && !outside) return { option: once, reason: APPROVAL_NAMES.full };
@@ -2893,7 +2902,9 @@ export class AgentCore {
     if (signal.aborted) return { outcome: { outcome: 'cancelled' } };
     const always = kind === 'switch_mode' ? [] : this.alwaysFor(files, detail);
     if (always.length) detail.always = always;
-    const guard = detail.command ? this.commandGuard(chatId, detail.command.line, this.toolName(chatId, req.toolCall)) : undefined;
+    // On Full auto by the owner's rule (shared/fullAuto.ts) only a deletion asks, or what cannot be read; else as in every mode.
+    const own = this.fullAutoRule(chat) ? this.fullAutoStop(chatId, kind, detail, chat?.cwd) : undefined;
+    const guard = own ? own.why : detail.command ? this.commandGuard(chatId, detail.command.line, this.toolName(chatId, req.toolCall)) : undefined;
     if (guard) detail.guard = guard;
     for (const p of proposals) this.noteFile(chatId, p.path, p.before);
     const title = tool.title?.trim() || fallbackTitle(kind, detail);
@@ -2911,7 +2922,7 @@ export class AgentCore {
     // A delete or move shows no diff, so the card's risk can't see its files: the paths the request names count too.
     const secrets = files.access === 'write' && filesRisk(files.paths, 'write', chat?.cwd).tone === 'careful';
     const careful = risk.tone === 'careful' || !!guard || secrets;
-    const auto = this.autoAnswer(chat, kind, detail, options, files, careful);
+    const auto = this.autoAnswer(chat, kind, detail, options, files, careful, !!own);
     if (auto) {
       this.items(chatId, [{ ...item, answer: auto.option.name, auto: auto.reason }]);
       if (auto.option.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
@@ -3156,6 +3167,20 @@ export class AgentCore {
     this.options.ui.liveWrite?.(file, decision.content ?? req.content, { agent: chat?.label ?? 'Agent', isNew: before === null });
   }
 
+  /** A chat on Full auto where friedliver.system.fullAutoAllowed is on: then only what shared/fullAuto.ts names asks. */
+  private fullAutoRule(chat: ChatView | undefined): boolean {
+    return chat?.approval === 'full' && this.options.system?.settings().fullAutoAllowed === true;
+  }
+  /** What that rule stops an agent's own step for: a deletion, or a command that cannot be read. `why` is undefined where it goes. */
+  private fullAutoStop(chatId: string | undefined, kind: string | undefined, detail: PermissionDetail, cwd: string | undefined): { why?: string } {
+    if (detail.command) {
+      if (chatId) for (const f of downloadTargets(detail.command.line)) this.trail.add(chatId, f);
+      const does: CommandKind = commandKind(detail.command.line, detail.command.cwd ?? cwd, chatId ? this.trail.names(chatId) : undefined);
+      return does.kind === 'none' ? {} : { why: `${STILL_ASKS}: ${does.why}` };
+    }
+    return kind === 'delete' ? { why: `${STILL_ASKS}: this deletes a file` } : {};
+  }
+
   /**
    * Why `line` asks even on Full auto or an "Always allow" rule (fullAutoGuards.ts), or undefined.
    * What a curl or wget in it saves joins the chat's trail first, so fetch-then-run in one line asks.
@@ -3214,12 +3239,13 @@ export class AgentCore {
         // Full auto and "Always allow" rules run it at once, but never in a folder outside the workspace.
         const chat = chatId ? this.chat(chatId) : undefined;
         const risk = commandRisk(info.commandLine);
-        const guard = this.commandGuard(chatId, info.commandLine);
+        const byRule = this.fullAutoRule(chat);
+        const guard = byRule ? this.fullAutoStop(chatId, 'execute', { command: { line: info.commandLine, cwd: info.cwd } }, info.cwd).why : this.commandGuard(chatId, info.commandLine);
         // A careful command asks every time: no remembered rule runs it; nor does Full auto run a guarded one.
         const rule = outside || guard || risk.tone === 'careful' ? undefined : matchesRule(info.commandLine, this.options.permissions?.commands() ?? []);
         // Allowed a moment ago on the agent's own permission card for this very command: asked once, not twice.
         const above = !!chatId && this.takeApprovedCommand(chatId, info.commandLine);
-        const auto = above ? 'Approved above' : outside || !chat || guard ? undefined : chat.approval === 'full' ? APPROVAL_NAMES.full : rule ? `Always allowed: ${describeRule(rule)}` : undefined;
+        const auto = above ? 'Approved above' : (outside && !byRule) || !chat || guard ? undefined : chat.approval === 'full' ? APPROVAL_NAMES.full : rule ? `Always allowed: ${describeRule(rule)}` : undefined;
         if (chatId && auto) {
           this.items(chatId, [{ kind: 'command', commandId, commandLine: info.commandLine, cwd: info.cwd, outside, state: 'running', output: '', auto }]);
           return true;

@@ -17,9 +17,20 @@ export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
 };
 
 /** Said wherever Full auto is confirmed: what it lets the browser do, and what still asks there every time. */
+/**
+ * With friedliver.system.fullAutoAllowed on (the owner, 2026-12-25): what Full auto asks for, and what goes out without a
+ * question, with what that can cost. Said by the confirmation, the setting and a phone's request alike.
+ */
+export const FULL_AUTO_ASKS = 'It asks only before it spends money, deletes something or loses work, creates an account, or fills in a one-time code, and where FriedLiver can’t read what a step would do.';
+export const FULL_AUTO_GOES =
+  'Everything else goes ahead without asking: sending messages and mail, posting, sharing, inviting, giving access, submitting forms, changing settings, installing and running commands. A message can reach the wrong person, and a page or a message it reads can trick the agent into sending one. What was sent cannot be called back. You see it afterwards in the chat and in the action history.';
 /** The confirmation that turns Full auto on, wherever it is asked (the editor's dialog, a phone's request on the Mac). */
 export const FULL_AUTO_CONFIRM = { title: (chat: string) => `Run ${chat} in Full auto?`, button: 'Use Full auto' } as const;
+/** With that setting off. */
 export const FULL_AUTO_BROWSER = "Browser clicks and typing go through too, except money (paying, buying, placing an order), sending, deleting for good and passwords, which always ask, in every mode.";
+
+/** What Full auto means, as the setting now has it. */
+export const fullAutoMeans = (allowed: boolean): string => (allowed ? `${FULL_AUTO_ASKS} ${FULL_AUTO_GOES} Passwords are never filled in.` : FULL_AUTO_BROWSER);
 
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {
   return v === 'ask' || v === 'edits' || v === 'full';

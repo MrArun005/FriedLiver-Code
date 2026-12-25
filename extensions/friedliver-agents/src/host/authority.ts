@@ -5,6 +5,7 @@
 // form or message held then. Nothing an agent says, and no caller that forgot to ask, gets past it.
 import { createHash } from 'node:crypto';
 import type { UiRisk } from '../shared/appControlMode';
+import type { FullAutoKind } from '../shared/fullAuto';
 
 /** What a step would do that cannot be taken back, as it was shown. */
 export interface Demand {
@@ -17,12 +18,16 @@ export interface Demand {
   command?: boolean;
   /** The one step this is, of all that read the same: an approval is its own card's, never another agent's or a later one's. */
   ticket?: string;
+  /** On Full auto: which of what still asks there it is, as FriedLiver itself found (shared/fullAuto.ts). */
+  kind?: FullAutoKind;
 }
 /**
  * Who let it go: the person on its card; the plan's card they allowed, for a message in it; or their standing choice (Do
  * it), for a command run in a terminal and nothing else. Time passing is none of these: no countdown lets a step go.
+ * 'full-auto': the person's setting and FriedLiver's own finding that it is none of what asks there. No word of theirs on this
+ * step, and never recorded as one.
  */
-export type By = 'person' | 'standing' | 'plan';
+export type By = 'person' | 'standing' | 'plan' | 'full-auto';
 
 /** A step with one of these is done only with its own approval. */
 export const GATED: ReadonlySet<UiRisk> = new Set(['money', 'caution', 'send', 'secrets']);
@@ -41,7 +46,7 @@ export class NotAuthorized extends Error {
   }
 }
 
-export const digest = (d: Demand): string => createHash('sha256').update(JSON.stringify([d.ticket ?? '', d.risk, d.act, [...d.details]])).digest('hex');
+export const digest = (d: Demand): string => createHash('sha256').update(JSON.stringify([d.ticket ?? '', d.risk, d.act, [...d.details], ...(d.kind ? [d.kind] : [])])).digest('hex');
 
 /** What differs between two readings of the details: "Amount = 500 → 5000". '' when nothing does. */
 export function changes(was: readonly string[], now: readonly string[]): string[] {
@@ -85,7 +90,8 @@ export class Authority {
   /** This step, once, as it was shown. A newer approval of the same action replaces an older one. */
   allow(demand: Demand, by: By): void {
     // Only a message can be part of a plan's card, and only a command in a terminal goes by a standing choice.
-    if (by !== 'person' && !(demand.risk === 'send' && (by === 'plan' || demand.command)) && GATED.has(demand.risk)) throw new NotAuthorized('Only the person can let this go, on its own card: nothing was done.', 'none');
+    // On Full auto money, deleting, a new account, a one-time code, passwords and what cannot be read are the person's alone.
+    if (by === 'full-auto' ? demand.kind !== 'none' || demand.risk === 'money' || demand.risk === 'secrets' : by !== 'person' && !(demand.risk === 'send' && (by === 'plan' || demand.command)) && GATED.has(demand.risk)) throw new NotAuthorized('Only the person can let this go, on its own card: nothing was done.', 'none');
     for (const [k, a] of this.approved) if (a.until < this.now() || Authority.same(a.demand, demand)) this.approved.delete(k);
     this.approved.set(digest(demand), { demand, until: this.now() + APPROVAL_MS, by });
   }

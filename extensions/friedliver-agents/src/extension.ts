@@ -81,7 +81,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, FULL_AUTO_BROWSER, FULL_AUTO_CONFIRM, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_CONFIRM, fullAutoMeans, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -469,6 +469,7 @@ export class Controller {
         paused: () => system.paused(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
+        onFullAuto: (run) => system.onFullAuto(run),
         idle: (signal) => system.idle(signal),
         resume: () => {
           system.resume();
@@ -2223,12 +2224,13 @@ export class Controller {
 
   /** Full auto, once per chat: the agent edits, runs commands and uses the browser without asking until switched back (money, sending, deleting for good and passwords still ask). */
   private async confirmFullAuto(ask: { label: string; agent: string; mode?: string }): Promise<boolean> {
+    const allowed = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).fullAutoAllowed;
     const mode = ask.mode ? ` FriedLiver switches ${ask.agent} to its "${ask.mode}" mode.` : '';
     const picked = await vscode.window.showWarningMessage(
       FULL_AUTO_CONFIRM.title(ask.label),
       {
         modal: true,
-        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. ${FULL_AUTO_BROWSER} Each turn can still be undone from its "Changed files" card.`,
+        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; ${allowed ? '' : 'FriedLiver still asks before commands in folders outside the workspace and before plans. '}${fullAutoMeans(allowed)} Each turn can still be undone from its "Changed files" card.`,
       },
       FULL_AUTO_CONFIRM.button,
     );

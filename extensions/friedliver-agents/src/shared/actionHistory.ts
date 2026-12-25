@@ -7,8 +7,9 @@
 import type { UiRisk } from './appControlMode';
 
 /** Who let it go ahead: the person on its card, Do it, or a standing allow (this chat, always, Full auto). */
-export type ApprovedBy = 'you' | 'doit' | 'auto';
-export const BY_WORDS: Record<ApprovedBy, string> = { you: 'You allowed it', doit: 'Do it', auto: 'Allowed before' };
+/** 'full-auto': the chat's Full auto let it go, and nobody was asked. */
+export type ApprovedBy = 'you' | 'doit' | 'auto' | 'full-auto';
+export const BY_WORDS: Record<ApprovedBy, string> = { you: 'You allowed it', doit: 'Do it', auto: 'Allowed before', 'full-auto': 'Full auto, not asked' };
 
 export interface HistoryEntry {
   id: string;

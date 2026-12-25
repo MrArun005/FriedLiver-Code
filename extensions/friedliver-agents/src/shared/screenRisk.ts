@@ -226,6 +226,8 @@ export function systemKeys(text: string, platform: 'mac' | 'win' | 'other'): Sys
 const REMOTE_VIEWERS = /^(mstsc|msrdc|microsoft remote desktop|remote desktop connection|windows app|parallels desktop|prl_client_app|vmware fusion|vmware workstation|vmware|vmplayer|vmware-view|virtualbox|virtualboxvm|virtualbox vm|teamviewer|anydesk|citrix workspace|citrix viewer|wfica32|cdviewer|screen sharing|jump desktop|royal tsx|rdm|remote desktop manager|parsec|nomachine|nxplayer|utm|remoting_desktop|chrome remote desktop)$/i;
 /** Password managers: what they show is secrets. */
 const PASSWORD_MANAGERS = /^(1password( 7)?|bitwarden|lastpass|dashlane|keepassxc|keepassx|keepass|enpass|strongbox|proton ?pass|nordpass|keeper( password manager)?|passwords|keychain access)$/i;
+/** An app whose very purpose is to keep passwords and keys, whatever its name is written like. */
+export const isPasswordApp = (name: string): boolean => PASSWORD_MANAGERS.test(name.replace(/\.(app|exe)$/i, '').trim()) || /password|keychain|credential|\bvault\b/i.test(name);
 /** A label that says a password, PIN or passcode is next to it. */
 export const SECRET_LABEL = /\b(pass ?words?|passcodes?|pass ?phrases?|pins?|pin codes?|one[- ]time (code|password)|otp|2fa code|verification code|security code|cvv|cvc)\b/i;
 

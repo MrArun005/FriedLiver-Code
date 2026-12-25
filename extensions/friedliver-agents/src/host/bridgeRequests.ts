@@ -18,6 +18,7 @@ import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORD
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
+import { FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, onlyPrepare, urlKind, type FullAutoKind } from '../shared/fullAuto';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -133,6 +134,8 @@ export interface SystemHost {
   controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string; only?: true }>>;
   /** One step of a saved job, with what is kept of the person's yes to it (jobProofs.ts), and whether the step changed only numbers. */
   provingStep?<T>(step: ProvingStep, run: () => Promise<T>): Promise<T>;
+  /** A step of a chat on Full auto: SystemControl then says which of what still asks there it is, and what went out (shared/fullAuto.ts). */
+  onFullAuto?<T>(run: (told: { went: string[] }) => Promise<T>): Promise<T>;
   sameShape?(app: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean>;
   /** What the window last read shows, for the end of a saved job. */
   showsNow?(app: string): Promise<{ name: string; value: string }[]>;
@@ -254,6 +257,9 @@ export const savedText = (file: string): string | undefined => {
     return undefined;
   }
 };
+
+/** A control that hands something over to others, by its name. */
+const SENDS_WORD = /\b(send|submit|post|publish|share|reply|invite|forward|tweet|senden|absenden|envoyer|enviar|invia|送信|发送|भेजें)\b|送信|发送/i;
 
 /** What FriedLiver says when a step was not done because the window is not as it was last read (system.ts): read again, and it can go on. */
 const STALE = /(?:not there any more\. Read the window again with system_ui_read\.|is disabled in .* right now\. Read the window again\.|Nothing was done\. Read the window again \(system_ui_read\) and act on its ids\.|\) is closed or gone\. Nothing was done, )/;
@@ -521,22 +527,26 @@ export class BridgeRequests {
     if (!browserNeedsApproval(call.tool, undefined)) return this.host.browser(caller.id, call, signal);
     const askDownload = (d: DownloadInfo) => this.download(caller, d, signal);
     // Awaited only for a click or typing on a page the host can read (no wait before the card otherwise).
-    const web = this.weighs(call) ? await this.webStep(caller, call, signal) : undefined;
+    // Full auto by the owner's rule: only money, deleting, a new account and a one-time code ask (shared/fullAuto.ts).
+    const byRule = this.onFullAuto(caller);
+    const web = this.weighs(call) ? await this.webStep(caller, call, signal, byRule) : undefined;
     const text = web?.text ?? (call.tool === 'browser_open' ? call.url : call.tool === 'browser_click' ? (call.selector ?? `"${call.text}"`) : call.tool === 'browser_type' ? `${call.selector} ← ${call.text}` : '');
     // Money, sending, deleting for good, passwords, or a step the person never asked for: every time, in every mode.
     // An address that does something by being opened is asked for as the click that would do it (not on this computer: a dev server).
     const does = this.opensToDo(call);
-    const always = !!web?.always || does;
+    const kind: FullAutoKind | undefined = byRule ? (web?.kind ?? (call.tool === 'browser_open' && !onThisComputer(call.url) ? urlKind(call.url, does || openRisk(call.url, 'unknown') !== 'none') : 'none')) : undefined;
+    if (kind !== undefined && web?.expect.risk === 'send' && call.tool === 'browser_click' && (holdsSend(this.latestWords(caller)) || onlyPrepare(this.latestWords(caller)))) throw new Error(ONLY_PREPARE);
+    const always = kind !== undefined ? kind !== 'none' : !!web?.always || does;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
-    const careful = !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
-    const allowed = (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || (!careful && this.allowedChats.has(`${caller.id} browser`));
+    const careful = kind !== undefined ? always : !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
+    const allowed = (kind !== undefined && !always) || (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || (!careful && this.allowedChats.has(`${caller.id} browser`));
     // The site it acts on: what "Always allow" remembers, and what browser.ts checks again just before acting.
     const origin = allowed || !this.host.permissions ? undefined : call.tool === 'browser_open' ? siteOrigin(call.url) : siteOrigin((await this.host.browserPage?.().catch(() => undefined))?.origin ?? '');
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
     const auto = allowed || !!remembered;
     if (!auto) this.room(caller.id);
-    const why = guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined);
+    const why = kind !== undefined ? (kind === 'none' ? undefined : FULL_AUTO_WORDS[kind]) : (guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined));
     const item: BridgeItem = {
       kind: 'bridge',
       requestId: this.host.id('bridge'),
@@ -557,10 +567,13 @@ export class BridgeRequests {
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
-    if (web && !auto) web.expect.approved = true;
+    if (web && (!auto || kind === 'none')) web.expect.approved = true;
     if (web) await this.sameWeb(call, web);
     this.begun.add(call);
-    return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+    const out = await this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+    const grants = !!web && call.tool === 'browser_click' && web.expect.risk === 'caution' && stepKinds({ risk: 'caution', text: web.text, values: [], context: [] }).includes('permission');
+    if (web && kind === 'none' && (web.expect.risk === 'send' || grants)) this.tellWent(caller.id, [`${grants ? 'Access changed' : 'Sent'}: ${[web.text, ...(web.expect.holds ?? [])].join(' · ')}`]);
+    return out;
   }
 
   private opensToDo(call: BrowserCall): boolean {
@@ -581,7 +594,8 @@ export class BridgeRequests {
     caller: ChatView | undefined,
     call: BrowserCall,
     signal: AbortSignal,
-  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: ExpectTarget } | undefined> {
+    byRule = false,
+  ): Promise<{ text: string; kind?: FullAutoKind; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: ExpectTarget } | undefined> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
     const t = await this.host.browserTarget(call).catch(() => null);
     if (t && 'missing' in t) throw new Error(t.missing);
@@ -589,7 +603,10 @@ export class BridgeRequests {
     const risk = webStepRisk(call.tool, t, effect);
     const what = t ? clean(t.what, 120) : call.tool === 'browser_click' ? clean(call.selector ?? `“${call.text ?? ''}”`, 120) : clean(call.selector, 120);
     // The card says what it does and where, and the page's words when they raised the risk; never a password typed.
-    const typed = call.tool === 'browser_type' ? (risk === 'secrets' ? `•••••••• (${call.text.length} characters)` : `“${clean(call.text, 200)}”`) : '';
+    // What it is on Full auto, from the page alone (shared/fullAuto.ts).
+    const holds = t?.holds?.filter((h) => h.includes(' = ')).map((h) => ({ role: 'text field', name: h.split(' = ')[0], value: h.slice(h.indexOf(' = ') + 3) }));
+    const kind: FullAutoKind | undefined = !byRule ? undefined : !t ? 'unread' : fullAutoKind({ risk: call.tool === 'browser_click' ? webStepRisk(call.tool, t, effect === 'irreversible' ? effect : 'reversible') : risk, how: call.tool === 'browser_type' ? 'write' : 'press', role: /^link\b/i.test(t.what) ? 'link' : 'button', name: t.label, web: true, window: t.holds || call.tool === 'browser_type' ? [...(holds ?? []), ...(t.around ? [{ role: 'heading', name: t.around.slice(0, 150) }, { role: 'text', name: t.around }] : [])] : null });
+    const typed = call.tool === 'browser_type' ? (risk === 'secrets' || kind === 'code' ? `•••••••• (${call.text.length} characters)` : `“${clean(call.text, 200)}”`) : '';
     const site = t ? ` on ${clean(t.origin.replace(/^https?:\/\//, ''), 80)}` : '';
     const raised = t && call.tool === 'browser_click' && webRisk(call.tool, t) !== 'none' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
     const page = raised ? ` on a page that says “${clean(t!.around, 160)}”` : !t ? ' (FriedLiver could not read the page around it)' : '';
@@ -600,13 +617,13 @@ export class BridgeRequests {
     // An external session has no person's words here: it asks for the risk itself.
     // "Don't send it", "stop before submitting" (the person's latest words): a click that sends or submits is asked, saying so.
     const held = caller && call.tool === 'browser_click' && stepKinds({ risk, text, values: [], context: [] }).includes('send') && holdsSend(this.latestWords(caller)) ? HELD_SEND : undefined;
-    const unasked = held ?? (always && caller
+    const unasked = byRule ? undefined : held ?? (always && caller
       ? await secondCheck(settings?.secondCheck ?? 'rules', this.personsWords(caller), { risk, text, values: call.tool === 'browser_type' && risk !== 'secrets' ? [call.text] : [], context: t ? [t.label, t.around].filter(Boolean) : [] }, this.host.system?.secondCheckModel, signal)
       : undefined);
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
     // A money card leads with one line, "Book · ₹9,028 · EaseMyTrip"; the page's words go behind "Details".
     const moneyLine = risk === 'money' ? clean(moneySummary({ label: t?.label || what, around: t?.around ?? '', ...(t ? { site: t.origin } : {}) }), 160) : undefined;
-    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}), ...(t?.holds ? { holds: t.holds } : {}) } };
+    return { text, ...(kind !== undefined ? { kind } : {}), always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}), ...(t?.holds ? { holds: t.holds } : {}) } };
   }
 
   /**
@@ -667,10 +684,11 @@ export class BridgeRequests {
    * then Full auto and "this chat" cover it below 500 MB. Nothing is saved until the answer.
    */
   private async download(caller: ChatView, d: DownloadInfo, signal: AbortSignal): Promise<boolean> {
-    const guard = this.guardsOn();
+    const byRule = this.onFullAuto(caller);
+    const guard = this.guardsOn() && !byRule;
     const large = d.totalBytes > LARGE_DOWNLOAD_BYTES;
     const key = `${caller.id} download`;
-    const auto = !guard && !large && (!browserNeedsApproval('browser_click', this.chat(caller.id)?.approval ?? caller.approval) || this.allowedChats.has(key));
+    const auto = byRule || !guard && !large && (!browserNeedsApproval('browser_click', this.chat(caller.id)?.approval ?? caller.approval) || this.allowedChats.has(key));
     if (!auto) this.room(caller.id);
     const origin = siteOrigin(d.url);
     const item: BridgeItem = {
@@ -743,6 +761,23 @@ export class BridgeRequests {
   }
 
   /** Whether system_ui_read of this app would go ahead without asking now: on, not asked every time, and allowed (or Do it). */
+  /** A chat on Full auto, with friedliver.system.fullAutoAllowed on, as it is now: the owner's rule of 2026-12-25 holds for it and for no other. */
+  private onFullAuto(caller: ChatView): boolean {
+    return (this.chat(caller.id) ?? caller).approval === 'full' && !!this.host.system?.settings().fullAutoAllowed;
+  }
+  /** Sent, or access given, without a card: one line each, to whom and what. */
+  private tellWent(chatId: string, went: readonly string[]): void {
+    if (went.length) this.host.dispatch({ t: 'items', chatId, items: went.map((w) => ({ kind: 'notice', text: `Full auto, not asked. ${clean(w, 400)}`, tone: 'info' })), at: Date.now() });
+  }
+  /** Calls that filled in a one-time code: what they held is kept nowhere. */
+  private readonly coded = new WeakSet<object>();
+  private toKeep(call: SystemCall): SystemCall {
+    if (!this.coded.has(call)) return call;
+    return { ...call, ...('value' in call ? { value: '•'.repeat(call.value.length) } : {}), ...('text' in call && call.text ? { text: '•'.repeat(call.text.length) } : {}) } as SystemCall;
+  }
+  filledCode(call: object): boolean {
+    return this.coded.has(call);
+  }
   /** The person's mode for apps, a chat on Full auto working in them as Do it. */
   private appMode(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): UiMode {
     return !!caller && caller.approval === 'full' && settings.fullAutoAllowed ? 'doit' : (settings.appControl ?? 'careful');
@@ -750,7 +785,7 @@ export class BridgeRequests {
   /** What the person's settings ask of an agent that works in apps: Do it's rules, how they work beside it, their own words. */
   private ownNotes(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): string[] {
     const work = settings.whileIWork;
-    return [this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
+    return [this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', caller && this.onFullAuto(caller) && this.host.system?.onFullAuto ? FULL_AUTO_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
   }
   /**
    * Do it's rules (stop before money, deleting, sending on) come with the first answer from an app in a chat, whatever
@@ -781,11 +816,23 @@ export class BridgeRequests {
     const log = (result: string) => this.host.system?.audit(auditLine({ at: Date.now(), agent, chat: caller?.id ?? id, call, result }));
     const info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {};
     const record = (ok: boolean, more: { error?: string; result?: string }) =>
-      this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call, target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
+      this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call: this.toKeep(call), target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
     try {
       // A chat voice started like a person: the whole step (prepared, asked, run) as a person would, in front.
-      const step = () => this.systemCall(id, caller, call, signal, info);
       const sys = this.host.system;
+      const plain = () => this.systemCall(id, caller, call, signal, info);
+      // Full auto: what a step is, is told by FriedLiver itself; what went out with nobody asked is told in the chat.
+      const step = () =>
+        caller && this.onFullAuto(caller) && sys?.onFullAuto
+          ? sys.onFullAuto(async (told) => {
+              try {
+                return await plain();
+              } finally {
+                this.tellWent(caller.id, told.went);
+                if (told.went.length) info.summary = clean(told.went.join(' | '), 600);
+              }
+            })
+          : plain();
       const { text, summary } = caller?.likeAPerson && sys?.asAPerson ? await sys.asAPerson(step) : await step();
       log(`ok: ${summary}`);
       record(true, { result: text });
@@ -867,6 +914,9 @@ export class BridgeRequests {
     // A chat on Full auto works in apps as Do it (the owner, 2026-12-18: "approve every second time even after Full Auto
     // is selected" is not Full auto). What asks in every mode still asks: money, caution, secrets, the second check.
     const chatFullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed;
+    // What this step is by the owner's rule for Full auto (shared/fullAuto.ts): only that asks there. Absent in every other mode.
+    const kind: FullAutoKind | undefined = chatFullAuto ? prepared.kind : undefined;
+    if (kind === 'code') this.coded.add(call);
     const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
     const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
@@ -876,14 +926,16 @@ export class BridgeRequests {
     // Hands-free ("Hey Jarvis, do it") and a chat in Full auto: such a step does not ask; it waits until the person has left mouse and keys
     // alone for a few seconds, as "When I'm idle" on its card would, and then runs. The other reasons to ask stand.
     const idleFirst = needsScreen && (!!settings.handsFree || chatFullAuto) && !!sys.idle;
-    const screen = needsScreen && !idleFirst;
+    const screen = needsScreen && !idleFirst && kind === undefined;
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
     // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
     const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
     const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
-    const unasked =
+    // Said not to be sent: on Full auto no card would ask, so it is not done.
+    if (kind !== undefined && (sends || (isUiTool(call.tool) && prepared.risk === 'caution' && SENDS_WORD.test(prepared.asks?.name ?? ''))) && !(onlyFills(call) && prepared.risk !== 'send') && (holdsSend(latest) || onlyPrepare(latest))) throw new Error(ONLY_PREPARE);
+    const unasked = kind !== undefined ? undefined :
       held ??
       (isUiTool(call.tool) && prepared.facts
         ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller, settings.instructions), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
@@ -892,14 +944,14 @@ export class BridgeRequests {
           : undefined);
     // Do it on a web page (option B) goes ahead for a vaguely named button; with "Only on sites I allow" only on those
     // sites (doitSites.ts), asking anywhere else and wherever the site cannot be told. Money, caution and secrets are `once` anyway.
-    const offSite = isUiTool(call.tool) && mode === 'doit' && prepared.risk === 'browser' ? siteAsks(!!settings.doitOnlyListedSites, settings.doitSites ?? [], prepared.site) : undefined;
+    const offSite = kind === undefined && isUiTool(call.tool) && mode === 'doit' && prepared.risk === 'browser' ? siteAsks(!!settings.doitOnlyListedSites, settings.doitSites ?? [], prepared.site) : undefined;
     // Typing or filling over a document's words (select all then type, a fill of a text area that holds text): asked,
     // in every mode, unless the person asked for that text to be replaced. Hands-free with handsFreeOverwrite on: not
     // asked either when what is written is the text the person's own words asked for (askedToWrite). Only this card:
     // money, deleting, secrets and the second check ask as before.
     const words = this.personsWords(caller);
     const writeAsked = !!settings.handsFree && !!settings.handsFreeOverwrite && askedToWrite(words, prepared.writes ?? []);
-    const overwrite = !!prepared.overwrite && !askedToReplace(words) && !writeAsked ? OVERWRITE_WORDS : undefined;
+    const overwrite = kind === undefined && !!prepared.overwrite && !askedToReplace(words) && !writeAsked ? OVERWRITE_WORDS : undefined;
     // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
     const harmless = ((settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
@@ -911,12 +963,12 @@ export class BridgeRequests {
     const spend = spendCheck && 'ok' in spendCheck ? spendCheck.ok : undefined;
     // A command run in a terminal or a command box is no message to anyone: Do it runs it as any other step.
     const runsIt = prepared.risk === 'send' && !!prepared.command;
-    const once = !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) && !(runsIt && mode === 'doit') : !!prepared.once)));
+    const once = kind !== undefined ? kind !== 'none' || !!budgetPause || !!halted : !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) && !(runsIt && mode === 'doit') : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
     // Inside apps Full auto works through Do it (`mode` above), so it stops where Do it stops; elsewhere it covers the call.
-    const fullAuto = chatFullAuto && !isUiTool(call.tool);
+    const fullAuto = chatFullAuto && (kind !== undefined ? !once : !isUiTool(call.tool));
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
     const doit = (harmless && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
@@ -929,15 +981,18 @@ export class BridgeRequests {
     const readAs = this.readAs.get(call);
     if (readAs && prepared.risk) readAs.risk = prepared.risk;
     if (readAs && prepared.on) readAs.on = { role: prepared.on.role, name: prepared.on.name, ...(prepared.on.id ? { id: prepared.on.id } : {}) };
-    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
+    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (kind !== undefined && auto ? 'full-auto' : doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
+    const kindWords = kind !== undefined && kind !== 'none' ? (kind === 'money' ? (prepared.why ?? RISK_WORDS.money) : FULL_AUTO_WORDS[kind]) : undefined;
     const why = budgetPause
       ? budgetPause.text
       : halted
       ? `${halted} Allow to let the agent go on.`
       : screen
         ? `${SCREEN_WORDS}${riskWords ? ` ${riskWords}` : ''}`
+        : kindWords && !spend
+          ? kindWords
         : spend
           ? `Within your spending limit: pay ${prepared.price ?? ''}?`
           : riskWords;
@@ -986,7 +1041,8 @@ export class BridgeRequests {
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
-    prepared.authorize?.(auto ? 'standing' : 'person');
+    if (kind !== undefined && auto && !this.onFullAuto(caller!)) throw new Error('This chat is no longer on Full auto. Ask again.');
+    prepared.authorize?.(kind !== undefined && kind === 'none' ? 'full-auto' : auto ? 'standing' : 'person');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
     let idled = false;
@@ -1054,7 +1110,7 @@ export class BridgeRequests {
     // checks it again once its app is in front (RunHooks.approved).
     const loose = waited || (answered && !!now.unfocused);
     const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
-    if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
+    if (now.target !== prepared.target || !same || now.risk !== prepared.risk || now.kind !== prepared.kind) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
     // An app being opened is read as its own reads would be: in the person's mode for apps.
     const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
@@ -1063,7 +1119,7 @@ export class BridgeRequests {
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
     const turn = this.turns.get(meterKey);
-    const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
+    const wrote = this.coded.has(call) ? [] : call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
     const began = Date.now();
     const was = turn && sys.named?.(call);
     // As it is now: what the window holds is read anew by the step.
@@ -1076,8 +1132,8 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
-    if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(call, text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(this.toKeep(call), text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
+    if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(this.toKeep(call), text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
