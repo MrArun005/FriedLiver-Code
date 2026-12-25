@@ -121,6 +121,8 @@ export const KEPT_RECORDS = /\b\d[\d,. ]*\s?(rows?|records?|entries|users?|custo
 export interface InWindow {
   /** A document is being edited in it: there is something to undo and redo, beside the document or its menus. */
   editing: boolean;
+  /** It shows a way to undo: a button or a menu's entry. */
+  undoes: boolean;
   /** Something is written in a field, other than what is searched for. */
   written: boolean;
   /** A place to write a text in, empty or not. */
@@ -138,6 +140,7 @@ export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string):
   const fields = nodes.filter((n) => /^(text field|combo box)$/.test(n.role) || COMPOSES.test(n.role)).filter((n) => !looksUp(n.role, n.name));
   return {
     editing: named(/^undo\b/i) && named(/^redo\b/i) && (nodes.some((n) => n.role === 'document') || (named(/^file$/i) && named(/^edit$/i))),
+    undoes: nodes.some((n) => /^undo( (last|the last))?( (action|change|step))?(\s*(ctrl|⌘|cmd|\().*)?$/i.test(readable(n.name).trim()) && /button|menu item/.test(n.role)),
     written: fields.some((n) => !!n.value?.trim()),
     composer: fields.some((n) => COMPOSES.test(n.role)),
     more: nodes.some((n) => n.id !== id && n.role !== 'window' && !/^(web page|web area)$/.test(n.role) && !!n.name.trim()),
@@ -292,25 +295,32 @@ const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
 const MONEY_FIELD = /\b(amount|beneficiary|iban|account (number|no)|upi( id)?|payee|vpa|sum|price|bid|betrag|importo|importe|montant|valor|राशि)\b/i;
 const SAID_FIELD = /\b(to|recipients?|message|comment|reply|post|caption|e-?mail|phone|invite|review|feedback|signature|sign here|statement|note to|an|an:|para|à|nachricht|mensaje|messaggio|संदेश)\b/i;
 /** A page's file box, as browsers name it in several languages: "Choose File: cv.pdf", "Browse…", "Durchsuchen…". */
-const FILE_BOX = /\b(choose|select|browse|pick|drop|drag)\b.*\b(files?|photos?|images?|documents?|pictures?)\b|^\W*browse\b|\b(datei(en)?|fichiers?|archivos?|arquivos?|bestand(en)?)\b|^\W*(durchsuchen|parcourir|examinar|sfoglia|bladeren|procurar)\b|ファイル|फ़ाइल|फाइल|文件|檔案|파일|файл/iu;
+const FILE_BOX = /\b(choose|select|browse|pick|drop|drag)\b.*\b(files?|photos?|images?|documents?|pictures?)\b|^\W*browse(?=…|\.{3}|:|\W*$)|\b(datei(en)?|fichiers?|archivos?|arquivos?|bestand(en)?)\b|^\W*(durchsuchen|parcourir|examinar|sfoglia|bladeren|procurar)\b|ファイル|फ़ाइल|फाइल|文件|檔案|파일|файл|ملف|\bplik|\bdosya|\bsoubor|\bfil(en)?\b/iu;
 /** It says that none is in it yet. */
-const NO_FILE = /\bno files?\b|\bnot? (chosen|selected)\b|\bkeine? (dateien?|ausgewählt)|\baucun fichier|\bning[uú]n archivo|\bnenhum (arquivo|ficheiro)|\bnessun file|\bgeen bestand|選択されていません|कोई (फ़ाइल|फाइल)|未选择|未選擇|선택된 파일 없음|не выбран/iu;
-/** A file by its name, or how many there are: "cv.pdf", "cv.pdf 120 KB", "3 files". */
-const FILE_NAME = /(^|[\s:"“/])[^\s:"“/][^:"“/]{0,120}\.(?!com\b|org\b|net\b|example\b)[a-z][a-z0-9]{1,5}\b(?!\/)|\b[1-9]\d* files?\b/i;
+const NO_FILE = /\bno files?\b|\bnot? (chosen|selected)\b|\bkeine? (dateien?|ausgewählt)|\baucun fichier|\bning[uú]n archivo|\bnenhum (arquivo|ficheiro)|\bnessun file|\bgeen bestand|選択されていません|कोई (फ़ाइल|फाइल)|未选择|未選擇|선택된 파일 없음|не выбран|لم يتم اختيار|nie wybrano|seçilmedi|nevybrán/iu;
+/** A file by its name: "cv.pdf", "keys.7z", "main.c". No address, no example of one. */
+const FILE_NAME = /(?:^|[\s:"“/])[^\s:"“/@][^:"“/@]{0,120}\.(?=\w{0,5}[a-z])[a-z0-9]{1,6}(?![\w/.])/i;
+const NOT_A_FILE = /@|https?:|\bwww\.|\b(e\.g\.|for example|such as|up to|max(imum)?)\b|\bnode\.js\b/i;
 /**
- * Whether a page may hold a file that is to go with its form, as [a name for it]: a file box that does not say it is empty, or
- * a file named beside it. Undefined where nothing speaks of one: "Upload" then only opens the list of files.
+ * Whether a page may hold a file that is to go with its form, as [a name for it]. A file box with a name in it, or one that
+ * nothing says is empty; and, where there is a box or a place to drop files, or its size stands with it, a file named beside.
+ * Undefined where nothing speaks of one: "Upload" then only opens the list of files, as beside a list of what is stored.
  */
 export function chosenFile(nodes: readonly { role: string; name: string; value?: string }[]): string[] | undefined {
   const words = (n: { name: string; value?: string }) => [n.name, n.value && n.value !== n.name ? n.value : ''].filter(Boolean).join(' ').trim();
   const near = nodes.filter((n) => !/^(window|web page|web area)$/.test(n.role) && !/^address\b/i.test(n.name));
-  const named = near.filter((n) => FILE_NAME.test(words(n)) && !NO_FILE.test(words(n))).map(words);
-  if (named.length) return [...new Set(named)];
-  const box = near.filter((n) => /button$/.test(n.role) && FILE_BOX.test(n.name) && !/^\W*(upload|attach|import)\b/i.test(n.name));
-  return box.length && !near.some((n) => NO_FILE.test(words(n))) ? box.map(words) : undefined;
+  const boxes = near.filter((n) => /button$/.test(n.role) && FILE_BOX.test(n.name) && !/^\W*(upload|attach|import)\b/i.test(n.name));
+  const full = [...boxes, ...near.filter((n) => /^\W*(selected|chosen|attached) files?\s*:\s*\S/i.test(words(n)))].filter((n) => !NO_FILE.test(words(n)) && (n.value?.trim() || /[:：…]\s*\S/.test(n.name)));
+  const place = boxes.length > 0 || near.some((n) => /button$/.test(n.role) && /^\W*(remove|clear|delete)( (the |this )?(file|attachment|document|photo)| .*\.\w{1,6})?\W*$/i.test(n.name)) || near.some((n) => /\b(drop|drag)\b.*\b(files?|photos?|images?|documents?|here)\b/i.test(words(n)));
+  const named = near.filter((n) => !boxes.includes(n) && !NO_FILE.test(words(n)) && !NOT_A_FILE.test(words(n)) && FILE_NAME.test(words(n)) && (place || /\b\d[\d.,]*\s?([kmg]i?)?b\b/i.test(words(n))) && !/^(link|row|cell|table)$/.test(n.role));
+  const found = [...new Set([...full, ...named].map(words))];
+  if (found.length) return found;
+  // A box that names nothing, and nothing that says it is empty.
+  const told = near.filter((n) => NO_FILE.test(words(n))).length;
+  return boxes.length > told ? boxes.filter((n) => !NO_FILE.test(words(n))).map(words) : undefined;
 }
 /** Cards that pay for nothing. */
-const NO_BANK_CARD = /\b(library|student|staff|employee|member(ship)?|loyalty|reward|bonus|gift|id|identity|access|patient|health|insurance|report|sim)( id)? card (number|details)\b/gi;
+export const NO_BANK_CARD = /\b(library|student|staff|employee|member(ship)?|loyalty|reward|bonus|gift|id|identity|access|patient|health|insurance|report|sim)( id)? card (number|details)\b/gi;
 const PROTECTS = /\b((2|two)[- ]?(step|factor)|2fa|passkey|login alerts?|find my|screen lock|encryption|backup)\b/i;
 /** Written in letters FriedLiver has no words for: what it says is not known. */
 const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Script=Latin}\p{Script=Devanagari}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Greek}]/u.test(name);

@@ -50,6 +50,12 @@ export interface JobRecord {
 export const JOBS_MAX = 100;
 export const JOB_STEPS_MAX = 120;
 
+/** With nothing in its quotes, one within another too: “Replace “a.odt”?” becomes “”. */
+function unquoted(said: string): string {
+  let now = said;
+  for (let was = ''; was !== now; ) now = (was = now).replace(/“[^“”]*”/g, '\u0001');
+  return now.replaceAll('\u0001', '“”');
+}
 /**
  * What a step's answer says of the step itself. `did`: it was done, and nothing speaks against it. `not`: it never began, so
  * leaving it out leaves nothing out. `unsure`: it was sent and may have worked, all of it or a part. A job with an unsure step
@@ -58,7 +64,7 @@ export const JOB_STEPS_MAX = 120;
  */
 export function wentHow(said: string): 'did' | 'not' | 'unsure' {
   // What a control or a file is called is not FriedLiver's word on how it went.
-  const own = said.split(/\n\s*\n/)[0].replace(/“[^”]*”/g, '“”');
+  const own = unquoted(said.split(/\n\s*\n/)[0]);
   if (/\bmay have been done\b|\bcut off part way\b/i.test(own)) return 'unsure';
   if (NEVER_BEGAN.test(own)) return 'not';
   return UNSURE.test(own) ? 'unsure' : 'did';

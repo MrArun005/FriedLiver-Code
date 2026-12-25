@@ -2762,9 +2762,18 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
 });
-/** A name in quotes. Its own quotes are made single ones: what stands outside is FriedLiver's own word (savedJobs.ts wentHow). */
-const quote = (s: string, max = 80) => `“${(s.length > max ? `${s.slice(0, max - 1)}…` : s).replace(/“/g, '‘').replace(/”/g, '’')}”`;
-
+/** Whether every quote in it that opens is closed again. */
+const paired = (s: string): boolean => {
+  let open = 0;
+  for (const c of s) if (c === '“') open++;
+  else if (c === '”' && --open < 0) return false;
+  return open === 0;
+};
+/** A name in quotes. One of its own that does not pair is made a single one: what stands outside is FriedLiver's word (savedJobs.ts wentHow). */
+const quote = (s: string, max = 80) => {
+  const cut = s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  return `“${paired(cut) ? cut : cut.replace(/“/g, '‘').replace(/”/g, '’')}”`;
+};
 /**
  * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while
  * Windows lists the process as "chrome", sees which name to use instead of starting it again.
@@ -4433,8 +4442,14 @@ export class SystemControl {
         };
         const pressesYes = !question && !newline && !ran && (/^(return|space)$/.test(keys.key) ? !keys.mods.length && isPressed(focus.role) : keys.key.length === 1 && !editsText(focus.role) && (!keys.mods.length || keys.mods.join() === 'alt'));
         const asks = pressesYes ? await this.keyAnswers(app, keys.key, focus.name, keys.mods.length > 0) : {};
+        // The Delete key deletes what is chosen, where in a text it takes a letter back. What has the keyboard may be the list
+        // itself ("table", "image" on Linux) or nothing FriedLiver knows: only a text is known to be none.
+        const deleteKey = /^(delete|forwarddelete)$/.test(keys.key);
+        const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.role ?? '', 40);
+        const deletesItem = deleteKey && !editsText(onWhat) && !/^(terminal|editor|entry|paragraph|heading|text|label)$/.test(onWhat);
+        const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), () => ({})) : {};
         const weighed = decide({
-          ...(asks ?? { unread: true }),
+          ...(asks ?? { unread: true }), ...around, deletesItem,
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
           role: focus.role, name: button || (question && keys.key.length === 1 ? '' : !asks || asks.asks ? (isYes(focus.name) && keys.key.length > 1 ? focus.name : 'Yes') : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.

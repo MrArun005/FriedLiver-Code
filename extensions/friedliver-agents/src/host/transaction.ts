@@ -4,7 +4,7 @@
 // could know what they allow. Pure, for system.ts and the tests.
 import { backsOut, controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, saysNo, statesHarm, type UiRisk } from '../shared/appControlMode';
 import { OTHER_LANGUAGES } from '../shared/riskWords';
-import { chosenFile } from '../shared/consequence';
+import { chosenFile, NO_BANK_CARD } from '../shared/consequence';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
@@ -539,7 +539,7 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     // is no amount to read. It is asked for as the form it is, with all it holds, and as firmly as a payment.
     const inPage = nodes.filter((n) => !page || within(n.id, page.id));
     const buttons = on?.keyboard && !on.label && !(at && /button/.test(at.role)) ? inPage.filter((n) => n.role === 'button' && !backsOut(n.name) && controlRisk(n.name) !== 'none').map((n) => n.name) : [label];
-    const spoken = `${title} ${addressOf(nodes)} ${words}`;
+    const spoken = `${title} ${addressOf(nodes)} ${words}`.replace(NO_BANK_CARD, ' ');
     const keeps = buttons.length > 0 && buttons.every((b) => KEEPS_ORDER.test(b)) && !SHOP_SIGN.test(spoken);
     const mayCost = (keeps || (buttons.length > 0 && buttons.every((b) => MAY_COST.test(b)))) && !saysHidden(inPage);
     if (!priced && buttons.length && (mayCost || (buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)))) && (keeps || !MONEY_SIGN.test(spoken)) && !MONEY_LIKE.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
@@ -548,7 +548,7 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
       const goesTo = [...new Set(inPage.filter((n) => !HOLDS.test(n.role) && !isPage(n) && n.name && (GOES_TO.test(n.name) || ADDRESS.test(n.name) || (!TEXT.test(n.role) && FILE.test(n.name)) || (/^(toggle button|button)$/.test(n.role) && /^(on|pressed|true)$/i.test(n.value ?? '')) || statesHarm(n.name) || (mayCost && (!/button|link/.test(n.role) || (n !== at && mayBePrice(n)))))).map((n) => `${GOES_TO.test(n.name) ? '' : 'Says: '}${oneLine(mayCost && n.value && n.value !== n.name ? `${n.name} ${n.value}` : n.name)}`))];
       const most = mayCost ? 12 : 6;
       const lines = held.map((n) => `${n.name || n.role} = ${n.value ?? (CHOICES.test(n.role) || /^(checkbox|radio button|switch)$/.test(n.role) ? NOT_TOLD : '(empty)')}`);
-      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...goesTo.slice(0, most), ...fields(lines), mayCost && inPage.some((n) => n !== at && !HOLDS.test(n.role) && mayBePrice(n)) ? 'There are numbers here, and FriedLiver cannot tell whether one is a price.' : 'No price is shown that FriedLiver can read.'], form: true, ...(unread || held.length > 12 || goesTo.length > most || [...lines, ...goesTo].some((l) => l.length > 158) ? { missing: 'all of what it would submit' } : {}) };
+      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...goesTo.slice(0, most), ...fields(lines), mayCost && inPage.some((n) => n !== at && !HOLDS.test(n.role) && (mayBePrice(n) || (/button|link|cell/.test(n.role) && /\d{2}/.test(`${n.name} ${n.value ?? ''}`.replace(/\b\d{1,2}[:.]\d{2}\b|^\W*([12]\d|3[01])\W*$/g, ' '))))) ? 'There are numbers here, and FriedLiver cannot tell whether one is a price.' : 'No price is shown that FriedLiver can read.'], form: true, ...(unread || held.length > 12 || goesTo.length > most || [...lines, ...goesTo].some((l) => l.length > 158) ? { missing: 'all of what it would submit' } : {}) };
     }
     const missing = !priced ? 'how much it would spend' : o.truncated || details.length >= 400 || nodes.some((n) => HOLDS.test(n.role) && cutShort(n.value ?? '', WHOLE_TEXT)) ? 'all of what it would pay for' : undefined;
     return { details, shows: fields(details), ...(missing ? { missing } : {}) };

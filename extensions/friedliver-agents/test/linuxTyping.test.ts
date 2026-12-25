@@ -373,7 +373,8 @@ describe.skipIf(!python)('a Return that moves the keyboard on to a password fiel
 type Typing = { before: string; at: number | [number, number]; typed: string; after: string };
 type Typed = { ok?: boolean; held?: boolean; rewritten?: string; error?: string; typed?: number };
 /** Each case in a process of its own, forked from one that has the helper loaded: loading it for each took half a minute on a slow Mac. */
-const typedAll = (cases: readonly Typing[]) => py(`
+const typedAll = (cases: readonly Typing[]): Typed[] => (process.platform === 'win32' && cases.length > 1 ? cases.flatMap((c) => typedAll([c])) : typedHere(cases));
+const typedHere = (cases: readonly Typing[]) => py(`
 import io, contextlib, os
 ${THERE}
 def case(before, a, b, value, after):
@@ -404,6 +405,10 @@ def case(before, a, b, value, after):
   return json.loads(said.getvalue())
 out = []
 for c in json.loads(${JSON.stringify(JSON.stringify(cases.map((c) => [c.before, ...(typeof c.at === 'number' ? [c.at, c.at] : c.at), c.typed, c.after])))}):
+  # Windows has no fork: there each case comes alone (typedAll below).
+  if not hasattr(os, 'fork'):
+    out.append(case(*c))
+    continue
   r, w = os.pipe()
   if not os.fork():
     try: os.write(w, json.dumps(case(*c)).encode())
