@@ -61,7 +61,9 @@ export interface VoiceCore {
   jobOf?(chatId: string): { asked: string; steps: JobStep[] };
   repeatJob?(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void>;
   /** "Wait" and "go on": while held, no step begins (AgentCore.hold). */
-  hold?(on: boolean, stopped?: boolean): void;
+  hold?(on: boolean, stopped?: boolean, quiet?: boolean): void;
+  /** Whether a step of the chat's acts right now, not only waits (AgentCore.acting). */
+  acting?(chatId: string): boolean;
   /** Whether a step in an app runs for the chat now, and whether its request also did other things (AgentCore). */
   stepping?(chatId: string): boolean;
   alsoDid?(chatId: string): boolean;
@@ -185,7 +187,7 @@ export class VoiceRun {
    * The person said "wait": no step begins, and what was said before it and not handed over yet stays where it is, until
    * they say to go on, stop, or ask for something. `let`: called once, when it ends in any way.
    */
-  private holding: { gone: Promise<void>; let: () => void } | undefined;
+  private holding: { gone: Promise<void>; let: () => void; asked: boolean } | undefined;
   /** How many times "wait" was said: only words begun after the latest one let go of it. */
   private holds = 0;
   /** For each utterance, how many waits there were when its first words came. */
@@ -229,7 +231,7 @@ export class VoiceRun {
       for (const k of [...this.heardAfter.keys()].slice(0, -32)) this.heardAfter.delete(k);
     }
     if (message.type === 'hold' || message.type === 'go') {
-      this.hold(message.type === 'hold');
+      this.hold(message.type === 'hold', !!message.quiet);
       return this.work;
     }
     if (message.type === 'partial' || message.type === 'final') this.front = message.front;
@@ -463,6 +465,9 @@ export class VoiceRun {
   left(): void {
     const h = this.holding;
     if (!h) return;
+    // Whatever it was for: from here on only the person ends it.
+    h.asked = true;
+    this.deps.core.hold?.(true);
     const still = () => this.holding === h;
     const ask = this.deps.askHeld;
     if (!ask) {
@@ -671,12 +676,18 @@ export class VoiceRun {
 
   /**
    * "Wait" and "go on": only holds what voice started or was told, or lets go of what "wait" held. A wait is always
-   * answered: held, saying when a step had begun and still ends, or that there is nothing to hold.
+   * answered: held, saying when a step had begun and still ends, or that there is nothing to hold. `quiet`: the
+   * Companion heard a voice and not yet what it said; such a hold ends by a quiet "go", which ends no wait that the
+   * person asked for.
    */
-  private hold(on: boolean): void {
-    if (!on) return this.letGo();
+  private hold(on: boolean, quiet = false): void {
+    if (!on) {
+      if (quiet && this.holding?.asked) return this.deps.reply({ type: 'held', on: true });
+      return this.letGo();
+    }
+    const how = quiet ? { quiet: true } : {};
     if (!this.deps.core.hold || !this.working()) {
-      this.deps.reply({ type: 'held', on: false, nothing: true });
+      this.deps.reply({ type: 'held', on: false, nothing: true, ...how });
       return;
     }
     // Said again: what was said since the first one waits too.
@@ -686,18 +697,20 @@ export class VoiceRun {
       const gone = new Promise<void>((r) => (done = r));
       const look = setInterval(() => this.settle(), HOLD_LOOK_MS);
       look.unref?.();
-      this.holding = { gone, let: () => (clearInterval(look), done()) };
-      this.deps.core.hold(true);
-    }
-    const running = this.mine().some((c) => this.deps.core.stepping?.(c));
-    this.deps.reply({ type: 'held', on: true, ...(running ? { running: true } : {}) });
+      this.holding = { gone, let: () => (clearInterval(look), done()), asked: !quiet };
+    } else if (!quiet) this.holding.asked = true;
+    this.deps.core.hold(true, false, quiet);
+    const { core } = this.deps;
+    const running = this.mine().some((c) => (core.acting ? core.acting(c) : core.stepping?.(c)));
+    this.deps.reply({ type: 'held', on: true, ...(running ? { running: true } : {}), ...how });
   }
 
   private letGo(): void {
     if (!this.holding) return;
+    const quiet = !this.holding.asked;
     this.deps.core.hold?.(false);
     this.ended();
-    this.deps.reply({ type: 'held', on: false });
+    this.deps.reply({ type: 'held', on: false, ...(quiet ? { quiet: true } : {}) });
   }
 
   private ended(): void {
@@ -713,9 +726,10 @@ export class VoiceRun {
   private settle(): void {
     if (this.disposed || (!this.holding && !this.owesDone) || this.working()) return;
     if (this.holding) {
+      const quiet = !this.holding.asked;
       this.deps.core.hold?.(false);
       this.ended();
-      this.deps.reply({ type: 'held', on: false, over: true });
+      this.deps.reply({ type: 'held', on: false, over: true, ...(quiet ? { quiet: true } : {}) });
     }
     if (this.owesDone) this.deps.reply({ type: 'done' });
     this.owesDone = false;

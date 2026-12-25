@@ -120,14 +120,13 @@ final class VoiceController {
     /// Muted: no microphone of hers is open (AppDelegate.toggleWakeMute).
     var muted: () -> Bool = { false }
     static var stopByVoice: Bool { UserDefaults.standard.object(forKey: "stopByVoice") as? Bool ?? true }
-    /// Work waits for the person's "go on".
-    private(set) var held = false
-    /// Held since then because a voice came, or a word that may be "stop" or "wait", before it is known what was said.
-    private var probing: Date?
-    /// What the person did not ask for aloud (that hold, and its end) is not told aloud either.
-    private var quietGo = false
+    /// Work waits for the person's "go on", or for what a voice turns out to say (HeldWork).
+    private var work = HeldWork()
+    var held: Bool { work.held }
     private var editorHolds = false
-    private var waitedAt = Date.distantPast
+    /// How long the editor has to answer "wait" or "go on" before she says that she cannot tell.
+    static let heldSeconds: TimeInterval = 2
+    private var heldCheck: Timer?
     /// The last request left at this time and the editor has not answered it yet: a stop must reach it too.
     private var sentAt = Date.distantPast
     private var hushed = false
@@ -164,7 +163,7 @@ final class VoiceController {
             if hushed { goOnSpeaking() }
         }
         // Whatever became of what was being heard: a hold the person did not ask for is not kept without a word.
-        if let probing, Date().timeIntervalSince(probing) > 6, !hushed, !isListening { askWait() }
+        if let since = work.probing, Date().timeIntervalSince(since) > 6, !hushed, !isListening { askWait() }
     }
 
     private func eared(_ event: ControlListener.Event) {
@@ -193,27 +192,41 @@ final class VoiceController {
 
     /// Somebody may be saying "stop" or "wait": FriedLiver begins no further step until that is known. Nothing is said of it.
     private func probe() {
-        guard !held, editorHolds, taskRuns else { return }
-        probing = Date()
-        held = true
-        link.send(VoiceWire.hold())
+        guard editorHolds, taskRuns, work.probe() else { return }
+        link.send(VoiceWire.hold(quiet: true))
     }
 
     /// It was nothing of the kind: the work goes on.
     private func probed() {
-        guard probing != nil else { return }
-        probing = nil
-        held = false
-        quietGo = true
-        link.send(VoiceWire.go())
+        if work.probed() { link.send(VoiceWire.go(quiet: true)) }
     }
 
     /// Nobody can tell what was said: the work stays held, and the person is asked.
     private func askWait() {
-        guard probing != nil else { return }
-        probing = nil
-        waitedAt = Date()
-        let text = "I heard you and I’m waiting. Say “go on”, or “stop”."
+        if work.probing != nil { waitAsked(says: "I heard you and I’m waiting. Say “go on”, or “stop”.") }
+    }
+
+    /// The work is held for the person from here on: only they end it.
+    private func waitAsked(says: String? = nil) {
+        guard link.isOpen else {
+            work.end()
+            return tell("I can’t reach FriedLiver to let it wait: say “stop”, or look at its window.")
+        }
+        work.wait(says: says)
+        link.send(VoiceWire.hold())
+        watchHeld()
+    }
+
+    /// The editor answers a "wait" or a "go on" at once; when it does not, nothing is claimed that is not known.
+    private func watchHeld() {
+        heldCheck?.invalidate()
+        heldCheck = Timer.scheduledTimer(withTimeInterval: VoiceController.heldSeconds, repeats: false) { [weak self] _ in
+            guard let self, let text = self.work.silence() else { return }
+            self.tell(text)
+        }
+    }
+
+    private func tell(_ text: String) {
         say(text)
         if VoiceController.speaksReplies { speaker.speak(text, mayAsk: false) }
     }
@@ -224,7 +237,7 @@ final class VoiceController {
         speaker.stop()
         let verdict = FollowUp.judge(text, confidence: nil, named: false, names: wakeNames(), bare: true, asked: false)
         if verdict.send, ControlWords.named(text), !isListening, link.connect() {
-            probing = nil // the editor lets go of its hold with the new words
+            work.end() // the editor lets go of its hold with the new words
             sentAt = Date()
             return link.send(VoiceWire.ended(utterance: ids.make(), seq: 0, text: Wake.matchAny(text, names: wakeNames(), bare: true)?.rest ?? text, front: VoiceController.appInFront()))
         }
@@ -236,23 +249,26 @@ final class VoiceController {
     private func controlSaid(_ means: ControlWords.Means, heard: String, byEars: Bool) {
         let speaking = speaker.isSpeaking, runs = taskRuns
         guard means == .go ? held : speaking || runs else { return }
-        if means == .go, byEars, Date().timeIntervalSince(waitedAt) > VoiceController.goSeconds, !ControlWords.named(heard) {
+        if means == .go, byEars, Date().timeIntervalSince(work.waitedAt) > VoiceController.goSeconds, !ControlWords.named(heard) {
             return say("Still waiting: say “Maya, go on”, or “stop”.")
         }
         recent("voice: \(means.rawValue)")
         speaker.stop()
         if isListening, !byEars || speaking { dropListening() }
-        probing = nil
         switch means {
         case .go:
-            held = false
+            guard link.isOpen else {
+                work.end()
+                return tell(HeldWork.lost)
+            }
+            work.go()
             link.send(VoiceWire.go())
+            watchHeld()
         case .wait where runs:
-            waitedAt = Date()
             // Said again: what was asked since the last one waits too.
-            if editorHolds { link.send(VoiceWire.hold()) } else { say("This FriedLiver can’t wait in the middle: say “stop” to stop it.") }
+            if editorHolds { waitAsked() } else { say("This FriedLiver can’t wait in the middle: say “stop” to stop it.") }
         case .stop where runs:
-            held = false
+            work.end()
             sentAt = .distantPast
             link.dropHeld()
             running = false
@@ -284,26 +300,20 @@ final class VoiceController {
         switch reply {
         case .ready:
             editorHolds = extra.holds
-            if extra.held {
-                held = true
-                waitedAt = Date()
-            }
+            work.connected(held: extra.held)
             if extra.working { running = true }
         case .started, .sent: sentAt = .distantPast
         case .stopped, .done, .error:
             sentAt = .distantPast
-            if !extra.working {
-                held = false
-                probing = nil
+            if !extra.working { work.end() }
+        case .held(let on, _, let nothing, _):
+            switch work.answered(on: on, nothing: nothing, quiet: extra.quiet) {
+            case .nothing: return false
+            case .says(let text):
+                tell(text)
+                return false
+            case .asItIs: return true
             }
-        case .held(let on, _, _, _):
-            let quiet = on ? probing != nil : quietGo || probing != nil
-            held = on
-            if !on {
-                quietGo = false
-                probing = nil
-            }
-            return !quiet
         default: break
         }
         return true
@@ -326,6 +336,9 @@ final class VoiceController {
             guard let self else { return }
             if !ok { return self.problem("FriedLiver did not start: open it, then try again.") }
             if self.panel.isVisible { self.panel.setStatus(self.talkingTo) }
+        }
+        link.onBroken = { [weak self] in
+            if let self, let text = self.work.broke() { self.tell(text) }
         }
         setUpEars()
         panel.onClose = { [weak self] in self?.close() }
@@ -551,8 +564,7 @@ final class VoiceController {
         stoppedAt = Date()
         recent("orb: stop")
         speaker.stop()
-        held = false
-        probing = nil
+        work.end()
         sentAt = .distantPast
         if isListening { close() }
         link.dropHeld() // after close(): its cancel is held too while FriedLiver starts

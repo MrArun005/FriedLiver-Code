@@ -344,7 +344,7 @@ describe('"wait" and "go on"', () => {
 
   it('are messages with nothing in them to start or allow', () => {
     expect(parseVoiceMessage('{"v":1,"type":"hold","text":"open Notes"}')).toEqual({ type: 'hold' });
-    expect(parseVoiceMessage('{"v":1,"type":"go","id":"card-1"}')).toEqual({ type: 'go' });
+    expect(parseVoiceMessage('{"v":1,"type":"go","id":"card-1","quiet":"yes"}')).toEqual({ type: 'go' });
   });
 
   /** One app step through the real requests, with a hold that can be set while it waits. */
@@ -353,9 +353,11 @@ describe('"wait" and "go on"', () => {
     let n = 0;
     let looks = 0;
     let holds = 0;
+    let asked = false;
     let gone: Promise<void> | undefined;
     let let_ = () => {};
     const ran: string[] = [];
+    let during = async () => {};
     const h = {
       get state() {
         return state;
@@ -371,19 +373,20 @@ describe('"wait" and "go on"', () => {
       held: () => gone,
       holding: () => !!gone,
       holds: () => holds,
+      askedToWait: () => asked,
       ...extra,
     } as unknown as ToolHost;
     h.system = {
       settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'careful', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean> }),
-      prepare: async () => (looks++ && slow && (await tick(slow)), { tool: 'system_ui_act', target: 'app:Mail', text: 'Press button', summary: 'Press button in Mail', risk, run: async () => (ran.push('ran'), 'Done.') }),
+      prepare: async () => (looks++ && slow && (await tick(slow)), { tool: 'system_ui_act', target: 'app:Mail', text: 'Press button', summary: 'Press button in Mail', risk, run: async () => (ran.push('ran'), await during(), 'Done.') }),
       audit: () => {},
       done: () => {},
     } as unknown as SystemHost;
     const requests = new BridgeRequests(h);
-    const hold = () => void (holds++, gone = new Promise<void>((r) => (let_ = () => ((gone = undefined), r()))));
+    const hold = (quiet = false) => void (holds += quiet ? 0 : 1, asked = !quiet, gone = new Promise<void>((r) => (let_ = () => ((gone = undefined), r()))));
     const card = () => state.chats[0].items.find((i) => i.kind === 'bridge' && i.state === 'awaiting') as { requestId: string } | undefined;
     const call = () => requests.call('c', { tool: 'system_ui_act', app: 'Mail', id: '1', action: 'press' } as Parameters<BridgeRequests['call']>[1], new AbortController().signal);
-    return { call, card, hold, go: () => let_(), requests, ran };
+    return { call, card, hold, count: () => void (holds++, (asked = true)), running: (f: () => Promise<void>) => void (during = f), go: () => let_(), requests, ran };
   }
 
   it('a step allowed while held waits, then goes', async () => {
@@ -397,6 +400,70 @@ describe('"wait" and "go on"', () => {
     s.go();
     await done;
     expect(s.ran).toEqual(['ran']);
+  });
+
+  it('a hold for a noise takes no yes away, and one that turned out to be "wait" does', async () => {
+    for (const risk of ['send', 'money', 'caution', 'app'])
+      for (const real of [false, true]) {
+        const s = steps(risk);
+        const done = s.call();
+        done.catch(() => {});
+        await expect.poll(() => s.card()).toBeTruthy();
+        s.hold(true);
+        s.requests.answer(s.card()!.requestId, 'allow');
+        await tick(20);
+        expect(s.ran).toEqual([]);
+        if (real) s.count();
+        s.go();
+        if (real && risk !== 'app') await expect(done).rejects.toThrow(HELD_SINCE);
+        else expect((await done, s.ran)).toEqual(['ran']);
+      }
+  });
+
+  it('a quiet hold is told as one, and its end never ends a wait the person asked for', async () => {
+    const { run, calls, replies } = setup({ hold: (on, stopped, quiet) => void calls.push(`hold ${on}${stopped ? ' stopped' : ''}${quiet ? ' quiet' : ''}`) });
+    await run.take(typed('open the expense sheet'));
+    calls.length = replies.length = 0;
+    void run.take({ type: 'hold', quiet: true });
+    void run.take({ type: 'go', quiet: true });
+    void run.take({ type: 'hold', quiet: true });
+    void run.take({ type: 'hold' });
+    void run.take({ type: 'go', quiet: true });
+    expect(calls).toEqual(['hold true quiet', 'hold false', 'hold true quiet', 'hold true']);
+    expect(replies.map((r) => ({ ...r, type: undefined }))).toEqual([{ on: true, quiet: true }, { on: false, quiet: true }, { on: true, quiet: true }, { on: true }, { on: true }]);
+    expect(run.state.held).toBe(true);
+    void run.take({ type: 'go' });
+    expect(replies.at(-1)).toEqual({ type: 'held', on: false });
+    run.dispose();
+    // The core counts only what was asked for; a wait said during a quiet hold is one.
+    const core = Object.assign(Object.create(AgentCore.prototype) as AgentCore, { holds: 0 }) as unknown as { hold: AgentCore['hold']; holds: number; holding?: { asked: boolean } };
+    core.hold(true, false, true);
+    expect([core.holds, core.holding?.asked]).toEqual([0, false]);
+    core.hold(true);
+    expect([core.holds, core.holding?.asked]).toEqual([1, true]);
+    core.hold(false);
+    expect(core.holding).toBeUndefined();
+  });
+
+  it('says that a step still ends only when one acts, not when it waits for a yes', async () => {
+    for (const acting of [false, true]) {
+      const { run, replies } = setup({ stepping: () => true, acting: () => acting });
+      await run.take(typed('open the expense sheet'));
+      void run.take({ type: 'hold' });
+      expect(replies.at(-1)).toEqual({ type: 'held', on: true, ...(acting ? { running: true } : {}) });
+      run.dispose();
+    }
+    let end = () => {};
+    const s = steps('app');
+    s.running(() => new Promise<void>((r) => (end = r)));
+    const done = s.call();
+    await expect.poll(() => s.card()).toBeTruthy();
+    expect(s.requests.acting('c')).toBe(false);
+    s.requests.answer(s.card()!.requestId, 'allow');
+    await expect.poll(() => s.requests.acting('c')).toBe(true);
+    end();
+    await done;
+    expect(s.requests.acting('c')).toBe(false);
   });
 
   it('but one that cannot be taken back is asked about again: "go on" is not its yes', async () => {

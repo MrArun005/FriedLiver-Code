@@ -79,6 +79,8 @@ public struct VoiceExtra: Equatable {
     public var held = false
     /// On `stopped`: what was already done comes next, as `said`.
     public var telling = false
+    /// On `held`: the answer to a quiet one.
+    public var quiet = false
     public init() {}
 }
 
@@ -126,8 +128,9 @@ public enum VoiceWire {
     /// The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does.
     public static func stop() -> String { line(["type": "stop"]) }
     /// "Wait" and "go on": no new step begins until then. Neither starts, answers or allows anything.
-    public static func hold() -> String { line(["type": "hold"]) }
-    public static func go() -> String { line(["type": "go"]) }
+    /// `quiet`: a voice came and it is not known yet what it said; such a hold and its end are told to nobody.
+    public static func hold(quiet: Bool = false) -> String { line(quiet ? ["type": "hold", "quiet": true] : ["type": "hold"]) }
+    public static func go(quiet: Bool = false) -> String { line(quiet ? ["type": "go", "quiet": true] : ["type": "go"]) }
     /// A call's transcript (text only), for the editor's agent to make notes of.
     public static func notes(id: String, partial: Bool, started: Date, ended: Date, segments: [NotesSegment]) -> String {
         let ms = { (d: Date) in Int((d.timeIntervalSince1970 * 1000).rounded()) }
@@ -176,6 +179,7 @@ public enum VoiceWire {
         e.holds = o["holds"] as? Bool == true
         e.held = o["held"] as? Bool == true
         e.telling = o["telling"] as? Bool == true
+        e.quiet = o["quiet"] as? Bool == true
         return e
     }
 

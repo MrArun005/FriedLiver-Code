@@ -15,6 +15,8 @@ const DIR = path.join(os.homedir(), '.friedliver', 'companion');
 const ACK_MS = 8000;
 /** Of an answer that has not come whole yet, from a window that only waits, at most this much is kept. */
 const MAX_WAITING = 64 * 1024;
+/** A window that has not answered "wait" or "go on" by then: the person is told that it cannot be told. */
+const HELD_MS = 2000;
 function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
 
 /** The editor window to talk to now, or null when none listens. */
@@ -29,10 +31,11 @@ function current(dir = DIR) {
 }
 
 class VoiceLink {
-  constructor(onReply, dir = DIR, { ackMs = ACK_MS } = {}) {
+  constructor(onReply, dir = DIR, { ackMs = ACK_MS, heldMs = HELD_MS } = {}) {
     this.onReply = onReply;
     this.dir = dir;
     this.ackMs = ackMs;
+    this.heldMs = heldMs;
     this.socket = null;
     this.link = null;
     /** Whether the editor on this socket answers `got`: undefined until its `ready`, then what that said. */
@@ -42,10 +45,15 @@ class VoiceLink {
     /** The windows talked to since the start: a stop goes to each, not only to the one in front now. */
     this.used = new Map();
     /**
-     * The windows told to wait, by address: { socket, on (undefined until it answered), going (told to go on, not answered
-     * yet), skip (answers still due to a "go on" that a newer "wait" overtook) }; empty when none is.
+     * The windows told to wait, by address: { socket, on (whether it said that it holds), due (it has not answered the
+     * latest "wait" yet), going (told to go on, not answered yet), skip (answers still due to a "go on" that a newer
+     * "wait" overtook) }; empty when none is.
      */
     this.holding = new Map();
+    /** The latest "wait" was one nobody asked for yet (a voice came); and whether it was answered to the Companion. */
+    this.quiet = false;
+    this.told = false;
+    this.heldTimer = null;
   }
 
   /** Connected to the window most recently in front (reconnecting when that changed). Resolves false when none listens. */
@@ -86,7 +94,7 @@ class VoiceLink {
           else if (r.type !== 'got') this.onReply(r);
         }
       });
-      socket.on('close', () => { if (this.holding.get(link.address)?.socket === socket) this.heldBy(link.address, { type: 'held', on: false, over: true }); if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
+      socket.on('close', () => { this.lostHold(link.address, socket); if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
     });
   }
 
@@ -165,6 +173,7 @@ class VoiceLink {
     const told = this.write(voice.wire.stop());
     const waited = this.holding;
     this.holding = new Map();
+    clearTimeout(this.heldTimer);
     for (const link of this.used.values()) {
       if (told && this.link && this.link.address === link.address) continue;
       // On the connection its "wait" came by, so that it is stopped before that one closes.
@@ -181,20 +190,24 @@ class VoiceLink {
 
   /**
    * "Wait": like a stop, to every window that was talked to. The other windows' connections stay open while they wait,
-   * so that each knows the Companion that can say "go on" is still there. Answered once for all of them (heldBy).
+   * so that each knows the Companion that can say "go on" is still there. Answered once for all of them (heldBy); when
+   * one has not answered by heldMs, that is told (`unsure`), whatever the others said. `quiet`: voice.wire.hold. False
+   * when there is no window to tell.
    */
-  holdAll() {
-    const told = this.write(voice.wire.hold());
-    const again = (h, socket) => ({ socket, on: h && !h.going ? h.on : undefined, going: false, skip: h ? (h.skip || 0) + (h.going ? 1 : 0) : 0 });
+  holdAll(quiet = false) {
+    const told = this.write(voice.wire.hold(quiet));
+    this.quiet = quiet;
+    this.told = false;
+    const again = (h, socket) => ({ socket, on: !!h && !h.going && !!h.on, due: true, going: false, skip: h ? (h.skip || 0) + (h.going ? 1 : 0) : 0 });
     if (told) this.holding.set(this.link.address, again(this.holding.get(this.link.address), this.socket));
     for (const link of this.used.values()) {
       if (told && this.link.address === link.address) continue;
       if (!runs(link.pid)) { this.used.delete(link.address); continue; }
       const had = this.holding.get(link.address);
-      if (had && !had.going && !had.socket.destroyed) { had.socket.write(voice.wire.hold()); continue; }
-      const s = net.connect(link.address, () => s.write(voice.wire.hello(link.token) + voice.wire.hold()));
-      this.holding.set(link.address, { socket: s, on: undefined });
-      const gone = () => { if (this.holding.get(link.address)?.socket === s) this.heldBy(link.address, { type: 'held', on: false, over: true }); };
+      if (had && !had.socket.destroyed) { this.holding.set(link.address, again(had, had.socket)); had.socket.write(voice.wire.hold(quiet)); continue; }
+      const s = net.connect(link.address);
+      s.write(voice.wire.hello(link.token) + voice.wire.hold(quiet)); // now, so that a "go on" said before it is connected comes after it
+      this.holding.set(link.address, again(undefined, s));
       let buffer = '';
       s.setEncoding('utf8');
       s.on('data', (chunk) => {
@@ -203,37 +216,69 @@ class VoiceLink {
         for (const l of lines) { const r = voice.parseReply(l.trim()); if (r && r.type === 'held' && this.holding.get(link.address)?.socket === s) this.heldBy(link.address, r); }
       });
       s.on('error', () => {});
-      s.on('close', gone);
+      s.on('close', () => this.lostHold(link.address, s));
     }
+    this.watchHeld((h) => h.due, { type: 'held', on: true, unsure: true });
     return told || this.holding.size > 0;
+  }
+
+  /** After heldMs, once: some window has not answered (`waits`), so `tell` is said. */
+  watchHeld(waits, tell) {
+    clearTimeout(this.heldTimer);
+    this.heldTimer = setTimeout(() => {
+      const silent = [...this.holding].filter(([, h]) => waits(h));
+      if (!silent.length) return;
+      // Told to go on and silent: there is nothing more to wait for from it.
+      if (!tell.on) for (const [address, h] of silent) { this.holding.delete(address); if (h.socket !== this.socket) h.socket.end(); }
+      if (!this.quiet || !tell.on) this.onReply(this.quiet ? { ...tell, quiet: true } : tell);
+    }, this.heldMs);
+    this.heldTimer.unref?.();
   }
 
   /** A window answered a "wait", or what it held is over: the Companion hears it once, for all windows. */
   heldBy(address, r) {
     const h = this.holding.get(address);
-    if (!r.on && h.skip) { h.skip--; return; }
+    // Answers to a "wait" and a "go on" that a newer "wait" overtook.
+    if (h.skip) { if (!r.on) h.skip--; return; }
     if (h.going && r.on) return;
     if (r.on) {
-      const before = [...this.holding.values()].some((x) => x.on);
-      const again = h.on;
       h.on = true;
-      if (!before || again) this.onReply(r);
+      if (r.quiet && !this.quiet) return; // still the noise's, and the person said "wait" since
+      h.due = false;
+      if (!this.told) { this.told = true; this.onReply(r); }
       return;
     }
     this.holding.delete(address);
     if (h.socket !== this.socket) h.socket.end();
-    if (![...this.holding.values()].some((x) => x.on !== false)) this.onReply(r);
+    if (!this.holding.size) this.onReply(r);
   }
 
-  /** "Go on": to every window that waits. The one in front answers when it does; the others are done with. */
-  goAll() {
+  /**
+   * The connection to a window that was told to wait broke. When it had said that it holds, it still does, and asks the
+   * person on its own screen (the editor's voiceRun.ts left).
+   */
+  lostHold(address, socket) {
+    const h = this.holding.get(address);
+    if (h?.socket !== socket) return;
+    this.holding.delete(address);
+    if (h.on || h.due || h.going) this.onReply({ type: 'held', on: [...this.holding.values()].some((x) => !x.going), lost: true });
+  }
+
+  /**
+   * "Go on": to every window that waits; told once, when each has answered (or has not, by heldMs). False when no window
+   * could be told: nothing goes on then, and nothing is said here. `quiet`: ends a quiet hold (voice.wire.go).
+   */
+  goAll(quiet = false) {
+    this.quiet = quiet;
+    let told = false;
     for (const [address, h] of [...this.holding]) {
-      if (h.socket.destroyed) { this.holding.delete(address); continue; }
-      if (h.socket === this.socket) { h.socket.write(voice.wire.go()); h.going = true; continue; }
-      this.holding.delete(address);
-      h.socket.end(voice.wire.go());
+      if (h.socket.destroyed || !h.socket.writable) { this.holding.delete(address); continue; }
+      h.socket.write(voice.wire.go(quiet));
+      h.going = true;
+      told = true;
     }
-    if (!this.holding.size) this.onReply({ type: 'held', on: false });
+    this.watchHeld((h) => h.going, { type: 'held', on: false, unsure: true });
+    return told;
   }
 
   get open() { return !!(this.socket && !this.socket.destroyed); }

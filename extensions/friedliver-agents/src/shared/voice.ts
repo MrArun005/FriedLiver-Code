@@ -60,8 +60,8 @@ export type VoiceIn =
   /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
   | { type: 'stop' }
   /** "Wait": no new step begins until `go` (or a stop, or a new request). Neither starts, answers or allows anything. */
-  | { type: 'hold' }
-  | { type: 'go' }
+  | { type: 'hold'; quiet?: boolean }
+  | { type: 'go'; quiet?: boolean }
   /** `partial`: the notes so far, while it still listens. */
   | { type: 'notes'; id: string; partial: boolean; started: number; ended: number; segments: NotesSegment[] };
 
@@ -80,9 +80,9 @@ export type VoiceOut =
   | { type: 'acted' }
   /**
    * Work waits for the person's "go on" (`on`; `running`: one step had begun and still ends), or goes on. Not `on`:
-   * `nothing` was running, or what was held is `over`.
+   * `nothing` was running, or what was held is `over`. `quiet`: the answer to a quiet one, which is not told aloud.
    */
-  | { type: 'held'; on: boolean; running?: boolean; nothing?: boolean; over?: boolean }
+  | { type: 'held'; on: boolean; running?: boolean; nothing?: boolean; over?: boolean; quiet?: boolean }
   /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */
   | { type: 'done' }
   /** An answer in words, not a request: a named agent's "how's it going", or who just stopped. */
@@ -183,9 +183,10 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
       // A bad id is left out: the words still go, and the Companion then hears no `got` for them.
       return { type: 'typed', text: cleanSpoken(o.text), ...(typeof o.id === 'string' && ID.test(o.id) ? { id: o.id } : {}) };
     case 'stop':
+      return { type: o.type };
     case 'hold':
     case 'go':
-      return { type: o.type };
+      return { type: o.type, ...(o.quiet === true ? { quiet: true } : {}) };
     case 'notes': {
       if (typeof o.id !== 'string' || !ID.test(o.id) || typeof o.partial !== 'boolean' || !Array.isArray(o.segments) || o.segments.length > MAX_NOTES_SEGMENTS) return null;
       const time = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) && t >= 0 ? Math.round(t) : 0);

@@ -40,9 +40,67 @@ final class ControlWireTests: XCTestCase {
         XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"held\",\"on\":false,\"over\":true}"), .held(on: false, over: true))
         XCTAssertNil(VoiceWire.spoken(.held(on: false, over: true)))
         XCTAssertEqual(VoiceWire.spoken(.held(on: true)), "Waiting.")
+        XCTAssertEqual(VoiceWire.hold(quiet: true), "{\"quiet\":true,\"type\":\"hold\",\"v\":1}\n")
+        XCTAssertEqual(VoiceWire.go(quiet: true), "{\"quiet\":true,\"type\":\"go\",\"v\":1}\n")
+        XCTAssertTrue(VoiceWire.extra("{\"v\":1,\"type\":\"held\",\"on\":true,\"quiet\":true}").quiet)
         let ready = VoiceWire.extra("{\"v\":1,\"type\":\"ready\",\"holds\":true,\"held\":true,\"working\":true}")
         XCTAssertTrue(ready.holds && ready.held && ready.working && !ready.telling)
         XCTAssertEqual(Orb.view(Orb.Input(held: true)).mode, .paused)
+    }
+}
+
+/// The person's "wait" and a noise's hold, in every order (the same cases as companion-cross/test/ears.js).
+final class HeldWorkTests: XCTestCase {
+    func testAWaitIsThePersons() {
+        var w = HeldWork()
+        XCTAssertTrue(w.probe())
+        XCTAssertEqual(w.answered(on: true, nothing: false, quiet: true), .nothing)
+        XCTAssertTrue(w.probed())
+        XCTAssertFalse(w.held)
+        XCTAssertEqual(w.answered(on: false, nothing: false, quiet: true), .nothing)
+        // A noise before the editor answered the "wait", and after.
+        w.wait()
+        for _ in 0..<2 {
+            XCTAssertTrue(w.held)
+            XCTAssertFalse(w.probe())
+            XCTAssertFalse(w.probed())
+            XCTAssertEqual(w.answered(on: true, nothing: false, quiet: false), .asItIs)
+        }
+        XCTAssertNil(w.silence())
+        w.go()
+        XCTAssertEqual(w.answered(on: false, nothing: false, quiet: false), .asItIs)
+        // A noise, let go, and "wait" before the editor answered either.
+        XCTAssertTrue(w.probe())
+        XCTAssertTrue(w.probed())
+        w.wait()
+        XCTAssertEqual(w.answered(on: true, nothing: false, quiet: true), .nothing)
+        XCTAssertEqual(w.answered(on: false, nothing: false, quiet: true), .nothing)
+        XCTAssertTrue(w.held)
+        XCTAssertEqual(w.answered(on: true, nothing: false, quiet: false), .asItIs)
+        // An editor that knows no quiet hold.
+        w.end()
+        XCTAssertTrue(w.probe())
+        XCTAssertEqual(w.answered(on: true, nothing: false, quiet: false), .nothing)
+        XCTAssertTrue(w.probed())
+        XCTAssertEqual(w.answered(on: false, nothing: false, quiet: false), .nothing)
+    }
+
+    func testNothingIsClaimedThatIsNotKnown() {
+        var w = HeldWork()
+        w.wait()
+        XCTAssertEqual(w.silence(), HeldWork.unsureOn)
+        XCTAssertTrue(w.held) // "go on" and "stop" still count
+        w.go()
+        XCTAssertEqual(w.silence(), HeldWork.unsureOff)
+        XCTAssertNil(w.silence())
+        XCTAssertNil(w.broke())
+        XCTAssertTrue(w.probe())
+        w.wait(says: "I heard you.")
+        XCTAssertEqual(w.answered(on: true, nothing: false, quiet: false), .says("I heard you."))
+        XCTAssertEqual(w.broke(), HeldWork.lost)
+        XCTAssertFalse(w.held)
+        w.connected(held: true)
+        XCTAssertTrue(w.held)
     }
 }
 

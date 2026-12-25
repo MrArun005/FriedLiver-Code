@@ -702,7 +702,7 @@ approvals. Only an app of that very name counts; "open the report" goes to the a
 ## Stop without her name
 
 While Maya speaks, or a task voice started runs, a few words work with no "Hey Maya"
-(`companion-cross/src/ears.js`; Windows and Linux. The Mac app does not have this yet):
+(`companion-cross/src/ears.js` on Windows and Linux; `companion-app/Sources/CompanionCore/ControlEars.swift` on the Mac):
 
 | You say | What happens |
 |---|---|
@@ -726,6 +726,11 @@ waiting. Say go on, or stop."
   window is still being read, or whose words still wait for their rest. Only words begun after the latest "wait" let go
   of it. It goes to every FriedLiver window that was talked to. It ends when what it held has ended. When the Companion
   is gone or voice is switched off meanwhile, the work stays held and the editor asks on the screen: *Go On* or *Stop*.
+- **A hold for a voice or a noise is a quiet one** (`quiet` on the link): it holds as well, but its end never ends a wait
+  that the person asked for (`voiceRun.ts` hold), it takes no yes away, and nothing is said of it.
+- **Nothing is claimed that is not known.** "Waiting." and "Going on." are said when FriedLiver has answered. A window
+  that does not answer within 2 s: she says that she cannot tell. When the connection broke she says that, not "Going on.".
+  "Waiting, once this step has ended" only when a step acts at that moment, not when it waits for a yes or the screen.
 - **A yes given before a "wait" does not count after it** for what cannot be taken back (paying, sending, deleting), in an app or in
   the browser: the step is refused and asked about again (`bridgeRequests.ts` `HELD_SINCE`), also when the "wait" came
   and went while the step was being looked at a second time. "Go on" is not a yes.

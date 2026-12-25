@@ -114,6 +114,8 @@ export interface ToolHost {
   /** The person said "wait": resolves once they said to go on (rejects when `signal` aborts first); undefined when nothing is held. */
   held?(signal: AbortSignal, chatId: string): Promise<void> | undefined;
   holding?(): boolean;
+  /** Whether the person asked for it: not while it is only being heard whether they did. Absent: always. */
+  askedToWait?(): boolean;
   /** How many waits there were so far. */
   holds?(): number;
   /** Whether the person sent this busy chat a message that waits (it would go when the turn ends): a redirect. */
@@ -330,6 +332,21 @@ export class BridgeRequests {
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
   /** Steps that were begun: weighed, allowed, and handed to the app. */
   private readonly begun = new WeakSet<BridgeCall>();
+  /** How many steps act at this moment, by chat. */
+  private readonly actingNow = new Map<string, number>();
+  acting(chatId: string): boolean {
+    return this.actingNow.has(chatId);
+  }
+  private async acts<T>(chatId: string, run: () => Promise<T>): Promise<T> {
+    this.actingNow.set(chatId, (this.actingNow.get(chatId) ?? 0) + 1);
+    try {
+      return await run();
+    } finally {
+      const left = this.actingNow.get(chatId)! - 1;
+      if (left) this.actingNow.set(chatId, left);
+      else this.actingNow.delete(chatId);
+    }
+  }
   /** Whether a step that failed had been handed to the app: a part of it may have been done then. */
   hasBegun(call: BridgeCall): boolean {
     return this.begun.has(call);
@@ -557,7 +574,7 @@ export class BridgeRequests {
     // Said "wait" since it was asked about: it waits like a step in an app, and is then looked at again.
     await this.whenUnheld(caller.id, always || careful, holds, signal, async () => web && this.sameWeb(call, web));
     this.begun.add(call);
-    return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+    return this.acts(caller.id, () => this.host.browser!(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect));
   }
 
   private opensToDo(call: BrowserCall): boolean {
@@ -1025,14 +1042,16 @@ export class BridgeRequests {
 
   /**
    * The wait itself, for any step. `asksAgain`: its yes was given before the wait and does not outlive it, nor one that
-   * came and went since then (`holds`: how many there were when it was given).
+   * came and went since then (`holds`: how many there were when it was given). A hold nobody asked for (a noise, until it
+   * was known to be one) is waited out too, but takes no yes away.
    */
   private async waitedOut(id: string, asksAgain: boolean, holds: number | undefined, signal: AbortSignal): Promise<boolean> {
     const held = this.host.held?.(signal, id);
+    const asked = !!held && (this.host.askedToWait?.() ?? true);
     if (held) await held;
-    const since = !!held || holds !== this.host.holds?.();
-    if (since && asksAgain) throw new Error(HELD_SINCE);
-    return since;
+    const since = holds !== this.host.holds?.();
+    if ((asked || since) && asksAgain) throw new Error(HELD_SINCE);
+    return !!held || since;
   }
 
   /** Waits the "wait" out, then looks; when the person said it during that look, all of it once more. */
@@ -1089,7 +1108,7 @@ export class BridgeRequests {
     const nodes = [...(was?.texts?.() ?? [])];
     this.begun.add(call);
     try {
-      text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected: () => redirected() || !!this.host.holding?.(), ...approved });
+      text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree) : now.run(signal, { redirected: () => redirected() || !!this.host.holding?.(), ...approved })));
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });

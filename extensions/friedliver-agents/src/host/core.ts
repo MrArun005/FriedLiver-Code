@@ -593,6 +593,7 @@ export class AgentCore {
       system: options.system,
       held: (signal, chatId) => this.heldNow(signal, chatId),
       holding: () => !!this.holding,
+      askedToWait: () => !!this.holding?.asked,
       holds: () => this.holds,
       redirectWaiting: (chatId) => this.redirectWaiting(chatId),
       screenWait: (chatId, text) => {
@@ -1575,23 +1576,27 @@ export class AgentCore {
     this.bridge?.revoke(EXTERNAL_CLIENT);
   }
 
-  private holding: { let: (stopped: boolean) => void; gone: Promise<boolean> } | undefined;
+  private holding: { let: (stopped: boolean) => void; gone: Promise<boolean>; asked: boolean } | undefined;
   /**
    * The person said "wait" (`on`) or "go on": while held, no tool step of any chat begins (bridgeCall, bridgeRequests.ts);
    * one under way ends, a plan after the step it is at. An agent's own commands are not FriedLiver's steps and go on.
-   * `stopped`: let go by a stop, so what waited is refused instead of done.
+   * `stopped`: let go by a stop, so what waited is refused instead of done. `quiet`: nobody is known to have asked for it
+   * yet (a voice came, and what it says is still being heard): it holds as well, but a yes given before it still counts.
    */
-  hold(on: boolean, stopped = false): void {
-    if (on === !!this.holding) return;
+  hold(on: boolean, stopped = false, quiet = false): void {
     if (!on) {
       const h = this.holding;
       this.holding = undefined;
       return h?.let(stopped);
     }
-    this.holds++;
+    if (!quiet) {
+      this.holds++;
+      if (this.holding) this.holding.asked = true;
+    }
+    if (this.holding) return;
     let done: (stopped: boolean) => void = () => {};
     const gone = new Promise<boolean>((r) => (done = r));
-    this.holding = { let: done, gone };
+    this.holding = { let: done, gone, asked: !quiet };
   }
   /** How many times the person said "wait": a yes given before the latest does not count after it (bridgeRequests.ts). */
   private holds = 0;
@@ -1616,6 +1621,11 @@ export class AgentCore {
         else resolve();
       });
     });
+  }
+
+  /** Whether a step of this chat's acts right now: begun, not one that waits for a yes, the screen or a "go on". */
+  acting(chatId: string): boolean {
+    return this.requests.acting(chatId);
   }
 
   /** Whether a step of FriedLiver's tools runs for this chat now (what a stop tells waits for its end). */

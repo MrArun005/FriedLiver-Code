@@ -1308,13 +1308,15 @@ let earsNow = null;
 let earsOpen = null;
 let earsRefusedAt = 0;
 let earsFailed = 0;
-/** The person said "wait": the editor begins no step until "go on", a stop or a new request. */
+/** Told to wait, from the moment that is sent: the editor begins no step until "go on", a stop or a new request. */
 let held = false;
 let editorHolds = false;
 /** Held since then because a voice came, or a word that may be "stop" or "wait", before it is known what was said. */
 let probing = 0;
 /** What the person did not ask for aloud (that hold, and its end) is not told aloud either. */
 let quietGo = false;
+/** What she says instead of "Waiting." when the editor answers the next "wait". */
+let waitSays = '';
 /** "Go on" with no name counts this long after the "wait": later, it may be a television that says "Continue". */
 const GO_MS = 30_000;
 let waitedAt = 0;
@@ -1423,7 +1425,7 @@ function probe() {
   if (held || !editorHolds || !taskRuns()) return;
   probing = Date.now();
   held = true;
-  voiceLink.holdAll();
+  voiceLink.holdAll(true);
   islandUpdate();
 }
 /** It was nothing of the kind: the work goes on. */
@@ -1432,16 +1434,23 @@ function probed() {
   probing = 0;
   held = false;
   quietGo = true;
-  voiceLink?.goAll();
+  voiceLink?.goAll(true);
   islandUpdate();
 }
 /** Nobody can tell what was said: the work stays held, and the person is asked. */
 function askWait() {
-  if (!probing) return;
+  if (probing) waitAsked('I heard you and I’m waiting. Say “go on”, or “stop”.');
+}
+/** The work is held for the person from here on: only they end it, and nothing heard since turns it into a noise's hold. */
+function waitAsked(says = '') {
   probing = 0;
+  quietGo = false;
+  waitSays = says;
   waitedAt = Date.now();
+  held = voiceLink.holdAll();
   islandUpdate();
-  const text = 'I heard you and I’m waiting. Say “go on”, or “stop”.';
+  if (held) return;
+  const text = 'I can’t reach FriedLiver to let it wait: say “stop”, or look at its window.';
   say(text);
   speakReply({ type: 'said', text });
 }
@@ -1500,16 +1509,20 @@ function controlSaid(means, wordEndAt = Date.now(), byEars = false, heard = voic
   if (voiceNow.utterance && byEars && !speaking) voiceNow.controlled = means;
   else if (voiceNow.utterance) controlEnds();
   probing = 0;
-  if (means === 'go') { held = false; voiceLink?.goAll(); return; }
+  if (means === 'go') {
+    held = quietGo = false;
+    if (!voiceLink?.goAll()) voiceReply({ type: 'held', on: false, lost: true });
+    return;
+  }
   if (!running) { listenOnInTalk(); return; }
   if (means === 'wait') {
-    waitedAt = Date.now();
     // Said again: what was asked since the last one waits too.
-    if (editorHolds) voiceLink.holdAll();
+    if (editorHolds) waitAsked();
     else say('This FriedLiver can’t wait in the middle: say “stop” to stop it.');
     return;
   }
-  held = false;
+  held = quietGo = false;
+  waitSays = '';
   sentAt = 0;
   lastSentWords = null;
   workingSince = 0;
@@ -2070,13 +2083,18 @@ function spokeReply(aloud = true) {
 function voiceReply(r) {
   if (notesReply(r)) return;
   // A hold that the person did not ask for in words, or its end: kept, not told.
-  if (r.type === 'held' && (r.on ? probing : quietGo || probing)) {
+  if (r.type === 'held' && !r.lost && (r.quiet || (r.on ? probing : quietGo || probing) || (r.nothing && waitSays))) {
+    if (!r.on) waitSays = '';
     earsReply(r);
     if (!r.on) { probing = 0; quietGo = false; }
     islandUpdate();
     return;
   }
-  if (r.type === 'held') quietGo = false;
+  if (r.type === 'held') {
+    quietGo = false;
+    if (r.on && waitSays && !r.lost && !r.unsure) r = { ...r, says: waitSays };
+    waitSays = '';
+  }
   // The request as the editor took it, and her answers: whisper's prompt for the next words (whisper.conversation).
   if ((r.type === 'started' || r.type === 'sent' || r.type === 'said') && r.text) saidLately = whisper.remember(saidLately, r.text);
   islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());

@@ -37,8 +37,9 @@ const wire = {
   /** The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does. */
   stop: () => line({ type: 'stop' }),
   /** "Wait" and "go on" (ears.js): no new step begins until the second. Only to an editor whose `ready` says `holds`. */
-  hold: () => line({ type: 'hold' }),
-  go: () => line({ type: 'go' }),
+  // `quiet`: a voice came and it is not known yet what it said; such a hold and its end are told to nobody.
+  hold: (quiet = false) => line({ type: 'hold', ...(quiet ? { quiet: true } : {}) }),
+  go: (quiet = false) => line({ type: 'go', ...(quiet ? { quiet: true } : {}) }),
   /** A call's transcript (text only), for the editor's agent to make notes of. */
   notes: (id, partial, started, ended, segments) => line({ type: 'notes', id, partial: !!partial, started, ended, segments: segments.map((g) => ({ who: g.who, at: g.at, text: clean(g.text) })) }),
 };
@@ -63,8 +64,9 @@ function parseReply(text) {
     // `telling`: what was already done comes next, as `said`.
     // `working`: other work voice started goes on.
     case 'stopped': return { type: 'stopped', ...(o.telling === true ? { telling: true } : {}), ...(o.working === true ? { working: true } : {}) };
-    // `running`: a step had begun and still ends; `nothing`: nothing ran to be held; `over`: what was held has ended.
-    case 'held': return { type: 'held', on: o.on === true, ...Object.fromEntries(['running', 'nothing', 'over'].filter((k) => o[k] === true).map((k) => [k, true])) };
+    // `running`: a step had begun and still ends; `nothing`: nothing ran to be held; `over`: what was held has ended;
+    // `quiet`: the answer to a quiet one. (`unsure` and `lost` are the link's own, voice-link.js.)
+    case 'held': return { type: 'held', on: o.on === true, ...Object.fromEntries(['running', 'nothing', 'over', 'quiet'].filter((k) => o[k] === true).map((k) => [k, true])) };
     // The request's first step in an app was done (timing.js).
     case 'acted': return { type: 'acted' };
     case 'done': return { type: 'done' };
@@ -80,6 +82,11 @@ function parseReply(text) {
 
 const cut = (t, max) => (t.length > max ? t.slice(0, max - 1) + '…' : t);
 
+/** A window did not answer "wait" or "go on", or its connection broke while it held: nothing is claimed that is not known. */
+function heldUnknown(r) {
+  if (r.lost) return 'I lost the connection to FriedLiver while it waited. If it is still open, it asks you there.';
+  return r.on ? 'I can’t tell whether it waits: FriedLiver doesn’t answer. Say “stop” to be sure.' : 'I can’t tell whether it goes on: FriedLiver doesn’t answer.';
+}
 /** The line the panel shows for a reply. */
 function sayReply(r) {
   switch (r.type) {
@@ -88,7 +95,7 @@ function sayReply(r) {
     case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
     case 'stopped': return 'Stopped';
     case 'done': return 'Done';
-    case 'held': return r.on ? (r.running ? 'Waiting after this step: say “go on”, or “stop”' : 'Waiting: say “go on”, or “stop”') : r.nothing ? 'Nothing is running' : r.over ? 'It ended while waiting' : 'Going on';
+    case 'held': return r.says ? r.says : r.unsure || r.lost ? heldUnknown(r) : r.on ? (r.running ? 'Waiting after this step: say “go on”, or “stop”' : 'Waiting: say “go on”, or “stop”') : r.nothing ? 'Nothing is running' : r.over ? 'It ended while waiting' : 'Going on';
     case 'said': return r.text;
     case 'error': return r.message || 'FriedLiver could not take that';
     default: return '';
@@ -103,7 +110,7 @@ function spokenReply(r) {
   switch (r.type) {
     case 'started': return r.agent ? `${r.agent} is on it.` : 'On it.';
     case 'stopped': return r.telling ? '' : 'Stopped.';
-    case 'held': return r.on ? (r.running ? 'Waiting, once this step has ended.' : 'Waiting.') : r.nothing ? 'Nothing is running.' : r.over ? '' : 'Going on.';
+    case 'held': return r.says ? r.says : r.unsure || r.lost ? heldUnknown(r) : r.on ? (r.running ? 'Waiting, once this step has ended.' : 'Waiting.') : r.nothing ? 'Nothing is running.' : r.over ? '' : 'Going on.';
     case 'said': return clean(r.text || '').slice(0, 300);
     case 'error': return sayReply(r);
     default: return '';

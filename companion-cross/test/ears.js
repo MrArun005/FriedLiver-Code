@@ -9,6 +9,7 @@ const path = require('path');
 const ears = require('../src/ears.js');
 const { Timing } = require('../src/timing.js');
 const { VoiceLink } = require('../src/voice-link.js');
+const voice = require('../src/voice.js');
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 /** Speech-like sound: bursts whose loudness changes, from a seed. */
@@ -292,7 +293,7 @@ module.exports = (async () => {
           c.on('error', () => {});
           c.on('close', () => { w.open--; });
           c.on('data', (d) => {
-            for (const l of d.split('\n').filter(Boolean)) {
+            for (const l of w.mute ? [] : d.split('\n').filter(Boolean)) {
               const { type } = JSON.parse(l);
               w.log.push(type);
               const reply = (o) => c.write(`${JSON.stringify({ v: 1, ...o })}\n`);
@@ -351,9 +352,35 @@ module.exports = (async () => {
     await again.connect();
     await until(() => back.length);
     assert.strictEqual(back[0].held, true);
-    again.goAll();
+    assert.strictEqual(again.goAll(), true);
     await until(() => !windows['2'].held);
     again.close();
+    // A window that never answers: that it cannot be told, not that it waits; the same for "go on"; a noise's hold is not
+    // told. One whose connection broke still holds: nobody says "Going on.".
+    const mute = await window('3', 9, true);
+    mute.mute = true;
+    const said = [];
+    const m = new VoiceLink((r) => said.push(r), dir, { heldMs: 80 });
+    await m.connect();
+    assert.strictEqual(m.holdAll(), true);
+    await until(() => said.length === 1);
+    assert.deepStrictEqual(said[0], { type: 'held', on: true, unsure: true });
+    assert.ok(/can’t tell/.test(voice.spokenReply(said[0])) && /can’t tell/.test(voice.sayReply(said[0])));
+    assert.strictEqual(m.goAll(), true);
+    await until(() => said.length === 2);
+    assert.deepStrictEqual(said[1], { type: 'held', on: false, unsure: true });
+    m.holdAll(true);
+    await tick(150);
+    assert.strictEqual(said.length, 2);
+    m.holdAll();
+    mute.last.destroy();
+    await until(() => said.length === 3);
+    assert.deepStrictEqual(said[2], { type: 'held', on: false, lost: true });
+    assert.strictEqual(m.goAll(), false);
+    await tick(20);
+    assert.strictEqual(said.length, 3);
+    assert.ok(!said.some((r) => /Going on|^Waiting/.test(voice.spokenReply(r))));
+    m.close();
     for (const w of Object.values(windows)) w.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -369,6 +396,44 @@ module.exports = (async () => {
   assert.ok(part.includes('!settings.wakeMuted') && part.includes('Date.now() < speakingUntil || taskRuns()'), 'muted: closed; else only while she speaks or a task runs');
   assert.ok(mainJs.includes("partition: 'companion-ears-mic', echo: true"), 'with the echo cancelled');
   assert.ok(mainJs.includes('held, ears: !!earsOpen,'), 'and the orb shows it');
+  {
+    // The person's "wait" and a noise's hold, in every order: probe and probed never touch what the person asked for.
+    const code = cutOut('function probe()', '/** Somebody speaks over her: her sound') + cutOut('/** "Stop", "wait" or "go on" was said while', '/** Linux notes (notes-linux.js)') + cutOut('function taskRuns()', 'const earsBusy') + cutOut('function voiceReply(r)', '/**\n * The session shortcut');
+    const nothing = () => {};
+    const sent = [], said = [];
+    const ctx = {
+      setTimeout, clearTimeout, Date, String, GO_MS: 30000, SENT_WAIT_MS: 15000, runningAt: Date.now(), stopTelling: null, speakingUntil: 0, lastSentWords: null, workingSince: 0, islandAck: null, agents: [], saidLately: [], lastReplyAsked: false,
+      voiceNow: { utterance: null, sent: [] }, recent: { add: nothing }, timing: { stopping: nothing, mark: nothing, stopped: nothing }, hush: nothing, herVoice: () => false, listenOnInTalk: nothing, islandUpdate: nothing, earsUpdate: nothing, controlEnds: nothing, notesReply: () => false,
+      island: { stillWorking: () => true, tasksNow: () => ({ working: 1 }), ackAfter: () => null, workingAfter: () => 1 }, whisper: { remember: () => [] }, followUpCheck: { asks: () => false }, voicePanel: null, voice,
+      say: nothing, speakReply: (r) => { const w = voice.spokenReply(r); if (w) said.push(w); },
+      voiceLink: { open: true, starting: false, holdAll: (q) => (sent.push(q ? 'hold?' : 'hold'), ctx.there), goAll: (q) => (sent.push(q ? 'go?' : 'go'), ctx.there), stopAll: () => sent.push('stop') },
+    };
+    require('vm').createContext(ctx);
+    require('vm').runInContext(code, ctx);
+    const on = { type: 'held', on: true }, off = { type: 'held', on: false }, onQ = { ...on, quiet: true }, offQ = { ...off, quiet: true };
+    const go = (steps, now = {}) => {
+      sent.length = said.length = 0;
+      Object.assign(ctx, { held: false, editorHolds: true, probing: 0, quietGo: false, waitSays: '', waitedAt: 0, voiceRunning: true, sentAt: 0, there: true }, now);
+      for (const s of steps) if (typeof s === 'object') ctx.voiceReply(s); else if (['stop', 'wait', 'go'].includes(s)) ctx.controlSaid(s, Date.now(), true, s); else ctx[s]();
+      return [sent.join(' '), said.join(' '), ctx.held];
+    };
+    const asks = 'I heard you and I’m waiting. Say “go on”, or “stop”.';
+    assert.deepStrictEqual(go(['wait', on, 'go', off]), ['hold go', 'Waiting. Going on.', false]);
+    assert.deepStrictEqual(go(['wait', 'probe', 'probed', on]), ['hold', 'Waiting.', true], 'a noise before the editor answered');
+    assert.deepStrictEqual(go(['wait', 'probe', on, 'probed', 'probe', 'probed']), ['hold', 'Waiting.', true]);
+    assert.deepStrictEqual(go(['wait', 'probe', 'askWait', on]), ['hold', 'Waiting.', true]);
+    assert.deepStrictEqual(go(['probe', onQ, 'probed', offQ]), ['hold? go?', '', false], 'a noise only');
+    assert.deepStrictEqual(go(['probe', on, 'probed', off]), ['hold? go?', '', false], 'with an editor that knows no quiet hold');
+    assert.deepStrictEqual(go(['probe', 'wait', onQ, 'probed', on]), ['hold? hold', 'Waiting.', true]);
+    assert.deepStrictEqual(go(['probe', onQ, 'probed', 'wait', on, 'go', off]), ['hold? go? hold go', 'Waiting. Going on.', false]);
+    assert.deepStrictEqual(go(['probe', onQ, 'askWait', on, 'probed']), ['hold? hold', asks, true], 'told to the editor as a wait of the person');
+    assert.deepStrictEqual(go(['wait', { type: 'held', on: false, nothing: true }]), ['hold', 'Nothing is running.', false]);
+    assert.deepStrictEqual(go(['wait', { ...on, unsure: true }])[2], true, 'not known: "go on" and "stop" still count');
+    assert.match(go(['wait', { ...on, unsure: true }])[1], /^I can’t tell whether it waits/);
+    assert.match(go(['wait'], { there: false })[1], /^I can’t reach FriedLiver to let it wait/);
+    assert.match(go(['go'], { held: true, waitedAt: Date.now(), there: false })[1], /^I lost the connection/);
+    assert.deepStrictEqual(go(['wait', on, 'stop', { type: 'stopped' }]), ['hold stop', 'Waiting. Stopped.', false]);
+  }
   const barge = mainJs.slice(mainJs.indexOf('async function bargeIn('), mainJs.indexOf('/** The request being heard was only one'));
   assert.ok(barge.includes("await voiceStart('toggle', null, true);"), 'spoken over: heard as an open conversation is, which followUp.js judges');
   assert.ok(!/wire\.(final|typed|partial)|voiceType/.test(barge), 'and never sent from here');
