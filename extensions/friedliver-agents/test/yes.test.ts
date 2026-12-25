@@ -147,10 +147,15 @@ describe('what a yes does, by its words', () => {
 describe('that a deletion can be taken back is shown by the window, not said by the agent', () => {
   const at = (app: string, name: string, more: R[] = [], role = 'button'): Scene => ({ app, title: app, at: '0.9', focus: '0.8', nodes: ([['0.1', 'text', 'Sam Lee'], ['0.2', 'button', 'Edit'], ...more, ['0.8', 'button', 'Close'], ['0.9', role, name]] as R[]).map(([id, role, name]) => ({ id, role, name })) } as Scene);
   const ways = (app: string) => [{ tool: 'system_ui_act', app, id: '0.9', action: 'press' }, { tool: 'system_ui_point', app, action: 'click', x: 5, y: 5 }];
-  it.each(['Delete', 'Delete contact', 'Erase', 'Move to Trash', 'Remove account', 'Remove this event', 'Delete…'])('“%s” asks, whatever is said of it', async (name) => {
+  it.each(['Delete', 'Delete contact', 'Erase', 'Move to Trash', 'Remove account', 'Remove this event'])('“%s” asks, whatever is said of it', async (name) => {
     for (const app of ['Contacts', 'Calendar'])
       for (const role of ['button', 'menu item'])
         for (const c of ways(app)) for (const effect of ['read_only', 'reversible', 'unknown']) expect(await go(at(app, name, [], role), { ...c, effect } as unknown as SystemCall), `${app}, ${role}, ${c.tool}, ${effect}`).toBe('asked');
+  });
+  it('a button that ends in “…” asks, a menu\'s entry opens its dialog', async () => {
+    const [c] = ways('Contacts');
+    expect(await go(at('Contacts', 'Delete…'), { ...c, effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+    expect(await go(at('Contacts', 'Delete…', [], 'menu item'), { ...c, effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
   });
   it('where there is an undo, it does not', async () => {
     for (const c of ways('Inkscape')) expect(await go(at('Inkscape', 'Delete', [['0.3', 'menu item', 'Undo']]), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');

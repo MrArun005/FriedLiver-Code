@@ -124,8 +124,14 @@ const ENTERS = new Set<Step['how']>(['key', 'type']);
 
 /** Deletes something the app keeps. What it is may be named or not. */
 const DELETES = /^(delete|erase|wipe|purge|(move|send) (it |this |them |these )?to (the )?(trash|(recycle )?bin)|remove (the |this |these |all |\d+ )*(selected )?(accounts?|contacts?|users?|members?|devices?|apps?|albums?|playlists?|notes?|events?|messages?|mails?|e-?mails?|conversations?|chats?|photos?|pictures?|videos?|recordings?|files?|folders?|projects?|databases?|tables?|records?|bookmarks?|reminders?|tasks?|lists?|keys?|cards?))\b/i;
-/** Shown by the window, not only said by the agent: there is an undo, or it goes to a file manager's trash. */
-const hadBack = (s: Step): boolean => !!s.seen?.undoes || !!s.seen?.editing || isFileManager(s.app);
+/**
+ * Shown by the window or the name, not only said by the agent: there is an undo, it goes to a file manager's trash, it is a
+ * part of a document (a layer, a row; KEPT_RECORDS has a database's), a calculator's key, a tool, or a menu's way to a dialog.
+ */
+const hadBack = (s: Step): boolean => {
+  const name = readable(s.name).trim();
+  return !!s.seen?.undoes || isEdited(s) || isFileManager(s.app) || OF_THE_DOCUMENT.test(name) || /\btool$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (/^delete$/i.test(name) && !!s.form && s.form.filter((n) => /^\d$/.test(n.name.trim())).length >= 2);
+};
 /** In a document that is being edited, where undo brings it back. */
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
 /** Leaves a page on which nothing was written, and nothing is under way. */
