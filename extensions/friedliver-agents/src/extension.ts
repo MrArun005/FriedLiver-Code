@@ -469,7 +469,7 @@ export class Controller {
         paused: () => system.paused(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
-        onFullAuto: (run) => system.onFullAuto(run),
+        onFullAuto: (run, still) => system.onFullAuto(run, still),
         idle: (signal) => system.idle(signal),
         resume: () => {
           system.resume();

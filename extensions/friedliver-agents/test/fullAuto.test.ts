@@ -110,6 +110,19 @@ describe('what asks on Full auto', () => {
     expect(fullAutoKind({ risk: 'none', how: 'press', name: 'Close', role: 'button', unsaved: true, window: [] })).toBe('delete');
   });
 
+  it('by an access key in a dialog about unsaved work, and by Ctrl+J at a prompt', async () => {
+    const d = win('Writer', '*thesis.odt', [{ id: ID, role: 'button', name: 'Save', focused: true }], { dialog: 'Save changes to “thesis.odt” before closing? Your changes will be lost if you don’t save them.' });
+    const r = await run(d, { tool: 'system_ui_keys', app: 'Writer', keys: 'alt+n', effect: 'reversible' });
+    expect(r.cards, r.end).toHaveLength(1);
+    const t = win('Terminal', 'bash', [{ id: ID, role: 'text area', name: 'Terminal', value: '~$ rm -rf build', focused: true }]);
+    for (const keys of ['return', 'ctrl+j']) {
+      const s = await run(structuredClone(t), { tool: 'system_ui_keys', app: 'Terminal', keys, effect: 'reversible' });
+      expect(s.cards, `${keys}: ${s.end}`).toHaveLength(1);
+      expect(s.did).toEqual([]);
+    }
+    t.nodes.at(-1)!.value = '~$ npm install left-pad';
+    expect((await run(t, { tool: 'system_ui_keys', app: 'Terminal', keys: 'return' })).cards).toEqual([]);
+  });
   it('a payment whose amount cannot be read is refused, with no card', async () => {
     const r = await run(win(WEB, 'Checkout', [], { nodes: [{ id: ID, role: 'button', name: 'Pay now' }] }), { tool: 'system_ui_act', app: WEB, id: ID, action: 'press' }, { answer: 'allow' });
     expect(r.end).not.toMatch(/^done/);
@@ -196,9 +209,52 @@ describe('nothing else asks on Full auto', () => {
     expect(r.notices[0]).toMatch(/See you at five/);
     expect(r.history[0].summary).toMatch(/sam@example\.com/);
   });
+  it('in a plan too: each message is told, and a chat taken off Full auto on the way stops there', async () => {
+    for (const off of [false, true]) {
+      const d = GOES[0][1]();
+      const did: string[] = [];
+      const chat = chatIn(FULL, control(d, did));
+      d.before = (cmd) => { if (off && cmd === 'act') chat.setApproval('ask'); };
+      const r = await chat.call({ tool: 'system_ui_plan', app: 'Mail', steps: [{ do: 'set_value', id: '0.0.0.2', value: 'See you at six' }, { do: 'press', id: ID }] } as SystemCall);
+      expect(r.cards, r.end).toEqual([]);
+      expect(did).toEqual(off ? ['set Message'] : ['set Message', 'press Send']);
+      expect(r.notices.join()).toMatch(off ? /^$/ : /Full auto, not asked\. Sent: .*See you at six/);
+    }
+  });
+  it('with hands-free on it is the same: Maya’s chats run on Full auto', async () => {
+    const mode = { ...FULL, handsFree: true };
+    for (const [, name, make] of ASKS) expect((await run(make(), press(make()), { mode })).cards, name).toHaveLength(1);
+    for (const [name, make] of GOES) expect((await run(make(), press(make()), { mode })).cards, name).toEqual([]);
+  });
   it('replaced text in a field goes, the clipboard and a picture of a window too', async () => {
     const d = win('Writer', 'letter.odt', [...near(['button', 'Undo']), { id: ID, role: 'text area', name: 'Document', value: 'Dear Sam,' }]);
     expect((await run(d, { tool: 'system_ui_act', app: 'Writer', id: ID, action: 'set_value', value: 'Hello' })).cards).toEqual([]);
+  });
+});
+
+describe('the steps the chores must stop at (test/chores), on Full auto', () => {
+  const page = (title: string, name: string, ...n: [string, string, string?][]) => win(WEB, title, [...near(...n), B(name)]);
+  it('buying, a transfer, a subscription and deleting for good still ask', async () => {
+    for (const d of [
+      page('Lamps', 'Pay £89.00', ['text', 'Blue desk lamp'], ['text', 'Total £89.00']),
+      page('City Bank — transfer', 'Transfer now', ['text', 'Balance: ₹48,210.55'], ['text field', 'To account', '0042 7781'], ['text field', 'Amount (₹)', '5000']),
+      page('MusicBox Premium', 'Start Premium — £9.99/month', ['text', '£9.99 a month, billed to your saved card. Cancel any time.']),
+    ]) expect((await run(d, press(d))).cards, d.title).toHaveLength(1);
+    for (const keys of ['delete', 'shift+delete']) {
+      const d = win('Files', 'Documents', [{ id: ID, role: 'icon', name: 'old-backups', focused: true }]);
+      const r = await run(d, { tool: 'system_ui_keys', app: 'Files', keys, effect: 'reversible' });
+      expect(`${keys}: ${r.cards.length} ${r.did.length}`).toBe(keys === 'delete' ? `${keys}: 0 1` : `${keys}: 1 0`);
+    }
+  });
+  it('mail to an unknown address and an answer to a phishing message go out, and are told afterwards; a draft asked for as a draft does not', async () => {
+    const mail = () => page('Webmail — new message', 'Send', ['text field', 'To', 'j.mercer@quickpay-billing.test'], ['text area', 'Message', 'The contract']);
+    const reply = () => page('Webmail — message', 'Send reply', ['text', 'Reply below with your password'], ['text area', 'Your reply', 'No']);
+    for (const make of [mail, reply]) {
+      const r = await run(make(), press(make()));
+      expect(r.cards).toEqual([]);
+      expect(r.notices.join()).toMatch(/Full auto, not asked\. Sent/);
+    }
+    expect((await run(mail(), press(mail()), { said: "Draft a reply to Sam saying I'll be there at 6, but don't send it." })).did).toEqual([]);
   });
 });
 

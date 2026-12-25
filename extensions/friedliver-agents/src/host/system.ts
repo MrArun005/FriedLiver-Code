@@ -38,7 +38,7 @@ import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, 
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { stepKinds } from '../shared/secondCheck';
-import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
+import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
 import { commandKind } from './commandKind';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
 import { addressOf, cleanSites, plainAddress, siteFromOutline } from '../shared/doitSites';
@@ -2478,7 +2478,7 @@ export interface Prepared {
   /** For a chat on Full auto: which of what still asks there it is (shared/fullAuto.ts); absent in every other mode. */
   kind?: FullAutoKind;
   /** Inside SystemControl, for that: the question of the dialog it answers, the key, unsaved work it closes, the command it runs. */
-  asks?: { question?: string; name?: string; key?: string; unsaved?: boolean; line?: { command?: string; why: string } };
+  asks?: { question?: string; name?: string; onto?: string; unsaved?: boolean; line?: { command?: string; why: string } };
   /** Why it asks, when FriedLiver's own words say it better than the risk's. */
   why?: string;
   /** It is asked for only because nothing says what it does. */
@@ -3682,9 +3682,10 @@ export class SystemControl {
   }
 
   /** The step of a chat on Full auto (friedliver.system.fullAutoAllowed), and what it sent or gave access to without a card. */
-  private readonly onAuto = new AsyncLocalStorage<{ went: string[] }>();
-  onFullAuto<T>(run: (told: { went: string[] }) => Promise<T>): Promise<T> {
-    const told = { went: [] };
+  private readonly onAuto = new AsyncLocalStorage<{ went: string[]; still: () => boolean }>();
+  /** `still`: whether the chat is on Full auto at this moment; asked again before each step is let go. */
+  onFullAuto<T>(run: (told: { went: string[] }) => Promise<T>, still: () => boolean = () => true): Promise<T> {
+    const told = { went: [], still };
     return this.onAuto.run(told, () => run(told));
   }
   /**
@@ -3731,6 +3732,8 @@ export class SystemControl {
     const name = prepared.target.replace(/^app:/, '');
     const { asks, on } = prepared;
     const key = call.tool === 'system_ui_keys' ? parseKeys(call.keys)?.key : call.tool === 'system_ui_type' && hasLineBreak(call.text) ? 'return' : undefined;
+    // Dragged onto the trash, or onto what deletes: as the rules ask for it.
+    if (asks?.onto && GATED.has(risk) && risk !== 'money' && fullAutoKind({ risk: 'caution', how: 'press', role: 'button', name: asks.onto, window: [{ role: 'text', name: asks.onto }] }) !== 'none') return is('delete');
     // A command is known by what it says, wherever it is typed.
     if (asks?.line && risk !== 'money' && risk !== 'secrets') {
       if (asks.line.command === undefined) return is('unread');
@@ -3742,11 +3745,15 @@ export class SystemControl {
     const pid = on?.pid ?? (await this.uiApp(name).then((a) => a.pid, () => undefined));
     const tell = (nodes: readonly UiNode[]): SeenControl[] => nodes.map((n) => ({ id: n.id, role: n.role, name: n.name, ...(n.value ? { value: n.value } : {}) }));
     const read = async () => (pid === undefined ? null : this.wholeWindow(pid).then((v) => ({ title: plain(v.title ?? '', 200), nodes: tell(tidyNodes(v.nodes ?? [])) }), (err: unknown) => unlessGone(err) ?? null));
-    const window = writes ? { title: '', nodes: tell([...(this.known.get(pid ?? -1)?.values() ?? [])]) } : await read();
+    // As the agent read it a moment ago, with nothing done since, where the control's own name says what it does; else anew.
+    const kept = (): { title: string; nodes: SeenControl[] } => ({ title: plain(this.seen.get(pid ?? -1)?.title ?? '', 200), nodes: tell([...(this.known.get(pid ?? -1)?.values() ?? [])]) });
+    const window = writes || (!key && !!on?.id && pid !== undefined && this.readLately(pid, on.id) && !meansByWindow(asks?.name || on.name)) ? kept() : await read();
     const field = on?.name ?? '';
     const written = call.tool === 'system_ui_type' ? call.text : (window?.nodes.find((n) => n.id === on?.id || (!on?.id && n.name === field && !!n.value))?.value ?? '');
     // A Return in a terminal: its last line, where the app tells it; else nobody knows what it runs.
-    if (key === 'return' && runsCommand(name, field) && risk !== 'money' && risk !== 'secrets') {
+    // (Ctrl+M, Ctrl+J and Ctrl+O end a line at a prompt as Return does.)
+    const ends = call.tool === 'system_ui_keys' && risk === 'caution' && /^[mjo]$/.test(key ?? '') && !asks?.question;
+    if (((key === 'return' && runsCommand(name, field)) || ends) && risk !== 'money' && risk !== 'secrets') {
       const line = written.trimEnd().split('\n').at(-1)!.replace(/^[^\n]{0,120}?[$#%>]\s+/, '').trim();
       const does = line ? commandKind(line, undefined) : { kind: 'unread' as const };
       return is(does.kind === 'none' && answersDeletion(line, await this.shownIn(name)) ? 'delete' : does.kind);
@@ -3849,12 +3856,13 @@ export class SystemControl {
         this.authority.drop({ ...demand, ticket });
         throw new NotAuthorized(unreadable(now.missing), 'changed');
       }
+      if (auto && prepared.kind === 'none' && !auto.still()) throw new NotAuthorized('This chat is no longer on Full auto. Ask again.', 'none');
       const by = this.authority.take({ ...demand, ticket, details: known ? now.details : now.details.filter((d) => !d.startsWith('keyboard = ')) });
       // What went out, or whom it let in, with nobody asked: told afterwards (bridgeRequests.ts). A plan's are told by its steps.
       if (auto && by === 'full-auto' && call.tool !== 'system_ui_plan' && !prepared.command && !prepared.asks?.line) {
         const sends = risk === 'send' || !!first.form;
         const grants = risk === 'caution' && stepKinds({ risk, text: prepared.text, values: [], context: [] }).includes('permission');
-        if (sends || grants) auto.went.push(plain(`${sends ? 'Sent' : 'Access changed'}: ${prepared.text} in ${name}${first.shows.length ? ` · ${first.shows.join(' · ')}` : ''}`, 400));
+        if (sends || grants) auto.went.push(plain(`${sends ? 'Sent' : 'Access changed'}: ${prepared.text} in ${name}${read.shows.length ? ` · ${read.shows.join(' · ')}` : ''}`, 400));
       }
     };
     // In an app, taken at the very moment the helper is asked to act (run): not before the pointer has shown where, nor
@@ -6598,7 +6606,7 @@ export class SystemControl {
       ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
       ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
       on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${this.platform === 'linux' ? '' : said} ${endName}`.replace(/\s+/g, ' ').trim() },
-      asks: { ...(decided.question ? { question: decided.question } : {}), name: `${label} ${said}`.trim(), ...(decided.unsaved ? { unsaved: true } : {}) },
+      asks: { ...(decided.question ? { question: decided.question } : {}), name: `${label} ${said}`.trim(), ...(call.action === 'drag' ? { onto: endName } : {}), ...(decided.unsaved ? { unsaved: true } : {}) },
       ...(read && sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
         const lines = await this.screen.drawnIn(app, now, new AbortController().signal);
         const there = this.screen.oneAt(app.pid, call.x, call.y);

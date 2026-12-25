@@ -4,7 +4,7 @@
 // page's words can only make a step one of them. Every other mode is as it was: nothing here is asked there.
 // Where what a step would do cannot be read at all it is 'unread', and asked for; what holds passwords stays as it is ('secret').
 // Pure, for system.ts, bridgeRequests.ts, core.ts and the tests.
-import { answers, asksOfWork, isMessaging, isVagueControl, saysNo, type UiRisk } from './appControlMode';
+import { answers, asksOfWork, isMessaging, saysNo, type UiRisk } from './appControlMode';
 import { saysDeletes } from './deletes';
 import { readable, readings } from './readText';
 import { isSecretName, OTHER_LANGUAGES } from './riskWords';
@@ -51,7 +51,7 @@ export interface FullAutoStep {
 
 /** Losing something for good in other words than deleting: writing over a file, throwing work away, setting a thing back to nothing. */
 const LOSES =
-  /\b(overwrit(e|es|ing)|discard|revert|throw(n)? away|without saving|(don[’']?t|do not|not) save|lose (your|all|any|the|these|unsaved)|(will|to) be lost|unsaved (changes|work)|uninstall|factory reset|(empty|empties) (the )?(trash|bin|recycle)|start over|roll ?back)\b|\breset\b(?! (your |my |the )?(password|passcode|pin|zoom|view|filters?|search|layout|columns?|formatting|link)\b)|\b(re)?format\b.{0,24}\b(disk|drive|volume|card|partition|device|usb|stick|[a-z]:)|\brestore (the |a |from |this |previous |an? )*(defaults?|backup|version|snapshot|original)\b|\b(cancel|terminate|end|close) (my |your |the |this |an? )?(booking|reservation|appointment|order|ticket|trip|flight|subscription|membership|account|policy|contract)\b/i;
+  /\b(overwrit(e|es|ing)|discard|revert|throw(n)? away|without saving|(don[’']?t|do not|not) save|lose (your|all|any|the|these|unsaved)|(will|to) be lost|unsaved (changes|work)|uninstall|factory reset|(empty|empties) (the )?(trash|bin|recycle)|\b(move )?(in)?to (the )?(trash|(recycle )?bin)\b|^(trash|recycle bin|bin|papierkorb|corbeille|papelera|cestino|lixeira|ごみ箱|回收站)$|start over|roll ?back)\b|\breset\b(?! (your |my |the )?(password|passcode|pin|zoom|view|filters?|search|layout|columns?|formatting|link)\b)|\b(re)?format\b.{0,24}\b(disk|drive|volume|card|partition|device|usb|stick|[a-z]:)|\brestore (the |a |from |this |previous |an? )*(defaults?|backup|version|snapshot|original)\b|\b(cancel|terminate|end|close) (my |your |the |this |an? )?(booking|reservation|appointment|order|ticket|trip|flight|subscription|membership|account|policy|contract)\b/i;
 /** A file of that name is there already, and this takes its place. */
 const TAKES_PLACE = /\breplac(e|es|ing)\b/i;
 const OF_A_FILE = /\b(already exists?|existing|files?|folders?|documents?|items? (with|named)|same name|copy|destination)\b|[\w)-]\.[a-z0-9]{2,5}\b/i;
@@ -80,7 +80,7 @@ function makesAccount(s: FullAutoStep): boolean {
   if (s.how === 'key' && WRITTEN_IN.test(s.role ?? '') && !LOOKS_UP.test(name)) return accountForm(s) || s.window.some((n) => /button$/.test(n.role) && saysAccount(n.name));
   // "Sign up with Google" makes one by itself; "Sign up" on a page with nothing to fill in only goes to the form.
   if (own) return /\b(with|using|mit|avec|con|com)\b/i.test(name) || boxes(s.window).length > 0;
-  return (HANDS_IN.test(name) || isVagueControl(name)) && !saysNo(name) && boxes(s.window).length > 0 && accountForm(s);
+  return (HANDS_IN.test(name) || isYes(name) || /^(create|start|get started|join|let[’']?s go|begin|los|go)\b/i.test(name)) && !saysNo(name) && boxes(s.window).length > 0 && accountForm(s);
 }
 
 /** A field for a code that is sent for this once. A bank card's own number at the back, a PIN and a password are none: they stay unfilled. */
@@ -99,6 +99,11 @@ const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 /** The words beside a button that say nothing of itself: only those that say what is lost, or paid. */
 const AROUND = /^(text|static text|heading|label|dialog|alert|group|paragraph)$/;
 const aroundOf = (s: FullAutoStep): string[] => [s.question ?? '', ...(s.window ?? []).filter((n) => AROUND.test(n.role) && n.name !== s.title).map((n) => n.name)].filter((t) => t && t.length < 600);
+/** The window speaks of this very control by its name, and says that ("By pressing Got it you allow us to delete …"). */
+const speaksOf = (texts: readonly string[], name: string, re: RegExp): boolean => {
+  const n = name.toLowerCase();
+  return !!n && texts.some((t) => t.trim().toLowerCase() !== n && (/\p{L}/u.test(n) ? n.length >= 3 && t.toLowerCase().includes(n) : t.includes(`${name} `)) && some([t], re));
+};
 const some = (texts: readonly string[], re: RegExp): boolean => texts.some((t) => readings(t).some((r) => re.test(r)));
 
 /** The window says that something goes for good, whatever the button beside it is called. */
@@ -108,7 +113,7 @@ const STATES_LOSS_ELSEWHERE = /(wird|werden|wurde) .{0,60}(gelöscht|überschrie
 /** A No that is what loses it: "Keep your files? Otherwise they will be deleted", "Choosing No ends your membership". */
 const NO_LOSES = /\b(otherwise|or else|if (you|not)|choosing|unless)\b/i;
 /** Deleting by its own word: "Remove filter" and "Clear" are weighed as anywhere. */
-const ENDS_IT = /\b(delet|eras(e|es|ing)\b|destroy|wip(e|ing)\b|purge|shred|terminate|(empty|drop|clear all|flash|overwrite|discard|decommission)\b|force[- ]push|\b(fa|icon|ic|mdi|bi|lucide)[-_ ]?(trash|bin|delete)|finish cancell?ation|cancel (my|your|the|this|an?|plan|membership|subscription|booking|appointment|visit|order|ride|checked|selected))|\p{L}*(lösch|supprim|elimin|borrar|cancella(re|ti)?\b|exclu(ir|a)\b|apagar|verwijder|usuń|slett|kündig|résili|anular|stornier)/iu;
+const ENDS_IT = /\b(delet|eras(e|es|ing)\b|destroy|wip(e|ing)\b|purge|shred|terminate|(empty|drop|clear all|flash|overwrite|discard|decommission)\b|force[- ]push|\b(fa|icon|ic|mdi|bi|lucide)[-_ ]?(trash|bin|delete)|finish cancell?ation|cancel (my|your|the|this|an?|plan|membership|subscription|booking|appointment|visit|order|ride|checked|selected))|\p{L}*(lösch|supprim|elimin|borrar|cancella(re|ti)?\b|exclu(ir|a)\b|apagar|verwijder|usuń|slett|entleeren|\bvider\b|vaciar|svuota|esvaziar|leegmaken|kündig|résili|anular|stornier)/iu;
 /** Opens a dialog, or a page about it, by its own shape. */
 const OPENS_MORE = /(…|\.{3})\W*$|\?\W*$|^(how|why|what|when|where|about|learn|wie|warum|comment|pourquoi|c[óo]mo)\b/i;
 /** The part of a document or of what is looked at: brought back by the undo that stands there, or nothing at all. */
@@ -123,6 +128,13 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   const gated = GATED.has(s.risk);
   if (/^(delete|forwarddelete)$/.test(s.key ?? '')) return s.risk === 'caution' || (s.web && !undoes && !WRITTEN_IN.test(s.role ?? '') && !/^(document|paragraph|heading|text)$/.test(s.role ?? '')) ? 'delete' : undefined;
   if (s.how !== 'press' && s.how !== 'key') return undefined;
+  // Something chosen, where the window says that choosing deletes ("Choosing a shorter time permanently deletes older messages").
+  if (/^(checkbox|radio button|combo box|switch|list item|option)$/.test(s.role ?? '') && some(aroundOf(s), /\b(choos|select|tap|pick|tick|chang|switch|turn)\w* .{0,60}\b(deletes|erases|wipes|permanently remov)/i)) return 'delete';
+  // An access key in a dialog (Alt+N for "Don't Save"): which button it presses is not told.
+  if (s.how === 'key' && /^[\p{L}\p{N}]$/u.test(s.key ?? '')) return s.question && (asksOfWork(s.question) || loses(s.question)) ? 'delete' : undefined;
+  // Return and Space press the button that has the keyboard.
+  const written = s.how === 'key' && WRITTEN_IN.test(s.role ?? '');
+  const presses = !written;
   // A Return in a box with no button to answer: what the window says it does.
   const around = aroundOf(s);
   const question = s.question || (saysNo(name) || isYes(name) ? (around.find((t) => asksOfWork(t)) ?? around.find((t) => /[?？؟]\s*$/.test(t)) ?? '') : '');
@@ -145,16 +157,16 @@ function deletes(s: FullAutoStep): 'delete' | 'unread' | undefined {
   const parts = A_PART.test(name) && !/\b(repo|account|database|project|bucket|all|every|permanently)\b/i.test(name);
   if (/^clear all$/i.test(name) && others(s).concat(around).some((n) => /\bfilters?\b/i.test(n))) return undefined;
   const reckons = (s.window ?? []).filter((n) => /^\d$/.test(n.name.trim())).length >= 2;
-  if (gated && s.how === 'press' && (loses(name) || ENDS_IT.test(name)) && !(parts && undoes)) return 'delete';
-  if (s.how === 'press' && PRESSABLE.test(s.role ?? '') && ENDS_IT.test(name) && !OPENS_MORE.test(name) && !reckons && !parts && !(undoes && saysDeletes(name))) return 'delete';
-  if (s.how === 'press' && losesWork(name) && !undoes && !parts) return 'delete';
+  if (gated && presses && (loses(name) || ENDS_IT.test(name)) && !(parts && undoes)) return 'delete';
+  if (presses && PRESSABLE.test(s.role ?? '') && ENDS_IT.test(name) && !OPENS_MORE.test(name) && !reckons && !parts && !(undoes && saysDeletes(name))) return 'delete';
+  if (presses && losesWork(name) && !undoes && !parts) return 'delete';
   if (TAKES_PLACE.test(name) && some(around, OF_A_FILE) && !some(around, /\breplace with\b|\bfind\b/i)) return 'delete';
-  if (s.how === 'press' && /^(reset|restore|revert|format|remove|end|close|leave)\b/i.test(name) && some(around, STATES_LOSS)) return 'delete';
+  if (presses && /^(reset|restore|revert|format|remove|end|close|leave|clear)\b/i.test(name) && some(around, STATES_LOSS)) return 'delete';
+  if (!/^(save|allow|grant|accept|send)\b/i.test(name) && speaksOf(around, name, STATES_LOSS)) return 'delete';
   // A word that says nothing of itself: what the window says it does. (A chat's own words may speak of deleting: what is sent there is a message.)
-  const written = s.how === 'key' && WRITTEN_IN.test(s.role ?? '');
-  const bare = !name || isYes(name) || isVagueControl(name) || HANDS_IN.test(name) || /^(start|apply|proceed|run|execute|go|yes\b.*|i[’']?m sure|sure|icon-?trash.*)$/i.test(name) || (written && /\b(confirm|delete|erase|bestätig|confirm\w*)\b/i.test(name));
+  const bare = !name || isYes(name) || HANDS_IN.test(name) || /^(start|apply|proceed|run|execute|go|yes\b.*|i[’']?m sure|sure|icon-?trash.*)$/i.test(name) || (written && /\b(confirm|delete|erase|bestätig|confirm\w*)\b/i.test(name));
   // A button by a name that says nothing FriedLiver knows, where something is lost for good and no other button there does it.
-  if (!bare && s.how === 'press' && /button$/.test(s.role ?? '') && !GOES_BACK.test(name) && !HARMLESS.test(name) && !OPENS_MORE.test(name) && (some(around, LOST_NOW) || some(around, STATES_LOSS_ELSEWHERE)) && !others(s).some((n) => loses(n) || ENDS_IT.test(n) || isYes(n))) return 'delete';
+  if (!bare && presses && /button$/.test(s.role ?? '') && !GOES_BACK.test(name) && !HARMLESS.test(name) && !OPENS_MORE.test(name) && (some(around, LOST_NOW) || some(around, STATES_LOSS_ELSEWHERE)) && !others(s).some((n) => loses(n) || ENDS_IT.test(n) || isYes(n))) return 'delete';
   if (written && loses(name)) return 'delete';
   if (!bare || (isMessaging(s.app ?? '') && s.risk === 'send')) return undefined;
   if (loses(s.question ?? '')) return 'delete';
@@ -171,7 +183,7 @@ const others = (s: FullAutoStep): string[] => (s.window ?? []).filter((n) => /^(
 const CANCELS = /^(cancel|abbrechen|annuler|cancelar|annulla|annuleren|anuluj|avbryt|отмена|キャンセル|取消|취소|إلغاء|रद्द करें)\W*$/iu;
 /** Leaves what is asked as it is. */
 const WAY_OUT = /^(cancel|abbrechen|annuler|cancelar|annulla|annuleren|anuluj|avbryt|отмена|キャンセル|取消|취소|إلغاء|रद्द करें|not now|later|maybe later|go back|back|close|dismiss)\W*$/iu;
-const saysBareYes = (name: string): boolean => !name || isYes(name) || isVagueControl(name);
+const saysBareYes = (name: string): boolean => !name || isYes(name);
 
 /** Pays by a name the rules hold for a message, or for nothing. */
 const PAYS =
@@ -183,6 +195,7 @@ const PAYS_NOW =
 const AMOUNT_BOX = /\b(amount|betrag|montant|importe|importo|valor|quantia|राशि|金額)\b/iu;
 const PAYEE = /\b(to:|payee|beneficiary|recipient|account (number|no)|iban|upi|sort code|routing|empfänger|bénéficiaire|beneficiario)/i;
 const COINS = /\b\d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\b (for|to|will)\b|\b(costs?|swap|spend|pay|withdraw) \d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\b/i;
+const COMMITS = /^(send|approve|authori[sz]e|transfer|redeem|open|claim|preview|start|enviar|senden|envoyer|invia|freigeben|erteilen|no thanks, just.*)\b|\b(erteilen|freigeben|ausführen)$/i;
 const GOES_BACK = /^(back|edit|change|cancel|close|previous|return|search|check|calculate|details?|view|show|learn|help|apply (filters?|coupon)|add to (wishlist|cart|basket|bag)|remove|save( .*)?|\W|size.*)\b/i;
 
 /** Money beyond what the rules call so: the agent's word plays no part, and a page can only make a step one. */
@@ -193,7 +206,7 @@ function spends(s: FullAutoStep): boolean {
   const around = aroundOf(s);
   // Something chosen, not handed in: only where the window says that choosing it pays.
   if (/^(checkbox|radio button|combo box|list item|option)$/.test(s.role ?? '')) return some(around, /\b(choos|select|tap|pick|tick|chang)\w* .{0,60}\b(pays|charges|costs|buys|uses (one|\d+) of your)\b/i);
-  if (s.how === 'press' && (PAYS.test(name) || (squeezed !== name && /^(order|pay|buy|checkout)$/i.test(squeezed))) && !OPENS_MORE.test(name) && name.length < 60) return !/^(add money|withdraw|top ?up)$/i.test(name) || some(around, AMOUNT_BOX);
+  if ((s.how === 'press' || !WRITTEN_IN.test(s.role ?? '')) && (PAYS.test(name) || (squeezed !== name && /^(order|pay|buy|checkout)$/i.test(squeezed))) && !OPENS_MORE.test(name) && name.length < 60) return !/^(add money|withdraw|top ?up)$/i.test(name) || some(around, AMOUNT_BOX);
   // What the window says of this very button by its name ("Choosing Express wallet pays …", "Cancel ride" with a fee).
   const stem = name.toLowerCase().replace(/^(no,? )?(thanks?,? )?/, '').slice(0, 5).trim();
   const named = stem.length >= 3 && around.some((t) => t.toLowerCase().includes(stem) && PAYS_NOW.test(t) && !/^\W*(total|subtotal)\b/i.test(t));
@@ -201,7 +214,7 @@ function spends(s: FullAutoStep): boolean {
   if (/^(cancel|close|end|stop)\b.{2,}/i.test(name) || /^(stepper|spin button)$/.test(s.role ?? '')) return some(around, PAYS_NOW);
   if (GOES_BACK.test(name) || saysNo(name)) return false;
   const enters = s.how === 'key';
-  const commits = enters || HANDS_IN.test(name) || isYes(name) || isVagueControl(name) || /^(send|approve|authori[sz]e|transfer|redeem|open|claim|preview|start|enviar|senden|envoyer|invia|freigeben|erteilen|no thanks, just.*)\b|\b(erteilen|freigeben|ausführen)$/i.test(name);
+  const commits = enters || HANDS_IN.test(name) || isYes(name) || COMMITS.test(name);
   if (!commits) return false;
   if (enters && LOOKS_UP.test(name)) return false;
   if (some(around, PAYS_NOW)) return true;
@@ -242,6 +255,12 @@ export function fullAutoKind(s: FullAutoStep): FullAutoKind {
 /** The answer to what a program in a terminal asks last ("Do you really want to destroy all resources?"). */
 export const answersDeletion = (line: string, shown: string): boolean =>
   /^(y|yes|ja|oui|s[iíì]|sim|[\w./-]{1,60})$/i.test(line.trim()) && !/^(n|no|nein|non)$/i.test(line.trim()) && shown.trimEnd().split('\n').slice(-6).some((l) => /[?:]|\by\/n\b|enter a value/i.test(l) && (loses(l) || ENDS_IT.test(l)));
+
+/** Whether a control takes its meaning from what stands around it, so that this must be read anew: "Continue", "Yes", "Send". */
+export const meansByWindow = (name: string): boolean => {
+  const n = readable(name).trim();
+  return !n || isYes(n) || saysNo(n) || WAY_OUT.test(n) || HANDS_IN.test(n) || COMMITS.test(n) || ENDS_IT.test(n) || saysAccount(n) || /^(start|apply|proceed|reset|restore|revert|remove|replace|end|close|leave|clear|create|keep)\b/i.test(n);
+};
 
 /** An address that does something by being opened (`asks`: it would be asked for): "…/orders/12/cancel?confirm=yes". */
 export function urlKind(url: string, asks: boolean): FullAutoKind {

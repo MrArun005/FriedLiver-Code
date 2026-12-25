@@ -33,7 +33,7 @@ export function control(d: Desk, did: string[] = []): SystemControl {
   return new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', processStart: () => '1', run: async (e) => ({ code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say(e) })}\n` }) });
 }
 
-export interface Mode { approval: 'ask' | 'edits' | 'full'; fullAutoAllowed: boolean; appControl: 'careful' | 'readonly' | 'doit' }
+export interface Mode { approval: 'ask' | 'edits' | 'full'; fullAutoAllowed: boolean; appControl: 'careful' | 'readonly' | 'doit'; handsFree?: boolean }
 export interface Asked { cards: BridgeItem[]; end: string; notices: string[]; history: { by: string; call: unknown; summary: string }[]; log: string[] }
 /** One chat in that mode, whose person answers each card with `answer`. */
 export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | 'deny'; said?: string; browser?: object } = {}) {
@@ -48,9 +48,9 @@ export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | '
     policy: () => 'allow', id: (x: string) => `${x}-${++n}`, notify: () => {}, consultation: () => undefined, consult: async () => '', message: () => {}, cancel: async () => {},
     dispatch: (a: never) => { state = reduce(state, a); },
     system: {
-      settings: () => ({ enabled: true, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), secondCheck: 'rules', appControl: mode.appControl, fullAutoAllowed: mode.fullAutoAllowed }),
+      settings: () => ({ enabled: true, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), secondCheck: 'rules', appControl: mode.appControl, fullAutoAllowed: mode.fullAutoAllowed, ...(mode.handsFree ? { handsFree: true } : {}) }),
       prepare: (c: SystemCall) => sys.prepare(c), audit: (l: string) => void log.push(l), done: () => {}, record: (r: Asked['history'][number]) => void history.push(r),
-      ...('onFullAuto' in sys ? { onFullAuto: (run: never) => (sys as unknown as { onFullAuto(r: never): Promise<never> }).onFullAuto(run) } : {}),
+      ...('onFullAuto' in sys ? { onFullAuto: (run: never, still: never) => (sys as unknown as { onFullAuto(r: never, s: never): Promise<never> }).onFullAuto(run, still) } : {}),
     },
     ...o.browser,
   };

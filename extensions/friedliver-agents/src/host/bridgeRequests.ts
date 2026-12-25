@@ -135,7 +135,7 @@ export interface SystemHost {
   /** One step of a saved job, with what is kept of the person's yes to it (jobProofs.ts), and whether the step changed only numbers. */
   provingStep?<T>(step: ProvingStep, run: () => Promise<T>): Promise<T>;
   /** A step of a chat on Full auto: SystemControl then says which of what still asks there it is, and what went out (shared/fullAuto.ts). */
-  onFullAuto?<T>(run: (told: { went: string[] }) => Promise<T>): Promise<T>;
+  onFullAuto?<T>(run: (told: { went: string[] }) => Promise<T>, still?: () => boolean): Promise<T>;
   sameShape?(app: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean>;
   /** What the window last read shows, for the end of a saved job. */
   showsNow?(app: string): Promise<{ name: string; value: string }[]>;
@@ -831,7 +831,7 @@ export class BridgeRequests {
                 this.tellWent(caller.id, told.went);
                 if (told.went.length) info.summary = clean(told.went.join(' | '), 600);
               }
-            })
+            }, () => this.onFullAuto(caller))
           : plain();
       const { text, summary } = caller?.likeAPerson && sys?.asAPerson ? await sys.asAPerson(step) : await step();
       log(`ok: ${summary}`);
