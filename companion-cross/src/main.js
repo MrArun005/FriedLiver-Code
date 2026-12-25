@@ -1015,7 +1015,9 @@ let lastReplyAsked = false;
 let lastSentWords = null;
 /** Whether words heard in a follow-up (no name) go to the editor: followUp.js, with what the recognizer said of them. */
 function followUpVerdict(text, e) {
-  return followUpCheck.judge({ text, confidence: e.confidence, named: !!e.named, names: wakeNames(), bare: wakeBareNow(), asked: !!voiceNow.asked, continues: followUpCheck.continuesLast(lastSentWords) });
+  const v = followUpCheck.judge({ text, confidence: e.confidence, named: !!e.named, names: wakeNames(), bare: wakeBareNow(), asked: !!voiceNow.asked, continues: followUpCheck.continuesLast(lastSentWords) });
+  // Said while she was still talking (bargeIn): it silenced her, and starts nothing unless it was said to her by name.
+  return voiceNow.over && v.why !== 'named' ? { send: false, why: 'said over her' } : v;
 }
 /**
  * Words heard after an answer without the name that do not read as a request to her (followUpCheck.judge): background
@@ -1114,7 +1116,7 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   const now = Date.now();
   // A follow-up's words go to the editor only once they read as a request to her (followUpCheck.judge): `accepted`.
   controlReply = null;
-  Object.assign(voiceNow, { controlled: null, utterance: nextUtterance(), seq: 0, mode, to, followUp, accepted: !followUp, asked: followUp && lastReplyAsked, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
+  Object.assign(voiceNow, { controlled: null, over: false, utterance: nextUtterance(), seq: 0, mode, to, followUp, accepted: !followUp, asked: followUp && lastReplyAsked, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
     status: followUp ? "Listening… say “that's all” when you're done" : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
@@ -1398,8 +1400,9 @@ function herSoundHeld(on) {
 }
 /**
  * Words over her that are no "stop" or "wait": she stays silent. Where a conversation goes on without her name (Keep
- * Listening), what was said is heard as the next words of it, from its first word, under the same rule as any there:
- * only what reads as a request to her goes on (followUp.js). It answers no card. Else she is only silent.
+ * Listening), it is heard to its end, from its first word, and goes on only when it was said to her by name ("Maya, the
+ * other file"); other words are shown as not sent, and she listens for the next as after any answer. Hearing alone
+ * starts nothing here: it may be a television.
  */
 async function bargeIn(text, sound) {
   recent.add('voice: spoken over');
@@ -1409,7 +1412,7 @@ async function bargeIn(text, sound) {
   listener?.wakeOff();
   wakeListening = false;
   await voiceStart('toggle', null, true);
-  if (voiceNow.utterance && voiceNow.followUp) listener?.before?.(sound);
+  if (voiceNow.utterance && voiceNow.followUp) { voiceNow.over = true; listener?.before?.(sound); }
   sound.fill(0);
 }
 /** The request being heard was only one of these words: it ends, and what the editor said of it meanwhile is said. */
@@ -1770,6 +1773,11 @@ function voiceEvent(e) {
         hideVoicePanel();
         say(wakeWordOn() ? `Okay. Say “${wakeSaid()}” when you need me.` : 'Okay.');
         return;
+      }
+      // Said over her and not by name: not even one of the Companion's own commands below.
+      if (voiceNow.over && String(voiceNow.words || '').trim()) {
+        const v = followUpVerdict(voiceNow.words, e);
+        if (!v.send) { followUpDropped(v.why); return; }
       }
       // "Set a timer for 5 minutes", "pause the music", "next song", "clear the shelf": the Companion's own, done here at
       // once and never sent; the conversation goes on.

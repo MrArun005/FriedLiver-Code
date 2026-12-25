@@ -135,8 +135,8 @@ function speechStart(file) {
       await sleep(4500);
       const off = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
       const back = off && log.find((e) => e.at > off.at && /^maya: sound on/.test(e.l));
-      // Silent and staying so; what was sent on, if anything (an open conversation's own rule, followUp.js), is shown.
-      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !!off && !back && !since(at, 'stop') && !since(at, 'hold'), fromVoiceMs: off && off.at - p.began, sent: seen.filter((m) => m.at >= at && m.type === 'final' && m.text).map((m) => m.text) });
+      // Silent and staying so; and nothing sent on: it was not said to her by name.
+      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !!off && !back && !since(at, 'stop') && !since(at, 'hold') && !seen.some((m) => m.at >= at && m.type === 'final' && m.text), fromVoiceMs: off && off.at - p.began, sent: seen.filter((m) => m.at >= at && m.type === 'final' && m.text).map((m) => m.text) });
       await quietNow();
     }
     // 4. A task at work, nobody talking: stop; and wait, then go on.

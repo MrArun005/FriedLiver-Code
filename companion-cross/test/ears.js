@@ -256,5 +256,6 @@ module.exports = (async () => {
   const barge = mainJs.slice(mainJs.indexOf('async function bargeIn('), mainJs.indexOf('/** The request being heard was only one'));
   assert.ok(barge.includes("await voiceStart('toggle', null, true);"), 'spoken over: heard as an open conversation is, which followUp.js judges');
   assert.ok(!/wire\.(final|typed|partial)|voiceType/.test(barge), 'and never sent from here');
+  assert.ok(barge.includes('voiceNow.over = true;') && mainJs.includes("return voiceNow.over && v.why !== 'named' ? { send: false, why: 'said over her' } : v;"), 'only what was said to her by name goes on');
   console.log('"stop" and "wait" without her name: ok');
 })();

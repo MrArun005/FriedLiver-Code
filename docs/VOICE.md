@@ -676,8 +676,12 @@ While Maya speaks, or a task voice started runs, a few words said on their own w
 | "Wait", "hold on" | No new step begins. The step under way ends; a plan stops after the step it is at |
 | "Go on" | Only after "wait": the work goes on, and each step looks at its window again first |
 
+- **She stops talking as soon as somebody speaks over her.** After 160 ms of a voice that is not hers her sound pauses.
+  If that was words, she stays silent. They go on as a request only when said to her by name ("Maya, the other file");
+  other words are shown as not sent, and with *Keep Listening* on she listens for the next, as after any answer. A cough, a door or her own echo, and she goes on where she was;
+  after two such in one answer only words stop her. The microphone cannot tell who spoke: a television can silence her.
 - **Nothing else is taken there.** What these ears hear can stop, hold or let go of a hold. It never becomes a request
-  or an answer, and never allows anything: "yes", "go ahead" and "send it" are dropped. "Don't stop", "a bus stop" and
+  or an answer by itself, and never allows anything: "yes", "go ahead" and "send it" are dropped. "Don't stop", "a bus stop" and
   "stop the music" are not stops. "Stop. Open Notes instead" only stops; ask again for the rest.
 - **"Go on" is not a yes.** A step that cannot be taken back (paying, sending, deleting) and was allowed before the
   "wait" is refused afterwards and asked about again (`bridgeRequests.ts` `HELD_SINCE`).
@@ -689,10 +693,52 @@ While Maya speaks, or a task voice started runs, a few words said on their own w
   is ignored only when it follows hers closely. If that is not clear, she stops: a wrong stop is better than none. The
   system's voice (when hers is off) is not taken out by the echo cancelling: then a stop counts unless her answer holds
   that word.
+- **When hearing is slow or fails** while she is paused, she stays silent rather than talk on.
 - **When the microphone is open:** only while she speaks or a task runs, never while muted or while taking notes. The
   orb's chip then has a small microphone and the tray says so. *Hear "Stop" While I Talk or Work* in the menu turns it
   off. It needs the whisper model. The sound stays in memory and is dropped after each look.
 - **An agent's own terminal commands** are ended by "stop" but are not held by "wait": only FriedLiver's steps are.
+
+**Measured** (2026-12-25). One computer with 4 cores that also did other work; whisper base.en; spoken clips made by
+Piper, 12 voices. No real person, room, loudspeaker or microphone.
+
+The real Companion on Linux, her real voice, through a virtual sound device where her sound comes straight back into the
+microphone (`companion-cross/test/stop-linux.js`). Eight tries for the first two rows is few: they find faults, they do
+not prove a rate.
+
+| Said | Right | Time |
+|---|---|---|
+| A stop, over her voice | 7 of 8; once she did not hear it | Silent 0.36 s after the voice began (middle; 0.69 s at most), before the word had ended. FriedLiver was told 1.7 s after the word (middle; 4.5 s at most) |
+| Other words over her voice | 8 of 8: silent, no stop | Silent after 0.48 s (0.59 s at most) |
+| Nobody; she says "stop" and "wait" herself | 4 of 4: she does not stop herself | |
+| A stop while a task runs and she is quiet | 4 of 4 | FriedLiver told after 0.95 s (0.99 s at most) |
+| "Hold on" while a task runs, then "go on" | 4 of 4, and 4 of 4 | After 1.22 s (1.36 s at most) |
+
+So she is silent in time, but the task is told later than the 1 s aimed at when her voice is being made at the same
+time: both use every core.
+
+The recognizer alone, over the same clips mixed with noise or with some of her voice left in (a model of the sound):
+
+| Case | Right |
+|---|---|
+| Stops, quiet room | 78 of 84 (all six misses were "Maya, stop"; three of those spellings count since) |
+| Waits and "go on", quiet room | 48 of 48 |
+| Sentences that only hold the words, quiet room | 164 of 168 not taken (before a stop had to be the whole of what was said) |
+| Stops with talk behind, 20 / 10 / 5 dB louder than it | 24 / 23 / 23 of 24 |
+| Stops with a fan, the same | 24 / 22 / 24 of 24 |
+| Stops with her voice left at 20 / 10 dB under the person's | 21 / 22 of 24 |
+| Her alone saying the words, left at the same | 3 / 0 of 6 not taken: **if the echo cancelling fails, she can stop herself** |
+| Loud talk by many people holding the words, 12 s | 0 of 4 with no wrong stop or wait |
+| A loud fan alone, 12 s | 4 of 4 nothing taken (before: "go on" every time) |
+
+**To try on a real computer** (Windows, or Linux with loudspeakers; not done yet). Turn the wake word on, headphones off,
+the loudspeaker at a normal level:
+1. Say "Hey Maya, what can you do?". While she answers, say "Stop". She must be silent before you finish the word.
+2. Let her talk with nobody speaking, ten times. She must not cut herself off. If she does, her echo is not taken out.
+3. While she answers, cough, or knock on the table. She may pause, and must go on.
+4. Start a longer task ("Open Notes and write ten short lines"), then say "Stop" from 2 m away. No new line may begin,
+   and she must say what was done. Again with "Wait", then "Go on".
+5. Look at the orb: the small microphone shows only while she talks or works.
 
 ## Instant commands
 
