@@ -130,9 +130,9 @@ jobs:
         timeout-minutes: 8
         run: node test/stop-file.js stop-live
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && runner.os == 'Windows'
+        if: always()
         with:
-          name: companion-win-stop-live
+          name: companion-${{ matrix.name }}-stop-live
           path: companion-cross/stop-live/
           if-no-files-found: warn
       - name: Check Claude's notifications on a real desktop (Linux)
@@ -140,6 +140,12 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick openbox
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/cards-live.js reach-shots'
+      - name: Say "stop" to the Companion (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          sudo apt-get install -y -qq xdotool
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/stop-file.js stop-live'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

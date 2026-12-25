@@ -257,6 +257,7 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
     // An opening still waiting is answered too, so nothing waits on it for ever.
     if (!c.started) c.reject(new Error('stopped before the microphone opened'));
     if (win && !win.isDestroyed()) win.webContents.send('mic:stop');
+    if (process.env.COMPANION_DEBUG) console.log(`microphone (${partition}): closed`);
   }
 
   async function open({ onAudio, onError }) {

@@ -92,11 +92,14 @@ function press(key) {
     await sleep(12_000);
     for (let i = 0; i < 5 && !peer; i++) { press('f'); await wait(() => peer, 8000); }
     if (!peer) throw new Error('the session shortcut did not connect her to FriedLiver');
-    await sleep(3000);
+    // What that press listens to is the file as well: let it end first.
+    await wait(() => seen.some((m) => m.type === 'final' || m.type === 'cancel' || m.type === 'stop'), 20_000);
+    const ears = () => log.filter((e) => /^microphone \(companion-ears-mic\): (open|closed)/.test(e.l)).at(-1);
     for (const round of ['a task at work', 'while she speaks']) {
       // The microphone closes once nothing runs and she is silent; opened anew, the file begins again.
       say({ type: 'stopped' });
-      await sleep(3500);
+      if (!(await wait(() => !ears() || /closed$/.test(ears().l), 30_000))) throw new Error(`${round}: the microphone for these words stayed open with nothing to hear`);
+      await sleep(1000);
       const began = Date.now();
       say({ type: 'started', agent: 'Claude', text: 'x' });
       const open = await wait(() => logged(began, /^microphone \(companion-ears-mic\): open/), 15_000);
@@ -115,6 +118,23 @@ function press(key) {
         console.log(JSON.stringify(row));
         if (w.means === 'wait') say({ type: 'held', on: false });
       }
+    }
+    // The microphone opens as she begins to speak, with nothing of her voice in it, as with headphones: is the first word
+    // said over her heard while the echo cancelling still learns the room?
+    for (let i = 0; i < 4; i++) {
+      say({ type: 'stopped' });
+      if (!(await wait(() => /closed$/.test(ears()?.l || 'closed'), 30_000))) break;
+      await sleep(1000);
+      const began = Date.now();
+      say({ type: 'said', agent: 'ci', text: LONG });
+      const open = await wait(() => logged(began, /^microphone \(companion-ears-mic\): open/), 15_000);
+      const from = open && open.at + plan[0].from;
+      const spoke = await wait(() => logged(began, /^maya: sound on/), 20_000);
+      if (open) await sleep(Math.max(0, open.at + plan[0].wordEnd + 2500 - Date.now()));
+      const off = open && log.find((e) => e.at >= from && /^maya: sound off/.test(e.l));
+      const row = { case: 'the first word of a new microphone', text: 'Stop.', ok: !!off, silentMs: off && Math.round(off.at - open.at - plan[0].wordEnd), spokeForMs: spoke && open && Math.round(open.at + plan[0].from - spoke.at), got: seen.filter((m) => open && m.at >= from).map((m) => m.type).join(' ') };
+      rows.push(row);
+      console.log(JSON.stringify(row));
     }
     // Muted with the key: the microphone closes at once, and nothing said then counts.
     say({ type: 'started', agent: 'Claude', text: 'x' });
