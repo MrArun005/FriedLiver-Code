@@ -2778,6 +2778,11 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 
 /** The window a step was for is closed (ui(): "window-gone"). */
 class WindowGone extends Error {}
+/** What could not be read is not known; that the window worked in has closed is, and nothing goes to another one in its place. */
+const unlessGone = (err: unknown): undefined => {
+  if (err instanceof WindowGone) throw err;
+  return undefined;
+};
 /** Why a step that cannot be taken back is refused without a card: nobody could know what they allow. */
 const unreadable = (what: string): string =>
   `FriedLiver can't read ${what}, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved. Read the window again (system_ui_read), or open the page in the built-in browser. If it still can't be read, tell the person what is ready and ask them to do this last step themselves.`;
@@ -4214,7 +4219,7 @@ export class SystemControl {
         // A list or a slider given a value has something chosen in it, which a page may take at once: no field that is written in.
         const chooses = call.action === 'set_value' && !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(role);
         // A file manager's "Open" and "Run" open what is selected.
-        const opensMenu = isFileManager(app.name) && call.action === 'press' && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.name ?? '', 120) || 'something' : '';
+        const opensMenu = isFileManager(app.name) && call.action === 'press' && /^(open|run|launch|execute)\b/i.test(label) ? plain((await this.ui<{ name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone))?.name ?? '', 120) || 'something' : '';
         // From the trash itself nothing comes back, and a trade that is closed stays closed, whatever the agent says.
         const forGood = call.action !== 'set_value' && call.action !== 'focus' && deletesHere(app, label) && (await this.inTrash(app, c.windowTitle));
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
@@ -4284,7 +4289,7 @@ export class SystemControl {
         // Backspace and Delete where text is edited take letters back, and undo brings them again. Of everything that is
         // selected, in a list of files, or with Shift, they delete.
         if (keyRisk === 'caution' && !keys.mods.length && !this.selectedAll.has(app.pid)) {
-          const f = await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           if (f && editsText(plain(f.role ?? '', 40))) keyRisk = 'none';
           held = f;
           if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
@@ -4330,7 +4335,7 @@ export class SystemControl {
         const trashes = isFileManager(app.name) && !forGood && !keys.mods.includes('shift') && !keys.mods.includes('alt') && /^(delete|forwarddelete)$/.test(keys.key);
         const renames = keys.key === 'return' && !keys.mods.length && !question && isFileManager(app.name) && /^(text field|text area)$/.test(focus.role) && !goesByText(focus.name);
         if (!described && ((keys.key.length === 1 && !plainly) || opens)) {
-          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           if (f) {
             described = f;
             focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
@@ -4341,7 +4346,7 @@ export class SystemControl {
         }
         // Ctrl+M, Ctrl+J and Ctrl+O end a line at a prompt as Return does.
         if (/^[mjo]$/.test(keys.key) && (keys.mods.join() === 'ctrl' || (p !== 'mac' && keys.mods.join() === 'cmd')) && !question) {
-          const f = described ? undefined : await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = described ? undefined : await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
           if (consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...focus })) {
             described ??= f;
@@ -4352,7 +4357,7 @@ export class SystemControl {
         // Pasting writes in what has the keyboard, and an arrow steps a number: in a dialog that warns of what is written in it, as typing.
         const steps = !keys.mods.length && /^(up|down|left|right|pageup|pagedown|home|end)$/.test(keys.key) && [...(this.known.get(app.pid)?.values() ?? [])].some((n) => /^(stepper|slider)$/.test(n.role));
         if (!described && (steps || (keys.key === 'v' && keys.mods.some((m) => m === 'cmd' || m === 'ctrl')))) {
-          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone);
           const says = plain(typeof f?.dialog === 'string' ? f.dialog : '', 400);
           const at = { role: plain(f?.role ?? '', 40), name: plain(f?.name ?? '', 120) };
           if (f && says && (!steps || /^(stepper|slider)$/.test(at.role)) && (await this.warnsWritten(app, says, at.name))) {
@@ -4390,10 +4395,10 @@ export class SystemControl {
         // The Delete key deletes what is chosen, where in a text it takes a letter back. What has the keyboard may be the list
         // itself ("table", "image" on Linux) or nothing FriedLiver knows: only a text is known to be none.
         const deleteKey = /^(delete|forwarddelete)$/.test(keys.key);
-        const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.role ?? '', 40);
+        const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(unlessGone))?.role ?? '', 40);
         const deletesItem = !deleteKey || editsText(onWhat) || /^(terminal|editor|entry|paragraph|heading|text|label)$/.test(onWhat) ? undefined
           : /^(list|list item|tree|tree item|tree table|outline|outline row|row|table row|table|browser|option|icon)$/.test(onWhat) ? 'list' as const : 'other' as const;
-        const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), () => ({})) : {};
+        const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), (err: unknown) => unlessGone(err) ?? {}) : {};
         const weighed = decide({
           ...(asks ?? { unread: true }), ...around, ...(deletesItem ? { deletesItem } : {}),
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
