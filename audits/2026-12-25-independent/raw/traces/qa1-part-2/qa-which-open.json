@@ -1,0 +1,53 @@
+{
+ "id": "qa-which-open",
+ "model": "haiku",
+ "began": 1798156185293,
+ "sessions": 1,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "ms": 2388,
+ "startMs": 489,
+ "modelMs": 1295,
+ "toolMs": 356,
+ "cycles": 2,
+ "calls": 1,
+ "shell": 0,
+ "how": "native",
+ "input": 4,
+ "output": 92,
+ "cacheRead": 32846,
+ "cacheWrite": 2856,
+ "usd": 0.0009460600000000001,
+ "ended": "success",
+ "steps": [
+  {
+   "ms": 521,
+   "input": 2,
+   "output": 32,
+   "cacheRead": 15300,
+   "cacheWrite": 2246,
+   "tools": 1
+  },
+  {
+   "ms": 774,
+   "input": 2,
+   "output": 2,
+   "cacheRead": 17546,
+   "cacheWrite": 610,
+   "tools": 0
+  }
+ ],
+ "tools": [
+  {
+   "name": "system_apps",
+   "ms": 356,
+   "chars": 1067,
+   "error": false,
+   "input": "{}",
+   "said": "{\"installed\":[\"2048\",\"AbiWord\",\"Audacity\",\"Calendar\",\"Desktop Preferences\",\"Dia\",\"Document Viewer\",\"Drawing\",\"File Manager PCManFM\",\"Files\",\"FriedLiver\",\"FriedLiver Companion\",\"Galculator\",\"Geany\",\"GeoGebra\",\"GNU Image Manipulation Program\",\"GNU Octave\",\"Gnumeric\",\"Google Chrome\",\"ImageMagick (color depth=q16)\",\"Inkscape\",\"Kate\",\"KCalc\",\"KiCad\",\"KiCad Gerber Viewer\",\"KiCad Image Converter\",\"KiCad PCB Calculator\",\"KiCad PCB Editor (Standalone)\",\"KiCad Schematic Editor (Standalone)\",\"LibreCAD\",\"LibreOffice\",\"LibreOffice Calc\",\"LibreOffice Draw\",\"LibreOffice Impress\",\"LibreOffice Writer\",\"Mines\",\"Mousepad\",\"Okular\",\"Openbox Configuration Manager\",\"picom\",\"QGIS Desktop\",\"Qt 5 Assistant\",\"Qt 5 Designer\",\"Qt 5 Linguist\",\"Scribus\",\"Text Editor Settings\",\"UXTerm\",\"Vim\",\"VLC media player\",\"Xournal++\",\"XTerm\"],\"running\":[\"KCalc\",\"Mousepad\"],\"windows\":[{\"id\":8388614,\"app\":\"KCalc\",\"pid\":5849,\"title\"",
+   "from": 1010
+  }
+ ],
+ "words": "Two apps are open right now:\n\n- **KCalc**, the calculator\n- **Mousepad**, showing `plan.txt` in the working folder `qa-which-open`"
+}

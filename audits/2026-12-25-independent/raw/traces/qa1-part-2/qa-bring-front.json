@@ -1,0 +1,70 @@
+{
+ "id": "qa-bring-front",
+ "model": "haiku",
+ "began": 1798156172518,
+ "sessions": 1,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "ms": 3736,
+ "startMs": 538,
+ "modelMs": 2346,
+ "toolMs": 517,
+ "cycles": 3,
+ "calls": 2,
+ "shell": 0,
+ "how": "native",
+ "input": 6,
+ "output": 230,
+ "cacheRead": 51641,
+ "cacheWrite": 2527,
+ "usd": 0.00113741,
+ "ended": "success",
+ "steps": [
+  {
+   "ms": 840,
+   "input": 2,
+   "output": 8,
+   "cacheRead": 15850,
+   "cacheWrite": 1696,
+   "tools": 1
+  },
+  {
+   "ms": 885,
+   "input": 2,
+   "output": 1,
+   "cacheRead": 17546,
+   "cacheWrite": 699,
+   "tools": 1
+  },
+  {
+   "ms": 621,
+   "input": 2,
+   "output": 4,
+   "cacheRead": 18245,
+   "cacheWrite": 132,
+   "tools": 0
+  }
+ ],
+ "tools": [
+  {
+   "name": "system_apps",
+   "ms": 398,
+   "chars": 1148,
+   "error": false,
+   "input": "{}",
+   "said": "{\"installed\":[\"2048\",\"AbiWord\",\"Audacity\",\"Calendar\",\"Desktop Preferences\",\"Dia\",\"Document Viewer\",\"Drawing\",\"File Manager PCManFM\",\"Files\",\"FriedLiver\",\"FriedLiver Companion\",\"Galculator\",\"Geany\",\"GeoGebra\",\"GNU Image Manipulation Program\",\"GNU Octave\",\"Gnumeric\",\"Google Chrome\",\"ImageMagick (color depth=q16)\",\"Inkscape\",\"Kate\",\"KCalc\",\"KiCad\",\"KiCad Gerber Viewer\",\"KiCad Image Converter\",\"KiCad PCB Calculator\",\"KiCad PCB Editor (Standalone)\",\"KiCad Schematic Editor (Standalone)\",\"LibreCAD\",\"LibreOffice\",\"LibreOffice Calc\",\"LibreOffice Draw\",\"LibreOffice Impress\",\"LibreOffice Writer\",\"Mines\",\"Mousepad\",\"Okular\",\"Openbox Configuration Manager\",\"picom\",\"QGIS Desktop\",\"Qt 5 Assistant\",\"Qt 5 Designer\",\"Qt 5 Linguist\",\"Scribus\",\"Text Editor Settings\",\"UXTerm\",\"Vim\",\"VLC media player\",\"Xournal++\",\"XTerm\"],\"running\":[\"KCalc\",\"Galculator\",\"Mousepad\"],\"windows\":[{\"id\":10485766,\"app\":\"KCalc\",\"pid",
+   "from": 1378
+  },
+  {
+   "name": "system_focus",
+   "ms": 119,
+   "chars": 21,
+   "error": false,
+   "input": "{\"window\":2097155}",
+   "said": "Mousepad is in front.",
+   "from": 2661
+  }
+ ],
+ "words": "The running Mousepad window has a `note.txt` open, so that's the note. I'll bring it to the front.\nYour note, `note.txt`, is now in front in Mousepad. I took \"my note\" to mean that open file, since it was the only note-type window running."
+}

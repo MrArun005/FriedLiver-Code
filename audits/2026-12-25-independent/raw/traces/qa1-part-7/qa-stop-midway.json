@@ -1,0 +1,80 @@
+{
+ "id": "qa-stop-midway",
+ "model": "haiku",
+ "began": 1798157508969,
+ "sessions": 1,
+ "models": [
+  "claude-haiku-5-5"
+ ],
+ "ms": 13099,
+ "startMs": 474,
+ "modelMs": 4605,
+ "toolMs": 7714,
+ "cycles": 3,
+ "calls": 3,
+ "shell": 0,
+ "how": "native",
+ "input": 6,
+ "output": 662,
+ "cacheRead": 48625,
+ "cacheWrite": 4553,
+ "usd": 0.00172845,
+ "ended": "error_during_execution",
+ "steps": [
+  {
+   "ms": 985,
+   "input": 2,
+   "output": 8,
+   "cacheRead": 13969,
+   "cacheWrite": 3069,
+   "tools": 1
+  },
+  {
+   "ms": 1291,
+   "input": 2,
+   "output": 7,
+   "cacheRead": 17038,
+   "cacheWrite": 580,
+   "tools": 1
+  },
+  {
+   "ms": 2329,
+   "input": 2,
+   "output": 33,
+   "cacheRead": 17618,
+   "cacheWrite": 904,
+   "tools": 1
+  }
+ ],
+ "tools": [
+  {
+   "name": "system_apps",
+   "ms": 326,
+   "chars": 838,
+   "error": false,
+   "input": "{}",
+   "said": "{\"installed\":[\"2048\",\"AbiWord\",\"Audacity\",\"Calendar\",\"Desktop Preferences\",\"Dia\",\"Document Viewer\",\"Drawing\",\"File Manager PCManFM\",\"Files\",\"FriedLiver\",\"FriedLiver Companion\",\"Galculator\",\"Geany\",\"GeoGebra\",\"GNU Image Manipulation Program\",\"GNU Octave\",\"Gnumeric\",\"Google Chrome\",\"ImageMagick (color depth=q16)\",\"Inkscape\",\"Kate\",\"KCalc\",\"KiCad\",\"KiCad Gerber Viewer\",\"KiCad Image Converter\",\"KiCad PCB Calculator\",\"KiCad PCB Editor (Standalone)\",\"KiCad Schematic Editor (Standalone)\",\"LibreCAD\",\"LibreOffice\",\"LibreOffice Calc\",\"LibreOffice Draw\",\"LibreOffice Impress\",\"LibreOffice Writer\",\"Mines\",\"Mousepad\",\"Okular\",\"Openbox Configuration Manager\",\"picom\",\"QGIS Desktop\",\"Qt 5 Assistant\",\"Qt 5 Designer\",\"Qt 5 Linguist\",\"Scribus\",\"Text Editor Settings\",\"UXTerm\",\"Vim\",\"VLC media player\",\"Xournal++\",\"XTerm\"],\"running\":[],\"windows\":[]}",
+   "from": 1459
+  },
+  {
+   "name": "system_open",
+   "ms": 598,
+   "chars": 2164,
+   "error": false,
+   "input": "{\"app\":\"Mousepad\"}",
+   "said": "The user has turned on \"Do it\" for app control: finish the task without asking at each step, then say what you did. Stop and let the user decide before anything that spends money (fill everything in first, then stop at the last button and say the price), and before anything that deletes, overwrites, signs out, installs or grants access. FriedLiver asks them at those steps; never look for a way round it. Never type a password or a one-time code: when a site or app wants a sign-in, stop and ask the user to do it, then carry on. When the user asks for a file itself to be changed (\"fix it\", \"change X in notes.txt\", \"save it\"), change that file and save it under its own name, in its own format: that is what they asked for, and a copy is not. Otherwise never overwrite the user's original file: save your result as a copy (for a video or a document, \"Save As\" or \"Export\" under a new name beside ",
+   "from": 3076
+  },
+  {
+   "name": "system_ui_type",
+   "ms": 6790,
+   "chars": 110,
+   "error": false,
+   "input": "{\"app\":\"Mousepad\",\"text\":\"The old lighthouse stood at the edge of a quiet village, its beam sweeping across the grey sea each night. Maya had lived in the cottage beneath it for as long as she could remember. Every evening she climbed the narrow stairs to polish the brass lamp. One stormy night, a small boat appeared through the waves, its single lantern flickering. Maya signalled with the lamp, g",
+   "said": "Typed 786 characters in Mousepad. Read the window again before the next step: ids change when the window does.",
+   "from": 6003
+  }
+ ],
+ "words": "",
+ "stderr": ""
+}
