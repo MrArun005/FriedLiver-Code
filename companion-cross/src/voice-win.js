@@ -752,6 +752,11 @@ function dropRepeats(text, heads) {
     t = g.replace(re, '');
   }
 }
+/**
+ * "Hey Maya" as whisper base.en wrote it on spoken clips ("He myr gross."): the greeting and one of these spellings, at the
+ * very start. Only in what is heard after she was woken: the wake word itself is not made any easier.
+ */
+const HEARD_AS_MAYA = /^(?:hey|he|hay|hi|ey|pay)[\s,.!?-]+(?:myr|meyer|mayer|mya|maia)(?![\p{L}\p{N}'])/iu;
 const lettersOf = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 /**
  * What was said after her name, when she was called more than once ("Hey Maya, what is …? Hey Maya, what is …?": nothing
@@ -769,7 +774,7 @@ function sayings(text, names) {
  * button blue."), the name said again right after it taken off too ("Maya. Maya, open Notes." → "open Notes.").
  */
 function stripWake(text, names) {
-  const t = String(text || '').trim();
+  const t = names.some((n) => wake.cleanName(n) === wake.MAYA) ? String(text || '').trim().replace(HEARD_AS_MAYA, 'Hey Maya') : String(text || '').trim();
   const all = sayings(t, names);
   if (all) return all;
   const m = wake.matchWakeAny(t, names);

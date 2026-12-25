@@ -16,6 +16,9 @@ module.exports = (async () => {
   assert.strictEqual(voiceWin.stripWake(twice, ['Maya']), 'What is 18% of 2450? Use the calculator.');
   assert.strictEqual(voiceWin.stripWake('Hey Maya, open Notes. Hey Maya, type hello.', ['Maya']), 'open Notes. type hello.', 'two requests stay two');
   assert.strictEqual(voiceWin.stripWake('Hey Maya. Open the calculator.', ['Maya']), 'Open the calculator.');
+  assert.strictEqual(voiceWin.stripWake('He myr gross.', ['Maya']), 'gross.');
+  assert.strictEqual(voiceWin.stripWake('He met Myra there.', ['Maya']), 'He met Myra there.');
+  assert.strictEqual(voiceWin.stripWake('He myr gross.', ['Pilot']), 'He myr gross.');
   assert.strictEqual(voiceWin.stripWake('I told Maya about it.', ['Maya']), 'I told Maya about it.');
 
   // ---- her name misheard in an open conversation ----

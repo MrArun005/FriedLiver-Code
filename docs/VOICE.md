@@ -665,6 +665,35 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   (on five takes run on Windows: "Hey Maya. Open Notes." passed 3, "Maya, Maya, scroll down." 4, "Maya, open the
   terminal." 5; none of the four lines that should not wake her did). On a miss the bench prints what whisper wrote.
 
+## Understood the first time
+
+The independent audit of 2026-12-25 found 7 of 12 sayings understood at once. The causes, and what is done now:
+
+| Cause | Now |
+|---|---|
+| In a conversation left open for 12 s, the clock that ends a request had counted the quiet before the person spoke: "Hey Maya" was cut off from the rest | The clock starts when they begin to speak |
+| Whisper ran with a thread for every core. On 4 cores with 2 busy, a short saying then took 12.9 s (middle of 6) instead of 1.2 s with 2 threads | Half the cores; all but one only while the computer does nothing else (`whisper.js` `threadsNow`). Out of time once, it is heard again |
+| The microphone closed between two requests, and for 0.6 s after one everything was taken for her echo | It stays open for 2 s and the next request is heard from its first word |
+| Said twice and heard as one long saying | The same words after her name twice are one request |
+| The whole saying was transcribed again after the wake word had heard it | Not when it was sure of every word |
+
+A finished request starts once 1.2 s of quiet have passed in all (`shared/voice.ts` `QUIET_MS`), later when the person has
+begun to speak on. It was 1.5 s on top of the quiet and the recognizer's time.
+
+**Measured** with the real Companion (`companion-cross/test/requests-linux.js`): 20 requests and 10 sentences not for her,
+other than the audit's; 5 Piper voices, 3 speeds, 5 with noise 15 dB below the voice, 2 to 33 s between them; 4 cores.
+Synthetic voices are not real people, and no real microphone or room was used. "Understood": at most one word in five wrong.
+
+| | Before (`78e0f67`) | Now |
+|---|---|---|
+| Understood the first time | 7 of 20 | 19 of 20 |
+| The same with 2 of 4 cores busy | 0 of 19 (stopped at its time limit) | 20 of 20 |
+| Last word to the start of the work, middle / 19 of 20 | 6.0 / 10.1 s | 1.8 / 3.0 s; busy 2.2 / 2.8 s |
+| Taken though not for her | 2 of 10 | 2 of 10 ("Can you open the window …" in an open conversation; "Hey, my order …") |
+
+"Open the calculator" and "open my browser" are direct commands like "open Notepad" (`shared/instant.ts`), through the same
+approvals. Only an app of that very name counts; "open the report" goes to the agent.
+
 ## Stop without her name
 
 While Maya speaks, or a task voice started runs, a few words said on their own work with no "Hey Maya"
