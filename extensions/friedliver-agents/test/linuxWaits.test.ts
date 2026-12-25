@@ -38,9 +38,11 @@ print(json.dumps({'ready': json.loads(said.getvalue())['ready'], 'looks': looks[
 
 describe.skipIf(!python)('an app that was opened', () => {
   it('is ready once its window reads the same three times, well before the limit', () => {
-    const r = ready("[('frame', [('button', [])])]");
+    // Three looks and no more, a third of the limit at most. The limit is longer here than it was (0.3 s): an Intel Mac on CI
+    // needed 0.33 s for the same three looks (run 51720064925).
+    const r = ready("[('frame', [('button', [])])]", 3);
     expect(r).toMatchObject({ ready: true, looks: 3 });
-    expect(r.s).toBeLessThan(0.25);
+    expect(r.s).toBeLessThan(1);
   });
 
   it('is waited for while its window is not there, or still filling', () => {
