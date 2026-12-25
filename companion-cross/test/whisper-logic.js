@@ -54,7 +54,7 @@ module.exports = (async () => {
   assert.notStrictEqual(d2, d1, 'another model: its own download');
   assert.deepStrictEqual(await Promise.all([d1, d2]), [whisper.modelPath(dir, 'ci-test'), whisper.modelPath(dir, 'ci-test-2')]);
   assert.strictEqual(await whisper.modelReady(dir, 'ci-test-2'), true);
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   delete whisper.MODELS['ci-test'];
   delete whisper.MODELS['ci-test-2'];
 

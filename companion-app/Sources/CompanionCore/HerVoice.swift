@@ -121,7 +121,12 @@ public struct HerVoice {
     /// Whether a phrase heard from `from` to `to`, beginning at `phraseAt`, was hers (ears.js spoke). When that is not clear, no.
     public func spoke(_ means: SpottedPhrase.Means, samples: [Float], from: Double, to: Double, phraseAt: Double?) -> Bool {
         let holds = around(from, to).filter { $0.text.range(of: HerVoice.near[means] ?? "$^", options: .regularExpression) != nil }
-        if holds.isEmpty { return false }
+        if holds.isEmpty {
+            // The small recognizer makes a "stop" of other words too ("red button", heard from the middle on): hers when the
+            // sound is hers, and no louder than hers comes back here. Not where the whole was written down (no phraseAt).
+            guard phraseAt != nil, around(from, to).contains(where: { !$0.env.isEmpty }) else { return false }
+            return follows(samples, to: to) >= HerVoice.hersFrom && louder(samples, from: from, to: to) != true
+        }
         if holds.contains(where: { $0.env.isEmpty }) { return true }
         let alike = follows(samples, to: to)
         if alike >= HerVoice.hersFrom { return true }

@@ -405,7 +405,7 @@ module.exports = (async () => {
   }
 
   // ---- main.js: what is heard here only ends, holds or lets go ----
-  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   const cutOut = (from, to) => { const i = mainJs.indexOf(from), j = mainJs.indexOf(to); assert.ok(i > 0 && j > i, from); return mainJs.slice(i, j); };
   // (Words over her that are none of these are bargeIn's, below.)
   const part = cutOut('function earsWanted()', '/** Somebody speaks over her: her sound') + cutOut('/** The request being heard was only one', "/** What the editor's reply changes for the ears");

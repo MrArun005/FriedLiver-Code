@@ -249,7 +249,12 @@ class HerVoice {
     const kinds = { stop: /\b(?:stop|cancel|abort|halt|never ?mind|quiet|shut up)\b/, wait: /\b(?:wait|hold on|hang on|one (?:moment|second)|pause)\b/, go: /\b(?:go on|carry on|continue|keep going|resume)\b/ };
     // Loosely: any word of hers that the small recognizer may have taken it from ("stopped", "top", "weight").
     const holds = then.filter((p) => (loose ? NEAR : kinds)[means].test(fold(p.text)));
-    if (!holds.length) return { hers: false, alike: 0 };
+    if (!holds.length) {
+      // The small recognizer makes a "stop" of other words too ("red button", heard from the middle on): hers when the
+      // sound is hers, and no louder than hers comes back here.
+      const alike = loose && then.some((p) => p.env) ? this.follows(pcm, to, then) : 0;
+      return { hers: alike >= HERS && this.louder(pcm, from, to) !== true, alike: Math.round(alike * 100) / 100 };
+    }
     if (holds.some((p) => !p.env)) return { hers: true, alike: 1 };
     const best = this.follows(pcm, to, then);
     const said = holds.some((p) => (p.words || []).some((w) => w.means === means && (wordAt == null ? p.at + w.at >= from - LAG_MS && p.at + w.at <= to : wordAt - (p.at + w.at) >= -200 && wordAt - (p.at + w.at) <= LAG_MS)));

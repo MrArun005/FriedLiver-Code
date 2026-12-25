@@ -1,4 +1,4 @@
-import json, os, shutil, socket, subprocess, sys, tempfile, threading, time, wave
+import glob, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, wave
 
 app, clips = sys.argv[1], sys.argv[2]
 home = os.path.expanduser("~")
@@ -12,8 +12,26 @@ seen, peer = [], [None]
 
 
 def say(**o):
-    if peer[0]:
-        peer[0].sendall((json.dumps(dict(v=1, **o)) + "\n").encode())
+    try:
+        if peer[0]:
+            peer[0].sendall((json.dumps(dict(v=1, **o)) + "\n").encode())
+    except OSError:
+        raise SystemExit("::error::the Companion is gone: it ended with %s" % proc.poll())
+
+
+def crash():
+    """Why macOS says the app ended: the newest report's reason and the frames of the thread it ended in."""
+    time.sleep(4)
+    files = [f for f in glob.glob(os.path.join(home, "Library/Logs/DiagnosticReports/Companion*.ips")) if os.path.getmtime(f) * 1000 > started]
+    for f in sorted(files, key=os.path.getmtime)[-1:]:
+        body = json.loads(open(f).read().split("\n", 1)[1])
+        print("crash:", json.dumps({k: body.get(k) for k in ("exception", "termination", "asi")}))
+        images = body.get("usedImages", [])
+        for t in body.get("threads", []):
+            if t.get("triggered"):
+                print("in", t.get("queue") or t.get("name"))
+                for fr in t.get("frames", [])[:30]:
+                    print("  ", images[fr["imageIndex"]].get("name"), fr.get("symbol"), fr.get("sourceFile", ""), fr.get("sourceLine", ""))
 
 
 def serve(server):
@@ -59,7 +77,10 @@ with open(info, "w") as f:
 
 subprocess.run(["defaults", "write", "dev.friedliver.companion", "wakeWord", "-bool", "false"])
 subprocess.run(["defaults", "write", "dev.friedliver.companion", "wakeMuted", "-bool", "false"])
-proc = subprocess.Popen([os.path.join(app, "Contents/MacOS/Companion")], env=dict(os.environ, COMPANION_EARS_FEED=feed), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+# Set up already: the first launch has a check of its own, which must find it not set up yet.
+subprocess.run(["defaults", "write", "dev.friedliver.companion", "setupDone", "-bool", "true"])
+started = now()
+proc = subprocess.Popen([os.path.join(app, "Contents/MacOS/Companion")], env=dict(os.environ, COMPANION_EARS_FEED=feed), stdout=subprocess.DEVNULL, stderr=open(os.path.join(feed, "err"), "w"))
 
 
 def log():
@@ -167,7 +188,11 @@ try:
     alive = proc.poll() is None
     row(case="still running", ok=alive)
 finally:
+    if proc.poll() is not None:
+        crash()
     proc.kill()
+    subprocess.run(["defaults", "delete", "dev.friedliver.companion", "setupDone"])
+    print(open(os.path.join(feed, "err")).read()[-3000:])
     subprocess.run(["defaults", "write", "dev.friedliver.companion", "wakeMuted", "-bool", "false"])
     for f in (address, info):
         try:
