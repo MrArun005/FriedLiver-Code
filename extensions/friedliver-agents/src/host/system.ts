@@ -3933,11 +3933,12 @@ export class SystemControl {
             const usual = await this.usualApp(real);
             const opened = done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
               const before = usual ? await this.runningBefore(signal) : undefined;
-              await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal);
+              // Started directly, as a named app is: xdg-open hides which app it starts, and was waited for (5 s for a folder).
+              await this.checked(linuxLaunch(this.deps.uiHelper!, usual ? ['gio', 'launch', usual.path, real] : ['xdg-open', real]), signal);
               this.noteOpened(real);
-              return usual ? `Opened ${real}. ${await this.openedApp(usual, usual, before, signal, '', real)}` : `Opened ${real}.`;
+              return usual ? `Opened ${real}. ${await this.openedApp(usual.name, usual.name, before, signal, '', real)}` : `Opened ${real}.`;
             });
-            return usual ? andRead(opened, usual, usual) : opened;
+            return usual ? andRead(opened, usual.name, usual.name) : opened;
           }
           // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
           // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
@@ -3979,7 +3980,7 @@ export class SystemControl {
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
         });
-        return asked(usual && appRisk(usual) === 'browser' ? andRead(page, usual, usual) : page);
+        return asked(usual && appRisk(usual.name) === 'browser' ? andRead(page, usual.name, usual.name) : page);
       }
       case 'system_apps':
         return done('', '', 'List apps and windows', async (signal) => {
@@ -6074,7 +6075,7 @@ export class SystemControl {
    * waited for and handed back as a named app's is. Undefined where the system does not say, and for an app
    * FriedLiver opens no files in: then it is opened as before, and nothing is read.
    */
-  private async usualApp(of: string): Promise<string | undefined> {
+  private async usualApp(of: string): Promise<{ name: string; path: string } | undefined> {
     if (this.platform !== 'linux' || !this.openWaitMs()) return undefined;
     const ask = async (...args: string[]) => {
       const r = await this.run({ file: '/usr/bin/xdg-mime', args: ['query', ...args], timeoutMs: 3000 }, new AbortController().signal);
@@ -6085,7 +6086,7 @@ export class SystemControl {
       if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind)) return undefined;
       const entry = await ask('default', kind);
       const app = /^[\w.@+-]+\.desktop$/.test(entry) ? (await this.installedApps()).find((a) => path.basename(a.path) === entry) : undefined;
-      return app && !isDangerousApp(app.name) ? app.name : undefined;
+      return app && !isDangerousApp(app.name) ? app : undefined;
     } catch {
       return undefined;
     }
