@@ -2429,6 +2429,21 @@ function badPathShape(p: string, platform: Platform): string | undefined {
   return undefined;
 }
 
+/**
+ * Why Windows would make another file of this full path than its name says, or none: no drive in front (it is the current
+ * one's), a device (CON, NUL, COM1, with any ending), a dot or a space at the end of a part (dropped), a sign no name may have.
+ */
+export function badWinName(file: string): string | undefined {
+  if (!/^[a-z]:[\\/]/i.test(file)) return 'That is no whole path: it begins with a drive (C:\\…).';
+  const parts = file.slice(3).split(/[\\/]/).filter(Boolean);
+  const device = parts.find((n) => /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])\s*(\.|$)/i.test(n));
+  if (device) return `${quote(device, 40)} is a device on Windows, no file.`;
+  if (parts.some((n) => /[. ]$/.test(n))) return 'Windows leaves out a dot or a space at the end of a name, so that would be another file.';
+  // eslint-disable-next-line no-control-regex
+  if (parts.some((n) => /[<>:"|?*\u0000-\u001f]/.test(n))) return 'Windows takes no < > : " | ? * in a name.';
+  return undefined;
+}
+
 // ---- The actions ----
 
 export interface RunningApp {
@@ -6925,6 +6940,9 @@ export class SystemControl {
   private async cannotSaveAs(asked: string): Promise<string> {
     const p = this.platform === 'win' ? path.win32 : path.posix;
     const file = this.saveTarget(asked);
+    // Before anything looks for it: only to look for a file on a network share sends the person's login there.
+    const shape = badPathShape(asked.trim(), this.platform!) ?? badPathShape(file, this.platform!) ?? (this.platform === 'win' ? badWinName(file) : undefined);
+    if (shape) return `${shape.replace('are not opened', 'are not saved to')} Give another place or name (not ${quote(asked, 200)}).`;
     if (!p.isAbsolute(file) || /[/\\]$/.test(file)) return `give the whole path of the file to save, with its folder (not ${quote(asked, 200)}).`;
     if (outOfSight(file)) return `${quote(file, 200)} is a hidden file or in a hidden folder: save it with the app's own steps.`;
     if (!(await stat(p.dirname(file)).then((s) => s.isDirectory(), () => false))) return `there is no folder ${quote(p.dirname(file), 200)}.`;
