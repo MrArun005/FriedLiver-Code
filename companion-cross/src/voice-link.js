@@ -31,11 +31,13 @@ function current(dir = DIR) {
 }
 
 class VoiceLink {
-  constructor(onReply, dir = DIR, { ackMs = ACK_MS, heldMs = HELD_MS } = {}) {
+  constructor(onReply, dir = DIR, { ackMs = ACK_MS, heldMs = HELD_MS, onGone = () => {} } = {}) {
     this.onReply = onReply;
     this.dir = dir;
     this.ackMs = ackMs;
     this.heldMs = heldMs;
+    /** The window's side closed (not this one's): { pid, file }. */
+    this.onGone = onGone;
     this.socket = null;
     this.link = null;
     /** Whether the editor on this socket answers `got`: undefined until its `ready`, then what that said. */
@@ -94,7 +96,7 @@ class VoiceLink {
           else if (r.type !== 'got') this.onReply(r);
         }
       });
-      socket.on('close', () => { this.lostHold(link.address, socket); if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
+      socket.on('close', () => { this.lostHold(link.address, socket); if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); this.onGone({ pid: link.pid, file: path.join(this.dir, `voice-${link.pid}.json`) }); } });
     });
   }
 
@@ -107,9 +109,10 @@ class VoiceLink {
    * No FriedLiver window listens: start it with `open` (friedliver://open), leaving the one-time note that keeps its
    * Setup and Welcome pages and voice chats off screen (the editor's host/startHidden.ts; on Windows its window still
    * shows), and poll until it listens, up to `waitMs`. What is sent meanwhile is held, in order, and sent then.
+   * `behind`: it is started with no window at all (behind.js), and ends by itself some time after she is gone.
    * `done(ok)` says how it went; false drops what was held (and each line's deliver() answers false: 'start').
    */
-  startEditor(open, done = () => {}, { waitMs = 30_000, everyMs = 300, now = Date.now } = {}) {
+  startEditor(open, done = () => {}, { waitMs = 30_000, everyMs = 300, now = Date.now, behind = false } = {}) {
     if (this.startTimer) return true;
     this.held = [];
     this.heldDone = [];
@@ -118,7 +121,7 @@ class VoiceLink {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       const note = path.join(this.dir, START_HIDDEN_FILE);
       try { fs.rmSync(note, { force: true }); } catch { /* never write through a link left there */ }
-      fs.writeFileSync(note, JSON.stringify({ at: now() }), { mode: 0o600, flag: 'wx' });
+      fs.writeFileSync(note, JSON.stringify({ at: now(), ...(behind ? { behind: true } : {}) }), { mode: 0o600, flag: 'wx' });
     } catch { /* the editor then opens as usual */ }
     const began = now();
     this.startTimer = setInterval(async () => {

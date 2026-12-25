@@ -2,8 +2,8 @@
 import { existsSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { START_HIDDEN_FILE, takeStartHidden } from '../src/host/startHidden';
+import { describe, expect, it, vi } from 'vitest';
+import { LeftBehind, START_HIDDEN_FILE, takeStartHidden } from '../src/host/startHidden';
 
 const now = 1_766_000_000_000;
 const dir = () => mkdtempSync(path.join(os.tmpdir(), 'fl-hidden-'));
@@ -16,6 +16,38 @@ describe('started hidden by the Companion', () => {
     expect(await takeStartHidden(d, now)).toBe(true);
     expect(existsSync(path.join(d, START_HIDDEN_FILE))).toBe(false);
     expect(await takeStartHidden(d, now)).toBe(false);
+  });
+
+  it('knows a start with no window at all, and ends by itself only when Maya is gone, nothing runs and nobody saw it', async () => {
+    const d = dir();
+    note(d, JSON.stringify({ at: now, behind: true }));
+    expect(await takeStartHidden(d, now)).toBe('behind');
+    note(d, JSON.stringify({ at: now - 61_000, behind: true }));
+    expect(await takeStartHidden(d, now)).toBe(false);
+    vi.useFakeTimers();
+    try {
+      const is = { working: false, seen: false, ended: 0 };
+      const left = new LeftBehind({ working: () => is.working, seen: () => is.seen, end: () => void is.ended++ }, 1000);
+      left.linked(false);
+      vi.advanceTimersByTime(900);
+      left.linked(true);
+      vi.advanceTimersByTime(5000);
+      expect(is.ended).toBe(0); // she is there
+      is.working = true;
+      left.linked(false);
+      vi.advanceTimersByTime(3500);
+      expect(is.ended).toBe(0); // it works
+      is.working = false;
+      vi.advanceTimersByTime(1000);
+      expect(is.ended).toBe(1);
+      is.seen = true;
+      left.linked(false);
+      vi.advanceTimersByTime(5000);
+      expect(is.ended).toBe(1); // the person's own by now
+      left.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores, and removes, a note over a minute old, from the future, or not a time', async () => {

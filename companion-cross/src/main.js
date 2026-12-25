@@ -33,6 +33,7 @@ const switchKeys = require('./switch-shortcut');
 const setup = require('./setup');
 const island = require('./island');
 const feedback = require('./feedback');
+const behind = require('./behind');
 const ears = require('./ears');
 const { Keywords } = require('./keywords');
 const { Timing } = require('./timing');
@@ -331,7 +332,7 @@ function menuTemplate() {
       { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
         ...(VOICE.ok ? [{ label: 'Mute the Microphone', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         // "Stop" and "wait" without her name, while she speaks or a task runs (ears.js).
-        ...(VOICE.ok ? [{ label: 'Hear “Stop” While I Talk or Work', type: 'checkbox', checked: settings.stopByVoice !== false, click: (item) => { settings.stopByVoice = item.checked; saveSettings(); earsUpdate(); } }] : []),
+        ...(VOICE.ok ? [{ label: 'Hear “Stop” While I Talk or Work', type: 'checkbox', checked: settings.stopByVoice !== false, click: (item) => { settings.stopByVoice = item.checked; saveSettings(); earsUpdate(); } }, ...(behind.places().length ? [{ label: 'Keep FriedLiver Running Behind Me', type: 'checkbox', checked: settings.behind !== false, click: (item) => { settings.behind = item.checked; saveSettings(); if (item.checked) startBehind(); } }] : [])] : []),
         ...(WAKE ? [
         // Windows' own: dictation beside its wake grammar. On Linux whisper already hears everything as itself.
         ...(WIN_VOICE ? [{ label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } }] : []),
@@ -1112,7 +1113,7 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   echoUntil = echo;
   if (mayaOn() && settings.speakReplies !== false) mayaHost().warm();
   else if (settings.speakReplies !== false) mayaFetch();
-  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  voiceLinkReady();
   // No FriedLiver window listens: start it; what is said meanwhile goes once it listens.
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
@@ -1973,15 +1974,34 @@ function talkingTo() {
  * No FriedLiver window listens: start FriedLiver (its link), with the note that keeps its Setup and Welcome pages
  * and voice chats off screen. What is said meanwhile is held and sent once it listens (voice-link.js).
  */
+/**
+ * FriedLiver works behind her (behind.js): started with no window as soon as she is there, started again when it ends
+ * without having been closed. Only one that says it can be; the menu turns it off, then it starts at the first word.
+ */
+const behindNow = new behind.Behind({ restart: startBehind, say: (text, aloud) => { say(text, { sticky: true }); if (aloud) speakReply({ type: 'said', text }); } });
+const behindProgram = () => (settings.behind !== false && settings.setupDone ? behind.find() : null);
+function voiceLinkReady() {
+  voiceLink ||= new VoiceLink(voiceReply, undefined, { onGone: (link) => { if (behindProgram()) behindNow.gone(link); } });
+  return voiceLink;
+}
+/** With no window; resolves whether it listens. */
+async function startBehind() {
+  const program = behindProgram();
+  if (!program) return false;
+  if (await voiceLinkReady().connect()) return true;
+  if (voiceLink.starting) return false;
+  return new Promise((done) => { voiceLink.startEditor(() => behind.start(program), done, { behind: true }); });
+}
 function startEditorForVoice() {
-  return voiceLink.startEditor(() => shell.openExternal('friedliver://open'), (ok) => {
+  const program = behindProgram();
+  return voiceLink.startEditor(() => (program ? behind.start(program) : shell.openExternal('friedliver://open')), (ok) => {
     if (!ok) {
       if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
       say('FriedLiver did not start: open it, then try again.', { sticky: true });
       return;
     }
     if (voicePanel && voicePanel.isVisible()) { voiceNow.status = talkingTo(); voiceUpdate(); }
-  });
+  }, { behind: !!program });
 }
 /** Speak Replies (on unless turned off): the answer said aloud with Windows' own voice, never while the mic listens. */
 function speakReply(r) {
@@ -2082,6 +2102,7 @@ function spokeReply(aloud = true) {
 }
 function voiceReply(r) {
   if (notesReply(r)) return;
+  behindNow.heard(r);
   // A hold that the person did not ask for in words, or its end: kept, not told.
   if (r.type === 'held' && !r.lost && (r.quiet || (r.on ? probing : quietGo || probing) || (r.nothing && waitSays))) {
     if (!r.on) waitSays = '';
@@ -2218,7 +2239,7 @@ const TYPED_NOT_SENT = {
 async function voiceTypeHow(text) {
   const t = voice.clean(text);
   if (!t) return 'empty';
-  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  voiceLinkReady();
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return 'none'; }
   const id = voiceLink.newId();
   const delivered = voiceLink.deliverHow(voice.wire.typed(t, id), id);
@@ -2422,7 +2443,7 @@ async function islandStop() {
   workingSince = 0;
   islandAck = null;
   islandUpdate();
-  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  voiceLinkReady();
   // The editor's own stop: every task voice started stops, and anything queued behind it is dropped. In the windows talked
   // to before too: another one may have come to the front since (connect goes to that one).
   if (!voiceLink.stopAll() && (await voiceLink.connect())) voiceLink.send(voice.wire.stop());
@@ -2675,7 +2696,7 @@ function notesSoFar() {
 }
 
 async function askForNotes(call, partial) {
-  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  voiceLinkReady();
   if (!(await voiceLink.connect())) {
     if (!partial) {
       writeNotesFile(call, null, "FriedLiver wasn't open: the notes will be made when it is. The transcript is below.");
@@ -2720,7 +2741,7 @@ function notesReply(r) {
 async function retryPendingNotes() {
   const waiting = pendingNotes.all().filter((c) => Date.now() - (notesAsked.get(c.id) || 0) > 10 * 60_000);
   if (!waiting.length) return;
-  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  voiceLinkReady();
   if (!(await voiceLink.connect())) return;
   for (const call of waiting) {
     if (!fs.existsSync(call.path)) { pendingNotes.done(call.id); continue; } // you deleted it: nothing to fill in
@@ -3053,6 +3074,7 @@ if (!single) {
     if (VOICE.ok) { whisper.watchCpu(); setTimeout(wakeListen, 1500); setInterval(earsUpdate, 250); }
     // Linux: the autostart entry follows the AppImage when it was moved or updated (autostart-linux.js).
     if (process.platform === 'linux' && settings.openAtLogin) autostartLinux.setOpenAtLogin(true);
+    setTimeout(startBehind, 3000);
     setTimeout(showIsland, 1200);
     screen.on('display-metrics-changed', placeIsland);
     screen.on('display-added', placeIsland);
@@ -3075,7 +3097,7 @@ if (!single) {
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); earsMic?.dispose(); linuxMicNow?.dispose(); notesNow.helper?.stop(); linuxNotesMic?.dispose(); voiceLink?.close(); mayaNow?.stop(); });
+  app.on('will-quit', () => { behindNow.stop(); globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); earsMic?.dispose(); linuxMicNow?.dispose(); notesNow.helper?.stop(); linuxNotesMic?.dispose(); voiceLink?.close(); mayaNow?.stop(); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.

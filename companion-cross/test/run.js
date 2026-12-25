@@ -1177,6 +1177,7 @@ require('./voice-twice.js').catch((err) => { console.error(err); process.exitCod
 // Maya never hears herself: her voice is silence to every listener while she speaks.
 require('./first-time.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./keywords.js').catch((err) => { console.error(err); process.exitCode = 1; });
+require('./behind.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./ears.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./her-voice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // A failure is said in plain words, never silent (a Linux run): the model download, whisper failing twice, a

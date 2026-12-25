@@ -60,7 +60,7 @@ import { feedbackUrl, fromHistory } from './shared/feedback';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
-import { takeStartHidden } from './host/startHidden';
+import { LeftBehind, takeStartHidden } from './host/startHidden';
 import { StepLog } from './host/stepLog';
 import { voiceModel } from './shared/voiceModel';
 import { voiceModeOf } from './shared/likeAPerson';
@@ -249,6 +249,8 @@ export class Controller {
   private mayaButton?: MayaButton;
   /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
   private startedHidden = false;
+  /** Started with no window at all: ends by itself once she is gone (host/startHidden.ts). */
+  private leftBehind: LeftBehind | undefined;
   /** The Live panel: pages and drawings agents write, played back line by line (liveWrite.ts). */
   private liveView?: LiveView;
   private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
@@ -746,7 +748,17 @@ export class Controller {
     // and voice chats stay in the background until the person brings the window forward.
     const hidden = context.extensionMode === vscode.ExtensionMode.Test ? Promise.resolve(false) : takeStartHidden(path.join(os.homedir(), '.friedliver', 'companion'));
     void hidden.then((h) => {
-      this.startedHidden = h;
+      this.startedHidden = !!h;
+      if (h === 'behind') {
+        const left = new LeftBehind({
+          working: () => !!this.core?.snapshot.chats.some((c) => c.busy),
+          seen: () => !this.startedHidden,
+          end: () => void vscode.commands.executeCommand('workbench.action.quit'),
+        });
+        this.leftBehind = left;
+        context.subscriptions.push(left);
+        left.linked(false); // until she connects
+      }
       if (h) this.log.info('Started hidden by the Companion: no pages open until the window is brought forward.');
     });
     context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && (this.startedHidden = false)));
@@ -2814,6 +2826,7 @@ export class Controller {
       state: () => run.state,
       linked: (open) => {
         this.mayaLinked.fire();
+        this.leftBehind?.linked(open > 0);
         if (!open) run.left();
       },
     });

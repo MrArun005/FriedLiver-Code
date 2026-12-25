@@ -1,0 +1,155 @@
+Only in b: dev
+diff --git a/src/vs/platform/environment/common/argv.ts b/src/vs/platform/environment/common/argv.ts
+--- a/src/vs/platform/environment/common/argv.ts
++++ b/src/vs/platform/environment/common/argv.ts
+@@ -110,6 +110,7 @@
+ 	'open-url'?: boolean;
+ 	'skip-release-notes'?: boolean;
+ 	'skip-welcome'?: boolean;
++	'behind-maya'?: boolean;
+ 	'disable-telemetry'?: boolean;
+ 	'telemetry-level'?: string;
+ 	'export-default-configuration'?: string;
+diff --git a/src/vs/platform/environment/node/argv.ts b/src/vs/platform/environment/node/argv.ts
+--- a/src/vs/platform/environment/node/argv.ts
++++ b/src/vs/platform/environment/node/argv.ts
+@@ -185,6 +185,7 @@
+ 	'logExtensionHostCommunication': { type: 'boolean' },
+ 	'skip-release-notes': { type: 'boolean' },
+ 	'skip-welcome': { type: 'boolean' },
++	'behind-maya': { type: 'boolean' },
+ 	'disable-telemetry': { type: 'boolean' },
+ 	'telemetry-level': { type: 'string' },
+ 	'disable-updates': { type: 'boolean' },
+diff --git a/src/vs/platform/launch/electron-main/launchMainService.ts b/src/vs/platform/launch/electron-main/launchMainService.ts
+--- a/src/vs/platform/launch/electron-main/launchMainService.ts
++++ b/src/vs/platform/launch/electron-main/launchMainService.ts
+@@ -138,6 +138,17 @@
+ 			forceTempProfile: args['profile-temp']
+ 		};
+ 
++		// FriedLiver: a second start behind Maya finds it running already: nothing to open. Any other start without files
++		// shows what worked behind her, instead of one more window beside it.
++		if (args['behind-maya'] && this.windowsMainService.getWindowCount() > 0) {
++			return;
++		}
++		const behind = this.windowsMainService.getWindows().filter(window => window.isBehind);
++		if (behind.length && !args._.length && !args['folder-uri'] && !args['file-uri'] && !args['new-window'] && !args.extensionDevelopmentPath) {
++			behind.forEach(window => window.focus());
++			return;
++		}
++
+ 		// Special case extension development
+ 		if (args.extensionDevelopmentPath) {
+ 			await this.windowsMainService.openExtensionDevelopmentHostWindow(args.extensionDevelopmentPath, baseConfig);
+diff --git a/src/vs/platform/window/electron-main/window.ts b/src/vs/platform/window/electron-main/window.ts
+--- a/src/vs/platform/window/electron-main/window.ts
++++ b/src/vs/platform/window/electron-main/window.ts
+@@ -69,6 +69,9 @@
+ 	readonly isExtensionDevelopmentHost: boolean;
+ 	readonly isExtensionTestHost: boolean;
+ 
++	/** FriedLiver: it works behind Maya and is not shown (windowImpl.ts `behind`). */
++	readonly isBehind?: boolean;
++
+ 	readonly isReady: boolean;
+ 	ready(): Promise<ICodeWindow>;
+ 	setReady(): void;
+diff --git a/src/vs/platform/windows/electron-main/windowImpl.ts b/src/vs/platform/windows/electron-main/windowImpl.ts
+--- a/src/vs/platform/windows/electron-main/windowImpl.ts
++++ b/src/vs/platform/windows/electron-main/windowImpl.ts
+@@ -54,6 +54,8 @@
+ 	readonly extensionDevelopmentPath?: string[];
+ 	readonly isExtensionTestHost?: boolean;
+ 	readonly isSessionsWindow?: boolean;
++	/** FriedLiver: opened by a start behind Maya. */
++	readonly behind?: boolean;
+ }
+ 
+ interface ITouchBarSegment extends electron.SegmentedControlSegment {
+@@ -180,6 +182,16 @@
+ 
+ 	private hasWindowControlOverlay = false;
+ 
++	/**
++	 * FriedLiver: started by Maya, the Companion, to work behind her (`--behind-maya`): this window is there and works, and
++	 * is not shown, on no screen and in no taskbar, until somebody asks for it (a later start of the app, a link, a dialog's
++	 * focus). `maximize`: it is shown as large as it was left.
++	 */
++	protected behind: { maximize?: boolean } | undefined;
++	get isBehind(): boolean { return !!this.behind; }
++	/** Shows a window that worked behind Maya; false while it is still starting: nobody can have asked for it yet. */
++	protected leaveBehind(): boolean { return true; }
++
+ 	protected _win: electron.BrowserWindow | null = null;
+ 	get win() { return this._win; }
+ 	protected setWin(win: electron.BrowserWindow, options?: BrowserWindowConstructorOptions): void {
+@@ -335,6 +347,11 @@
+ 			}
+ 		}
+ 
++		if (this.behind) {
++			this.behind.maximize = state.mode === WindowMode.Maximized || state.mode === WindowMode.Fullscreen;
++			return;
++		}
++
+ 		if (state.mode === WindowMode.Maximized || state.mode === WindowMode.Fullscreen) {
+ 
+ 			// this call may or may not show the window, depends
+@@ -467,6 +484,10 @@
+ 			return;
+ 		}
+ 
++		if (this.behind && !this.leaveBehind()) {
++			return;
++		}
++
+ 		if (win.isMinimized()) {
+ 			win.restore();
+ 		}
+@@ -791,6 +812,12 @@
+ 			}
+ 			this._iconPath = iconPath ? URI.file(iconPath) : undefined;
+ 
++			// Not on the Mac: there the whole app is started hidden (the Companion's VoiceLinkClient).
++			if (config.behind && !isMacintosh) {
++				this.behind = {};
++				options.show = false;
++			}
++
+ 			// Create the browser window
+ 			mark('code/willCreateCodeBrowserWindow');
+ 			this._win = new electron.BrowserWindow(options);
+@@ -835,6 +862,19 @@
+ 		this.registerListeners();
+ 	}
+ 
++	protected override leaveBehind(): boolean {
++		if (!this.isReady) {
++			return false;
++		}
++		const { maximize } = this.behind ?? {};
++		this.behind = undefined;
++		if (maximize) {
++			this._win.maximize();
++		}
++		this._win.show();
++		return true;
++	}
++
+ 	private readyState = ReadyState.NONE;
+ 
+ 	setReady(): void {
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -1625,7 +1625,8 @@
+ 				state,
+ 				extensionDevelopmentPath: configuration.extensionDevelopmentPath,
+ 				isExtensionTestHost: !!configuration.extensionTestsPath,
+-				isSessionsWindow: configuration.isSessionsWindow
++				isSessionsWindow: configuration.isSessionsWindow,
++				behind: configuration.isInitialStartup && !!this.environmentMainService.args['behind-maya']
+ 			});
+ 			mark('code/didCreateCodeWindow');
+ 

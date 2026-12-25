@@ -1,0 +1,93 @@
+// FriedLiver behind Maya (src/behind.js): found only where an installer puts it and when it says it can, started with no
+// window, started again when it ends by itself and not when it is closed, and what was under way is said, never redone.
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { EventEmitter } = require('events');
+const b = require('../src/behind.js');
+const { VoiceLink, START_HIDDEN_FILE } = require('../src/voice-link.js');
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+module.exports = (async () => {
+  assert.deepStrictEqual(b.places('win32', { LOCALAPPDATA: 'C:\\U\\Local', ProgramFiles: 'C:\\PF' }), ['C:\\U\\Local\\Programs\\FriedLiver\\FriedLiver.exe', 'C:\\PF\\FriedLiver\\FriedLiver.exe']);
+  assert.deepStrictEqual(b.places('darwin', {}), []);
+  const can = (o) => ({ list: ['/a/friedliver', '/b/friedliver'], read: (f) => { if (!o[f.split(path.sep).join('/')]) throw new Error('none'); return JSON.stringify(o[f.split(path.sep).join('/')]); } });
+  const pkg = (d) => `/${d}/resources/app/extensions/friedliver-agents/package.json`;
+  assert.strictEqual(b.find(can({ [pkg('a')]: { version: '0.1.1' }, [pkg('b')]: { behindMaya: true } })), '/b/friedliver');
+  assert.strictEqual(b.find(can({ [pkg('a')]: { version: '0.1.1' } })), null, 'an older one would open a window');
+  assert.strictEqual(require('../../extensions/friedliver-agents/package.json').behindMaya, true, 'this one can');
+
+  const ran = [];
+  await b.start('/b/friedliver', { env: { HOME: '/h', ELECTRON_RUN_AS_NODE: '1', VSCODE_PID: '4' }, run: (...a) => { ran.push(a); const c = new EventEmitter(); c.unref = () => ran.push('left alone'); setImmediate(() => c.emit('spawn')); return c; } });
+  assert.deepStrictEqual([ran[0][0], ran[0][1], ran[0][2].detached, ran[0][2].env, ran[1]], ['/b/friedliver', ['--behind-maya'], true, { HOME: '/h' }, 'left alone']);
+  await assert.rejects(b.start('/none', { run: () => { const c = new EventEmitter(); setImmediate(() => c.emit('error', new Error('ENOENT'))); return c; } }), /ENOENT/);
+
+  assert.strictEqual(b.whyEnded({ pid: 1, file: 'x' }, { alive: () => true }), null);
+  assert.strictEqual(b.whyEnded({ pid: 1, file: 'x' }, { alive: () => false, there: () => true }), 'crashed');
+  assert.strictEqual(b.whyEnded({ pid: 1, file: 'x' }, { alive: () => false, there: () => false }), 'closed');
+
+  let how = 'crashed', starts = 0, ok = true, now = 0;
+  const said = [];
+  const w = new b.Behind({ restart: async () => { starts++; return ok; }, ended: () => how, say: (text, aloud) => said.push([text, !!aloud]), now: () => now, lookMs: 5 });
+  const goes = async () => { w.gone({ pid: 1 }); w.gone({ pid: 1 }); await tick(20); };
+  w.heard({ type: 'started', text: 'Email the report to Dana' });
+  w.heard({ type: 'sent', text: 'and copy Lee' });
+  await goes();
+  assert.strictEqual(starts, 1, 'once');
+  assert.deepStrictEqual(said.pop(), ['FriedLiver stopped unexpectedly. It runs again. You had asked: “Email the report to Dana” and 1 more. I don’t know how much of it was done, and I did not start it again.', true]);
+  w.heard({ type: 'started', text: 'x' });
+  w.heard({ type: 'stopped', working: true });
+  w.heard({ type: 'done' });
+  await goes();
+  assert.deepStrictEqual(said.pop(), ['FriedLiver stopped unexpectedly. It runs again.', false], 'nothing under way: shown, not said');
+  how = 'closed';
+  await goes();
+  how = null;
+  await goes();
+  assert.deepStrictEqual([starts, said.length], [2, 0], 'closed by the person, or only loaded anew: nothing');
+  how = 'crashed';
+  ok = false;
+  await goes();
+  assert.match(said.pop()[0], /did not start again/);
+  await goes();
+  assert.strictEqual(starts, 3, 'not for ever');
+  assert.match(said.pop()[0], /keeps stopping/);
+  now = b.AGAIN_MS + 1;
+  await goes();
+  assert.strictEqual(starts, 4);
+
+  // The link tells when the window's side goes, not when she closes it herself; and the note says that no window shows.
+  if (process.platform !== 'win32') {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'behind-'));
+    const gone = [];
+    const address = path.join(dir, 'voice-1.sock');
+    let last;
+    const server = require('net').createServer((s) => { last = s; s.on('error', () => {}); s.resume(); });
+    await new Promise((r) => server.listen(address, r));
+    const file = path.join(dir, `voice-${process.pid}.json`);
+    const link = new VoiceLink(() => {}, dir, { onGone: (l) => gone.push(l) });
+    const started = new Promise((r) => link.startEditor(() => {
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, START_HIDDEN_FILE), 'utf8')).behind, true);
+      fs.writeFileSync(file, JSON.stringify({ version: 1, pid: process.pid, address, token: 'a'.repeat(32), focusedAt: 1 }));
+    }, r, { everyMs: 10, waitMs: 3000, behind: true }));
+    assert.strictEqual(await started, true);
+    await tick(20);
+    last.destroy();
+    await tick(30);
+    assert.deepStrictEqual(gone, [{ pid: process.pid, file }]);
+    await link.connect();
+    link.close();
+    await tick(30);
+    assert.strictEqual(gone.length, 1);
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // main.js: only through the menu's own switch, and never a request again.
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(mainJs.includes('settings.behind !== false && settings.setupDone ? behind.find() : null'));
+  assert.ok(mainJs.includes('behindNow.heard(r);') && mainJs.includes('setTimeout(startBehind, 3000);'));
+  console.log('FriedLiver behind Maya: ok');
+})();

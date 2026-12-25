@@ -422,7 +422,7 @@ module.exports = (async () => {
     const sent = [], said = [];
     const ctx = {
       setTimeout, clearTimeout, Date, String, GO_MS: 30000, SENT_WAIT_MS: 15000, runningAt: Date.now(), stopTelling: null, speakingUntil: 0, lastSentWords: null, workingSince: 0, islandAck: null, agents: [], saidLately: [], lastReplyAsked: false,
-      voiceNow: { utterance: null, sent: [] }, recent: { add: nothing }, timing: { stopping: nothing, mark: nothing, stopped: nothing }, hush: nothing, herVoice: () => false, listenOnInTalk: nothing, islandUpdate: nothing, earsUpdate: nothing, controlEnds: nothing, notesReply: () => false,
+      voiceNow: { utterance: null, sent: [] }, recent: { add: nothing }, timing: { stopping: nothing, mark: nothing, stopped: nothing }, behindNow: { heard: nothing }, hush: nothing, herVoice: () => false, listenOnInTalk: nothing, islandUpdate: nothing, earsUpdate: nothing, controlEnds: nothing, notesReply: () => false,
       island: { stillWorking: () => true, tasksNow: () => ({ working: 1 }), ackAfter: () => null, workingAfter: () => 1 }, whisper: { remember: () => [] }, followUpCheck: { asks: () => false }, voicePanel: null, voice,
       say: nothing, speakReply: (r) => { const w = voice.spokenReply(r); if (w) said.push(w); },
       voiceLink: { open: true, starting: false, holdAll: (q) => (sent.push(q ? 'hold?' : 'hold'), ctx.there), goAll: (q) => (sent.push(q ? 'go?' : 'go'), ctx.there), stopAll: () => sent.push('stop') },
