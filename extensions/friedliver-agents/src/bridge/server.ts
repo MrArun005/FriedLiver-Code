@@ -5,7 +5,7 @@
 // the call against the user's setting, asks the user when it should, and does
 // the work.
 import net from 'node:net';
-import { OMIT_ENV, handle, progress, toolAnswer, toolReply, type ToolResult } from './mcp';
+import { APP_TOOLS_ENV, OMIT_ENV, handle, progress, toolAnswer, toolReply, type ToolResult } from './mcp';
 import { BRIDGE_ENV, BRIDGE_LIMITS, TOKEN_ENV, encodeRequest, type BridgeCall, type BridgeResponse } from './protocol';
 
 /** While an answer is pending, a progress note this often keeps clients that time out idle tools waiting. */
@@ -100,7 +100,7 @@ function onLine(line: string): void {
   }
   // Batches are from older protocol versions; each message is answered on its own line.
   for (const message of Array.isArray(raw) ? raw : [raw]) {
-    const handled = handle(message, false, omit);
+    const handled = handle(message, false, omit, process.env[APP_TOOLS_ENV] === '1');
     if (!handled) continue;
     if ('reply' in handled) write(handled.reply);
     else void run(handled.call, handled.args, handled.progressToken).then((r) => write(toolReply(handled.id, r)));

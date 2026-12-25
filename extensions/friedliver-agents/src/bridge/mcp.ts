@@ -678,7 +678,6 @@ export function toolsFor(omit: readonly string[] = [], external = false): (typeo
   return tools;
 }
 
-/** One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools. */
 interface JsonSchema {
   properties?: Record<string, { type?: string; enum?: readonly unknown[]; pattern?: string; minimum?: number; maximum?: number; maxLength?: number }>;
   required?: readonly string[];
@@ -709,7 +708,27 @@ export function schemaProblems(schema: JsonSchema, args: Record<string, unknown>
   return out.slice(0, 4);
 }
 
-export function handle(raw: unknown, external = false, omit: readonly string[] = []): Handled {
+/** What a tools server is told in its environment when its session gets the app tools at once (withAppTools). */
+export const APP_TOOLS_ENV = 'FRIEDLIVER_APP_TOOLS_FIRST';
+/** The tools nearly every task in an app begins and goes on with. */
+const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
+const loaded = new WeakMap<object, (typeof TOOLS)[number][]>();
+/**
+ * Claude keeps an MCP server's tools out of its prompt and searches for them first (an answer of the model, about a second,
+ * before anything happens). In a chat that works in apps the main ones are marked to be there from the start; the
+ * mark is Claude's own, and other clients leave it alone.
+ */
+export function withAppTools(tools: (typeof TOOLS)[number][]): (typeof TOOLS)[number][] {
+  let out = loaded.get(tools);
+  if (!out) loaded.set(tools, (out = tools.map((t) => (APP_TOOLS.has(t.name) ? { ...t, _meta: { 'anthropic/alwaysLoad': true } } : t))));
+  return out;
+}
+
+/**
+ * One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools,
+ * `appTools`: the session works in apps (withAppTools).
+ */
+export function handle(raw: unknown, external = false, omit: readonly string[] = [], appTools = false): Handled {
   const tools = toolsFor(omit, external);
   if (!isObj(raw)) return null;
   const m = raw as Message;
@@ -732,7 +751,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
     case 'ping':
       return { reply: result(id, {}) };
     case 'tools/list':
-      return { reply: result(id, { tools }) };
+      return { reply: result(id, { tools: appTools && !external ? withAppTools(tools) : tools }) };
     case 'tools/call': {
       const name = params.name;
       const tool = tools.find((t) => t.name === name);

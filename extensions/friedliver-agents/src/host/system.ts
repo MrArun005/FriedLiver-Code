@@ -2790,6 +2790,8 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 }
 
 /** The window a step was for is closed (ui(): "window-gone"). */
+/** Spreadsheet programs, by the names their windows go by. */
+const SHEETS = /\b(excel|numbers|gnumeric|calc)\b/i;
 class WindowGone extends Error {}
 /** Why a step that cannot be taken back is refused without a card: nobody could know what they allow. */
 const unreadable = (what: string): string =>
@@ -6628,8 +6630,21 @@ export class SystemControl {
         this.authority.allow(now, 'plan');
         return '';
       };
+      /** The window the plan was made for closed while a step was checked (Save, in a Save box). */
+      const at: { closed?: true } = {};
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done${still.length ? `; ${stillWords()}` : ''})` : ''}: ${why}`;
+        // A check of a step that was done: whatever comes of it, the step is told as done, never thrown as "Nothing was done".
+        const look = async (after: string, check: () => Promise<string>): Promise<string> => {
+          const failed = await check().catch((err: unknown) => {
+            if (signal.aborted || this.halted || wasCutOff(err) || err instanceof NotAuthorized) throw err;
+            return `its window could not be read to check it (${plain(err instanceof Error ? err.message : String(err), 200)}).`;
+          });
+          if (failed) return failed === SETTLED ? failed : `${after}${failed}`;
+          // What comes next was meant for the window that closed: not done in another one of the app unseen.
+          const left = at.closed ? call.steps.findIndex((s, n) => n > i && s.do !== 'wait') : -1;
+          return left < 0 ? '' : `${after}the window it was in closed, and ${app.name} shows what step ${i + 1} expects. Step ${left + 1} was meant for the window that closed, so it was not done.`;
+        };
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
         if (step.do === 'wait') {
@@ -6641,13 +6656,13 @@ export class SystemControl {
           }
           const next = call.steps.slice(i + 1).find((s) => s.do !== 'wait');
           const t = Date.now();
-          const missed = await this.waitStep(app, step, signal, next?.do === 'keys' || next?.do === 'type');
+          const missed = await look('', () => this.waitStep(app, step, signal, next?.do === 'keys' || next?.do === 'type', at));
           if (missed === SETTLED) {
             settledAt = i;
             early.push(`the wait of step ${i + 1} ended after ${((Date.now() - t) / 1000).toFixed(1)} s of ${step.ms / 1000}, as the window had changed and held still`);
             continue;
           }
-          if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
+          if (missed) return `${stop(at.closed && missed.startsWith('the window it was in closed') ? missed : `waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
           continue;
         }
         // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
@@ -6659,8 +6674,8 @@ export class SystemControl {
           try {
             const said = await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
             looked(said, i);
-            const failed = step.expect ? await this.check(app, step.expect, signal) : '';
-            if (failed) return `${stop(`after “${card.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
+            const failed = step.expect ? await look(`after “${card.text}”, `, () => this.check(app, step.expect!, signal, at)) : '';
+            if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
             continue;
           } catch (err) {
             // Neither of these did anything: the control changed, or is not there (yet).
@@ -6722,8 +6737,8 @@ export class SystemControl {
           return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
         }
         if (step.expect) {
-          const failed = await this.check(app, step.expect, signal);
-          if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
+          const failed = await look(`after “${p.text}”, `, () => this.check(app, step.expect!, signal, at));
+          if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
         }
       }
       const plan = this.planApp.getStore();
@@ -6735,7 +6750,10 @@ export class SystemControl {
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
       const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
+      // A sheet keeps what is typed in a cell only once it is left: saved before that, the file lacks the last one (Gnumeric).
+      const last = call.steps.findLast((s) => s.do !== 'wait');
+      const open = last?.do === 'type' && SHEETS.test(app.name) && !/\s$/.test(last.text) ? ' If the last text went into a cell, that cell is still open: press Return before you save or go on, or it is lost.' : '';
+      return `Done: all ${call.steps.length} steps in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -6785,7 +6803,7 @@ export class SystemControl {
    * `expect`, until the window shows it or `ms` runs out ('' once it does, else what is wrong); without, `ms`, or on Linux
    * until the window has changed and holds still (SETTLED). Stopped at once by `signal`.
    */
-  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal, beforeInput = false): Promise<string> {
+  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal, beforeInput = false, at?: { closed?: true }): Promise<string> {
     // A Stop, Esc twice or the person taking over ends the wait, and with it the plan: what comes after is not run
     // on its own once app control resumes (as a step that was acting would be cut off: guarded).
     const halt = () => new Error(`${this.halted ?? 'Stopped.'} The plan was waiting; nothing more was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`);
@@ -6815,14 +6833,14 @@ export class SystemControl {
     }
     let last = '';
     for (let tries = 0; Date.now() < deadline; tries++) {
-      last = await this.checkOnce(app, step.expect, both).catch((err: unknown) => {
+      last = await this.checkOnce(app, step.expect, both, at).catch((err: unknown) => {
         throw both.aborted ? reason() : err;
       });
       if (!last) return '';
       await pause(Math.min(lookAgainMs(tries), deadline - Date.now()));
     }
     if (both.aborted) throw reason();
-    return last || (await this.checkOnce(app, step.expect, both));
+    return last || (await this.checkOnce(app, step.expect, both, at));
   }
 
   /**
@@ -6848,10 +6866,10 @@ export class SystemControl {
   }
 
   /** What a plan's check found wrong, or '' when the window shows what it should. */
-  private async check(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
+  private async check(app: RunningApp, want: PlanCheck, signal: AbortSignal, at?: { closed?: true }): Promise<string> {
     // A moment for the window to catch up, a few times: a check is of where the window settles.
     for (let tries = 0, waited = 0; ; tries++) {
-      const last = await this.checkOnce(app, want, signal);
+      const last = await this.checkOnce(app, want, signal, at);
       if (!last || waited >= PLAN_CHECK_MS) return last;
       const wait = lookAgainMs(tries);
       waited += wait;
@@ -6859,10 +6877,17 @@ export class SystemControl {
     }
   }
 
-  /** One look at the window for a check: '' when it shows what it should, else what is wrong. */
-  private async checkOnce(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
+  /** One look at the window for a check: '' when it shows what it should, else what is wrong. `at.closed`: it was gone, and the app's next one was looked at. */
+  private async checkOnce(app: RunningApp, want: PlanCheck, signal: AbortSignal, at?: { closed?: true }): Promise<string> {
     const args = ['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)];
-    const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
+    const look = () => this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
+    // The step before closed the window it was in, a moment after it was done (Save, in a Save box; seen between two
+    // looks of one check): that is what it did, and the app's next one is looked at.
+    const v = await look().catch((err: unknown) => {
+      if (!at || !(err instanceof WindowGone)) throw err;
+      at.closed = true;
+      return look();
+    });
     const nodes = tidyNodes(v.nodes ?? []);
     const title = plain(v.title ?? '', 200);
     if (want.title !== undefined && !title.includes(want.title)) return `the window's title is “${title}”, not one with “${want.title}”.`;
