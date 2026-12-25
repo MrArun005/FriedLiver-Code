@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { SIGN_IN_TEXT, type AccountCard, type AccountsView, type CliLine, type CliWhat, type DefaultKey, type KeyView, type LineKey, type MethodView, type VendorKey } from '../shared/accounts';
 import { AGENT_EXAMPLE, AGENT_GLYPHS, EMPTY_DRAFT, idFromName, looksSecret, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors, type EnvRow } from '../shared/agentForm';
 import { age, setCustomAgents, type AgentKey } from '../shared/model';
-import type { SessionOption } from '../shared/session';
+import { fullAutoMeans, type SessionOption } from '../shared/session';
 import { NEVER_ALWAYS, SYSTEM_TOOLS, SYSTEM_WORDS, unsupportedOn, type SystemSettingsView } from '../shared/system';
 import { RESEARCH_MODES, RESEARCH_WORDS, type ResearchView } from '../shared/research';
 import { Glyph, Icon, Popover, send } from './common';
@@ -151,7 +151,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
           <h3>Hands-free: say it, it is done</h3>
           <Switch label="Hands-free: say it, it is done" on={on && !!s.handsFree} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'handsFree', value })} />
         </div>
-        <p class="hint">One Allow, here or by saying “Maya, allow always”: then what you ask is done without an Allow at each step. Paying, deleting or overwriting, apps that hold secrets, steps you never asked for and reading the clipboard still ask.</p>
+        <p class="hint">One Allow, here or by saying “Maya, allow always”: then what you ask is done without an Allow at each step. Paying, deleting or overwriting, apps that hold secrets, steps you never asked for and reading the clipboard still ask. Chats that run on Full auto ask only for what is said under “Chats in Full auto” below.</p>
       </div>
       <div class="acct-block">
         <h3>Actions agents may ask for</h3>
@@ -233,7 +233,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
           <h3>Chats in Full auto may use your computer without asking</h3>
           <Switch label="Chats in Full auto may use your computer without asking" on={on && s.fullAutoAllowed} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'fullAutoAllowed', value })} />
         </div>
-        <p class="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. Reading the clipboard, window screenshots and terminal-like apps always ask.</p>
+        <p class="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. On: {fullAutoMeans(true)}</p>
         <p class="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log

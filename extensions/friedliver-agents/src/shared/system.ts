@@ -284,8 +284,9 @@ export const HANDS_FREE_CONFIRM = {
     '• App control works as Do it: apps, web pages, windows, the volume, notifications, copying text and pictures of the screen.',
     '• A step that needs the mouse and keys while you work waits until you pause, then runs.',
     '• Chats you start by voice run on Full auto. By default (Voice: Mode "Like a person") they work only on the screen, where you can watch; with Voice: Mode "Agent" they edit files and run commands without asking. Full auto\'s limits still ask before downloads, installs and reaching your local network.',
+    '• While “Chats in Full auto may use your computer without asking” is on, those chats ask only for what the next lines say in brackets. They send messages and mail, post, share, give access and install with nobody asked. A message can reach the wrong person, and a page can trick the agent into sending one; what was sent cannot be called back. You see it afterwards in the chat.',
     '',
-    'Still asked every time, on screen: paying or buying, deleting or overwriting, apps that hold secrets, steps you never asked for, and the step after you take over the mouse. Passwords are never typed. A spoken "yes" never approves anything.',
+    'Still asked every time, on screen: paying or buying, deleting or overwriting, apps that hold secrets, steps you never asked for, and the step after you take over the mouse. (Full auto: spending money, deleting or losing work, creating an account, filling in a one-time code, and what FriedLiver can\'t read.) Passwords are never typed. A spoken "yes" never approves anything.',
   ].join('\n'),
   button: 'Turn On Hands-Free',
 } as const;

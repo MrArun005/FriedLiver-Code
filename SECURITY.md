@@ -121,6 +121,20 @@ vendors' own permission settings as part of your setup.
   Full auto. FriedLiver still asks for commands in folders outside the
   workspace and for plans (and other mode switches) that reach it, but the
   agent's own full-access mode means the agent itself may not ask at all.
+- **What Full auto asks for** (the owner, 2026-12-25; a chat on Full auto with
+  `friedliver.system.fullAutoAllowed` on, and no other): only what spends money,
+  deletes something or loses work, creates an account or fills in a one-time
+  code, and what FriedLiver cannot read. One function decides which it is, from
+  what FriedLiver sees and never from what the agent says
+  (`src/shared/fullAuto.ts`, `src/host/commandKind.ts`). Sending, posting,
+  sharing, giving access, settings, installs, downloads and commands go ahead
+  with nobody asked, by an approval of their own kind (`by: 'full-auto'`), and
+  the chat and the action history say afterwards what went to whom. **What that
+  costs:** a message can reach the wrong person, a page or a mail can trick the
+  agent into sending one, and it cannot be called back. "Don't send it" in the
+  person's latest words is kept: the step is refused. A one-time code is shown,
+  logged and kept nowhere; a password is never filled. The points below that
+  say "in every mode" hold for every other chat.
 - **The browser: money, sending, deleting for good and passwords always ask**
   (FL-39). Agents' clicks and typing in FriedLiver's built-in browser go through
   on Full auto, except these, which ask every time in every mode (Manual,

@@ -293,7 +293,7 @@ it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from yo
 | A web page's button with a vague name ("Continue") or none | asked every time | done (owner, 2026-12-15: a page that hides a payment behind such a button is not caught) |
 
 The card says why it stopped ("This spends money: you decide."). Nothing passes money or caution: not
-"Do it", "this chat", "Always allow" or Full auto (which never covers these tools). In "Do it", what went
+"Do it", "this chat" or "Always allow". Full auto has a rule of its own (the next section). In "Do it", what went
 ahead shows in the chat marked "Do it", and `system_ui_read` starts with FriedLiver's standing instructions
 for the agent: finish the task, stop at the last button before paying and say the price, never type a
 password, save a result as a copy and say where.
@@ -783,7 +783,7 @@ its own program file. Of another window of the app its title and size are compar
 
 - `friedliver.system.enabled` (on): all of it.
 - `friedliver.system.tools`: each tool on or off.
-- `friedliver.system.fullAutoAllowed` (on): Full auto chats act without asking (not for the always-asked kinds), and inside apps work as Do it whatever App control says.
+- `friedliver.system.fullAutoAllowed` (on): Full auto chats act without asking but for money, deleting, creating an account and one-time codes (see "What Full auto asks for"). Off: they ask as any other chat.
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 - `friedliver.system.autoResume` ("auto") and `friedliver.system.resumeAfterSeconds` (2): after a take-over in
@@ -1061,11 +1061,34 @@ Companion's window driven through UI Automation on Windows: `companion-win-setup
 
 ![Try it](screenshots/app-control/setup-try-dark.png)
 
+## What Full auto asks for
+
+The owner, 2026-12-25: "On full auto only for money delete create should get cards and for nothing else"; create is
+"creating an account or filling otps"; for messages and giving access "no cards for either". This holds for a chat on Full
+auto while `friedliver.system.fullAutoAllowed` is on. Every other chat is as the tables above say, card for card
+(`test/otherModes.test.ts`).
+
+| Asks, every time | Goes ahead |
+|---|---|
+| Money: paying, buying, ordering, subscribing, bidding, transferring. A payment whose amount cannot be read is refused | Sending, posting, replying, sharing, inviting |
+| Deleting and losing work: files, records, accounts, messages; replacing a file, closing without saving, resetting, cancelling a booking or a subscription. In a terminal what deletes or writes over a file | Giving access, permissions, settings, installs, downloads |
+| Creating an account: the last step that hands in the form | New files, folders and documents, filling and submitting an ordinary form |
+| Filling in a one-time code: the card says where it goes, never the code | Commands that delete nothing, the clipboard, pictures of the screen |
+| What cannot be read at all, and an app that keeps passwords | An unknown button, and "irreversible" said of something that is none of the four |
+
+`fullAutoKind` (`src/shared/fullAuto.ts`) says which it is, for every way to act; `commandKind` (`src/host/commandKind.ts`)
+does it for commands. The agent's word is no part of it, and a page's words can only make a step one of the four. What goes
+ahead is let go by an approval of its own kind (`authority.ts`, `full-auto`), once, for what was prepared, and looked at again
+just before it is done. Each message sent and each access given is told in the chat ("Full auto, not asked. Sent: …") and in the
+action history. "Don't send it" or "only draft it" in your latest words is kept: the step is refused, with no card.
+A message can reach the wrong person, a page can trick the agent into sending one, and it cannot be called back.
+`test/fixtures/fullAutoCases.txt` lists every labelled case with what it is.
+
 ## Action history (FriedLiver: Show App Control History)
 
 Every `system_*` attempt, newest first: what it did (the host's summary: "Fill text field “To” with 12 characters
 in Mail"), in which app or site, when, in which chat, its risk (Ordinary, Sends, Browser, Secrets, Caution, Money),
-who let it go ahead (**You allowed it** on its card, **Do it**, or **Allowed before**: this chat, Always, Full auto),
+who let it go ahead (**You allowed it** on its card, **Do it**, **Allowed before**: this chat, Always, or **Full auto, not asked**),
 whether it was done (and why not), and *Can't be undone*. Filter by chat and app. Kept in the editor's global state,
 the newest 300 (`src/host/actionHistory.ts`); **Clear** empties it (the action log is separate).
 
