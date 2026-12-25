@@ -1113,6 +1113,37 @@ def value_of(e, role):
     return None
 
 
+CHOICES = 24
+
+
+def choices(e, ident):
+    """What a read says of a drop-down in a web page, also while it is closed: its choices with their ids, and the one that is
+    chosen where exactly one says so. {} for one that is no such list, or too long to list (it is read by itself)."""
+    try:
+        if not from_chromium(e) or has(e, 'EDITABLE'):
+            return {}
+        out, look = [], [(e, ident, 0)]
+        while look:
+            at, where, depth = look.pop(0)
+            n = child_count(at)
+            if n > CHOICES:
+                return {}
+            for i in range(n):
+                k = at.get_child_at_index(i)
+                if k is None:
+                    return {}
+                if role_name(k) in ('menu item', 'list item', 'option'):
+                    out.append((k, f'{where}.{i}', clean(k.get_name() or '', 80)))
+                elif depth < 2:
+                    look.append((k, f'{where}.{i}', depth + 1))
+            if len(out) > CHOICES:
+                return {}
+        on = [name for k, _, name in out if has(k, 'SELECTED')]
+        return {'choices': [{'id': at, 'name': name} for _, at, name in out], **({'chosen': on[0]} if len(on) == 1 else {})} if out and all(name for _, _, name in out) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def ticked(e, kind):
     """Whether a cell or a line of a list or a tree has its box ticked; None for one that has none to tell of. (GTK's own box is
     a cell with no name, so a read lists it only for a fingerprint of the window.)"""
@@ -2937,6 +2968,8 @@ def ui_main():
                         node['selected'] = True
                     if cut or n > PER_PARENT:
                         node['more'] = True
+                    if role == 'combo box':
+                        node.update(choices(e, ident))
                     if kind == 'table' and n > PER_PARENT and frm == '-':
                         rows = sheet_rows(e, deadline)
                         if rows:

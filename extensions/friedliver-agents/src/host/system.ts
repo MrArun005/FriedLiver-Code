@@ -2799,6 +2799,7 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
   ...(Array.isArray(n.cells) && n.cells.length ? { cells: n.cells.slice(0, 41).map((r) => plain(String(r), 1000)) } : {}),
+  ...(Array.isArray(n.choices) && n.choices.length ? { choices: n.choices.slice(0, 24).map((c) => ({ id: UI_ID.test(String(c.id)) ? String(c.id) : '0', name: plain(String(c.name), 80) })), ...(n.chosen ? { chosen: plain(String(n.chosen), 80) } : {}) } : {}),
 });
 /** Whether every quote in it that opens is closed again. */
 const paired = (s: string): boolean => {
@@ -2907,7 +2908,7 @@ export function markOf(nodes: readonly (UiNode & { selected?: unknown })[], on?:
   // A button in the row itself, and a field being written in, are for that; any other is for what is chosen.
   const inRow = !!me && nodes.some((n) => CHOSEN.test(n.role) && (me.id === n.id || me.id.startsWith(`${n.id}.`)));
   if (!inRow && !(on && WRITTEN.test(on.role)) && nodes.some((n) => CHOSEN.test(n.role)) && !nodes.some(chosen)) return undefined;
-  return createHash('sha256').update(JSON.stringify(nodes.map((n) => [n.id, n.role, n.name, !!n.disabled, writes && n === me ? '' : (n.value ?? ''), n.lines ?? 0, chosen(n)]))).digest('hex');
+  return createHash('sha256').update(JSON.stringify(nodes.map((n) => [n.id, n.role, n.name, !!n.disabled, writes && n === me ? '' : (n.value ?? ''), n.lines ?? 0, chosen(n), ...(n.chosen ? [n.chosen] : [])]))).digest('hex');
 }
 const seenNode = (n: UiNode & { selected?: unknown; file?: unknown }): Seen => ({
   id: String(n.id),
@@ -4206,6 +4207,14 @@ export class SystemControl {
       }
       case 'system_ui_act': {
         const app = await this.uiApp(call.app);
+        // A choice of a page's drop-down by its name is that choice pressed: weighed, shown and done as nothing else.
+        const list = call.action === 'set_value' ? this.known.get(app.pid)?.get(call.id)?.choices : undefined;
+        if (call.action === 'set_value' && list) {
+          const same = (c: { name: string }) => c.name === call.value.trim();
+          const hits = list.some(same) ? list.filter(same) : list.filter((c) => c.name.toLowerCase() === call.value.trim().toLowerCase());
+          if (hits.length !== 1) throw new Error(`${hits.length || 'None'} of the choices of #${call.id} ${hits.length > 1 ? 'are' : 'is'} called ${quote(call.value, 80)}: ${list.map((c) => quote(c.name)).join(', ')}. Nothing was done.`);
+          return this.prepare({ tool: call.tool, app: call.app, id: hits[0].id, action: 'select', ...(call.effect ? { effect: call.effect } : {}), ...(call.observation ? { observation: call.observation } : {}) });
+        }
         // Acting on the read it names: refused when that is not the latest read of this window, or it has expired.
         if (call.observation) this.checkObservation(app, call.observation);
         // FriedLiver's own notes on this window, as this card is worked out from them (unchangedBy).
@@ -7822,7 +7831,7 @@ export function openPollMs(since: number, now = Date.now()): number {
  * so much changed that the whole outline says it better.
  */
 export function uiChanges(before: { title: string; nodes: UiNode[] }, after: { title: string; nodes: UiNode[] }): string | undefined {
-  const key = (n: UiNode) => `${n.role}\u0000${n.name}\u0000${n.value ?? ''}\u0000${n.disabled ? 1 : 0}${n.focused ? 1 : 0}${n.more ? 1 : 0}${n.lines ?? ''}\u0000${n.shown ?? ''}\u0000${n.cells?.join('\n') ?? ''}`;
+  const key = (n: UiNode) => `${n.role}\u0000${n.name}\u0000${n.value ?? ''}\u0000${n.disabled ? 1 : 0}${n.focused ? 1 : 0}${n.more ? 1 : 0}${n.lines ?? ''}\u0000${n.shown ?? ''}\u0000${n.chosen ?? ''}\u0000${n.choices?.map((c) => c.name).join('\n') ?? ''}\u0000${n.cells?.join('\n') ?? ''}`;
   const was = new Map(before.nodes.map((n) => [n.id, n]));
   const now = new Map(after.nodes.map((n) => [n.id, n]));
   const line = (n: UiNode) => uiOutline('', '', [{ ...n, cells: undefined }], false).split('\n')[1].trim();

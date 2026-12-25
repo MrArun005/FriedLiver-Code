@@ -136,7 +136,7 @@ export function markOf(o: { app: string; program: string | undefined; action: st
     (/^(on|off)$/.test(n.value ?? '') && (n.id === o.id || beside(n))) ||
     (reckons && /^(text|text field|text area)$/.test(n.role) && DISPLAY.test(n.name) && DISPLAY.test(n.value ?? ''));
   const what = [o.app, o.program, o.action, o.id, o.role, o.name, titled(o.title), o.others ?? null];
-  const row = (n: WholeNode, ...more: unknown[]) => [n.id, n.role, !!n.disabled, !!n.selected, n.tick ?? '', ...(n.cells ? [n.cells] : []), ...more];
+  const row = (n: WholeNode, ...more: unknown[]) => [n.id, n.role, !!n.disabled, !!n.selected, n.tick ?? '', ...(n.cells ? [n.cells] : []), ...(n.chosen ? [n.chosen] : []), ...more];
   return {
     print: digest([what, nodes.map((n) => row(n, n.name, n.value ?? '', !!n.focused))]),
     shape: digest([what, nodes.map((n) => (sets(n) ? row(n) : row(n, n.name, n.value ?? '')))]),

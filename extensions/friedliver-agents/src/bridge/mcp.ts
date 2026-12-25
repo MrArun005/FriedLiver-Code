@@ -484,7 +484,7 @@ function systemTools() {
       name: 'system_ui_act',
       title: 'Use a control in an app',
       description:
-        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. When the answer shows the window as it is afterwards, go on from that without reading it again; when it does not, read it first: ids change when the window does. macOS and Windows.' +
+        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`, or picks the choice of a drop-down called that: no need to open it), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. When the answer shows the window as it is afterwards, go on from that without reading it again; when it does not, read it first: ids change when the window does. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
         {
