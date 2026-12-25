@@ -2755,7 +2755,8 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
 });
-const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
+/** A name in quotes. Its own quotes are made single ones: what stands outside is FriedLiver's own word (savedJobs.ts wentHow). */
+const quote = (s: string, max = 80) => `“${(s.length > max ? `${s.slice(0, max - 1)}…` : s).replace(/“/g, '‘').replace(/”/g, '’')}”`;
 
 /**
  * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while

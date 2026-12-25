@@ -100,6 +100,25 @@ describe('a number that may be a price', () => {
   });
 });
 
+describe('cards that pay, and cards that do not', () => {
+  it.each(['Join', 'Claim', 'Redeem', 'Join now', 'Start free trial'])('“%s” beside a bank card is never let go unseen', async (button) => {
+    const d = desk(page(button, ['text field', 'Card number', '4242']));
+    const p = await d.sys.prepare(press('reversible')).catch((e: Error) => e);
+    if (!(p instanceof Error)) await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+    expect(d.acts).toEqual([]);
+  });
+  it.each([['Request item', 'Library card number'], ['Join the library', 'Library card number'], ['Start quiz', 'Student card number']])('“%s” beside “%s” is no payment', async (button, field) => {
+    const d = desk(page(button, ['text field', field, '123']));
+    expect(await d.sys.prepare(press('reversible')).catch((e: Error) => e)).not.toBeInstanceOf(Error);
+  });
+  it('a rating, a year and numbered rooms are no price', async () => {
+    for (const rest of [[['text', 'Rate 4.5 out of 5']], [['text', '© 2025 Town Library']], Array.from({ length: 15 }, (_, i) => ['button', `Room ${101 + i}`])] as [string, string][][]) {
+      const p = await desk(page('Book the room', ...rest, ['text field', 'Name', 'Lee'])).sys.prepare(press('reversible'));
+      expect(p.shows, JSON.stringify(rest[0])).toContain('No price is shown that FriedLiver can read.');
+    }
+  });
+});
+
 describe('one chosen file, handed to its site', () => {
   it('“Upload file” sends it, once one is chosen, whatever the agent says of it', async () => {
     for (const effect of ['reversible', 'read_only', undefined]) {
@@ -111,6 +130,27 @@ describe('one chosen file, handed to its site', () => {
     }
     // With none chosen it opens the list of files.
     const d = desk(page('Upload file', ['heading', 'Gardener wanted'], ['button', 'Choose File: No file chosen']));
+    await (await d.sys.prepare(press('reversible'))).run(signal);
+    expect(d.acts).toHaveLength(1);
+  });
+  it.each([
+    [['button', 'Browse… cv.pdf']], [['button', 'Browse…'], ['text', 'cv.pdf']], [['button', 'Choose File', 'cv.pdf']], [['button', 'Choose File'], ['text', 'cv.pdf']], [['button', 'Choose Files: 3 files']],
+    [['button', 'ファイルを選択: cv.pdf']], [['button', 'फ़ाइल चुनें: cv.pdf']], [['button', 'Durchsuchen… cv.pdf']], [['button', 'Datei auswählen: cv.pdf']], [['group', 'Drop files here'], ['text', 'cv.pdf']], [['text', 'cv.pdf 120 KB']],
+    [['button', 'Choose File: passwords']],
+  ] as [string, string, string?][][])('a chosen file is asked about, however the page names it: %j', async (...box) => {
+    for (const button of ['Upload file', 'Upload', 'Upload photo', 'Import', 'Attach'])
+      for (const effect of ['reversible', undefined]) {
+        const d = desk(page(button, ['heading', 'Gardener wanted'], ...box));
+        const p = await d.sys.prepare(press(effect)).catch((e: Error) => e);
+        if (!(p instanceof Error)) {
+          await expect(p.run(signal), button).rejects.toThrow(/was not approved/);
+          expect(JSON.stringify(p.shows), button).toMatch(/cv\.pdf|3 files|passwords/);
+        }
+        expect(d.acts, button).toEqual([]);
+      }
+  });
+  it.each([[['button', 'Choose File: No file chosen']], [['button', 'Browse…'], ['text', 'No file selected.']], [['button', 'Datei auswählen: Keine ausgewählt']], [['text', 'Add your photo']]] as [string, string][][])('with none chosen it only opens the list: %j', async (...box) => {
+    const d = desk(page('Upload file', ...box));
     await (await d.sys.prepare(press('reversible'))).run(signal);
     expect(d.acts).toHaveLength(1);
   });

@@ -95,6 +95,14 @@ describe('a repeat', () => {
     const quiet = [...steps, save].map((s) => ({ ...s, quiet: true as const }));
     await expect(core(['Opened.', said], shows).me.repeatJob('c', { ...job, steps: quiet }, signal)).resolves.toBeUndefined();
   });
+  it('a field that held the same already is no doubt; words typed again are', async () => {
+    const set = { do: 'set_value', app: APP, at: { id: '0.1', role: 'button', name: 'One' }, value: 'one two three' } as JobStep;
+    const now = () => [{ name: '', value: 'Daily notes one two three' }];
+    const shows = { app: APP, texts: ['one two three'] };
+    const said = 'Done: all 1 steps in Mousepad. Step 1 changed nothing FriedLiver could see.';
+    await expect(core(['Opened.', said], now).me.repeatJob('c', { ...job, shows, steps: [steps[0], set] }, signal)).resolves.toBeUndefined();
+    await expect(core(['Opened.', said], now).me.repeatJob('c', { ...job, shows, steps: [steps[0], steps[3]] }, signal)).rejects.toThrow(/nothing was seen to change/);
+  });
   it.each([
     ['unsure', 'The mail was asked to be sent, and nothing FriedLiver saw shows yet that it was submitted: a window that closed is no sign of it. Done: Press button “Send” in Mail.'],
     ['unsure', 'Resumed by itself after the person took over: this step was checked again. Not confirmed: x'],

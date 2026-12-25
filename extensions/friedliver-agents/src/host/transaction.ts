@@ -4,6 +4,7 @@
 // could know what they allow. Pure, for system.ts and the tests.
 import { backsOut, controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, saysNo, statesHarm, type UiRisk } from '../shared/appControlMode';
 import { OTHER_LANGUAGES } from '../shared/riskWords';
+import { chosenFile } from '../shared/consequence';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
@@ -73,7 +74,7 @@ const MAY_COST =
 const KEEPS_ORDER = /^\W*(?:save|keep|apply|store) (?:(?:the|this|my|your|new) )*order(?: of (?:the )?\w+)?\W*$/i;
 const SHOP_SIGN = /[$€£₹¥₩₿฿₫₺₴₦¢]|\b(pay|payments?|paid|prices?|priced|costs?|total|subtotal|amount|check ?out|cart|basket|buy|bought|purchase[ds]?|shipping|delivery|postage|invoices?|cards?|credit|debit|quantity|qty|items? ordered|order (no|number|total|summary|form)|customers?|suppliers?|stock|units?)\b/i;
 /** Money without a word or a sign FriedLiver knows it by: "CHF 49", "25.00", "24 monthly instalments", "ending 4242". */
-const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b|\b(gbp|usd|eur|inr|jpy|aud|cad|rs)\d|(?<!\b(heart|frame|pulse|sample|refresh) )\b(rates?|preis|tarif|prix|precio|prezzo|preço|prijs)\W{0,3}\d/i;
+const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b|\b(gbp|usd|eur|inr|jpy|aud|cad|rs)\d|(?<!\b(heart|frame|pulse|sample|refresh) )\b(rates?|preis|tarif|prix|precio|prezzo|preço|prijs)\W{0,3}\d(?![\d.,]*\s?(out of|\/ ?(5|10)\b|stars?\b))/i;
 /** A page's file box, once a file is in it: "Choose file: report.pdf". */
 const CHOSEN = /^(?:choose|browse|select|upload)(?: (?:an?|the|your))? ?files?\b[^:]*:\s*(\S.*\.\w{1,8})\s*$/i;
 /** A file's name and nothing else: of a kind people send, with no verb, address, amount or second file in it. */
@@ -496,11 +497,11 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
     // Handed in rather than sent ("Submit the document"): the file and the site are what the card is to show there too.
-    const page = browser && (message || HANDS_IN.test(label)) && !on?.keyboard ? nodes.find(isPage) : undefined;
+    const page = browser && (message || HANDS_IN.test(label) || /^\W*(attach|import)\b/i.test(label)) && !on?.keyboard ? nodes.find(isPage) : undefined;
     const file = page && at && !o.truncated ? fileOf(nodes, page, at, title, o.secrets) : undefined;
     if (file) return { details: [`To = ${file.to}`, ...(o.secrets === undefined ? [] : [`password boxes = ${o.secrets}`]), ...all], shows: file.shows };
     // Beside anything else the file that goes with it is on the card all the same.
-    const files = page ? nodes.filter((n) => within(n.id, page.id) && /button$/.test(n.role)).flatMap((n) => fileIn(n, /^smart search field$/i.test(nodes.find((x) => ADDRESS_BAR.test(x.name) && x.value)?.name ?? ''))?.name ?? []) : [];
+    const files = page ? (chosenFile(nodes.filter((n) => n.id !== at?.id && within(n.id, page.id))) ?? []).map((f) => cut(oneLine(CHOSEN.exec(f)?.[1] ?? f), 160)).slice(0, 5) : [];
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
       return { details: [...keyboard, ...all], shows: [...files.map((f) => `File: ${f}`), ...fields(all)], ...(o.truncated ? { missing: 'all of the window' } : {}) };
@@ -567,7 +568,7 @@ const saysHidden = (nodes: readonly Seen[]): boolean => nodes.some((n) => /image
 
 /** A number that may be a price, on a button, in a cell or in a text: not a time, a date or a day of a calendar. */
 const mayBePrice = (n: Seen): boolean => {
-  const said = `${n.name} ${n.value ?? ''}`.replace(/\b\d{1,2}[:.]\d{2}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(st|nd|rd|th)\b|\b\d{1,2}\s?(am|pm)\b/gi, ' ');
+  const said = `${n.name} ${n.value ?? ''}`.replace(/\b\d{1,2}[:.]\d{2}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(st|nd|rd|th)\b|\b\d{1,2}\s?(am|pm)\b|\b(19|20)\d{2}\b|\+?\d[\d ()-]{8,}\d|\b(room|seat|table|desk|floor|court|level|bay|locker|slot|page|step|no\.?|number)\W{0,2}\d+\b|\b\d+ (people|persons?|guests?|seats?|places?|minutes?|mins?|hours?|days?|out of \d+|stars?)\b|\b\d+(\.\d+)? out of \d+/gi, ' ');
   return /\d/.test(said) && !(/button|link|cell/.test(n.role) && /^\W*([1-9]|[12]\d|3[01])\W*$/.test(said));
 };
 

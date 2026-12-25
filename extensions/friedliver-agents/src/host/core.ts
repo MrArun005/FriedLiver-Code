@@ -1724,7 +1724,10 @@ export class AgentCore {
       }
       // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
       // words may stand there from the time before, with the "Save" after them of no effect.
-      if (doubts.length) throw new Error(`all steps were sent, but nothing was seen to change after ${doubts.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
+      // A field that is set to what it held already shows that itself. Typed words may not have come a second time.
+      const held = doubts.some((s) => s.do === 'set_value') && job.shows ? ((await this.jobShows(chatId, job.steps, signal))?.texts ?? []) : [];
+      const left = doubts.filter((s) => !(s.do === 'set_value' && s.value.trim().length >= 3 && s.value.split(/\r?\n/).every((l) => l.trim().length < 3 || held.includes(l.trim()))));
+      if (left.length) throw new Error(`all steps were sent, but nothing was seen to change after ${left.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
       // Every step went through; whether it came to the same is told by the words it was to write.
       if (job.shows?.texts.length) {
         const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
