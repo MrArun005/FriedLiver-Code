@@ -73,6 +73,43 @@ describe.skipIf(process.platform === 'win32')('a page opened that a window shows
   });
 });
 
+describe.skipIf(process.platform === 'win32')("a page opened in the person's own browser", () => {
+  async function open(o: { entry?: string; loaded?: boolean }) {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-open-page-'));
+    writeFileSync(path.join(dir, 'chrome.desktop'), '[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=chrome %U\n');
+    writeFileSync(path.join(dir, 'kate.desktop'), '[Desktop Entry]\nType=Application\nName=Kate\nExec=kate %U\n');
+    let windows: Win[] = [];
+    const asked: string[][] = [];
+    const run = async (e: Exec) => {
+      asked.push(e.args);
+      if (e.args[0] === 'launch') windows = [{ id: 7, app: 'Google Chrome', pid: 50, title: 'Untitled - Google Chrome' }];
+      const say = { apps: { apps: windows.map((w) => ({ name: w.app, pid: w.pid, path: '/x' })), windows }, handler: { entry: o.entry ?? 'chrome.desktop' }, loaded: { ok: true, loaded: o.loaded ?? true }, read: { title: 'Depot', window: '7', nodes: Array.from({ length: 14 }, (_, i) => ({ id: `0.${i}`, role: 'text', name: `There are ${i} boxes` })) } }[e.args[0]] ?? { ok: true };
+      return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say })}\n` };
+    };
+    const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [dir], uiHelper: '/app/bin/friedliver-ui', screenHelper: '/app/bin/friedliver-screen', uiSettleMs: 0, openWaitMs: 3000, links: () => 'external', run });
+    const p = await sys.prepare({ tool: 'system_open', url: 'http://depot.example/boxes' });
+    return { p, asked, said: await (p.thenRead ? p.thenRead.run(signal) : p.run(signal)) };
+  }
+  it('is handed back once it has loaded, so that it is not read in another step', async () => {
+    const r = await open({});
+    expect(r.p).toMatchObject({ target: 'url:http://depot.example', text: 'http://depot.example/boxes', thenRead: { risk: 'browser', target: 'app:Google Chrome' } });
+    expect(r.said).toMatch(/^Opened http:\/\/depot\.example\/boxes in Google Chrome: its window shows “Untitled - Google Chrome” Its window now \(up to date|^Opened http:\/\/depot\.example\/boxes in Google Chrome: its window shows “Untitled - Google Chrome”\. Its window now/);
+    expect(r.said).toContain('There are 13 boxes');
+    expect(r.said).not.toContain('read it with system_ui_read');
+    const at = (cmd: string) => r.asked.findIndex((a) => a[0] === cmd && (cmd !== 'read' || a.length === 7));
+    expect(at('loaded')).toBeGreaterThan(0);
+    expect(at('read')).toBeGreaterThan(at('loaded'));
+    expect((await open({ loaded: false })).said).toContain('The page is still loading after 4 s: more may come.');
+  });
+  it('goes as before where the browser is not known', async () => {
+    for (const entry of ['', 'kate.desktop']) {
+      const r = await open({ entry });
+      expect(r.p.thenRead, entry).toBeUndefined();
+      expect(r.asked, entry).toContainEqual(['launch', 'xdg-open', 'http://depot.example/boxes']);
+    }
+  });
+});
+
 describe.skipIf(process.platform === 'win32')('a file opened with no app named', () => {
   /** The desktop opens it in Calc (`entry`), which was running before if `was`. */
   async function open(entry: string, was: Win[] = [], after: Win[] = [{ id: 9, app: 'LibreOffice Calc', pid: 50, title: 'parts.csv' }]) {

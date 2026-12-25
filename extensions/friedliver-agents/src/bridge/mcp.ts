@@ -717,9 +717,12 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
       const raw = params.arguments === undefined ? {} : params.arguments;
       // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
-      const args = withPlainIds(raw);
+      let args = withPlainIds(raw);
+      let run = tool.name;
+      const tabbed = tool.name === 'system_ui_type' && tools.some((t) => t.name === 'system_ui_plan') ? asPlan(args) : undefined;
+      if (tabbed) [run, args] = ['system_ui_plan', tabbed];
       // The editor checks every call again; this is so the agent hears what is wrong at once.
-      if (!isObj(args) || !parseCall(tool.name, args)) {
+      if (!isObj(args) || !parseCall(run, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
         // Refused for what they do, not their form: said, or a model tries the same again.
         if (isObj(args) && !why.length) {
@@ -731,11 +734,24 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};
-      return { call: tool.name as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };
+      return { call: run as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };
     }
     default:
       return { reply: error(id, -32601, 'Method not found') };
   }
+}
+
+/**
+ * Text with tabs in it (cells of a table), which is not typed as such, as the plan the agent was told to make of it: each
+ * piece typed, the Tab key between. Every step of a plan is weighed as if it were asked for alone. Undefined where that is
+ * no plan (too many steps, nothing but tabs), and then it is refused with the reason, as before.
+ */
+export function asPlan(args: unknown): Record<string, unknown> | undefined {
+  if (!isObj(args) || typeof args.text !== 'string' || !args.text.includes('\t') || Object.keys(args).some((k) => !['app', 'text', 'effect'].includes(k))) return undefined;
+  const effect = args.effect === undefined ? {} : { effect: args.effect };
+  const steps = args.text.split('\t').flatMap((text, i) => [...(i ? [{ do: 'keys', keys: 'tab', ...effect }] : []), ...(text ? [{ do: 'type', text, ...effect }] : [])]);
+  const plan = { app: args.app, steps };
+  return steps.some((s) => s.do === 'type') && parseCall('system_ui_plan', plan) ? plan : undefined;
 }
 
 /** The answer to a tool call. */

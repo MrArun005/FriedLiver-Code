@@ -219,3 +219,30 @@ describe('a fresh install (no settings of the user’s) on the Mac and Windows',
     expect(toolsFor(omittedTools({ platform: 'other', system: fresh, index: true })).some((t) => t.name.startsWith('system_'))).toBe(false);
   }, 40_000);
 });
+
+describe('typed text with tabs in it', () => {
+  const call = (args: object, omit: string[] = []) => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_ui_type', arguments: args } }, false, omit) as { call?: string; args?: object; reply?: { result: { isError?: boolean; content: { text: string }[] } } };
+  it('is the plan the agent was told to make of it: the pieces typed, the Tab key between, each with its effect', () => {
+    expect(call({ app: 'Calc', text: 'Team\tPoints\nRovers\t\t31', effect: 'reversible' })).toMatchObject({
+      call: 'system_ui_plan',
+      args: {
+        app: 'Calc',
+        steps: [
+          { do: 'type', text: 'Team', effect: 'reversible' },
+          { do: 'keys', keys: 'tab', effect: 'reversible' },
+          { do: 'type', text: 'Points\nRovers', effect: 'reversible' },
+          { do: 'keys', keys: 'tab', effect: 'reversible' },
+          { do: 'keys', keys: 'tab', effect: 'reversible' },
+          { do: 'type', text: '31', effect: 'reversible' },
+        ],
+      },
+    });
+    expect(call({ app: 'Calc', text: 'no tab', effect: 'reversible' })).toMatchObject({ call: 'system_ui_type', args: { text: 'no tab' } });
+  });
+  it('is refused with the reason, as before, where that is no plan or plans are off', () => {
+    for (const r of [call({ app: 'Calc', text: 'a\tb'.repeat(30), effect: 'reversible' }), call({ app: 'Calc', text: '\t', effect: 'reversible' }), call({ app: 'Calc', text: 'a\tb', effect: 'reversible' }, ['system_ui_plan'])]) {
+      expect(r.reply?.result.isError).toBe(true);
+      expect(r.reply?.result.content[0].text).toContain('a tab is not typed as text');
+    }
+  });
+});

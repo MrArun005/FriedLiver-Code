@@ -2550,7 +2550,9 @@ def launch():
 
 
 def handler():
-    """Which app entry (its id, "org.gnome.Nautilus.desktop") the desktop opens a file or a folder with; '' when none is known."""
+    """Which app entry (its id, "org.gnome.Nautilus.desktop") the desktop opens a file, a folder or a link with; '' when none is known."""
+    if len(ARGS) == 2 and re.match(r'https?://', ARGS[1]):
+        finish({'trusted': True, 'entry': os.path.basename(default_browser() or '')})
     if len(ARGS) != 2 or not os.path.isabs(ARGS[1]):
         usage()
     entry = ''
@@ -2609,6 +2611,10 @@ def held_still(read, most_s, deadline, look=None):
         elif looked - same_since >= QUIET_S:
             break
     return nodes, truncated
+
+
+# A browser's window before it shows the page it was asked for.
+BLANK_PAGE = re.compile(r'(untitled|new tab|about:blank)\b', re.I)
 
 
 def still_loading(front):
@@ -2772,6 +2778,19 @@ def ui_main():
             fail('noaccessibility')
         if not app or not front:
             fail('noaccessibility')
+
+    if cmd == 'loaded':
+        if len(ARGS) != 3 or not ARGS[2].isdigit():
+            usage()
+
+        def there():
+            _PIDS.clear()
+            c = front_window(pid)
+            called = window_title(c) if c else ''
+            f = roots(atspi_app(pid), called)[0] if c else None
+            return bool(called) and not BLANK_PAGE.match(called) and f is not None and not still_loading(f)
+
+        finish({'trusted': True, 'ok': True, 'loaded': wait_until(there, min(10000, int(ARGS[2])) / 1000, 0.05)})
 
     if cmd == 'settled':
         if len(ARGS) != 4 or not ARGS[2].isdigit() or ARGS[3] not in ('any', 'window'):

@@ -2702,6 +2702,9 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 export const OPEN_WAIT_MS = 10_000;
 /** How long a folder's window is looked for, at most. */
 const FOLDER_MS = 2_500;
+/** How long a page that was opened is waited for until it has loaded, before its window is handed back; and what is said before that. */
+const PAGE_LOAD_MS = 4_000;
+const PAGE_STARTED = / \((?:the page has started loading; )?read it with system_ui_read, app “[^”]*”, before acting on it\)/;
 /** After a page was opened that no window shows by a new title: when its address is looked for, and looked for again. */
 const AGAIN_MS = 900;
 const SAME_PAGE_MS = 1_200;
@@ -2786,6 +2789,8 @@ const unlooked = (step: PlanStep | undefined): boolean => {
 const PLAN_READ_MS = 300;
 /** What a plain wait answers that ended before its time (waitStep), and how long one is at least for that to be looked for. */
 const SETTLED = 'settled';
+/** The refusal of a step on a control that is off. */
+const OFF_NOW = /#[\d.]+ is disabled in .* right now\. Read the window again\.$/;
 const SETTLE_WAIT_MS = 1000;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
@@ -3868,7 +3873,7 @@ export class SystemControl {
       case 'system_open': {
         // Opened, and its window handed back as a read would (where reading it is already allowed): opening an app to
         // use it was always followed by a look at the windows and a read.
-        const andRead = (of: Prepared, name: string, asked: string): Prepared => ({
+        const andRead = (of: Prepared, name: string, asked: string, page = false): Prepared => ({
           ...of,
           thenRead: {
             risk: appRisk(name),
@@ -3878,6 +3883,12 @@ export class SystemControl {
               if (!this.openWaitMs() || /is still starting/.test(said)) return said;
               try {
                 const app = await this.uiApp(asked);
+                if (page && p === 'linux') {
+                  // The page itself, not the blank window before it: until the browser says that it has loaded, for a while.
+                  const { loaded } = await this.ui<{ loaded?: boolean }>({ ...this.uiExec(['loaded', String(app.pid), String(PAGE_LOAD_MS)]), timeoutMs: PAGE_LOAD_MS + 5_000 }, signal);
+                  const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS);
+                  return `${said.replace(PAGE_STARTED, '')}${loaded === false ? ` The page is still loading after ${PAGE_LOAD_MS / 1000} s: more may come.` : ''} Its window now (up to date: act on these ids without reading it again):\n\n${now}`;
+                }
                 return `${said} Its window now (up to date: act on these ids without reading it again):\n\n${await this.readWindow(app, undefined, false, signal, SETTLE_MS)}`;
               } catch {
                 return said;
@@ -3964,11 +3975,19 @@ export class SystemControl {
             await this.checked(exec, signal);
             if (!this.openWaitMs()) return `Opened ${href} in ${browser.name}.`;
             return this.openedPage(href, call.in!, browser.name, before, signal);
-          }), browser.name, call.in));
+          }), browser.name, call.in, true));
         }
         // As a person would (asAPerson): in their own browser, which app control can read and act in. FriedLiver's
         // browser is in FriedLiver's window, which app control never acts on (uiApp).
         const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser && !this.asPerson();
+        // Linux: the person's own browser by name, so that the page is handed back with the answer, not read in another step.
+        const own = p === 'linux' && !inside ? await this.opensIn(href) : undefined;
+        if (own && appRisk(own.name) === 'browser')
+          return asked(andRead(done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
+            const before = await this.runningBefore(signal);
+            await this.checked(linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', own.path, href]), signal);
+            return this.openedPage(href, own.name, own.name, before, signal);
+          }), own.name, own.name, true));
         return asked(done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
@@ -5728,7 +5747,7 @@ export class SystemControl {
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(wait / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
   }
 
-  /** Linux: the app that the person's desktop opens a file or folder in, where that is known and it may be worked in; else undefined. */
+  /** Linux: the app that the person's desktop opens a file, a folder or a link in, where that is known and it may be worked in; else undefined. */
   private async opensIn(real: string): Promise<{ name: string; path: string } | undefined> {
     if (!this.openWaitMs()) return undefined;
     const said = await this.ui<{ entry?: unknown }>({ file: this.deps.uiHelper!, args: ['handler', real], timeoutMs: 5_000 }, new AbortController().signal).catch(() => undefined);
@@ -6357,6 +6376,8 @@ export class SystemControl {
             : { tool: 'system_ui_act', app: call.app, id: s.id, action: s.do, effect: effectOf(s.effect) };
     // What each step will do, where its control is there now; a later one (in a dialog the plan opens) is named when reached.
     const shown: (Prepared | undefined)[] = [];
+    /** The steps on a control that is there and off. */
+    const off = new Set<number>();
     await this.describeAll(app, call.steps);
     const once = this.planApp.getStore();
     if (once) once.sofar = new Map();
@@ -6370,7 +6391,10 @@ export class SystemControl {
       try {
         p = await this.prepare(asCall(step));
       } catch (err) {
-        if (!/not there any more/.test(String(err))) throw new Error(`Step ${i + 1}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+        // A button that an earlier step may enable (Save, once the name is filled in) is looked at when it is reached, as one
+        // that is not there yet: named then, weighed then, and stopped at if it would have to be asked for.
+        if (i > 0 && OFF_NOW.test(String(err))) off.add(i);
+        else if (!/not there any more/.test(String(err))) throw new Error(`Step ${i + 1}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       }
       // What a console's prompt holds once this step is done, for the steps after it.
       const plan = this.planApp.getStore();
@@ -6388,7 +6412,7 @@ export class SystemControl {
     const line = (step: PlanStep, i: number, steady: boolean) => {
       if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
       const p = shown[i];
-      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
+      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (${off.has(i) ? `${this.calledNow(app.pid, 'id' in step ? step.id : '')}off now: checked` : 'not there yet: named and checked'} when it is reached)`;
       return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
     };
     // Who a message goes to and what it says, as it stands now; what the plan's own steps fill in is on their lines.
@@ -6477,7 +6501,7 @@ export class SystemControl {
             p = await this.prepare(asCall(step));
           }
         } catch (err) {
-          const late = i > 0 && /not there any more/.test(String(err)) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
+          const late = i > 0 && (/not there any more/.test(String(err)) || OFF_NOW.test(String(err))) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
           if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
           p = late;
         }
@@ -6560,6 +6584,12 @@ export class SystemControl {
     };
   }
 
+  /** A control by its last read name, for a card's line: 'button “Save”, ', or ''. */
+  private calledNow(pid: number, id: string): string {
+    const n = this.known.get(pid)?.get(id);
+    return n?.name ? `${plain(n.role, 40)} ${quote(plain(n.name, 120))}, ` : '';
+  }
+
   /** What `make` gives as soon as it does (a control of a dialog still opening), for at most PLAN_CATCH_UP_MS. */
   private async soon(make: () => Promise<Prepared>, signal: AbortSignal): Promise<Prepared | undefined> {
     for (const until = Date.now() + PLAN_CATCH_UP_MS; Date.now() < until && !signal.aborted && !this.halted; ) {
@@ -6567,7 +6597,7 @@ export class SystemControl {
       try {
         return await make();
       } catch (err) {
-        if (!/not there any more/.test(String(err))) return undefined;
+        if (!/not there any more/.test(String(err)) && !OFF_NOW.test(String(err))) return undefined;
       }
     }
     return undefined;

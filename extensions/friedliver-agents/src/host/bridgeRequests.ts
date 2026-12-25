@@ -249,6 +249,9 @@ export const savedText = (file: string): string | undefined => {
   }
 };
 
+/** What FriedLiver says when a step was not done because the window is not as it was last read (system.ts): read again, and it can go on. */
+const STALE = /(?:not there any more\. Read the window again with system_ui_read\.|is disabled in .* right now\. Read the window again\.|Nothing was done\. Read the window again \(system_ui_read\) and act on its ids\.|\) is closed or gone\. Nothing was done, )/;
+
 /**
  * Requests agents make through the FriedLiver tools. Listing agents and chats
  * is always fine; asking an agent, messaging a chat or reading one waits for
@@ -778,12 +781,31 @@ export class BridgeRequests {
       if (caller) this.stuck.after(this.chat(caller.id) ?? caller, call, false, message);
       const settings = this.host.system?.settings();
       const chatKey = caller?.id ?? id;
+      const look = settings?.enabled ? await this.lookAfter(message, id, settings, caller, call, signal) : '';
       if (settings?.enabled && this.notesDue(chatKey, call, settings, caller)) {
         const notes = this.ownNotes(settings, caller).join('\n\n');
         this.notesStand(chatKey, notes);
-        throw new Error(`${message}\n\n(FriedLiver's notes, from the user's settings:)\n\n${notes}`, { cause: err });
+        throw new Error(`${message}\n\n(FriedLiver's notes, from the user's settings:)\n\n${notes}${look}`, { cause: err });
       }
+      if (look) throw new Error(`${message}${look}`, { cause: err });
       throw err;
+    }
+  }
+
+  /**
+   * A step refused because the window is not as the agent last read it (a control that is gone or off, an old read, a closed
+   * window) is always followed by a read: it is handed back with the refusal, where reading that app needs no card. The
+   * same read as system_ui_read, counted as one. '' for any other refusal, and where it cannot be read.
+   */
+  private async lookAfter(message: string, id: string, settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
+    const sys = this.host.system;
+    if (!sys || !isUiTool(call.tool) || !('app' in call) || typeof call.app !== 'string' || !STALE.test(message) || signal.aborted || sys.paused?.()) return '';
+    try {
+      const read = await sys.prepare({ tool: 'system_ui_read', app: call.app });
+      if (!this.readCovered(id, settings, this.appMode(settings, caller), read.target, read.risk ?? 'none') || !this.readRate.take(id)) return '';
+      return `\n\nIts window now, read again for you:\n\n${await read.run(signal)}`;
+    } catch {
+      return '';
     }
   }
 

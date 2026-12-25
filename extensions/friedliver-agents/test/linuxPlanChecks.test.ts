@@ -96,6 +96,38 @@ describe('a plan on Linux', () => {
     expect(await (await same.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [wait] })).run(same.signal)).toMatch(/^Done: all 1 steps in Calc\.\n/);
   });
 
+  it('goes on to a button that an earlier step turns on (Save, once the name is in), and weighs it when it gets there', async () => {
+    const run = async (name: string, on: boolean, effect: 'reversible' | 'unknown' = 'reversible') => {
+      const controls: Record<string, Control> = { '0.1': { role: 'text field', name: 'Name:' }, '0.2': { role: 'button', name } };
+      let filled = false;
+      const d = desk(controls, {
+        app: 'Depot',
+        answer: (cmd, e) => {
+          if (cmd === 'act' && e.args[3] === 'set') return ((filled = true), (controls['0.1'].value = 'a.txt'), { trusted: true, ok: true });
+          const of = (id: string) => ({ trusted: true, role: controls[id].role, name: controls[id].name, secure: false, disabled: id === '0.2' && !(filled && on), window: 'aaaaaaaaaaaaaaaa', dialog: '', default: '' });
+          if (cmd === 'describe' && e.args[2] !== '-') return e.args.length > 3 ? { trusted: true, many: Object.fromEntries(e.args.slice(2).map((id) => [id, of(id)])) } : of(e.args[2]);
+          return undefined;
+        },
+      });
+      await d.read();
+      const p = await d.sys.prepare({ tool: 'system_ui_plan', app: 'Depot', steps: [{ do: 'set_value', id: '0.1', value: 'a.txt', effect: 'reversible' }, { do: 'press', id: '0.2', effect }] });
+      return { text: p.text, said: await p.run(d.signal), pressed: d.state.pressed };
+    };
+    const saved = await run('Save', true);
+    expect(saved.text).toContain('2. press #0.2 (button “Save”, off now: checked when it is reached)');
+    expect(saved.said).toMatch(/^Done: all 2 steps/);
+    expect(saved.pressed).toEqual(['Save']);
+    // Never turned on, or one that would have been asked for on its own: not pressed.
+    const never = await run('Save', false);
+    expect(never.said).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): #0\.2 is disabled in Depot right now/);
+    expect(never.pressed).toEqual([]);
+    for (const name of ['Pay now', 'Delete', 'Send']) {
+      const r = await run(name, true, name === 'Delete' ? 'unknown' : 'reversible');
+      expect(r.said, name).toMatch(/^Stopped at step 2 of 2/);
+      expect(r.pressed, name).toEqual([]);
+    }
+  });
+
   it('ends a plain wait when the helper sees that the window changed and holds still, says so, and does not wait again after it', async () => {
     const wait = (ms: number) => ({ do: 'wait' as const, ms });
     const press = { do: 'press' as const, id: '0.1', effect: 'reversible' as const };
