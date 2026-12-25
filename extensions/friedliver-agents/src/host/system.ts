@@ -4622,6 +4622,7 @@ export class SystemControl {
     const before = this.seen.get(app.pid);
     let obs = '';
     if (!from && !menus) {
+      this.typedInto.delete(app.pid);
       this.seen.set(app.pid, { title, nodes });
       this.stale.delete(app.pid);
       if (v.truncated || (v.nodes?.length ?? 0) > SYSTEM_LIMITS.uiNodes) this.cut.add(app.pid);
@@ -5102,6 +5103,11 @@ export class SystemControl {
   async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string }>> {
     const nodes = this.known.get((await this.uiApp(name)).pid) ?? new Map<string, UiNode>();
     return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120) }]));
+  }
+
+  /** What the window last read shows: each control's name and what it holds. For a saved job's end, on this computer only. */
+  async showsNow(name: string): Promise<{ name: string; value: string }[]> {
+    return [...(this.known.get((await this.uiApp(name)).pid)?.values() ?? [])].map((n) => ({ name: n.name ?? '', value: n.value ?? '' }));
   }
 
   /** What the agent itself wrote into each app (filled or typed), so the app's own words can be told from it. */
@@ -6716,7 +6722,9 @@ export class SystemControl {
         }
         // Typed into an empty document (read empty, or never read and holding no more than this afterwards): afterwards
         // it should hold just what was typed, so a key the app took wrong shows; and it is the agent's own document.
-        const blank = this.emptyDocument(app.pid);
+        // Not once something was typed since that read: "one two three" under a "Daily notes" of the step before was called wrong,
+        // and a saved job lost its last line by it (2026-12-25).
+        const blank = this.emptyDocument(app.pid) && !this.typedInto.has(app.pid);
         const unread = !this.seen.has(app.pid);
         // Typing over all of its own document again (select all first): checked the same way.
         const redo = this.selectedAll.has(app.pid) && this.ownDocument(app.pid);
@@ -6730,6 +6738,7 @@ export class SystemControl {
         };
         if (ran) await this.sameCommand(app, ran, on, call.text);
         this.noteWritten(app.pid, call.text);
+        this.typedInto.add(app.pid);
         // Typed into a console, its prompt holds that too (not over what was selected); typed elsewhere, the prompts stay as they were.
         const at = `${app.pid} ${SystemControl.place(on)}`;
         const over = this.selectedAll.delete(app.pid);
@@ -6854,6 +6863,8 @@ export class SystemControl {
   }
 
   /** The window last read shows a text area, and every one there is empty: typing over it loses nothing. */
+  /** Apps typed into since their window was last read: what that read showed is not all there is any more. */
+  private readonly typedInto = new Set<number>();
   private emptyDocument(pid: number): boolean {
     return allEmpty(this.seen.get(pid)?.nodes ?? []);
   }

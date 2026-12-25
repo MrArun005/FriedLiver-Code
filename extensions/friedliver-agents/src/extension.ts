@@ -459,6 +459,7 @@ export class Controller {
         record: (e) => void this.actionHistory.add(e),
         controlSince: (app, id, since) => system.controlSince(app, id, since),
         controlsNow: (app) => system.controlsNow(app),
+        showsNow: (app) => system.showsNow(app),
         runs: (app) => system.runs(app),
         named: (call) => system.named(call),
         paused: () => system.paused(),

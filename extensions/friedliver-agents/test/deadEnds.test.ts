@@ -1,0 +1,91 @@
+// What the person asked for and FriedLiver can show is theirs to allow, not refused with no card; a payment or a message whose
+// facts cannot be read is still refused (the audit of 2026-12-25).
+import os from 'node:os';
+import { describe, expect, it } from 'vitest';
+import type { SystemCall } from '../src/bridge/protocol';
+import { SystemControl, type Exec } from '../src/host/system';
+import type { UiNode } from '../src/shared/system';
+
+const APP = 'Google Chrome';
+const signal = new AbortController().signal;
+function desk(nodes: UiNode[], title = 'Page') {
+  const acts: string[] = [];
+  const run = async (e: Exec) => {
+    const [cmd, , id] = e.args;
+    const say = (): object => {
+      if (cmd === 'apps') return { apps: [{ name: APP, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app: APP, title }] };
+      if (cmd === 'read') return { title, nodes: nodes.filter((n) => id === '-' || n.id === id || n.id.startsWith(`${id}.`)) };
+      if (cmd === 'describe') return { role: nodes.find((n) => n.id === id)?.role, name: nodes.find((n) => n.id === id)?.name, dialog: '' };
+      if (cmd === 'act') acts.push(e.args.slice(2).join(' '));
+      return { ok: true };
+    };
+    return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say() })}\n` };
+  };
+  return { nodes, acts, sys: new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', run }) };
+}
+const page = (button: string, ...rest: [string, string, string?][]): UiNode[] => [
+  { id: '0', role: 'window', name: 'Page - Google Chrome' },
+  { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'club.example/page' },
+  { id: '0.2', role: 'web page', name: 'Page' },
+  ...rest.map(([role, name, value], i) => ({ id: `0.2.${i}`, role, name, ...(value === undefined ? {} : { value }) })),
+  { id: '0.2.90', role: 'button', name: button },
+];
+const press = (effect?: string): SystemCall => ({ tool: 'system_ui_act', app: APP, id: '0.2.90', action: 'press', ...(effect ? { effect } : {}) }) as SystemCall;
+
+describe('a booking or an order with no sign of money', () => {
+  it.each([
+    ['Book the room', [['heading', 'Study rooms'], ['text field', 'Name', 'Lee']]],
+    ['Reserve a seat', [['heading', 'Reading group'], ['text field', 'Name', 'Lee']]],
+    ['Request a free copy', [['heading', 'Library'], ['text field', 'Post code', 'AB1']]],
+    ['Save order', [['heading', 'Today'], ['list item', 'Call the bank'], ['list item', 'Water plants']]],
+  ] as [string, [string, string, string?][]][])('“%s” is asked for with all the page says, for every effect', async (button, rest) => {
+    for (const effect of [undefined, 'reversible', 'irreversible', 'read_only']) {
+      const d = desk(page(button, ...rest));
+      const p = await d.sys.prepare(press(effect));
+      expect(['money', 'send']).toContain(p.risk);
+      const shows = (p.shows ?? []).join('\n');
+      for (const [, name, value] of rest.filter(([r]) => r !== 'heading')) expect(shows).toContain(value ?? name);
+      if (p.risk === 'money') expect(shows).toContain('No price is shown');
+      await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+      expect(d.acts).toEqual([]);
+    }
+  });
+  it('a yes is void when the page changes after the card', async () => {
+    const d = desk(page('Book the room', ['heading', 'Study rooms'], ['text field', 'Name', 'Lee']));
+    const p = await d.sys.prepare(press('irreversible'));
+    p.authorize!('person');
+    d.nodes.push({ id: '0.2.5', role: 'text', name: 'Your card is charged £40' });
+    await expect(p.run(signal)).rejects.toThrow(/changed after it was approved|can't read how much/);
+    expect(d.acts).toEqual([]);
+  });
+  it.each([
+    ['Book the room', ['text', '£40 a night']], ['Book the room', ['text', 'Your saved card is used']], ['Book the room', ['text', 'Pay at the desk']], ['Book the room', ['text', '40 per person']],
+    ['Book the room', ['image', '']], ['Reserve a seat', ['image', 'price list']], ['Save order', ['link', 'Basket']], ['Save order', ['text', 'Total 3 items']], ['Save order', ['text', 'Customer: Acme']], ['Save order', ['text', 'Quantity 40']],
+    ['Book now', ['text', 'Rooms']], ['Reserve', ['text', 'Rooms']], ['Place order', ['text', 'Kit']], ['Order now', ['text', 'Kit']], ['Buy the seat', ['text', 'Kit']], ['Pay for the room', ['text', 'Kit']], ['Book the flight', ['text', 'Delhi']], ['Book the room and pay', ['text', 'x']],
+  ] as [string, [string, string]][])('“%s” beside %j is never let through unread', async (button, rest) => {
+    const d = desk(page(button, rest, ['text field', 'Name', 'Lee']));
+    // Refused, or, where an amount is on the page, asked for as the payment it is.
+    const p = await d.sys.prepare(press('reversible')).catch((e: Error) => e);
+    if (p instanceof Error) expect(p.message).toMatch(/can't read how much it would spend/);
+    else {
+      expect([p.risk, /£40|40 per/.test(JSON.stringify([p.shows, p.text, p.moneyLine]) + rest[1])]).toEqual(['money', true]);
+      expect((p.shows ?? []).join()).not.toContain('No price is shown');
+    }
+  });
+});
+
+describe('one chosen file, handed to its site', () => {
+  const file = (button: string, ...more: [string, string, string?][]) => page(button, ['heading', 'Gardener wanted'], ['button', 'Choose File: cv.pdf'], ...more);
+  it.each(['Send CV', 'Submit the document', 'Send file'])('“%s” is asked for with the site and the file', async (button) => {
+    const p = await desk(file(button)).sys.prepare(press('irreversible'));
+    expect(p.shows).toEqual(expect.arrayContaining([expect.stringContaining('club.example'), 'File: cv.pdf']));
+    await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+  });
+  it('says who it goes to where the page has a field for that', async () => {
+    const p = await desk(file('Send CV', ['text field', 'To', 'x@y.example'])).sys.prepare(press('irreversible'));
+    expect(p.shows).toEqual(expect.arrayContaining(['To: x@y.example', expect.stringContaining('cv.pdf')]));
+  });
+  it.each([['Send CV to Dana', []], ['Send message', []], ['Send money', []]] as [string, [string, string, string?][]][])('“%s” with %j stays refused', async (button, more) => {
+    await expect(desk(file(button, ...more)).sys.prepare(press('irreversible'))).rejects.toThrow(/can't be approved/);
+  });
+});

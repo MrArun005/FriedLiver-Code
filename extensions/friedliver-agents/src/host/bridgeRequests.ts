@@ -130,6 +130,8 @@ export interface SystemHost {
   /** Whether an app of that name is running, as far as the window list says. */
   runs?(app: string): Promise<boolean>;
   controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string }>>;
+  /** What the window last read shows, for the end of a saved job. */
+  showsNow?(app: string): Promise<{ name: string; value: string }[]>;
   /**
    * Runs one chat's app-control step as a person would, whatever friedliver.system.whileIWork says
    * (SystemControl.asAPerson): in front, where they can watch, with the FriedLiver pointer, apps opened the visible
@@ -319,6 +321,10 @@ export class BridgeRequests {
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
   /** Steps that were begun: weighed, allowed, and handed to the app. */
   private readonly begun = new WeakSet<BridgeCall>();
+  /** Whether a step that failed had been handed to the app: a part of it may have been done then. */
+  hasBegun(call: BridgeCall): boolean {
+    return this.begun.has(call);
+  }
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
   private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
     const t = await target(call).catch(() => null);
