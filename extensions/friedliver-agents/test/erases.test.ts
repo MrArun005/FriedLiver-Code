@@ -42,7 +42,9 @@ describe('what wipes everything', () => {
       expect(step(name, false), name).toBe('caution');
     }
     const beside = (near: string) => decide({ effect: 'read_only', app: 'Tool', web: false, how: 'press', role: 'menu item', name: 'Delete Row', base: 'none', suspected: controlRisk('Delete Row'), form: [{ role: 'menu item', name: near }], page: '' }).risk;
-    expect(beside('Insert Row')).toBe('none');
+    // An Insert beside it is in a database's window too: only an undo tells a document. Stricter since 2026-12-25.
+    expect(beside('Insert Row')).toBe('caution');
+    expect(decide({ effect: 'read_only', app: 'LibreOffice Calc', web: false, how: 'press', role: 'menu item', name: 'Delete Row', base: 'none', suspected: controlRisk('Delete Row'), form: [{ role: 'menu item', name: 'Insert Row' }], page: '' }).risk).toBe('none');
     expect(beside('Export Row')).toBe('caution');
   });
 });

@@ -4387,10 +4387,11 @@ export class SystemControl {
         };
         const pressesYes = !question && !newline && !ran && (/^(return|space)$/.test(keys.key) ? !keys.mods.length && isPressed(focus.role) : keys.key.length === 1 && !editsText(focus.role) && (!keys.mods.length || keys.mods.join() === 'alt'));
         const asks = pressesYes ? await this.keyAnswers(app, keys.key, focus.name, keys.mods.length > 0) : {};
-        // On something chosen in a list the Delete key deletes it, where in a text it takes a letter back.
+        // The Delete key deletes what is chosen, where in a text it takes a letter back. What has the keyboard may be the list
+        // itself ("table", "image" on Linux) or nothing FriedLiver knows: only a text is known to be none.
         const deleteKey = /^(delete|forwarddelete)$/.test(keys.key);
         const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.role ?? '', 40);
-        const deletesItem = deleteKey && /^(list item|row|table row|tree item|outline row|icon|option)$/.test(onWhat);
+        const deletesItem = deleteKey && !editsText(onWhat) && !/^(terminal|editor|entry|paragraph|heading|text|label)$/.test(onWhat);
         const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), () => ({})) : {};
         const weighed = decide({
           ...(asks ?? { unread: true }), ...around, deletesItem,

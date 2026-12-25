@@ -168,7 +168,23 @@ describe('that a deletion can be taken back is shown by the window, not said by 
     const key = (app: string, keys: string) => ({ tool: 'system_ui_keys', app, keys, effect: 'reversible' }) as unknown as SystemCall;
     for (const keys of ['delete', 'forwarddelete', 'shift+forwarddelete']) expect(await go(list('Contacts', 'list item'), key('Contacts', keys)), keys).toBe('asked');
     expect(await go(list('Dia', 'list item', [['0.3', 'menu item', 'Undo']]), key('Dia', 'forwarddelete'))).toBe('DONE');
+    // GTK's lists answer for themselves, and an app may say nothing at all of what is chosen.
+    for (const role of ['table', 'image', 'list', 'outline', 'grid', 'cell', 'table cell', 'group', 'control', '']) expect(await go(list('Contacts', role), key('Contacts', 'forwarddelete')), role).toBe('asked');
     for (const role of ['text area', 'cell']) expect(await go(list('Gnumeric', role), key('Gnumeric', 'forwarddelete')), role).toBe('DONE');
+    expect(await go(list('Contacts', 'text field'), key('Contacts', 'forwarddelete'))).toBe('DONE');
+  });
+  it.each(['Delete table', 'Delete row', 'Delete page', 'Delete column', 'Delete comment'])('“%s” is a part of a document only in one', async (name) => {
+    for (const app of ['DB Browser', 'pgAdmin', 'Team Wiki', 'LibreOffice Base']) expect(await go(at(app, name, [['0.3', 'button', 'Insert']]), { ...ways(app)[0], effect: 'reversible' } as unknown as SystemCall), app).toBe('asked');
+    expect(await go(at('LibreOffice Writer', name), { ...ways('LibreOffice Writer')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
+  });
+  it('what says that it is for good asks beside an undo too', async () => {
+    for (const name of ['Permanently delete', 'Delete forever', 'Endgültig löschen']) expect(await go(at('Inkscape', name, [['0.3', 'menu item', 'Undo']]), { ...ways('Inkscape')[0], effect: 'reversible' } as unknown as SystemCall), name).toBe('asked');
+  });
+  it.each(['Drop table', 'Truncate table', 'Bin contact', 'Empty list', 'Del', '🗑', 'Dissolve group', 'Restore defaults', 'Delete account and all coupons', 'Delete songs from playlist', 'মুছুন', 'நீக்கு', 'తొలగించు', 'ಅಳಿಸಿ', 'ഇല്ലാതാക്കുക', 'કાઢી નાખો', 'ਮਿਟਾਓ', 'Törlés', 'Fjern', 'پاک کردن'])('“%s” asks', async (name) => {
+    expect(await go(at('Contacts', name), { ...ways('Contacts')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it.each(['Preliminary report', 'Entfernung messen', 'Удалённый доступ', 'Trash', 'Remove background', 'Remove reaction'])('“%s” is no deletion', async (name) => {
+    expect(await go(at('Tool', name), { ...ways('Tool')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('DONE');
   });
   it.each(['Remove filter', 'Remove formatting', 'Clear', 'Move to Trash', 'Erase Tool'])('“%s” keeps nobody from anything', async (name) => {
     for (const c of ways('Gnumeric')) expect(await go(at('Gnumeric', name), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');

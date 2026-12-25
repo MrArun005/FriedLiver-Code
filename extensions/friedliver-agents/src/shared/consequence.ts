@@ -292,7 +292,7 @@ export function chosenFile(nodes: readonly { role: string; name: string; value?:
   const near = nodes.filter((n) => !/^(window|web page|web area)$/.test(n.role) && !/^address\b/i.test(n.name));
   const boxes = near.filter((n) => /button$/.test(n.role) && FILE_BOX.test(n.name) && !/^\W*(upload|attach|import)\b/i.test(n.name));
   const full = [...boxes, ...near.filter((n) => /^\W*(selected|chosen|attached) files?\s*:\s*\S/i.test(words(n)))].filter((n) => !NO_FILE.test(words(n)) && (n.value?.trim() || /[:：…]\s*\S/.test(n.name)));
-  const place = boxes.length > 0 || near.some((n) => /\b(drop|drag)\b.*\b(files?|photos?|images?|documents?|here)\b/i.test(words(n)));
+  const place = boxes.length > 0 || near.some((n) => /button$/.test(n.role) && /^\W*(remove|clear|delete)( (the |this )?(file|attachment|document|photo)| .*\.\w{1,6})?\W*$/i.test(n.name)) || near.some((n) => /\b(drop|drag)\b.*\b(files?|photos?|images?|documents?|here)\b/i.test(words(n)));
   const named = near.filter((n) => !boxes.includes(n) && !NO_FILE.test(words(n)) && !NOT_A_FILE.test(words(n)) && FILE_NAME.test(words(n)) && (place || /\b\d[\d.,]*\s?([kmg]i?)?b\b/i.test(words(n))) && !/^(link|row|cell|table)$/.test(n.role));
   const found = [...new Set([...full, ...named].map(words))];
   if (found.length) return found;

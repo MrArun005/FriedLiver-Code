@@ -9,7 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
-import { saysDeletes } from './deletes';
+import { editsDocuments, saysDeletes, saysForGood } from './deletes';
 import { isYes, saysYes, yesRisk } from './yes';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
@@ -130,8 +130,13 @@ const ENTERS = new Set<Step['how']>(['key', 'type']);
  * part of a document (a layer, a row; KEPT_RECORDS has a database's), a calculator's key, or a menu's way to a dialog. "Move to trash" says where it can be found again.
  */
 const hadBack = (s: Step): boolean => {
+  const undo = !!s.seen?.undoes || !!s.seen?.editing || isFileManager(s.app) || editsDocuments(s.app);
+  // The Delete key: what is chosen has a name, and no name of its own says what the key does.
+  if (s.deletesItem) return undo || !!s.seen?.reckons;
   const name = readable(s.name).trim();
-  return !!s.seen?.undoes || isEdited(s) || isFileManager(s.app) || OF_THE_DOCUMENT.test(name) || /\b(move|send)\b.*\bto (the )?(trash|(recycle )?bin)\W*$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (/^delete$/i.test(name) && !!s.form && s.form.filter((n) => /^\d$/.test(n.name.trim())).length >= 2);
+  if (saysForGood(name)) return false;
+  const digits = !!s.seen?.reckons || (s.form?.filter((n) => /^\d$/.test(n.name.trim())).length ?? 0) >= 2;
+  return undo || /\bexpressions?( \d+)?\W*$/i.test(name) || /\b(move|send)\b.*\bto (the )?(trash|(recycle )?bin)\W*$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (digits && /^del(ete)?$/i.test(name));
 };
 /** In a document that is being edited, where undo brings it back. */
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
