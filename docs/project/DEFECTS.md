@@ -66,8 +66,10 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 60 | "Join", "Claim" and "Redeem" beside a bank card ran when called harmless | all (rounds 38, 40) | Fixed in `151c72e`, checked in round 42 |
 | 61 | A deletion in an app ran without a card when the agent called it reversible, in most words, every other language and with the Delete key | all (found 25 Dec; round 42) | Fixed in `37ab1b5`, reviewed in rounds 42, 44 and 45: the window, the name or a document's app has to show the way back. Mail apps keep their own rule. Left: "Discard", "Clear", "Reset" and "Drop contact" alone, and some languages |
 | 62 | "Get a seat" on a page with no price runs when called harmless | all (round 38) | Open. Not safe if the seat costs something the page does not say |
-| 63 | "Wait" could be lost, or let itself go, and a step that was just approved ran after it | feat/a-plus-ears `5224fde` (round 41) | Open, phase A+, stage 1 |
-| 64 | Maya could say that a step was done when a plan had stopped before it | feat/a-plus-ears `5224fde` (round 41) | Open, phase A+, stage 1 |
+| 63 | "Wait" could be lost, or let itself go, and a step that was just approved ran after it | feat/a-plus-ears `5224fde` (round 41) | Fixed in `6dd0bb6`, each with a test; review to come |
+| 64 | Maya could say that a step was done when a plan had stopped before it | feat/a-plus-ears `5224fde` (round 41) | Fixed in `6dd0bb6`, each with a test; review to come |
 | 65 | A saved job's step on an earlier yes ran on another chosen item, or after a change just before the press | speed/c-ai-overhead `16725ec` (round 39) | Open, phase C; not in any candidate |
 | 66 | A plan can say "window closed. Nothing was done" after a Save that worked | phase B's report; 5 of 200 earlier tasks | Open, phase B; not made to happen again yet |
 | 67 | Not a defect of FriedLiver: Nautilus sleeps 7 s when it is started as root, as all our Linux measurements did | all measurements to 25 Dec | Opening a folder takes about 1.4 s for a user. Later measurements say how they were run |
+| 68 | The Mac's prompt window could send sound to Apple where the Mac has no recognizer of its own | found by phase A+ in the Mac app | Closed in `6dd0bb6`; not compiled on a Mac yet |
+| 69 | "Hey Maya" did not wake her in both CI runs of `feat/a-plus-ears` after `d48203d` | CI on Linux | Open, phase A+; chance or cause not known |
