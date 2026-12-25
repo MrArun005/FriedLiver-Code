@@ -142,7 +142,7 @@ try:
         raise SystemExit("::error::the Companion did not connect to the stand-in FriedLiver")
     time.sleep(3)
     for turn in range(2):
-        for name, kind in [("stop-0", "stop"), ("stop-2", "stop"), ("wait-1", "hold"), ("stop-5", "stop")]:
+        for name, kind in [("stop-0", "stop"), ("stop-2", "stop"), ("wait-1", "hold"), ("stop-5", "stop"), ("stop-5", "stop")]:
             say(type="started", agent="", text="x")
             if not wait(lambda: any("open" == l for _, l in log()[-6:]), 8) and not wait(lambda: logged(0, "open"), 1):
                 row(case=name, ok=False, why="its ears did not open")

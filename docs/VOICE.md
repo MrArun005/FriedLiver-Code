@@ -301,6 +301,12 @@ parts; the first one is there, the others are not.**
 - *The Mac* does the same with macOS's own way of hiding a started app (`VoiceLinkClient.swift`, `CompanionCore/Behind.swift`):
   no window, but its icon is in the Dock, and there it stays when she is gone.
 
+*Tried for real once on Linux* (a copy of the installed FriedLiver with this patch and this extension, only Maya started): FriedLiver
+listened 7.1 s after she was started, with no window on the screen. Killed, it listened again after 4.9 s, still with none, and
+she showed "FriedLiver stopped unexpectedly. It runs again." A clicked `friedliver://` link showed its window. With Maya ended,
+it ended by itself after a minute. Not tried: Windows,
+the Mac, a crash with work under way, a task by voice from such a start.
+
 **Not there yet:**
 - *What was under way, for real.* After a crash she knows what was asked, not what was done. FriedLiver has its own record of
   steps (`host/stepLog.ts`), in memory only. Part 2 writes each begun and ended step of voice's work to a file of its own
@@ -852,14 +858,21 @@ the word; 7 were told to FriedLiver 0.03 to 0.21 s after it, the eighth ("Maya, 
 "Stop" over her voice 0.10 s. ⌃⌥M's control closed the microphone in 0.003 s. The microphone opened with macOS's
 echo cancelling on. **Not shown there:** a real voice, a room, her voice coming back through a loudspeaker.
 
-**On a real Windows** (GitHub's, `companion-cross/test/stop-file.js`, run 51749704456): the real app, its microphone read from a
-file by Chromium. While a task ran 6 of 6 right: no further step 0.14 s after the word or sooner, told 0.23 s after it.
-While she spoke 5 of 6: the first "Stop", 4 s after the microphone opened, was not heard. Muted by the key in 0.3 s.
-**Not shown there:** her name, a real microphone, her voice coming back.
+**On a real Windows, and on Linux** (GitHub's, `companion-cross/test/stop-file.js`): the real app, its microphone read from a file
+by Chromium, one computer voice. Windows (`1b400ca`): 17 of 17. Of the 8 stops and waits, no further step began
+0.13 s after the word or sooner, but for one (0.21 s), and FriedLiver was told 0.16 to 0.21 s after it; "Don't stop" and "Stop the music"
+stopped nothing; four times "Stop." as the first word of a newly opened microphone; the mute key closed it in 1.4 s, most of
+that the test's own way of pressing it. Linux, the same commit: 16 of 17; "Stop the music" just after she spoke was held and asked about.
+**Not shown there:** her name, a real microphone, a room, her voice coming back.
 
 **Headphones.** With nothing of her voice in the microphone, Chromium's echo cancelling took parts of the person's words away
-while she spoke: 4 of 10 words over her were lost in the same test on Linux ("Hold on" came as "Hold."), and the one above. The
-sound without echo cancelling now comes beside it and counts once 3 s of her speech were not in it (`ears.js` EchoGuard).
+while she spoke: 4 of 10 words over her were lost in that test on Linux ("Hold on" came as "Hold."), and one of 5 on Windows. The
+sound without echo cancelling now comes beside it and counts once 3 s of her speech were not in it, until it follows hers
+again (`ears.js` EchoGuard). In the first 3 s she ever speaks after a start, a word may still be lost so.
+
+**With her own sound back in the microphone, after all this** (the real app on Linux, computer shared with other jobs): over her
+9 of 9 (in a tenth try she had not begun to speak after 15 s), while a task ran 10 of 10; held 0.31 s after the word at worst,
+known 0.21 to 0.27 s after it in the middle and 0.62 s at worst; "go on" after 0.7 s.
 
 **How soon she speaks.** Her long answers had not begun after 15 s in 6 of 16 tries. Three causes: her voice ran with a
 thread for every core, and such threads wait for the busiest one; nothing is heard before the first piece is whole, and
