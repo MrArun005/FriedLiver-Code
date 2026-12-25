@@ -721,9 +721,10 @@ The recognizer alone, over the same clips mixed with noise or with some of her v
 
 | Case | Right |
 |---|---|
-| Stops, quiet room | 78 of 84 (all six misses were "Maya, stop"; three of those spellings count since) |
-| Waits and "go on", quiet room | 48 of 48 |
-| Sentences that only hold the words, quiet room | 164 of 168 not taken (before a stop had to be the whole of what was said) |
+| Stops, quiet room | 82 of 84; taken 0.93 s after the word (middle), 1.55 s (19 of 20) |
+| Waits, quiet room | 24 of 24, after 0.90 s |
+| "Go on", quiet room | 22 of 24, after 1.67 s (it is heard twice to be sure) |
+| Sentences that only hold the words, quiet room | 168 of 168 not taken |
 | Stops with talk behind, 20 / 10 / 5 dB louder than it | 24 / 23 / 23 of 24 |
 | Stops with a fan, the same | 24 / 22 / 24 of 24 |
 | Stops with her voice left at 20 / 10 dB under the person's | 21 / 22 of 24 |
