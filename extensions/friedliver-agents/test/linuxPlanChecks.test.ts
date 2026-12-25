@@ -265,10 +265,10 @@ describe('a text of several lines, read on one', () => {
   it('says how many it is, and a line break added is a change', async () => {
     const d = desk({ '0.1': { role: 'text area', name: '', value: 'close the gate\nmind the dog' }, '0.2': { role: 'button', name: 'Split' } }, { onPress: () => (d.state.controls['0.1'].value = 'close\nthe gate\nmind the dog') });
     const said = await d.read();
-    expect(said).toContain('#0.1 text area = "close the gate mind the dog" (2 lines)');
-    expect(parseOutline(said).nodes[0]).toMatchObject({ role: 'text area', value: 'close the gate mind the dog' });
+    expect(said).toContain('#0.1 text area = "close the gate\\nmind the dog" (2 lines)');
+    expect(parseOutline(said).nodes[0]).toMatchObject({ role: 'text area', value: 'close the gate\\nmind the dog' });
     const p = await d.sys.prepare({ tool: 'system_ui_act', app: 'Calc', id: '0.2', action: 'press', effect: 'reversible' });
-    expect(await p.thenRead!.run(d.signal)).toMatch(/~ #0\.1 text area = "close the gate mind the dog" \(3 lines\)/);
+    expect(await p.thenRead!.run(d.signal)).toMatch(/~ #0\.1 text area = "close\\nthe gate\\nmind the dog" \(3 lines\)/);
   });
 
   it('says nothing of one line, and that there are more where it was cut', async () => {

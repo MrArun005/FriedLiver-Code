@@ -503,6 +503,8 @@ export interface UiNode {
   value?: string;
   /** The value is shown on one line but has this many: retyping it as shown would join them. */
   lines?: number;
+  /** Such a value with its line breaks written as \n, for the outline: read as spaces, an agent read it again to see them. */
+  shown?: string;
   disabled?: boolean;
   focused?: boolean;
   /** Children were left out (depth or size): read again with `from` set to this id. */
@@ -521,7 +523,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
   let cut = truncated;
   for (const n of nodes) {
     const depth = n.id.split('.').length - 1;
-    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.shown ?? n.value}"` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > SYSTEM_LIMITS.uiBytes) {
       cut = true;

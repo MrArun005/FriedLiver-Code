@@ -435,7 +435,7 @@ function systemTools() {
       name: 'system_screenshot_window',
       title: 'Screenshot a window',
       description:
-        'Shows a picture of one window: `app` (its front window, no id needed) or `window` (an id from system_apps). The picture comes with the answer; it is also in a private file for a client that shows no pictures. ' +
+        'Shows a picture of one window: `app` (its front window, no id needed) or `window` (an id from system_apps). The picture comes with the answer; it is also in a private file for a client that shows no pictures. For what words cannot tell (a drawing, a page, a colour): a step\'s answer already says what the window shows after it, so it needs no picture to check it. ' +
         'When a label or an icon is too small to make out, ask for a closer look: `crop` a part of it (pixels of the whole screenshot) and `zoom` (2 by default, up to 4) enlarges it; the answer says how its points map back. Asked for every time.' +
         ASKS,
       inputSchema: schema(
