@@ -10,6 +10,9 @@ import { isSaveDialog, neverSaved, otherType, typesFor } from '../src/shared/sav
 import type { UiNode } from '../src/shared/system';
 import { appWith, type Win } from './helpers/appWindow';
 
+// The made-up desktop is a Linux one, with real files: on Windows their names (C:\\…) are none it knows. Saving on Windows
+// needs tests of its own (docs/project/DEFECTS.md, 77): what is left out here does not count as passed there.
+const onPosix = describe.runIf(process.platform !== 'win32');
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 const folder = () => {
@@ -35,7 +38,7 @@ function editor(o: Way = {}, app = 'Notes', mode: 'doit' | 'careful' = 'doit', w
 }
 const as = (file: string, more: object = {}) => ({ do: 'save_as', path: file, effect: 'reversible', ...more });
 
-describe('saving a document under a name in one step', () => {
+onPosix('saving a document under a name in one step', () => {
   it('is its shortcut, its name and its button, and the file is looked at', async () => {
     const file = path.join(folder(), 'list.txt');
     const a = editor();
@@ -94,7 +97,7 @@ describe('saving a document under a name in one step', () => {
   });
 });
 
-describe('what it never does by itself', () => {
+onPosix('what it never does by itself', () => {
   it('a file that is there is not touched: neither one there before, nor one that comes meanwhile, nor a link', async () => {
     const dir = folder();
     const file = path.join(dir, 'list.txt');
@@ -181,7 +184,7 @@ describe('what it never does by itself', () => {
 });
 
 // The review of 08ed597 (round 49): each of these was done, or said, wrongly there.
-describe('what the review of saving in one step found', () => {
+onPosix('what the review of saving in one step found', () => {
   const pageBox = (label: string): Win => ({ title: 'Shop', nodes: [{ id: '0', role: 'window', name: 'Shop' }, { id: '0.1', role: 'web page', name: 'Shop' }, { id: '0.1.1', role: 'dialog', name: 'Tell us' }, { id: '0.1.1.0', role: 'text field', name: label }, { id: '0.1.1.2', role: 'button', name: 'Save' }] });
   it.each(['Comment', 'Name', 'File name:', ''])('a dialog that a web page draws is none to save a file (its box: “%s”)', async (label) => {
     const a = editor({ opens: () => pageBox(label) }, 'Google Chrome');
@@ -278,7 +281,7 @@ describe('what the review of saving in one step found', () => {
 });
 
 // The review of 2319381 (round 50).
-describe('what the second review found', () => {
+onPosix('what the second review found', () => {
   const node = (id: string, role: string, name: string, value?: string): UiNode => ({ id, role, name, ...(value === undefined ? {} : { value }) });
   const pages: [string, UiNode[]][] = [['nothing like it', [node('0.1.0', 'button', 'Buy')]], ['a box “Name”', [node('0.1.0', 'text field', 'Name')]], ['a button “Export”', [node('0.1.0', 'button', 'Export')]], ['both', [node('0.1.0', 'text field', 'Name'), node('0.1.1', 'button', 'Export')]], ['a box “Email”', [node('0.1.0', 'text field', 'Email')]]];
   it.each(['Save As:', ''].flatMap((box) => [true, false].flatMap((pageFirst) => pages.map(([what, page]) => [box, pageFirst ? 'before' : 'after', what, page] as const))))('a save sheet (its box “%s”) with a page read %s it that has %s: only the sheet is used', async (box, order, _what, own) => {

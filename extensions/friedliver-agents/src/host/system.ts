@@ -6805,7 +6805,10 @@ export class SystemControl {
             continue;
           } catch (err) {
             // Neither of these did anything: the control changed, or is not there (yet).
-            if (!(err instanceof ControlChanged) && !/^That control is not there any more/.test(err instanceof Error ? err.message : String(err))) throw err;
+            const msg = err instanceof Error ? err.message : String(err);
+            // Refused by the app itself: told with how far the plan got, or the agent does the first steps again.
+            if (/^The app did not take it: /.test(msg) && !signal.aborted && !this.halted && !wasCutOff(err)) return `${stop(msg)}\n\n${await this.windowNow(app, signal)}`;
+            if (!(err instanceof ControlChanged) && !/^That control is not there any more/.test(msg)) throw err;
           }
         }
         let p: Prepared;

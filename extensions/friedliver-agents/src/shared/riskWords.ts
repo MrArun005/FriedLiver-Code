@@ -85,7 +85,8 @@ export function fold(s: string): string {
   return s.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/[ـ]/g, '').replace(/\s+/g, ' ');
 }
 
-const CJK = /[぀-ヿ㐀-鿿豈-﫿]/u;
+// Hangul too, in the pieces folding leaves it in: Korean puts its endings on the word.
+const CJK = /[\u1100-\u11ff぀-ヿ㐀-鿿豈-﫿]/u;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A matcher for a list of words: whole words where words are spaced, anywhere in Japanese and Chinese text. */
@@ -97,10 +98,20 @@ export function matcher(words: string[]): { test(text: string): boolean } {
   return { test: (text: string) => { const t = fold(text); return (!!re && re.test(t)) || bare.some((w) => t.includes(w)); } };
 }
 
+/** Paying, ordering and booking where a language has no list of its own above, or its list left the word out. */
+const MORE_MONEY = [
+  // Alone on a button, not as the heading of a step ("Sitzplatz reservieren", where "Weiter" only goes on).
+  'jetzt reservieren', 'verbindlich reservieren', 'kostenpflichtig reservieren', '预约', '預約', '預訂', '付款', '購買', '結帳', 'आरक्षित करें',
+  '결제', '구매', '주문', '예약', '구독', '기부', '송금', '이체',
+  'betalen', 'nu betalen', 'kopen', 'nu kopen', 'bestelling plaatsen', 'afrekenen', 'reserveren', 'boeken', 'doneren', 'overmaken',
+  'zapłać', 'kup', 'kup teraz', 'kupuję', 'zamawiam', 'złóż zamówienie', 'zarezerwuj', 'przelej',
+  'оплатить', 'купить', 'купить сейчас', 'заказать', 'оформить заказ', 'забронировать', 'подписаться', 'перевести деньги', 'пожертвовать',
+  'öde', 'satın al', 'hemen al', 'sipariş ver', 'siparişi tamamla', 'rezervasyon yap', 'bağış yap',
+];
 const all = (kind: WordKind) => LANGUAGES.flatMap((l) => WORDS[l][kind]);
 /** Every language's words of each kind, matched as above. */
 export const OTHER_LANGUAGES: Record<WordKind, { test(text: string): boolean }> = {
-  money: matcher(all('money')),
+  money: matcher([...all('money'), ...MORE_MONEY]),
   caution: matcher(all('caution')),
   send: matcher(all('send')),
   secrets: matcher([...EN_SECRETS, ...all('secrets')]),
