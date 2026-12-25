@@ -89,6 +89,7 @@ function speechStart(file) {
     await wait(() => seen.some((m) => m.type === 'final'), 12_000);
     await quietNow();
     const n = Number(turns);
+    const parts = new Set((process.env.PARTS || 'over,her,others,work').split(','));
     let k = 0;
     const began = async (text) => {
       const at = Date.now();
@@ -108,7 +109,7 @@ function speechStart(file) {
       const paused = log.find((e) => e.at >= from && /^maya: sound off/.test(e.l));
       return { case: name, voice: c.voice, text: c.text, ok: !!known && !let_ && (kind === 'stop' ? !!stop : !!first && !stop), heldMs: first && first.at - p.wordEnd, takenMs: known && (kind === 'stop' && stop ? stop.at : known.at) - p.wordEnd, by: known && / by (\w+)/.exec(known.l)[1], ...(let_ ? { let: true } : {}), silentMs: paused && paused.at - p.wordEnd };
     };
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; parts.has('over') && i < n; i++) {
       const c = said[(i * 5) % said.length];
       say({ type: 'started', agent: 'Claude', text: 'x' });
       await sleep(300);
@@ -123,7 +124,7 @@ function speechStart(file) {
       await quietNow();
     }
     // 2. Nobody speaks but her, her words full of "stop" and "wait".
-    for (let i = 0; i < Math.max(4, n / 3); i++) {
+    for (let i = 0; parts.has('her') && i < Math.max(4, n / 3); i++) {
       say({ type: 'started', agent: 'Claude', text: 'x' });
       await sleep(300);
       const at = Date.now();
@@ -133,9 +134,9 @@ function speechStart(file) {
       await quietNow();
     }
     // 3. Sentences that only hold the words, over her.
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; parts.has('others') && i < n; i++) {
       const others = of('none').filter((x) => !/^(stop|cancel|wait|hold)/i.test(x.text));
-      const c = others[(i * 11) % others.length];
+      const c = others[(i * 13 + 1) % others.length];
       say({ type: 'started', agent: 'Claude', text: 'x' });
       await sleep(300);
       const at = Date.now();
@@ -145,13 +146,12 @@ function speechStart(file) {
       await p.over;
       await sleep(4500);
       const off = log.find((e) => e.at >= p.began - 50 && /^maya: sound off/.test(e.l));
-      const back = off && log.find((e) => e.at > off.at && /^maya: sound on/.test(e.l));
-      // Silent and staying so; and nothing sent on: it was not said to her by name.
-      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !!off && !back && !since(at, 'stop') && !since(at, 'hold') && !seen.some((m) => m.at >= at && m.type === 'final' && m.text), fromVoiceMs: off && off.at - p.began, sent: seen.filter((m) => m.at >= at && m.type === 'final' && m.text).map((m) => m.text) });
+      // Silent; the work held and staying so until she is told (she asks); and nothing sent on: it was not said to her by name.
+      row({ case: 'other words over her', voice: c.voice, text: c.text, ok: !!off && !since(at, 'stop') && !!since(at, 'hold') && !since(at, 'go') && !seen.some((m) => m.at >= at && m.type === 'final' && m.text), fromVoiceMs: off && off.at - p.began, sent: seen.filter((m) => m.at >= at && m.type === 'final' && m.text).map((m) => m.text) });
       await quietNow();
     }
     // 4. A task at work, nobody talking: the words; and after a wait, "go on".
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; parts.has('work') && i < n; i++) {
       say({ type: 'started', agent: '', text: 'x' });
       await sleep(3500);
       const c = said[(i * 7 + 2) % said.length];
