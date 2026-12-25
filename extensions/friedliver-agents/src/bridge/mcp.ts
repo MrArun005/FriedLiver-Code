@@ -484,7 +484,7 @@ function systemTools() {
       name: 'system_ui_act',
       title: 'Use a control in an app',
       description:
-        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. Read the window again after acting: ids change when the window does. macOS and Windows.' +
+        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. The answer shows the window as it is afterwards: go on from it, do not read the window again. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
         {
@@ -845,8 +845,9 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       name: 'system_ui_plan',
       title: 'Run several steps in an app',
       description:
-        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys), \`type\` (as system_ui_type) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s: with \`expect\`, until the window shows it, for a slow window, menu or dialog; it fails when that does not come), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
-        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. A control that only an earlier step brings (in a dialog or a menu that opens) goes by `name` instead of `id`: {do:"press", name:"Save", role:"button", dialog:true}. It must be the only one so called when the plan gets there; else the plan stops and shows the window. Returns what was done and the window as it is now. macOS, Windows and Linux.' +
+        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look: ` +
+        '[{do:"press", id:"0.4", effect:"read_only"}, {do:"set_value", name:"Width", value:"40", effect:"reversible"}, {do:"press", name:"OK", dialog:true, effect:"reversible"}]. ' +
+        'It must be the only one so called by then. The plan stops, and shows the window, at the first check that fails (`expect`: a control, its value, or words in the title) and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that one on its own. The answer shows the window as it is afterwards. macOS, Windows and Linux.' +
         ASKS,
       inputSchema: schema(
         {
@@ -859,12 +860,12 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
               type: 'object',
               properties: {
                 do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait', 'save_as'] },
-                path: { type: 'string', maxLength: 1000, description: 'For "save_as": the whole path to save the document as (system_ui_save).' },
+                path: { type: 'string', maxLength: 1000, description: 'For "save_as".' },
                 ms: { type: 'integer', minimum: 100, maximum: PLAN_WAIT_MAX_MS, description: 'For "wait": how long at most (with expect: until it holds).' },
                 id: { type: 'string', pattern: UI_ID.source },
-                name: { type: 'string', maxLength: 200, description: 'Instead of id, for a control that an earlier step brings: its exact name ("Save").' },
-                role: { type: 'string', maxLength: 60, description: 'With name: its kind (button, text field, menu item).' },
-                dialog: { type: 'boolean', description: 'With name: only in the dialog that opens.' },
+                name: { type: 'string', maxLength: 200, description: 'Instead of id: the exact name of a control that an earlier step brings.' },
+                role: { type: 'string', maxLength: 60, description: 'With name: button, text field, menu item, …' },
+                dialog: { type: 'boolean', description: 'With name: only in a dialog.' },
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
                 keys: { type: 'string', maxLength: 40 },
                 text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text },
@@ -887,14 +888,14 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       name: 'system_ui_save',
       title: 'Save a document as a file',
       description:
-        'Saves the document open in an app as `path`, all in one call: opens its Save As dialog, sets the kind of file and the name, presses Save, and looks that the file is there. ' +
-        'Use it instead of pressing cmd+s and filling the dialog yourself. It never overwrites: for a file that is there, save with cmd+s. If the app asks something else, it stops and shows you the window.' +
+        'Saves or exports the document open in an app as a new file, in one call instead of cmd+s, a dialog, a name and a button: it does all of these and looks that the file is there. ' +
+        'It never overwrites (a document that has its file already: cmd+s). If the app asks anything else, it stops and shows the window.' +
         ASKS,
       inputSchema: schema(
         {
           app: NAME,
-          path: { type: 'string', minLength: 1, maxLength: 1000, description: 'The whole path, with folder and ending: /home/kim/notes.txt' },
-          keys: { type: 'string', maxLength: 40, description: 'Only when the app has other keys for it (GIMP exports with ctrl+shift+e).' },
+          path: { type: 'string', minLength: 1, maxLength: 1000, description: 'The whole path: /home/kim/notes.txt' },
+          keys: { type: 'string', maxLength: 40, description: 'Only where the app has other keys for it than Save As (an export).' },
           effect: EFFECT,
         },
         ['app', 'path', 'effect'],
