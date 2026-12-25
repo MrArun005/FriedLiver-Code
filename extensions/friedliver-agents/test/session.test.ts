@@ -7,7 +7,7 @@ import { EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared
 import { isRule, matchesRule, ruleCandidates, ruleSafe } from '../src/shared/rules';
 import {
   applySessionUpdate,
-  FULL_AUTO_BROWSER,
+  FULL_AUTO_BROWSER, fullAutoMeans,
   levelOfMode,
   modeClass,
   modeFor,
@@ -278,9 +278,19 @@ describe('messages for the session controls', () => {
 describe('the Full auto confirmation (finding FL-39)', () => {
   it('says browser clicks go through too, except money, sending, deleting for good and passwords, which always ask', async () => {
     expect(FULL_AUTO_BROWSER).toMatch(/^Browser clicks and typing go through too, except money .*, sending, deleting for good and passwords, which always ask/);
+    // With friedliver.system.fullAutoAllowed off that is what holds.
+    expect(fullAutoMeans(false)).toBe(FULL_AUTO_BROWSER);
     const { readFileSync } = await import('node:fs');
-    // Both places that confirm Full auto say it: the editor's modal and a phone's request on the Mac.
-    expect(readFileSync('src/extension.ts', 'utf8')).toMatch(/before plans\. \$\{FULL_AUTO_BROWSER\}/);
-    expect(readFileSync('src/host/core.ts', 'utf8')).toMatch(/until the chat is switched back\. \$\{FULL_AUTO_BROWSER\}/);
+    // Both places that confirm Full auto say what it means as the setting is: the editor's modal and a phone's request on the Mac.
+    expect(readFileSync('src/extension.ts', 'utf8')).toMatch(/before plans\. '\}\$\{fullAutoMeans\(allowed\)\}/);
+    expect(readFileSync('src/host/core.ts', 'utf8')).toMatch(/until the chat is switched back\. \$\{fullAutoMeans\(/);
+  });
+  it('with the setting on it says what still asks, what no longer does, and what that can cost (the owner, 2026-12-25)', async () => {
+    for (const w of ['spends money', 'deletes something', 'creates an account', 'one-time code', 'sending messages', 'giving access', 'the wrong person', 'trick the agent', 'cannot be called back', 'Passwords are never filled in']) expect(fullAutoMeans(true)).toContain(w);
+    const { readFileSync } = await import('node:fs');
+    for (const file of ['src/host/accountsPage.ts', 'src/webview/accounts.tsx']) expect(readFileSync(file, 'utf8'), file).toMatch(/fullAutoMeans\(true\)/);
+    const { contributes } = JSON.parse(readFileSync('package.json', 'utf8')) as { contributes: { configuration: { properties?: Record<string, { markdownDescription?: string }> }[] | { properties: Record<string, { markdownDescription?: string }> } } };
+    const says = [contributes.configuration].flat().map((c) => c.properties?.['friedliver.system.fullAutoAllowed']?.markdownDescription).find(Boolean);
+    expect(says).toMatch(/can reach the wrong person.*can trick the agent.*cannot be called back/);
   });
 });
