@@ -277,6 +277,87 @@ module.exports = (async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  // ---- "wait" reaches them too, their connections stay open while they wait, and the answer comes once for all ----
+  if (process.platform !== 'win32') {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ears-hold-'));
+    const windows = {};
+    /** A window that answers as the editor does; `busy`: something of voice's runs there. */
+    const window = async (name, focusedAt, busy) => {
+      const w = (windows[name] ??= { log: [], held: false, busy, open: 0, address: path.join(dir, `voice-${name}.sock`) });
+      if (!w.server) {
+        w.server = net.createServer((c) => {
+          w.open++;
+          w.last = c;
+          c.setEncoding('utf8');
+          c.on('error', () => {});
+          c.on('close', () => { w.open--; });
+          c.on('data', (d) => {
+            for (const l of d.split('\n').filter(Boolean)) {
+              const { type } = JSON.parse(l);
+              w.log.push(type);
+              const reply = (o) => c.write(`${JSON.stringify({ v: 1, ...o })}\n`);
+              if (type === 'hello') reply({ type: 'ready', workspace: name, holds: true, ...(w.held ? { held: true } : {}) });
+              if (type === 'hold') { w.held = w.busy; reply({ type: 'held', on: w.busy, ...(w.busy ? {} : { nothing: true }) }); }
+              if (type === 'go' && w.held) { w.held = false; reply({ type: 'held', on: false }); }
+              if (type === 'stop') { w.held = false; w.busy = false; reply({ type: 'stopped' }); }
+            }
+          });
+        });
+        await new Promise((ok) => w.server.listen(w.address, ok));
+      }
+      fs.writeFileSync(path.join(dir, `voice-${name}.json`), JSON.stringify({ version: 1, pid: process.pid, address: w.address, token: name.repeat(32), focusedAt }));
+      return w;
+    };
+    const until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await tick(10); assert.ok(f(), f.toString()); };
+    for (const front of [true, false]) {
+      // The work runs in window 1; 2 is in front, with work of its own or none.
+      const replies = [];
+      const heard = () => replies.filter((r) => r.type === 'held');
+      const a = await window('1', 1, true), b = await window('2', 0, front);
+      a.busy = true; b.busy = front;
+      const link = new VoiceLink((r) => replies.push(r), dir);
+      await link.connect();
+      await window('2', 2, front);
+      await link.connect();
+      link.holdAll();
+      await until(() => a.held && b.held === front && heard().length === 1);
+      assert.deepStrictEqual(heard(), [{ type: 'held', on: true }], 'once');
+      assert.strictEqual(a.open, 1, 'its connection stays, so it knows who can say "go on"');
+      link.goAll();
+      await until(() => !a.held && !b.held && heard().length === 2);
+      assert.strictEqual(heard()[1].on, false);
+      // Held and let go before either was answered: the last word holds.
+      link.holdAll(); link.goAll(); link.holdAll();
+      await until(() => a.held && b.held === front);
+      await tick(50);
+      assert.strictEqual(heard().at(-1).on, true);
+      link.stopAll();
+      await until(() => !a.busy && !b.busy && !a.held);
+      assert.ok(a.log.lastIndexOf('stop') > a.log.lastIndexOf('hold'), 'stopped where it waited, before that connection closed');
+      link.close();
+      await until(() => a.open === 0);
+    }
+    // Neither has anything running: said so. A Companion that connects to a window that holds knows it.
+    const none = [];
+    const link = new VoiceLink((r) => none.push(r), dir);
+    await link.connect();
+    link.holdAll();
+    await until(() => none.some((r) => r.type === 'held'));
+    assert.deepStrictEqual(none.at(-1), { type: 'held', on: false, nothing: true });
+    link.close();
+    windows['2'].held = true;
+    const back = [];
+    const again = new VoiceLink((r) => back.push(r), dir);
+    await again.connect();
+    await until(() => back.length);
+    assert.strictEqual(back[0].held, true);
+    again.goAll();
+    await until(() => !windows['2'].held);
+    again.close();
+    for (const w of Object.values(windows)) w.server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   // ---- main.js: what is heard here only ends, holds or lets go ----
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const cutOut = (from, to) => { const i = mainJs.indexOf(from), j = mainJs.indexOf(to); assert.ok(i > 0 && j > i, from); return mainJs.slice(i, j); };

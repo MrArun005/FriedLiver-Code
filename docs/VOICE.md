@@ -700,37 +700,66 @@ approvals. Only an app of that very name counts; "open the report" goes to the a
 
 ## Stop without her name
 
-While Maya speaks, or a task voice started runs, a few words said on their own work with no "Hey Maya"
+While Maya speaks, or a task voice started runs, a few words work with no "Hey Maya"
 (`companion-cross/src/ears.js`; Windows and Linux. The Mac app does not have this yet):
 
 | You say | What happens |
 |---|---|
-| "Stop", "cancel", "never mind", "be quiet" (the list is `STOPS`) | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
-| "Wait", "hold on" | No new step begins. The step under way ends; a plan stops after the step it is at |
-| "Go on" | Only after "wait": the work goes on, and each step looks at its window again first |
+| "Stop", "cancel", "never mind", "be quiet", and anything that begins with "stop" or "cancel" ("stop the payment", "cancel the order") | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
+| "Wait", "hold on", "pause", "just a second", and anything that begins like that ("wait, not that one"); "don't send it", "no, don't!" | No new step begins. The step under way ends, and she says so; a plan stops after the step it is at |
+| "Go on" | Only after "wait": the work goes on, and each step looks at its window again first. Later than 30 s after the "wait" it needs her name ("Maya, go on"): a television says "Continue" too |
 
-- **She stops talking as soon as somebody speaks over her.** After 160 ms of a voice that is not hers her sound pauses.
-  If that was words, she stays silent. They go on as a request only when said to her by name ("Maya, the other file");
-  other words are shown as not sent, and with *Keep Listening* on she listens for the next, as after any answer. A cough, a door or her own echo, and she goes on where she was;
-  after two such in one answer only words stop her. The microphone cannot tell who spoke: a television can silence her.
+**Cancelling reliably comes before avoiding a needless pause.** So it goes in two steps:
+
+1. *Hold at once.* As soon as a voice begins over hers (160 ms of it), she falls silent and FriedLiver begins no further
+   step, before anybody knows what is being said. While she is quiet and a task runs, the same happens at the word itself.
+2. *Then the word decides.* A small recognizer that knows only these phrases (`src/keywords.js`,
+   `src/keywords/SOURCE.txt`; 5 MB, on this computer, in a process of its own) says so 0.2 s after a "stop", "cancel" or
+   "wait" said on its own. Said inside more words, or missed by it, whisper decides from the whole ("the stop button is
+   red" lets the work go on; "stop the payment" stops it). Every stretch of speech is looked at, none is dropped for a newer one.
+
+What nobody can tell, and other words said over her without her name, keep the hold, and she asks: "I heard you and I'm
+waiting. Say go on, or stop."
+
+- **A hold is never lost.** It is for everything asked before it: also a request whose chat is still being made, whose
+  window is still being read, or whose words still wait for their rest. Only words begun after the latest "wait" let go
+  of it. It goes to every FriedLiver window that was talked to. It ends when what it held has ended. When the Companion
+  is gone or voice is switched off meanwhile, the work stays held and the editor asks on the screen: *Go On* or *Stop*.
+- **A yes given before a "wait" does not count after it** for what cannot be taken back (paying, sending, deleting), in an app or in
+  the browser: the step is refused and asked about again (`bridgeRequests.ts` `HELD_SINCE`), also when the "wait" came
+  and went while the step was being looked at a second time. "Go on" is not a yes.
+- **After a long wait an agent's step is not done** (`core.ts` `HELD_LONG`, 30 s): its tool call may have run out of time, and
+  nobody would hear what came of it. It is told to look and ask again. Your own commands and saved jobs go on where they were.
 - **Nothing else is taken there.** What these ears hear can stop, hold or let go of a hold. It never becomes a request
-  or an answer by itself, and never allows anything: "yes", "go ahead" and "send it" are dropped. "Don't stop", "a bus stop" and
-  "stop the music" are not stops. "Stop. Open Notes instead" only stops; ask again for the rest.
-- **"Go on" is not a yes.** A step that cannot be taken back (paying, sending, deleting) and was allowed before the
-  "wait" is refused afterwards and asked about again (`bridgeRequests.ts` `HELD_SINCE`).
+  or an answer by itself, and never allows anything: "yes", "go ahead" and "send it" are dropped. "Don't stop" and "a bus
+  stop" are not stops; "stop the music", "stop the timer" and "stop taking notes" are the Companion's own commands.
+- **Other words over her** ("Maya, the other file") go on as a request only when said to her by name; others are shown
+  as not sent. A cough, a door or her own echo, and she goes on where she was, and so does the work; after two such in
+  one answer only words stop her. The microphone cannot tell who spoke: a television can silence and hold her.
 - **What she says after a stop** comes from FriedLiver's own record of its steps (`host/stepLog.ts`,
-  `shared/stopped.ts`), never from the agent. A step that was cut off and cannot be taken back is said first: "This may
-  have gone through: … Please check; I won't do it again."
+  `shared/stopped.ts`), never from the agent. A plan that stopped part way is told as the steps it did, not as the whole.
+  A step that was cut off and cannot be taken back is said first: "This may have gone through: … Please check; I won't do it again."
 - **Her own voice.** The microphone is a second one, through Chromium with its echo cancelling on, so what this app
   plays is taken out. When she says one of the words herself, the sound heard is compared with hers (`HerVoice`), and
-  is ignored only when it follows hers closely. If that is not clear, she stops: a wrong stop is better than none. The
-  system's voice (when hers is off) is not taken out by the echo cancelling: then a stop counts unless her answer holds
-  that word.
-- **When hearing is slow or fails** while she is paused, she stays silent rather than talk on.
-- **When the microphone is open:** only while she speaks or a task runs, never while muted or while taking notes. The
-  orb's chip then has a small microphone and the tray says so. *Hear "Stop" While I Talk or Work* in the menu turns it
-  off. It needs the whisper model. The sound stays in memory and is dropped after each look.
+  is ignored only when it follows hers closely. If that is not clear, she stops. The system's voice (when hers is off)
+  is not taken out by the echo cancelling: then a stop counts unless her answer holds that word.
 - **An agent's own terminal commands** are ended by "stop" but are not held by "wait": only FriedLiver's steps are.
+
+**The microphone, and the one control that mutes it.** For these words it is open only while she speaks or a task runs.
+The orb always has a small microphone at its top right: green while anything of hers hears, grey while closed, red and
+struck through while muted. A click on it, Ctrl+Alt+M from any app, or *Mute the Microphone* in the menu closes every microphone
+at once: for her name, for the request being heard (dropped, nothing of it is sent), for "stop" and "wait", and for notes,
+which end. *Hear "Stop" While I Talk or Work* turns only these words off.
+
+**What voice sends off this computer, and when**
+
+| What | Where | When |
+|---|---|---|
+| Sound | Nowhere. Not to a file either | Never. On the Mac the prompt window's microphone could use Apple's servers where the Mac had no recognizer of its own for the language; since this version it says so and does not listen |
+| The words of a request, as text | From the Companion to FriedLiver on this computer; from there to the AI service of the agent you chose | When a request is sent: after "Hey Maya", the talk key or a click, or in an open conversation when it reads as a request. Not: her name alone, "stop", "wait", "go on", an instant command or a saved job (unless it cannot be done that way and the agent takes over), words shown as not sent |
+| A call's transcript, as text | The same agent's AI service | Only when you took notes, to write them up |
+| Nothing of yours: a download is asked for | huggingface.co: whisper's model, once; on Linux also Maya's voice, once. github.com: updates | At first use; updates as set in the menu |
+| What she says | Nowhere: her voice, and the system's voice that stands in for it, are made on this computer | |
 
 **Measured** (2026-12-25). One computer with 4 cores that also did other work; whisper base.en; spoken clips made by
 Piper, 12 voices. No real person, room, loudspeaker or microphone.
