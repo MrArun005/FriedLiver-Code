@@ -776,7 +776,7 @@ It lifts no other card: paying, sending, deleting, access, secrets, commands and
   yes is gone. Another radio button that came on, or a second one that went off, counts as such.
 
 What an app does not tell of its window is not seen, and so ends no yes: what is drawn on a canvas, a picture, a progress or
-level bar, the day marked in a calendar, a tooltip's words, the colour of a text, and an app that updates its libraries but not
+level bar, the day marked in a calendar, which part of a text is marked, a tooltip's words, the colour of a text, and an app that updates its libraries but not
 its own program file. Of another window of the app its title and size are compared, not what is in it.
 
 ## Settings
