@@ -141,7 +141,15 @@ describe('opening an app as a person does', () => {
   it('what is typed in the box is no result', () => {
     const box = { role: 'search field', name: 'Spotlight Search', value: 'Notes' };
     expect(firstHit([{ role: 'window', name: 'Spotlight' }, box])).toBeUndefined();
-    expect(firstHit([box, { role: 'heading', name: 'Top Hit' }, { role: 'text', name: 'Applications' }, { role: 'row', name: '' }, { role: 'text', name: 'Notes' }])?.name).toBe('Notes');
+    expect(firstHit([box, { role: 'heading', name: 'Top Hit' }, { role: 'text', name: 'Indexing…' }, { role: 'text', name: 'Applications' }, { role: 'row', name: '' }, { role: 'text', name: 'Notes' }])?.name).toBe('Notes');
+  });
+
+  it('what the search says of itself is no result, and a document called so is one', async () => {
+    const c = control({ notesRunning: false, byHand: true, hits: ['Indexing…', 'Notes'] });
+    expect(await open(c)).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
+    const d = control({ notesRunning: false, byHand: true, hits: ['Indexing plan.docx', 'Notes'] });
+    expect(await open(d)).toContain('but “Indexing plan.docx”');
+    expect(d.keys()).toEqual(['escape']);
   });
 
   it('a list that never stands still gets no Return, however often it is tried', async () => {

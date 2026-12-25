@@ -7169,10 +7169,10 @@ export function barItemFor(n: { role: string; name: string }, app: string, mac: 
   return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
 }
 
-/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list. */
+/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list, nor what it says of itself ("Indexing…" on a new Mac, CI run 51723037732). */
 export function firstHit<N extends { role: string; name: string; value?: string }>(nodes: readonly N[]): N | undefined {
   const box = nodes.findIndex((n) => /^(search field|text field|combo box)$/.test(n.role));
-  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^(top hits?|best match|apps|applications|suggest(ed|ions))$/i.test((n.name || n.value || '').trim()));
+  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^((top hits?|best match|apps|applications|suggest(ed|ions))|(indexing|searching|loading)( .{0,40})?(…|\.{3}))$/i.test((n.name || n.value || '').trim()));
 }
 
 /**
