@@ -2021,6 +2021,7 @@ function speakReply(r) {
   if (settings.speakReplies === false) return;
   const words = voice.spokenReply(r);
   if (!words) return;
+  if (process.env.COMPANION_DEBUG) console.log(`maya says: ${words}`);
   // Somebody speaks over her and it is not known yet what they say: shown now, and said only if that was nothing.
   if (hushedAt) { waitingReply = r; return; }
   // The ears took "stop" from what is being heard now: said once that has ended (controlEnds).

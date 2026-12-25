@@ -5,7 +5,7 @@ name: FriedLiver behind Maya, checked
 on:
   push:
     branches: [feat/a-plus-ears]
-    paths: ['companion-cross/test/only-maya/behind-live.js', 'extensions/friedliver-agents/src/host/cardBeside.ts', '.github/workflows/behind-maya-check.yml']
+    paths: ['companion-cross/test/only-maya/**', 'extensions/friedliver-agents/src/host/cardBeside.ts', '.github/workflows/behind-maya-check.yml']
 
 permissions:
   contents: read
@@ -64,6 +64,18 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool openbox imagemagick dbus-x11
             xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session sh -c 'openbox & sleep 1; node companion-cross/test/only-maya/behind-live.js "$PROGRAM" behind-live'
           else node companion-cross/test/only-maya/behind-live.js "$PROGRAM" behind-live; fi
+      # Only Maya, by voice, end to end: linux.sh says what.
+      - name: The Companion (Linux)
+        if: always() && runner.os == 'Linux'
+        working-directory: companion-cross
+        run: npm ci && scripts/build-whisper.sh
+      - name: Only Maya, by voice, with a card and a crash (Linux)
+        if: always() && runner.os == 'Linux'
+        timeout-minutes: 12
+        run: |
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 mousepad wmctrl x11-utils xinput libglib2.0-bin
+          extensions/friedliver-agents/native/linux/install.sh app/VSCode-linux-x64/resources/app/extensions/friedliver-agents/bin
+          companion-cross/test/only-maya/linux.sh app/VSCode-linux-x64 behind-live/voice
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
