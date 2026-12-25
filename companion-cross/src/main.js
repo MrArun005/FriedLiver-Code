@@ -1990,16 +1990,17 @@ async function startBehind() {
   if (!program) return false;
   if (await voiceLinkReady().connect()) return true;
   if (voiceLink.starting) return false;
-  return new Promise((done) => { voiceLink.startEditor(() => behind.start(program), done, { behind: true }); });
+  // The person may have begun to speak meanwhile: then they hear that it did not start.
+  return new Promise((done) => { voiceLink.startEditor(() => behind.start(program), (ok) => { if (!ok && voiceNow.utterance) editorMissing(); done(ok); }, { behind: true }); });
+}
+function editorMissing() {
+  if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
+  say('FriedLiver did not start: open it, then try again.', { sticky: true });
 }
 function startEditorForVoice() {
   const program = behindProgram();
   return voiceLink.startEditor(() => (program ? behind.start(program) : shell.openExternal('friedliver://open')), (ok) => {
-    if (!ok) {
-      if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
-      say('FriedLiver did not start: open it, then try again.', { sticky: true });
-      return;
-    }
+    if (!ok) { editorMissing(); return; }
     if (voicePanel && voicePanel.isVisible()) { voiceNow.status = talkingTo(); voiceUpdate(); }
   }, { behind: !!program });
 }

@@ -278,8 +278,39 @@ it starts FriedLiver, the Companion writes `~/.friedliver/companion/start-hidden
 window that starts next takes that note once and deletes it: it opens no Setup or Welcome page, and voice chats are
 not brought forward, until you bring the window forward yourself. A note older than 60 seconds, from the future, larger
 than 1 KB or a link is ignored and deleted. The note only keeps pages from opening; it cannot approve, start or change
-anything. **On Windows** the Companion starts FriedLiver through its `friedliver://open` link with the same note
-and holds what you say the same way, but FriedLiver's window does show: it cannot be started hidden there yet.
+anything. **On Windows and Linux** a FriedLiver that can be started with no window is started so ([Only Maya](#only-maya));
+an older one through its `friedliver://open` link with the same note, and its window shows.
+
+## Only Maya
+
+Starting Maya is enough: FriedLiver works behind her, with no window, until you ask to see it. **This is being built in
+parts; the first one is there, the others are not.**
+
+**Part 1: there, and back again after a crash.**
+- *No window.* Three seconds after she starts, Maya starts FriedLiver with `--behind-maya` (`companion-cross/src/behind.js`).
+  Its window works and is on no screen and in no taskbar (`patches/0250-start-behind-maya.patch`). It shows when somebody
+  asks for it: *Open FriedLiver* in her menu, a click on a chat or a waiting card on her island, or starting FriedLiver as
+  usual (that shows this window, not a second one). Only a FriedLiver that says it can is started so (`behindMaya` in its
+  extension's `package.json`). *Keep FriedLiver Running Behind Me* in her menu turns it off.
+- *A crash.* FriedLiver closed by you takes its link file away; ended in any other way it leaves it, with nobody behind
+  it. Then she starts it again, at most 3 times in 10 minutes, and says so, with what you had asked. She does not ask
+  for it again: how much of it was done is not known to her.
+- *Not left behind.* A FriedLiver nobody ever saw ends by itself when she has been gone for a minute and nothing runs
+  (`host/startHidden.ts` LeftBehind).
+
+- *The Mac* does the same with macOS's own way of hiding a started app (`VoiceLinkClient.swift`, `CompanionCore/Behind.swift`):
+  no window, but its icon is in the Dock, and there it stays when she is gone.
+
+**Not there yet:**
+- *What was under way, for real.* After a crash she knows what was asked, not what was done. FriedLiver has its own record of
+  steps (`host/stepLog.ts`), in memory only. Part 2 writes each begun and ended step of voice's work to a file of its own
+  before and after it, so that the FriedLiver that comes back can say "2 of 5 steps were done; the mail may have gone out".
+- *Cards on her own.* A card that needs you is still answered in FriedLiver's window; from her island a click opens it.
+  Part 3 shows the card itself in a panel of Maya's: the same words, with the buttons answered only by a real click there
+  (never by voice, a key or the link alone). For that the link needs a message of its own that carries the card's id and
+  a hash of the exact text shown, and FriedLiver checks both against the card as it is at that moment. The rules for what
+  gets a card stay FriedLiver's.
+- *Closing the window* of a FriedLiver that was shown ends FriedLiver, as today; she starts it again at your next word.
 
 ## Privacy
 

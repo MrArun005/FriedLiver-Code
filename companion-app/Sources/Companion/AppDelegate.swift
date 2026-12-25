@@ -362,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !self.voice.isListening { self.listenForWake() }
         }
         listenForWake()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.voice.startBehind() }
         voice.ears.feedFromEnvironment(connect: { [weak self] in _ = self?.voice.link.connect() }, mute: { [weak self] in self?.toggleWakeMute() })
     }
 
@@ -428,10 +429,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             accurateSpeechItem(),
             speakRepliesItem(),
             keepListeningItem(),
+            behindItem(),
         ])
     }
 
     /// The answer said aloud ("Claude is on it.", "Stopped.", what a named agent says); on unless turned off.
+    private func behindItem() -> NSMenuItem {
+        let on = VoiceController.keepsBehind
+        let item = action("Keep FriedLiver Running Behind Me", help: "Starts FriedLiver hidden with me, and again when it stops unexpectedly") { [weak self] in
+            UserDefaults.standard.set(!on, forKey: "behind")
+            if !on { self?.voice.startBehind() }
+        }
+        item.state = on ? .on : .off
+        return item
+    }
     private func speakRepliesItem() -> NSMenuItem {
         let on = VoiceController.speaksReplies
         let item = action("Speak Replies", help: "Says the answer aloud, in the voice picked under Voice") { [weak self] in

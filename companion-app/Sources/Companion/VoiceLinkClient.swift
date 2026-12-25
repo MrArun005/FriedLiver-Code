@@ -84,8 +84,12 @@ final class VoiceLinkClient {
     var isStarting: Bool { startTimer != nil }
     /// The started editor listens (true), or did not within the wait (false; what was held is dropped).
     var onStarted: (Bool) -> Void = { _ in }
-    /// The editor's side closed, or the connection broke (not: this app closed it).
-    var onBroken: () -> Void = {}
+    /// The editor's side closed, or the connection broke (not: this app closed it): the window it was.
+    var onBroken: (VoiceLinkInfo) -> Void = { _ in }
+    /// How it ended: Behind.
+    static func how(_ link: VoiceLinkInfo) -> Behind.Ended {
+        Behind.how(alive: kill(pid_t(link.pid), 0) == 0 || errno == EPERM, file: FileManager.default.fileExists(atPath: folder.appendingPathComponent("voice-\(link.pid).json").path))
+    }
 
     /// No FriedLiver window listens: start FriedLiver in the background, hidden and not brought forward, with the
     /// one-time note that keeps its setup and Welcome pages and voice chats off screen (src/host/startHidden.ts).
@@ -154,10 +158,7 @@ final class VoiceLinkClient {
                 let n = bytes.withUnsafeBytes { Darwin.write(sock, $0.baseAddress! + from, count - from) }
                 if n <= 0 {
                     DispatchQueue.main.async {
-                        if let self, self.fd == sock {
-                            self.close()
-                            self.onBroken()
-                        }
+                        self?.broke(sock)
                         done?(false)
                     }
                     return
@@ -174,6 +175,12 @@ final class VoiceLinkClient {
         Darwin.close(fd)
         fd = -1
         connectedTo = nil
+    }
+
+    private func broke(_ sock: Int32) {
+        guard fd == sock, let was = connectedTo else { return }
+        close()
+        onBroken(was)
     }
 
     /// The editor's answers, one JSON line each, on a thread of their own.
@@ -199,9 +206,7 @@ final class VoiceLinkClient {
                 }
             }
             DispatchQueue.main.async {
-                guard let self, self.fd == sock else { return }
-                self.close()
-                self.onBroken()
+                self?.broke(sock)
             }
         }
     }

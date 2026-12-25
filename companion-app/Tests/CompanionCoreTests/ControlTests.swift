@@ -64,6 +64,30 @@ final class ControlWireTests: XCTestCase {
     }
 }
 
+/// FriedLiver behind her, ended without having been closed (the same cases as companion-cross/test/behind.js).
+final class BehindTests: XCTestCase {
+    func testStartedAgainAndSaid() {
+        var b = Behind()
+        let at = Date()
+        b.heard(.started(agent: "Claude", text: "Email the report to Dana"), working: false)
+        b.heard(.sent(text: "and copy Lee", into: "turn"), working: false)
+        XCTAssertNil(b.ended(.runs, now: at))
+        let first = b.ended(.crashed, now: at)
+        XCTAssertEqual(first?.restart, true)
+        XCTAssertEqual(Behind.line(restarted: true, was: first?.was ?? ""), "FriedLiver stopped unexpectedly. It runs again. You had asked: “Email the report to Dana” and 1 more. I don’t know how much of it was done, and I did not start it again.")
+        b.heard(.started(agent: "Claude", text: "x"), working: false)
+        b.heard(.done, working: false)
+        XCTAssertEqual(b.ended(.crashed, now: at)?.was, "")
+        XCTAssertNil(b.ended(.closed, now: at))
+        XCTAssertEqual(b.ended(.crashed, now: at)?.restart, true)
+        XCTAssertEqual(b.ended(.crashed, now: at)?.restart, false) // not for ever
+        XCTAssertEqual(b.ended(.crashed, now: at + 601)?.restart, true)
+        XCTAssertEqual(Behind.how(alive: false, file: true), .crashed)
+        XCTAssertEqual(Behind.how(alive: false, file: false), .closed)
+        XCTAssertEqual(Behind.how(alive: true, file: true), .runs)
+    }
+}
+
 /// What the app hands over when the Mac's own voice speaks (VoiceSpeaker): words, no sound, rate 0. It ended the app at her
 /// first answer on every Mac without her own voice (CI's Mac, run 51747467799).
 final class SystemVoiceTests: XCTestCase {

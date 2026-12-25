@@ -201,6 +201,37 @@ final class VoiceController {
         if work.probed() { link.send(VoiceWire.go(quiet: true)) }
     }
 
+    // MARK: - FriedLiver behind her (CompanionCore's Behind; docs/VOICE.md, "Only Maya")
+
+    static var keepsBehind: Bool { UserDefaults.standard.object(forKey: "behind") as? Bool ?? true }
+    private var behind = Behind()
+    /// A start nobody asked for in words: who waits for it instead of the panel.
+    private var behindStarted: ((Bool) -> Void)?
+
+    /// Starts FriedLiver hidden, unless it runs; nothing is said of it. Not before the setup is done.
+    func startBehind(_ done: @escaping (Bool) -> Void = { _ in }) {
+        guard VoiceController.keepsBehind, UserDefaults.standard.bool(forKey: "setupDone"), !link.isStarting else { return done(false) }
+        if link.connect() { return done(true) }
+        behindStarted = done
+        if !link.startEditor() {
+            behindStarted = nil
+            done(false)
+        }
+    }
+
+    /// The connection went a moment ago. Ended without having been closed: started again, and what was under way is said.
+    private func gone(_ was: VoiceLinkInfo, held: String?) {
+        guard VoiceController.keepsBehind, let next = behind.ended(VoiceLinkClient.how(was)) else {
+            if let held { tell(held) }
+            return
+        }
+        guard next.restart else { return tell(Behind.line(restarted: nil, was: next.was)) }
+        startBehind { [weak self] ok in
+            let line = Behind.line(restarted: ok, was: next.was)
+            if next.was.isEmpty, ok { self?.say(line) } else { self?.tell(line) }
+        }
+    }
+
     /// Nobody can tell what was said: the work stays held, and the person is asked.
     private func askWait() {
         if work.probing != nil { waitAsked(says: "I heard you and I’m waiting. Say “go on”, or “stop”.") }
@@ -334,11 +365,18 @@ final class VoiceController {
         }
         link.onStarted = { [weak self] ok in
             guard let self else { return }
+            if let told = self.behindStarted {
+                self.behindStarted = nil
+                told(ok)
+                if ok || !(self.isListening || self.panel.isVisible) { return }
+            }
             if !ok { return self.problem("FriedLiver did not start: open it, then try again.") }
             if self.panel.isVisible { self.panel.setStatus(self.talkingTo) }
         }
-        link.onBroken = { [weak self] in
-            if let self, let text = self.work.broke() { self.tell(text) }
+        link.onBroken = { [weak self] was in
+            guard let self else { return }
+            let text = self.work.broke()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.gone(was, held: text) }
         }
         setUpEars()
         panel.onClose = { [weak self] in self?.close() }
@@ -717,6 +755,7 @@ final class VoiceController {
     }
 
     private func replied(_ reply: VoiceReply) {
+        behind.heard(reply, working: link.extra.working)
         guard earsHeard(reply) else { return }
         // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
         if VoiceWire.spoken(reply) != nil {
