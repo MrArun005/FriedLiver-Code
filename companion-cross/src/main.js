@@ -1318,6 +1318,8 @@ let probing = 0;
 let quietGo = false;
 /** What she says instead of "Waiting." when the editor answers the next "wait". */
 let waitSays = '';
+/** A "stop" went to FriedLiver though nothing was known to run: its "stopped" is not told, unless something did. */
+let quietStop = false;
 /** "Go on" with no name counts this long after the "wait": later, it may be a television that says "Continue". */
 const GO_MS = 30_000;
 let waitedAt = 0;
@@ -1515,14 +1517,20 @@ function controlSaid(means, wordEndAt = Date.now(), byEars = false, heard = voic
     if (!voiceLink?.goAll()) voiceReply({ type: 'held', on: false, lost: true });
     return;
   }
-  if (!running) { listenOnInTalk(); return; }
+  if (!running) {
+    // Nothing is known to run: she is only silent. FriedLiver hears the "stop" all the same, in case that is wrong, and
+    // it is told only when something did run (voiceReply).
+    if (means === 'stop' && voiceLink?.open) { quietStop = true; voiceLink.stopAll(); }
+    listenOnInTalk();
+    return;
+  }
   if (means === 'wait') {
     // Said again: what was asked since the last one waits too.
     if (editorHolds) waitAsked();
     else say('This FriedLiver can’t wait in the middle: say “stop” to stop it.');
     return;
   }
-  held = quietGo = false;
+  held = quietGo = quietStop = false;
   waitSays = '';
   sentAt = 0;
   lastSentWords = null;
@@ -2111,6 +2119,11 @@ function voiceReply(r) {
     if (!r.on) { probing = 0; quietGo = false; }
     islandUpdate();
     return;
+  }
+  if (r.type === 'stopped') {
+    const nothing = quietStop && !r.telling && !r.working;
+    quietStop = false;
+    if (nothing) { earsReply(r); return; }
   }
   if (r.type === 'held') {
     quietGo = false;

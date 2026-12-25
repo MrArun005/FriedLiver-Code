@@ -432,7 +432,7 @@ module.exports = (async () => {
     const on = { type: 'held', on: true }, off = { type: 'held', on: false }, onQ = { ...on, quiet: true }, offQ = { ...off, quiet: true };
     const go = (steps, now = {}) => {
       sent.length = said.length = 0;
-      Object.assign(ctx, { held: false, editorHolds: true, probing: 0, quietGo: false, waitSays: '', waitedAt: 0, voiceRunning: true, sentAt: 0, there: true }, now);
+      Object.assign(ctx, { held: false, editorHolds: true, probing: 0, quietGo: false, quietStop: false, speakingUntil: 0, waitSays: '', waitedAt: 0, voiceRunning: true, sentAt: 0, there: true }, now);
       for (const s of steps) if (typeof s === 'object') ctx.voiceReply(s); else if (['stop', 'wait', 'go'].includes(s)) ctx.controlSaid(s, Date.now(), true, s); else ctx[s]();
       return [sent.join(' '), said.join(' '), ctx.held];
     };
@@ -451,6 +451,11 @@ module.exports = (async () => {
     assert.match(go(['wait', { ...on, unsure: true }])[1], /^I can’t tell whether it waits/);
     assert.match(go(['wait'], { there: false })[1], /^I can’t reach FriedLiver to let it wait/);
     assert.match(go(['go'], { held: true, waitedAt: Date.now(), there: false })[1], /^I lost the connection/);
+    // Only talking, as far as she knows: FriedLiver hears the "stop" too, and says so only when something did run.
+    const talks = () => ({ voiceRunning: false, speakingUntil: Date.now() + 1000 });
+    assert.deepStrictEqual(go(['stop', { type: 'stopped' }], talks()), ['stop', '', false]);
+    assert.deepStrictEqual(go(['stop', { type: 'stopped' }, { type: 'stopped' }], talks()), ['stop', 'Stopped.', false]);
+    assert.deepStrictEqual(go(['wait'], talks()), ['', '', false]);
     assert.deepStrictEqual(go(['wait', on, 'stop', { type: 'stopped' }]), ['hold stop', 'Waiting. Stopped.', false]);
   }
   const barge = mainJs.slice(mainJs.indexOf('async function bargeIn('), mainJs.indexOf('/** The request being heard was only one'));

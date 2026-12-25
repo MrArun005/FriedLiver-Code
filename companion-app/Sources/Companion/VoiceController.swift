@@ -124,6 +124,8 @@ final class VoiceController {
     private var work = HeldWork()
     var held: Bool { work.held }
     private var editorHolds = false
+    /// A "stop" went to FriedLiver though nothing was known to run.
+    private var quietStop = false
     /// How long the editor has to answer "wait" or "go on" before she says that she cannot tell.
     static let heldSeconds: TimeInterval = 2
     private var heldCheck: Timer?
@@ -300,11 +302,20 @@ final class VoiceController {
             if editorHolds { waitAsked() } else { say("This FriedLiver can’t wait in the middle: say “stop” to stop it.") }
         case .stop where runs:
             work.end()
+            quietStop = false
             sentAt = .distantPast
             link.dropHeld()
             running = false
             working = false
             if link.connect() { link.send(VoiceWire.stop()) }
+        case .stop:
+            // Nothing is known to run: she is only silent. FriedLiver hears it all the same, in case that is wrong; its
+            // "stopped" is told only when something did run (earsHeard).
+            if link.isOpen {
+                quietStop = true
+                link.send(VoiceWire.stop())
+            }
+            listenOnInTalk()
         default: listenOnInTalk()
         }
     }
@@ -336,6 +347,10 @@ final class VoiceController {
         case .started, .sent: sentAt = .distantPast
         case .stopped, .done, .error:
             sentAt = .distantPast
+            if reply == .stopped, quietStop {
+                quietStop = false
+                if !extra.telling, !extra.working { return false }
+            }
             if !extra.working { work.end() }
         case .held(let on, _, let nothing, _):
             switch work.answered(on: on, nothing: nothing, quiet: extra.quiet) {
