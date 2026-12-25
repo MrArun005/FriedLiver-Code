@@ -107,7 +107,7 @@ function parts(line: string): string[] {
     else if (c === '"' || c === "'") {
       quote = c;
       now += c;
-    } else if (/[;|&\n(){}`]/.test(c) && !(c === '&' && line[i - 1] === '>')) {
+    } else if ((/[;|&\n()`]/.test(c) && !(c === '&' && line[i - 1] === '>')) || (c === '{' && /\s|^$/.test(line[i + 1] ?? '')) || (c === '}' && /[\s;]/.test(line[i - 1] ?? ' '))) {
       out.push(now);
       now = '';
     } else now += c;
@@ -206,6 +206,9 @@ export function commandKind(line: string, cwd: string | undefined, fresh: Readon
     }
     if ((/^unzip$/i.test(program) && args.some((a) => /^-\w*o/.test(a))) || (/^(7z|7za|7zz)$/i.test(program) && args.some((a) => /^-(y|aoa)$/i.test(a)) && /^[xe]$/i.test(bare(args[0] ?? ''))) || (/^expand-archive$/i.test(program) && args.some((a) => /^-force$/i.test(a)))) return gone('it writes over the files that are there');
     if ((/^(7z|7za|7zz)$/i.test(program) && /^d$/i.test(bare(args[0] ?? ''))) || (/^zip$/i.test(program) && args.some((a) => /^-\w*[dm]/.test(a))) || (/^tar$/i.test(program) && args.some((a) => /^--(remove-files|delete)$/.test(a)))) return gone(`it deletes from an archive, or what it packed (${program})`);
+    if (/^dscl$/i.test(program) && args.some((a) => /^-?(create|append)$/i.test(a)) && /\/Users\//i.test(part)) return account('it creates an account (dscl)');
+    if (/^dscl$/i.test(program) && args.some((a) => /^-?delete$/i.test(a))) return gone('it deletes an account (dscl)');
+    if ((/^lpr$/i.test(program) && args.includes('-r')) || (/^mysqladmin$/i.test(program) && /\bdrop\b/i.test(part))) return gone(`it deletes (${program})`);
     if (/^robocopy$/i.test(program) && args.some((a) => /^\/(mir|purge|mov|move)$/i.test(a))) return gone('it deletes what is not in the other folder (robocopy)');
     if (/^(sgdisk|sfdisk|cryptsetup|hdparm|nvme|blkdiscard|badblocks|lvremove|vgremove|pvremove)$/i.test(program) && (/^(lv|vg|pv)remove$|^blkdiscard$/i.test(program) || /zap|luksFormat|erase|format|delete|--wipe/i.test(part))) return gone(`it erases a disk (${program})`);
     if (/^rclone$/i.test(program) && /^(sync|move)$/i.test(bare(args[0] ?? ''))) return gone('it deletes what is not in the other folder (rclone sync)');

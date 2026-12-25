@@ -3,8 +3,8 @@
 // not the name of the button. Wide on purpose; it can only make a step ask.
 import { readings } from './readText';
 
-const TAKEN = '(?:deleted|erased|overwritten|replaced|lost|removed|discarded|destroyed|wiped|purged|cleared|reset|terminated|cancell?ed|reverted|undone|abandoned|dropped|forgotten|thrown away|formatted|voided|forfeited|gone)';
-const TAKE = '(?:delete|erase|overwrite|replace|lose|discard|destroy|wipe|purge|shred|format|revert|abandon|forfeit|throw away|undo your|empty|forget)';
+const TAKEN = '(?:deleted|erased|overwritten|replaced|lost|removed|discarded|destroyed|wiped|purged|cleared|reset|terminated|cancell?ed|reverted|undone|scrapped|trashed|binned|abandoned|dropped|forgotten|thrown away|formatted|voided|forfeited|gone)';
+const TAKE = '(?:delete|erase|overwrite|replace|lose|discard|destroy|wipe|purge|shred|format|revert|abandon|forfeit|throw away|undo your|empty|forget|drop|scrap|write over|vanish|disappear|break)';
 const YOURS = '(?:accounts?|plans?|memberships?|subscriptions?|polic(?:y|ies)|contracts?|bookings?|reservations?|appointments?|orders?|services?|trials?|benefits?|tickets?|cover(?:age)?|access)';
 const SAID: readonly RegExp[] = [
   // Not saved, in any turn of it.
@@ -12,10 +12,12 @@ const SAID: readonly RegExp[] = [
   // It will be, may be, gets, is, are … lost.
   new RegExp(`\\b(?:will|would|may|might|can|could|shall|to|gets?|got|be|being|is|are)\\b(?: (?!not\\b|n[’']t)[\\w’'-]+){0,4} ${TAKEN}\\b(?! (?:items?|files?|by default|from (?:the )?(?:list|view))\\b)`, 'i'),
   // This will, you will, you are about to, would you like to … delete.
-  new RegExp(`\\b(?:will|would|may|might|can|could|about to|going to|want to|like to|sure you want to|wish to|this|that|which)\\b(?: (?!not\\b|to\\b)[\\w’'“”".-]+){0,4} ${TAKE}s?\\b(?! (?:with|by)\\b)`, 'i'),
+  new RegExp(`(?:\\b(?:will|would|may|might|can|could|about to|going to|want to|like to|sure you want to|wish to|this|that|which|to)|\\w[’']ll)\\b(?: (?!not\\b|to\\b)[\\w’'“”".-]+){0,4} ${TAKE}s?\\b(?! (?:with|by)\\b)`, 'i'),
   // Merging removes the copies; everything newer goes.
-  /\b(?:removes|deletes|erases|overwrites|replaces|discards|wipes|destroys|clears|cancels|voids|empties|resets|loses?) (?:the|your|my|its|their|all|every\w*|any|it|them|this|these|those|existing|old|older|both|what|whatever|files?|data|messages?|items?|copies|\d+)\b/i,
+  /\b(?:removes|deletes|erases|overwrites|replaces|discards|wipes|destroys|clears|cancels|voids|empties|resets|drops|breaks|scraps|loses?) (?:the|your|my|its|their|all|every\w*|any|it|them|this|these|those|existing|old|older|both|what|whatever|files?|data|messages?|items?|copies|\d+)\b/i,
   /\b(?:everything|all(?: of)?(?: \w+){0,4}|the rest|the others?|what (?:is|was)(?: \w+){0,3}|anything(?: \w+){0,4})(?: on it| in it| there)? (?:goes(?: away| too)?|disappears?|vanish(?:es)?|is gone)\b|\breturns? to (?:the )?(?:factory|default)\b|\bfactory (?:defaults?|settings|reset)\b/i,
+  // "Moving to Free deletes projects over the limit", "converted projects lose their history", "won't come with you".
+  /\b(?:deletes|erases|wipes|discards|overwrites|destroys|writes over|throws away|drops) \w+|\b(?:lose|loses) (?:their|its|his|her|\w+ (?:history|data|settings|access|formatting|quality))\b|\b(?:won|will not|can|does|do)(?:[’']?t)? (?:not )?(?:come with|come along|carry over|be carried over|be (?:there|available|kept|moved|copied|transferred|included)|survive|move with)\b(?! until)|\b(?:will|would|is|are|be) no longer (?:be )?(?:there|available|on|in|exist|accessible|stored|yours)\b|\bnot (?:yet |been |be )*(?:written to disk|written|exported|published yet|finished)\b|\bcannot be brought back\b|\bno undo\b|\b(?:already|still) (?:exists?|in (?:this|the|that) (?:folder|directory|place)|there)\b.{0,40}\b(?:writ|over|replac|instead)/i,
   // Nothing brings it back.
   /\b(?:can(?:not|[’']?t| not)|could not|no longer|never) (?:be )?(?:undone|recovered?|restored?|reversed|retrieved?|re-?opened|reactivated|get (?:it|them|this|that) back|bring (?:it|them) back|go back)\b|\bno (?:going|way|coming) back\b|\bnot (?:be )?(?:reversible|recoverable|undoable)\b|\birreversibl[ey]\b|\birrevocabl[ey]\b|\bfor good\b|\b(?:gone|lost) for ?ever\b/i,
   // What the person has ends.

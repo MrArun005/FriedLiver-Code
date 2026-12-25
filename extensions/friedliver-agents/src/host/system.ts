@@ -2480,6 +2480,8 @@ export interface Prepared {
   /** For a chat on Full auto: which of what still asks there it is (shared/fullAuto.ts); absent in every other mode. */
   kind?: FullAutoKind;
   /** Inside SystemControl, for that: the question of the dialog it answers, the key, unsaved work it closes, the command it runs. */
+  /** It fills in a one-time code (secretField), seen when it was prepared. */
+  code?: true;
   asks?: { question?: string; name?: string; onto?: string; unsaved?: boolean; line?: { command?: string; why: string } };
   /** Why it asks, when FriedLiver's own words say it better than the risk's. */
   why?: string;
@@ -3799,6 +3801,7 @@ export class SystemControl {
       }
       return is('none');
     }
+    if (prepared.code) return is('code');
     // Dragged onto the trash, or onto what deletes.
     if (asks?.onto && /^(trash|(recycle )?bin|rubbish( bin)?|wastebasket|papierkorb|corbeille|papelera( de reciclaje)?|cestino|lixeira|prullenbak|kosz|корзина|ゴミ箱|ごみ箱|回收站|废纸篓|휴지통|سلة (المهملات|المحذوفات)|(recently )?deleted( items)?)\b/iu.test(asks.onto.trim())) return is('delete');
     if (asks?.onto && GATED.has(risk) && risk !== 'money' && fullAutoKind({ risk: 'caution', how: 'press', role: 'button', name: asks.onto, window: [{ role: 'text', name: asks.onto }] }) !== 'none') return is('delete');
@@ -4573,7 +4576,7 @@ export class SystemControl {
           risk,
           on: { id: call.id, role, name: label, label: `${label} ${question}`.trim() },
           asks: { question, name: label, ...((closing === 'window' && unsaved !== 'clean') || trade ? { unsaved: true } : {}) },
-          ...(code ? { hands: () => this.codeGoes(app, label) } : {}),
+          ...(code ? { code: true as const, hands: () => this.codeGoes(app, label) } : {}),
           facts,
           once: asksEveryTime('careful', risk),
           ...(overwrite ? { overwrite: true, writes: [call.value] } : {}),
@@ -7246,7 +7249,7 @@ export class SystemControl {
       risk,
       ...(unknown ? { blind: true } : ran?.runs && ran.runs !== 'harmless' ? { why: commandWhy(ran.weighed) } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : opened !== 'none' ? { why: OPENS_ADDRESS } : {}),
       asks: { question: dialogSays, ...(button ? { name: button } : {}), ...(ran ? { line: { command: ran.command, why: ran.weighed.why } } : {}) },
-      ...(code ? { hands: () => this.codeGoes(app, label) } : {}),
+      ...(code ? { code: true as const, hands: () => this.codeGoes(app, label) } : {}),
       on: { ...on, keyboard: true, typed: call.text, ...(ran ? { console: ran.place } : {}) },
       ...(place ? { leaves: { ...afterTyping(this.lineOf(app.pid, on, place), call.text, ran?.weighed), where: SystemControl.place(on) } } : {}),
       ...(enters && GATED.has(risk) ? { facts: { values: [call.text], context: [label, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(!f.none && runsCommand(app.name, label) ? { command: true } : {}) } } : {}),
