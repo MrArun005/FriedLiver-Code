@@ -233,6 +233,8 @@ final class ControlEarsTests: XCTestCase {
         XCTAssertEqual(run(long, phrase: at(.stop, 1500, 1600)), ["pause", "unsure"], "nor when nobody hears the whole")
         XCTAssertEqual(run(long, phrase: at(.stop, 1100, 1200)), ["pause", "stop by small"], "but a word near the start then counts: Maya, stop")
         XCTAssertEqual(run(long, phrase: at(.stop, 1100, 1200), whole: ""), ["pause", "unsure"])
+        XCTAssertEqual(run(long + [quiet(1500)], phrase: at(.stop, 1100, 1200), whole: "Maya, stop.", after: 9000), ["pause", "stop by small"], "a recognizer that does not answer is not waited for")
+        XCTAssertEqual(run(long + [quiet(1500)], phrase: at(.stop, 1100, 1200), whole: "The stop button is red.", after: 1200), ["pause", "resume"])
     }
 
     func testOverHer() {

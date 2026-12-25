@@ -27,6 +27,8 @@ public final class ControlEars {
     /// Where nobody hears the whole (no recognizer for the Mac's language, Dictation off): a word this soon after the voice
     /// began counts too ("Maya, stop"): a needless stop is better than one that is only asked about.
     static let aloneMs = 1000
+    /// So long after the voice nobody has heard the whole yet: such a word counts, before the 5 s in which others wait.
+    static let lateMs = 1500.0
 
     public var onControl: (Taken) -> Void = { _ in }
     public var onPause: () -> Void = {}
@@ -58,6 +60,7 @@ public final class ControlEars {
         var goes = false
         var over = false
         var noneAt: Double?
+        var overAt: Double?
         var doubt: (means: Means, phrase: String, at: Double, starts: Bool, near: Bool, last: Double)?
         init(startMs: Int, spotMs: Int) { self.startMs = startMs; self.spotMs = spotMs; froms = [startMs] }
     }
@@ -139,7 +142,7 @@ public final class ControlEars {
             feed(st, sound)
         } else if let st = stretch, !st.over { feed(st, samples) }
         if !ep.started { trim(toLastMs: ControlEars.prerollMs) }
-        if let st = stretch, let doubt = st.doubt, at - doubt.at > ControlEars.doubtMs { unheard(st) }
+        if let st = stretch, let doubt = st.doubt, at - doubt.at > ControlEars.doubtMs || (doubt.near && at - (st.overAt ?? at) > ControlEars.lateMs) { unheard(st) }
         for event in events {
             switch event.kind {
             case .start: break
@@ -158,6 +161,7 @@ public final class ControlEars {
                 if long >= ControlEars.minMs, long < ControlEars.wordMs { look(quietMs: ep.nowMs - ep.speechEndMs, part: part) }
                 if let st = stretch {
                     st.over = true
+                    st.overAt = at
                     sure(st)
                     if transcribe == nil { unheard(st) }
                 }

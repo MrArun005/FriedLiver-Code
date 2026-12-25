@@ -852,11 +852,13 @@ than hers comes back: 0 of 40 answers full of the words stopped or paused her at
 cores shared with other jobs, 1 of 20 answers stopped her: the sound came back to the microphone 1.8 s late, more than the 0.7 s
 that is allowed for. Not solved.
 
-**On a real Mac** (GitHub's, Apple silicon, `companion-app/scripts/ears-check.sh`, run 51750845434): the real app, with
-spoken clips put in where the microphone's sound comes. Eight words while a task ran: no further step began 0.03 to 0.15 s after
-the word; 7 were told to FriedLiver 0.03 to 0.21 s after it, the eighth ("Maya, stop") was held and asked about, and is mended since.
-"Stop" over her voice 0.10 s. ⌃⌥M's control closed the microphone in 0.003 s. The microphone opened with macOS's
-echo cancelling on. **Not shown there:** a real voice, a room, her voice coming back through a loudspeaker.
+**On a real Mac** (GitHub's, Apple silicon, `companion-app/scripts/ears-check.sh`, run 51755879199): the real app, with spoken
+clips put in where the microphone's sound comes, one computer voice. Ten stops and waits while a task ran: no further step began
+0.15 s after the word at worst. Eight were told to FriedLiver 0.02 to 0.21 s after it; "Maya, stop" twice only after 5.1 s, as
+the Mac's own recognizer did not answer there. It is waited for 1.5 s now where the word came near the start (tested on
+Linux only). "Stop" over her voice 0.12 s. The mute control closed the microphone in 0.003 s. In a run before, the first live one,
+the app ended at her first answer in the Mac's own voice; that is mended. The microphone opened with macOS's echo cancelling
+on. **Not shown there:** a real voice, a room, her voice coming back through a loudspeaker.
 
 **On a real Windows, and on Linux** (GitHub's, `companion-cross/test/stop-file.js`): the real app, its microphone read from a file
 by Chromium, one computer voice. Windows (`1b400ca`): 17 of 17. Of the 8 stops and waits, no further step began
