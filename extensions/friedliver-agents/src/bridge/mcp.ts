@@ -846,7 +846,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       title: 'Run several steps in an app',
       description:
         `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys), \`type\` (as system_ui_type) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s: with \`expect\`, until the window shows it, for a slow window, menu or dialog; it fails when that does not come), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
-        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. Ids for controls that appear only after an earlier step (a dialog) are named and checked when reached. Returns what was done and the window as it is now. macOS, Windows and Linux.' +
+        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. A control that only an earlier step brings (in a dialog or a menu that opens) goes by `name` instead of `id`: {do:"press", name:"Save", role:"button", dialog:true}. It must be the only one so called when the plan gets there; else the plan stops and shows the window. Returns what was done and the window as it is now. macOS, Windows and Linux.' +
         ASKS,
       inputSchema: schema(
         {
@@ -861,6 +861,9 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
                 do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait'] },
                 ms: { type: 'integer', minimum: 100, maximum: PLAN_WAIT_MAX_MS, description: 'For "wait": how long at most (with expect: until it holds).' },
                 id: { type: 'string', pattern: UI_ID.source },
+                name: { type: 'string', maxLength: 200, description: 'Instead of id, for a control that an earlier step brings: its exact name ("Save").' },
+                role: { type: 'string', maxLength: 60, description: 'With name: its kind (button, text field, menu item).' },
+                dialog: { type: 'boolean', description: 'With name: only in the dialog that opens.' },
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
                 keys: { type: 'string', maxLength: 40 },
                 text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text },

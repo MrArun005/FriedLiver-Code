@@ -369,9 +369,17 @@ export interface PlanCheck {
   /** Words the window's title must contain. */
   title?: string;
 }
+/** A control named by what it is, as it is not there yet when the plan is made (namedSteps.ts). */
+export interface ControlName {
+  name: string;
+  role?: string;
+  /** Only one that stands in a dialog. */
+  dialog?: true;
+}
 export type PlanStep = { effect?: Effect } & (
-  | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
-  | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
+  /** `id` is empty for a step on a named control until the plan gets there, and then that control's (system.ts). */
+  | { do: 'press' | 'select' | 'focus'; id: string; on?: ControlName; expect?: PlanCheck }
+  | { do: 'set_value'; id: string; on?: ControlName; value: string; expect?: PlanCheck }
   | { do: 'keys'; keys: string; expect?: PlanCheck }
   | { do: 'type'; text: string; expect?: PlanCheck }
   /** A bounded wait: until `expect` holds (a window, a field, a value), or `ms` with nothing to wait for. */

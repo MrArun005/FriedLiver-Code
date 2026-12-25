@@ -16,8 +16,9 @@ import path from 'node:path';
 import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
+import { fits, nameWords } from '../shared/namedSteps';
 import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { checkTyped } from '../shared/typedCheck';
@@ -2549,6 +2550,8 @@ export interface Prepared {
 /** What the host can say while a call runs: a plan checks it between its steps. */
 /** How long a plan's step waits for its control when the step before has just run (it was read back for up to SETTLE_MS). */
 const PLAN_CATCH_UP_MS = 1500;
+/** How long a control that a plan's step names is waited for. */
+const NAMED_MS = 4000;
 /** How long a plan goes on with the app it found before it is looked up again. */
 const PLAN_APP_MS = 3000;
 /** How long a file that was just saved is looked for. */
@@ -6565,6 +6568,20 @@ export class SystemControl {
         shown.push(undefined);
         continue;
       }
+      // A control named by what it is: found when the plan gets there. One that is there now is meant by its id.
+      if ('on' in step && step.on && !step.id) {
+        const here = fits(this.seen.get(app.pid)?.nodes ?? [], step.on, step.do);
+        // Nothing before it can have brought another: it is that one.
+        const same = call.steps.slice(0, i).every((s) => s.do === 'focus' || s.do === 'set_value');
+        if (here.length === 1 && same) step.id = here[0].id;
+        else if (here.length) throw new Error(`Step ${i + 1}: ${here.length > 1 ? `${here.length} controls fit ${nameWords(step.on)} in the window now (${here.slice(0, 4).map((n) => `#${n.id}`).join(', ')})` : `${nameWords(step.on)} is in the window now (#${here[0].id})`}: use the id of the one you mean${step.on.dialog ? '' : ', or dialog: true for one in a dialog that opens'}.`);
+        else {
+          shown.push(undefined);
+          const plan = this.planApp.getStore();
+          if (plan && step.do !== 'focus') plan.line = UNKNOWN_LINE;
+          continue;
+        }
+      }
       try {
         p = await this.prepare(asCall(step));
       } catch (err) {
@@ -6589,7 +6606,7 @@ export class SystemControl {
     const line = (step: PlanStep, i: number, steady: boolean) => {
       if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
       const p = shown[i];
-      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (${off.has(i) ? `${this.calledNow(app.pid, 'id' in step ? step.id : '')}off now: checked` : 'not there yet: named and checked'} when it is reached)`;
+      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : 'on' in step && step.on ? `${step.do} ${nameWords(step.on)}${step.do === 'set_value' ? ` with ${quote(step.value, 400)}` : ''} (not there yet: found, named and checked when it is reached)` : `${step.do} #${'id' in step ? step.id : ''} (${off.has(i) ? `${this.calledNow(app.pid, 'id' in step ? step.id : '')}off now: checked` : 'not there yet: named and checked'} when it is reached)`;
       return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
     };
     // Who a message goes to and what it says, as it stands now; what the plan's own steps fill in is on their lines.
@@ -6651,6 +6668,16 @@ export class SystemControl {
           if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
           continue;
         }
+        // Named by what it is: the only one that fits, in the window as it is now. From here on it goes by its id, and is
+        // weighed as if it were asked for alone.
+        const byName = 'on' in step && !!step.on && !step.id;
+        let named: UiNode | undefined;
+        if (byName) {
+          const found = await this.findNamed(app, step.on!, step.do, signal);
+          if (typeof found === 'string') return `${stop(`${found} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
+          step.id = found.id;
+          named = found;
+        }
         // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
         // itself in the request that acts, with no moment between the two. Anything different, and it is prepared again.
         const card = shown[i];
@@ -6683,7 +6710,10 @@ export class SystemControl {
           if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
           p = late;
         }
-        if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);
+        // Looked at again for this, it is still the one that was found.
+        if (named && (p.on?.name !== undefined ? p.on.name !== named.name || p.on.role !== named.role : !p.text.includes(named.name))) return `${stop(`${nameWords((step as { on: ControlName }).on)} is not where it was found any more. Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
+        // One that was only named says on the card what it was called, not what it would do: whatever is asked about anywhere is asked for on its own.
+        if (p.risk && (STOPS.has(p.risk) || (byName && GATED.has(p.risk)))) return byName ? `${stop(`${p.text} needs its own approval. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}` : stop(`${p.text} needs its own approval. Ask for it on its own.`);
         const was = shown[i];
         // Typing's field may read differently now: after the plan put the cursor in a field, it is that field; else the
         // step looks again with its app in front and types only into the field on the card.
@@ -6704,7 +6734,7 @@ export class SystemControl {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
           let failed = '';
-          const how: RunHooks = { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}), ...(unlooked(call.steps[i + 1]) ? { still: true } : {}) };
+          const how: RunHooks = { ...(named && p.still?.() ? { asDescribed: true } : {}), failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}), ...(unlooked(call.steps[i + 1]) ? { still: true } : {}) };
           // A name that only caught up with what was typed (a calculator's display) is looked at once more: the same step, or none.
           const said = await p.run(signal, how).catch(async (err: unknown) => {
             if (!(err instanceof ControlChanged) || step.do !== 'keys' || !/^(return|space)$/.test(parseKeys(step.keys)?.key ?? '')) throw err;
@@ -6760,6 +6790,31 @@ export class SystemControl {
       },
       run,
     };
+  }
+
+  /**
+   * The only control of the window in front that is what a plan's step names, waited for up to NAMED_MS; else why there is
+   * none to be sure of. Two that fit are never chosen between.
+   */
+  private async findNamed(app: RunningApp, on: ControlName, does: string, signal: AbortSignal): Promise<UiNode | string> {
+    for (let tries = 0, until = Date.now() + NAMED_MS; ; tries++) {
+      let why: string;
+      if (signal.aborted || this.halted) throw signal.reason instanceof Error ? signal.reason : new Error(`${this.halted ?? 'Stopped.'}`);
+      try {
+        await this.readWindow(app, undefined, false, signal, tries ? 0 : SETTLE_MS);
+        const nodes = this.seen.get(app.pid)?.nodes ?? [];
+        const all = fits(nodes, on, does);
+        // One that is off is on its way: Save, before the name is taken in.
+        if (all.length === 1 && !this.cut.has(app.pid) && (!all[0].disabled || Date.now() >= until)) return all[0];
+        why = all.length > 1 ? `${all.length} controls fit ${nameWords(on)} (${all.slice(0, 4).map((n) => `#${n.id}`).join(', ')}): use the id of the one you mean.` : all.length && this.cut.has(app.pid) ? `The window was not read whole, so ${nameWords(on)} may not be the only one: use its id (#${all[0].id}).` : `No ${nameWords(on).replace(/^the /, '')} came in ${NAMED_MS / 1000} s.`;
+      } catch (err) {
+        // The window it was in closed, or the app is between two: looked at again.
+        if (!(err instanceof WindowGone)) throw err;
+        why = `No ${nameWords(on).replace(/^the /, '')} came: the window closed.`;
+      }
+      if (Date.now() >= until) return why;
+      await new Promise((r) => setTimeout(r, 150));
+    }
   }
 
   /** A control by its last read name, for a card's line: 'button “Save”, ', or ''. */

@@ -429,6 +429,13 @@ function planStep(raw: unknown): PlanStep | null {
     if (!Object.keys(check).length) return null;
   }
   const withCheck = <T extends object>(step: T) => ({ ...step, ...(check ? { expect: check } : {}) });
+  // A control that is not there yet, by what it is instead of an id: found when the plan gets there.
+  if (/^(press|select|focus|set_value)$/.test(String(s.do)) && s.id === undefined && s.name !== undefined) {
+    if (!only(s, ['do', 'name', 'role', 'dialog', 'value', 'expect']) || !plainText(s.name) || !s.name.trim() || (s.role !== undefined && !plainText(s.role, 60)) || (s.dialog !== undefined && typeof s.dialog !== 'boolean')) return null;
+    const on = { name: s.name, ...(s.role ? { role: s.role } : {}), ...(s.dialog ? { dialog: true as const } : {}) };
+    if (s.do === 'set_value') return fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: '', on, value: s.value }) : null;
+    return s.value === undefined ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: '', on }) : null;
+  }
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
