@@ -1,0 +1,105 @@
+// What a chat's first request brings along, so that its agent's first answer can be the first step: the main app tools
+// without a search for them (Claude), and the names of the apps, which nearly every task in an app asked for first.
+import { afterEach, describe, expect, it } from 'vitest';
+import { TOOLS, handle } from '../src/bridge/mcp';
+import { appsNote } from '../src/host/core';
+import type { SystemHost } from '../src/host/bridgeRequests';
+import { lastReply } from '../src/shared/model';
+import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
+import { disposeCores, gitRepo, makeCore } from './helpers';
+
+afterEach(disposeCores);
+
+const listed = (...how: [boolean, string[], boolean?]) => (handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ...how) as unknown as { reply: { result: { tools: { name: string; _meta?: unknown }[] } } }).reply.result.tools;
+
+describe('the app tools, there from the start', () => {
+  it('marks the main ones in a chat that works in apps, and changes nothing else of the list', () => {
+    const first = listed(false, [], true).filter((t) => t._meta);
+    expect(first.map((t) => t.name).sort()).toEqual(['system_apps', 'system_focus', 'system_open', 'system_screenshot_window', 'system_ui_act', 'system_ui_keys', 'system_ui_plan', 'system_ui_point', 'system_ui_read', 'system_ui_type']);
+    for (const t of first) expect(t._meta).toEqual({ 'anthropic/alwaysLoad': true });
+    expect(listed(false, [], true).map(({ _meta, ...t }) => t)).toEqual(TOOLS);
+  });
+
+  it('not in other chats, not for an external client, and never one that is turned off', () => {
+    expect(listed(false, []).some((t) => t._meta)).toBe(false);
+    expect(listed(true, [], true).some((t) => t._meta)).toBe(false);
+    expect(listed(false, ['system_open'], true).map((t) => t.name)).not.toContain('system_open');
+  });
+});
+
+describe('the names of the apps, with the first request', () => {
+  const APPS = JSON.stringify({ installed: ['Kate', 'Mousepad'], running: ['Mousepad'], windows: [{ id: 3, app: 'Mousepad', pid: 9, title: 'My diagnosis.txt' }] });
+
+  it('are names only: no title of a window, and cut where there are very many', () => {
+    const note = appsNote(APPS);
+    expect(note).toContain('Installed: ["Kate","Mousepad"]');
+    expect(note).toContain('Running: ["Mousepad"]');
+    expect(note).not.toContain('diagnosis');
+    const many = appsNote(JSON.stringify({ installed: Array.from({ length: 2000 }, (_, i) => `Application ${i}`), running: [] }));
+    expect(many.length).toBeLessThan(4800);
+    expect(many).toMatch(/and \d+ more \(system_apps lists all\)/);
+  });
+
+  const setup = async (over: { appControl?: string; enabled?: boolean; off?: boolean; slow?: boolean; policy?: 'off' | 'allow' } = {}) => {
+    const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !(over.off && t === 'system_apps')])) as Record<SystemTool, boolean>;
+    const asked: string[] = [];
+    const cards: string[] = [];
+    const system = {
+      settings: () => ({ enabled: over.enabled ?? true, fullAutoAllowed: false, appControl: over.appControl ?? 'doit', tools }),
+      prepare: async (call: { tool: string }) => {
+        asked.push(call.tool);
+        return { target: '', text: 'List apps and windows', summary: 'List apps and windows', once: false, run: async () => (over.slow ? await new Promise<string>((r) => setTimeout(() => r(APPS), 700)) : APPS) };
+      },
+      audit: () => {},
+      done: () => {},
+    } as unknown as SystemHost;
+    const core = makeCore(await gitRepo(), { system, bridgeScript: '/nonexistent/bridge.js', policy: () => over.policy ?? 'allow', ui: { showReview: () => {}, closeReview: () => {}, askBridge: (a: { title: string }) => cards.push(a.title) } } as never);
+    const say = async (id: string, text: string) => {
+      await core.send(id, text);
+      return lastReply(core.chat(id)!);
+    };
+    return { core, asked, cards, say };
+  };
+
+  it('go with the first request of a chat voice began, on Do it, once, and each chat hears them for itself', async () => {
+    const { core, asked, cards, say } = await setup();
+    const a = await core.createChat('claude', { likeAPerson: true });
+    expect(await say(a.id, 'open kate')).toContain('Installed: ["Kate","Mousepad"]');
+    expect(await say(a.id, 'and close it')).not.toContain('Installed:');
+    expect(asked).toEqual(['system_apps']);
+    const b = await core.createChat('claude', { likeAPerson: true });
+    const said = await say(b.id, 'hello there');
+    expect(said).toContain('Installed:');
+    expect(said).not.toContain('open kate');
+    expect(asked).toEqual(['system_apps', 'system_apps']);
+    expect(cards).toEqual([]);
+  });
+
+  it('do not go with a chat that was typed: it may be about code alone', async () => {
+    const { core, asked, cards, say } = await setup();
+    const chat = await core.createChat('claude');
+    expect(await say(chat.id, 'open kate')).not.toContain('Installed:');
+    expect([asked, cards]).toEqual([[], []]);
+  });
+
+  it('are left out, and nothing is asked, where listing apps would ask, is off, or the chat only answers', async () => {
+    for (const over of [{ appControl: 'careful' }, { appControl: 'readOnly' }, { enabled: false }, { off: true }, { policy: 'off' as const }]) {
+      const { core, asked, cards, say } = await setup(over);
+      const chat = await core.createChat('claude', { likeAPerson: true });
+      expect(await say(chat.id, 'open kate'), JSON.stringify(over)).not.toContain('Installed:');
+      expect([asked, cards], JSON.stringify(over)).toEqual([[], []]);
+    }
+    const { core, asked, say } = await setup();
+    const ro = await core.createChat('claude', { readOnly: true });
+    expect(await say(ro.id, 'open kate')).not.toContain('Installed:');
+    expect(asked).toEqual([]);
+  });
+
+  it('hold a request up for less than half a second, and a late list is no failed step in the chat', async () => {
+    const { core, say } = await setup({ slow: true });
+    const chat = await core.createChat('claude', { likeAPerson: true });
+    expect(await say(chat.id, 'open kate')).not.toContain('Installed:');
+    await new Promise((r) => setTimeout(r, 800));
+    expect(core.chat(chat.id)!.items.filter((i) => i.kind === 'bridge').map((i) => (i as { state: string }).state)).toEqual(['allowed']);
+  });
+});

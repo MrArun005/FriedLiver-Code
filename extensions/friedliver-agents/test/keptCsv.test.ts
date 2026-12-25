@@ -54,7 +54,10 @@ async function desk(o: { exe?: string; question?: string; button?: string; title
   return { state, open, key, press, file };
 }
 
-it('asks nothing for the CSV it opened and saved, copies it first, and says where', async () => {
+// A made-up Linux desktop over real files: its paths are Linux's, which a Windows file system has not. The feature is Linux's alone.
+const onLinux = it.skipIf(process.platform === 'win32');
+
+onLinux('asks nothing for the CSV it opened and saved, copies it first, and says where', async () => {
   const d = await desk();
   await d.open();
   await d.key('ctrl+s');
@@ -67,7 +70,7 @@ it('asks nothing for the CSV it opened and saved, copies it first, and says wher
   expect((await d.press('0.1')).risk).toBe('caution');
 });
 
-it.each([
+onLinux.each([
   ['the agent says it is final', {}, 'irreversible'],
   ['the program is not LibreOffice', { exe: '/home/me/program/soffice' }],
   ['the question says something else too', { question: `${QUESTION} The original will be deleted.` }],
@@ -83,7 +86,7 @@ it.each([
   expect((await d.press('0.0', effect ?? 'reversible')).risk).toBe('caution');
 });
 
-it('asks where FriedLiver did not open it, or something came between Save and the question', async () => {
+onLinux('asks where FriedLiver did not open it, or something came between Save and the question', async () => {
   const other = await desk();
   await other.key('ctrl+s');
   expect((await other.press()).risk).toBe('caution');
