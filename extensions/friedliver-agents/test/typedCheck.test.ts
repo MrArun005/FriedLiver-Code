@@ -181,6 +181,13 @@ describe('typing on Windows is read back', () => {
     expect(calls.filter((c) => c.call === 'PtRetype')).toHaveLength(1);
   });
 
+  it('one letter in a page\'s own area is a key for it; in a field that dropped it, it is lost', async () => {
+    const type = async (role: string, back: object) => (await notepad({ PtFocused: () => ({ role, name: 'Board', secure: false }), PtType: () => ({ ok: true, via: 'keys', settable: false, ...back }) }, () => 'x').sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'q' })).run(signal);
+    for (const back of [{ before: null, after: null }, { before: '', after: '' }]) expect(await type('group', back)).toMatch(/Pressed “q” in notepad: no text field had the keyboard \(it was in a group\)/);
+    expect(await type('text field', { before: '', after: '' })).toMatch(/but read back the field shows nothing where “q” was typed/);
+    expect(await type('group', { before: '', after: '', settable: true })).toMatch(/but read back the field shows nothing/);
+  });
+
   it('an editor that never gives its text (VS Code: "" before and after): not read, and no key is said to be lost', async () => {
     // As in the owner's scenario on Windows (CI 51606027204): both parts arrived, and the file held all of it.
     const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: '', settable: true }) }, () => '');
@@ -214,7 +221,7 @@ describe('typing on Windows is read back', () => {
 });
 
 describe('typing on the Mac is read back', () => {
-  const typed = async (text: string, back: object) => {
+  const typed = async (text: string, back: object, focus: object = { role: 'text field', name: 'To' }) => {
     const sys = new SystemControl({
       platform: 'darwin',
       home: '/nonexistent-home',
@@ -224,12 +231,22 @@ describe('typing on the Mac is read back', () => {
       uiSettleMs: 0,
       run: async (e): Promise<ExecResult> => {
         if (!e.file.endsWith('friedliver-ui')) return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Applications/Notes.app' }], windows: [] }), stderr: '' };
-        const answer = e.args[0] === 'type' ? back : e.args[0] === 'read' ? { title: 'W', nodes: [{ id: '0', role: 'window', name: 'W' }, { id: '0.0', role: 'text field', name: 'To', value: 'x' }] } : { role: 'text field', name: 'To', secure: false };
+        const answer = e.args[0] === 'type' ? back : e.args[0] === 'read' ? { title: 'W', nodes: [{ id: '0', role: 'window', name: 'W' }, { id: '0.0', role: 'text field', name: 'To', value: 'x' }] } : { ...focus, secure: false };
         return { code: 0, stdout: `${JSON.stringify({ trusted: true, ok: true, ...answer })}\n`, stderr: '' };
       },
     });
     return letGo(await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
   };
+  it('one letter where no text field has the keyboard is a key for the page, and no lost text', async () => {
+    const none = { before: '', after: '', at: [0, 0] };
+    const page = { role: 'group', name: 'Selected shape actions' };
+    expect(await typed('q', none, page)).toMatch(/Pressed “q” in Notes: no text field had the keyboard \(it was in a group\), so it went to the window as a key, and nothing was written/);
+    // A real field that dropped it, by its kind or by what the helper says of it; a cell; and more than one letter.
+    expect(await typed('q', none)).toMatch(/but read back the field shows nothing where “q” was typed/);
+    expect(await typed('q', { ...none, editable: true }, page)).toMatch(/but read back the field shows nothing/);
+    expect(await typed('5', none, { role: 'cell', name: 'B2' })).toMatch(/but read back the field shows nothing/);
+    expect(await typed('Dear Sam', none, page)).toMatch(/but read back the field shows nothing where “Dear Sam” was typed/);
+  });
   it('a character lost in the middle is never "Typed"', async () => {
     for (const c of TYPED_CASES.filter((c) => c.is === 'wrong')) expect(await typed(c.typed, { before: c.before, after: c.after, at: c.at }), c.after).toMatch(/^Typed \d+ characters in Notes, but read back the field shows /);
     expect(await typed('1200.50', { before: '', after: '120.50', at: [0, 0] })).toContain('shows “120.50” where “1200.50” was typed (“0” did not arrive)');

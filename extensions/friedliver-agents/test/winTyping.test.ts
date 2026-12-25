@@ -39,13 +39,26 @@ namespace System.Windows.Automation {
 }
 public static class FlUi {
   public static StringBuilder Typed = new StringBuilder(); public static string How = ""; public static int From = 0, Asked = 0, Ms = 0;
-  static IntPtr KeyFocus() { return new IntPtr(5); }
-  static string ClassOf(IntPtr h) { return "Chrome_RenderWidgetHostHWND"; }
+  /// From so many characters on, no window has the keyboard, though the app still seems to be in front.
+  static int Gone = 9999;
+  static IntPtr KeyFocus() { return Typed.Length >= Gone ? IntPtr.Zero : new IntPtr(5); }
+  static string Cls = "MozillaWindowClass"; static uint Owner = 1; static StringBuilder Sends = new StringBuilder();
+  static string ClassOf(IntPtr h) { return Cls; }
   static int GetWindowLong(IntPtr h, int i) { return 0; }
-  static uint GetWindowThreadProcessId(IntPtr h, out uint p) { p = 1; return 1; }
+  static uint GetWindowThreadProcessId(IntPtr h, out uint p) { p = Owner; return 1; }
   static bool Ours(int pid) { return true; }
   static bool TypeOne(char c) { Typed.Append(c); return true; }
   static void Caught(IntPtr h) { }
+  static bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l) { Sends.Append("post " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); if (m == 0x102 || w.ToInt64() == 0x0D && m == 0x100) Typed.Append((char)w.ToInt64()); return true; }
+  static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
+${part('  static bool Chromium(', '  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]')}
+  /// By which way it went: to the window itself, or as input for whatever has the keyboard.
+  public static string Way(string cls, uint owner, string text, int gone) {
+    Cls = cls; Owner = owner; Sends.Length = 0; Gone = gone;
+    var got = Try("", 0, 0, text) + "|" + (Sends.Length == 0 ? "input" : Sends.ToString());
+    Cls = "MozillaWindowClass"; Owner = 1; Gone = 9999;
+    return got.Replace("\\r", "<cr>").Replace("\\n", "<lf>").Replace("\\u00e9", "<e9>");
+  }
   static int Sent;
 ${part('  const string Untold', '  public static string Keys(')}
 ${part('  static int PasswordNow()', '  /// How many characters of the text went in')}
@@ -57,7 +70,9 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
   public static void Main() { foreach (var line in Lines()) Console.WriteLine(line); }
   public static string[] Lines() { return new string[] {
     Try("", 0, 0, "hello"), Try("password", 3, 0, "hello"), Try("password", 0, 0, "hello"), Try("untold", 2, 0, "hello"), Try("none", 0, 0, "hello"),
-    Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200))
+    Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
+    Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
+    Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0)
   }; }
 }
 `;
@@ -94,6 +109,17 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       // Slow to say, it is asked before every one all the same.
       'slow|hel|3|a password field took the keyboard, so typing stopped after 3 characters',
       'slow||0|the app takes too long to say what has the keyboard, so nothing was typed',
+      // To the browser's own window, whatever has the keyboard by then: the character first, then the key down that finds it.
+      '|h<e9><cr>|3||post 5 102 68;send 5 100 e7;send 5 101 e7;post 5 102 e9;send 5 100 e7;send 5 101 e7;post 5 100 d;post 5 101 d;',
+      // A window of that kind that is another program's, and any other kind: as input, as before.
+      '|h|1||input',
+      '|h|1||input',
+      // The keyboard is nowhere for a moment: a text that was addressed does not go on as input, which has no address.
+      '|he|2|the keyboard left its window after 2 characters, so typing stopped|post 5 102 68;send 5 100 e7;send 5 101 e7;post 5 102 65;send 5 100 e7;send 5 101 e7;',
+      // The window inside, which has the keyboard while the page is read.
+      '|h|1||post 5 102 68;send 5 100 e7;send 5 101 e7;',
+      // Nowhere from the start: nothing is typed.
+      '||0|background|input',
     ]);
   }, 120_000);
 });

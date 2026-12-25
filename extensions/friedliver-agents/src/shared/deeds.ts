@@ -28,6 +28,8 @@ export interface Deed {
   say: string;
   /** It sends, pays, deletes or shares, or is written in a message. */
   grave?: true;
+  /** It was weighed as one that spends. */
+  pays?: true;
   /** A button or an item that says what it does, or a stroke: asked of the agent alone. */
   soft?: true;
   /** A save by its button; in a dialog, which may give the document its name. */
@@ -44,8 +46,10 @@ export interface Deed {
   pick?: string;
   /** The field never says what it holds: it is not known that this text is there, nor that it is not. */
   hidden?: true;
-  /** With `hidden`: the file its window was called after, and how often that had the text when it was typed. */
+  /** With `hidden`: the file that document is, and how often that had the text when it was first typed. */
   doc?: { file: string; had: number };
+  /** Of so many copies typed, the file it was saved to has so many. */
+  copies?: { has: number; typed: number };
   /** The same step as the deed before it. */
   joined?: true;
   /** It was sent, and is not known to have worked. */
@@ -82,7 +86,7 @@ export interface Seen {
   /** What FriedLiver took the step to risk, once it was weighed: more than its name says ("OK" under "Send the mail?"). */
   risk?: UiRisk;
   /** What the window's fields, cells and lines hold, as last read; cut ones are left out. */
-  texts?(): readonly { role: string; name: string; value?: string; lines?: number }[];
+  texts?(): readonly { id?: string; role: string; name: string; value?: string; lines?: number }[];
   /** What the step was found to be on, once it was prepared: for a click at a point, and for what has the keyboard. */
   on?: Control;
 }
@@ -148,7 +152,7 @@ function ofPress(app: string, how: string, on: Control | undefined, seen: Seen, 
   }
   const is = weighed(seen, app) || (seen.risk === 'caution' && !EDITS.test(name)) || final(name, app, seen.web) || (risky(app, seen.web) && (!name || AGREES.test(name)));
   const says = /^(button|menu item)$/.test(on?.role ?? '') && !!name && !AGREES.test(name) && !backsOut(name) && !/^(close|back|forward|minimi[sz]e|maximi[sz]e|restore)$/i.test(name);
-  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
+  return [deed({ app, kind: 'press', what: `${how}: ${name}`, ...grave(is), ...(seen.risk === 'money' ? { pays: true as const } : {}), ...(!is && how === 'press' && says ? { soft: true as const } : {}), say }, at(seen, on))];
 }
 
 /** A text, and the Return at its end, which may send it: a deed of its own. */
@@ -279,13 +283,23 @@ export const cameOutWrong = (text: string): boolean => CAME_OUT_WRONG.test(text.
  */
 const sentIsEnough = (d: Deed, own: string): boolean => !d.grave && !(d.kind === 'write' && /\bnot read back\b/.test(own));
 
+/** One letter that went to a window where no field had the keyboard (system.ts typedBack): nothing was to be written. */
+const AS_KEY = /^(?:Not confirmed: )?Pressed “(.{1,2})” in [^“”]*: no text field had the keyboard\b/u;
+/** Such a key, a letter or a digit: it may switch a tool on a page, but nothing is paid by it. */
+export const letterKey = (text: string): boolean => /^[\p{L}\p{N}]$/u.test(AS_KEY.exec(text)?.[1] ?? '');
+/** Why a step certainly was not done: it was refused, or stopped before it was sent. After anything else (no answer in time) it may have been. */
+const NEVER_RAN = /\bnothing (?:was|is|has been) \w+|\bno keys were sent\b|\bnot there any more\b|\bchanged after\b|\bnot the latest read\b|\bdoes not take this action\b|(?:\bnot|n['’]t) running\b|\bwas not (?:done|approved)\b|\bneeds its own approval\b|\bwere not run\b|\bdid not reach it\b|\bis disabled\b|\bhas no window\b|\bcharacters were typed\b|\bnot all typed\b|\b(?:said no|declined|denied|did not allow|didn['’]t allow)\b|\bNobody answered\b|\bcan['’]t (?:tell|be approved)\b|\bturned off\b|^Step \d+\b/i;
+/** It sends, pays, deletes or shares, and it is not known whether it did: never said to be missing, and never to be done again. */
+export const mayBeDone = (d: Deed): boolean => !!d.grave && !!d.unsure && d.kind !== 'write';
+/** Steps that ended in an error, or that a plan stopped at for one. */
+export const afterError = (deeds: readonly Deed[], why: string): Deed[] => (NEVER_RAN.test(why) ? [...deeds] : deeds.map((d) => (d.grave && d.kind !== 'write' ? { ...d, unsure: true as const } : d)));
 /** What a step that answered `text` did, and what it did not, or is not known to have. */
 export function outcome(call: SystemCall | BrowserCall, text: string, seen: Seen): Outcome {
   const { did, left } = sorted(call, text, seen);
   const own = text.split('\n\n', 1)[0];
   // A plan that stopped at its first step sent nothing; which of the others were is not looked at closer.
   const none = /^Not done\b/.test(own) || (/^Stopped at step 1 of \d+: (?!after “)/.test(own) && !CAME_OUT_WRONG.test(own));
-  return { did, left, sent: none ? [] : [...did, ...left.filter((d) => d.unsure || d.hidden), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
+  return { did, left, sent: none && !left.some(mayBeDone) ? [] : [...did, ...left.filter((d) => d.unsure || d.hidden), ...(did.length || left.length ? [] : deedsOf(call, seen))] };
 }
 export interface Outcome {
   did: Deed[];
@@ -297,6 +311,7 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
   // Only what FriedLiver says, never the window's words after it.
   const own = text.split('\n\n', 1)[0];
   const unsure = (d: Deed[]): Deed[] => d.map((o) => ({ ...o, unsure: true }));
+  if (call.tool === 'system_ui_type' && AS_KEY.test(own)) return { did: [], left: [] };
   if (call.tool !== 'system_ui_plan') {
     const deeds = deedsOf(call, seen);
     if (/^Not done\b/.test(own)) return { did: [], left: deeds };
@@ -323,7 +338,8 @@ function sorted(call: SystemCall | BrowserCall, text: string, seen: Seen): { did
   const did: Deed[] = [];
   const left: Deed[] = [];
   all.forEach((deeds, i) => {
-    if (i >= end) left.push(...deeds);
+    // The one it stopped at may have been sent all the same.
+    if (i >= end) left.push(...(i === end && stopped && !stopped[2] ? afterError(deeds, own.slice(stopped[0].length)) : deeds));
     else if (still.has(i) || (/\bcould not find “/.test(own) && deeds.some((d) => d.kind === 'save'))) left.push(...unsure(deeds));
     else for (const d of deeds) (wrong && d.kind === 'write' ? left : did).push(d);
   });
@@ -472,6 +488,7 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
     if (i < 0) all.push(d);
     else {
       const was = all[i];
+      if (d.doc && was.doc) d.doc.had = Math.min(d.doc.had, was.doc.had);
       all[i] = { ...(was.unsure && d.unsure ? was : { ...d, ...(was.once ? { once: true as const } : {}), ...(was.passed ? { passed: true as const } : {}) }), times: (was.times ?? 1) + 1 };
       if (!(was.unsure && d.unsure)) delete all[i].unsure;
     }
@@ -482,6 +499,6 @@ export function withFailed(failed: readonly Deed[], now: readonly Deed[]): Deed[
 /** One of them in FriedLiver's words, for the agent and the person. */
 export const sayDeed = (d: Deed): string => {
   const app = plainName(d.app);
-  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', d.grave && ((d.times ?? 1) > 1 || d.once) ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
+  const more = [d.unsure && 'may not have worked', d.again && 'the same was done later, maybe for something else', d.copies && (d.copies.typed > 1 ? `the file has ${d.copies.has} of the ${d.copies.typed} copies typed` : 'the file it was saved to does not have it'), d.grave && ((d.times ?? 1) > 1 || d.once) ? `${d.times ?? 1} ${d.once ? 'more failed, and it was done since' : 'times'}` : ''].filter(Boolean).join('; ');
   return `${d.say}${app ? ` in ${app}` : ''}${more ? ` (${more})` : ''}`;
 };

@@ -9,6 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { isYes, saysYes, yesRisk } from './yes';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -40,6 +41,14 @@ export interface Step {
   suspected: UiRisk;
   /** A dialog's question the control answers. */
   question?: string;
+  /** The words around a bare yes that say what it answers, where the app reports no dialog (yes.ts). */
+  asks?: string;
+  /** Those words are a dialog's own. */
+  boxed?: boolean;
+  /** The window around a yes could not be read (whole): what it answers is not known. */
+  unread?: boolean;
+  /** It says yes to something that pays, sends or loses: found by weigh() itself. */
+  yes?: boolean;
   /** Return or Space hands in the form of the control that has the keyboard: what its button does. */
   presses?: UiRisk;
   form: readonly Near[] | null;
@@ -82,7 +91,22 @@ const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 const A_PRICE = /[$€£₹¥₩]\s?\d|\d\s?[€£₹¥₩](?!\w)|\b(rs\.?|inr|usd|eur|gbp)\s?\d/i;
 /** Names that can mean one thing only. */
 const UNMISTAKABLE =
-  /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block(?! ?quote)( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
+  /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|(delete|erase|wipe|destroy) (my |your |the |this |all )*(data|contents?( (and|&) settings)?|history|files|(usb )?((hard )?(disk|drive)|volume|partition|device|computer|phone|i ?phone|i ?pad|tablet|watch|mac|pc|card))|(restore (to )?|reset (to )?)?(the )?factory (reset|defaults?|settings)|reset (my |your |the |this )?(device|computer|phone|i ?phone|i ?pad|tablet|mac|pc)( to factory (settings|defaults?))?|(re)?format (my |your |the |this )?(usb |sd |memory )?((hard )?(disk|drive|stick)|volume|partition|device|card)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block(?! ?quote)( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
+/** Takes away all there is of something, and says of what: "Clear all" alone is mostly of filters. */
+const TAKES_ALL =
+  /^\W*(?:permanently |quickly )?(?:delete|erase|wipe|destroy|remove|clear|reset|empty|purge) (?:my |your |the |these |this )*(?:everything\b|all\s+[\p{L}\d])|^\W*(?:erase|wipe|destroy) all\W*$/iu;
+/**
+ * Throws away work, and says which: nothing keeps it afterwards, whatever the agent says ("Discard Selected" in Audacity's list
+ * of projects to recover, called reversible, got no card). A draft, a card in a game and a bare "Discard" are weighed as before.
+ */
+const DISCARDS =
+  /^\W*(?:permanently )?(?:discard|throw away|abandon) (?!.*(?:…|\.{3})\W*$)(?:(?:my|your|the|these|this|any|all|\d+|local|unsaved|uncommitted|selected|recovered|staged|unstaged|tracked|untracked|pending|current|modified|last|entire|whole) )*(?:all|everything|selected|selection|changes|edits|work|projects?|files?|documents?|hunks?|lines?|commits?|recordings?|takes?|clips?|recover(?:y|ed)(?: (?:data|files?))?|sessions?|versions?|(?:and|&) (?:close|quit|exit|leave|continue))\b|^\W*(?:close|exit|quit|leave) without saving\b|^\W*(?:don[’']?t|do not) save\W*$|(?:änderungen verwerfen|descartar (?:los )?cambios|descartar (?:as )?alterações|(?:abandonner|ignorer|annuler) les modifications|変更を破棄|放弃更改|捨棄變更)(?!.*(?:…|\.{3})\W*$)/iu;
+/** What is only shown, marked or set aside in a view: that comes back where it was. */
+const OF_THE_VIEW = /\b(?:filters?|formatting|styles?|highlights?|highlighting|selections?|breakpoints?|guides?|tabs|notifications?|recent|search(?:es)?|markers?|outlines?|borders?|zoom|panels?|toolbars?|views?|layouts?|arrows?|split|breaks?|watches|errors?|warnings?|output|messages from (?:the )?(?:console|log|output))\W*$/i;
+/** Cleared, removed or reset, and no more: "Delete all views" deletes what somebody made. */
+const ofTheView = (name: string): boolean => /^\W*(clear|remove|reset|empty)\b/i.test(name) && OF_THE_VIEW.test(name);
+/** Takes something away, and says so. With an ellipsis at its end it opens a dialog, whose own button is weighed. */
+const TAKES_SOMETHING = /^\W*(?:permanently |secure(?:ly)? )?(?:delete|erase|wipe|destroy|remove|clear|empty|purge|drop|shred|expunge|overwrite|uninstall|initiali[sz]e (?:the |this )?(?:disk|drive|device|card|volume)|format [a-z]:|low-level format|(?:tout )?(?:effacer|supprimer|vider)|borrar|eliminar|vaciar)(?!\p{L})(?! tool\W*$)(?!.*(?:…|\.{3})\W*$)|(?:löschen|formatieren|leeren|削除)[^\p{L}….]*$/iu;
 /** A yes, or a sign: it says nothing itself, and is whatever stands around it. */
 const YES = /^(ok(ay)?|yes\b.*|sure|yep|do it|continue|next|proceed|confirm|go|got it|done|finish|submit|apply|accept|agree|allow|start|[^\p{L}\p{N}+−-]*)$/iu;
 /** A no, a later: a way out of a question, or the end of something. */
@@ -102,13 +126,13 @@ const ENTERS = new Set<Step['how']>(['key', 'type']);
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
 /** Leaves a page on which nothing was written, and nothing is under way. */
 const onlyLeaves = (s: Step): boolean => s.web && /^exit$/i.test(readable(s.name).trim()) && !!s.seen?.more && !s.seen.written && !ENDS_BY_LEAVING.test(readable(s.page));
-const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim())));
+const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim()) || DISCARDS.test(part.trim()) || (TAKES_ALL.test(part.trim()) && !ofTheView(part.trim()))));
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** A place's name is short ("How about we order it for you" is none). Money and messages only: "Unsubscribe", "Log out" and "Delete account" may be done by the link itself, "Place order now" too. */
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
-  if (s.suspected === 'secrets' || s.forGood || runs(s)) return true;
+  if (s.suspected === 'secrets' || s.forGood || s.yes || runs(s)) return true;
   const name = readable(s.name).trim();
   if (goesThere(s)) return false;
   // Closing a trade, or taking away what a server keeps for others: undone nowhere, whatever it is called.
@@ -207,6 +231,12 @@ export function decide(given: Step): Decision {
   const [all, alone] = [weigh(given), weigh({ ...given, form: [] })];
   return worse(all.risk, alone.risk) === all.risk ? all : alone;
 }
+/** A part of a document, which undo brings back where one is being edited; a page of a wiki or a table of a database is no such part. */
+const OF_THE_DOCUMENT = /\b(?:rows?|columns?|cells?|tables?|layers?|slides?|pages?|lines?|words?|letters?|characters?|paragraphs?|text|comments?|expressions?( \d+)?)\W*$/i;
+/** A document is being edited here: the window says so, or an Undo or an Insert stands beside the control. */
+const isEdited = (s: Step): boolean => !!s.seen?.editing || !!s.form?.some((n) => /^(undo|insert)\b/i.test(n.name.trim()));
+/** A menu item that takes something away, said to be only looking: the two cannot both be so. Only a dialog's way in ("Delete…") looks at first. */
+const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !ofTheView(readable(s.name).trim()) && !(isEdited(s) && OF_THE_DOCUMENT.test(readable(s.name).trim()));
 function weigh(given: Step): Decision {
   // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
   if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {
@@ -218,7 +248,16 @@ function weigh(given: Step): Decision {
   }
   // A question about unsaved work may stand in the page or the window beside its answers, where no dialog says it.
   const beside = given.question || ENTERS.has(given.how) || !saysNo(given.name) ? '' : ([...(given.form ?? []).filter((n) => /^(text|heading|static text|label|group)$/.test(n.role)).map((n) => n.name), pageQuestions(given.page)].find((t) => t.length <= 400 && asksOfWork(t)) ?? '');
-  const step: Step = beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
+  // A bare yes takes its meaning from what it answers: from the dialog's question, or where the app does not say that a dialog
+  // is around it, from the words there. To pay, to send and to lose something are all its doing, whatever the agent says.
+  const entered = ENTERS.has(given.how);
+  const says = isYes(readable(given.name)) || (entered && !given.name && !!given.question);
+  const asked = !says || given.newline ? '' : given.question || given.asks || (given.form ?? []).filter((n) => /^(text|static text|heading|label|group|alert|dialog)$/.test(n.role)).map((n) => n.name).join(' ');
+  // On a page "Continue" may stand beside any question ("New here?"): there only a dialog's, or one that is answered with a yes, need be known.
+  const onlyKnown = given.web && !given.question && !given.boxed && !saysYes(readable(given.name));
+  const yes = asked ? yesRisk(readable(asked), onlyKnown) : 'none';
+  if (given.unread && isYes(readable(given.name)) && !given.question) return { risk: GATED.has(given.suspected) ? given.suspected : 'caution', unsaid: true };
+  const step: Step = yes !== 'none' ? { ...given, question: given.question || asked, yes: true, suspected: yes === 'caution' && GATED.has(given.suspected) ? given.suspected : worse(given.suspected, yes) } : beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
   // What is written in a dialog that says it counts at once: its own words are evidence, like a question's.
   const s: Step = (step.forGood || runs(step) || (step.how === 'set_value' && !!step.question && warnsOfWriting(step.question, step.name, step.form ?? []))) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.
@@ -230,11 +269,13 @@ function weigh(given: Step): Decision {
   // agent's word for it. A page with no such button may take them as they are written.
   if (s.how === 'set_value' && s.effect === 'unknown' && !s.chosen && known !== 'secrets' && stands === 'none' && s.form?.some(handsIn) && !isHard(s)) return { risk: s.base };
   if (GATED.has(known)) {
+    if (takesInMenu(s)) return { risk: known };
     if (s.effect === 'irreversible' || s.effect === 'unknown' || stands !== 'none' || isHard(s)) return { risk: known };
     return { risk: s.base };
   }
   // What can mean one thing only, wherever it stands and in whatever words around it, and whatever the agent says.
   if (/^(button|push button|link|menu item)$/.test(s.role) && !goesThere(s) && (s.how === 'press' || s.how === 'select' || s.how === 'click') && isUnmistakable(s.name)) return { risk: 'caution' };
+  if (takesInMenu(s)) return { risk: 'caution' };
   // Nothing found, and the agent says it cannot be taken back: asked, as a message where one was written, else as final.
   if (s.effect === 'irreversible') return { risk: isMessaging(s.app) ? 'send' : 'caution', said: true };
   // It did not say, or said nothing FriedLiver knows: whatever may commit something is asked for.
