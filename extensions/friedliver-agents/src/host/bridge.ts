@@ -37,12 +37,13 @@ export class BridgeServer {
     private readonly handler: BridgeHandler,
     private readonly log?: (line: string) => void,
     private readonly omitFor?: (chatId: string) => string[],
+    private readonly appToolsFor?: (chatId: string) => boolean,
   ) {
     server.on('connection', (socket) => this.accept(socket));
   }
 
-  /** `omitFor`: the tools a chat's session isn't offered over HTTP (a tools server gets them in OMIT_ENV). */
-  static async start(handler: BridgeHandler, log?: (line: string) => void, omitFor?: (chatId: string) => string[]): Promise<BridgeServer> {
+  /** `omitFor`: the tools a chat's session isn't offered over HTTP (a tools server gets them in OMIT_ENV); `appToolsFor` likewise (APP_TOOLS_ENV). */
+  static async start(handler: BridgeHandler, log?: (line: string) => void, omitFor?: (chatId: string) => string[], appToolsFor?: (chatId: string) => boolean): Promise<BridgeServer> {
     let address: string;
     let dir: string | undefined;
     if (process.platform === 'win32') {
@@ -69,7 +70,7 @@ export class BridgeServer {
       if (dir) await rm(dir, { recursive: true, force: true });
       throw err;
     }
-    return new BridgeServer(server, address, dir, handler, log, omitFor);
+    return new BridgeServer(server, address, dir, handler, log, omitFor, appToolsFor);
   }
 
   /** The chat's token, made on first use. It lives only in memory and in that chat's tool server. */
@@ -98,6 +99,7 @@ export class BridgeServer {
           (err: unknown) => toolError(fit(err instanceof Error ? err.message : String(err))),
         ),
       omitFor: this.omitFor,
+      appToolsFor: this.appToolsFor,
       log: this.log,
     });
     try {

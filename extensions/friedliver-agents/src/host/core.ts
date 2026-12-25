@@ -17,7 +17,7 @@ import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
-import { LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
+import { APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -342,6 +342,23 @@ export function frontApp(apps: string): string | undefined {
   }
 }
 
+/** How long a chat's first request waits for the names of the apps, and how much of them goes along. */
+const APPS_FIRST_MS = 400;
+const APPS_FIRST_CHARS = 4000;
+
+/** What a first request is told of the apps here, from system_apps' answer: names only, no window's title. */
+export function appsNote(apps: string): string {
+  const { installed, running } = JSON.parse(apps.slice(apps.indexOf('{'), apps.lastIndexOf('}') + 1)) as { installed?: unknown; running?: unknown };
+  const names = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : []);
+  const all = names(installed);
+  if (!all.length) return '';
+  const fit: string[] = [];
+  let size = 0;
+  for (const n of all) if ((size += n.length + 3) <= APPS_FIRST_CHARS) fit.push(n);
+  const left = all.length - fit.length;
+  return `The apps on this computer, already listed for you (system_apps), for when the request is about one: open or read an app by its name here without listing them first. Installed: ${JSON.stringify(fit)}${left ? ` and ${left} more (system_apps lists all)` : ''}. Running: ${JSON.stringify(names(running).slice(0, 60))}. Their windows are not listed here.`;
+}
+
 /** A saved job's control is waited for this long (an app still opening) before the agent takes over. */
 const JOB_WAIT_MS = 8000;
 
@@ -388,6 +405,8 @@ export class AgentCore {
   private readonly output = new Map<string, string>();
   /** Hand-off context waiting for the chat's first message. */
   private readonly preambles = new Map<string, string>();
+  /** Chats that were told the names of the apps with their first request (appsFirst). */
+  private readonly appsTold = new Set<string>();
   /** Chats whose Stop came while their turn was still on its way to the agent. */
   private readonly stopping = new Set<string>();
   private readonly checkpoints: Checkpoints;
@@ -1519,6 +1538,7 @@ export class AgentCore {
     this.bridge?.revoke(chatId);
     this.worktrees.delete(chatId);
     this.preambles.delete(chatId);
+    this.appsTold.delete(chatId);
     this.lastPrompt.delete(chatId);
     this.turns.forget(chatId);
     this.trail.forget(chatId);
@@ -1944,6 +1964,7 @@ export class AgentCore {
       gone = [];
       this.hub.resetSession(chatId);
       this.preambles.delete(chatId);
+      this.appsTold.delete(chatId);
       if (history) this.preambles.set(chatId, history);
       this.lastPrompt.delete(chatId);
       notes.push(
@@ -2202,6 +2223,7 @@ export class AgentCore {
           { name: BRIDGE_ENV, value: this.bridge.address },
           { name: TOKEN_ENV, value: token },
           ...(omit.length ? [{ name: OMIT_ENV, value: omit.join(',') }] : []),
+          ...(this.worksInApps(chatId) ? [{ name: APP_TOOLS_ENV, value: '1' }] : []),
           ...(this.options.liveWriting?.() ? [{ name: LIVE_ENV, value: '1' }] : []),
         ],
       },
@@ -2219,6 +2241,39 @@ export class AgentCore {
     return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : off;
   }
 
+  /**
+   * A chat most likely to be asked for work in apps: one voice started like a person, or any while the person has app
+   * control on "Do it". Others keep the app tools out of their context until they look for them.
+   */
+  private worksInApps(chatId: string): boolean {
+    const system = this.options.system?.settings();
+    return !!system?.enabled && (this.likeAPerson(chatId) || system.appControl === 'doit');
+  }
+
+  /**
+   * The names of the installed and the running apps, given with a chat's first request, where listing them is not asked
+   * about ("Do it"): the agent began nearly every task in an app by asking for them (an answer of the model, a second
+   * or more). Through the same call and checks as its own. Names only: what the windows are called can say a lot about the
+   * person, and is left for the agent to ask for. '' when it may not, was told before, or it takes too long.
+   */
+  private async appsFirst(chatId: string): Promise<string> {
+    const system = this.options.system?.settings();
+    if (this.appsTold.has(chatId) || !system?.enabled || system.appControl !== 'doit' || !system.tools.system_apps) return '';
+    if (this.mustStayReadOnly(chatId) || !this.options.bridgeScript || this.policy() === 'off') return '';
+    this.appsTold.add(chatId);
+    let late: NodeJS.Timeout | undefined;
+    try {
+      // One that takes longer ends by itself, unused: cut off, the chat would show a step that failed.
+      const said = this.bridgeCall(chatId, { tool: 'system_apps' }, AbortSignal.timeout(10_000));
+      return await Promise.race([said.then(appsNote), new Promise<string>((r) => (late = setTimeout(() => r(''), APPS_FIRST_MS)))]);
+    } catch {
+      // The agent asks for itself, as before.
+      return '';
+    } finally {
+      clearTimeout(late);
+    }
+  }
+
   /** Whether a new session gets the FriedLiver tools at all (the project map's index_* advice needs them). */
   private toolsOffered(chatId: string): boolean {
     return !this.readOnlyChat(chatId) && !!this.options.bridgeScript && this.policy() !== 'off' && !this.omittedTools(chatId).includes('index_search');
@@ -2227,7 +2282,7 @@ export class AgentCore {
   /** Starts the bridge socket before the first session that could use it. A failure only costs the tools. */
   private ensureBridge(): Promise<void> {
     if (!this.options.bridgeScript || this.policy() === 'off') return Promise.resolve();
-    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId)).then(
+    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId), (chatId) => this.worksInApps(chatId)).then(
       (server) => {
         this.bridge = server;
       },
@@ -2274,6 +2329,7 @@ export class AgentCore {
     let notice: Item | null = null;
     let stopReason: acp.StopReason | null = null;
     try {
+      const apps = byUser ? this.appsFirst(chatId) : Promise.resolve('');
       // Before the agent can change anything: the checkpoint Undo goes back to.
       if (await this.checkpoints.begin(chatId, start.cwd, turnId)) this.dispatch({ t: 'checkpoint', chatId, turnId });
       await this.ensureBridge();
@@ -2287,7 +2343,8 @@ export class AgentCore {
         this.dispatch({ t: 'turnUsage', chatId, usage: { ...usage, ...(size ? { context: { used: used!, size } } : {}), ...(cost ? { cost } : {}) } });
         return result;
       };
-      let result = await ask(blocks);
+      const known = await apps;
+      let result = await ask(known ? [{ type: 'text', text: known }, ...blocks] : blocks);
       // It says it is done, and FriedLiver saw otherwise (or nobody looked): told so once, in the same turn.
       this.flushOutput();
       const open = result.stopReason === 'end_turn' && !this.stopping.has(chatId) ? this.requests.unchecked(chatId, this.lastWords(chatId)) : undefined;
