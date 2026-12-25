@@ -691,6 +691,10 @@ Synthetic voices are not real people, and no real microphone or room was used. "
 | Last word to the start of the work, middle / 19 of 20 | 6.0 / 10.1 s | 1.8 / 3.0 s; busy 2.2 / 2.8 s |
 | Taken though not for her | 2 of 10 | 2 of 10 ("Can you open the window …" in an open conversation; "Hey, my order …") |
 
+The audit's own sayings with 2 of 4 cores busy (11 requests; "Maya, stop" is counted above): the words arrived at once for 10 of
+11 on `f4c54e8`. "Hey Maya, gross" was missed and mended after. On `d48203d` 7 of 7 arrived, that one too; the test's time limit then
+closed the app, so the other 4 were not tried. Not measured again: the time to the first action with the AI in it.
+
 "Open the calculator" and "open my browser" are direct commands like "open Notepad" (`shared/instant.ts`), through the same
 approvals. Only an app of that very name counts; "open the report" goes to the agent.
 
@@ -742,6 +746,12 @@ not prove a rate.
 | Nobody; she says "stop" and "wait" herself | 4 of 4: she does not stop herself | |
 | A stop while a task runs and she is quiet | 4 of 4 | FriedLiver told after 0.95 s (0.99 s at most) |
 | "Hold on" while a task runs, then "go on" | 4 of 4, and 4 of 4 | After 1.22 s (1.36 s at most) |
+
+The same test on the last code (`d48203d`) was worse, while other work ran on the computer: a stop over her was taken in 6 of
+8 tries, and other words silenced her in 4 of 8. In the other six she had not begun to speak within 15 s, so there was
+nothing to interrupt. Once in 4 she took her own echo ("No.") for a person and fell silent; in the four runs before,
+never in 16. **Open:** why her long answers start late or not at all on a busy computer. Not shown yet: her voice also runs with a
+thread for every core (`maya.js`), which is what made whisper ten times slower.
 
 So she is silent in time, but the task is told later than the 1 s aimed at when her voice is being made at the same
 time: both use every core.
