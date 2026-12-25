@@ -9,6 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { saysDeletes } from './deletes';
 import { isYes, saysYes, yesRisk } from './yes';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
@@ -70,6 +71,8 @@ export interface Step {
   chosen?: boolean;
   /** It puts what is selected in the trash, from where it can be had back. */
   trashes?: boolean;
+  /** The Delete key on something chosen in a list, no letter of a text. */
+  deletesItem?: boolean;
   /** It deletes, and the window is the trash itself: from there nothing comes back. */
   forGood?: boolean;
   /** Return where it only starts a new line: a mail's body, Shift+Return in a chat. */
@@ -122,15 +125,13 @@ const ENDS_BY_LEAVING = /\b(exam|test|quiz|assessment|attempt|interview|meeting|
 const SHOWS_ONLY = /^(format (cells?|text|painter|paragraph)(…|\.{3})?|reset (the )?(zoom|view)|close (the |this )?(dialog|menu|panel|pop-?up|sidebar|side panel|modal|drawer|preview|tooltip|toolbar|search|navigation))$/i;
 const ENTERS = new Set<Step['how']>(['key', 'type']);
 
-/** Deletes something the app keeps. What it is may be named or not. */
-const DELETES = /^(delete|erase|wipe|purge|(move|send) (it |this |them |these )?to (the )?(trash|(recycle )?bin)|remove (the |this |these |all |\d+ )*(selected )?(accounts?|contacts?|users?|members?|devices?|apps?|albums?|playlists?|notes?|events?|messages?|mails?|e-?mails?|conversations?|chats?|photos?|pictures?|videos?|recordings?|files?|folders?|projects?|databases?|tables?|records?|bookmarks?|reminders?|tasks?|lists?|keys?|cards?))\b/i;
 /**
  * Shown by the window or the name, not only said by the agent: there is an undo, it goes to a file manager's trash, it is a
- * part of a document (a layer, a row; KEPT_RECORDS has a database's), a calculator's key, a tool, or a menu's way to a dialog.
+ * part of a document (a layer, a row; KEPT_RECORDS has a database's), a calculator's key, or a menu's way to a dialog. "Move to trash" says where it can be found again.
  */
 const hadBack = (s: Step): boolean => {
   const name = readable(s.name).trim();
-  return !!s.seen?.undoes || isEdited(s) || isFileManager(s.app) || OF_THE_DOCUMENT.test(name) || /\btool$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (/^delete$/i.test(name) && !!s.form && s.form.filter((n) => /^\d$/.test(n.name.trim())).length >= 2);
+  return !!s.seen?.undoes || isEdited(s) || isFileManager(s.app) || OF_THE_DOCUMENT.test(name) || /\b(move|send)\b.*\bto (the )?(trash|(recycle )?bin)\W*$/i.test(name) || (s.role === 'menu item' && /(…|\.{3})$/.test(name)) || (/^delete$/i.test(name) && !!s.form && s.form.filter((n) => /^\d$/.test(n.name.trim())).length >= 2);
 };
 /** In a document that is being edited, where undo brings it back. */
 const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(delete (the |this )?comment|replace( all)?)$/i.test(readable(s.name).trim()) && !!s.seen?.editing);
@@ -187,8 +188,6 @@ export function isHard(s: Step): boolean {
     if (own === 'send' && s.web && !(/^share$/i.test(name) && s.form && !s.form.some((n) => /^(text field|text area|entry|combo box)$/.test(n.role) && n.value?.trim()))) return true;
     // Said to be only looking, by a name that deletes or replaces: the two cannot both be so, and the name is there to read.
     if (own === 'caution' && s.effect === 'read_only' && !/^close\b/i.test(name) && !/^(link|menu item)$/.test(s.role) && !preparesOnly(s) && !onlyLeaves(s)) return true;
-    // That a deletion can be taken back is never the agent's word alone.
-    if (own === 'caution' && !s.web && DELETES.test(name) && !hadBack(s)) return true;
     if (own === 'caution' && s.web && !BARE.test(name) && !SHOWS_ONLY.test(name) && !undoneInEditor(s)) return true;
   }
   if (OUT.test(name) || s.role === 'radio button' || s.role === 'checkbox' || s.role === 'link' || s.role === 'tab') return !onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }) && (s.role !== 'link' && s.role !== 'tab' ? true : A_PRICE.test(s.name));
@@ -270,6 +269,10 @@ function weigh(given: Step): Decision {
   const yes = asked ? yesRisk(readable(asked), onlyKnown) : 'none';
   if (given.unread && isYes(readable(given.name)) && !given.question) return { risk: GATED.has(given.suspected) ? given.suspected : 'caution', unsaid: true };
   const step: Step = yes !== 'none' ? { ...given, question: given.question || asked, yes: true, suspected: yes === 'caution' && GATED.has(given.suspected) ? given.suspected : worse(given.suspected, yes) } : beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
+  // That a deletion in an app can be taken back is never the agent's word alone: the window or the name has to show it. In a
+  // page and in FriedLiver's own browser the names have their rules already.
+  const gone = !step.web && !hadBack(step) && (step.deletesItem || (/^(press|select|click)$/.test(step.how) && /^(button|push button|toggle button|link|menu item)$/.test(step.role) && saysDeletes(readable(step.name))));
+  if (gone && !preparesOnly(step)) return { risk: GATED.has(step.suspected) ? step.suspected : 'caution' };
   // What is written in a dialog that says it counts at once: its own words are evidence, like a question's.
   const s: Step = (step.forGood || runs(step) || (step.how === 'set_value' && !!step.question && warnsOfWriting(step.question, step.name, step.form ?? []))) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.

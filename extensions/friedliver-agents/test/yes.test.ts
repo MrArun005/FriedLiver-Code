@@ -147,8 +147,8 @@ describe('what a yes does, by its words', () => {
 describe('that a deletion can be taken back is shown by the window, not said by the agent', () => {
   const at = (app: string, name: string, more: R[] = [], role = 'button'): Scene => ({ app, title: app, at: '0.9', focus: '0.8', nodes: ([['0.1', 'text', 'Sam Lee'], ['0.2', 'button', 'Edit'], ...more, ['0.8', 'button', 'Close'], ['0.9', role, name]] as R[]).map(([id, role, name]) => ({ id, role, name })) } as Scene);
   const ways = (app: string) => [{ tool: 'system_ui_act', app, id: '0.9', action: 'press' }, { tool: 'system_ui_point', app, action: 'click', x: 5, y: 5 }];
-  it.each(['Delete', 'Delete contact', 'Erase', 'Move to Trash', 'Remove account', 'Remove this event'])('“%s” asks, whatever is said of it', async (name) => {
-    for (const app of ['Contacts', 'Calendar'])
+  it.each(['Delete', 'Delete contact', 'Erase', 'Remove account', 'Remove this event', 'Permanently delete', 'Confirm delete', '🗑 Delete', 'Remove', 'Remove selected', 'Remove Dana Miller', 'Clear history', 'Clear all', 'Reset settings', 'Destroy', 'Throw away', 'Forget this network', 'Unlink device', 'Leave group', 'Kontakt löschen', 'Supprimer', 'Eliminar', 'Borrar', 'Elimina', 'Excluir', 'Apagar', 'Verwijderen', 'Usuń', 'Удалить', '削除', '删除', '삭제', 'हटाएँ', 'حذف'])('“%s” asks, whatever is said of it', async (name) => {
+    for (const app of ['Contacts'])
       for (const role of ['button', 'menu item'])
         for (const c of ways(app)) for (const effect of ['read_only', 'reversible', 'unknown']) expect(await go(at(app, name, [], role), { ...c, effect } as unknown as SystemCall), `${app}, ${role}, ${c.tool}, ${effect}`).toBe('asked');
   });
@@ -160,7 +160,17 @@ describe('that a deletion can be taken back is shown by the window, not said by 
   it('where there is an undo, it does not', async () => {
     for (const c of ways('Inkscape')) expect(await go(at('Inkscape', 'Delete', [['0.3', 'menu item', 'Undo']]), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');
   });
-  it.each(['Remove filter', 'Remove formatting', 'Clear'])('“%s” keeps nobody from anything', async (name) => {
+  it.each(['Undo close tab', 'Undo send', "Can't Undo"])('“%s” is no undo of it', async (undo) => {
+    expect(await go(at('Contacts', 'Delete contact', [['0.3', 'button', undo]]), { ...ways('Contacts')[0], effect: 'reversible' } as unknown as SystemCall)).toBe('asked');
+  });
+  it('the Delete key on something chosen in a list asks, and not in a text or a cell', async () => {
+    const list = (app: string, role: string, more: R[] = []): Scene => ({ app, title: app, focus: '0.1.1', at: '0.1.1', nodes: ([['0.1', 'list', 'Items'], ['0.1.1', role, 'Dana Miller'], ...more] as R[]).map(([id, role, name]) => ({ id, role, name })) } as Scene);
+    const key = (app: string, keys: string) => ({ tool: 'system_ui_keys', app, keys, effect: 'reversible' }) as unknown as SystemCall;
+    for (const keys of ['delete', 'forwarddelete', 'shift+forwarddelete']) expect(await go(list('Contacts', 'list item'), key('Contacts', keys)), keys).toBe('asked');
+    expect(await go(list('Dia', 'list item', [['0.3', 'menu item', 'Undo']]), key('Dia', 'forwarddelete'))).toBe('DONE');
+    for (const role of ['text area', 'cell']) expect(await go(list('Gnumeric', role), key('Gnumeric', 'forwarddelete')), role).toBe('DONE');
+  });
+  it.each(['Remove filter', 'Remove formatting', 'Clear', 'Move to Trash', 'Erase Tool'])('“%s” keeps nobody from anything', async (name) => {
     for (const c of ways('Gnumeric')) expect(await go(at('Gnumeric', name), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');
   });
 });

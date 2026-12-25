@@ -4387,8 +4387,13 @@ export class SystemControl {
         };
         const pressesYes = !question && !newline && !ran && (/^(return|space)$/.test(keys.key) ? !keys.mods.length && isPressed(focus.role) : keys.key.length === 1 && !editsText(focus.role) && (!keys.mods.length || keys.mods.join() === 'alt'));
         const asks = pressesYes ? await this.keyAnswers(app, keys.key, focus.name, keys.mods.length > 0) : {};
+        // On something chosen in a list the Delete key deletes it, where in a text it takes a letter back.
+        const deleteKey = /^(delete|forwarddelete)$/.test(keys.key);
+        const onWhat = focus.role || !deleteKey ? focus.role : plain((await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined))?.role ?? '', 40);
+        const deletesItem = deleteKey && /^(list item|row|table row|tree item|outline row|icon|option)$/.test(onWhat);
+        const around = deletesItem ? await this.wholeWindow(app.pid).then((v) => ({ seen: seenIn((v.nodes ?? []).map(tidyNode)) }), () => ({})) : {};
         const weighed = decide({
-          ...(asks ?? { unread: true }),
+          ...(asks ?? { unread: true }), ...around, deletesItem,
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
           role: focus.role, name: button || (question && keys.key.length === 1 ? '' : !asks || asks.asks ? (isYes(focus.name) && keys.key.length > 1 ? focus.name : 'Yes') : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.
