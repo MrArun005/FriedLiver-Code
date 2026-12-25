@@ -493,5 +493,15 @@ module.exports = (async () => {
   assert.ok(barge.includes("await voiceStart('toggle', null, true);"), 'spoken over: heard as an open conversation is, which followUp.js judges');
   assert.ok(!/wire\.(final|typed|partial)|voiceType/.test(barge), 'and never sent from here');
   assert.ok(barge.includes('voiceNow.over = true;') && mainJs.includes("return voiceNow.over && v.why !== 'named' ? { send: false, why: 'said over her' } : v;"), 'only what was said to her by name goes on');
+  // Words over the last of her voice, where the listening after her answer has just begun and dropped them as hers: it begins
+  // anew with them (a request by name was lost there). One that has heard words keeps them.
+  for (const heardAny of [false, true]) {
+    const did = [];
+    const voiceNow = { utterance: 'u1', followUp: true, heardAny };
+    const listener = { cancel: () => did.push('cancel'), wakeOff: () => {}, before: (s) => did.push(`from ${s.length}`) };
+    const names = { recent: { add() {} }, hush() {}, voice: { talkWindowMs: () => 1, wire: { cancel: () => 'c' } }, settings: {}, wakeWordOn: () => true, voiceNow, notesNow: {}, askWait: () => did.push('ask'), listener, voiceLink: { send() {} }, voiceStopped: () => { voiceNow.utterance = null; }, voiceStart: async () => { did.push('start'); Object.assign(voiceNow, { utterance: 'u2', followUp: true }); } };
+    await new Function(...Object.keys(names), `let wakeListening; ${barge.slice(0, barge.lastIndexOf('}') + 1)} return bargeIn('Maya, the other file', Buffer.alloc(4));`)(...Object.values(names));
+    assert.deepStrictEqual(did, heardAny ? ['ask'] : ['cancel', 'start', 'from 4']);
+  }
   console.log('"stop" and "wait" without her name: ok');
 })();

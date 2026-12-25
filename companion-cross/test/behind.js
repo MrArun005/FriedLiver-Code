@@ -49,6 +49,14 @@ module.exports = (async () => {
   await goes();
   await tick(20);
   assert.deepStrictEqual(said.pop(), ['FriedLiver stopped unexpectedly. It runs again.', false]);
+  // Started already by words of the person's, before she looked: what it says of itself counts the same.
+  w.heard({ type: 'started', text: 'Pay the bill' });
+  w.again = w.again.slice(1);
+  w.restart = async () => true;
+  w.gone({ pid: 1 });
+  w.heard({ type: 'ready', recovered: true });
+  for (let i = 0; i < 400 && !said.length; i++) await tick(10);
+  assert.deepStrictEqual(said.pop(), ['FriedLiver stopped unexpectedly. It runs again.', false]);
   w.restart = async () => { starts++; return ok; };
   w.again = w.again.slice(1); starts--;
   how = 'closed';
@@ -81,7 +89,9 @@ module.exports = (async () => {
       assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, START_HIDDEN_FILE), 'utf8')).behind, true);
       fs.writeFileSync(file, JSON.stringify({ version: 1, pid: process.pid, address, token: 'a'.repeat(32), focusedAt: 1 }));
     }, r, { everyMs: 10, waitMs: 3000, behind: true }));
+    const alsoStarted = link.whenStarted(); // the same start, waited for by another
     assert.strictEqual(await started, true);
+    assert.strictEqual(await alsoStarted, true);
     await tick(20);
     last.destroy();
     await tick(30);

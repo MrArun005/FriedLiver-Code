@@ -59,7 +59,7 @@ card() { wait_ 30 '[ -n "$(window)" ]' && sleep 3; }
 allow() { eval "$(xdotool getwindowgeometry --shell "$(window)")"; at=$(node "$here/allow.js" "$X" "$Y" "$WIDTH" "$HEIGHT"); t "clicks Allow at ${at:-nowhere}"; [ -n "$at" ] && xdotool mousemove $at click 1; }
 
 cd "$here/../.." || exit 1
-"$(node -p "require('electron')")" . --no-sandbox > "$HOME/maya.log" 2>&1 & pids+=($!)
+"$(node -p "require('electron')")" . --no-sandbox > >(while IFS= read -r l; do echo "$(( $(date +%s%3N) - T0 )) $l"; done > "$HOME/maya.log") 2>&1 & pids+=($!)
 ok "FriedLiver listens" "wait_ 60 '[ -n \"\$(newest)\" ]'"; first=$(newest)
 ok "whisper is ready" "wait_ 120 'grep -q \"companion-mic): open\" \"\$HOME/maya.log\"'"; sleep 10
 ok "no window" '[ -z "$(window)" ]'; shot 1-behind; sleep 20; idle 20

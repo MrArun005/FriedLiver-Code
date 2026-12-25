@@ -56,7 +56,7 @@ class Behind {
 
   /** What FriedLiver answers: what is under way. */
   heard(r) {
-    if (r.type === 'ready') { this.recovered = !!r.recovered; this.isReady?.(); }
+    if (r.type === 'ready') { this.recovered = !!r.recovered; this.back = true; this.isReady?.(); }
     if (r.type === 'started' && r.text) this.work.push(r.text);
     else if (r.type === 'sent' && r.text && this.work.length) this.work.push(r.text);
     else if (['done', 'stopped', 'error'].includes(r.type) && !r.working) this.work = [];
@@ -66,6 +66,7 @@ class Behind {
   /** The connection to it went, not by her own doing. */
   gone(link) {
     if (this.looking || !link) return;
+    this.recovered = this.back = false;
     this.looking = setTimeout(() => { this.looking = null; this.look(link); }, this.lookMs);
     this.looking.unref?.();
   }
@@ -82,9 +83,9 @@ class Behind {
     if (this.again.length >= TIMES) { this.say(`FriedLiver stopped again. It keeps stopping, so I leave it closed until you ask for something.${was}`, true); return; }
     this.again.push(at);
     const ready = new Promise((done) => { this.isReady = () => done(true); setTimeout(done, this.readyMs).unref?.(); });
-    this.recovered = false;
+    // Words of the person's may have started it already, before this look.
     const ok = await this.restart();
-    if (ok) await ready;
+    if (ok && !this.back) await ready;
     this.isReady = null;
     // It wrote down what it did, and says that itself next, with what may have gone through (the editor's journal.ts).
     if (ok && this.recovered) { this.say('FriedLiver stopped unexpectedly. It runs again.', false); return; }

@@ -104,6 +104,8 @@ class VoiceLink {
 
   /** FriedLiver is starting for voice: what is sent waits until it listens. */
   get starting() { return !!this.startTimer; }
+  /** Once that start has ended: whether it listens. */
+  whenStarted() { return this.startTimer ? new Promise((done) => { (this.waiters ||= []).push(done); }) : Promise.resolve(this.open); }
 
   /**
    * No FriedLiver window listens: start it with `open` (friedliver://open), leaving the one-time note that keeps its
@@ -151,6 +153,7 @@ class VoiceLink {
       else this.writeAcked(l.text, l.id).then(answer);
     });
     this.onStarted(ok);
+    (this.waiters || []).splice(0).forEach((done) => done(ok));
   }
 
   /**

@@ -1484,6 +1484,8 @@ async function bargeIn(text, sound) {
   recent.add('voice: spoken over');
   if (process.env.COMPANION_DEBUG) console.log(`ears: spoken over "${text}"`);
   hush();
+  // The listening after her last answer had just begun, and took this for the end of her voice: it begins anew, with these words.
+  if (voiceNow.utterance && voiceNow.followUp && !voiceNow.heardAny) { listener?.cancel(); voiceLink?.send(voice.wire.cancel(voiceNow.utterance)); voiceStopped(); }
   if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) { askWait(); return; }
   listener?.wakeOff(true);
   wakeListening = false;
@@ -2001,7 +2003,7 @@ async function startBehind() {
   const program = behindProgram();
   if (!program) return false;
   if (await voiceLinkReady().connect()) return true;
-  if (voiceLink.starting) return false;
+  if (voiceLink.starting) return voiceLink.whenStarted(); // the person's words, or her own, started it already
   // The person may have begun to speak meanwhile: then they hear that it did not start.
   return new Promise((done) => { voiceLink.startEditor(() => behind.start(program), (ok) => { if (!ok && voiceNow.utterance) editorMissing(); done(ok); }, { behind: true }); });
 }
