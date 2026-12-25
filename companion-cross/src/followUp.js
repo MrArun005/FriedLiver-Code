@@ -81,6 +81,19 @@ function afterLeadIns(text) {
   return n && words(rest).length ? rest : null;
 }
 
+/** A word or two and then a sentence of its own ("Amire. Make a table with 3 columns"): { first, rest }, or null. */
+function opening(text) {
+  const m = /^\s*([^.!?,]+)[.!?,]+\s+(\S.*)$/s.exec(String(text == null ? '' : text));
+  return m && words(m[1]).length <= 2 && words(m[2]).length ? { first: m[1], rest: m[2] } : null;
+}
+/** Her name as whisper base.en wrote it in noise or a hurry ("Amire", "Meyer", "Myr", "A Maya"). */
+const NEAR_NAME = /^(?:(?:hey|hi|a|ey) ?)?a?m[aeiy][aeiyr]{1,3}$/;
+/** A request with her misheard name taken off its front. It never makes the words count as said to her by name. */
+function withoutMisheardName(text) {
+  const o = opening(text);
+  return o && NEAR_NAME.test(words(o.first).join(' ')) ? o.rest : text;
+}
+
 /** Whether something said ends with a question ("Which file?", "…the red one or the blue one?”"). */
 function asks(text) {
   return /\?["”’)\]]*$/.test(String(text == null ? '' : text).trimEnd());
@@ -136,7 +149,13 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
     const r = judge({ text: after, confidence });
     if (r.send) return { send: true, why: `${r.why} after a lead-in` };
   }
+  // A word or two before it, most often her name misheard: what follows counts as it would alone.
+  const o = opening(text);
+  if (o) {
+    const r = judge({ text: o.rest, confidence });
+    if (r.send) return { send: true, why: `${r.why} after “${o.first.trim()}”` };
+  }
   return { send: false, why: 'not a request' };
 }
 
-module.exports = { judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };
+module.exports = { withoutMisheardName, judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };

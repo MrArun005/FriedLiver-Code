@@ -1758,6 +1758,7 @@ function voiceEvent(e) {
       // partial that holds still, so a held one must not reach it); only then do they go and keep the conversation on.
       if (!voiceNow.accepted && e.text) voiceNow.accepted = followUpVerdict(voiceNow.words, e).send;
       if (!voiceNow.accepted) { voiceUpdate(); return; }
+      if (voiceNow.followUp) voiceNow.words = followUpCheck.withoutMisheardName(voiceNow.words);
       if (e.text) extendTalk();
       // "Stop" at a pause (whisper's words come only at one): now, not after the longer quiet that ends a request ("hold
       // on" looks unfinished, so it waited 3 s).
@@ -1811,6 +1812,7 @@ function voiceEvent(e) {
         voiceNow.accepted = true;
         extendTalk();
       }
+      if (voiceNow.followUp) voiceNow.words = followUpCheck.withoutMisheardName(voiceNow.words);
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front, e.wordEndAt && Date.now() - e.wordEndAt));
       if (String(voiceNow.words || '').trim()) { sentAt = Date.now(); timing.heard(e.wordEndAt); }
       // It began with the typed draft (voiceSwitch, the box's Talk instead, Ctrl+Alt+F): sent with it, the draft goes.
