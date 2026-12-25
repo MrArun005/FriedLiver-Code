@@ -6955,7 +6955,7 @@ export class SystemControl {
           }
           if (!size) return { saved: `${file_} is there now, but it is empty (0 bytes): say so, and do not call the document saved unless it is empty itself.` };
           const other = otherKind(ext, await headOf(file));
-          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes${st.kind ? ` (as ${st.kind})` : ''}.${other ? ` But it is no ${other} file inside, whatever its name says: the app saved another kind. Choose the kind in its dialog or export it, or say so.` : ''}` };
+          return { saved: `Saved as ${file_}: the file is there now, ${size} bytes${st.kind ? ` (as ${st.kind})` : ''}.${other ? ` But it is no ${other} file inside, whatever its name says: the app saved another kind. Choose the kind in its dialog or export it, or say so.` : ' FriedLiver looked at the file itself: no need to open its folder to check.'}` };
         }
         const now = await look(() => true, 0);
         if (asksSomething(now.nodes) && !isSaveDialog(now.nodes)) return { stop: `${app.name} asks something before it saves: ${file_} is not there yet. Answer it as the person wants.` };

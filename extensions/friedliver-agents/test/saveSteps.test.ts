@@ -234,6 +234,8 @@ describe('what the review of saving in one step found', () => {
       return (await (await a.plan([as(path.join(folder(), name))])).said()).split('\n\n')[0];
     };
     for (const name of ['a.pdf', 'a.docx', 'a.png', 'a.ods']) expect(await run(name, 'milk'), name).toMatch(new RegExp(`it is no \\.${name.slice(2)} file inside`));
+    expect(await run('a.pdf', 'milk')).not.toContain('no need to open');
+    expect(await run('a.pdf', '%PDF-1.7')).toContain('no need to open its folder to check');
     for (const [name, bytes] of [['a.pdf', '%PDF-1.7'], ['a.docx', 'PK\x03\x04x'], ['a.png', '\x89PNG\r\n'], ['a.txt', 'milk'], ['a.gnumeric', '<?xml'], ['a', 'milk']]) expect(await run(name, bytes), name).not.toContain('file inside');
   }, 15_000);
   // Seen in the real dialogs of Kate and LibreOffice (25 Dec 2026).
