@@ -2807,7 +2807,8 @@ def ui_main():
         def now_front():
             _PIDS.clear()
             c = front_window(pid)
-            return c, window_title(c) if c else ''
+            # The mark of unsaved work comes and goes with what is typed: no other window for that.
+            return c, re.sub(r'^[*•●]\s*|\s*[*•●]$', '', window_title(c)) if c else ''
 
         def controls():
             c, called = now_front()
@@ -3641,7 +3642,7 @@ def read_picture(w, pid, front, file):
     r = x(engine, big, 'stdout', '--psm', '11', *(['-l', '+'.join(sorted(known, key=lambda q: q != 'eng')[:3])] if known else []), 'tsv', timeout=45)
     if r.returncode != 0:
         fail(clean(r.stderr, 160) or 'OCR failed')
-    finish({'trusted': True, 'lines': words_as_lines(r.stdout, OCR_SCALE, hidden)[:400], 'masked': len(hidden), 'width': min(g['width'], g['width'] + g['x']), 'height': min(g['height'], g['height'] + g['y'])})
+    finish({'trusted': True, 'lines': words_as_lines(r.stdout, OCR_SCALE, hidden)[:400], 'masked': len(hidden), **({'unmasked': True} if front is None else {}), 'width': min(g['width'], g['width'] + g['x']), 'height': min(g['height'], g['height'] + g['y'])})
 
 
 def screen_main():

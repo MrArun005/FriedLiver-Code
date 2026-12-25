@@ -744,11 +744,12 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
 /**
  * Text with tabs in it (cells of a table), which is not typed as such, as the plan the agent was told to make of it: each
  * piece typed, the Tab key between. Every step of a plan is weighed as if it were asked for alone. Undefined where that is
- * no plan (too many steps, nothing but tabs), and then it is refused with the reason, as before.
+ * no plan (too many steps, nothing but tabs, a piece that begins with a space, which on a button would press it), and then it is refused with the reason, as before.
  */
 export function asPlan(args: unknown): Record<string, unknown> | undefined {
   if (!isObj(args) || typeof args.text !== 'string' || !args.text.includes('\t') || Object.keys(args).some((k) => !['app', 'text', 'effect'].includes(k))) return undefined;
   const effect = args.effect === undefined ? {} : { effect: args.effect };
+  if (args.text.split('\t').slice(1).some((t) => /^\s/.test(t))) return undefined;
   const steps = args.text.split('\t').flatMap((text, i) => [...(i ? [{ do: 'keys', keys: 'tab', ...effect }] : []), ...(text ? [{ do: 'type', text, ...effect }] : [])]);
   const plan = { app: args.app, steps };
   return steps.some((s) => s.do === 'type') && parseCall('system_ui_plan', plan) ? plan : undefined;

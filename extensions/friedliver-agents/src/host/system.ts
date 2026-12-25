@@ -6305,7 +6305,7 @@ export class SystemControl {
       // Weighed against the person's own words like a press of the same control (secondCheck.ts).
       ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
       ...(unknown === 'caution' ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : {}),
-      on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${said} ${endName}`.trim() },
+      on: { ...(at.id ? { id: at.id } : {}), role, name: label, label: `${label} ${this.platform === 'linux' ? '' : said} ${endName}`.replace(/\s+/g, ' ').trim() },
       ...(read && sight && said && pressed && call.action === 'click' && !hold ? { drawn: async (now: boolean) => {
         const lines = await this.screen.drawnIn(app, now, new AbortController().signal);
         const there = this.screen.oneAt(app.pid, call.x, call.y);
