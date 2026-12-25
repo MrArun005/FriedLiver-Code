@@ -1,40 +1,25 @@
-// "Stop" said over Maya, for real, on Linux and Windows: the real Companion (electron ., under a display) speaks with her own voice
+// "Stop" said over Maya, for real, on Linux: the real Companion (electron ., under a display) speaks with her own voice
 // into a silent sound output whose copy is the microphone, so the microphone hears her as from a loudspeaker; spoken
 // clips are played into the same output over her. A stand-in FriedLiver on the voice link starts each answer or task and
 // notes when "stop" arrives. Counts are printed, not only passes, and every time is from the end of the word in the clip
 // (from when it was given to the player, so the player's own delay counts against her).
 //   CI=1 node test/stop-live.js <clips.json> <sink name> <out folder> [turns]
 // clips.json: [{ file, kind: 'hey' | 'stop' | 'wait' | 'go' | 'none', text, voice }] (16 kHz mono WAV). It writes the
-// Companion's settings and the voice link's folder in this user's home: use a HOME of its own. Windows (CI's runner, whose
-// virtual cable's playback is the default output and its recording the default microphone): `windows` for clips.json and
-// `-` for the sink; it makes its clips itself.
-const { spawn, execFileSync } = require('child_process');
+// Companion's settings and the voice link's folder in this user's home: use a HOME of its own.
+// Windows has stop-file.js.
+const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
 const vad = require('../src/vad.js');
 
-const WIN = process.platform === 'win32';
 const [list, sink, out, turns = '12'] = process.argv.slice(2);
-if (!process.env.CI || !(WIN || (process.platform === 'linux' && process.env.DISPLAY))) { console.log('stop-live: Linux under a display, or Windows, with CI set'); process.exit(0); }
-/** Windows: the clips of the repository, and Windows' own two voices saying more (System.Speech, into the runner's temp). */
-function windowsClips() {
-  const dir = path.join(__dirname, 'fixtures', 'keywords');
-  const made = [['stop-0', 'stop', 'Stop.'], ['stop-2', 'stop', 'Cancel.'], ['stop-5', 'stop', 'Maya, stop.'], ['wait-1', 'wait', 'Hold on.'], ['none-0', 'none', "Don't stop."]].map(([f, kind, text]) => ({ file: path.join(dir, `lj-${f}.wav`), kind, text, voice: 'lj' }));
-  const say = [['hey', 'Hey Maya, open Notepad.'], ['stop', 'Stop.'], ['stop', 'Stop it.'], ['stop', 'Cancel that.'], ['wait', 'Wait.'], ['wait', 'Hold on.'], ['go', 'Go on.'], ['none', 'The stop button is red.']];
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-live-'));
-  const jobs = ['Microsoft David Desktop', 'Microsoft Zira Desktop'].flatMap((voice, v) => say.map(([kind, text], i) => ({ kind, text, voice, file: path.join(temp, `${v}-${i}.wav`) })));
-  fs.writeFileSync(path.join(temp, 'jobs.json'), JSON.stringify(jobs));
-  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech
-$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
-foreach ($j in (Get-Content -Raw $env:JOBS | ConvertFrom-Json)) { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SelectVoice($j.voice); $s.SetOutputToWaveFile($j.file, $f); $s.Speak($j.text); $s.Dispose() }`], { env: { ...process.env, JOBS: path.join(temp, 'jobs.json') }, stdio: 'inherit' });
-  return [...jobs, ...made];
-}
-const clips = list === 'windows' ? windowsClips() : JSON.parse(fs.readFileSync(list, 'utf8'));
+if (!process.env.CI || process.platform !== 'linux' || !process.env.DISPLAY) { console.log('stop-live: Linux under a display, with CI set'); process.exit(0); }
+const clips = JSON.parse(fs.readFileSync(list, 'utf8'));
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const USER_DATA = path.join((WIN && process.env.APPDATA) || process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), require('../package.json').productName);
+const USER_DATA = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), require('../package.json').productName);
 const LINK_DIR = path.join(os.homedir(), '.friedliver', 'companion');
 
 /** Long answers with none of the words in them, and one that is full of them. */
@@ -67,7 +52,7 @@ function speechStart(file) {
   fs.mkdirSync(USER_DATA, { recursive: true });
   fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ setupDone: true, wakeWord: true, wakeMuted: false, wakeSensitivity: 'high', accurateSpeech: true, hearing: 'fast', speakReplies: true, voice: 'maya', autoUpdate: false }));
   fs.mkdirSync(LINK_DIR, { recursive: true });
-  const address = WIN ? `\\\\.\\pipe\\stop-live-${process.pid}` : path.join(LINK_DIR, `voice-${process.pid}.sock`);
+  const address = path.join(LINK_DIR, `voice-${process.pid}.sock`);
   const seen = [];
   let peer = null;
   const say = (o) => peer?.write(`${JSON.stringify({ v: 1, ...o })}\n`);
@@ -93,25 +78,14 @@ function speechStart(file) {
   fs.writeFileSync(path.join(LINK_DIR, `voice-${process.pid}.json`), JSON.stringify({ version: 1, pid: process.pid, address, token: 'c'.repeat(32), focusedAt: Date.now() }));
 
   const log = [];
+  fs.writeFileSync(path.join(out, 'stop-live.log'), '');
   const app = spawn(require('electron'), ['.', '--no-sandbox'], { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, COMPANION_DEBUG: '1' } });
-  for (const from of [app.stdout, app.stderr]) { from.setEncoding('utf8'); from.on('data', (d) => { for (const l of d.split('\n')) if (l.trim()) log.push({ at: Date.now(), l }); }); }
-  /** Windows: one player for all, so that a clip begins when it is asked for and not when PowerShell has started. */
-  let player = null;
-  if (WIN) {
-    player = spawn('powershell', ['-NoProfile', '-Command', "while ($l = [Console]::In.ReadLine()) { $p = New-Object System.Media.SoundPlayer $l; $p.Load(); [Console]::Out.WriteLine('begins'); $p.PlaySync(); [Console]::Out.WriteLine('over') }"], { stdio: ['pipe', 'pipe', 'inherit'] });
-    player.stdout.setEncoding('utf8');
-  }
+  for (const from of [app.stdout, app.stderr]) { from.setEncoding('utf8'); from.on('data', (d) => { for (const l of d.split('\n')) if (l.trim()) { log.push({ at: Date.now(), l }); fs.appendFileSync(path.join(out, 'stop-live.log'), `${Date.now()} ${l}\n`); } }); }
   /** Plays a clip; `wordEnd`: when its last word ended, by this clock, counted from when it was given to the player. */
   const play = async (c) => {
-    if (!WIN) { const now = Date.now(); const p = spawn('paplay', [`--device=${sink}`, c.file]); return { began: now + speechStart(c.file), wordEnd: now + speechEnd(c.file), over: new Promise((r) => p.on('exit', r)) }; }
-    let over;
-    const done = new Promise((r) => { over = r; });
-    const now = await new Promise((r) => {
-      const hear = (d) => { if (/begins/.test(d)) r(Date.now()); if (/over/.test(d)) { player.stdout.off('data', hear); over(); } };
-      player.stdout.on('data', hear);
-      player.stdin.write(`${c.file}\n`);
-    });
-    return { began: now + speechStart(c.file), wordEnd: now + speechEnd(c.file), over: done };
+    const now = Date.now();
+    const p = spawn('paplay', [`--device=${sink}`, c.file]);
+    return { began: now + speechStart(c.file), wordEnd: now + speechEnd(c.file), over: new Promise((r) => p.on('exit', r)) };
   };
   const since = (at, type) => seen.find((m) => m.at >= at && m.type === type);
   const logged = (at, re) => log.find((e) => e.at >= at && re.test(e.l));
@@ -207,8 +181,7 @@ function speechStart(file) {
       say({ type: 'started', agent: '', text: 'x' });
       await sleep(3000);
       const at = Date.now();
-      if (WIN) execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, System.UIntPtr e);' -Name K -Namespace W; $z = [System.UIntPtr]::Zero; foreach ($k in 17, 18, 77) { [W.K]::keybd_event($k, 0, 0, $z) }; foreach ($k in 77, 18, 17) { [W.K]::keybd_event($k, 0, 2, $z) }`]);
-      else spawn('xdotool', ['key', '--clearmodifiers', 'ctrl+alt+m']);
+      spawn('xdotool', ['key', '--clearmodifiers', 'ctrl+alt+m']);
       const off = await wait(() => logged(at, /^microphone: muted/), 4000);
       const from = Date.now();
       const p = await play(of('stop')[0]);
@@ -217,11 +190,9 @@ function speechStart(file) {
       row({ case: 'muted', ok: !!off && !since(from, 'stop') && !since(from, 'hold') && !logged(from, /^ears: /), mutedMs: off && off.at - at, line: off && off.l });
     }
   } finally {
-    player?.kill();
     app.kill();
     server.close();
     fs.writeFileSync(path.join(out, 'stop-live.json'), JSON.stringify(rows, null, 1));
-    fs.writeFileSync(path.join(out, 'stop-live.log'), log.map((e) => `${e.at} ${e.l}`).join('\n'));
     for (const f of [address, path.join(LINK_DIR, `voice-${process.pid}.json`)]) { try { fs.unlinkSync(f); } catch { /* gone */ } }
   }
   const pct = (a, p) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.ceil(p * a.length) - 1)];
