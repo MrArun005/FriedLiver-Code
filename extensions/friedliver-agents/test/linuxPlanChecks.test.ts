@@ -96,6 +96,63 @@ describe('a plan on Linux', () => {
     expect(await (await same.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [wait] })).run(same.signal)).toMatch(/^Done: all 1 steps in Calc\.\n/);
   });
 
+  it('goes on to a button that an earlier step turns on (Save, once the name is in), and weighs it when it gets there', async () => {
+    const run = async (name: string, on: boolean, effect: 'reversible' | 'unknown' = 'reversible') => {
+      const controls: Record<string, Control> = { '0.1': { role: 'text field', name: 'Name:' }, '0.2': { role: 'button', name } };
+      let filled = false;
+      const d = desk(controls, {
+        app: 'Depot',
+        answer: (cmd, e) => {
+          if (cmd === 'act' && e.args[3] === 'set') return ((filled = true), (controls['0.1'].value = 'a.txt'), { trusted: true, ok: true });
+          const of = (id: string) => ({ trusted: true, role: controls[id].role, name: controls[id].name, secure: false, disabled: id === '0.2' && !(filled && on), window: 'aaaaaaaaaaaaaaaa', dialog: '', default: '' });
+          if (cmd === 'describe' && e.args[2] !== '-') return e.args.length > 3 ? { trusted: true, many: Object.fromEntries(e.args.slice(2).map((id) => [id, of(id)])) } : of(e.args[2]);
+          return undefined;
+        },
+      });
+      await d.read();
+      const p = await d.sys.prepare({ tool: 'system_ui_plan', app: 'Depot', steps: [{ do: 'set_value', id: '0.1', value: 'a.txt', effect: 'reversible' }, { do: 'press', id: '0.2', effect }] });
+      return { text: p.text, said: await p.run(d.signal), pressed: d.state.pressed };
+    };
+    const saved = await run('Save', true);
+    expect(saved.text).toContain('2. press #0.2 (button “Save”, off now: checked when it is reached)');
+    expect(saved.said).toMatch(/^Done: all 2 steps/);
+    expect(saved.pressed).toEqual(['Save']);
+    // Never turned on, or one that would have been asked for on its own: not pressed.
+    const never = await run('Save', false);
+    expect(never.said).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): #0\.2 is disabled in Depot right now/);
+    expect(never.pressed).toEqual([]);
+    for (const name of ['Pay now', 'Delete', 'Send']) {
+      const r = await run(name, true, name === 'Delete' ? 'unknown' : 'reversible');
+      expect(r.said, name).toMatch(/^Stopped at step 2 of 2/);
+      expect(r.pressed, name).toEqual([]);
+    }
+  });
+
+  it('ends a plain wait when the helper sees that the window changed and holds still, says so, and does not wait again after it', async () => {
+    const wait = (ms: number) => ({ do: 'wait' as const, ms });
+    const press = { do: 'press' as const, id: '0.1', effect: 'reversible' as const };
+    const run = async (ended: boolean | undefined, steps: object[]) => {
+      const d = desk(keys(), { answer: (cmd) => (cmd === 'settled' ? (ended === undefined ? { trusted: true, error: 'window-gone' } : { trusted: true, ok: true, ended }) : undefined) });
+      await d.read();
+      const t = Date.now();
+      const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps } as never)).run(d.signal);
+      return { said, ms: Date.now() - t, asked: d.state.runs.filter((r) => r.args[0] === 'settled').map((r) => r.args.slice(2)), pressed: d.state.pressed };
+    };
+    const ready = await run(true, [wait(9000), wait(9000), press]);
+    expect(ready.ms).toBeLessThan(1500);
+    expect(ready.said).toMatch(/^Done: all 3 steps in Calc\..* The wait of step 1 ended after 0\.\d s of 9, as the window had changed and held still; step 2, another wait, was not needed\./);
+    expect(ready.asked).toEqual([['9000', 'any']]);
+    expect(ready.pressed).toHaveLength(1);
+    // Whatever goes to what has the keyboard waits for another window, not for any change.
+    expect((await run(true, [wait(9000), { do: 'keys', keys: 'escape', effect: 'read_only' }])).asked).toEqual([['9000', 'window']]);
+    // Nothing changed, or the helper cannot tell: the whole time, as before.
+    for (const ended of [false, undefined]) {
+      const whole = await run(ended, [wait(1000), wait(1000)]);
+      expect(whole.ms, String(ended)).toBeGreaterThanOrEqual(1990);
+      expect(whole.said, String(ended)).toMatch(/^Done: all 2 steps in Calc\.\n/);
+    }
+  });
+
   it('reads the app’s next window when the plan closed the one it was in', async () => {
     const d = desk(keys(), { onPress: () => (d.state.gone = true) });
     await d.read();

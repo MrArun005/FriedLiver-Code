@@ -1264,3 +1264,38 @@ describe('the person\'s latest words: "don\'t click" shows only, "don\'t send" s
     expect(s.ran).toEqual([]);
   });
 });
+
+describe('a step refused because the window is not as it was last read', () => {
+  const press: SystemCall = { tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' };
+  const GONE = 'That control is not there any more. Read the window again with system_ui_read.';
+  /** A refusal of the press, and what a read of the window would be. */
+  const refused = async (why: string, over: { mode?: 'careful' | 'doit'; risk?: UiRisk; reads?: boolean } = {}) => {
+    const s = setup();
+    s.settings.appControl = over.mode ?? 'doit';
+    if (over.reads === false) s.settings.tools.system_ui_read = false;
+    s.setPrepared((call) => {
+      if (call.tool === 'system_ui_act') throw new Error(why);
+      return { risk: over.risk ?? 'none', run: async () => (s.ran.push('read'), 'What Notes shows') };
+    });
+    const said = await s.requests.call('chat-1', press, s.signal).then(() => 'done', (e: Error) => e.message);
+    return { said, ran: s.ran, cards: s.items().filter((i) => i.state === 'awaiting').length };
+  };
+
+  it('is handed back with the window as it is now, which was always read in a step of its own', async () => {
+    for (const why of [GONE, '#0.4 is disabled in Notes right now. Read the window again.', "Observation o3 is not the latest read of Notes's window (that is o4). Nothing was done. Read the window again (system_ui_read) and act on its ids."]) {
+      const r = await refused(why);
+      expect(r.said, why).toContain(why);
+      expect(r.said, why).toContain('Its window now, read again for you:\n\nWhat Notes shows');
+      expect(r.ran).toEqual(['read']);
+    }
+  });
+
+  it('is not, where reading it would be asked for, is off, or the refusal is another one', async () => {
+    for (const [why, over] of [[GONE, { mode: 'careful' }], [GONE, { risk: 'secrets' }], [GONE, { reads: false }], ['That is a password field. Read the window again.', {}], ['The user declined.', {}]] as const) {
+      const r = await refused(why, over);
+      expect(r.said, JSON.stringify([why, over])).not.toContain('What Notes shows');
+      expect(r.ran, JSON.stringify([why, over])).toEqual([]);
+      expect(r.cards).toBe(0);
+    }
+  });
+});

@@ -372,6 +372,10 @@ const sure = (said: string): void => {
   if (wentHow(said) !== 'did') throw new Error(said.split('\n')[0]);
 };
 
+/** FriedLiver's own part of an answer or a refusal: a window that was read for the agent may follow, and its words are the app's. */
+const ownPart = (said: string): string => said.split(/\n\s*\n/)[0];
+const ownWords = (err: unknown): string => ownPart(messageOf(err));
+
 /** One plan step as a call of its own. */
 const single = (app: string, s: PlanStep): SystemCall => {
   const said = s.effect ? { effect: s.effect } : {};
@@ -1715,7 +1719,7 @@ export class AgentCore {
           // Its first controls are there: else it is opened, as when it was taught.
           if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) [at, reused] = [1, true];
         } catch (err) {
-          if (signal.aborted || refused(messageOf(err))) throw err;
+          if (signal.aborted || refused(ownWords(err))) throw err;
         }
       }
       while (at < job.steps.length) {
@@ -1742,7 +1746,7 @@ export class AgentCore {
             const looks = JSON.stringify([...now]);
             if (looks !== stood || !now.size) [stood, since] = [looks, Date.now()];
           } catch (err) {
-            why = messageOf(err);
+            why = ownWords(err);
             if (refused(why)) throw err;
           }
           if (steps.length || Date.now() > until || (stood && Date.now() - since > JOB_STILL_MS)) break;
@@ -1763,7 +1767,7 @@ export class AgentCore {
           said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps }, signal);
         } catch (err) {
           // A step that is asked about on its own cannot be in a plan: up to it first, then it alone.
-          const alone = /^Step (\d+) .*needs its own approval/s.exec(messageOf(err));
+          const alone = /^Step (\d+) .*needs its own approval/s.exec(ownWords(err));
           if (!alone) throw err;
           const before = Number(alone[1]) - 1;
           if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
@@ -1779,7 +1783,7 @@ export class AgentCore {
         doubts.push(...quietSteps(said, did ?? steps.length).map((i) => job.steps[at + i]).filter((s) => !s.quiet));
         at += did ?? steps.length;
         // Stopped only because the next step is asked about on its own: it is, next time round.
-        if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
+        if (did !== undefined && !(did > 0 && /needs its own approval/.test(ownPart(said)))) throw new Error(said.split('\n')[0]);
       }
       // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
       // words may stand there from the time before, with the "Save" after them of no effect.
@@ -1795,7 +1799,7 @@ export class AgentCore {
       }
       perfMark('job:end', { steps: at });
     } catch (err) {
-      throw new JobStopped(at, messageOf(err));
+      throw new JobStopped(at, ownWords(err));
     }
   }
 

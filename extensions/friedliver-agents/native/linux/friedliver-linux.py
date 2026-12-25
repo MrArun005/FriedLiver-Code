@@ -133,6 +133,8 @@ KEY_DELAY_MS = 30
 SAME_KEY_PAUSE_S = 0.28
 TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
+SLOW_LOOK_S = 0.01  # going through a window for a password field that takes longer than this is not done for every character
+GO_THROUGH_S = 0.25  # but this often
 HOLD_MOST_S = 1.0  # the X server is held for a key (a millisecond or so); past this, this helper is ended
 NO_ANSWER_S = 0.8  # for one answer of an app while text is typed into it; AT-SPI's own limit
 ASK_MOST_S = 30  # for all of a text, what asking the app what has the keyboard before each character may take
@@ -147,6 +149,8 @@ LOOK_S = 0.03
 QUIET_S = 0.12
 SLOW_READ_S = 0.2  # a read of a window that takes longer is not made twice where its picture shows that nothing moved
 READY_LOOKS = 3
+WAIT_LOOK_S = 0.1  # how often a window is looked at while a plain wait goes on
+STAYS_S = 0.7  # how long it must have held still, changed, for the wait to end
 # A blinking text cursor is a bar no wider than this.
 CURSOR_PX = 4
 # How long an app that was just opened may take to put the keyboard in its document, and what was typed to show.
@@ -494,8 +498,18 @@ class XLib:
         shown = {0: 'IsUnMapped', 1: 'IsUnviewable', 2: 'IsViewable'}.get(at.map_state, '')
         return f'  Absolute upper-left X:  {gx.value}\n  Absolute upper-left Y:  {gy.value}\n  Width: {at.width}\n  Height: {at.height}\n  Map State: {shown}\n'
 
-    def pixels(self, w, width, height):
-        """The window's pixels, 4 bytes each, or None."""
+    def depth(self, w):
+        """How many bits a pixel of the window has, or 0."""
+        c = self.c
+        root, x_, y_, wide, high, border, deep = c.c_ulong(), c.c_int(), c.c_int(), c.c_uint(), c.c_uint(), c.c_uint(), c.c_uint()
+        self.l.XGetGeometry.argtypes = [c.c_void_p, c.c_ulong] + [c.c_void_p] * 7
+        self.failed = False
+        ok = self.l.XGetGeometry(self.d, w, *(c.byref(q) for q in (root, x_, y_, wide, high, border, deep)))
+        return deep.value if ok and not self.failed else 0
+
+    def pixels(self, w, width, height, left=0, top=0):
+        """The window's pixels, 4 bytes each, or None: this much of it from (left, top). X gives none of them when any is off
+        the screen."""
         c = self.c
 
         class Image(c.Structure):
@@ -506,7 +520,7 @@ class XLib:
         self.l.XGetImage.argtypes = [c.c_void_p, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_ulong, c.c_int]
         self.l.XDestroyImage.argtypes = [c.POINTER(Image)]
         self.failed = False
-        image = self.l.XGetImage(self.d, w, 0, 0, width, height, 0xFFFFFFFF, 2)
+        image = self.l.XGetImage(self.d, w, left, top, width, height, 0xFFFFFFFF, 2)
         if not image:
             return None
         try:
@@ -1578,6 +1592,17 @@ def innermost(e):
     return n
 
 
+def only_keyboard(front):
+    """The one control in this window that has the keyboard and is typed into, or None: there are several, it is the window
+    itself, or it is not known. That one, not the panel that says it has it too."""
+    try:
+        e = focused_in(front)
+        found = [] if e is None or e == front else [e] if takes_text(e) or e.get_collection_iface() else have_keyboard(e)
+    except Untold:
+        return None
+    return found[0] if len(found) == 1 and found[0] != front and not is_secure(found[0]) and role_word(found[0]) not in NOT_FOR_TYPING else None
+
+
 def keyboard_name(e, role):
     """The name of what has the keyboard. A nameless place to write in goes by the panel it is in: that it is a console, say."""
     name = name_of(e, role)
@@ -1960,11 +1985,14 @@ def picture(w):
         return None
     lib = xlib()
     try:
-        data = lib.pixels(w, g['width'], g['height']) if lib else None
+        data = on_screen(lib, w, g) if lib else None
     except Exception:  # noqa: BLE001
         data = None
     if data:
         return g['width'], g['height'], data
+    # Of a window that closed meanwhile there is none, and `import` waits for one until it is stopped, 10 s later.
+    if lib and not geometry(w):
+        return None
     try:
         r = subprocess.run(['import', '-silent', '-window', str(w), '-depth', '8', 'rgba:-'], capture_output=True, timeout=TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
@@ -1974,6 +2002,21 @@ def picture(w):
     if r.returncode != 0 or not data or len(data) != g['width'] * g['height'] * 4:
         return None
     return g['width'], g['height'], data
+
+
+def on_screen(lib, w, g):
+    """The window's pixels, those off the screen black. A window that reached past its edge gave no picture this way, nor by
+    `import`, whose picture is only of the part that shows (LibreCAD, taller than the screen): each step in it was then
+    waited for by reading all its controls twice."""
+    wide, high = root_size().values()
+    x0, y0, x1, y1 = max(0, -g['x']), max(0, -g['y']), min(g['width'], wide - g['x']), min(g['height'], high - g['y'])
+    if x1 <= x0 or y1 <= y0:
+        return None
+    data = lib.pixels(w, x1 - x0, y1 - y0, x0, y0)
+    if not data or (x1 - x0, y1 - y0) == (g['width'], g['height']):
+        return data
+    row, left, right = (x1 - x0) * 4, b'\0' * (x0 * 4), b'\0' * ((g['width'] - x1) * 4)
+    return b'\0' * (y0 * g['width'] * 4) + b''.join(left + data[i:i + row] + right for i in range(0, len(data), row)) + b'\0' * ((g['height'] - y1) * g['width'] * 4)
 
 
 def drew(before, after):
@@ -2507,6 +2550,24 @@ def launch():
     finish({'trusted': True, 'ok': True})
 
 
+def handler():
+    """Which app entry (its id, "org.gnome.Nautilus.desktop") the desktop opens a file, a folder or a link with; '' when none is known."""
+    if len(ARGS) == 2 and re.match(r'https?://', ARGS[1]):
+        finish({'trusted': True, 'entry': os.path.basename(default_browser() or '')})
+    if len(ARGS) != 2 or not os.path.isabs(ARGS[1]):
+        usage()
+    entry = ''
+    try:
+        from gi.repository import Gio  # noqa: PLC0415
+
+        kind = Gio.File.new_for_path(ARGS[1]).query_info('standard::content-type', Gio.FileQueryInfoFlags.NONE, None).get_content_type()
+        app = Gio.AppInfo.get_default_for_type(kind, False) if kind else None
+        entry = (app.get_id() if app else '') or ''
+    except Exception:  # noqa: BLE001
+        pass
+    finish({'trusted': True, 'entry': entry})
+
+
 def held_still(read, most_s, deadline, look=None):
     """What `read` (nodes, cut short) gives once it has given the same for QUIET_S, or after `most_s`; at once for 0.
     Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one.
@@ -2551,6 +2612,56 @@ def held_still(read, most_s, deadline, look=None):
         elif looked - same_since >= QUIET_S:
             break
     return nodes, truncated
+
+
+# A browser's window before it shows the page it was asked for.
+BLANK_PAGE = re.compile(r'(untitled|new tab|about:blank)\b', re.I)
+
+
+def still_loading(front):
+    """Whether a page in a browser's window says that it is still loading (its document is "busy")."""
+    if not front or not from_chromium(front):
+        return False
+    try:
+        kinds, own = Atspi.CollectionMatchType, Atspi.StateSet.new([Atspi.StateType.BUSY, Atspi.StateType.SHOWING])
+        rule = Atspi.MatchRule.new(own, kinds.ALL, {}, kinds.ALL, [Atspi.Role.DOCUMENT_WEB], kinds.ANY, [], kinds.ALL, False)
+        return bool(front.get_collection_iface().get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 1, True))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def changed_and_still(most_s, front, look, says, busy, only_window=False):
+    """A plain wait, ended by what it waits for: True once the window is another one than at its start, or shows something
+    else, and has held still for STAYS_S; False when the time ran out before that. A change that goes away again (a menu that
+    lights up for a key) is none: what counts is how the window is once it is still, beside how it was.
+
+    `front()`: the app's front window (its number and title) now; `look()`: its picture; `says()`: what its controls say, asked
+    where the picture never rests (a spinner turns) or cannot be had. `only_window`: only another window or title counts,
+    before a step that goes to whatever has the keyboard."""
+    end = time.monotonic() + most_s
+    began, first, words = front(), look(), None if only_window else says()
+    last, still, heard, heard_at = first, time.monotonic(), words, time.monotonic()
+    here = began
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return False
+        time.sleep(min(WAIT_LOOK_S, left))
+        now, window = look(), front()
+        if window != here:
+            # What was heard was of the other one.
+            heard, heard_at = None, time.monotonic()
+        if window != here or (last is None) != (now is None) or (last and drew(last, now) is not False):
+            here, last, still = window, now, time.monotonic()
+        rests, other = now is not None and time.monotonic() - still >= STAYS_S, False
+        if rests:
+            other = not only_window and drew(first, last) is True
+        elif not only_window and time.monotonic() - heard_at >= STAYS_S:
+            # It is drawn anew all the time, or cannot be seen: twice the same words, STAYS_S apart, and it is still too.
+            again, heard_at = says(), time.monotonic()
+            rests, heard, other = again == heard, again, again != words
+        if rests and (here != began or other) and not busy():
+            return True
 
 
 def ready(pid, most_s):
@@ -2615,6 +2726,8 @@ def ui_main():
         copy_text()
     if ARGS[:1] == ['launch']:
         launch()
+    if ARGS[:1] == ['handler']:
+        handler()
     if ARGS[:1] in (['say'], ['card']):
         if WAYLAND:
             fail('wayland')
@@ -2666,6 +2779,66 @@ def ui_main():
             fail('noaccessibility')
         if not app or not front:
             fail('noaccessibility')
+
+    if cmd == 'ocr':
+        if len(ARGS) != 3 or not os.path.isabs(ARGS[2]):
+            usage()
+        if not w:
+            fail('nowindow')
+        card_away()
+        read_picture(w, pid, front, ARGS[2])
+
+    if cmd == 'loaded':
+        if len(ARGS) != 3 or not ARGS[2].isdigit():
+            usage()
+
+        def there():
+            _PIDS.clear()
+            c = front_window(pid)
+            called = window_title(c) if c else ''
+            f = roots(atspi_app(pid), called)[0] if c else None
+            return bool(called) and not BLANK_PAGE.match(called) and f is not None and not still_loading(f)
+
+        finish({'trusted': True, 'ok': True, 'loaded': wait_until(there, min(10000, int(ARGS[2])) / 1000, 0.05)})
+
+    if cmd == 'settled':
+        if len(ARGS) != 4 or not ARGS[2].isdigit() or ARGS[3] not in ('any', 'window'):
+            usage()
+
+        def now_front():
+            _PIDS.clear()
+            c = front_window(pid)
+            # The mark of unsaved work comes and goes with what is typed: no other window for that.
+            return c, re.sub(r'^[*•●]\s*|\s*[*•●]$', '', window_title(c)) if c else ''
+
+        def controls():
+            c, called = now_front()
+            f = roots(atspi_app(pid), called, other_app_in_front(c) if c else False)[0]
+            out, waiting = [], [f] if f is not None else []
+            until = time.monotonic() + 1
+            while waiting and len(out) < 600 and time.monotonic() < until:
+                n = waiting.pop()
+                if n is f or has(n, 'SHOWING'):
+                    role = role_word(n)
+                    out.append((role, name_of(n, role), value_of(n, role) if role not in ('table', 'list', 'outline') else ''))
+                    waiting.extend(kids(n, PER_PARENT))
+            return out
+
+        def quiet(ask):
+            # The app opens and closes windows meanwhile: a look that finds none there is a look all the same.
+            try:
+                return ask()
+            except Finished:
+                sys.stdout.seek(0)
+                sys.stdout.truncate()
+                return None
+            except Exception:  # noqa: BLE001
+                return None
+
+        began = time.monotonic()
+        ended = changed_and_still(min(30000, int(ARGS[2])) / 1000, lambda: quiet(now_front), lambda: quiet(lambda: picture(front_window(pid))), lambda: quiet(controls),
+                                  lambda: quiet(lambda: still_loading(roots(atspi_app(pid), now_front()[1])[0])) is True, ARGS[3] == 'window')
+        finish({'trusted': True, 'ok': True, 'ended': ended, 'ms': round((time.monotonic() - began) * 1000)})
 
     def reading(frm, menus, depth_limit, node_limit, deadline):
         """One read of the window (or of what is inside `frm`): its controls, and whether some were left out."""
@@ -3062,6 +3235,13 @@ def ui_main():
             except Untold:
                 stop_if(NOT_TOLD, typed, total)
 
+        # Where what takes the text is no text field, and the app takes no one question for all its controls (Qt), going
+        # through its window for a password field took 30 to 60 ms for each character (385 characters into Octave: 20 s).
+        # So the innermost control that has the keyboard is asked, before every character, whether it still has it: a
+        # password field that takes the keyboard takes it from that one. The window is gone through as before the moment it
+        # does not say so, and every GO_THROUGH_S all the same.
+        inner = {'e': None, 'through': 0.0, 'looked': False}
+
         def in_password():
             began = time.monotonic()
             if field is not None:
@@ -3070,7 +3250,17 @@ def ui_main():
                     return kb.PASSWORD if is_secure(field) else ''
                 if time.monotonic() - began >= NO_ANSWER_S:
                     must_answer(field)
-            return kb.PASSWORD if password_in(front) else ''
+            if inner['e'] is not None and began - inner['through'] < GO_THROUGH_S:
+                inner['e'].clear_cache_single()
+                if has(inner['e'], 'FOCUSED'):
+                    return ''
+            if password_in(front):
+                return kb.PASSWORD
+            inner['through'] = time.monotonic()
+            if inner['through'] - began > SLOW_LOOK_S and total - done > SHORT_TEXT and not inner['looked']:
+                inner['looked'] = True
+                inner['e'] = only_keyboard(front)
+            return ''
 
         # An app just started is given 15 s for each answer: not between two keys.
         Atspi.set_timeout(int(NO_ANSWER_S * 1000), 0) if Atspi else None
@@ -3302,16 +3492,175 @@ def menus_over(w):
     return own
 
 
-def window_shot(w, file):
+# A picture that comes out larger than this without PNG's filters (a photo) is left to ImageMagick, which uses them.
+PLAIN_PNG_MOST = 1024 * 1024
+
+
+def png_of(width, height, data):
+    """Pixels as X gives them (blue, green, red, unused; 4 bytes each) as a PNG: the same picture `import` makes, in a third
+    of its time (0.03 to 0.04 s for 0.11 to 0.15), as no program is started."""
+    import struct  # noqa: PLC0415
+    import zlib  # noqa: PLC0415
+
+    rgb = bytearray(width * height * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = data[2::4], data[1::4], data[0::4]
+    row = width * 3
+    body = zlib.compress(b''.join(b'\0' + rgb[y * row:(y + 1) * row] for y in range(height)), 4)
+
+    def chunk(kind, what):
+        return struct.pack('>I', len(what)) + kind + what + struct.pack('>I', zlib.crc32(kind + what))
+
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', body) + chunk(b'IEND', b'')
+
+
+def quick_shot(w, file):
+    """The window's picture through this process's own connection to X. False: `import` takes it as before."""
+    lib, g = xlib(), geometry(w)
+    # Only where a pixel is plainly 8 bits of red, green and blue (a 24-bit screen on a little-endian machine).
+    if not lib or not g or sys.byteorder != 'little' or lib.depth(w) != 24:
+        return False
+    try:
+        # (Not all of it on the screen: none; `import` takes the part that shows.)
+        data = lib.pixels(w, g['width'], g['height'])
+        if not data:
+            return False
+        png = png_of(g['width'], g['height'], data)
+        if len(png) > PLAIN_PNG_MOST:
+            return False
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(png)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def shoot(w, file):
+    """A picture of a window into `file`: whether there is one."""
     args = ['-window', str(w)]
     if menus_over(w):
         # The window alone has a black hole where its menu is: the same place is cut from the whole screen.
         g = geometry(w)
         args = ['-window', 'root', '-crop', f'{g["width"]}x{g["height"]}+{g["x"]}+{g["y"]}', '+repage']
-    r = x('import', '-silent', *args, file, timeout=20)
-    if r.returncode != 0 or not os.path.exists(file):
+    elif quick_shot(w, file):
+        return True
+    if not geometry(w):
+        return False
+    return x('import', '-silent', *args, file, timeout=20).returncode == 0 and os.path.exists(file)
+
+
+def window_shot(w, file):
+    if not shoot(w, file):
         fail('noshot')
     finish({'trusted': True, 'ok': True})
+
+
+# ---- Reading a window's text from its picture (system_ui_read with `ocr`), by Tesseract on this computer ----
+# Nothing leaves the computer. Password fields are blacked out before the picture is read, as on the Mac and Windows.
+
+OCR_SURE = 40  # of 100: a word Tesseract is less sure of is left out
+OCR_SURE_SHORT = 80  # and one or two letters or digits alone, which icons and borders are taken for
+OCR_SCALE = 2  # screen text is small for it
+# What stands out from the ground around it, dark on white whichever of the two was lighter: white words on a coloured button
+# ("Show details", "Save") were not seen at all.
+TEXT_ALONE = ['(', '+clone', '-statistic', 'Median', '11x11', ')', '-compose', 'difference', '-composite', '-negate', '-level', '30%,100%']
+
+
+def password_places(front):
+    """Where the password fields of a window are on the screen, [(x, y, width, height)]. Untold when it cannot be read whole."""
+    c = front.get_collection_iface()
+    if c:
+        kinds = Atspi.CollectionMatchType
+        rule = Atspi.MatchRule.new(Atspi.StateSet.new([]), kinds.ALL, {}, kinds.ALL, [Atspi.Role.PASSWORD_TEXT], kinds.ANY, [], kinds.ALL, False)
+        fields = c.get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 200, True) or []
+    else:
+        fields, waiting, seen = [], [front], 0
+        while waiting:
+            n = waiting.pop()
+            seen += 1
+            if seen > PANEL_MOST:
+                raise Untold
+            if n is not front and not has(n, 'SHOWING'):
+                continue
+            if is_secure(n):
+                fields.append(n)
+            waiting.extend(kids(n))
+    places = [extents(f) for f in fields if has(f, 'SHOWING')]
+    if None in places:
+        raise Untold
+    return places
+
+
+def words_as_lines(tsv, scale, hidden=()):
+    """Tesseract's words (its TSV) as lines [{text, x, y, width, height}] in the picture's own pixels. Words far apart on a line are
+    lines of their own: the names of a menu bar, the cells of a row. None that lies on a place in `hidden`."""
+    rows = {}
+    for row in tsv.splitlines()[1:]:
+        f = row.split('\t')
+        if len(f) != 12 or f[0] != '5' or not f[11].strip():
+            continue
+        try:
+            left, top, wide, high, sure = int(f[6]), int(f[7]), int(f[8]), int(f[9]), float(f[10])
+        except ValueError:
+            continue
+        a, b, c, d = left // scale, top // scale, max(1, wide // scale), max(1, high // scale)
+        if sure < OCR_SURE or any(a < h[0] + h[2] and h[0] < a + c and b < h[1] + h[3] and h[1] < b + d for h in hidden):
+            continue
+        rows.setdefault(tuple(f[1:5]), []).append((a, b, c, d, f[11].strip(), sure))
+    lines = []
+    for words in rows.values():
+        words.sort()
+        part = [words[0]]
+        for w in [*words[1:], None]:
+            last = part[-1]
+            if w is not None and w[0] - (last[0] + last[2]) <= max(last[3], w[3]):
+                part.append(w)
+                continue
+            text = ' '.join(p[4] for p in part)
+            said = sum(ch.isalnum() for ch in text)
+            if said > 2 or (said and all(p[5] >= OCR_SURE_SHORT for p in part)):
+                x0, y0 = min(p[0] for p in part), min(p[1] for p in part)
+                lines.append({'text': text, 'x': x0, 'y': y0, 'width': max(p[0] + p[2] for p in part) - x0, 'height': max(p[1] + p[3] for p in part) - y0})
+            part = [w]
+    return sorted(lines, key=lambda q: (q['y'], q['x']))
+
+
+def read_picture(w, pid, front, file):
+    import shutil  # noqa: PLC0415
+
+    g = geometry(w)
+    if not g:
+        fail('nowindow')
+    clients = stacking()
+    for c in clients[: clients.index(w)] if w in clients else []:
+        o = geometry(c)
+        if window_pid(c) != pid and o and overlaps(g, o):
+            fail('covered')
+    engine = shutil.which('tesseract', path=launch_path())
+    if not engine:
+        fail('noengine')
+    # The picture starts where the window shows: at the edge of the screen when it reaches past it.
+    left, top = max(0, g['x']), max(0, g['y'])
+    try:
+        hidden = [(b[0] - left - 2, b[1] - top - 2, b[2] + 4, b[3] + 4) for b in password_places(front)] if front is not None else []
+    except Exception:  # noqa: BLE001
+        fail('the password fields could not be blacked out')
+    was = os.umask(0o077)
+    try:
+        if not shoot(w, file):
+            fail('noshot')
+        big = f'{file}.ocr.png'
+        boxes = [q for h in hidden for q in ('-draw', f'rectangle {h[0]},{h[1]} {h[0] + h[2]},{h[1] + h[3]}')]
+        r = x('convert', file, *(['-fill', 'black', *boxes] if boxes else []), '-colorspace', 'Gray', *TEXT_ALONE, '-resize', f'{OCR_SCALE * 100}%', big, timeout=20)
+        if r.returncode != 0:
+            fail('the picture could not be made ready')
+    finally:
+        os.umask(was)
+    known = [q for q in x(engine, '--list-langs').stdout.split('\n')[1:] if q != 'osd' and re.fullmatch(r'[a-z]{3}(_[a-z]+)?', q)]
+    r = x(engine, big, 'stdout', '--psm', '11', *(['-l', '+'.join(sorted(known, key=lambda q: q != 'eng')[:3])] if known else []), 'tsv', timeout=45)
+    if r.returncode != 0:
+        fail(clean(r.stderr, 160) or 'OCR failed')
+    finish({'trusted': True, 'lines': words_as_lines(r.stdout, OCR_SCALE, hidden)[:400], 'masked': len(hidden), **({'unmasked': True} if front is None else {}), 'width': min(g['width'], g['width'] + g['x']), 'height': min(g['height'], g['height'] + g['y'])})
 
 
 def screen_main():

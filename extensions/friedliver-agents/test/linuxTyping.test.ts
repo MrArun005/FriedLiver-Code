@@ -607,6 +607,14 @@ describe.skipIf(!python)('a panel that says it has the keyboard for what is in i
     expect(intoPanel(10, "now[0] = secret; secret.mute = 9999; inner.kids.append(T('t', 'page tab'))")).toMatchObject({ got: { term: 10 }, said: { error: UNTOLD } });
   });
 
+  it('is not gone through for every character where that is slow, and the typing still ends with the character that a password field took the keyboard at', () => {
+    // Going through the window takes 20 ms: the control that has the keyboard is asked instead, and it says at once that it has it no more.
+    const slow = 'through, asked = [0], h.password_in\nh.password_in = lambda f: (through.__setitem__(0, through[0] + 1), time.sleep(0.02), asked(f))[2]\nh.GO_THROUGH_S = 60\nh.SHORT_TEXT = 4';
+    for (const to of ['secret', 'beside']) expect(intoPanel(10, `now[0] = ${to}`, slow), to).toMatchObject({ got: { term: 10 }, said: { error: PASSWORD, typed: 10 } });
+    expect(intoPanel(10, 'now[0] = plain', slow)).toMatchObject({ got: { term: 10, plain: 30 }, said: { ok: true } });
+    expect(intoPanel(0, 'pass', `${slow}\nold = h.finish\nh.finish = lambda o: old({**o, 'typed': through[0]})`)).toMatchObject({ got: { term: 40 }, said: { ok: true, typed: 1 } });
+  });
+
   it('is looked at once more where something in it did not answer: that alone does not end the typing', () => {
     for (const how of ['term.mute = 1', 'inner.mute = 1', 'inner.lost = 1']) expect(intoPanel(10, how), how).toMatchObject({ got: { term: 40 }, said: { ok: true } });
     expect(intoPanel(10, 'now[0] = secret; secret.mute = 1')).toMatchObject({ got: { term: 10 }, said: { error: PASSWORD } });
