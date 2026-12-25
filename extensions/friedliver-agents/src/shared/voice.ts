@@ -67,24 +67,27 @@ export type VoiceIn =
 
 export type VoiceOut =
   /** `holds`: this editor knows `hold` and `go`. `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). */
-  | { type: 'ready'; workspace: string; acks?: boolean; holds?: boolean }
+  | { type: 'ready'; workspace: string; acks?: boolean; holds?: boolean; held?: boolean; working?: boolean }
   /** The typed line with this id reached the editor's voice handling: the Companion may clear its draft. */
   | { type: 'got'; id: string }
   /** A new request began with these words. */
   | { type: 'started'; agent: string; text: string }
   /** Words went to the running request (`turn`: into it now; `queue`: right after it) or as the chat's next turn (`next`). */
   | { type: 'sent'; text: string; into: 'turn' | 'queue' | 'next' }
-  /** `telling`: what was already done follows as `said`, so the Companion need not say "Stopped" first. */
-  | { type: 'stopped'; telling?: boolean }
+  /** `working` (here and on `error`): other work voice started goes on. `telling`: what was already done follows as `said`, so the Companion need not say "Stopped" first. */
+  | { type: 'stopped'; telling?: boolean; working?: boolean }
   /** The first step in an app of a request voice gave was done: how long that took is measured there (timing.js). */
   | { type: 'acted' }
-  /** Work waits for the person's "go on" (`on`), or goes on. */
-  | { type: 'held'; on: boolean }
+  /**
+   * Work waits for the person's "go on" (`on`; `running`: one step had begun and still ends), or goes on. Not `on`:
+   * `nothing` was running, or what was held is `over`.
+   */
+  | { type: 'held'; on: boolean; running?: boolean; nothing?: boolean; over?: boolean }
   /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */
   | { type: 'done' }
   /** An answer in words, not a request: a named agent's "how's it going", or who just stopped. */
   | { type: 'said'; agent: string; text: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; working?: boolean }
   /** An agent is making the notes. */
   | { type: 'notes-working'; id: string; agent: string }
   /** The notes, in Markdown. */

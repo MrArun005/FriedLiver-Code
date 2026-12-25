@@ -206,6 +206,8 @@ const ONWARD = /^(next|continue|weiter|suivant|siguiente|avanti|próximo|आग�
 export const worthALook = (web: boolean, role: string, name: string): boolean => {
   const n = readable(name).trim();
   if (CHOICE.test(role) || role === 'switch') return web || PROTECTS.test(n);
+  // Opens the list of files, or sends the one that is chosen: the page beside it tells.
+  if (web && /^\W*(upload|attach|import)\b/i.test(n)) return true;
   return !PLAIN.test(bareName(n)) && (web || /^(cancel|ok|okay|yes|start|begin|next|continue|proceed|finish|done|apply|go|confirm|got it|run|submit|leave|decline)\b/i.test(n));
 };
 /** What a tool looks at or works on. */
@@ -270,6 +272,26 @@ const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
 /** Fields of what is handed over to someone: who gets it, how much, the words, a signature. */
 const MONEY_FIELD = /\b(amount|beneficiary|iban|account (number|no)|upi( id)?|payee|vpa|sum|price|bid|betrag|importo|importe|montant|valor|राशि)\b/i;
 const SAID_FIELD = /\b(to|recipients?|message|comment|reply|post|caption|e-?mail|phone|invite|review|feedback|signature|sign here|statement|note to|an|an:|para|à|nachricht|mensaje|messaggio|संदेश)\b/i;
+/** A page's file box, as browsers name it in several languages: "Choose File: cv.pdf", "Browse…", "Durchsuchen…". */
+const FILE_BOX = /\b(choose|select|browse|pick|drop|drag)\b.*\b(files?|photos?|images?|documents?|pictures?)\b|^\W*browse\b|\b(datei(en)?|fichiers?|archivos?|arquivos?|bestand(en)?)\b|^\W*(durchsuchen|parcourir|examinar|sfoglia|bladeren|procurar)\b|ファイル|फ़ाइल|फाइल|文件|檔案|파일|файл/iu;
+/** It says that none is in it yet. */
+const NO_FILE = /\bno files?\b|\bnot? (chosen|selected)\b|\bkeine? (dateien?|ausgewählt)|\baucun fichier|\bning[uú]n archivo|\bnenhum (arquivo|ficheiro)|\bnessun file|\bgeen bestand|選択されていません|कोई (फ़ाइल|फाइल)|未选择|未選擇|선택된 파일 없음|не выбран/iu;
+/** A file by its name, or how many there are: "cv.pdf", "cv.pdf 120 KB", "3 files". */
+const FILE_NAME = /(^|[\s:"“/])[^\s:"“/][^:"“/]{0,120}\.(?!com\b|org\b|net\b|example\b)[a-z][a-z0-9]{1,5}\b(?!\/)|\b[1-9]\d* files?\b/i;
+/**
+ * Whether a page may hold a file that is to go with its form, as [a name for it]: a file box that does not say it is empty, or
+ * a file named beside it. Undefined where nothing speaks of one: "Upload" then only opens the list of files.
+ */
+export function chosenFile(nodes: readonly { role: string; name: string; value?: string }[]): string[] | undefined {
+  const words = (n: { name: string; value?: string }) => [n.name, n.value && n.value !== n.name ? n.value : ''].filter(Boolean).join(' ').trim();
+  const near = nodes.filter((n) => !/^(window|web page|web area)$/.test(n.role) && !/^address\b/i.test(n.name));
+  const named = near.filter((n) => FILE_NAME.test(words(n)) && !NO_FILE.test(words(n))).map(words);
+  if (named.length) return [...new Set(named)];
+  const box = near.filter((n) => /button$/.test(n.role) && FILE_BOX.test(n.name) && !/^\W*(upload|attach|import)\b/i.test(n.name));
+  return box.length && !near.some((n) => NO_FILE.test(words(n))) ? box.map(words) : undefined;
+}
+/** Cards that pay for nothing. */
+const NO_BANK_CARD = /\b(library|student|staff|employee|member(ship)?|loyalty|reward|bonus|gift|id|identity|access|patient|health|insurance|report|sim)( id)? card (number|details)\b/gi;
 const PROTECTS = /\b((2|two)[- ]?(step|factor)|2fa|passkey|login alerts?|find my|screen lock|encryption|backup)\b/i;
 /** Written in letters FriedLiver has no words for: what it says is not known. */
 const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Script=Latin}\p{Script=Devanagari}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Greek}]/u.test(name);
@@ -296,9 +318,13 @@ export function commitsAnyway(o: { app: string; web: boolean; role: string; name
   if (statesHarm(name)) return 'caution';
   if (/^(turn off|disable|switch off|deactivate|remove)\b/i.test(name) && PROTECTS.test(`${name} ${said}`)) return 'caution';
   if (o.role === 'switch' && PROTECTS.test(name)) return 'caution';
+  // A file that was chosen goes to the site by this; with none chosen yet, the same button may only open the list of files.
+  if (o.web && /^\W*(upload|attach|import)\b/i.test(name) && chosenFile(o.form)) return 'send';
   if (TOOLS.test(name)) return 'none';
   if (statesHarm(said)) return 'caution';
   if (!isButton(o) || !(o.web || isMessaging(o.app))) return 'none';
+  // Where a card is asked for, what is claimed or booked is paid for, or will be.
+  if (/^\W*(book|reserve|request|order|claim|get|redeem|activate|unlock|join|start)\b(?! (help|directions|support|over|again)\b)/i.test(name) && /\b(card (number|details)|cvv|cvc)\b/i.test(`${said} ${o.form.map((n) => n.name).join(' ')}`.replace(NO_BANK_CARD, ' '))) return 'money';
   // A record of one's own ("Create contact" beside a phone number) goes to nobody, unless somebody is asked to it.
   if (/^(create|add|save|new) (an? |new )*(contact|draft)$/i.test(name) && !o.form.some((n) => holdsText(n) && (/draft$/i.test(name) ? MONEY_FIELD : /\b(message|invite|guests?|note to|amount)\b/i).test(readable(n.name)))) return 'none';
   // What only narrows down a list is no sum ("Max price"), as long as nothing beside it is said to spend.

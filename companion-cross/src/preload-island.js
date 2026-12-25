@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('island', {
   listen: () => ipcRenderer.send('island:listen'),
   stop: () => ipcRenderer.send('island:stop'),
   end: () => ipcRenderer.send('island:end'),
+  // The microphone, all of it: off at once, or on again.
+  mute: () => ipcRenderer.send('island:mute'),
   open: () => ipcRenderer.send('island:open'),
   // The type box: it takes the keyboard while it is open (and only then), and sends what was typed: true once
   // FriedLiver has it, false when it could not (the draft is kept).

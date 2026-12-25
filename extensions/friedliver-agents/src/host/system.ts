@@ -31,6 +31,7 @@ import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } fro
 import { copiedOf, dragsDownload, isAssistant, isWebApp, LINUX_FILES, mayPaste, pasting, urisOf, type Copied } from './handsFiles';
 import { accepts, dragged, drawsFor, dropping, findPanel, folderOf, handing, mayAccept, type DialogWindow, type PanelStep } from './filePanel';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
+import { askedAround, isYes } from '../shared/yes';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
@@ -2754,7 +2755,8 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
 });
-const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
+/** A name in quotes. Its own quotes are made single ones: what stands outside is FriedLiver's own word (savedJobs.ts wentHow). */
+const quote = (s: string, max = 80) => `“${(s.length > max ? `${s.slice(0, max - 1)}…` : s).replace(/“/g, '‘').replace(/”/g, '’')}”`;
 
 /**
  * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while
@@ -4209,7 +4211,7 @@ export class SystemControl {
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
         const committing = chooses || /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
-        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label)));
+        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label) || isYes(label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
@@ -4374,9 +4376,12 @@ export class SystemControl {
           const note = await this.checkSaved(app, signal);
           return `Pressed ${words} in ${app.name}.${note ? ` ${note}` : ''}`;
         };
+        const pressesYes = !question && !newline && !ran && (/^(return|space)$/.test(keys.key) ? !keys.mods.length && isPressed(focus.role) : keys.key.length === 1 && !editsText(focus.role) && (!keys.mods.length || keys.mods.join() === 'alt'));
+        const asks = pressesYes ? await this.keyAnswers(app, keys.key, focus.name, keys.mods.length > 0) : {};
         const weighed = decide({
+          ...(asks ?? { unread: true }),
           effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'key', newline, renames, forGood,
-          role: focus.role, name: button || (question && keys.key.length === 1 ? '' : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
+          role: focus.role, name: button || (question && keys.key.length === 1 ? '' : !asks || asks.asks ? (isYes(focus.name) && keys.key.length > 1 ? focus.name : 'Yes') : focus.name), base: appRisk(app), suspected: worse(appRisk(app), worse(keyRisk, questionRisk(question))), question,
           // With a modifier (Ctrl+Return) it sends in mail and chats, whatever has the keyboard.
           presses: !newline && presses === 'none' && keyRisk === 'send' && keys.mods.length ? 'caution' : presses, form: null, page: '',
           // Return, Space and Delete were weighed by what has the keyboard: a search box, an editor, a dialog's Save.
@@ -4618,6 +4623,7 @@ export class SystemControl {
     const before = this.seen.get(app.pid);
     let obs = '';
     if (!from && !menus) {
+      this.typedInto.delete(app.pid);
       this.seen.set(app.pid, { title, nodes });
       this.stale.delete(app.pid);
       if (v.truncated || (v.nodes?.length ?? 0) > SYSTEM_LIMITS.uiNodes) this.cut.add(app.pid);
@@ -4901,19 +4907,21 @@ export class SystemControl {
   }
 
   /** The form or the part of the page a control stands in: up to where there is a button beside it, and the page's words. Null when it cannot be read whole. */
-  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[]; bare?: boolean }> {
+  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[]; bare?: boolean; asks?: string; boxed?: boolean; unread?: boolean }> {
     let v: UiWindow;
     // To raise a suspicion, what the agent read a moment ago will do while nothing has changed since; to clear one, never.
     const read = lately && this.readLately(pid, id) ? [...this.known.get(pid)!.values()] : [];
     try {
       v = nodesNow ?? (read.length ? { nodes: read } : await this.wholeWindow(pid));
     } catch {
-      return { form: null, page: '' };
+      return { form: null, page: '', unread: true };
     }
     const nodes = (v.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
-    if (v.truncated || !nodes.some((n) => n.id === id)) return { form: null, page: '' };
+    // A control that is gone cannot be pressed either: only what was not read whole leaves open what a yes answers.
+    if (v.truncated || !nodes.some((n) => n.id === id)) return { form: null, page: '', ...(v.truncated ? { unread: true } : {}) };
     const page = nodes.map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
     const seen = seenIn(nodes, id);
+    const asks = isYes(nodes.find((n) => n.id === id)?.name ?? '') ? askedAround(nodes, id) : {};
     const parts = id.split('.');
     // The nearest dialog around it, or the window it is in.
     let top = parts[0];
@@ -4926,10 +4934,27 @@ export class SystemControl {
     const others = (top: string) => nodes.filter((n) => n.id.startsWith(`${top}.`) && n.id !== id && !n.id.startsWith(`${id}.`) && !id.startsWith(`${n.id}.`));
     for (let up = 1; parts.length - up >= 2; up++) {
       const near = others(parts.slice(0, parts.length - up).join('.'));
-      if (near.some((n) => n.role === 'button')) return { form: near, page, seen, dialog };
+      if (near.some((n) => n.role === 'button')) return { form: near, page, seen, dialog, ...asks };
     }
     // Right under the window itself, as in a Windows dialog: all the rest of it.
-    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog, ...(parts.length <= 2 ? { bare: true } : {}) };
+    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog, ...asks, ...(parts.length <= 2 ? { bare: true } : {}) };
+  }
+
+  /**
+   * What a key answers where the app reports no dialog: Return and Space press the yes that has the keyboard, a letter (with
+   * Alt or alone) the one whose name begins with it. Undefined when the window could not be read. Y, O and any letter with Alt
+   * are looked for afresh, as a box may have come up by itself; other letters are an app's own keys, and must stay quick.
+   */
+  private async keyAnswers(app: RunningApp, key: string, focus: string, alt = false): Promise<{ asks?: string; boxed?: boolean } | undefined> {
+    const letter = key.length === 1 ? key.toLowerCase() : '';
+    const hit = (n: UiNode) => /^(button|push button)$/.test(n.role) && isYes(n.name) && (letter ? n.name.replace(/^[&_]/, '').toLowerCase().startsWith(letter) : plain(n.name, 120) === focus);
+    if (letter ? !/^[yocpsajg]$/.test(letter) : !isYes(focus)) return {};
+    if (letter && !alt && !/^[yo]$/.test(letter) && ![...(this.known.get(app.pid)?.values() ?? [])].some(hit)) return {};
+    const v = await this.wholeWindow(app.pid).catch(() => undefined);
+    const nodes = (v?.nodes ?? []).map((n) => ({ ...tidyNode(n), id: String(n.id) }));
+    const yes = nodes.filter(hit);
+    for (const n of yes) { const found = askedAround(nodes, n.id); if (found.asks) return found; if (found.unread) return undefined; }
+    return !v || (v.truncated && !letter && !yes.length) ? undefined : {};
   }
 
   /**
@@ -4986,9 +5011,9 @@ export class SystemControl {
     const forGood = deletesHere(app, o.label) && (await this.inTrash(app, c?.windowTitle));
     const doubted = GATED.has(suspected);
     const sets = o.effect === 'unknown' && /^(radio button|checkbox|switch)$/.test(o.role);
-    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label);
+    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label) || isYes(o.label);
     const stands = looks ? await this.formAround(app.pid, id, !doubted, window) : { form: null, page: '' };
-    return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
+    return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('unread' in stands && stands.unread ? { unread: true } : {}), ...('seen' in stands ? { seen: stands.seen, ...(stands.asks ? { asks: stands.asks, boxed: stands.boxed } : {}) } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
   }
 
   /** Whether a dialog warns of what is written in it: by its words, and, before that stops anything, by what it holds now. */
@@ -5079,6 +5104,11 @@ export class SystemControl {
   async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string }>> {
     const nodes = this.known.get((await this.uiApp(name)).pid) ?? new Map<string, UiNode>();
     return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120) }]));
+  }
+
+  /** What the window last read shows: each control's name and what it holds. For a saved job's end, on this computer only. */
+  async showsNow(name: string): Promise<{ name: string; value: string }[]> {
+    return [...(this.known.get((await this.uiApp(name)).pid)?.values() ?? [])].map((n) => ({ name: n.name ?? '', value: n.value ?? '' }));
   }
 
   /** What the agent itself wrote into each app (filled or typed), so the app's own words can be told from it. */
@@ -5590,17 +5620,40 @@ export class SystemControl {
       await step({ tool: 'system_ui_type', app: host, text: name });
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
-      let listed = false;
-      for (let i = 0; i < 4 && !listed; i++) {
-        await pause(500);
-        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: host }));
-        listed = nodes.some((n) => searchHitFor(n, name));
+      let first = '';
+      const isListed = async () => {
+        for (let i = 0; i < 4; i++) {
+          await pause(500);
+          const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
+          if (top && searchHitFor(top, name)) return true;
+          first = top?.name || top?.value || '';
+        }
+        return false;
+      };
+      // Search goes on adding results while it is read. One that comes in just before Return voids that Return, and
+      // nothing is done: the list is read again and the app must still be in it. Three tries, each checked in full
+      // (CI run 51687878942: "Console" came in late, and the app was then opened directly).
+      for (let tries = 1; ; tries++) {
+        if (!(await isListed())) {
+          await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+          return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} first${first ? `, but ${quote(plain(first, 60))}` : ''}` };
+        }
+        try {
+          // Prepared with the list as it is now, and the app first in it after that: what Return is held to is a list with it on top.
+          const enter = await this.prepare({ tool: 'system_ui_keys', app: host, keys: 'return' });
+          const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
+          if (!top || !searchHitFor(top, name)) {
+            if (tries < 3) continue;
+            await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+            return { why: `${mac ? 'Spotlight' : 'Start'} did not keep ${quote(name)} first` };
+          }
+          enter.authorize?.('plan');
+          await enter.run(signal);
+          break;
+        } catch (err) {
+          if (tries === 3 || signal.aborted || this.halted || !(err instanceof NotAuthorized && err.kind === 'changed')) throw err;
+        }
       }
-      if (!listed) {
-        await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-        return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} by that name` };
-      }
-      await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
       return { how: mac ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : 'Opened from Start (the Windows key, its name, Enter), as a person would.' };
     } catch (err) {
       // Stopped, or the person took over: nothing more is done, the app is not opened behind their back.
@@ -6647,7 +6700,9 @@ export class SystemControl {
     const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
     const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
     const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app), unknown ? 'caution' : enters && !ran?.runs ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
+    // One letter may press a box's Yes; words, and what is written in a sheet's cell, do not.
+    const asks = !writes && !answers && !newline && !ran && !unknown && !/cell|table/.test(role) && (enters || call.text.trim().length === 1) ? await this.keyAnswers(app, call.text.trim().length === 1 ? call.text.trim() : 'return', label) : {};
+    const weighed: Decision = unknown ? { risk: suspected } : decide({ ...(asks ?? { unread: true }), effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: !asks || asks.asks ? (isYes(label) && enters ? label : 'Yes') : answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
@@ -6691,7 +6746,9 @@ export class SystemControl {
         }
         // Typed into an empty document (read empty, or never read and holding no more than this afterwards): afterwards
         // it should hold just what was typed, so a key the app took wrong shows; and it is the agent's own document.
-        const blank = this.emptyDocument(app.pid);
+        // Not once something was typed since that read: "one two three" under a "Daily notes" of the step before was called wrong,
+        // and a saved job lost its last line by it (2026-12-25).
+        const blank = this.emptyDocument(app.pid) && !this.typedInto.has(app.pid);
         const unread = !this.seen.has(app.pid);
         // Typing over all of its own document again (select all first): checked the same way.
         const redo = this.selectedAll.has(app.pid) && this.ownDocument(app.pid);
@@ -6705,6 +6762,7 @@ export class SystemControl {
         };
         if (ran) await this.sameCommand(app, ran, on, call.text);
         this.noteWritten(app.pid, call.text);
+        this.typedInto.add(app.pid);
         // Typed into a console, its prompt holds that too (not over what was selected); typed elsewhere, the prompts stay as they were.
         const at = `${app.pid} ${SystemControl.place(on)}`;
         const over = this.selectedAll.delete(app.pid);
@@ -6829,6 +6887,8 @@ export class SystemControl {
   }
 
   /** The window last read shows a text area, and every one there is empty: typing over it loses nothing. */
+  /** Apps typed into since their window was last read: what that read showed is not all there is any more. */
+  private readonly typedInto = new Set<number>();
   private emptyDocument(pid: number): boolean {
     return allEmpty(this.seen.get(pid)?.nodes ?? []);
   }
@@ -7091,6 +7151,12 @@ export function barItemFor(n: { role: string; name: string }, app: string, mac: 
   const want = app.trim().toLowerCase().replace(/\.app$/, '');
   if (mac ? !/dock item|button/.test(n.role) : !/button|menu item/.test(n.role)) return false;
   return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
+}
+
+/** What Return opens in a search: the first of its results. Not the box that is typed in, nor the headings of the list. */
+export function firstHit<N extends { role: string; name: string; value?: string }>(nodes: readonly N[]): N | undefined {
+  const box = nodes.findIndex((n) => /^(search field|text field|combo box)$/.test(n.role));
+  return nodes.slice(box + 1).find((n) => !/^(window|dialog|search field|text field|combo box|image|button|group|scroll area|list|table|outline|heading|menu button)$/.test(n.role) && (n.name || n.value || '').trim() && !/^(top hits?|best match|apps|applications|suggest(ed|ions))$/i.test((n.name || n.value || '').trim()));
 }
 
 /**

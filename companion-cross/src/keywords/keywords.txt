@@ -1,0 +1,43 @@
+▁ST O P @stop_STOP
+▁CAN CE L @stop_CANCEL
+▁A B OR T @stop_ABORT
+▁NEVER ▁MIN D @stop_NEVER_MIND
+▁MA Y A ▁ST O P @stop_MAYA_STOP
+▁MA Y A ▁CAN CE L @stop_MAYA_CANCEL
+▁MY ▁A ▁ST O P @stop_MY_A_STOP
+▁MY ▁A ▁CAN CE L @stop_MY_A_CANCEL
+▁OKAY ▁ST O P @stop_OKAY_STOP
+▁OKAY ▁CAN CE L @stop_OKAY_CANCEL
+▁NO ▁ST O P @stop_NO_STOP
+▁NO ▁CAN CE L @stop_NO_CANCEL
+▁P LE AS E ▁ST O P @stop_PLEASE_STOP
+▁P LE AS E ▁CAN CE L @stop_PLEASE_CANCEL
+▁WA IT @wait_WAIT
+▁HO L D ▁ON @wait_HOLD_ON
+▁HO L D ▁IT @wait_HOLD_IT
+▁HA NG ▁ON @wait_HANG_ON
+▁PA U SE @wait_PAUSE
+▁DON ' T ▁S END @wait_DONT_SEND
+▁DON ' T ▁DO @wait_DONT_DO
+▁NO ▁DON ' T @wait_NO_DONT
+▁ONE ▁SECOND @wait_ONE_SECOND
+▁ONE ▁MO MENT @wait_ONE_MOMENT
+▁JUST ▁A ▁SECOND @wait_JUST_A_SECOND
+▁JUST ▁A ▁MIN U TE @wait_JUST_A_MINUTE
+▁MA Y A ▁WA IT @wait_MAYA_WAIT
+▁MA Y A ▁HO L D ▁ON @wait_MAYA_HOLD_ON
+▁MY ▁A ▁WA IT @wait_MY_A_WAIT
+▁MY ▁A ▁HO L D ▁ON @wait_MY_A_HOLD_ON
+▁OKAY ▁WA IT @wait_OKAY_WAIT
+▁OKAY ▁HO L D ▁ON @wait_OKAY_HOLD_ON
+▁NO ▁WA IT @wait_NO_WAIT
+▁NO ▁HO L D ▁ON @wait_NO_HOLD_ON
+▁GO ▁ON @go_GO_ON
+▁CON T IN U E @go_CONTINUE
+▁C AR RY ▁ON @go_CARRY_ON
+▁KEEP ▁GOING @go_KEEP_GOING
+▁MA Y A ▁GO ▁ON @go_MAYA_GO_ON
+▁DON ' T ▁ST O P @none_DONT_STOP
+▁CAN ' T ▁ST O P @none_CANT_STOP
+▁DON ' T ▁WA IT @none_DONT_WAIT
+▁CAN ' T ▁WA IT @none_CANT_WAIT

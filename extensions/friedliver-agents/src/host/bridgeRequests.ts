@@ -112,8 +112,10 @@ export interface ToolHost {
   /** The system_* tools (system.ts, with the user's settings); absent when this editor has none. */
   system?: SystemHost;
   /** The person said "wait": resolves once they said to go on (rejects when `signal` aborts first); undefined when nothing is held. */
-  held?(signal: AbortSignal): Promise<void> | undefined;
+  held?(signal: AbortSignal, chatId: string): Promise<void> | undefined;
   holding?(): boolean;
+  /** How many waits there were so far. */
+  holds?(): number;
   /** Whether the person sent this busy chat a message that waits (it would go when the turn ends): a redirect. */
   redirectWaiting?(chatId: string): boolean;
   /** Takes those messages out of the queue, into the transcript as the person's, and returns their words. */
@@ -137,6 +139,8 @@ export interface SystemHost {
   /** Whether an app of that name is running, as far as the window list says. */
   runs?(app: string): Promise<boolean>;
   controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string }>>;
+  /** What the window last read shows, for the end of a saved job. */
+  showsNow?(app: string): Promise<{ name: string; value: string }[]>;
   /**
    * Runs one chat's app-control step as a person would, whatever friedliver.system.whileIWork says
    * (SystemControl.asAPerson): in front, where they can watch, with the FriedLiver pointer, apps opened the visible
@@ -326,6 +330,10 @@ export class BridgeRequests {
   private readonly readAs = new WeakMap<BridgeCall, Seen>();
   /** Steps that were begun: weighed, allowed, and handed to the app. */
   private readonly begun = new WeakSet<BridgeCall>();
+  /** Whether a step that failed had been handed to the app: a part of it may have been done then. */
+  hasBegun(call: BridgeCall): boolean {
+    return this.begun.has(call);
+  }
   /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
   private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
     const t = await target(call).catch(() => null);
@@ -540,12 +548,14 @@ export class BridgeRequests {
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
     settled(await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
+    const holds = this.host.holds?.();
     // Either can change while the user decides.
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
     if (web && !auto) web.expect.approved = true;
-    if (web) await this.sameWeb(call, web);
+    // Said "wait" since it was asked about: it waits like a step in an app, and is then looked at again.
+    await this.whenUnheld(caller.id, always || careful, holds, signal, async () => web && this.sameWeb(call, web));
     this.begun.add(call);
     return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
   }
@@ -717,7 +727,8 @@ export class BridgeRequests {
         if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
       }
       if (web && always) web.expect.approved = true;
-      if (web) await this.sameWeb(call, web);
+      const holds = this.host.holds?.();
+      await this.whenUnheld(id, always || careful, holds, signal, async () => web && this.sameWeb(call, web));
       if (!autoApprove && call.tool !== 'browser_open') {
         // The OK was for this origin: if the page moved on meanwhile, nothing happens. browser.ts checks again just before it acts.
         const now = (await this.host.browserPage?.().catch(() => undefined))?.origin;
@@ -952,7 +963,8 @@ export class BridgeRequests {
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     // Said "wait" while it was asked about: it waits, and is looked at again afterwards as after any wait.
-    const heldNow = await this.heldUp(prepared, signal);
+    const holds = this.host.holds?.();
+    const heldNow = await this.heldUp(id, prepared, holds, signal);
     // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
     prepared.authorize?.(auto ? 'standing' : 'person');
     on();
@@ -989,7 +1001,7 @@ export class BridgeRequests {
           signal,
           (held, letGo) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
+            return this.systemRun(id, caller, call, held, settings, mode, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow, holds);
           },
           (holder) => {
             waited = true;
@@ -1000,28 +1012,44 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
+    return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow, holds);
   }
 
   /**
    * Waits while the person holds the work ("wait"); true when it did. What cannot be taken back does not go on from
    * there: its yes was given before the wait, and whoever says "go on" does not say it again.
    */
-  private async heldUp(prepared: Prepared, signal: AbortSignal): Promise<boolean> {
-    const held = this.host.held?.(signal);
-    if (!held) return false;
-    await held;
-    if (cannotUndo(prepared.risk, prepared.text) || /^(money|caution|send|secrets)$/.test(prepared.risk ?? '')) throw new Error(HELD_SINCE);
-    return true;
+  private async heldUp(id: string, prepared: Prepared, holds: number | undefined, signal: AbortSignal): Promise<boolean> {
+    return this.waitedOut(id, cannotUndo(prepared.risk, prepared.text) || /^(money|caution|send|secrets)$/.test(prepared.risk ?? ''), holds, signal);
+  }
+
+  /**
+   * The wait itself, for any step. `asksAgain`: its yes was given before the wait and does not outlive it, nor one that
+   * came and went since then (`holds`: how many there were when it was given).
+   */
+  private async waitedOut(id: string, asksAgain: boolean, holds: number | undefined, signal: AbortSignal): Promise<boolean> {
+    const held = this.host.held?.(signal, id);
+    if (held) await held;
+    const since = !!held || holds !== this.host.holds?.();
+    if (since && asksAgain) throw new Error(HELD_SINCE);
+    return since;
+  }
+
+  /** Waits the "wait" out, then looks; when the person said it during that look, all of it once more. */
+  private async whenUnheld(id: string, asksAgain: boolean, holds: number | undefined, signal: AbortSignal, look: () => Promise<unknown>): Promise<void> {
+    for (;;) {
+      await this.waitedOut(id, asksAgain, holds, signal);
+      const looked = this.host.holds?.();
+      await look();
+      if (!this.host.holding?.() && looked === this.host.holds?.()) return;
+    }
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false, holds?: number): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     const meterKey = caller?.id ?? id;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
-    // Said "wait" since (while it waited for the screen, or for the person to be idle).
-    if (await this.heldUp(prepared, signal)) [waited, unseen] = [true, false];
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
     // A step outside apps (opening a link or an app, listing, a notification) that went ahead at once (no card, no
     // countdown, no wait for the screen) was prepared a moment ago with nothing in between: it is not prepared again,
@@ -1030,14 +1058,23 @@ export class BridgeRequests {
     // Inside an app the check is made cheap where it can be (Prepared.again): the control or the keyboard focus is asked
     // about again, and when the app answers exactly as it did for the card, with FriedLiver's own notes on the window
     // unchanged, the card's own Prepared is acted on; when that cannot be told, it is prepared again in full.
-    const now = unseen && !isUiTool(call.tool) ? prepared : ((await prepared.again?.()) ?? (await sys.prepare(call)));
-    // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
-    // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
-    // checks it again once its app is in front (RunHooks.approved).
-    const loose = waited || (answered && !!now.unfocused);
-    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
-    if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
-    if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
+    let now: Prepared;
+    let loose: boolean;
+    for (;;) {
+      // Said "wait" since (while it waited for the screen, or for the person to be idle).
+      if (await this.heldUp(id, prepared, holds, signal)) [waited, unseen] = [true, false];
+      const looked = this.host.holds?.();
+      now = unseen && !isUiTool(call.tool) ? prepared : ((await prepared.again?.()) ?? (await sys.prepare(call)));
+      // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
+      // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
+      // checks it again once its app is in front (RunHooks.approved).
+      loose = waited || (answered && !!now.unfocused);
+      const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
+      if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
+      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
+      // Said "wait" during this very look: not begun, and looked at once more afterwards.
+      if (!this.host.holding?.() && looked === this.host.holds?.()) break;
+    }
     // An app being opened is read as its own reads would be: in the person's mode for apps.
     const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.

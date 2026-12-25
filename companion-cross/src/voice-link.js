@@ -13,6 +13,8 @@ const DIR = path.join(os.homedir(), '.friedliver', 'companion');
  * soon as it has read the line (host/voiceLink.ts), so this is long only for an editor busy starting up.
  */
 const ACK_MS = 8000;
+/** Of an answer that has not come whole yet, from a window that only waits, at most this much is kept. */
+const MAX_WAITING = 64 * 1024;
 function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
 
 /** The editor window to talk to now, or null when none listens. */
@@ -39,6 +41,11 @@ class VoiceLink {
     this.awaiting = new Map();
     /** The windows talked to since the start: a stop goes to each, not only to the one in front now. */
     this.used = new Map();
+    /**
+     * The windows told to wait, by address: { socket, on (undefined until it answered), going (told to go on, not answered
+     * yet), skip (answers still due to a "go on" that a newer "wait" overtook) }; empty when none is.
+     */
+    this.holding = new Map();
   }
 
   /** Connected to the window most recently in front (reconnecting when that changed). Resolves false when none listens. */
@@ -73,10 +80,12 @@ class VoiceLink {
           if (!r) continue;
           if (this.socket === socket) this.heard(r);
           // `got` is the link's own: it settles a typed line and is never shown.
-          if (r.type !== 'got') this.onReply(r);
+          if (r.type === 'ready' && r.held) this.holding.set(link.address, { socket, on: true });
+          if (r.type === 'held' && this.holding.has(link.address)) this.heldBy(link.address, r);
+          else if (r.type !== 'got') this.onReply(r);
         }
       });
-      socket.on('close', () => { if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
+      socket.on('close', () => { if (this.holding.get(link.address)?.socket === socket) this.heldBy(link.address, { type: 'held', on: false, over: true }); if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
     });
   }
 
@@ -153,8 +162,13 @@ class VoiceLink {
   stopAll() {
     this.dropHeld();
     const told = this.write(voice.wire.stop());
+    const waited = this.holding;
+    this.holding = new Map();
     for (const link of this.used.values()) {
       if (told && this.link && this.link.address === link.address) continue;
+      // On the connection its "wait" came by, so that it is stopped before that one closes.
+      const h = waited.get(link.address);
+      if (h && !h.socket.destroyed && h.socket.writable) { h.socket.end(voice.wire.stop()); continue; }
       if (!runs(link.pid)) { this.used.delete(link.address); continue; }
       const s = net.connect(link.address, () => s.end(voice.wire.hello(link.token) + voice.wire.stop()));
       s.on('error', () => {});
@@ -162,6 +176,63 @@ class VoiceLink {
       s.setTimeout(3000, () => s.destroy());
     }
     return told;
+  }
+
+  /**
+   * "Wait": like a stop, to every window that was talked to. The other windows' connections stay open while they wait,
+   * so that each knows the Companion that can say "go on" is still there. Answered once for all of them (heldBy).
+   */
+  holdAll() {
+    const told = this.write(voice.wire.hold());
+    const again = (h, socket) => ({ socket, on: h && !h.going ? h.on : undefined, going: false, skip: h ? (h.skip || 0) + (h.going ? 1 : 0) : 0 });
+    if (told) this.holding.set(this.link.address, again(this.holding.get(this.link.address), this.socket));
+    for (const link of this.used.values()) {
+      if (told && this.link.address === link.address) continue;
+      if (!runs(link.pid)) { this.used.delete(link.address); continue; }
+      const had = this.holding.get(link.address);
+      if (had && !had.going && !had.socket.destroyed) { had.socket.write(voice.wire.hold()); continue; }
+      const s = net.connect(link.address, () => s.write(voice.wire.hello(link.token) + voice.wire.hold()));
+      this.holding.set(link.address, { socket: s, on: undefined });
+      const gone = () => { if (this.holding.get(link.address)?.socket === s) this.heldBy(link.address, { type: 'held', on: false, over: true }); };
+      let buffer = '';
+      s.setEncoding('utf8');
+      s.on('data', (chunk) => {
+        const lines = (buffer + chunk).split('\n');
+        buffer = lines.pop().slice(-MAX_WAITING);
+        for (const l of lines) { const r = voice.parseReply(l.trim()); if (r && r.type === 'held' && this.holding.get(link.address)?.socket === s) this.heldBy(link.address, r); }
+      });
+      s.on('error', () => {});
+      s.on('close', gone);
+    }
+    return told || this.holding.size > 0;
+  }
+
+  /** A window answered a "wait", or what it held is over: the Companion hears it once, for all windows. */
+  heldBy(address, r) {
+    const h = this.holding.get(address);
+    if (!r.on && h.skip) { h.skip--; return; }
+    if (h.going && r.on) return;
+    if (r.on) {
+      const before = [...this.holding.values()].some((x) => x.on);
+      const again = h.on;
+      h.on = true;
+      if (!before || again) this.onReply(r);
+      return;
+    }
+    this.holding.delete(address);
+    if (h.socket !== this.socket) h.socket.end();
+    if (![...this.holding.values()].some((x) => x.on !== false)) this.onReply(r);
+  }
+
+  /** "Go on": to every window that waits. The one in front answers when it does; the others are done with. */
+  goAll() {
+    for (const [address, h] of [...this.holding]) {
+      if (h.socket.destroyed) { this.holding.delete(address); continue; }
+      if (h.socket === this.socket) { h.socket.write(voice.wire.go()); h.going = true; continue; }
+      this.holding.delete(address);
+      h.socket.end(voice.wire.go());
+    }
+    if (!this.holding.size) this.onReply({ type: 'held', on: false });
   }
 
   get open() { return !!(this.socket && !this.socket.destroyed); }
@@ -233,7 +304,8 @@ class VoiceLink {
   }
 
   close() {
-    if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; }
+    // One that holds work stays connected: it is where "go on" and "stop" must go.
+    if (this.socket) { if (this.holding.get(this.link?.address)?.socket !== this.socket) this.socket.destroy(); this.socket = null; this.link = null; }
     this.answerAll('lost');
   }
 }

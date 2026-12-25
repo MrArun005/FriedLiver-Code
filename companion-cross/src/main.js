@@ -34,6 +34,7 @@ const setup = require('./setup');
 const island = require('./island');
 const feedback = require('./feedback');
 const ears = require('./ears');
+const { Keywords } = require('./keywords');
 const { Timing } = require('./timing');
 /** The Companion's last actions by name only, for Send Feedback (feedback.js). */
 const recent = new feedback.Recent();
@@ -328,12 +329,12 @@ function menuTemplate() {
         ] : []),
         { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
       { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
+        ...(VOICE.ok ? [{ label: 'Mute the Microphone', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         // "Stop" and "wait" without her name, while she speaks or a task runs (ears.js).
         ...(VOICE.ok ? [{ label: 'Hear “Stop” While I Talk or Work', type: 'checkbox', checked: settings.stopByVoice !== false, click: (item) => { settings.stopByVoice = item.checked; saveSettings(); earsUpdate(); } }] : []),
         ...(WAKE ? [
         // Windows' own: dictation beside its wake grammar. On Linux whisper already hears everything as itself.
         ...(WIN_VOICE ? [{ label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } }] : []),
-        ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         ...(LINUX_VOICE ? voiceLinux.wakeMenuLines(wakeWordOn() ? linuxNotReady() : '').map((label) => ({ label, enabled: false })) : [{ label: 'Its own small recognizer listens while on', enabled: false }]),
         ] : []),
@@ -1033,6 +1034,8 @@ function followUpDropped(why) {
   if (id) voiceLink?.send(voice.wire.cancel(id));
   recent.add(`voice: not a request, dropped (${why})`);
   voiceStopped();
+  // Said over her while work runs: it waits, and she asks what to do with it.
+  askWait();
   if (!talking()) { talkUntil = 0; hideVoicePanel(); return; }
   setTimeout(() => {
     if (!talking() || voiceNow.utterance || Date.now() <= speakingUntil || Date.now() - islandStoppedAt < ISLAND_QUIET_MS) { if (!voiceNow.utterance) hideVoicePanel(); return; }
@@ -1308,6 +1311,13 @@ let earsFailed = 0;
 /** The person said "wait": the editor begins no step until "go on", a stop or a new request. */
 let held = false;
 let editorHolds = false;
+/** Held since then because a voice came, or a word that may be "stop" or "wait", before it is known what was said. */
+let probing = 0;
+/** What the person did not ask for aloud (that hold, and its end) is not told aloud either. */
+let quietGo = false;
+/** "Go on" with no name counts this long after the "wait": later, it may be a television that says "Continue". */
+const GO_MS = 30_000;
+let waitedAt = 0;
 /** The last request left at this time and the editor has not answered it yet: a stop must reach it too. */
 let sentAt = 0;
 let runningAt = 0;
@@ -1327,15 +1337,28 @@ function taskRuns() {
 }
 const earsBusy = () => herVoice() || taskRuns();
 function earsWanted() {
-  return VOICE.ok && settings.stopByVoice !== false && !settings.wakeMuted && !notesNow.id && whisperNow.state === 'ready' && whisperNow.failed < 2 && earsFailed < 3
+  return VOICE.ok && settings.stopByVoice !== false && !settings.wakeMuted && !notesNow.id && ((whisperNow.state === 'ready' && whisperNow.failed < 2 && earsFailed < 3) || spotter()?.ready)
     && Date.now() - earsRefusedAt > 30_000 && (Date.now() < speakingUntil || taskRuns());
+}
+/** The small recognizer for "stop" and "wait" (keywords.js): kept once started, so it is there at the first word. */
+let spotterNow = null;
+function spotter() {
+  if (!spotterNow) {
+    const { utilityProcess } = require('electron');
+    spotterNow = new Keywords({ fork: () => utilityProcess.fork(path.join(__dirname, 'keywords-worker.js'), [], { serviceName: 'Companion: hears “stop”', stdio: 'ignore' }), onFailure: (err) => console.error('stop words', err.message) });
+  }
+  spotterNow.start();
+  return spotterNow;
 }
 /** Closed while she was paused for a voice: she does not stay paused. */
 function earsOff() {
   earsNow?.stop();
+  if (probing && !hushedAt) askWait();
   if (hushedAt) { her.goOn(); herSoundHeld(false); }
 }
 function earsUpdate() {
+  // Whatever became of what was being heard: a hold the person did not ask for is not kept without a word.
+  if (probing && Date.now() - probing > 6000 && !hushedAt && !voiceNow.utterance) askWait();
   if (!earsWanted()) {
     if (!earsOpen) return;
     earsOff();
@@ -1353,10 +1376,15 @@ function earsUpdate() {
       // While the person talks to her in a request of their own, that listener hears "stop" too (voiceEvent); in the
       // open conversation while a task runs, these are sooner.
       allowed: () => !voiceNow.utterance || Date.now() < speakingUntil || (!!voiceNow.followUp && taskRuns()),
-      transcribe: (pcm, { plain = false } = {}) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: plain ? '' : ears.PROMPT, threads: whisper.threadsNow(4), timeoutMs: 4000 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
-      onControl: (e) => { controlSaid(e.means, e.wordEndAt, true); },
-      onHush: () => herSoundHeld(true),
-      onGoOn: () => herSoundHeld(false),
+      spot: spotter(),
+      onPause: probe,
+      onResume: probed,
+      onUnsure: askWait,
+      transcribe: (pcm, { plain = false } = {}) => whisperNow.state !== 'ready' ? Promise.resolve({ text: '' }) : whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText: plain ? '' : ears.PROMPT, threads: whisper.threadsNow(4), timeoutMs: 4000 }).then((r) => { earsFailed = 0; if (process.env.COMPANION_DEBUG) console.log(`ears: ${r.ms} ms for ${Math.round(pcm.length / 32)} ms "${r.text}"`); return r; }),
+      onControl: (e) => { if (process.env.COMPANION_DEBUG) console.log(`ears: ${e.means} by ${e.by} ${e.at - e.wordEndAt} ms "${e.heard}"`); controlSaid(e.means, e.wordEndAt, true, e.heard); },
+      // She falls silent and no further step begins, before anybody knows what is being said.
+      onHush: () => { herSoundHeld(true); probe(); },
+      onGoOn: () => { herSoundHeld(false); probed(); },
       onWords: ({ text, sound }) => bargeIn(text, sound),
       onDropped: (why, text) => { if (process.env.COMPANION_DEBUG) console.log(`ears: ${why}${text ? ` "${text}"` : ''}`); },
       onFailure: (err) => { earsFailed++; console.error('whisper (stop)', err); if (earsFailed >= 3) say('I can’t hear “stop” while I talk or work now: click me to stop.', { sticky: true }); },
@@ -1390,6 +1418,33 @@ function earsUpdate() {
     wakeShown();
   }, (err) => { if (earsOpen === opening) lost(err.message); });
 }
+/** Somebody may be saying "stop" or "wait": FriedLiver begins no further step until that is known. Nothing is said of it. */
+function probe() {
+  if (held || !editorHolds || !taskRuns()) return;
+  probing = Date.now();
+  held = true;
+  voiceLink.holdAll();
+  islandUpdate();
+}
+/** It was nothing of the kind: the work goes on. */
+function probed() {
+  if (!probing) return;
+  probing = 0;
+  held = false;
+  quietGo = true;
+  voiceLink?.goAll();
+  islandUpdate();
+}
+/** Nobody can tell what was said: the work stays held, and the person is asked. */
+function askWait() {
+  if (!probing) return;
+  probing = 0;
+  waitedAt = Date.now();
+  islandUpdate();
+  const text = 'I heard you and I’m waiting. Say “go on”, or “stop”.';
+  say(text);
+  speakReply({ type: 'said', text });
+}
 /** Somebody speaks over her: her sound pauses at once; it goes on when that was nothing (ears.js). */
 let hushedAt = 0;
 let waitingReply = null;
@@ -1413,7 +1468,7 @@ async function bargeIn(text, sound) {
   recent.add('voice: spoken over');
   if (process.env.COMPANION_DEBUG) console.log(`ears: spoken over "${text}"`);
   hush();
-  if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
+  if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) { askWait(); return; }
   listener?.wakeOff(true);
   wakeListening = false;
   await voiceStart('toggle', null, true);
@@ -1432,10 +1487,11 @@ function controlEnds() {
 }
 let controlReply = null;
 /** "Stop", "wait" or "go on" was said while she spoke or a task ran. It only ever ends, holds or lets go. */
-function controlSaid(means, wordEndAt = Date.now(), byEars = false) {
+function controlSaid(means, wordEndAt = Date.now(), byEars = false, heard = voiceNow.words) {
   const speaking = Date.now() < speakingUntil;
   const running = taskRuns();
   if (means === 'go' ? !held : !speaking && !running && !herVoice()) return;
+  if (means === 'go' && byEars && Date.now() - waitedAt > GO_MS && !/\b(?:ma+y+a|mya|maia|my a)\b/i.test(String(heard))) { say('Still waiting: say “Maya, go on”, or “stop”.'); return; }
   recent.add(`voice: ${means}`);
   timing.stopping(means, wordEndAt, speaking);
   hush();
@@ -1443,11 +1499,13 @@ function controlSaid(means, wordEndAt = Date.now(), byEars = false) {
   // words alone in the end are not taken twice (voiceEvent, controlEnds).
   if (voiceNow.utterance && byEars && !speaking) voiceNow.controlled = means;
   else if (voiceNow.utterance) controlEnds();
-  if (means === 'go') { held = false; voiceLink?.send(voice.wire.go()); return; }
+  probing = 0;
+  if (means === 'go') { held = false; voiceLink?.goAll(); return; }
   if (!running) { listenOnInTalk(); return; }
   if (means === 'wait') {
-    if (held) return;
-    if (editorHolds) voiceLink.send(voice.wire.hold());
+    waitedAt = Date.now();
+    // Said again: what was asked since the last one waits too.
+    if (editorHolds) voiceLink.holdAll();
     else say('This FriedLiver can’t wait in the middle: say “stop” to stop it.');
     return;
   }
@@ -1462,11 +1520,11 @@ function controlSaid(means, wordEndAt = Date.now(), byEars = false) {
 /** What the editor's reply changes for the ears, before it is said. */
 function earsReply(r) {
   if (['started', 'sent', 'said', 'error', 'stopped'].includes(r.type)) { sentAt = 0; timing.mark('taken'); }
-  if (r.type === 'ready') { editorHolds = !!r.holds; held = false; }
+  if (r.type === 'ready') { editorHolds = !!r.holds; if (r.held) { held = true; waitedAt = Date.now(); } }
   if (r.type === 'held') { held = r.on; timing.stopped('stopped'); }
   if (r.type === 'acted') timing.mark('action');
   if (r.type === 'said' && !stopTelling) timing.mark('result');
-  if (['stopped', 'done', 'error'].includes(r.type)) held = false;
+  if (['stopped', 'done', 'error'].includes(r.type) && !r.working) { held = false; probing = 0; }
   clearTimeout(stopTelling);
   stopTelling = null;
   if (r.type === 'stopped') {
@@ -1576,13 +1634,26 @@ function wakeShown() {
   if (earsOpen) { tray?.setToolTip('Companion · Microphone on, only for “stop” and “wait”, heard on this PC, nothing kept'); return; }
   tray?.setToolTip(LINUX_VOICE ? voiceLinux.trayWords(state, wakeSaid(), talkShortcutLabel(), wakeWordOn() ? linuxNotReady() : '') : wakeControls.trayWords(state, wakeSaid()));
 }
-/** One click in the menu, or Ctrl+Alt+M from any app: stop listening at once, or listen again. */
+/**
+ * The one control of the microphone: Ctrl+Alt+M from any app, the button on the orb, or the menu. Muted, every
+ * microphone of hers is closed at once: the one for her name, for a request being heard (dropped, nothing of it is
+ * sent), for "stop" and "wait", and for notes, which end. Only holding the talk key, or clicking to talk, opens one again.
+ */
 function toggleWakeMute() {
   settings.wakeMuted = !settings.wakeMuted;
-  saveSettings();
+  const began = Date.now();
+  if (settings.wakeMuted) {
+    if (voiceNow.utterance) voiceClose();
+    if (notesNow.id) notesStop();
+  }
   listener?.wakeOff();
+  earsUpdate();
   wakeListen();
-  if (wakeWordOn()) say(settings.wakeMuted ? `Muted: I'm not listening for “${wakeSaid()}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow()), { sticky: true });
+  islandUpdate();
+  if (process.env.COMPANION_DEBUG) console.log(`microphone: ${settings.wakeMuted ? 'muted' : 'on again'} in ${Date.now() - began} ms`);
+  saveSettings();
+  say(settings.wakeMuted ? 'Microphone muted. Ctrl+Alt+M, or the microphone on the orb, to hear again.' : wakeWordOn() ? wake.listeningLine(wakeNameNow()) : 'Microphone on again.', { sticky: true });
+  refreshTray();
 }
 app.whenReady().then(() => { try { globalShortcut.register(wakeControls.MUTE_SHORTCUT, toggleWakeMute); } catch { /* taken: the menu item still mutes */ } });
 function setWake(on) {
@@ -1998,6 +2069,14 @@ function spokeReply(aloud = true) {
 }
 function voiceReply(r) {
   if (notesReply(r)) return;
+  // A hold that the person did not ask for in words, or its end: kept, not told.
+  if (r.type === 'held' && (r.on ? probing : quietGo || probing)) {
+    earsReply(r);
+    if (!r.on) { probing = 0; quietGo = false; }
+    islandUpdate();
+    return;
+  }
+  if (r.type === 'held') quietGo = false;
   // The request as the editor took it, and her answers: whisper's prompt for the next words (whisper.conversation).
   if ((r.type === 'started' || r.type === 'sent' || r.type === 'said') && r.text) saidLately = whisper.remember(saidLately, r.text);
   islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());
@@ -2240,7 +2319,7 @@ let islandAck = null;
 function islandState() {
   const now = Date.now();
   const input = { voiceOk: VOICE.ok, wakeOn: wakeWordOn(), muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
-    held, ears: !!earsOpen, speaking: now < speakingUntil, working: island.stillWorking(workingSince, now), name: wakeNameNow(), bare: false, tasks: agents }; // it says "Hey Maya"; her name alone wakes her too
+    held, ears: !!earsOpen, wakes: wakeListening, speaking: now < speakingUntil, working: island.stillWorking(workingSince, now), name: wakeNameNow(), bare: false, tasks: agents }; // it says "Hey Maya"; her name alone wakes her too
   const ack = island.ackNow(islandAck, island.view(input).busy, now);
   islandAck = ack.ack;
   const v = island.view({ ...input, ack: ack.text });
@@ -2300,7 +2379,7 @@ function setIsland(on) { settings.mayaTop = !!on; saveSettings(); if (on) showIs
 /** Listen: talk now without her name; while she listens, send what was said. Muted, it listens again first. */
 function islandListen() {
   if (voiceNow.utterance) { voiceFinish(); return; }
-  if (wakeWordOn() && settings.wakeMuted) toggleWakeMute();
+  if (settings.wakeMuted) toggleWakeMute();
   // With a draft in the box (Talk instead): what is said goes after it, as the switch shortcut does.
   voiceStart('toggle', null, false, voiceNow.draft);
 }
@@ -2319,6 +2398,7 @@ async function islandStop() {
   hush();
   if (voiceNow.utterance) voiceClose();
   held = false;
+  probing = 0;
   sentAt = 0;
   talkUntil = 0;
   workingSince = 0;
@@ -2342,6 +2422,7 @@ const fromIsland = (e) => islandWin && !islandWin.isDestroyed() && e.sender === 
 ipcMain.handle('island:state', (e) => (fromIsland(e) ? islandState() : null));
 ipcMain.on('island:listen', (e) => { if (fromIsland(e)) islandListen(); });
 ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) => logError('island stop', err)); });
+ipcMain.on('island:mute', (e) => { if (fromIsland(e)) toggleWakeMute(); });
 ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => logError('island end', err)); });
 // A task that needs you: its line brings the editor forward with that chat and its card in view, where it is answered
 // (the Companion approves nothing).

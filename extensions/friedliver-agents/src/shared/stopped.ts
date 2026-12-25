@@ -34,7 +34,9 @@ export function stoppedLine({ steps, running, also }: AtStop): string {
   if (worst) out.push(`This may have gone through: ${short(worst.what, 90)}. Please check; I won't do it again.`);
   else if (other) out.push(`This step may be half done: ${short(other.what, 90)}.`);
   if (running) out.push("One step was still ending, so I can't say yet whether it was done.");
-  if (done.length) out.push(`${done.length === 1 ? 'One step was done' : `${done.length} steps were done`}${done.length === 1 ? ':' : ', the last:'} ${short(done.at(-1)!.what, 90)}.`);
+  // A plan that stopped part way names its own steps (stepLog.ts).
+  if (done.length === 1 && /^the first \d* ?steps? of /.test(done[0].what)) out.push(`Done: ${short(done[0].what, 90)}.`);
+  else if (done.length) out.push(`${done.length === 1 ? 'One step was done' : `${done.length} steps were done`}${done.length === 1 ? ':' : ', the last:'} ${short(done.at(-1)!.what, 90)}.`);
   else if (!cut.length && !running && !also) out.push('Nothing was done in an app yet.');
   if (also) out.push('It also ran commands, changed files or used the browser; the chat shows what.');
   return short(out.join(' '), MAX);

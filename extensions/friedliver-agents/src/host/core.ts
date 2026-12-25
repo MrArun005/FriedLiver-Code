@@ -54,7 +54,7 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { JOB_STEPS_MAX, jobSteps, nextTogether, reusesWindow, stepWords, withOpen, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { refused } from '../shared/instant';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
@@ -342,6 +342,10 @@ export function frontApp(apps: string): string | undefined {
   }
 }
 
+/** Codex gives a tool call 60 s, others more: well under that, the agent still waits for its answer. */
+const HELD_LONG_MS = 30_000;
+const HELD_LONG = 'The person asked you to wait, and that is over now. It took a while, so this step was not begun. Nothing was done. Read the window again, then ask for the step again.';
+
 /** A saved job's control is waited for this long (an app still opening) before the agent takes over. */
 const JOB_WAIT_MS = 8000;
 
@@ -356,6 +360,15 @@ export class JobStopped extends Error {
 const stoppedAt = (said: string): number | undefined => {
   const m = /^Stopped at step (\d+) of \d+/.exec(said);
   return m ? Number(m[1]) - 1 : undefined;
+};
+
+/** Why a job is not kept when what became of a step is not known. */
+const NOT_SURE = 'I could not tell whether one of its steps worked, and a repeat might leave it out';
+/** Reading, looking and showing: nothing of a job is lost with them. */
+const looksOnly = (call: SystemCall): boolean => jobSteps(call, () => undefined).length === 0;
+/** A repeated step counts as done only when nothing its answer says speaks against it. */
+const sure = (said: string): void => {
+  if (wentHow(said) !== 'did') throw new Error(said.split('\n')[0]);
 };
 
 /** One plan step as a call of its own. */
@@ -578,8 +591,9 @@ export class AgentCore {
       browserTarget: options.browserTarget,
       index: options.index,
       system: options.system,
-      held: (signal) => this.heldNow(signal),
+      held: (signal, chatId) => this.heldNow(signal, chatId),
       holding: () => !!this.holding,
+      holds: () => this.holds,
       redirectWaiting: (chatId) => this.redirectWaiting(chatId),
       screenWait: (chatId, text) => {
         if (this.chat(chatId) && this.chat(chatId)?.screenWait !== text) this.dispatch({ t: 'screenWait', chatId, ...(text ? { text } : {}) });
@@ -1574,13 +1588,23 @@ export class AgentCore {
       this.holding = undefined;
       return h?.let(stopped);
     }
+    this.holds++;
     let done: (stopped: boolean) => void = () => {};
     const gone = new Promise<boolean>((r) => (done = r));
     this.holding = { let: done, gone };
   }
-  private heldNow(signal: AbortSignal): Promise<void> | undefined {
+  /** How many times the person said "wait": a yes given before the latest does not count after it (bridgeRequests.ts). */
+  private holds = 0;
+  /**
+   * Resolves when the wait is over. A step an agent asked for is refused after a long one: its tool call may have run
+   * out of time meanwhile, and a step nobody waits for any more must not run at "go on". It hears to ask again.
+   */
+  private heldNow(signal: AbortSignal, chatId: string): Promise<void> | undefined {
     const h = this.holding;
     if (!h) return undefined;
+    const since = Date.now();
+    const chat = this.chat(chatId);
+    const agents = !chat || !!chat.busy;
     return new Promise<void>((resolve, reject) => {
       const stop = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped. Nothing was done.'));
       if (signal.aborted) return stop();
@@ -1588,6 +1612,7 @@ export class AgentCore {
       void h.gone.then((stopped) => {
         signal.removeEventListener('abort', stop);
         if (stopped) reject(new Error('Stopped by the person. Nothing was done.'));
+        else if (agents && Date.now() - since >= HELD_LONG_MS) reject(new Error(HELD_LONG));
         else resolve();
       });
     });
@@ -1607,7 +1632,7 @@ export class AgentCore {
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     // Stopped, and its agent has not ended yet: nothing new of it begins.
     if (this.stopping.has(chatId) && this.chat(chatId)?.busy) return Promise.reject(new Error('Stopped by the person. Nothing was done.'));
-    const held = this.heldNow(signal);
+    const held = this.heldNow(signal, chatId);
     if (held) return held.then(() => this.bridgeCall(chatId, call, signal));
     if (this.discussing.has(chatId) && !discussionAllowsBridge(call)) return Promise.reject(new Error(DISCUSS_READ_ONLY));
     const role = this.chat(chatId)?.role;
@@ -1634,21 +1659,41 @@ export class AgentCore {
     if (!record) return result;
     const since = Date.now();
     return result.then((said) => {
-      if (record.cannot) return said;
-      // Sent, but nothing showed that it worked: not something to do again unseen.
-      if (/^Not (?:done|confirmed)\b/.test(said)) {
-        record.cannot = 'one of its steps could not be confirmed';
+      if (record.cannot || looksOnly(call)) return said;
+      // Sent, but nothing showed that it worked, or that it did not: neither to be done again unseen nor to be left out unsaid.
+      const how = wentHow(said);
+      if (how === 'unsure') {
+        record.cannot = NOT_SURE;
         return said;
       }
-      // A plan that stopped part way did only some of its steps.
+      // A plan that stopped before a step did only those before it; the step never began.
       const did = call.tool === 'system_ui_plan' ? stoppedAt(said) : undefined;
+      if (did === undefined && how === 'not') return said;
       const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
       const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
+      const quiet = quietSteps(said, done.tool === 'system_ui_plan' ? done.steps.length : 1);
+      if (done.tool === 'system_ui_plan' && quiet.length && quiet.length === done.steps.length) {
+        record.cannot = NOT_SURE;
+        return said;
+      }
       if (typeof steps === 'string') record.cannot = steps;
-      else record.steps.push(...steps);
+      else record.steps.push(...steps.map((s, i) => (quiet.includes(i) ? { ...s, quiet: true as const } : s)));
       if (record.steps.length > JOB_STEPS_MAX) record.cannot = `it took more than ${JOB_STEPS_MAX} steps`;
       return said;
+    }, (err: unknown) => {
+      // One that failed once it had begun may have done a part of it.
+      if (this.requests.hasBegun(call) && !looksOnly(call) && wentHow(messageOf(err)) !== 'not') record.cannot ??= NOT_SURE;
+      throw err;
     });
+  }
+
+  /** The words a job writes that its last app shows now: at its saving what is to be there, after a repeat what is. */
+  async jobShows(chatId: string, steps: readonly JobStep[], signal = AbortSignal.timeout(15_000)): Promise<SavedJob['shows']> {
+    const system = this.options.system;
+    const app = steps.flatMap((s) => (s.do !== 'call' && 'app' in s ? [s.app] : [])).at(-1);
+    if (!app || !system?.showsNow || !steps.some((s) => s.do === 'type' || s.do === 'set_value')) return undefined;
+    await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
+    return { app, texts: wordsShown(steps, app, await system.showsNow(app)) };
   }
 
   /** The app steps of the chat's latest request, to save as a job; an error says why they cannot be repeated. */
@@ -1675,6 +1720,12 @@ export class AgentCore {
     perfMark('job:start');
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
+    /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
+    const doubts: JobStep[] = [];
+    const doubt = (said: string, step: JobStep & { quiet?: true }) => {
+      sure(said);
+      if (quietSteps(said, 1).length && !step.quiet) doubts.push(step);
+    };
     try {
       // The window its app has open, when the job only presses things there: opening gave another calculator each time.
       const open = job.steps[0];
@@ -1693,7 +1744,7 @@ export class AgentCore {
         signal.throwIfAborted();
         const step = job.steps[at];
         if (step.do === 'call') {
-          await this.bridgeCall(chatId, step.call, signal);
+          doubt(await this.bridgeCall(chatId, step.call, signal), step);
           perfMark('job:call');
           at++;
           continue;
@@ -1723,16 +1774,30 @@ export class AgentCore {
           const before = Number(alone[1]) - 1;
           if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
           else {
-            await this.bridgeCall(chatId, single(step.app, steps[0]), signal);
+            doubt(await this.bridgeCall(chatId, single(step.app, steps[0]), signal), step);
             at++;
             continue;
           }
           steps = steps.slice(0, before);
         }
         const did = stoppedAt(said);
+        if (did === undefined) sure(said);
+        doubts.push(...quietSteps(said, did ?? steps.length).map((i) => job.steps[at + i]).filter((s) => !s.quiet));
         at += did ?? steps.length;
         // Stopped only because the next step is asked about on its own: it is, next time round.
         if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
+      }
+      // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
+      // words may stand there from the time before, with the "Save" after them of no effect.
+      // A field that is set to what it held already shows that itself. Typed words may not have come a second time.
+      const held = doubts.some((s) => s.do === 'set_value') && job.shows ? ((await this.jobShows(chatId, job.steps, signal))?.texts ?? []) : [];
+      const left = doubts.filter((s) => !(s.do === 'set_value' && s.value.trim().length >= 3 && s.value.split(/\r?\n/).every((l) => l.trim().length < 3 || held.includes(l.trim()))));
+      if (left.length) throw new Error(`all steps were sent, but nothing was seen to change after ${left.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
+      // Every step went through; whether it came to the same is told by the words it was to write.
+      if (job.shows?.texts.length) {
+        const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
+        const lacks = job.shows.texts.filter((t) => !now.includes(t));
+        if (lacks.length) throw new Error(`all steps were done, but ${job.shows.app} does not show ${lacks.slice(0, 3).map((t) => `“${t.slice(0, 60)}”`).join(', ')}, as it did when this was saved`);
       }
       perfMark('job:end', { steps: at });
     } catch (err) {

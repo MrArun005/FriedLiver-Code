@@ -1326,7 +1326,7 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   const at = island.place({ x: -1920, y: 0, width: 1920, height: 1040 });
   assert.deepStrictEqual(at, { x: -1920 + (1920 - island.WIDTH) / 2, y: island.TOP, width: island.WIDTH, height: island.HEIGHT }, 'top centre of the work area, a screen left of the main one too');
   const base = { voiceOk: true, wakeOn: true, muted: false, hearing: false, level: 0, speaking: false, working: false, name: 'Maya', bare: true };
-  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false, act: '' });
+  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false, act: '', sound: 'closed' });
   assert.strictEqual(island.view({ ...base, bare: false }).label, 'Say “Hey Maya”');
   const hearing = island.view({ ...base, hearing: true, speaking: true, working: true, level: 3 });
   assert.strictEqual(hearing.mode, 'hearing', 'listening to you wins over talking and working');
@@ -1338,6 +1338,12 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.deepStrictEqual([island.view({ ...base, muted: true }).mode, island.view({ ...base, muted: true }).busy], ['muted', false]);
   assert.strictEqual(island.view({ ...base, wakeOn: false }).label, 'Click to talk');
   assert.deepStrictEqual([island.view({ ...base, voiceOk: false }).mode, island.view({ ...base, voiceOk: false }).mic], ['off', 'none']);
+  // The microphone's one button, whatever else shows: open while anything of hers hears, struck through while muted.
+  for (const s of [{}, { hearing: true }, { speaking: true, ears: true }, { working: true, ears: true }, { held: true }, { wakes: true }]) {
+    assert.strictEqual(island.view({ ...base, ...s }).sound, s.hearing || s.ears || s.wakes ? 'open' : 'closed', JSON.stringify(s));
+    assert.strictEqual(island.view({ ...base, ...s, muted: true }).sound, 'muted', JSON.stringify(s));
+  }
+  assert.strictEqual(island.view({ ...base, voiceOk: false }).sound, 'none');
   // The editor's tasks: one that needs you wins over paused, paused over working; queued counts as running.
   const task = (state, over = {}) => ({ id: state, agent: 'Claude', title: `Task ${state}`, ask: '', status: 'working', state, ...over });
   const waiting = island.view({ ...base, tasks: [task('working'), task('paused'), task('waiting', { ask: 'Run npm test' })] });

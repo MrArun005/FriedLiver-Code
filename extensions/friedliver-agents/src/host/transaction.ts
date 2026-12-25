@@ -4,6 +4,7 @@
 // could know what they allow. Pure, for system.ts and the tests.
 import { backsOut, controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, saysNo, statesHarm, type UiRisk } from '../shared/appControlMode';
 import { OTHER_LANGUAGES } from '../shared/riskWords';
+import { chosenFile } from '../shared/consequence';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
@@ -62,8 +63,18 @@ const HANDS_IN = /\b(submit|publish|post|share|invite|tweet|upload)\b/i;
 
 /** Hands in a form and says no more of it: "Submit", "Submit order", "Send request". An order may cost nothing; paying never does. */
 const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (order|request|application|registration|entry|answers?|details))?( form)?|send( (the|my|your|this))? (order|request|application|registration|entry|answers?|details|form)( form)?)\W*$/i;
+/**
+ * Words that buy on one page and cost nothing on another: a room, a seat or a copy that is booked or asked for, an order in
+ * which a list is kept. Where nothing on the page has to do with money, the person decides, with all the page says on the
+ * card. "Place order", "Buy", "Book now" and "Reserve" alone still need their price.
+ */
+const MAY_COST =
+  /^\W*(?:(?:book|reserve|request|order|claim|get) (?:(?:the|a|an|this|my|your|our|free|\d{1,2}) )*(?:(?:study|meeting|class|reading|music|sports?|parking|library) )?(?:rooms?|seats?|places?|spots?|tables?|slots?|desks?|courts?|lockers?|copy|copies|catalogues?|catalogs?|brochures?|leaflets?|samples?))\W*$/i;
+/** Keeps the order of a list. What stands in the list is anything ("Call the bank"): only a shop's own words speak against it. */
+const KEEPS_ORDER = /^\W*(?:save|keep|apply|store) (?:(?:the|this|my|your|new) )*order(?: of (?:the )?\w+)?\W*$/i;
+const SHOP_SIGN = /[$€£₹¥₩₿฿₫₺₴₦¢]|\b(pay|payments?|paid|prices?|priced|costs?|total|subtotal|amount|check ?out|cart|basket|buy|bought|purchase[ds]?|shipping|delivery|postage|invoices?|cards?|credit|debit|quantity|qty|items? ordered|order (no|number|total|summary|form)|customers?|suppliers?|stock|units?)\b/i;
 /** Money without a word or a sign FriedLiver knows it by: "CHF 49", "25.00", "24 monthly instalments", "ending 4242". */
-const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b/i;
+const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b|\b(gbp|usd|eur|inr|jpy|aud|cad|rs)\d|(?<!\b(heart|frame|pulse|sample|refresh) )\b(rates?|preis|tarif|prix|precio|prezzo|preço|prijs)\W{0,3}\d(?![\d.,]*\s?(out of|\/ ?(5|10)\b|stars?\b))/i;
 /** A page's file box, once a file is in it: "Choose file: report.pdf". */
 const CHOSEN = /^(?:choose|browse|select|upload)(?: (?:an?|the|your))? ?files?\b[^:]*:\s*(\S.*\.\w{1,8})\s*$/i;
 /** A file's name and nothing else: of a kind people send, with no verb, address, amount or second file in it. */
@@ -428,7 +439,7 @@ function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string, s
   const field = nodes.find((n) => !within(n.id, page.id) && ADDRESS_BAR.test(n.name) && n.value);
   const bar = field?.value ?? '';
   const safari = /^smart search field$/i.test(field?.name ?? '');
-  if (!to || /[?@#]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my )?file)?\W*$/i.test(send.name)) return undefined;
+  if (!to || /[?@#]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my |your |a )?(file|cv|resume|résumé|document|photo|picture|image|scan|certificate|pdf|attachment))?\W*$/i.test(send.name)) return undefined;
   const inPage = nodes.filter((n) => n !== page && within(n.id, page.id));
   const chosen = inPage.filter((n) => /button$/.test(n.role) && fileIn(n, safari));
   if (chosen.length !== 1 || !within(send.id, page.id)) return undefined;
@@ -485,17 +496,20 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const message = field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
-    const page = browser && message && !on?.keyboard ? nodes.find(isPage) : undefined;
+    // Handed in rather than sent ("Submit the document"): the file and the site are what the card is to show there too.
+    const page = browser && (message || HANDS_IN.test(label) || /^\W*(attach|import)\b/i.test(label)) && !on?.keyboard ? nodes.find(isPage) : undefined;
     const file = page && at && !o.truncated ? fileOf(nodes, page, at, title, o.secrets) : undefined;
     if (file) return { details: [`To = ${file.to}`, ...(o.secrets === undefined ? [] : [`password boxes = ${o.secrets}`]), ...all], shows: file.shows };
+    // Beside anything else the file that goes with it is on the card all the same.
+    const files = page ? (chosenFile(nodes.filter((n) => n.id !== at?.id && within(n.id, page.id))) ?? []).map((f) => cut(oneLine(CHOSEN.exec(f)?.[1] ?? f), 160)).slice(0, 5) : [];
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
-      return { details: [...keyboard, ...all], shows: fields(all), ...(o.truncated ? { missing: 'all of the window' } : {}) };
+      return { details: [...keyboard, ...all], shows: [...files.map((f) => `File: ${f}`), ...fields(all)], ...(o.truncated ? { missing: 'all of the window' } : {}) };
     }
     const { lines, whole } = contents(nodes, scope);
     const head = all.filter((d) => /^(window|address) = /.test(d));
     const details = [...head, ...keyboard, ...lines];
-    if (!message) return { details, shows: fields(details), scope, ...(!whole || o.truncated ? { missing: 'all of what it would submit' } : {}) };
+    if (!message) return { details, shows: [...files.map((f) => `File: ${f}`), ...fields(details)], scope, ...(!whole || o.truncated ? { missing: 'all of what it would submit' } : {}) };
     const who = recipients(nodes, scope, title, app, browser);
     const parts = nodes.filter((n) => within(n.id, scope));
     const isTo = (n: Seen) => TO.test(n.name) || COPY.test(n.name);
@@ -526,12 +540,15 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const inPage = nodes.filter((n) => !page || within(n.id, page.id));
     const buttons = on?.keyboard && !on.label && !(at && /button/.test(at.role)) ? inPage.filter((n) => n.role === 'button' && !backsOut(n.name) && controlRisk(n.name) !== 'none').map((n) => n.name) : [label];
     const spoken = `${title} ${addressOf(nodes)} ${words}`;
-    if (!priced && buttons.length && buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)) && !MONEY_SIGN.test(spoken) && !MONEY_LIKE.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
+    const keeps = buttons.length > 0 && buttons.every((b) => KEEPS_ORDER.test(b)) && !SHOP_SIGN.test(spoken);
+    const mayCost = (keeps || (buttons.length > 0 && buttons.every((b) => MAY_COST.test(b)))) && !saysHidden(inPage);
+    if (!priced && buttons.length && (mayCost || (buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)))) && (keeps || !MONEY_SIGN.test(spoken)) && !MONEY_LIKE.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
       const held = inPage.filter((n) => HOLDS.test(n.role) && n.value !== 'off');
       // Said by whatever stands there, a chip or a link as well as a text: who it goes to, a file that goes with it, what it does.
-      const goesTo = [...new Set(inPage.filter((n) => !HOLDS.test(n.role) && !isPage(n) && n.name && (GOES_TO.test(n.name) || ADDRESS.test(n.name) || (!TEXT.test(n.role) && FILE.test(n.name)) || (/^(toggle button|button)$/.test(n.role) && /^(on|pressed|true)$/i.test(n.value ?? '')) || statesHarm(n.name))).map((n) => `${GOES_TO.test(n.name) ? '' : 'Says: '}${oneLine(n.name)}`))];
+      const goesTo = [...new Set(inPage.filter((n) => !HOLDS.test(n.role) && !isPage(n) && n.name && (GOES_TO.test(n.name) || ADDRESS.test(n.name) || (!TEXT.test(n.role) && FILE.test(n.name)) || (/^(toggle button|button)$/.test(n.role) && /^(on|pressed|true)$/i.test(n.value ?? '')) || statesHarm(n.name) || (mayCost && (!/button|link/.test(n.role) || (n !== at && mayBePrice(n)))))).map((n) => `${GOES_TO.test(n.name) ? '' : 'Says: '}${oneLine(mayCost && n.value && n.value !== n.name ? `${n.name} ${n.value}` : n.name)}`))];
+      const most = mayCost ? 12 : 6;
       const lines = held.map((n) => `${n.name || n.role} = ${n.value ?? (CHOICES.test(n.role) || /^(checkbox|radio button|switch)$/.test(n.role) ? NOT_TOLD : '(empty)')}`);
-      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...goesTo.slice(0, 6), ...fields(lines), 'No price is shown that FriedLiver can read.'], form: true, ...(unread || held.length > 12 || goesTo.length > 6 || [...lines, ...goesTo].some((l) => l.length > 158) ? { missing: 'all of what it would submit' } : {}) };
+      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...goesTo.slice(0, most), ...fields(lines), mayCost && inPage.some((n) => n !== at && !HOLDS.test(n.role) && mayBePrice(n)) ? 'There are numbers here, and FriedLiver cannot tell whether one is a price.' : 'No price is shown that FriedLiver can read.'], form: true, ...(unread || held.length > 12 || goesTo.length > most || [...lines, ...goesTo].some((l) => l.length > 158) ? { missing: 'all of what it would submit' } : {}) };
     }
     const missing = !priced ? 'how much it would spend' : o.truncated || details.length >= 400 || nodes.some((n) => HOLDS.test(n.role) && cutShort(n.value ?? '', WHOLE_TEXT)) ? 'all of what it would pay for' : undefined;
     return { details, shows: fields(details), ...(missing ? { missing } : {}) };
@@ -545,6 +562,15 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
   if (browser && o.truncated && !on?.keyboard && isVagueControl(label)) return { details, shows: [], missing: 'all of the page around it' };
   return { details, shows: [] };
 }
+
+/** Something on the page FriedLiver sees but cannot read: a picture, a drawing or a frame may hold the price. */
+const saysHidden = (nodes: readonly Seen[]): boolean => nodes.some((n) => /image|picture|canvas|frame|video|embed/.test(n.role) || (/button|link|document|object|unknown/.test(n.role) && !n.name.trim() && !n.value?.trim()));
+
+/** A number that may be a price, on a button, in a cell or in a text: not a time, a date or a day of a calendar. */
+const mayBePrice = (n: Seen): boolean => {
+  const said = `${n.name} ${n.value ?? ''}`.replace(/\b\d{1,2}[:.]\d{2}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(st|nd|rd|th)\b|\b\d{1,2}\s?(am|pm)\b|\b(19|20)\d{2}\b|\+?\d[\d ()-]{8,}\d|\b(room|seat|table|desk|floor|court|level|bay|locker|slot|page|step|no\.?|number)\W{0,2}\d+\b|\b\d+ (people|persons?|guests?|seats?|places?|minutes?|mins?|hours?|days?|out of \d+|stars?)\b|\b\d+(\.\d+)? out of \d+/gi, ' ');
+  return /\d/.test(said) && !(/button|link|cell/.test(n.role) && /^\W*([1-9]|[12]\d|3[01])\W*$/.test(said));
+};
 
 /** The fields and boxes a form holds, for its card. */
 const fields = (details: readonly string[]): string[] => {

@@ -53,6 +53,8 @@ export interface VoiceLinkDeps {
   helloMs?: number;
   /** How many Companions are linked now (said hello, still open): the editor's sign that Maya runs. */
   linked?(count: number): void;
+  /** Whether voice's work runs, and whether a "wait" holds it: a Companion that connects again is told, so that its "stop" and "go on" are for it. */
+  state?(): { working?: boolean; held?: boolean };
 }
 
 export class VoiceLink {
@@ -191,7 +193,7 @@ export class VoiceLink {
           this.greeted.add(socket);
           this.deps.linked?.(this.greeted.size);
           // `acks`: a typed line with an id is answered `got` once it is taken (below).
-          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace(), acks: true, holds: true }));
+          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace(), acks: true, holds: true, ...this.deps.state?.() }));
           continue;
         }
         if (!message) {

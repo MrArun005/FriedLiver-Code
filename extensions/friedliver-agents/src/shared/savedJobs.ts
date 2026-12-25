@@ -21,9 +21,16 @@ export type JobStep =
   | { do: 'type'; app: string; text: string; expect?: PlanCheck; effect?: 'irreversible' }
   | { do: 'wait'; app: string; ms: number; expect?: PlanCheck };
 
+/** After this step nothing in the window was seen to change when it was taught (Clear on a clear calculator): it need not now. */
+export interface Quiet {
+  quiet?: true;
+}
+
 export interface SavedJob {
   name: string;
-  steps: JobStep[];
+  steps: (JobStep & Quiet)[];
+  /** What its app showed of the words the job writes when it was saved: they are there again after a repeat, or it did not work. */
+  shows?: { app: string; texts: string[] };
   /** What was asked, for the agent when a repeat stops part way. */
   asked: string;
   savedAt: number;
@@ -34,12 +41,47 @@ export interface SavedJob {
 /** The steps of the request running now (or the last one), and why they cannot be repeated, when they cannot. */
 export interface JobRecord {
   asked: string;
-  steps: JobStep[];
+  steps: (JobStep & Quiet)[];
   cannot?: string;
 }
 
 export const JOBS_MAX = 100;
 export const JOB_STEPS_MAX = 120;
+
+/**
+ * What a step's answer says of the step itself. `did`: it was done, and nothing speaks against it. `not`: it never began, so
+ * leaving it out leaves nothing out. `unsure`: it was sent and may have worked, all of it or a part. A job with an unsure step
+ * is not saved, and a repeat with one is not done: a saved note once lost its last line that way and was called done
+ * (the audit of 2026-12-25). What is not known to have never begun is unsure.
+ */
+export function wentHow(said: string): 'did' | 'not' | 'unsure' {
+  // What a control or a file is called is not FriedLiver's word on how it went.
+  const own = said.split(/\n\s*\n/)[0].replace(/“[^”]*”/g, '“”');
+  if (/\bmay have been done\b|\bcut off part way\b/i.test(own)) return 'unsure';
+  if (NEVER_BEGAN.test(own)) return 'not';
+  return UNSURE.test(own) ? 'unsure' : 'did';
+}
+/** Said by a refusal, or by a check that comes before the helper is asked to act. */
+const NEVER_BEGAN =
+  /needs its own approval|it changed since it was approved|was not on the card|would now replace text already|\bnot there any more\b|\bNothing was (?:done|run|typed|opened|clicked)\b|\bso nothing was (?:typed|done)\b|\bso no keys were sent\b|\bit was not done\b|\bwas not approved\b|^(?:Error: )?(?:The user did not allow|Nobody answered|There is no (?:window|file|Shortcut)|MCP error|FriedLiver does not (?:read|type|fill|open))|\bis disabled in\b|\bhas no window on screen\b/i;
+const UNSURE =
+  /(?:^|[.:]\s+)Not (?:done|confirmed)\b|^Stopped at step|\bnothing FriedLiver saw shows\b|\bmay not have done anything\b|\bdid not answer in time\b|\bnot all were seen to arrive\b|\bsome keys did not arrive\b|\bread back\b.*\b(?:not what was|holds nothing)\b|\bnot read back\b|\bcould not read .{0,80} afterwards\b|\bNobody had read\b|\bmay (?:have been done|not have worked|have worked)\b|\bis still starting\b|\bFriedLiver could not find “/i;
+
+/** Which of a plan's `count` steps nothing was seen to change after (0 for the first), from its answer. */
+export function quietSteps(said: string, count: number): number[] {
+  const own = said.split(/\n\s*\n/)[0];
+  if (/\bThe window reads the same as before them\b/.test(own)) return Array.from({ length: count }, (_, i) => i);
+  const m = /\bsteps? (\d+(?:, \d+)*) changed nothing FriedLiver could see\b/i.exec(own);
+  return m ? m[1].split(', ').map((n) => Number(n) - 1).filter((n) => n < count) : [];
+}
+
+/** Of the words a job writes, those its app shows: long enough to mean something, spacing and case aside. */
+export function wordsShown(steps: readonly JobStep[], app: string, window: readonly { name?: string; value?: string }[]): string[] {
+  const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const all = window.map((n) => norm(`${n.value ?? ''}\n${n.name ?? ''}`));
+  const lines = steps.flatMap((s) => ('app' in s && s.app === app ? (s.do === 'type' ? s.text : s.do === 'set_value' ? s.value : '').split(/\r?\n/) : []));
+  return [...new Set(lines.map((l) => l.trim()).filter((l) => norm(l).length >= 3 && all.some((v) => v.includes(norm(l)))))];
+}
 
 /** Looking changes nothing: left out of a job. */
 const LOOKS = new Set(['system_apps', 'system_clipboard_read', 'system_screen', 'system_screenshot_window', 'system_ui_read', 'system_ui_say', 'system_ui_annotate']);

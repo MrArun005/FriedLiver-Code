@@ -8,7 +8,8 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { worse, questionRisk, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { isYes, saysYes, yesRisk } from './yes';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -40,6 +41,14 @@ export interface Step {
   suspected: UiRisk;
   /** A dialog's question the control answers. */
   question?: string;
+  /** The words around a bare yes that say what it answers, where the app reports no dialog (yes.ts). */
+  asks?: string;
+  /** Those words are a dialog's own. */
+  boxed?: boolean;
+  /** The window around a yes could not be read (whole): what it answers is not known. */
+  unread?: boolean;
+  /** It says yes to something that pays, sends or loses: found by weigh() itself. */
+  yes?: boolean;
   /** Return or Space hands in the form of the control that has the keyboard: what its button does. */
   presses?: UiRisk;
   form: readonly Near[] | null;
@@ -123,7 +132,7 @@ const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'sele
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
-  if (s.suspected === 'secrets' || s.forGood || runs(s)) return true;
+  if (s.suspected === 'secrets' || s.forGood || s.yes || runs(s)) return true;
   const name = readable(s.name).trim();
   if (goesThere(s)) return false;
   // Closing a trade, or taking away what a server keeps for others: undone nowhere, whatever it is called.
@@ -228,10 +237,6 @@ const OF_THE_DOCUMENT = /\b(?:rows?|columns?|cells?|tables?|layers?|slides?|page
 const isEdited = (s: Step): boolean => !!s.seen?.editing || !!s.form?.some((n) => /^(undo|insert)\b/i.test(n.name.trim()));
 /** A menu item that takes something away, said to be only looking: the two cannot both be so. Only a dialog's way in ("Delete…") looks at first. */
 const takesInMenu = (s: Step): boolean => s.role === 'menu item' && s.effect === 'read_only' && !ENTERS.has(s.how) && TAKES_SOMETHING.test(readable(s.name).trim()) && !ofTheView(readable(s.name).trim()) && !(isEdited(s) && OF_THE_DOCUMENT.test(readable(s.name).trim()));
-const BARE_YES = /^(yes|yep|ok(ay)?|sure|confirm|do it|ja|oui|s[íì]|sim|はい|是)[.!]?$/i;
-const SAYS_WORDS = /^(text|static text|heading|label|group|alert|dialog)$/;
-/** Puts a question, or warns of what a yes does. */
-const ASKS = /[?？]|\bare you sure\b|\bpermanently\b|\bcan(no|[’']?)t be undone\b/i;
 function weigh(given: Step): Decision {
   // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
   if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {
@@ -243,9 +248,16 @@ function weigh(given: Step): Decision {
   }
   // A question about unsaved work may stand in the page or the window beside its answers, where no dialog says it.
   const beside = given.question || ENTERS.has(given.how) || !saysNo(given.name) ? '' : ([...(given.form ?? []).filter((n) => /^(text|heading|static text|label|group)$/.test(n.role)).map((n) => n.name), pageQuestions(given.page)].find((t) => t.length <= 400 && asksOfWork(t)) ?? '');
-  // A bare yes takes its meaning from the question beside it, also where the app does not say that a dialog is around it.
-  const yesTo = given.question || ENTERS.has(given.how) || !BARE_YES.test(readable(given.name).trim()) ? undefined : (given.form ?? []).find((n) => SAYS_WORDS.test(n.role) && n.name.length <= 400 && ASKS.test(readable(n.name)) && questionRisk(n.name) !== 'none')?.name;
-  const step: Step = yesTo ? { ...given, question: yesTo, suspected: worse(given.suspected, questionRisk(yesTo)) } : beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
+  // A bare yes takes its meaning from what it answers: from the dialog's question, or where the app does not say that a dialog
+  // is around it, from the words there. To pay, to send and to lose something are all its doing, whatever the agent says.
+  const entered = ENTERS.has(given.how);
+  const says = isYes(readable(given.name)) || (entered && !given.name && !!given.question);
+  const asked = !says || given.newline ? '' : given.question || given.asks || (given.form ?? []).filter((n) => /^(text|static text|heading|label|group|alert|dialog)$/.test(n.role)).map((n) => n.name).join(' ');
+  // On a page "Continue" may stand beside any question ("New here?"): there only a dialog's, or one that is answered with a yes, need be known.
+  const onlyKnown = given.web && !given.question && !given.boxed && !saysYes(readable(given.name));
+  const yes = asked ? yesRisk(readable(asked), onlyKnown) : 'none';
+  if (given.unread && isYes(readable(given.name)) && !given.question) return { risk: GATED.has(given.suspected) ? given.suspected : 'caution', unsaid: true };
+  const step: Step = yes !== 'none' ? { ...given, question: given.question || asked, yes: true, suspected: yes === 'caution' && GATED.has(given.suspected) ? given.suspected : worse(given.suspected, yes) } : beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
   // What is written in a dialog that says it counts at once: its own words are evidence, like a question's.
   const s: Step = (step.forGood || runs(step) || (step.how === 'set_value' && !!step.question && warnsOfWriting(step.question, step.name, step.form ?? []))) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.

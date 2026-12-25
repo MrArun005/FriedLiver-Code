@@ -88,6 +88,7 @@ function tasksNow(tasks) {
 /**
  * What the orb shows, from what the Companion knows. The busiest state wins: listening to you, then talking, then a
  * task that needs you, then a paused one, then working, then muted, then waiting for her name.
+ * Out, on every state, sound: 'muted', 'open' (some microphone of hers hears now) or 'closed', for the one button that mutes.
  * held: the person said "wait"; ears: the microphone is open for "stop" now.
  * In: { voiceOk, wakeOn, muted, hearing, level, speaking, working, name, bare, tasks, ack }; ack: the acknowledgement
  * to show while idle ("Done", ackNow). Out also: open, the chip brings the editor forward (a task is there to go to);
@@ -105,7 +106,7 @@ function view(s) {
   // A task in the editor (working, queued, paused, or one that needs you): the chip takes you to it.
   const there = !!(t.waiting || t.paused || running);
   // The microphone is open for "stop" and "wait" (ears.js): shown whatever else shows.
-  const base = { level: 0, mic: 'listen', micLabel: 'Talk now', busy, stop: busy, end, open: false, act: '', ...(s.ears ? { ears: true } : {}) };
+  const base = { level: 0, mic: 'listen', micLabel: 'Talk now', busy, stop: busy, end, open: false, act: '', ...(s.ears ? { ears: true } : {}), sound: !s.voiceOk ? 'none' : s.muted ? 'muted' : s.hearing || s.ears || s.wakes ? 'open' : 'closed' };
   if (!s.voiceOk) return { ...base, mode: 'off', label: 'Voice is not on this PC', mic: 'none', micLabel: '', busy: false, stop: !!(s.working || running), end: false };
   if (s.hearing) return { ...base, mode: 'hearing', label: 'Listening…', level, mic: 'send', micLabel: 'Send what I said', stop: true };
   if (s.speaking) return { ...base, mode: 'speaking', label: `${name} is talking`, stop: true };

@@ -70,6 +70,14 @@
     display: grid; place-items: center; background: rgba(40, 41, 46, .92); color: #e4e4e7; cursor: pointer; opacity: 0; z-index: 2;
     box-shadow: 0 1px 5px rgba(0, 0, 0, .4); transition: opacity .15s, background .15s, color .15s; }
   .xshow #x, #x:focus-visible { opacity: 1; }
+  /* The microphone, always there at the top right: green while it hears, struck through while muted. One click. */
+  #mute { position: absolute; top: -5px; right: -5px; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--edge); padding: 0;
+    display: none; place-items: center; background: rgba(40, 41, 46, .95); color: #b4b4bb; cursor: pointer; z-index: 2; box-shadow: 0 1px 5px rgba(0, 0, 0, .4); }
+  .mic #mute { display: grid; }
+  .micopen #mute { color: #89efcf; }
+  .micmuted #mute { background: var(--red); border-color: var(--red); color: #fff; }
+  #mute line { display: none; }
+  .micmuted #mute line { display: block; }
   #x:hover { background: var(--red); border-color: var(--red); color: #fff; }
 
   /* The type box under the orb: it fades in (180 ms) and collapses at once (Escape, ×, a send, a request that needs
@@ -134,6 +142,9 @@
         <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
     </form>
+    <button id="mute" aria-label="Mute the microphone">
+      <svg width="10" height="11" viewBox="0 0 12 16" aria-hidden="true"><path d="M6 1a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 6 1ZM1.5 7.5a4.5 4.5 0 0 0 9 0M6 12v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="1" y1="1.5" x2="11" y2="14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
     <button id="x" aria-label="Close: stop Maya now">
       <svg width="7" height="7" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
@@ -160,6 +171,7 @@ const IslandLogic = (() => {
   /** What the page shows: s is main.js islandState() (null before the first), ui the control's own state. */
   function look(s, ui) {
     const m = s ? s.mode : 'ready';
+    const sound = (s && s.sound) || 'none';
     const listen = m === 'hearing' || m === 'speaking';
     const work = m === 'working' || m === 'waiting' || m === 'paused';
     const busy = listen || work;
@@ -182,7 +194,8 @@ const IslandLogic = (() => {
     const cls = [listen ? 'listen' : '', m === 'hearing' ? 'hearing' : '', work ? (m === 'working' ? 'work' : m) : '', m === 'done' ? 'done' : '',
       busy ? 'busy' : '', stops ? 'stops' : '', ui.typing ? 'typing' : '', ui.over ? 'over' : '', box ? 'boxed' : '',
       ui.over || ui.focus || ui.typing || busy ? 'xshow' : '', text ? 'chip' : '', opens ? 'opens' : '', act ? 'acts' : '',
-      s && s.ears ? 'ears' : '', ui.sending ? 'sending' : '', m === 'muted' || m === 'off' ? 'dim' : ''].filter(Boolean);
+      s && s.ears ? 'ears' : '', ui.sending ? 'sending' : '', m === 'muted' || m === 'off' ? 'dim' : '',
+      sound === 'none' ? '' : 'mic', sound === 'open' ? 'micopen' : '', sound === 'muted' ? 'micmuted' : ''].filter(Boolean);
     return {
       cls, text, act, opens, box, stops, busy,
       dot: DOT[m] || DOT.ready,
@@ -191,6 +204,7 @@ const IslandLogic = (() => {
       // Ready, the orb's tooltip says how to start her (her name, or a click).
       orbTitle: s && m === 'ready' && !ui.typing ? String(s.label || '') : '',
       // The microphone is open without her name: said, not only drawn.
+      muteLabel: sound === 'muted' ? 'Microphone muted. Click to hear again (Ctrl+Alt+M)' : `${sound === 'open' ? 'Microphone on' : 'Microphone closed until she needs it'}. Click to mute (Ctrl+Alt+M)`,
       earsLabel: s && s.ears ? 'Microphone on, only for “stop” and “wait”' : '',
       chipLabel: opens ? `${text}. ${act || 'Open'} in FriedLiver` : text,
       // Mid-task, what is typed goes to the running request (the editor adds it, or queues it after this step).
@@ -323,6 +337,7 @@ const IslandLogic = (() => {
     $('orb').style.setProperty('--level', String(v.level));
     $('orb').ariaLabel = v.orbLabel;
     $('orb').title = v.orbTitle;
+    $('mute').ariaLabel = $('mute').title = v.muteLabel;
     $('ask').placeholder = v.placeholder;
     $('ask').readOnly = ui.sending;
     $('send').ariaLabel = v.sendLabel;
@@ -418,6 +433,7 @@ const IslandLogic = (() => {
     run(L.orb(ui, s));
   });
   $('box').addEventListener('submit', (e) => { e.preventDefault(); run(L.submit(ui, $('ask').value, composing)); });
+  $('mute').addEventListener('click', () => window.island.mute());
   $('x').addEventListener('click', () => run(L.close(ui)));
   $('chip').addEventListener('click', () => run(L.chip(ui, s)));
   $('chip').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(L.chip(ui, s)); } });

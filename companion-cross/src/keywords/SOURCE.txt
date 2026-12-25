@@ -1,0 +1,7 @@
+"Stop", "wait" and the like, heard as they are said (src/keywords.js), on this computer.
+
+sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01 (chunk 16, left 64; the int8 files), by the k2-fsa / icefall project.
+https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
+License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+keywords.txt is ours: each phrase as this model's word pieces (its bpe.model), then what it means.

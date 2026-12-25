@@ -14,6 +14,16 @@ export function endedStep(e: Pick<SystemRecord, 'at' | 'chatId' | 'call' | 'summ
   if (e.ok) {
     const said = (e.result ?? '').replace(/^Resumed by itself[^:]*: this step was checked again against the window as it is now\. /, '');
     if (/^Not done\b/.test(said)) return undefined;
+    // A plan that stopped part way did the steps before that one: never told as the whole ("…, ending with Send").
+    const stopped = e.call.tool === 'system_ui_plan' ? /^Stopped at step (\d+) of (\d+)[^:]*: (after “)?/.exec(said) : null;
+    if (stopped) {
+      // "after “Click Send”, …": that step was sent and did not come out as it should; else it had not begun.
+      const done = Number(stopped[1]) - 1;
+      if (!done && !stopped[3]) return undefined;
+      const app = 'app' in e.call && e.call.app ? ` in ${e.call.app}` : '';
+      if (stopped[3]) return { ...base, what: `step ${done + 1} of ${stopped[2]}${app}`, ended: 'unsure' };
+      return { ...base, what: `the first ${done === 1 ? 'step' : `${done} steps`} of ${stopped[2]}${app}, not the rest`, final: false, ended: 'done' };
+    }
     return { ...base, ended: /^Not confirmed\b/.test(said) ? 'unsure' : 'done' };
   }
   const why = e.error ?? '';

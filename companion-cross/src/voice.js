@@ -56,18 +56,20 @@ function parseReply(text) {
   const s = (k) => clean(typeof o[k] === 'string' ? o[k] : '');
   switch (o.type) {
     // `acks`: this editor answers `got` for a typed line with an id; an older one leaves it out and never answers.
-    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true, ...(o.holds === true ? { holds: true } : {}) };
+    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true, ...(o.holds === true ? { holds: true } : {}), ...(o.held === true ? { held: true } : {}), ...(o.working === true ? { working: true } : {}) };
     case 'got': return id ? { type: 'got', id } : null;
     case 'started': return { type: 'started', agent: s('agent'), text: s('text') };
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
     // `telling`: what was already done comes next, as `said`.
-    case 'stopped': return { type: 'stopped', ...(o.telling === true ? { telling: true } : {}) };
-    case 'held': return { type: 'held', on: o.on === true };
+    // `working`: other work voice started goes on.
+    case 'stopped': return { type: 'stopped', ...(o.telling === true ? { telling: true } : {}), ...(o.working === true ? { working: true } : {}) };
+    // `running`: a step had begun and still ends; `nothing`: nothing ran to be held; `over`: what was held has ended.
+    case 'held': return { type: 'held', on: o.on === true, ...Object.fromEntries(['running', 'nothing', 'over'].filter((k) => o[k] === true).map((k) => [k, true])) };
     // The request's first step in an app was done (timing.js).
     case 'acted': return { type: 'acted' };
     case 'done': return { type: 'done' };
     case 'said': return { type: 'said', agent: s('agent').slice(0, 30), text: s('text').slice(0, 300) };
-    case 'error': return { type: 'error', message: s('message').slice(0, 300) };
+    case 'error': return { type: 'error', message: s('message').slice(0, 300), ...(o.working === true ? { working: true } : {}) };
     case 'notes-working': return id ? { type: 'notes-working', id, agent: s('agent') } : null;
     case 'notes-error': return id ? { type: 'notes-error', id, message: s('message').slice(0, 300) } : null;
     // The Markdown keeps its lines.
@@ -86,7 +88,7 @@ function sayReply(r) {
     case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
     case 'stopped': return 'Stopped';
     case 'done': return 'Done';
-    case 'held': return r.on ? 'Waiting: say “go on”, or “stop”' : 'Going on';
+    case 'held': return r.on ? (r.running ? 'Waiting after this step: say “go on”, or “stop”' : 'Waiting: say “go on”, or “stop”') : r.nothing ? 'Nothing is running' : r.over ? 'It ended while waiting' : 'Going on';
     case 'said': return r.text;
     case 'error': return r.message || 'FriedLiver could not take that';
     default: return '';
@@ -101,7 +103,7 @@ function spokenReply(r) {
   switch (r.type) {
     case 'started': return r.agent ? `${r.agent} is on it.` : 'On it.';
     case 'stopped': return r.telling ? '' : 'Stopped.';
-    case 'held': return r.on ? 'Waiting.' : 'Going on.';
+    case 'held': return r.on ? (r.running ? 'Waiting, once this step has ended.' : 'Waiting.') : r.nothing ? 'Nothing is running.' : r.over ? '' : 'Going on.';
     case 'said': return clean(r.text || '').slice(0, 300);
     case 'error': return sayReply(r);
     default: return '';
@@ -175,7 +177,7 @@ function sessionAction({ listening, running }) {
 /** Whether a request runs, after this reply from the editor: started or sent until stopped, done or an error. */
 function runningAfter(running, reply) {
   if (!reply) return running;
-  if (reply.type === 'started' || reply.type === 'sent') return true;
+  if (reply.type === 'started' || reply.type === 'sent' || reply.working) return true;
   if (reply.type === 'stopped' || reply.type === 'done' || reply.type === 'error') return false;
   return running;
 }

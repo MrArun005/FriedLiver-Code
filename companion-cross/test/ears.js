@@ -27,13 +27,18 @@ const quiet = (ms) => Buffer.alloc(ms * 32);
 module.exports = (async () => {
   // ---- which words ----
   const is = (want, list, only) => { for (const t of list) assert.strictEqual(ears.controlWord(t, only), want, `${JSON.stringify(t)} → ${want}`); };
-  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'My a stop.', 'And stop.', 'Mya stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.']);
-  is('wait', ['Wait.', 'Hold on.', 'Hang on!', 'Maya, wait.', 'Okay, hold on.', 'Wait a second.', 'Wait. Wait.']);
+  is('stop', ['Stop.', 'stop', 'STOP!', 'Okay, stop.', 'No, no, stop!', 'Maya, stop.', 'My a stop.', 'And stop.', 'Mya stop.', 'Hey Maya, cancel that.', 'Cancel.', 'Cancel that, please.', 'Stop, stop, stop.', 'Never mind.', 'Wait, cancel.', 'wait cancel', 'Stop. Open Notes instead.', 'Stop talking.', 'Be quiet.', 'Stop now.',
+    // Whatever follows (docs/project/A-PLUS-REQUIREMENTS.md, 7: a needless stop is better than one that did nothing).
+    'Stop the server.', 'Stop the payment.', 'Stop sending.', 'Stop right there.', 'Stop, don\'t send it.', 'Stop don\'t send it', 'Cancel the order.', 'Cancel my subscription email.', 'stop and then open notes', 'Stop. Go on.', 'Yes, stop.']);
+  is('wait', ['Wait.', 'Hold on.', 'Hang on!', 'Maya, wait.', 'Okay, hold on.', 'Wait a second.', 'Wait. Wait.',
+    'Wait, don\'t send it.', 'Wait, not that one.', 'Hold on a second.', 'Hold on a minute.', 'Just a second.', 'Hold it.', 'Pause it.', 'Don\'t send it!', 'No, don\'t!', 'Don’t do that.', 'No, no, no!', 'Not yet.', 'Wait for the bus.', 'Hold on to it.', 'Wait. Open Notes.', 'Go on, wait.']);
   is('go', ['Go on.', 'Okay, go on.', 'Continue.', 'Carry on.']);
-  is(null, ["Don't stop.", 'Don’t stop.', 'There is a bus stop.', 'A bus stop', 'Stop the music.', 'Stop the server.', 'Cancel my subscription email.', 'Wait for the bus.', 'Hold on to it.', 'He told me to stop.', 'Nonstop.', 'stop and then open notes', '', 'um', 'Okay.', 'Maya.', 'Wait. Open Notes.', 'Go on. Delete it.', 'Go on, wait.',
+  is(null, ["Don't stop.", 'Don’t stop.', 'There is a bus stop.', 'A bus stop', 'He told me to stop.', 'Nonstop.', 'I can\'t wait.', 'The weight is wrong.', '', 'um', 'Okay.', 'Maya.', 'Go on. Delete it.', 'Go on then.', 'No.', 'Don\'t worry about it.', 'Don\'t wait for me.',
+    // The Companion's own commands, about something else.
+    'Stop the music.', 'Pause the music.', 'Stop the timer.', 'Cancel my timer.', 'Stop taking notes.', 'Stop listening.',
     // Words that allow something are none of these: they never reach anything from here.
     'Yes.', 'Go ahead.', 'Allow it.', 'Do it.', 'Okay, go ahead.', 'Yes, 47.', 'Send it.', 'Open Notes.']);
-  is(null, ['Stop. Open Notes instead.'], true);
+  is(null, ['Stop. Open Notes instead.', 'stop and then open notes'], true);
   is('stop', ['No, stop.', 'Stop! Stop it!'], true);
   // The editor's own stops are all stops here (shared/voice.ts STOPS).
   const ts = fs.readFileSync(path.join(__dirname, '..', '..', 'extensions', 'friedliver-agents', 'src', 'shared', 'voice.ts'), 'utf8');
@@ -81,9 +86,9 @@ module.exports = (async () => {
     const m = await run([quiet(300), speech(400), quiet(160), speech(500, 3), quiet(500)], { transcribe: () => new Promise((ok) => held.push(ok)) });
     held[0]({ text: 'Stop.' });
     await tick();
-    held[1]({ text: 'Stop the music.' });
+    held[1]({ text: 'Stop the payment.' });
     await tick();
-    assert.strictEqual(m.got.length, 0, '"Stop … the music" while she is quiet');
+    assert.strictEqual(m.got.length, 1, '"Stop … the payment": one stop, at its first word');
   }
   // The recognizer slower than the quiet that ends it: it still counts.
   {
@@ -119,6 +124,36 @@ module.exports = (async () => {
   let failed = 0;
   r = await run([quiet(300), speech(400), quiet(300), speech(400), quiet(300)], { transcribe: async () => { if (!failed) throw new Error('x'); return { text: 'Stop.' }; }, onFailure: () => failed++ });
   assert.deepStrictEqual([failed, r.got.length], [1, 1]);
+
+  // ---- slower than the talk: every stretch is looked at, none dropped for a newer one ----
+  for (const lag of [900, 1500, 3000]) {
+    const texts = ['We should call them.', 'Stop.', 'Did you hear that?', 'Yes I did.'];
+    const sounds = [speech(900, 1), speech(400, 2), speech(900, 3), speech(900, 4)];
+    const marks = sounds.map((x) => x.subarray(x.length - 6400, x.length - 6336).toString('latin1'));
+    const q = await run([quiet(300), ...sounds.flatMap((x) => [x, quiet(500)]), quiet(5000)], { transcribe: async (pcm) => { const h = pcm.toString('latin1'); const until = clock + lag; while (clock < until) await tick(); return { text: texts.filter((_, i) => h.includes(marks[i])).join(' ') }; } });
+    assert.deepStrictEqual(q.got.map((g) => g.means), ['stop'], `a recognizer that takes ${lag} ms`);
+  }
+
+  // ---- the small recognizer: a phrase counts before whisper has looked, and the work waits where it alone cannot tell ----
+  {
+    const phrase = async (w, sounds, text, more = {}) => {
+      const log = [];
+      let hear = null;
+      const spot = { open: (f) => ((hear = f), true), push: () => {}, settle: () => { if (w && hear) { const f = hear; hear = null; f(w); } }, close: () => {} };
+      const { got } = await run(sounds, { spot, transcribe: async () => { for (let i = 0; i < 3; i++) await tick(); return { text }; }, onPause: () => log.push('pause'), onResume: () => log.push('resume'), onUnsure: () => log.push('unsure'), ...more });
+      return [...log, ...got.map((g) => `${g.means} by ${g.by}`)];
+    };
+    const stop = { means: 'stop', phrase: 'STOP', firstMs: 500, lastMs: 700 };
+    const said = [quiet(300), speech(400), quiet(900)];
+    assert.deepStrictEqual(await phrase(stop, said, 'Up.'), ['pause', 'stop by small'], 'said on its own: taken, whatever whisper makes of it');
+    assert.deepStrictEqual(await phrase({ ...stop, means: 'wait', phrase: 'WAIT' }, said, 'Stop.'), ['pause', 'wait by small', 'stop by whisper'], 'whisper may still make a stop of a wait');
+    assert.deepStrictEqual(await phrase({ ...stop, means: 'none', phrase: 'DONT STOP' }, said, "Don't stop."), []);
+    const long = [quiet(300), speech(1500), quiet(900)]; // the word is over long before the voice
+    assert.deepStrictEqual(await phrase(stop, long, 'The stop button is red.'), ['pause', 'resume']);
+    assert.deepStrictEqual(await phrase(stop, long, 'Stop the payment to Dana.'), ['pause', 'stop by whisper']);
+    assert.deepStrictEqual(await phrase({ ...stop, firstMs: 1500, lastMs: 1700 }, long, ''), ['pause', 'unsure'], 'nobody can tell: it stays held');
+    assert.deepStrictEqual(await phrase(stop, long, ''), ['pause', 'stop by small']);
+  }
 
   // ---- her own voice ----
   const asHers = (pcm) => { const f = new Float32Array(Math.floor((pcm.length / 2) * 1.5)); for (let i = 0; i < f.length; i++) f[i] = pcm.readInt16LE(Math.min(pcm.length - 2, Math.floor(i / 1.5) * 2)) / 32768; return f; };
@@ -248,7 +283,7 @@ module.exports = (async () => {
   // (Words over her that are none of these are bargeIn's, below.)
   const part = cutOut('function earsWanted()', '/** Somebody speaks over her: her sound') + cutOut('/** The request being heard was only one', "/** What the editor's reply changes for the ears");
   assert.ok(part.length > 500);
-  assert.deepStrictEqual([...new Set([...part.matchAll(/voice\.wire\.(\w+)/g)].map((m) => m[1]))].sort(), ['cancel', 'go', 'hold'], 'and stop, by stopAll');
+  assert.deepStrictEqual([...new Set([...part.matchAll(/voice\.wire\.(\w+)/g)].map((m) => m[1]))].sort(), ['cancel'], 'stop, wait and go on by stopAll, holdAll, goAll');
   assert.ok(!/voiceStart|voiceType|wire\.(final|typed|partial)|startEditor/.test(part), 'never a request');
   assert.ok(part.includes('!settings.wakeMuted') && part.includes('Date.now() < speakingUntil || taskRuns()'), 'muted: closed; else only while she speaks or a task runs');
   assert.ok(mainJs.includes("partition: 'companion-ears-mic', echo: true"), 'with the echo cancelled');

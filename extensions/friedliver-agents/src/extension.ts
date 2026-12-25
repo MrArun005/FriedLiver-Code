@@ -465,6 +465,7 @@ export class Controller {
         },
         controlSince: (app, id, since) => system.controlSince(app, id, since),
         controlsNow: (app) => system.controlsNow(app),
+        showsNow: (app) => system.showsNow(app),
         runs: (app) => system.runs(app),
         named: (call) => system.named(call),
         paused: () => system.paused(),
@@ -2785,6 +2786,7 @@ export class Controller {
         return chat ? cardAsk(this.core.snapshot, chat) : undefined;
       },
       showWaiting: (chatId) => this.showWaiting(chatId),
+      askHeld: async () => (await vscode.window.showWarningMessage('You said “wait”, and Maya is no longer connected to hear “go on”. The work is held.', 'Go On', 'Stop')) === 'Go On',
       stepsSince: (ids, since) => this.stepLog.since(ids, since),
       // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
       show: (chatId) => this.startedHidden || void this.showChat(chatId),
@@ -2809,7 +2811,11 @@ export class Controller {
       workspace: () => vscode.workspace.name ?? '',
       agents: () => this.workforce.names(),
       log: (line) => this.log.warn(line),
-      linked: () => this.mayaLinked.fire(),
+      state: () => run.state,
+      linked: (open) => {
+        this.mayaLinked.fire();
+        if (!open) run.left();
+      },
     });
     this.voiceRun = run;
     this.voiceLink = link;
