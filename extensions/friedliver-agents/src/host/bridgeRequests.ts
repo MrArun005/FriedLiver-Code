@@ -632,6 +632,11 @@ export class BridgeRequests {
     // What it is on Full auto, from the page alone (shared/fullAuto.ts).
     const holds = t?.holds?.filter((h) => h.includes(' = ')).map((h) => ({ role: 'text field', name: h.split(' = ')[0], value: h.slice(h.indexOf(' = ') + 3) }));
     const kind: FullAutoKind | undefined = !byRule ? undefined : !t ? 'unread' : fullAutoKind({ risk: call.tool === 'browser_click' ? webStepRisk(call.tool, t, effect === 'irreversible' ? effect : 'reversible') : risk, how: call.tool === 'browser_type' ? 'write' : 'press', role: /^link\b/i.test(t.what) ? 'link' : 'button', name: t.label, web: true, window: t.holds || call.tool === 'browser_type' ? [...(holds ?? []), ...(t.around ? [{ role: 'heading', name: t.around.slice(0, 150) }, { role: 'text', name: t.around }] : [])] : null });
+    // A PIN, a passcode or a card's own code is never filled, in any mode.
+    if (t && call.tool === 'browser_type') {
+      const field = secretField(t.label, t.around ? [{ role: 'text', name: t.around }] : []);
+      if (typeof field === 'object' && field.refuse === PIN_REFUSED) throw new Error(PIN_REFUSED);
+    }
     // Never filled on Full auto: a password, a PIN, a card's own code.
     if (byRule && t && call.tool === 'browser_type') {
       const field = secretField(t.label, t.around ? [{ role: 'text', name: t.around }] : []);

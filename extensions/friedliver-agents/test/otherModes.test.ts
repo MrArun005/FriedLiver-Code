@@ -1,6 +1,8 @@
 // The owner's rule for Full auto (2026-12-25) is for a chat on Full auto with friedliver.system.fullAutoAllowed on, and for that
 // alone. Every labelled step of the risk cases, in every other mode, with every word an agent may give: the same cards, in the
 // same words, let go by the same hand as before the rule (fixtures/otherModes.json, written at fa50c42 by OTHER_MODES_WRITE=1).
+// Written anew on 2026-12-25 for two of the 1,273 steps alone, compared line by line: "Enter PIN to pay" and "mPIN to approve
+// payment" had a card and are refused now, in every mode.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

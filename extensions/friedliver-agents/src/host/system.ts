@@ -38,7 +38,7 @@ import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, 
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { stepKinds } from '../shared/secondCheck';
-import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, secretField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
+import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, PIN_REFUSED, secretField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
 import { commandKind } from './commandKind';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
 import { addressOf, cleanSites, plainAddress, siteFromOutline } from '../shared/doitSites';
@@ -4331,6 +4331,8 @@ export class SystemControl {
         const never = call.action === 'set_value' && this.onAuto.getStore() ? secretField(label, [...(this.known.get(app.pid)?.values() ?? [])]) : undefined;
         if (typeof never === 'object') throw new Error(never.refuse);
         if (call.action === 'set_value' && isSecretName(label) && !code) throw new Error(PASSWORD_FIELD);
+        // A PIN, a passcode or a card's own code is a password under any longer name ("mPIN to approve payment"), in every mode.
+        if (call.action === 'set_value' && this.neverFilled(app.pid, label)) throw new Error(PIN_REFUSED);
         this.noteControl(call.app, call.id, role, label, this.onlyText(app.pid) === call.id);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         // The window changed after the agent's last read (an earlier step did something): an id from that read must
@@ -5203,6 +5205,12 @@ export class SystemControl {
     }
     // Right under the window itself, as in a Windows dialog: all the rest of it.
     return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog, ...asks, ...(parts.length <= 2 ? { bare: true } : {}) };
+  }
+
+  /** Whether a field takes a PIN, a passcode or a card's own code: told by its name and the words of the window as last read. */
+  private neverFilled(pid: number, label: string): boolean {
+    const field = secretField(label, [...(this.known.get(pid)?.values() ?? [])]);
+    return typeof field === 'object' && field.refuse === PIN_REFUSED;
   }
 
   /**
@@ -7089,6 +7097,7 @@ export class SystemControl {
       const never = auto ? secretField(label, [...(this.known.get(app.pid)?.values() ?? [])]) : undefined;
       if (typeof never === 'object') throw new Error(never.refuse);
       if (isSecretName(label) && never !== 'code') throw new Error(PASSWORD_FIELD);
+      if (this.neverFilled(app.pid, label)) throw new Error(PIN_REFUSED);
       const spot = !f.none && role && Array.isArray(f.frame) ? `${role} ${f.frame.map(Number).join(',')}` : undefined;
       return { f, role, label, spot, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
     };

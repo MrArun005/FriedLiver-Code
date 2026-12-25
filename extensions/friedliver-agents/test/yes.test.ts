@@ -205,3 +205,14 @@ describe('that a deletion can be taken back is shown by the window, not said by 
     for (const c of ways('Gnumeric')) expect(await go(at('Gnumeric', name), { ...c, effect: 'reversible' } as unknown as SystemCall), c.tool).toBe('DONE');
   });
 });
+
+it('a PIN, a passcode or a card\'s own code is filled in no mode, under any name', async () => {
+  for (const name of ['mPIN to approve payment', 'Enter PIN to pay', 'UPI PIN', 'ATM PIN for this card', 'CVV printed on the back', 'Passcode to unlock your account']) {
+    const s = { app: 'Pay Desk', title: 'Pay Desk', focus: '0.1', at: '0.1', nodes: [{ id: '0.1', role: 'text field', name }, { id: '0.2', role: 'button', name: 'Continue' }] } as Scene;
+    for (const c of [{ tool: 'system_ui_act', app: 'Pay Desk', id: '0.1', action: 'set_value', value: '4821' }, { tool: 'system_ui_type', app: 'Pay Desk', text: '4821' }]) {
+      const said = await go(s, { ...c, effect: 'reversible' } as unknown as SystemCall);
+      expect(said, `${name}, ${c.tool}`).toMatch(/^refused/);
+      expect(said, name).not.toContain('4821');
+    }
+  }
+});
