@@ -21,9 +21,14 @@ export type JobStep =
   | { do: 'type'; app: string; text: string; expect?: PlanCheck; effect?: 'irreversible' }
   | { do: 'wait'; app: string; ms: number; expect?: PlanCheck };
 
+/** After this step nothing in the window was seen to change when it was taught (Clear on a clear calculator): it need not now. */
+export interface Quiet {
+  quiet?: true;
+}
+
 export interface SavedJob {
   name: string;
-  steps: JobStep[];
+  steps: (JobStep & Quiet)[];
   /** What its app showed of the words the job writes when it was saved: they are there again after a repeat, or it did not work. */
   shows?: { app: string; texts: string[] };
   /** What was asked, for the agent when a repeat stops part way. */
@@ -36,7 +41,7 @@ export interface SavedJob {
 /** The steps of the request running now (or the last one), and why they cannot be repeated, when they cannot. */
 export interface JobRecord {
   asked: string;
-  steps: JobStep[];
+  steps: (JobStep & Quiet)[];
   cannot?: string;
 }
 
@@ -51,8 +56,7 @@ export const JOB_STEPS_MAX = 120;
  */
 export function wentHow(said: string): 'did' | 'not' | 'unsure' {
   const own = said.split(/\n\s*\n/)[0];
-  // Of the steps before it in a plan, or of itself: something was sent and nothing came of it that could be seen.
-  if (/\bchanged nothing FriedLiver could see\b|\bmay have been done\b|\bcut off part way\b/i.test(own)) return 'unsure';
+  if (/\bmay have been done\b|\bcut off part way\b/i.test(own)) return 'unsure';
   if (NEVER_BEGAN.test(own)) return 'not';
   return UNSURE.test(own) ? 'unsure' : 'did';
 }
@@ -60,7 +64,15 @@ export function wentHow(said: string): 'did' | 'not' | 'unsure' {
 const NEVER_BEGAN =
   /needs its own approval|it changed since it was approved|was not on the card|would now replace text already|\bnot there any more\b|\bNothing was (?:done|run|typed|opened|clicked)\b|\bso nothing was (?:typed|done)\b|\bso no keys were sent\b|\bit was not done\b|\bwas not approved\b|^(?:Error: )?(?:The user did not allow|Nobody answered|There is no (?:window|file|Shortcut)|MCP error|FriedLiver does not (?:read|type|fill|open))|\bis disabled in\b|\bhas no window on screen\b/i;
 const UNSURE =
-  /^Not (?:done|confirmed)\b|^Stopped at step|\bnot all were seen to arrive\b|\bsome keys did not arrive\b|\bread back\b.*\b(?:not what was|holds nothing)\b|\bnot read back\b|\bcould not read .{0,80} afterwards\b|\bThe window reads the same as before\b|\bNobody had read\b|\bmay (?:have been done|not have worked|have worked)\b|\bchanged nothing FriedLiver could see\b|\bcut off part way\b|\bis still starting\b|\bFriedLiver could not find “/i;
+  /^Not (?:done|confirmed)\b|^Stopped at step|\bnot all were seen to arrive\b|\bsome keys did not arrive\b|\bread back\b.*\b(?:not what was|holds nothing)\b|\bnot read back\b|\bcould not read .{0,80} afterwards\b|\bNobody had read\b|\bmay (?:have been done|not have worked|have worked)\b|\bis still starting\b|\bFriedLiver could not find “/i;
+
+/** Which of a plan's `count` steps nothing was seen to change after (0 for the first), from its answer. */
+export function quietSteps(said: string, count: number): number[] {
+  const own = said.split(/\n\s*\n/)[0];
+  if (/\bThe window reads the same as before them\b/.test(own)) return Array.from({ length: count }, (_, i) => i);
+  const m = /\bsteps? (\d+(?:, \d+)*) changed nothing FriedLiver could see\b/i.exec(own);
+  return m ? m[1].split(', ').map((n) => Number(n) - 1).filter((n) => n < count) : [];
+}
 
 /** Of the words a job writes, those its app shows: long enough to mean something, spacing and case aside. */
 export function wordsShown(steps: readonly JobStep[], app: string, window: readonly { name?: string; value?: string }[]): string[] {

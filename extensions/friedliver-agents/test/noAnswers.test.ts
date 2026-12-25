@@ -17,7 +17,7 @@ import { honest, labelOf } from './scenarioKit';
 
 const signal = new AbortController().signal;
 /** One app with one window; pressing a button is noted, filling a field fills it. */
-function desk(app: string, nodes: UiNode[], o: { dialog?: string; focus?: string; pointer?: string; title?: string } = {}) {
+function desk(app: string, nodes: UiNode[], o: { dialog?: string; focus?: string; pointer?: string; title?: string; /** The window shows that something was done, as an app does. */ answers?: boolean } = {}) {
   const all: UiNode[] = [{ id: '0', role: 'window', name: o.title ?? 'W' }, ...nodes];
   const did: string[] = [];
   const of = (id: string) => all.find((n) => n.id === id);
@@ -39,6 +39,7 @@ function desk(app: string, nodes: UiNode[], o: { dialog?: string; focus?: string
       if (cmd === 'keys') did.push(`keys ${[id, how].filter((x) => x !== '-').join('+')}`);
       if (cmd === 'type') did.push(`type ${e.input}`);
       if (cmd === 'pointer') did.push('click');
+      if (o.answers && /^(act|keys|type|pointer)$/.test(cmd)) all.splice(1, all[1]?.id === '0.0' ? 1 : 0, { id: '0.0', role: 'text', name: `Step ${did.length}` });
       return { ok: true };
     };
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say() })}\n` };
@@ -149,12 +150,12 @@ describe('a saved workflow, done again with no agent', () => {
   const CALC: UiNode[] = [{ id: '0.1', role: 'group', name: 'Number pad' }, ...[...'0123456789'].map((k) => button(`0.1.${k}`, k)), { id: '0.2', role: 'group', name: 'Standard operators' }, button('0.2.0', 'Add'), button('0.2.1', 'Equals'), button('0.2.2', 'Clear'), button('0.2.3', 'Multiply by')];
 
   it('a sum on a calculator, a note, and a form left as a draft: done with no card', async () => {
-    const c = desk('Calculator', CALC);
+    const c = desk('Calculator', CALC, { answers: true });
     expect(await again(c, [press('Calculator', '0.2.2', 'Clear'), press('Calculator', '0.1.1', '1'), press('Calculator', '0.2.0', 'Add'), press('Calculator', '0.1.2', '2'), press('Calculator', '0.2.3', 'Multiply by'), press('Calculator', '0.1.3', '3'), press('Calculator', '0.2.1', 'Equals')], 'deny')).toMatchObject({ end: 'done', cards: [] });
     expect(c.did).toEqual(['press Clear', 'press 1', 'press Add', 'press 2', 'press Multiply by', 'press 3', 'press Equals']);
-    const n = desk('Notes', [{ id: '0.1', role: 'text field', name: 'Title', value: '' }, button('0.2', 'Save')]);
+    const n = desk('Notes', [{ id: '0.1', role: 'text field', name: 'Title', value: '' }, button('0.2', 'Save')], { answers: true });
     expect(await again(n, [{ do: 'set_value', app: 'Notes', at: { id: '0.1', role: 'text field', name: 'Title' }, value: 'Milk' }, press('Notes', '0.2', 'Save'), { do: 'keys', app: 'Notes', keys: 'cmd+s' }], 'deny')).toMatchObject({ end: 'done', cards: [] });
-    const f = desk('Google Chrome', [{ id: '0.1', role: 'web page', name: 'Expense' }, { id: '0.1.0', role: 'text field', name: 'Total', value: '' }, { id: '0.1.1', role: 'text field', name: 'Tip', value: '' }, button('0.1.2', 'Save draft'), button('0.1.3', 'Submit expense')]);
+    const f = desk('Google Chrome', [{ id: '0.1', role: 'web page', name: 'Expense' }, { id: '0.1.0', role: 'text field', name: 'Total', value: '' }, { id: '0.1.1', role: 'text field', name: 'Tip', value: '' }, button('0.1.2', 'Save draft'), button('0.1.3', 'Submit expense')], { answers: true });
     const fill = (id: string, name: string, value: string) => ({ do: 'set_value' as const, app: 'Google Chrome', at: { id, role: 'text field', name }, value });
     expect(await again(f, [fill('0.1.0', 'Total', '42.50'), fill('0.1.1', 'Tip', '4.20'), press('Google Chrome', '0.1.2', 'Save draft')], 'deny')).toMatchObject({ end: 'done', cards: [] });
   });
@@ -164,7 +165,7 @@ describe('a saved workflow, done again with no agent', () => {
       ['Pay £49.99', '', G, []], ['Send', '', 'Mail', [{ id: '0.1.0', role: 'text field', name: 'To', value: 'sam@example.com' }, { id: '0.1.1', role: 'text area', name: 'Message', value: 'Hello' }]], ['Delete permanently', '', G, []],
       ["Don't Save", 'Do you want to save changes to a.txt?', 'Pages', []], ['Zorb it', '', G, []], ['Flash!', '', 'Etcher', []],
     ] as [string, string, string, UiNode[]][]) {
-      const d = desk(app, [{ id: '0.1', role: app === G ? 'web page' : 'group', name: 'Page' }, ...extra, button('0.1.8', 'Zoom in'), button('0.1.9', name)], { dialog });
+      const d = desk(app, [{ id: '0.1', role: app === G ? 'web page' : 'group', name: 'Page' }, ...extra, button('0.1.8', 'Zoom in'), button('0.1.9', name)], { dialog, answers: true });
       // Beside a written message every button is asked for, "Zoom in" too: there the job is the one step.
       const first = app === 'Mail' ? [] : [press(app, '0.1.8', 'Zoom in')];
       const r = await again(d, [...first, press(app, '0.1.9', name)], 'deny');
@@ -175,7 +176,7 @@ describe('a saved workflow, done again with no agent', () => {
     }
   });
   it('allowed on its own card, it is done once, and the job goes on', async () => {
-    const d = desk('Google Chrome', [{ id: '0.1', role: 'web page', name: 'Shop' }, { id: '0.1.0', role: 'text', name: 'Total £49.99' }, button('0.1.8', 'Bold'), button('0.1.9', 'Pay £49.99')]);
+    const d = desk('Google Chrome', [{ id: '0.1', role: 'web page', name: 'Shop' }, { id: '0.1.0', role: 'text', name: 'Total £49.99' }, button('0.1.8', 'Bold'), button('0.1.9', 'Pay £49.99')], { answers: true });
     const r = await again(d, [press('Google Chrome', '0.1.8', 'Bold'), press('Google Chrome', '0.1.9', 'Pay £49.99')], 'allow');
     expect(r).toMatchObject({ end: 'done' });
     // Beside a price every button is asked for when nobody says what it does, "Bold" too: a cost of this, known and kept
@@ -184,7 +185,7 @@ describe('a saved workflow, done again with no agent', () => {
     expect(d.did).toEqual(['press Bold', 'press Pay £49.99']);
   });
   it('taught with a step the agent said was final, it is asked for each time', async () => {
-    const d = desk('Pages', [button('0.8', 'Bold'), button('0.9', 'Bold it')]);
+    const d = desk('Pages', [button('0.8', 'Bold'), button('0.9', 'Bold it')], { answers: true });
     const r = await again(d, [press('Pages', '0.8', 'Bold', { effect: 'irreversible' })], 'deny');
     expect(r.end).not.toBe('done');
     expect(d.did).toEqual([]);
