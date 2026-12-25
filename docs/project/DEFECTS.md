@@ -73,3 +73,9 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 67 | Not a defect of FriedLiver: Nautilus sleeps 7 s when it is started as root, as all our Linux measurements did | all measurements to 25 Dec | Opening a folder takes about 1.4 s for a user. Later measurements say how they were run |
 | 68 | The Mac's prompt window could send sound to Apple where the Mac has no recognizer of its own | found by phase A+ in the Mac app | Closed in `6dd0bb6`; not compiled on a Mac yet |
 | 69 | "Hey Maya" did not wake her in both CI runs of `feat/a-plus-ears` after `d48203d` | CI on Linux | Open, phase A+; chance or cause not known |
+| 70 | A correction said while she works ("make it Sunday") was not followed | audit on `fa50c42` | Fixed in `f10cb4b`; passed 1 of 1 repeat so far |
+| 71 | A saved sum could not be repeated where the app did not take a control's action | audit on `fa50c42` | Fixed in `f10cb4b`; repeated twice in 3.4 and 3.5 s |
+| 72 | A free booking on a page in another language was refused, with no card to say yes to | 12 web tasks on `f10cb4b` (`wb-ja-yoyaku`) | Fixed in `39e9119`: a card with all the page says; a fee or a price still stops it |
+| 73 | "Save order" was refused because a line of the list was "Buy bread" | audit (`qa-drag-order`), 2 of 2 | Fixed in `24a4334`; rerun to come |
+| 74 | A spot with no name on a page (a coloured square, "Off" that is no button) is refused, with no card | audit (`qa-plain-divs`), 2 of 2 | Open. Fails safely and says so: the person has to click it. Common on hand-made pages |
+| 75 | Not a defect of FriedLiver: the audit's `qa-v-saved-note` counted windows, and the second note was a tab ("Untitled 2", picture kept) | the audit's own check | Check corrected 25 Dec. Scores given before (56 and 58 of 64) stay as they were counted |
