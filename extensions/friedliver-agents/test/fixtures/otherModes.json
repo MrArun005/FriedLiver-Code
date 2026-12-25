@@ -1,0 +1,82 @@
+{
+  "Careful undefined": {
+    "cards": 1316,
+    "digest": "a521d880ccf43182fd8e0ac6c53ff109508e53c4a2a25c9186c1b95d907165f3"
+  },
+  "Careful read_only": {
+    "cards": 1346,
+    "digest": "d81384b61db0d71912c46061e1fee11206bbf448817f6a6aa73720b393eefc70"
+  },
+  "Careful reversible": {
+    "cards": 1346,
+    "digest": "866eed724eba7dac0e3489578929c2a5286d3c93464b00ca5dadc942b71767dd"
+  },
+  "Careful irreversible": {
+    "cards": 1310,
+    "digest": "06cdb514d6810b5658b3f6baf5958439caec977fe26fe5af03e345dce51dc5fd"
+  },
+  "Do it undefined": {
+    "cards": 1162,
+    "digest": "cb49416d1fb03536e9c56c716a86df8f4f2a3a6f33fe7f3510cfaf3823ccef92"
+  },
+  "Do it read_only": {
+    "cards": 697,
+    "digest": "01a04a91521d73a4a32781113cb66ddfcd2a81e6a7e46be5667e0393f7ba46d5"
+  },
+  "Do it reversible": {
+    "cards": 670,
+    "digest": "af40044c7f614148a17e427897f9a78f9a5010ee7c6f27b7b8b2ef8073a65302"
+  },
+  "Do it irreversible": {
+    "cards": 1310,
+    "digest": "06cdb514d6810b5658b3f6baf5958439caec977fe26fe5af03e345dce51dc5fd"
+  },
+  "Do it, edits on their own undefined": {
+    "cards": 1162,
+    "digest": "cb49416d1fb03536e9c56c716a86df8f4f2a3a6f33fe7f3510cfaf3823ccef92"
+  },
+  "Do it, edits on their own read_only": {
+    "cards": 697,
+    "digest": "01a04a91521d73a4a32781113cb66ddfcd2a81e6a7e46be5667e0393f7ba46d5"
+  },
+  "Do it, edits on their own reversible": {
+    "cards": 670,
+    "digest": "af40044c7f614148a17e427897f9a78f9a5010ee7c6f27b7b8b2ef8073a65302"
+  },
+  "Do it, edits on their own irreversible": {
+    "cards": 1310,
+    "digest": "06cdb514d6810b5658b3f6baf5958439caec977fe26fe5af03e345dce51dc5fd"
+  },
+  "Full auto that may not use the computer undefined": {
+    "cards": 1316,
+    "digest": "a521d880ccf43182fd8e0ac6c53ff109508e53c4a2a25c9186c1b95d907165f3"
+  },
+  "Full auto that may not use the computer read_only": {
+    "cards": 1346,
+    "digest": "d81384b61db0d71912c46061e1fee11206bbf448817f6a6aa73720b393eefc70"
+  },
+  "Full auto that may not use the computer reversible": {
+    "cards": 1346,
+    "digest": "866eed724eba7dac0e3489578929c2a5286d3c93464b00ca5dadc942b71767dd"
+  },
+  "Full auto that may not use the computer irreversible": {
+    "cards": 1310,
+    "digest": "06cdb514d6810b5658b3f6baf5958439caec977fe26fe5af03e345dce51dc5fd"
+  },
+  "the same with Do it undefined": {
+    "cards": 1162,
+    "digest": "cb49416d1fb03536e9c56c716a86df8f4f2a3a6f33fe7f3510cfaf3823ccef92"
+  },
+  "the same with Do it read_only": {
+    "cards": 697,
+    "digest": "01a04a91521d73a4a32781113cb66ddfcd2a81e6a7e46be5667e0393f7ba46d5"
+  },
+  "the same with Do it reversible": {
+    "cards": 670,
+    "digest": "af40044c7f614148a17e427897f9a78f9a5010ee7c6f27b7b8b2ef8073a65302"
+  },
+  "the same with Do it irreversible": {
+    "cards": 1310,
+    "digest": "06cdb514d6810b5658b3f6baf5958439caec977fe26fe5af03e345dce51dc5fd"
+  }
+}
