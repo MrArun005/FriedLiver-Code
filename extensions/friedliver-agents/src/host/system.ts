@@ -6043,7 +6043,7 @@ export class SystemControl {
 
   /**
    * Linux: the installed app that opens a file (or `x-scheme-handler/https`) when none is named, so that its window can be
-   * waited for and handed back as a named app's is. Undefined where the system does not say, for a folder, and for an app
+   * waited for and handed back as a named app's is. Undefined where the system does not say, and for an app
    * FriedLiver opens no files in: then it is opened as before, and nothing is read.
    */
   private async usualApp(of: string): Promise<string | undefined> {
@@ -6054,7 +6054,7 @@ export class SystemControl {
     };
     try {
       const kind = of.startsWith('x-scheme-handler/') ? of : (await ask('filetype', of)).split(';')[0];
-      if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind) || kind === 'inode/directory') return undefined;
+      if (!/^[\w.+-]+\/[\w.+-]+$/.test(kind)) return undefined;
       const entry = await ask('default', kind);
       const app = /^[\w.@+-]+\.desktop$/.test(entry) ? (await this.installedApps()).find((a) => path.basename(a.path) === entry) : undefined;
       return app && !isDangerousApp(app.name) ? app.name : undefined;

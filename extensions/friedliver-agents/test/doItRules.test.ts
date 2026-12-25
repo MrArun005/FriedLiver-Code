@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { instructionsFor } from '../src/bridge/mcp';
 import { DOIT_INSTRUCTIONS } from '../src/shared/appControlMode';
 import { keysRefusal, parseKeys } from '../src/shared/system';
 
@@ -50,6 +51,21 @@ describe('a plan that opens a field with a shortcut and types in it', () => {
       await a.plan().catch(() => {});
       expect(a.typed, mode).toEqual([]);
     }
+  });
+});
+
+describe('getting on without handing the task back', () => {
+  it('the last step that was asked for is taken, and FriedLiver asks there; a refusal or a no ends it', () => {
+    expect(DOIT_INSTRUCTIONS).toMatch(/asked for something to be sent, handed in or requested at no cost, do that last step too: .*effect "irreversible"\. Where they must decide, FriedLiver asks them at that press/);
+    expect(DOIT_INSTRUCTIONS).toMatch(/unless what is there is not what they asked for \(another receiver, a price\)/);
+    expect(DOIT_INSTRUCTIONS).toMatch(/refused or they say no, that is the end of it: .* try no other way to it/);
+    // Money still stops before its last button.
+    expect(DOIT_INSTRUCTIONS).toMatch(/spends money \(fill everything in first, then stop at the last button and say the price\)/);
+  });
+  it('files are copied and moved in the file manager where there is no tool for it', () => {
+    const told = instructionsFor([{ name: 'system_open' }]);
+    expect(told).toMatch(/copy, move or rename them in the file manager/);
+    expect(told).toMatch(/what you lack, never about what was refused/);
   });
 });
 

@@ -42,7 +42,8 @@ const INSTRUCTIONS = {
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for. " +
     'When the person names an app ("KCalc"), use exactly that one; when they name a kind ("the calculator", "a spreadsheet"), pick an installed one of that kind and go on, without asking which. ' +
-    'With no file tool, write files in an editor app. ' +
+    'With no file tool, write files in an editor app, and copy, move or rename them in the file manager as a person does: open the folder with system_open, whose answer shows its window, copy there, open the other folder, paste. ' +
+    'Having no tool of your own for something is no reason to hand the task back: an app here can often do it. That is about what you lack, never about what was refused. ' +
     "Save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
