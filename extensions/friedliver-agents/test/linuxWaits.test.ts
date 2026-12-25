@@ -319,3 +319,53 @@ print(json.dumps(h.spent()))`);
     expect(spent('')).toBe(false);
   });
 });
+
+/**
+ * A plain wait of `most` seconds: how it ended, and when. `window`, `picture` and `words` are Python, of the seconds since its
+ * start (`t`); a picture is a list of what is drawn.
+ */
+const waited = (o: { most?: number; window?: string; picture?: string; words?: string; busy?: string; only?: boolean }) =>
+  py(`
+began = time.monotonic()
+def of(f): return lambda: f(time.monotonic() - began)
+h.STAYS_S, h.WAIT_LOOK_S = 0.2, 0.02
+h.drew = lambda a, b: a != b
+ended = h.changed_and_still(${o.most ?? 1.5}, of(lambda t: ${o.window ?? "(5, 'Page')"}), of(lambda t: ${o.picture ?? "['page']"}), of(lambda t: ${o.words ?? "'page'"}), of(lambda t: ${o.busy ?? 'False'}), ${o.only ? 'True' : 'False'})
+print(json.dumps({'ended': ended, 's': time.monotonic() - began}))`) as { ended: boolean; s: number };
+
+describe.runIf(python)('a wait with nothing said of what it is for', () => {
+  it('ends once the window has changed and held still', () => {
+    for (const o of [{ picture: "['page'] if t < 0.4 else ['41 boxes']" }, { window: "(5, 'Page') if t < 0.4 else (6, 'Save As')" }, { picture: "['page'] if t < 0.2 else [int(t * 50)] if t < 0.5 else ['41 boxes']" }]) {
+      const r = waited(o);
+      expect(r.ended, JSON.stringify(o)).toBe(true);
+      expect(r.s, JSON.stringify(o)).toBeGreaterThanOrEqual(0.6);
+      expect(r.s, JSON.stringify(o)).toBeLessThan(1.2);
+    }
+  });
+
+  it('takes its whole time where nothing changes, or only for a moment (a menu lights up for a key)', () => {
+    for (const o of [{}, { picture: "['File lit'] if 0.1 < t < 0.3 else ['page']" }, { picture: 'None', words: 'None' }]) {
+      const r = waited({ ...o, most: 0.9 });
+      expect(r, JSON.stringify(o)).toMatchObject({ ended: false });
+      expect(r.s).toBeGreaterThanOrEqual(0.9);
+    }
+  });
+
+  it('goes by the words where the picture never rests: a spinner turns while the page counts', () => {
+    expect(waited({ picture: '[int(t * 50)]', most: 0.9 }).ended).toBe(false);
+    const r = waited({ picture: '[int(t * 50)]', words: "'counting' if t < 0.5 else '41 boxes'", most: 3 });
+    expect(r.ended).toBe(true);
+    expect(r.s).toBeGreaterThanOrEqual(0.7);
+  });
+
+  it('goes on while a page says that it is still loading', () => {
+    const r = waited({ picture: "['page'] if t < 0.2 else ['half a page']", busy: 't < 1' });
+    expect(r.ended).toBe(true);
+    expect(r.s).toBeGreaterThanOrEqual(1);
+  });
+
+  it('ends only for another window before a step that goes to whatever has the keyboard', () => {
+    expect(waited({ only: true, picture: "['page'] if t < 0.2 else ['saved']", words: "'page' if t < 0.2 else 'saved'", most: 0.9 }).ended).toBe(false);
+    expect(waited({ only: true, window: "(5, 'Page') if t < 0.2 else (6, 'Save As')", picture: "['page'] if t < 0.2 else ['save as']" }).ended).toBe(true);
+  });
+});

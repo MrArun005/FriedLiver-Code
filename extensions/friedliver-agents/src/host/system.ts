@@ -35,7 +35,7 @@ import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, 
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
-import { cleanSites, siteFromOutline } from '../shared/doitSites';
+import { addressOf, cleanSites, plainAddress, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
 import { perfMark } from '@friedliver/main/perf';
 import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
@@ -2702,6 +2702,9 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 export const OPEN_WAIT_MS = 10_000;
 /** How long a folder's window is looked for, at most. */
 const FOLDER_MS = 2_500;
+/** After a page was opened that no window shows by a new title: when its address is looked for, and looked for again. */
+const AGAIN_MS = 900;
+const SAME_PAGE_MS = 1_200;
 /** A browser with no window yet gets this many times as long: its first start on a computer sets itself up (CI 51375172001: Chrome, over 10 s). */
 const COLD_BROWSER = 2.5;
 
@@ -2781,6 +2784,9 @@ const unlooked = (step: PlanStep | undefined): boolean => {
 };
 /** How old the read after a plan's last step may be to be told as its window now. */
 const PLAN_READ_MS = 300;
+/** What a plain wait answers that ended before its time (waitStep), and how long one is at least for that to be looked for. */
+const SETTLED = 'settled';
+const SETTLE_WAIT_MS = 1000;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
 const HANDS_FILE = 'This hands the chosen file to the website, and some sites send it at once: check that it is the right one. You decide.';
@@ -3917,7 +3923,20 @@ export class SystemControl {
             }), app.name, call.in!);
           }
           if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
-          if (p === 'linux') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal), `Opened ${real}.`));
+          if (p === 'linux') {
+            const own = await this.opensIn(real);
+            const plainOpen = async (signal: AbortSignal) => (await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal), `Opened ${real}.`);
+            if (!own) return done(`file:${real}`, real, `Open ${fileName(real)}`, plainOpen);
+            // The app the person's desktop opens it in, started as the desktop would: known by name, so its window is waited for
+            // and handed back, as when the app is named. (Five seconds passed where one was slow to come, and then the agent
+            // looked for it in two more steps.)
+            return andRead(done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
+              if (!this.openWaitMs()) return plainOpen(signal);
+              const before = await this.runningBefore(signal);
+              await this.checked(linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', own.path, real]), signal);
+              return `Opened ${real} in ${own.name}. ${await this.openedApp(own.name, own.name, before, signal, '', real)}`;
+            }), own.name, own.name);
+          }
           // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
           // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
           // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
@@ -5634,13 +5653,16 @@ export class SystemControl {
         const freshWindows = now.windows.filter((w) => !old.has(w.pid));
         // A new process first; one that was already running (the app had a window open) after a moment.
         const settled = Date.now() > end - this.openWaitMs() + 1500;
-        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
+        // Or a new window of one that was running already: it is there, so there is nothing to wait for.
+        const added = before?.windows ? now.windows.filter((w) => !there.has(w.id) && old.has(w.pid)) : [];
+        const addedApps = now.apps.filter((a) => added.some((w) => w.pid === a.pid));
+        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? runningMatch(asked, addedApps, added) ?? runningMatch(name, addedApps, added) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
         if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
         // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
         const asks = !found && about ? now.windows.find((w) => !there.has(w.id) && w.title.toLowerCase().includes(about) && begins(w.app)) : undefined;
         if (asks) found = now.apps.find((a) => a.pid === asks.pid);
-        const window = asks ?? (found && now.windows.find((w) => w.pid === found!.pid));
+        const window = asks ?? (found && (now.windows.find((w) => w.pid === found!.pid && !there.has(w.id)) ?? now.windows.find((w) => w.pid === found!.pid)));
         if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
           this.remember(asked, found);
           this.remember(name, found);
@@ -5672,6 +5694,7 @@ export class SystemControl {
     const wait = this.openWaitMs() * (cold ? COLD_BROWSER : 1);
     const start = Date.now();
     const end = start + wait;
+    let shown = false;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
       const now = await this.running(signal).catch(() => undefined);
@@ -5685,10 +5708,44 @@ export class SystemControl {
           return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
         }
       }
+      // A page that a window showed before, opened again: its title is no new one, and the whole wait passed for it. The
+      // address bar says that it is there, in two looks.
+      if (now && Date.now() - start >= (shown ? SAME_PAGE_MS : AGAIN_MS)) {
+        const at = now.windows.find((w) => (asked ? [asked, name].some((n) => appKey(n) === appKey(w.app)) : appRisk(w.app) === 'browser') && seen.has(`${w.pid} ${w.title}`));
+        const app = at && (now.apps.find((a) => a.pid === at.pid) ?? { name: at.app, pid: at.pid });
+        if (app && (await this.addressIs(app, at.id, href, signal))) {
+          if (shown) {
+            if (asked) this.remember(asked, app);
+            await this.pinFront(app, asked ?? app.name, signal);
+            return `Opened ${href} in ${name}: its window shows that address, ${quote(plain(at.title, 80))}, as a window did before (read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+          }
+          shown = true;
+        } else shown = false;
+      }
       if (Date.now() >= end) break;
       await new Promise((r) => setTimeout(r, openPollMs(start)));
     }
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(wait / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
+  }
+
+  /** Linux: the app that the person's desktop opens a file or folder in, where that is known and it may be worked in; else undefined. */
+  private async opensIn(real: string): Promise<{ name: string; path: string } | undefined> {
+    if (!this.openWaitMs()) return undefined;
+    const said = await this.ui<{ entry?: unknown }>({ file: this.deps.uiHelper!, args: ['handler', real], timeoutMs: 5_000 }, new AbortController().signal).catch(() => undefined);
+    if (typeof said?.entry !== 'string' || !/^[^/\\]{1,200}\.desktop$/.test(said.entry)) return undefined;
+    const app = (await this.installedApps()).find((a) => path.basename(a.path) === said.entry);
+    return app && !isDangerousApp(app.name) && !ownApp({ name: app.name, pid: 0 }) ? app : undefined;
+  }
+
+  /** Whether a browser's window has just this address in its address bar. */
+  private async addressIs(app: RunningApp, window: number, href: string, signal: AbortSignal): Promise<boolean> {
+    try {
+      const exec = this.uiExec(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), '120']);
+      const v = await this.ui<{ nodes?: UiNode[]; window?: unknown }>({ ...exec, env: { ...exec.env, FL_UI_WINDOW: String(window) } }, signal);
+      return addressOf(v.nodes ?? []) === plainAddress(href);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -6346,6 +6403,9 @@ export class SystemControl {
       /** The steps that showed nothing: each is told, not the last alone (shared/deeds.ts). */
       const still: number[] = [];
       const stillWords = () => (still.length ? `step${still.length > 1 ? 's' : ''} ${still.join(', ')} changed nothing FriedLiver could see` : '');
+      /** Waits that ended because what they were for had come: told, so that the agent does not take the time for passed. */
+      const early: string[] = [];
+      let settledAt = -2;
       const looked = (said: string, i: number) => {
         unmoved = /^Not confirmed\b/.test(said);
         if (unmoved) still.push(i + 1);
@@ -6372,7 +6432,20 @@ export class SystemControl {
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
         if (step.do === 'wait') {
-          const missed = await this.waitStep(app, step, signal);
+          // The wait before this one ended because the window had changed and held still: the rest of it has nothing to wait for.
+          if (!step.expect && settledAt === i - 1) {
+            settledAt = i;
+            early.push(`step ${i + 1}, another wait, was not needed`);
+            continue;
+          }
+          const next = call.steps.slice(i + 1).find((s) => s.do !== 'wait');
+          const t = Date.now();
+          const missed = await this.waitStep(app, step, signal, next?.do === 'keys' || next?.do === 'type');
+          if (missed === SETTLED) {
+            settledAt = i;
+            early.push(`the wait of step ${i + 1} ended after ${((Date.now() - t) / 1000).toFixed(1)} s of ${step.ms / 1000}, as the window had changed and held still`);
+            continue;
+          }
           if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
           continue;
         }
@@ -6461,7 +6534,7 @@ export class SystemControl {
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
       const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}\n\n${now}`;
+      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -6502,10 +6575,10 @@ export class SystemControl {
 
   /**
    * A plan's wait (skydive: "wait for the expected window, menu, field, or dialog with a bounded deadline"): with
-   * `expect`, until the window shows it or `ms` runs out ('' once it does, else what is wrong); without, `ms`. Stopped
-   * at once by `signal`.
+   * `expect`, until the window shows it or `ms` runs out ('' once it does, else what is wrong); without, `ms`, or on Linux
+   * until the window has changed and holds still (SETTLED). Stopped at once by `signal`.
    */
-  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal): Promise<string> {
+  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal, beforeInput = false): Promise<string> {
     // A Stop, Esc twice or the person taking over ends the wait, and with it the plan: what comes after is not run
     // on its own once app control resumes (as a step that was acting would be cut off: guarded).
     const halt = () => new Error(`${this.halted ?? 'Stopped.'} The plan was waiting; nothing more was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`);
@@ -6522,7 +6595,15 @@ export class SystemControl {
         both.addEventListener('abort', off, { once: true });
       });
     if (!step.expect) {
-      await pause(step.ms);
+      // Linux: the helper watches the window meanwhile. Before a key or typing, which go to whatever has the keyboard, only
+      // another window (a dialog that came up) ends the wait; whatever it cannot tell takes the whole time.
+      if (this.platform === 'linux' && step.ms >= SETTLE_WAIT_MS && !linuxWayland(this.env)) {
+        const exec = { ...this.uiExec(['settled', String(app.pid), String(step.ms), beforeInput ? 'window' : 'any']), timeoutMs: step.ms + 10_000 };
+        const said = await this.ui<{ ended?: boolean }>(exec, both).catch(() => undefined);
+        if (both.aborted) throw reason();
+        if (said?.ended === true && Date.now() < deadline) return SETTLED;
+      }
+      await pause(deadline - Date.now());
       return '';
     }
     let last = '';

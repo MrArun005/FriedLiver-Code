@@ -49,6 +49,73 @@ describe('a file opened in an app it was named', () => {
   });
 });
 
+describe.skipIf(process.platform === 'win32')('a page opened that a window shows already', () => {
+  /** Chrome shows `title` with `bar` in its address bar, before and after. */
+  async function again(bar: string, waits = 5000): Promise<{ said: string; ms: number }> {
+    const windows: Win[] = [{ id: 7, app: 'Google Chrome', pid: 50, title: 'Depot - Google Chrome' }];
+    const run = async (e: Exec) => {
+      const say = e.args[0] === 'apps' ? { apps: [{ name: 'Google Chrome', pid: 50, path: '/x' }], windows } : e.args[0] === 'read' ? { title: windows[0].title, window: '7', nodes: [{ id: '0', role: 'window', name: windows[0].title }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: bar }] } : { ok: true };
+      return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say })}\n` };
+    };
+    const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/app/bin/friedliver-ui', screenHelper: '/app/bin/friedliver-screen', uiSettleMs: 0, openWaitMs: waits, links: () => 'external', run });
+    const p = await sys.prepare({ tool: 'system_open', url: 'http://depot.example/boxes/' });
+    const t = performance.now();
+    return { said: await p.run(signal), ms: performance.now() - t };
+  }
+  it('is there when the address bar says so: its title is no new one, and ten seconds passed for it', async () => {
+    const r = await again('depot.example/boxes');
+    expect(r.said).toContain('its window shows that address, “Depot - Google Chrome”');
+    expect(r.ms).toBeGreaterThan(1000);
+    expect(r.ms).toBeLessThan(2600);
+  });
+  it('is not there while the address bar shows another one', async () => {
+    for (const bar of ['depot.example/boxes/2', 'evil.example/?depot.example/boxes', '']) expect((await again(bar, 1500)).said, bar).toContain('the page is still starting');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('a file opened with no app named', () => {
+  /** The desktop opens it in Calc (`entry`), which was running before if `was`. */
+  async function open(entry: string, was: Win[] = [], after: Win[] = [{ id: 9, app: 'LibreOffice Calc', pid: 50, title: 'parts.csv' }]) {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-open-own-'));
+    writeFileSync(path.join(dir, 'calc.desktop'), '[Desktop Entry]\nType=Application\nName=LibreOffice Calc\nExec=libreoffice --calc %U\n');
+    writeFileSync(path.join(dir, 'term.desktop'), '[Desktop Entry]\nType=Application\nName=Terminal\nExec=xterm\n');
+    const file = path.join(dir, 'parts.csv');
+    writeFileSync(file, 'a,b\n1,2\n');
+    let windows = was;
+    const launched: string[][] = [];
+    const run = async (e: Exec) => {
+      if (e.args[0] === 'launch') {
+        launched.push(e.args.slice(1));
+        windows = [...after, ...was];
+      }
+      const say = e.args[0] === 'apps' ? { apps: [...new Map(windows.map((w) => [w.pid, { name: w.app, pid: w.pid, path: '/x' }])).values()], windows } : e.args[0] === 'handler' ? { entry } : { ok: true, ready: true };
+      return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say })}\n` };
+    };
+    const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [dir], uiHelper: '/app/bin/friedliver-ui', screenHelper: '/app/bin/friedliver-screen', uiSettleMs: 0, openWaitMs: 5000, run });
+    const p = await sys.prepare({ tool: 'system_open', path: file });
+    const t = performance.now();
+    return { target: p.target, said: await p.run(signal), ms: performance.now() - t, launched, file, dir };
+  }
+  it("is opened in the desktop's own app for it, and its window waited for", async () => {
+    const r = await open('calc.desktop');
+    expect(r.launched).toEqual([['gio', 'launch', path.join(r.dir, 'calc.desktop'), r.file]]);
+    expect(r.target).toBe(`file:${r.file}`);
+    expect(r.said).toContain('in LibreOffice Calc. Opened LibreOffice Calc: its window is up (“parts.csv”)');
+  });
+  it('is there at once when an app that was running opens a new window for it', async () => {
+    const r = await open('calc.desktop', [{ id: 3, app: 'LibreOffice Calc', pid: 50, title: 'other.csv' }]);
+    expect(r.said).toContain('its window is up (“parts.csv”)');
+    expect(r.ms).toBeLessThan(900);
+  });
+  it('goes as before where the app is not known, or is one FriedLiver does not work in', async () => {
+    for (const entry of ['', 'gone.desktop', '../calc.desktop', 'term.desktop']) {
+      const r = await open(entry);
+      expect(r.launched, entry).toEqual([['xdg-open', r.file]]);
+      expect(r.said, entry).toBe(`Opened ${r.file}.`);
+    }
+  });
+});
+
 describe.runIf(process.platform === 'linux')('the Linux helper starting a file\'s own app', () => {
   const helper = path.join(__dirname, '..', 'native', 'linux', 'friedliver-linux.py');
   /** The helper's own launch, with an xdg-open that goes on running as an app does, and the windows X lists. */

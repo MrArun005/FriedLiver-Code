@@ -96,6 +96,31 @@ describe('a plan on Linux', () => {
     expect(await (await same.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [wait] })).run(same.signal)).toMatch(/^Done: all 1 steps in Calc\.\n/);
   });
 
+  it('ends a plain wait when the helper sees that the window changed and holds still, says so, and does not wait again after it', async () => {
+    const wait = (ms: number) => ({ do: 'wait' as const, ms });
+    const press = { do: 'press' as const, id: '0.1', effect: 'reversible' as const };
+    const run = async (ended: boolean | undefined, steps: object[]) => {
+      const d = desk(keys(), { answer: (cmd) => (cmd === 'settled' ? (ended === undefined ? { trusted: true, error: 'window-gone' } : { trusted: true, ok: true, ended }) : undefined) });
+      await d.read();
+      const t = Date.now();
+      const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps } as never)).run(d.signal);
+      return { said, ms: Date.now() - t, asked: d.state.runs.filter((r) => r.args[0] === 'settled').map((r) => r.args.slice(2)), pressed: d.state.pressed };
+    };
+    const ready = await run(true, [wait(9000), wait(9000), press]);
+    expect(ready.ms).toBeLessThan(1500);
+    expect(ready.said).toMatch(/^Done: all 3 steps in Calc\..* The wait of step 1 ended after 0\.\d s of 9, as the window had changed and held still; step 2, another wait, was not needed\./);
+    expect(ready.asked).toEqual([['9000', 'any']]);
+    expect(ready.pressed).toHaveLength(1);
+    // Whatever goes to what has the keyboard waits for another window, not for any change.
+    expect((await run(true, [wait(9000), { do: 'keys', keys: 'escape', effect: 'read_only' }])).asked).toEqual([['9000', 'window']]);
+    // Nothing changed, or the helper cannot tell: the whole time, as before.
+    for (const ended of [false, undefined]) {
+      const whole = await run(ended, [wait(1000), wait(1000)]);
+      expect(whole.ms, String(ended)).toBeGreaterThanOrEqual(1990);
+      expect(whole.said, String(ended)).toMatch(/^Done: all 2 steps in Calc\.\n/);
+    }
+  });
+
   it('reads the app’s next window when the plan closed the one it was in', async () => {
     const d = desk(keys(), { onPress: () => (d.state.gone = true) });
     await d.read();

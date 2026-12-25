@@ -148,6 +148,8 @@ LOOK_S = 0.03
 QUIET_S = 0.12
 SLOW_READ_S = 0.2  # a read of a window that takes longer is not made twice where its picture shows that nothing moved
 READY_LOOKS = 3
+WAIT_LOOK_S = 0.1  # how often a window is looked at while a plain wait goes on
+STAYS_S = 0.7  # how long it must have held still, changed, for the wait to end
 # A blinking text cursor is a bar no wider than this.
 CURSOR_PX = 4
 # How long an app that was just opened may take to put the keyboard in its document, and what was typed to show.
@@ -2547,6 +2549,22 @@ def launch():
     finish({'trusted': True, 'ok': True})
 
 
+def handler():
+    """Which app entry (its id, "org.gnome.Nautilus.desktop") the desktop opens a file or a folder with; '' when none is known."""
+    if len(ARGS) != 2 or not os.path.isabs(ARGS[1]):
+        usage()
+    entry = ''
+    try:
+        from gi.repository import Gio  # noqa: PLC0415
+
+        kind = Gio.File.new_for_path(ARGS[1]).query_info('standard::content-type', Gio.FileQueryInfoFlags.NONE, None).get_content_type()
+        app = Gio.AppInfo.get_default_for_type(kind, False) if kind else None
+        entry = (app.get_id() if app else '') or ''
+    except Exception:  # noqa: BLE001
+        pass
+    finish({'trusted': True, 'entry': entry})
+
+
 def held_still(read, most_s, deadline, look=None):
     """What `read` (nodes, cut short) gives once it has given the same for QUIET_S, or after `most_s`; at once for 0.
     Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one.
@@ -2591,6 +2609,52 @@ def held_still(read, most_s, deadline, look=None):
         elif looked - same_since >= QUIET_S:
             break
     return nodes, truncated
+
+
+def still_loading(front):
+    """Whether a page in a browser's window says that it is still loading (its document is "busy")."""
+    if not front or not from_chromium(front):
+        return False
+    try:
+        kinds, own = Atspi.CollectionMatchType, Atspi.StateSet.new([Atspi.StateType.BUSY, Atspi.StateType.SHOWING])
+        rule = Atspi.MatchRule.new(own, kinds.ALL, {}, kinds.ALL, [Atspi.Role.DOCUMENT_WEB], kinds.ANY, [], kinds.ALL, False)
+        return bool(front.get_collection_iface().get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 1, True))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def changed_and_still(most_s, front, look, says, busy, only_window=False):
+    """A plain wait, ended by what it waits for: True once the window is another one than at its start, or shows something
+    else, and has held still for STAYS_S; False when the time ran out before that. A change that goes away again (a menu that
+    lights up for a key) is none: what counts is how the window is once it is still, beside how it was.
+
+    `front()`: the app's front window (its number and title) now; `look()`: its picture; `says()`: what its controls say, asked
+    where the picture never rests (a spinner turns) or cannot be had. `only_window`: only another window or title counts,
+    before a step that goes to whatever has the keyboard."""
+    end = time.monotonic() + most_s
+    began, first, words = front(), look(), None if only_window else says()
+    last, still, heard, heard_at = first, time.monotonic(), words, time.monotonic()
+    here = began
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return False
+        time.sleep(min(WAIT_LOOK_S, left))
+        now, window = look(), front()
+        if window != here:
+            # What was heard was of the other one.
+            heard, heard_at = None, time.monotonic()
+        if window != here or (last is None) != (now is None) or (last and drew(last, now) is not False):
+            here, last, still = window, now, time.monotonic()
+        rests, other = now is not None and time.monotonic() - still >= STAYS_S, False
+        if rests:
+            other = not only_window and drew(first, last) is True
+        elif not only_window and time.monotonic() - heard_at >= STAYS_S:
+            # It is drawn anew all the time, or cannot be seen: twice the same words, STAYS_S apart, and it is still too.
+            again, heard_at = says(), time.monotonic()
+            rests, heard, other = again == heard, again, again != words
+        if rests and (here != began or other) and not busy():
+            return True
 
 
 def ready(pid, most_s):
@@ -2655,6 +2719,8 @@ def ui_main():
         copy_text()
     if ARGS[:1] == ['launch']:
         launch()
+    if ARGS[:1] == ['handler']:
+        handler()
     if ARGS[:1] in (['say'], ['card']):
         if WAYLAND:
             fail('wayland')
@@ -2706,6 +2772,44 @@ def ui_main():
             fail('noaccessibility')
         if not app or not front:
             fail('noaccessibility')
+
+    if cmd == 'settled':
+        if len(ARGS) != 4 or not ARGS[2].isdigit() or ARGS[3] not in ('any', 'window'):
+            usage()
+
+        def now_front():
+            _PIDS.clear()
+            c = front_window(pid)
+            return c, window_title(c) if c else ''
+
+        def controls():
+            c, called = now_front()
+            f = roots(atspi_app(pid), called, other_app_in_front(c) if c else False)[0]
+            out, waiting = [], [f] if f is not None else []
+            until = time.monotonic() + 1
+            while waiting and len(out) < 600 and time.monotonic() < until:
+                n = waiting.pop()
+                if n is f or has(n, 'SHOWING'):
+                    role = role_word(n)
+                    out.append((role, name_of(n, role), value_of(n, role) if role not in ('table', 'list', 'outline') else ''))
+                    waiting.extend(kids(n, PER_PARENT))
+            return out
+
+        def quiet(ask):
+            # The app opens and closes windows meanwhile: a look that finds none there is a look all the same.
+            try:
+                return ask()
+            except Finished:
+                sys.stdout.seek(0)
+                sys.stdout.truncate()
+                return None
+            except Exception:  # noqa: BLE001
+                return None
+
+        began = time.monotonic()
+        ended = changed_and_still(min(30000, int(ARGS[2])) / 1000, lambda: quiet(now_front), lambda: quiet(lambda: picture(front_window(pid))), lambda: quiet(controls),
+                                  lambda: quiet(lambda: still_loading(roots(atspi_app(pid), now_front()[1])[0])) is True, ARGS[3] == 'window')
+        finish({'trusted': True, 'ok': True, 'ended': ended, 'ms': round((time.monotonic() - began) * 1000)})
 
     if cmd == 'read':
         if len(ARGS) not in (6, 7) or not ARGS[4].isdigit() or not ARGS[5].isdigit():

@@ -50,6 +50,15 @@ export function siteFromOutline(nodes: readonly { role: string; name: string; va
   return undefined;
 }
 
+/** An address as an address bar shows it: without its scheme, and without a slash at its end. */
+export const plainAddress = (url: string): string => url.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '');
+
+/** The whole address in a browser window's address bar (plainAddress), or undefined. */
+export function addressOf(nodes: readonly { role: string; name: string; value?: string }[]): string | undefined {
+  const bar = nodes.find((n) => /text field|combo ?box|search field|textfield|combobox/i.test(n.role) && ADDRESS.test(n.name) && !!n.value);
+  return bar && plainAddress(bar.value!);
+}
+
 export const SITE_WORDS = "This site isn't on your list for Do it (Only on sites I allow): asked.";
 export const UNKNOWN_SITE_WORDS = "FriedLiver can't tell which site this is, and Do it is on for your sites only: asked.";
 
