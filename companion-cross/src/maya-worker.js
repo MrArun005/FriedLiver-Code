@@ -22,7 +22,7 @@ port.on('message', async ({ data }) => {
   try {
     await maya.say(data.text, {
       cancelled: () => cancelled.has(id),
-      onPiece: ({ samples, rate, last }) => port.postMessage({ kind: 'piece', id, samples, rate, last }),
+      onPiece: ({ samples, rate, last, leadMs }) => port.postMessage({ kind: 'piece', id, samples, rate, last, leadMs }),
     });
     port.postMessage({ kind: 'done', id, cancelled: cancelled.has(id) });
   } catch (e) {

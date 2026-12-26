@@ -24,7 +24,9 @@ cp "$bin" "$app/Contents/MacOS/Companion"
 cp Info.plist "$app/Contents/Info.plist"
 cp Resources/characters/*.svg "$app/Contents/Resources/characters/"
 # The powers are drawn by the same code as in the cross-platform Companion.
+cp -R ../companion-cross/src/maya-replies "$app/Contents/Resources/"
 cp ../companion-cross/src/powers.js "$app/Contents/Resources/powers.js"
+cp ../companion-cross/src/codex-chat.js "$app/Contents/Resources/codex-chat.js"
 # whisper-cli for Wake Word › Accurate Speech, when built (../companion-cross/scripts/build-whisper.sh, pinned source).
 if [ -x ../companion-cross/vendor/whisper/whisper-cli ]; then
   mkdir -p "$app/Contents/Resources/whisper"

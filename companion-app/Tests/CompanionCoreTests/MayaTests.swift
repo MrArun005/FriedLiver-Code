@@ -73,6 +73,18 @@ final class MayaTests: XCTestCase {
         XCTAssertEqual(MayaText.normalize("Run this:\n```sh\nnpm install\n```\nThen wait."), "Run this:. Then wait.")
     }
 
+    func testOpeningClause() {
+        let intro = "I've saved your changes,"
+        let tail = "and the updated report is ready for review."
+        let text = intro + " " + tail
+        XCTAssertEqual(MayaText.sentences(text), [intro, tail])
+        XCTAssertEqual(lexicon.chunks(text).first?.phonemes.last, ".")
+        XCTAssertEqual(MayaText.sentences("Done. " + text), ["Done.", text])
+        for short in ["Yes, your new report is ready for review.", "The report is ready for review, finally."] {
+            XCTAssertEqual(MayaText.sentences(short), [short])
+        }
+    }
+
     func testSentencesMatchTheJS() {
         XCTAssertEqual(MayaText.sentences("First one. Second one! Third?"), ["First one.", "Second one!", "Third?"])
         XCTAssertEqual(MayaText.sentences("A long sentence that goes on and on, with a clause here, and another clause there, then the last bit of it all."),

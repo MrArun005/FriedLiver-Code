@@ -414,12 +414,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             note("Listens while on, so it uses some battery"),
             .separator(),
             accurateSpeechItem(),
+            chatItem(),
             speakRepliesItem(),
             keepListeningItem(),
         ])
     }
 
     /// The answer said aloud ("Claude is on it.", "Stopped.", what a named agent says); on unless turned off.
+    private func chatItem() -> NSMenuItem {
+        let on = VoiceController.chatEnabled
+        let item = action("ChatGPT Answers (Codex)", help: "Send questions to signed-in Codex. Turn off for editor tasks.") { [weak self] in
+            self?.voice.stopChat()
+            UserDefaults.standard.set(!on, forKey: "codexChat")
+            self?.character?.say(on ? "Back to FriedLiver." : "Questions go to ChatGPT. Turn this off for editor tasks.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
+    }
+
     private func speakRepliesItem() -> NSMenuItem {
         let on = VoiceController.speaksReplies
         let item = action("Speak Replies", help: "Says the answer aloud, in the voice picked under Voice") { [weak self] in

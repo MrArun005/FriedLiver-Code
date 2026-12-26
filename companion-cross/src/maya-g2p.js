@@ -334,7 +334,13 @@ function sentences(text) {
   for (const p of parts.map((x) => x.trim()).filter((x) => /[A-Za-z0-9]/.test(x))) {
     // A long sentence is said clause by clause (at a comma, semicolon or colon), so its start plays sooner; a clause
     // too short to sound natural alone stays with the next.
-    if (p.length <= LONG_SENTENCE) { out.push(p); continue; }
+    if (p.length <= LONG_SENTENCE) {
+      // Give the first breath a head start, but keep short tails and lists together.
+      const intro = !out.length && p.match(/^([^,;:]{19,}[,;:]) +(.{20,})$/);
+      if (intro) out.push(intro[1], intro[2]);
+      else out.push(p);
+      continue;
+    }
     let held = '';
     const first = out.length;
     for (const clause of p.match(/[^,;:]+(?:[,;:]+|$)/g) || [p]) {
@@ -365,6 +371,9 @@ function chunks(lexicon, text) {
     }
     if (rest) out.push({ text: sentence, phonemes: rest });
   }
+  // A standalone comma-ended clause can yield NaNs with the pinned FP16
+  // model. Close the phoneme sequence without changing the visible words.
+  for (const piece of out) piece.phonemes = piece.phonemes.replace(/[,;:]$/, '.');
   return out;
 }
 

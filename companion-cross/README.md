@@ -245,3 +245,27 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
 - `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it). `test/voice-win.js` — voice on a real Windows desktop (CI runs it). `test/notes-win.js` — taking notes on a real Windows desktop (CI runs it).
+
+### Maya with ChatGPT sign-in
+
+Install the current OpenAI Codex CLI and run `codex login`. Choose ChatGPT and
+your authorized workspace. Check with `codex login status`. The native macOS
+bundle also needs Node.js 20+ and Codex on PATH (including /opt/homebrew/bin
+and /usr/local/bin). Rebuild the app after updating the source.
+
+Enable **ChatGPT Answers (Codex)** in the Companion voice menu. This sends
+typed messages and final recognized questions to Codex. It skips editor startup
+and uses the signed-in account's default model with low reasoning effort.
+Set FRIEDLIVER_MAYA_MODEL in the app environment to select another supported
+low-effort model. No API key is required. Codex plan limits, workspace controls
+and any enabled usage credits still apply. Maya will report sign-in failures
+instead of routing those questions to another provider.
+
+The panel displays incoming text and Speak Replies reads the completed answer.
+One turn runs at a time. Stop cancels the active request. Turning the option off
+clears the session and restores editor task routing with its own provider settings
+and approvals. The ephemeral thread expires after ten idle minutes. There is no
+background polling. The CLI runs in a temporary directory with a read-only
+sandbox, shell and web search disabled. Use a trusted CLI installation and
+configuration. This mode is for questions. It does not pass the open project
+or selected files to the model.

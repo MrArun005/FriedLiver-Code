@@ -1,0 +1,11 @@
+{
+  "i'm listening": "listening.wav",
+  "i'm on it": "working.wav",
+  "should i go ahead?": "permission.wav",
+  "all done": "done.wav",
+  "that didn't work. want me to try again?": "retry.wav",
+  "okay, i've stopped": "stopped.wav",
+  "on it": "working.wav",
+  "stopped": "stopped.wav",
+  "done": "done.wav"
+}

@@ -1463,3 +1463,6 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   // The page itself (island.html): hover, focus, Escape, drafts, waiting requests, duplicate sends.
   require('./island-renderer.js');
 }
+require('./quick-replies.js');
+require('./maya-stream.js').catch((err) => { console.error(err); process.exitCode = 1; });
+require('./codex-chat.js');

@@ -138,6 +138,8 @@ class Maya {
     this.checked = false;
     this.idle = null;
     this.queue = Promise.resolve();
+    // Per voice, at most 16 four-second mono clips (under 6 MiB). Never written to disk.
+    this.recent = new Map();
   }
 
   /** Ready to speak, or why not (in plain words). */
@@ -159,7 +161,9 @@ class Maya {
     // 420 MB after a reply where the defaults held about 720 MB, at much the same speed after the first sentence.
     const opts = { executionProviders: ['cpu'], graphOptimizationLevel: 'basic', enableCpuMemArena: false };
     // At most 6 threads: on that laptop all 14 (efficiency cores too) made a reply in 0.83 of its playing time, 6 in 0.68.
-    opts.intraOpNumThreads = this.threads > 0 ? this.threads : Math.min(6, os.cpus().length);
+    // Leave room for playback and the editor on small Linux CPU quotas.
+    const cores = os.availableParallelism();
+    opts.intraOpNumThreads = this.threads > 0 ? this.threads : process.platform === 'linux' && cores <= 3 ? 1 : Math.min(6, cores);
     // A file that does not match its checksum is the error to report, even when loading it failed too.
     const { session, failed } = await ort.InferenceSession.create(f.model, opts).then((s) => ({ session: s }), (e) => ({ failed: e }));
     if (checks) {
@@ -180,6 +184,7 @@ class Maya {
   }
   unload() {
     clearTimeout(this.idle);
+    this.recent.clear();
     const s = this.session;
     this.session = null;
     this.voice = null;
@@ -205,14 +210,30 @@ class Maya {
    */
   say(text, { onPiece, cancelled = () => false, speed = 1 } = {}) {
     const run = async () => {
+      if (cancelled()) return;
       await this.load();
       const pieces = g2p.chunks(this.lexicon, text);
       for (let i = 0; i < pieces.length; i++) {
         if (cancelled()) return;
-        const samples = await this.sound(pieces[i].phonemes, speed);
+        const key = speed + ':' + pieces[i].phonemes;
+        const hit = this.recent.get(key);
+        const start = performance.now();
+        const samples = hit || await this.sound(pieces[i].phonemes, speed);
         this.touch();
         if (cancelled()) return;
-        onPiece?.({ samples, rate: RATE, text: pieces[i].text, last: i === pieces.length - 1 });
+        if (!samples.length || !samples.every(Number.isFinite)) throw new Error('Maya returned invalid audio');
+        if (samples.length <= 4 * RATE) {
+          this.recent.delete(key);
+          if (this.recent.size >= 16) this.recent.delete(this.recent.keys().next().value);
+          this.recent.set(key, samples);
+        }
+        const next = pieces[i + 1];
+        let leadMs = 0;
+        if (!i && !hit && next && !this.recent.has(speed + ':' + next.phonemes)) {
+          const estimate = (performance.now() - start) * next.phonemes.length / pieces[i].phonemes.length;
+          leadMs = Math.max(0, Math.min(2300, estimate - samples.length * 1000 / RATE));
+        }
+        onPiece?.({ samples: samples.slice(), rate: RATE, text: pieces[i].text, last: !next, leadMs });
       }
     };
     const next = this.queue.then(run, run);

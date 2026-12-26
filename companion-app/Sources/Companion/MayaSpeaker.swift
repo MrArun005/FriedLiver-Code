@@ -19,6 +19,8 @@ final class MayaSpeaker {
     private let work = DispatchQueue(label: "maya.voice", qos: .userInitiated)
     /// Bumped by every stop and every new reply: a piece made for an older reply is dropped, not played.
     private var generation = 0
+    // A new model gets a new cache. In-flight work can only write to its original cache.
+    private var recent = NSCache<NSString, AVAudioPCMBuffer>()
     /// Guards everything that changes here, and the node: checked and scheduled, or stopped, in one go.
     private let lock = NSLock()
     /// The reply being said: what has played of it (`heard`: any piece at all), and who waits for its end.
@@ -52,6 +54,9 @@ final class MayaSpeaker {
         lock.lock(); defer { lock.unlock() }
         voice = floats
         lexicon = lex
+        recent = NSCache()
+        recent.countLimit = 16
+        recent.totalCostLimit = 6 * 1024 * 1024
         self.model = model
     }
 
@@ -70,6 +75,7 @@ final class MayaSpeaker {
     func unload() {
         stop()
         lock.lock(); defer { lock.unlock() }
+        recent = NSCache()
         model = nil
         lexicon = nil
         voice = []
@@ -101,11 +107,33 @@ final class MayaSpeaker {
         if engine.isRunning { engine.pause() }
     }
 
+    // The shared recordings include a quiet cue where appropriate.
+    private lazy var recordings: [String: AVAudioPCMBuffer] = {
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("maya-replies"),
+              let data = try? Data(contentsOf: dir.appendingPathComponent("index.json")),
+              let index = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        var buffers = [String: AVAudioPCMBuffer]()
+        for name in Set(index.values) {
+            guard let file = try? AVAudioFile(forReading: dir.appendingPathComponent(name)),
+                  file.processingFormat == self.format, file.length > 0, file.length < 240000,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(file.length)) else { continue }
+            do {
+                try file.read(into: buffer)
+                if buffer.frameLength == buffer.frameCapacity { buffers[name] = buffer }
+            } catch { continue }
+        }
+        return index.compactMapValues { buffers[$0] }
+    }()
+
     /// Says text. On the main thread, once, when the reply is over: onFinish, or onFailed when none of it was heard (no
     /// piece could be made, or the sound output changed first); neither after stop(). False when Maya is not ready or the
     /// sound does not start, so the caller speaks with the Mac's voice instead.
     func speak(_ text: String, onFinish: (() -> Void)?, onFailed: @escaping () -> Void) -> Bool {
-        guard ready, let lexicon, let model else { return false }
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "[.!]+$", with: "", options: .regularExpression)
+        let recording = recordings[key]
+        guard recording != nil || ready else { return false }
         let voice = self.voice
         lock.lock(); defer { lock.unlock() }
         silence()
@@ -117,15 +145,31 @@ final class MayaSpeaker {
         self.onFinish = onFinish
         self.onFailed = onFailed
         let g = generation
+        if let recording {
+            // The lock is held here. Schedule directly to avoid reacquiring it.
+            enqueue(recording, g)
+            _ = playback.finishedMaking()
+            return true
+        }
+        guard let lexicon, let model else { silence(); return false }
+        let cache = recent
         work.async { [weak self] in
             for piece in lexicon.chunks(text) {
                 guard let self, self.current(g) else { return }
+                let key = piece.phonemes as NSString
+                if let cached = cache.object(forKey: key) {
+                    self.schedule(cached, g)
+                    continue
+                }
                 let ids = MayaTokens.ids(piece.phonemes)
                 guard let samples = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1),
-                      !samples.isEmpty,
-                      let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
+                      !samples.isEmpty, samples.allSatisfy(\.isFinite),
+                      let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(samples.count)) else { break }
                 buffer.frameLength = AVAudioFrameCount(samples.count)
                 samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+                if samples.count <= 4 * MayaFiles.rate && self.current(g) {
+                    cache.setObject(buffer, forKey: key, cost: samples.count * MemoryLayout<Float>.stride)
+                }
                 self.schedule(buffer, g)
             }
             DispatchQueue.main.async { [weak self] in self?.step(g, played: false) }
@@ -138,6 +182,10 @@ final class MayaSpeaker {
     private func schedule(_ buffer: AVAudioPCMBuffer, _ g: Int) {
         lock.lock(); defer { lock.unlock() }
         guard g == generation else { return }
+        enqueue(buffer, g)
+    }
+
+    private func enqueue(_ buffer: AVAudioPCMBuffer, _ g: Int) {
         playback.scheduled()
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.step(g, played: true) }

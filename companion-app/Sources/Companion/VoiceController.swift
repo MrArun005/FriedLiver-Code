@@ -15,6 +15,35 @@ final class VoiceController {
     private let listener = VoiceListener()
     /// The connection to the editor; taking notes uses it too, so the editor's answers come back on one line.
     let link = VoiceLinkClient()
+    private let chat = CodexChat()
+    private var direct = false
+    static var chatEnabled: Bool { UserDefaults.standard.bool(forKey: "codexChat") }
+
+    @discardableResult
+    func stopChat() -> Bool {
+        let active = chat.busy
+        chat.stop()
+        if active { replied(.stopped) }
+        return active
+    }
+
+    private func askChat(_ text: String) -> Bool {
+        if chat.busy { say("Please wait for my answer or stop it first."); return false }
+        chat.event = { [weak self] kind, line in
+            guard let self else { return }
+            switch kind {
+            case "delta": self.panel.setStatus(line)
+            case "said":
+                self.replied(.done)
+                self.replied(.said(agent: "Codex", text: line))
+            default: self.replied(.error(line))
+            }
+        }
+        guard chat.ask(text) else { return false }
+        panel.setTranscript(text)
+        replied(.started(agent: "Codex", text: text))
+        return true
+    }
     /// An answer about notes: true when the notes took it.
     var onNotesReply: (VoiceReply) -> Bool = { _ in false }
     /// "Take notes", "stop taking notes", "notes so far", said into the mic.
@@ -190,7 +219,8 @@ final class VoiceController {
         followUp = false
         if let why = busy() { return say(why) }
         // No FriedLiver window listens: start it hidden; what is said meanwhile goes once it listens.
-        guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
+        direct = Self.chatEnabled
+        guard direct || link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
         sent = []
         words = ""
@@ -224,6 +254,7 @@ final class VoiceController {
     }
 
     private var talkingTo: String {
+        if direct { return "Talking to ChatGPT" }
         if link.isStarting { return "Starting FriedLiver…" }
         return link.workspace.map { $0.isEmpty ? "Talking to FriedLiver" : "Talking to FriedLiver · \($0)" } ?? ""
     }
@@ -294,11 +325,12 @@ final class VoiceController {
             guard accepted else { return } // held: not sent, and it does not keep the conversation on
             if !text.isEmpty { extendTalk() }
         }
-        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to, front: front) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
+        if !direct { link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to, front: front) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to)) }
         seq += 1
         if final {
             let wasFollowUp = followUp
             stopListening()
+            if direct && Self.chatEnabled && !text.isEmpty { _ = askChat(text) }
             if text.isEmpty, wasFollowUp {
                 talkUntil = .distantPast // nothing more: the conversation is over
                 return panel.hide()
@@ -333,6 +365,7 @@ final class VoiceController {
             finish()
         case .stop:
             recent("session: stop")
+            if stopChat() { speaker.stop(); return }
             speaker.stop()
             guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
             link.send(VoiceWire.stop())
@@ -346,6 +379,7 @@ final class VoiceController {
     /// nothing listens again by itself. What was said or typed while FriedLiver starts is dropped, so it never starts a
     /// request after the stop. Nothing is approved or undone by it.
     func stopAll() {
+        stopChat()
         stoppedAt = Date()
         recent("orb: stop")
         speaker.stop()
@@ -396,6 +430,7 @@ final class VoiceController {
     /// the line is written to FriedLiver (after it starts, when it was not open); false when it was not, and it says so
     /// ("Not sent…"), unless a stop dropped it on purpose. Whoever typed it keeps the words until then.
     func type(_ text: String, done: @escaping (Bool) -> Void = { _ in }) {
+        if Self.chatEnabled { return done(askChat(text)) }
         guard link.connect() || link.startEditor() else {
             problem("Not sent: install FriedLiver first. I pass what you type to its agents.")
             return done(false)
@@ -494,7 +529,13 @@ final class VoiceController {
             link.send(VoiceWire.cancel(utterance: id))
             stopListening()
         }
-        speaker.speak(words, mayAsk: false) { [weak self] in self?.spoke() }
+        let spoken: String
+        if case .started = reply, speaker.choice == .maya {
+            spoken = "On it."
+        } else {
+            spoken = words
+        }
+        speaker.speak(spoken, mayAsk: false) { [weak self] in self?.spoke() }
     }
 
     private func replied(_ reply: VoiceReply) {

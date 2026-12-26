@@ -236,7 +236,20 @@ public enum MayaText {
         var out: [String] = []
         for p in parts.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
         where p.range(of: "[A-Za-z0-9]", options: .regularExpression) != nil {
-            if p.utf16.count <= longSentence { out.append(p); continue }
+            if p.utf16.count <= longSentence {
+                // Match the first-breath rule in maya-g2p.js.
+                if out.isEmpty, let cut = p.firstIndex(where: { ",;:".contains($0) }),
+                   p[...cut].utf16.count >= 20, p[p.index(after: cut)...].first == " " {
+                    let tail = p[p.index(after: cut)...].drop(while: { $0 == " " })
+                    if tail.utf16.count >= 20 {
+                        out.append(String(p[...cut]))
+                        out.append(String(tail))
+                        continue
+                    }
+                }
+                out.append(p)
+                continue
+            }
             var held = ""
             let first = out.count
             let clauses = all(p, #"[^,;:]+(?:[,;:]+|$)"#)
