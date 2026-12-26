@@ -70,6 +70,7 @@ Updated 2026-12-25, 09:55 IST. Facts are measured unless marked *estimate*. Rule
 
 A+, B and C run at the same time, each with its own agent and worktree; they are integrated one after another.
 The details are in [APP-CONTROL-PLAN.md](../APP-CONTROL-PLAN.md).
+What still separates FriedLiver from Skydive, in order: [SKYDIVE-GAPS.md](SKYDIVE-GAPS.md).
 
 ## Waits for the owner
 
