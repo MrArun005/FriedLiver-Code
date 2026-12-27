@@ -1,3 +1,4 @@
+import { deletionControls, checkDeletionLabel } from './mayaDeletion';
 // Level 1 system control (docs/SYSTEM-CONTROL.md): the fixed OS actions behind the system_* tools,
 // on macOS and Windows. Every program runs from a fixed absolute path with an argv array (never a
 // shell, never a PATH lookup), and scripts are fixed text: an agent's strings reach osascript only as
@@ -3324,6 +3325,10 @@ export class SystemControl {
         // FriedLiver's own notes on this window, as this card is worked out from them (unchangedBy).
         const memo = this.uiMemo(app, call.id);
         const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const receipt = verifiedReads.get(call);
+        if (receipt && (call.action === 'press' || call.action === 'select')) {
+          checkDeletionLabel(receipt.expectedDeletion, plain(c.name ?? '', 120));
+        }
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
@@ -3703,6 +3708,7 @@ export class SystemControl {
         obs = `observation ${observation}`;
         if (receipt) {
           receipt.observation = observation;
+          receipt.deletions = deletionControls(nodes);
           if (before) receipt.unchanged = sameWindow(before, { title, nodes });
         }
       }
@@ -4845,13 +4851,16 @@ export class SystemControl {
     const steady = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, true)).join('\n')}`;
     const run = (signal: AbortSignal, hooks?: RunHooks): Promise<string> => this.planApp.run({ asked: call.app, app, at: Date.now() }, () => steps(signal, hooks));
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
+      // Reuse this authorized final read. A second read would compare the result to itself.
+      const receipt = verifiedReads.get(call);
+      const windowNow = () => this.windowNow(app, signal, receipt);
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
-        if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await windowNow()}`;
         if (step.do === 'wait') {
           const missed = await this.waitStep(app, step, signal);
-          if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
+          if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await windowNow()}`;
           continue;
         }
         let p: Prepared;
@@ -4866,7 +4875,7 @@ export class SystemControl {
           }
         } catch (err) {
           const late = i > 0 && /not there any more/.test(String(err)) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
-          if (!late) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          if (!late) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await windowNow()}`;
           p = late;
         }
         if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);
@@ -4875,9 +4884,9 @@ export class SystemControl {
         // step looks again with its app in front and types only into the field on the card.
         const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus');
         const loose = !!was && was.steady !== undefined && was.steady === p.steady && was.text !== p.text;
-        if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
+        if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await windowNow()}`;
         // It would now replace words that were not there when it was approved.
-        if (p.overwrite && !overwrite) return `${stop(`${p.text} would now replace text already in the document. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (p.overwrite && !overwrite) return `${stop(`${p.text} would now replace text already in the document. Ask for it on its own.`)}\n\n${await windowNow()}`;
         // A step that was not on the card, and would be asked for on its own in this mode, is not done unseen.
         if (!was && p.risk && asksEveryTime(mode, p.risk) && worse(p.risk, risk) !== risk) return stop(`${p.text} was not on the card and is asked for on its own: ask for it.`);
         try {
@@ -4885,15 +4894,16 @@ export class SystemControl {
           const between = i < call.steps.length - 1;
           await p.run(signal, { ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
         } catch (err) {
-          if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await windowNow()}`;
           throw err;
         }
         if (step.expect) {
           const failed = await this.check(app, step.expect, signal);
-          if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
+          if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await windowNow()}`;
         }
       }
-      return `Done: all ${call.steps.length} steps in ${app.name}.\n\n${await this.windowNow(app, signal)}`;
+      if (receipt) receipt.planCompleted = true;
+      return `Done: all ${call.steps.length} steps in ${app.name}.\n\n${await windowNow()}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -5003,9 +5013,9 @@ export class SystemControl {
   }
 
   /** The window as it is now, framed as content, for a plan's result (empty if it cannot be read). */
-  private async windowNow(app: RunningApp, signal: AbortSignal): Promise<string> {
+  private async windowNow(app: RunningApp, signal: AbortSignal, receipt?: ReadReceipt): Promise<string> {
     try {
-      return `${app.name}'s window now:\n\n${await this.readWindow(app, undefined, false, signal)}`;
+      return `${app.name}'s window now:\n\n${await this.readWindow(app, undefined, false, signal, 0, false, receipt)}`;
     } catch (err) {
       return `${app.name}'s window could not be read (${plain(err instanceof Error ? err.message : String(err), 200)}).`;
     }

@@ -2793,6 +2793,7 @@ export class Controller {
       return !this.accounts.savedSetup('codex') && (!config.command || config.command === 'codex-acp') && !config.args.length && await chatGPTLogin();
     };
     const assistant = new MayaSession({
+      timing: perfOn ? event => perfMark('maya:stage', event) : undefined,
       quick: {
         create: async () => (await this.core.createChat('codex', {
           title: 'Maya shortcuts', approval: 'ask', likeAPerson: true, noFolder: true, deferSession: true,

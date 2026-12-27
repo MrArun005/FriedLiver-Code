@@ -5,5 +5,8 @@ export interface ReadReceipt {
   observation?: string;
   unchanged?: boolean;
   empty?: boolean;
+  planCompleted?: boolean;
+  deletions?: import('./mayaDeletion').Deletion[];
+  expectedDeletion?: string;
 }
 export const verifiedReads = new WeakMap<BridgeCall, ReadReceipt>();
