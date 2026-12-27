@@ -1,3 +1,4 @@
+import { modelProblem } from '../shared/modelProblem';
 import { traceRequest, type MayaTiming } from './mayaTiming';
 import { deletionTarget, type Deletion } from './mayaDeletion';
 import { verifiedReads, type ReadReceipt } from './verifiedRead';
@@ -8,6 +9,8 @@ import type { BridgeCall } from '../bridge/protocol';
 import { isSpokenYes, type VoiceOut } from '../shared/voice';
 
 export const SIGN_IN = 'Sign in again with codex login, choose ChatGPT, then repeat your request. Nothing will be retried automatically.';
+const authFailure = /unauthorized|invalid_grant|(?:refresh|access) token|sign in again|not authenticated|authentication required|401\b/i;
+const MODEL_UNAVAILABLE = 'Choose an available model in the Maya Assistant chat in FriedLiver, then repeat your request. Nothing was retried.';
 export type Invoke = (call: BridgeCall, signal: AbortSignal) => Promise<string>;
 export type Guard = (call: BridgeCall, signal: AbortSignal, invoke: Invoke) => Promise<string>;
 
@@ -139,6 +142,7 @@ function localAnswer(t: string): string | undefined {
 
 interface SessionDeps {
   timing?: MayaTiming;
+  modelReady?(id: string): Promise<boolean>;
   quick?: {
     create(): Promise<string>;
     invoke(id: string, call: BridgeCall, signal: AbortSignal): Promise<string>;
@@ -161,6 +165,7 @@ export class MayaSession {
   // A late tool call after Stop must never fall through to the ordinary chat gateway.
   private readonly owned = new Set<string>();
   private id?: string;
+  private needsBrief = true;
   private used = 0;
   private epoch = 0;
   private revision = 0;
@@ -284,9 +289,20 @@ export class MayaSession {
         const id = fresh ? await this.deps.create() : this.id!;
         this.owned.add(id);
         if (epoch !== this.epoch) return;
+        this.id = id;
+        if (fresh) this.needsBrief = true;
+        if (!this.turn && this.deps.modelReady) {
+          const ready = await this.deps.modelReady(id);
+          if (epoch !== this.epoch) return;
+          if (!ready) {
+            this.used = Date.now();
+            trace?.mark('finished');
+            this.deps.reply({ type: 'error', message: MODEL_UNAVAILABLE });
+            return;
+          }
+        }
         this.trace = trace;
         trace?.mark('ready');
-        this.id = id;
         const guide = teaching.test(text.trim().replace(/’/g, "'"));
         const continuing = !!this.turn;
         if (!this.turn) this.turn = new ScreenTurn(guide, text);
@@ -295,7 +311,7 @@ export class MayaSession {
           if (guide) this.turn.guide = true;
         }
         const revision = ++this.revision;
-        const prompt = [fresh ? brief : '', front ? 'Previous foreground app: ' + front : '',
+        const prompt = [this.needsBrief ? brief : '', front ? 'Previous foreground app: ' + front : '',
           guide ? 'Guidance only. Do not change the app.' : '', 'User request: ' + text].filter(Boolean).join('\n');
         trace?.mark('prompt');
         let done: Promise<void>;
@@ -306,6 +322,7 @@ export class MayaSession {
         } else {
           this.deps.reply({ type: 'started', agent: 'Maya Assistant', text });
           done = this.deps.send(id, prompt);
+          this.needsBrief = false;
         }
         const finish = (failure?: unknown) => {
           trace?.mark('finished');
@@ -313,12 +330,18 @@ export class MayaSession {
           this.trace = undefined;
           const answer = this.deps.last(id).trim();
           const error = String(failure ?? this.deps.failure?.(id) ?? "");
-          const auth = /unauthorized|invalid_grant|(?:refresh|access) token|sign in again|not authenticated|401\b/i.test(error);
+          const auth = authFailure.test(error);
           const uncertain = this.turn?.unverified;
           this.turn?.controller.abort();
           this.turn = undefined;
           this.used = Date.now();
-          if (error || !answer) {
+          // ACP can return a subscription refusal as a normal reply. Keep the chat so a
+          // model selected on its error card is used when the person explicitly tries again.
+          const problem = modelProblem(error) || (/^(?:Warning: Model metadata|\{.*"error"|The ')/i.test(answer) && modelProblem(answer));
+          if (problem || /can't (?:run|use) the model/i.test(error)) {
+            this.needsBrief = true;
+            this.deps.reply({ type: 'error', message: problem && problem.outdated ? 'Update Codex in FriedLiver, then repeat your request.' : MODEL_UNAVAILABLE });
+          } else if (error || !answer) {
             this.id = undefined;
             this.deps.reply({ type: 'error', message: auth ? SIGN_IN : 'Maya could not complete the request. Check Codex ACP and the editor chat.' });
           } else {
@@ -330,7 +353,8 @@ export class MayaSession {
       } catch (e) {
         if (epoch !== this.epoch) return;
         await this.stop(false);
-        this.deps.reply({ type: 'error', message: e instanceof Error && [SIGN_IN, 'Enable App Control in FriedLiver to use Maya Assistant.'].includes(e.message) ? e.message : 'Check that Codex ACP is installed and signed in.' });
+        trace?.mark('finished');
+        this.deps.reply({ type: 'error', message: authFailure.test(String(e)) ? SIGN_IN : e instanceof Error && [SIGN_IN, 'Enable App Control in FriedLiver to use Maya Assistant.'].includes(e.message) ? e.message : 'Check that Codex ACP is installed and signed in.' });
       }
     };
     this.pending = this.pending.then(next, next).finally(() => { if (epoch === this.epoch) this.queued--; });

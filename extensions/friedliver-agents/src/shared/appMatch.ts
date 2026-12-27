@@ -58,7 +58,7 @@ const SAME_APP: readonly (readonly string[])[] = [
   ['fileexplorer', 'explorer', 'windowsexplorer'],
   ['vlc', 'vlcmediaplayer'],
   ['sublimetext', 'sublime', 'sublimetext3', 'sublimetext4'],
-  ['firefox', 'firefoxbrowser'],
+  ['firefox', 'firefoxbrowser', 'firefoxwebbrowser', 'firefoxesr', 'mozillafirefox', 'mozillafirefoxesr'],
   ['intellijidea', 'idea64', 'intellij'],
   ['androidstudio', 'studio64'],
   ['photoshop', 'adobephotoshop'],

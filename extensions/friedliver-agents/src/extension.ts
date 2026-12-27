@@ -2802,9 +2802,10 @@ export class Controller {
         front: async (id, signal) => frontApp(await this.core.bridgeCall(id, { tool: 'system_apps' }, signal)),
       },
       signedIn,
+      modelReady: id => this.core.mayaModelReady(id),
       enabled: () => this.appControlOn(),
       create: async () => {
-        const chat = await this.core.createChat('codex', { noFolder: true, title: 'Maya Assistant', approval: 'ask', likeAPerson: true, messageFollows: true });
+        const chat = await this.core.createChat('codex', { noFolder: true, title: 'Maya Assistant', approval: 'ask', likeAPerson: true, messageFollows: true, deferSession: true });
         return chat.id;
       },
       available: id => {

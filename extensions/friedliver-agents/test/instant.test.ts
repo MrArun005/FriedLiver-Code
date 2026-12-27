@@ -481,3 +481,7 @@ it.each([
   expect(instantCall(command, 'chrome.exe')?.call).toMatchObject({ keys: other });
   expect(instantCall(command, 'Terminal')).toBeUndefined();
 });
+
+it.each(['Firefox ESR', 'firefox-esr', 'Firefox Web Browser', 'Mozilla Firefox'])('recognizes %s as a browser for navigation', name => {
+  expect(instantCall({ kind: 'browser', action: 'back' }, name)?.call).toEqual({ tool: 'system_ui_keys', app: name, keys: 'alt+left' });
+});

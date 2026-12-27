@@ -388,3 +388,11 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     expect(SHELL_APPS.win.openwith).toBe('OpenWith');
   });
 });
+
+it('resolves Firefox ESR with an exact-name preference and no guess between editions', () => {
+  expect(matchApp('Firefox', apps('Firefox ESR'))).toMatchObject({ kind: 'one', app: { name: 'Firefox ESR' } });
+  expect(matchApp('Firefox', apps('Firefox ESR', 'Firefox'))).toMatchObject({ kind: 'one', app: { name: 'Firefox' } });
+  expect(matchApp('Firefox', apps('Firefox ESR', 'Firefox Web Browser')).kind).toBe('several');
+  expect(appKind('firefox-esr')).toBe('browser');
+  expect(nameScore('Firefox', 'Firefox Password Manager')).toBe(0);
+});

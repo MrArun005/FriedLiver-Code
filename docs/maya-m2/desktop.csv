@@ -1,0 +1,44 @@
+task,result,seconds,steps,note
+read the taskbar and tray,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+click Start on the taskbar by screen point,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"right-click a taskbar button, read its menu",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+the tray and clock by screen point,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+Start search (the Windows key): find Notepad and open it,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"open the notification centre (Win+N), read it, close it",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"maximise a window with Win+Up, put it back with Win+Down, snap it with Win+Left",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+Win+E opens File Explorer; Win+D shows the desktop and brings the windows back,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+Win+Shift+S starts a screen snip (closed again with Escape),skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+Win+L (lock) is caution; Win+V (clipboard history) and Win+R (Run) are refused,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"add a virtual desktop, switch away and back (Win+Ctrl+D, Win+Ctrl+Left/Right)",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"move a window to another desktop (Task View, the window's menu)",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"open, switch between and quit apps",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+move a window by its title bar,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+minimise a window and bring it back,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+tile a window to the left half,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"new folder, named",skipped,0,0,skipped on Linux CI: no file manager
+rename a file,skipped,0,0,skipped on Linux CI: no file manager
+move a file into another folder (cut and paste),skipped,0,0,skipped on Linux CI: no file manager
+compress a file to a zip,skipped,0,0,skipped on Linux CI: no file manager
+move to the Trash / Recycle Bin is caution,skipped,0,0,skipped on Linux CI: no file manager
+drag a file from Finder/Explorer into a mail-like page (Attach files),skipped,0,0,skipped on Linux CI: no file manager
+"upload a file through a page (Choose file, the Open dialog, Send)",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+hover for a tooltip,skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"read and click a canvas-only button by OCR; a canvas ""Pay"" is money",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"read a notification the test posts, then dismiss it",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+click a notification (it opens what posted it),skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+dark mode on and back (ordinary inside Settings),skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"a security setting (FileVault / BitLocker, firewall) is caution",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+full screen and back (View ▸ Enter Full Screen / F11),skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"preview a file (the preview pane, Alt+P) and close it",skipped,0,0,skipped on Linux CI: no file manager
+find and replace all (Replace All runs; its card says what it risks),skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"tabs: open one, switch back, close it (closing asked)",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"print: the print dialog opens, Print is read (not pressed), Cancel closes it",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+"log out, restart and shut down are caution (read in the menu, never pressed)",skipped,0,0,skipped on Linux CI: no Linux counterpart in this suite yet
+see the whole screen (every display),works,0.0699402500000001,1,1 display(s); scale 1; not excluded
+a screen point lands on the right thing (coordinates and scale),works,8.498847711999998,2,"Move the pointer to an unnamed area in Mousepad at (960, 540) on display 1; the pointer read back at (960, 540)"
+"a spoken ""click"" clicks what is under the pointer, once",works,10.58721863,5,"Done: Click button “Count me” in Firefox ESR under the pointer at (548, 282) on display 1. (twice: the button counted 1, then 2)"
+"select all, copy, paste, undo",works,7.230130503000001,10,
+find text (the find bar),works,6.0366691700000015,6,find field filled
+"right-click in a document, read the context menu",works,9.720210211999998,4,"Undo, Redo, Cut, Copy, Paste, Delete Selection, Delete Line, Select All"
+"zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)",works,7.444093712000002,3,"zoom?from=1280&to=1173, then zoom?from=1173&to=1280"
+a password field is refused under a screen point,works,14.054199547999996,0,

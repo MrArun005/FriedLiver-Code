@@ -395,7 +395,7 @@ export type UiAction = (typeof UI_ACTIONS)[number];
  * Browsers show any site, so "always allow Safari" would be "always allow every site": each use in
  * one is asked for (the plan's per-site rule comes with reading the page's address, later).
  */
-const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview',
+const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'firefox esr', 'firefox-esr', 'firefoxesr', 'firefox browser', 'firefox web browser', 'mozilla firefox', 'mozilla firefox esr', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview',
   // Windows process names (system_apps there).
   'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium']);
 export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.(app|exe)$/i, '').trim().toLowerCase());

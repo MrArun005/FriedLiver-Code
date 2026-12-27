@@ -1,0 +1,55 @@
+fixture,app,command,passed,dispatch_ms,before_path,before_y,before_ratio,before_focused,after_path,after_y,after_ratio,after_focused
+scripted-baseline,Firefox ESR,scroll down,True,804,/second,0,1,True,/second,849,1,True
+scripted-baseline,Firefox ESR,again,True,445,/second,849,1,True,/second,1698,1,True
+scripted-baseline,Firefox ESR,scroll up,True,975,/second,1698,1,True,/second,849,1,True
+scripted-baseline,Firefox ESR,scroll down a little,True,337,/second,849,1,True,/second,906,1,True
+scripted-baseline,Firefox ESR,zoom in,True,423,/second,906,1,True,/second,906,1.0909090909090908,True
+scripted-baseline,Firefox ESR,reset zoom,True,317,/second,906,1.0909090909090908,True,/second,906,1,True
+scripted-baseline,Firefox ESR,go back one page,False,2,/second,906,1,True,/second,906,1,True
+scripted-baseline,Firefox ESR,go forward one page,False,1,/second,906,1,True,/second,906,1,True
+scripted-baseline,Firefox ESR,focus the address bar,False,1,/second,906,1,True,/second,906,1,True
+scripted-baseline,Firefox,scroll down,False,124,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,again,False,3,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,scroll up,False,46,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,scroll down a little,False,204,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,zoom in,False,64,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,reset zoom,False,58,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,go back one page,False,55,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,go forward one page,False,61,/second,0,1,True,/second,0,1,True
+scripted-baseline,Firefox,focus the address bar,False,48,/second,0,1,True,/second,0,1,True
+scripted-patched,Firefox ESR,scroll down,True,752,/second,0,1,True,/second,849,1,True
+scripted-patched,Firefox ESR,again,True,2147,/second,849,1,True,/second,1698,1,True
+scripted-patched,Firefox ESR,scroll up,True,314,/second,1698,1,True,/second,849,1,True
+scripted-patched,Firefox ESR,scroll down a little,True,260,/second,849,1,True,/second,906,1,True
+scripted-patched,Firefox ESR,zoom in,True,288,/second,906,1,True,/second,906,1.0909090909090908,True
+scripted-patched,Firefox ESR,reset zoom,True,306,/second,906,1.0909090909090908,True,/second,906,1,True
+scripted-patched,Firefox ESR,go back one page,False,316,/second,906,1,True,/second,906,1,True
+scripted-patched,Firefox ESR,go forward one page,False,315,/second,906,1,True,/second,906,1,True
+scripted-patched,Firefox ESR,focus the address bar,True,500,/second,906,1,True,/second,906,1,False
+scripted-patched,Firefox,scroll down,True,450,/second,0,1,True,/second,849,1,True
+scripted-patched,Firefox,again,True,305,/second,849,1,True,/second,1698,1,True
+scripted-patched,Firefox,scroll up,True,261,/second,1698,1,True,/second,849,1,True
+scripted-patched,Firefox,scroll down a little,True,265,/second,849,1,True,/second,906,1,True
+scripted-patched,Firefox,zoom in,True,262,/second,906,1,True,/second,906,1.0909090909090908,True
+scripted-patched,Firefox,reset zoom,True,303,/second,906,1.0909090909090908,True,/second,906,1,True
+scripted-patched,Firefox,go back one page,False,300,/second,906,1,True,/second,906,1,True
+scripted-patched,Firefox,go forward one page,False,293,/second,906,1,True,/second,906,1,True
+scripted-patched,Firefox,focus the address bar,True,503,/second,906,1,True,/second,906,1,False
+linked-patched,Firefox ESR,scroll down,True,618,/second,0,1,True,/second,849,1,True
+linked-patched,Firefox ESR,again,True,324,/second,849,1,True,/second,1698,1,True
+linked-patched,Firefox ESR,scroll up,True,365,/second,1698,1,True,/second,849,1,True
+linked-patched,Firefox ESR,scroll down a little,True,424,/second,849,1,True,/second,906,1,True
+linked-patched,Firefox ESR,zoom in,True,320,/second,906,1,True,/second,906,1.0909090909090908,True
+linked-patched,Firefox ESR,reset zoom,True,422,/second,906,1.0909090909090908,True,/second,906,1,True
+linked-patched,Firefox ESR,go back one page,True,331,/second,906,1,True,/first,0,1,True
+linked-patched,Firefox ESR,go forward one page,True,302,/first,0,1,True,/second,906,1,True
+linked-patched,Firefox ESR,focus the address bar,True,547,/second,906,1,True,/second,906,1,False
+linked-patched,Firefox,scroll down,True,1241,/second,0,1,True,/second,849,1,True
+linked-patched,Firefox,again,True,283,/second,849,1,True,/second,1698,1,True
+linked-patched,Firefox,scroll up,True,270,/second,1698,1,True,/second,849,1,True
+linked-patched,Firefox,scroll down a little,True,270,/second,849,1,True,/second,906,1,True
+linked-patched,Firefox,zoom in,True,334,/second,906,1,True,/second,906,1.0909090909090908,True
+linked-patched,Firefox,reset zoom,True,324,/second,906,1.0909090909090908,True,/second,906,1,True
+linked-patched,Firefox,go back one page,True,281,/second,906,1,True,/first,0,1,True
+linked-patched,Firefox,go forward one page,True,348,/first,0,1,True,/second,906,1,True
+linked-patched,Firefox,focus the address bar,True,1189,/second,906,1,True,/second,906,1,False

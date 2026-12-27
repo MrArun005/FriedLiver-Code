@@ -353,3 +353,53 @@ it('records request and readback timings without user text, screen contents or a
   expect(events.every((e, i) => !i || e.elapsedMs >= events[i - 1].elapsedMs)).toBe(true);
   expect(JSON.stringify(events)).not.toMatch(/private|Slides|template|contents/);
 });
+
+it('keeps a rejected model out of spoken replies and reuses the chat after the user changes models', async () => {
+  const { session, deps, replies } = fixture();
+  deps.last = () => JSON.stringify({ type: 'error', error: { message: "The 'unavailable' model is not supported for this account." } });
+  await session.take('Summarize the window');
+  await vi.waitFor(() => expect(session.busy).toBe(false));
+  expect(replies.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('model') });
+  expect(replies.some(r => r.type === 'done')).toBe(false);
+  expect(deps.send).toHaveBeenCalledOnce();
+  deps.last = () => 'Ready.';
+  await session.take('Try my new selection');
+  expect(deps.create).toHaveBeenCalledOnce();
+  expect(deps.send).toHaveBeenCalledTimes(2);
+  expect(replies.at(-1)).toMatchObject({ type: 'said', text: 'Ready.' });
+});
+
+it('waits for an explicit retry on the same chat after a model mismatch', async () => {
+  const { deps, replies } = fixture();
+  const modelReady = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const session = new MayaSession({ ...deps, modelReady });
+  await session.take(prompts[0]);
+  expect(deps.send).not.toHaveBeenCalled();
+  expect(replies).toEqual([{ type: 'error', message: expect.stringContaining('Choose an available model') }]);
+  await session.take(prompts[0]);
+  expect(deps.create).toHaveBeenCalledTimes(1);
+  expect(deps.send).toHaveBeenCalledTimes(1);
+  expect(deps.send.mock.calls[0][1]).toContain('You are Maya.');
+  expect(modelReady.mock.calls).toEqual([['session'], ['session']]);
+});
+
+it('does not submit a stopped request when the model check finishes', async () => {
+  const { deps } = fixture();
+  let finish!: (ok: boolean) => void;
+  const modelReady = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  const session = new MayaSession({ ...deps, modelReady });
+  const request = session.take(prompts[0]);
+  await vi.waitFor(() => expect(modelReady).toHaveBeenCalled());
+  await session.stop(false);
+  finish(true);
+  await request;
+  expect(deps.send).not.toHaveBeenCalled();
+});
+
+it.each(['401 unauthorized', 'offline'])('stops before submission on model startup error %s', async reason => {
+  const { deps, replies } = fixture();
+  const session = new MayaSession({ ...deps, modelReady: async () => { throw new Error(reason); } });
+  await session.take(prompts[0]);
+  expect(deps.send).not.toHaveBeenCalled();
+  expect(replies).toEqual([{ type: 'error', message: reason === 'offline' ? expect.stringContaining('Codex ACP') : SIGN_IN }]);
+});
