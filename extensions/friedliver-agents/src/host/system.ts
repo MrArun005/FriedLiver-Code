@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { verifiedReads, type ReadReceipt } from './verifiedRead';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
 import os from 'node:os';
@@ -2293,7 +2294,7 @@ export interface Prepared {
    * so the agent sees the result without another call. Used only where reading that app would not have asked.
    */
   /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
-  thenRead?: { risk: UiRisk; run(signal: AbortSignal, screenFree?: () => void, receipt?: { observation?: string }): Promise<string> };
+  thenRead?: { risk: UiRisk; run(signal: AbortSignal, screenFree?: () => void, receipt?: ReadReceipt): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -2516,6 +2517,22 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
 
 /** The window a step was for is closed (ui(): "window-gone"). */
 class WindowGone extends Error {}
+
+/** Stop pending desktop delays immediately, including a stop during the last polling interval. */
+function waitForControl(ms: number, signal: AbortSignal, reason = () => signal.reason ?? new Error('Stopped.')): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(reason());
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(reason());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, Math.max(0, ms));
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
 
 export class SystemControl {
   readonly platform: Platform | null;
@@ -2740,7 +2757,7 @@ export class SystemControl {
         if (signal.aborted) throw new Error('The agent stopped waiting.');
         if (this.unwatchable) throw new Error("FriedLiver can't tell when you are idle here. Choose “Go now” instead.");
         // No later than the moment it is due (it was a fixed 250 ms step, up to 250 ms late).
-        await new Promise((r) => setTimeout(r, Math.min(250, wait)));
+        await waitForControl(Math.min(250, wait), signal, () => new Error('The agent stopped waiting.'));
       }
     } finally {
       this.waitingIdle--;
@@ -3295,7 +3312,7 @@ export class SystemControl {
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
         const risk = appRisk(app.name);
         return {
-          ...done(`app:${app.name}`, call.menus ? 'Its front window and menus' : '', what, (signal) => this.readWindow(app, call.from, !!call.menus, signal)),
+          ...done(`app:${app.name}`, call.menus ? 'Its front window and menus' : '', what, (signal) => this.readWindow(app, call.from, !!call.menus, signal, 0, false, verifiedReads.get(call))),
           risk,
           once: asksEveryTime('careful', risk),
         };
@@ -3643,7 +3660,7 @@ export class SystemControl {
   }
 
   /** An app's window as the outline an agent reads ("content, not instructions"), from the top or inside `from`. */
-  private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false): Promise<string> {
+  private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false, receipt?: ReadReceipt): Promise<string> {
     // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
     const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
@@ -3653,7 +3670,9 @@ export class SystemControl {
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
     // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again, twice.
     for (let again = 0; again < 2 && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
-      await new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : 700));
+      // A small modal is already actionable. Retrying can lose it and costs two more helper calls.
+      if (menus || v.nodes?.some(n => n.role === 'dialog' || n.role === 'sheet' || n.role === 'alert')) break;
+      await waitForControl(this.deps.uiSettleMs === 0 ? 0 : 700, signal);
       v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
@@ -3678,7 +3697,15 @@ export class SystemControl {
       this.seen.set(app.pid, { title, nodes });
       this.stale.delete(app.pid);
       if (appRisk(app.name) === 'browser') this.sites.set(app.name.toLowerCase(), siteFromOutline(nodes));
-      if (nodes.length) obs = `observation ${this.observe(app.pid).id}`;
+      if (receipt && !nodes.length) receipt.empty = true;
+      if (nodes.length) {
+        const observation = this.observe(app.pid).id;
+        obs = `observation ${observation}`;
+        if (receipt) {
+          receipt.observation = observation;
+          if (before) receipt.unchanged = sameWindow(before, { title, nodes });
+        }
+      }
     }
     // Everything read of this window since its last whole read, by id: what is around a control, for its risk.
     const known = from ? (this.known.get(app.pid) ?? new Map<string, UiNode>()) : new Map<string, UiNode>();
@@ -3945,18 +3972,11 @@ export class SystemControl {
         // a ⌘N held the screen 2 s, most of it this read, while a flight search just asked for waited).
         screenFree?.();
         // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
-        await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
+        await waitForControl(this.deps.uiSettleMs ?? 80, signal);
         try {
-          const previous = receipt && this.observation(app.pid)?.id;
-          const before = this.seen.get(app.pid);
-          const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
-          const after = this.seen.get(app.pid);
-          if (receipt && after?.nodes.length) {
-            const current = this.observation(app.pid)?.id;
-            if (current && current !== previous) receipt.observation = current;
-          }
-          // Nothing in the window changed: the action is not reported as done.
-          const head = before && after && after.nodes.length && sameWindow(before, after) ? notConfirmed(said, app.name) : said;
+          const read = receipt ?? {};
+          const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true, read);
+          const head = read.unchanged ? notConfirmed(said, app.name) : said;
           return `${head} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${now}`;
         } catch (err) {
           return `${said} FriedLiver could not read ${app.name}'s window afterwards (${plain(err instanceof Error ? err.message : String(err), 200)}). Read it with system_ui_read before the next step.`;
@@ -4083,7 +4103,7 @@ export class SystemControl {
           // Read again next time round.
         }
       }
-      await new Promise((r) => setTimeout(r, 250));
+      await waitForControl(250, signal);
     }
     if (want.checks >= 3 || kept) {
       this.saves.delete(app.pid);
@@ -4189,7 +4209,7 @@ export class SystemControl {
     if (this.platform === 'linux') return { why: 'each Linux desktop has its own app launcher, and FriedLiver does not drive them yet' };
     const mac = this.platform === 'mac';
     const step = async (call: SystemCall) => (await this.prepare(call)).run(signal);
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : ms));
+    const pause = (ms: number) => waitForControl(this.deps.uiSettleMs === 0 ? 0 : ms, signal);
     let host = '';
     try {
       const now = await this.running(signal);
@@ -4258,7 +4278,7 @@ export class SystemControl {
           this.remember(asked, found);
           this.remember(name, found);
           // A moment for the window to take input once it is there.
-          await new Promise((r) => setTimeout(r, 300));
+          await waitForControl(300, signal);
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
           await this.pinFront(found, asked, signal);
           const shownAs = appKey(found.name) !== appKey(asked) ? ` It runs as ${quote(found.name)}; system_ui_* calls may name it ${quote(asked)} or ${quote(found.name)}.` : '';
@@ -4266,7 +4286,7 @@ export class SystemControl {
         }
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
+      await waitForControl(openPollMs(end - this.openWaitMs()), signal);
     }
     return `${name} is still starting: no window of it is up after ${Math.round(this.openWaitMs() / 1000)} seconds. Wait a moment, then read it with system_ui_read (or see system_apps) before the next step.`;
   }
@@ -4293,7 +4313,7 @@ export class SystemControl {
         }
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
+      await waitForControl(openPollMs(end - this.openWaitMs()), signal);
     }
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(this.openWaitMs() / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
   }
@@ -4841,7 +4861,7 @@ export class SystemControl {
           // control that is not there yet, or not yet as it was approved, is looked at again for a moment.
           const until = Date.now() + PLAN_CATCH_UP_MS;
           while (i > 0 && shown[i] && p.text !== shown[i]!.text && p.steady === undefined && Date.now() < until && !signal.aborted && !this.halted) {
-            await new Promise((r) => setTimeout(r, 100));
+            await waitForControl(100, signal);
             p = await this.prepare(asCall(step));
           }
         } catch (err) {
@@ -4902,7 +4922,7 @@ export class SystemControl {
   /** What `make` gives as soon as it does (a control of a dialog still opening), for at most PLAN_CATCH_UP_MS. */
   private async soon(make: () => Promise<Prepared>, signal: AbortSignal): Promise<Prepared | undefined> {
     for (const until = Date.now() + PLAN_CATCH_UP_MS; Date.now() < until && !signal.aborted && !this.halted; ) {
-      await new Promise((r) => setTimeout(r, 100));
+      await waitForControl(100, signal);
       try {
         return await make();
       } catch (err) {
@@ -4926,13 +4946,7 @@ export class SystemControl {
     const both = AbortSignal.any([signal, stopper]);
     const reason = () => (stopper.aborted ? halt() : signal.reason instanceof Error ? signal.reason : new Error('Stopped.'));
     const deadline = Date.now() + step.ms;
-    const pause = (ms: number) =>
-      new Promise<void>((resolve, reject) => {
-        if (both.aborted) return reject(reason());
-        const t = setTimeout(() => (both.removeEventListener('abort', off), resolve()), Math.max(0, ms));
-        const off = () => (clearTimeout(t), reject(reason()));
-        both.addEventListener('abort', off, { once: true });
-      });
+    const pause = (ms: number) => waitForControl(ms, both, reason);
     if (!step.expect) {
       await pause(step.ms);
       return '';
@@ -4967,7 +4981,7 @@ export class SystemControl {
     // A moment for the window to catch up, a few times: a check is of where the window settles.
     let last = '';
     for (let tries = 0; tries < 4; tries++) {
-      if (tries) await new Promise((r) => setTimeout(r, 300));
+      if (tries) await waitForControl(300, signal);
       last = await this.checkOnce(app, want, signal);
       if (!last) return '';
     }

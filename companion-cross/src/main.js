@@ -464,7 +464,7 @@ function applyHot() {
 function watchPointer() {
   if (process.platform === 'linux') return;
   setInterval(() => {
-    if (!characterWin || characterWin.isDestroyed()) return;
+    if (orbOnly() || !characterWin || characterWin.isDestroyed()) return;
     const p = screen.getCursorScreenPoint();
     const b = characterWin.getBounds();
     const on = hot.held || alive.inAny({ x: p.x - b.x, y: p.y - b.y }, hot.rects);
@@ -2197,9 +2197,7 @@ function islandUpdate() {
 }
 /** Where the orb goes: where the person dragged it, if that spot is still on a screen; else the top centre. */
 function islandBounds() {
-  const p = settings.islandPos;
-  const fits = p && Number.isFinite(p.x) && Number.isFinite(p.y) && screen.getAllDisplays().some((d) => p.x + island.WIDTH / 2 >= d.bounds.x && p.x + island.WIDTH / 2 < d.bounds.x + d.bounds.width && p.y >= d.bounds.y && p.y < d.bounds.y + d.bounds.height);
-  return fits ? { x: Math.round(p.x), y: Math.round(p.y), width: island.WIDTH, height: island.HEIGHT } : island.place(screen.getPrimaryDisplay().workArea);
+  return island.restore(settings.islandPos, screen.getAllDisplays(), screen.getPrimaryDisplay().workArea);
 }
 function placeIsland() { if (islandWin && !islandWin.isDestroyed()) islandWin.setBounds(islandBounds()); }
 function islandToTop() { settings.islandPos = null; saveSettings(); placeIsland(); }

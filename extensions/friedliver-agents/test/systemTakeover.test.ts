@@ -227,17 +227,35 @@ describe('background (the default): the person keeps working', () => {
     }
   });
 
-  it('"when I\'m idle" waits for 5 seconds without the person\'s input, and longer while they keep working', async () => {
-    const c = control({ mode: 'background' });
-    let done = false;
-    const t0 = Date.now();
-    const waiting = c.sys.idle(signal, 400).then(() => (done = true));
-    await new Promise((r) => setTimeout(r, 250));
-    c.input('input');
-    await new Promise((r) => setTimeout(r, 300));
-    expect(done).toBe(false);
-    await waiting;
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(650);
+  it('requires the full idle interval after the most recent input', async () => {
+    vi.useFakeTimers();
+    try {
+      const c = control({ mode: 'background' });
+      let done = false;
+      const waiting = c.sys.idle(signal, 400).then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(250);
+      c.input('input');
+      await vi.advanceTimersByTimeAsync(399);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(done).toBe(true);
+      await waiting;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels during the last idle interval without waiting for another timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const c = control({ mode: 'background' });
+      const stop = new AbortController();
+      const waiting = c.sys.idle(stop.signal, 100);
+      stop.abort();
+      await expect(waiting).rejects.toThrow('stopped waiting');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

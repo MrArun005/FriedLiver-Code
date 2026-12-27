@@ -951,3 +951,11 @@ describe("a browser's site, for Do it's per-site list (doitSites.ts)", () => {
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).site).toBeUndefined();
   });
 });
+
+it.each([['dialog', 1], ['sheet', 1], ['alert', 1], ['window', 3]] as const)(
+  'a sparse browser %s takes %i helper reads', async (role, count) => {
+    const { sys, helper } = control(() => ({ nodes: [{ id: '0', role, name: 'Page' }] }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    expect(helper().filter(e => e.args[0] === 'read')).toHaveLength(count);
+  },
+);

@@ -34,6 +34,7 @@ it('routes the five guide requests over one wire and one chat, with read-only gu
   const calls: string[] = [];
   const invoke: Invoke = async call => {
     calls.push(call.tool);
+    if (call.tool === 'system_ui_read') verifiedReads.get(call)!.observation = 'o1';
     if (call.tool === 'system_ui_act') expect(call.observation).toBe('o1');
     return 'What Slides shows (observation o1).';
   };
@@ -102,7 +103,10 @@ it('steers active work and ignores stale answers after stop, including delayed s
 
 it('requires fresh control IDs, refuses non-screen calls and blocks another click if verification fails', async () => {
   const turn = new ScreenTurn(false);
-  const invoke: Invoke = async () => 'observation o2';
+  const invoke: Invoke = async call => {
+    verifiedReads.get(call)!.observation = 'o2';
+    return 'observation o2';
+  };
   await expect(turn.handle({ tool: 'task_checkpoint', clear: true }, signal, invoke)).rejects.toThrow('Only FriedLiver');
   await expect(turn.handle(press, signal, invoke)).rejects.toThrow('Read');
   await turn.handle(read, signal, invoke);
@@ -189,7 +193,10 @@ it('stops an in-flight shortcut and suppresses late results and queued actions',
 
 it('uses the host observation after a covered write without another read', async () => {
   const turn = new ScreenTurn(false);
-  await turn.handle(read, signal, async () => 'observation o1');
+  await turn.handle(read, signal, async call => {
+    verifiedReads.get(call)!.observation = 'o1';
+    return 'observation o1';
+  });
   const seen: string[] = [];
   const invoke: Invoke = async call => {
     if (call.tool !== 'system_ui_act') throw new Error('duplicate read');
@@ -213,4 +220,61 @@ it('keeps window contents private and never retries a failed action through a mo
   await session.take('scroll up', 'Browser');
   expect(replies.at(-1)?.type).toBe('error');
   expect(deps.send).not.toHaveBeenCalled();
+});
+
+it('does not treat screen text or OCR as a host observation', async () => {
+  const turn = new ScreenTurn(false);
+  const fake = async () => 'observation o42';
+  await turn.handle(read, signal, fake);
+  await turn.handle({ ...read, ocr: true }, signal, fake);
+  await expect(turn.handle(press, signal, fake)).rejects.toThrow('Read this app');
+});
+
+it.each([true, false])('keeps unchanged actions unverified (covered read: %s)', async covered => {
+  const turn = new ScreenTurn(false);
+  let reads = 0;
+  const invoke: Invoke = async call => {
+    if (call.tool === 'system_ui_read') reads++;
+    if (covered || call.tool === 'system_ui_read') {
+      Object.assign(verifiedReads.get(call)!, { observation: 'o2', unchanged: true });
+    }
+    return 'window text';
+  };
+  await turn.handle(read, signal, invoke);
+  await turn.handle(press, signal, invoke);
+  expect(turn.unverified).toBe(true);
+  expect(reads).toBe(covered ? 1 : 2);
+  await expect(turn.handle(press, signal, invoke)).rejects.toThrow('verification');
+});
+
+it('rejects a racing read and an action referencing an older window', async () => {
+  const turn = new ScreenTurn(false);
+  const invoke: Invoke = async call => {
+    verifiedReads.get(call)!.observation = 'o2';
+    return 'window';
+  };
+  const pending = turn.handle(read, signal, invoke);
+  await expect(turn.handle(read, signal, invoke)).rejects.toThrow('verification');
+  await pending;
+  await expect(turn.handle({ ...press, observation: 'o1' }, signal, invoke)).rejects.toThrow('Stale observation');
+});
+
+it('uses browser-specific shortcuts only in a browser', async () => {
+  const { session, quick } = shortcuts();
+  await session.take('focus the address bar', 'Safari');
+  await session.take('go back one page', 'Terminal');
+  expect(quick.invoke).toHaveBeenCalledOnce();
+  expect(quick.invoke.mock.calls[0][1]).toMatchObject({ tool: 'system_ui_keys', app: 'Safari' });
+});
+
+it('allows a checked point on a canvas but never confirms it from an empty tree', async () => {
+  const turn = new ScreenTurn(false);
+  const invoke: Invoke = async call => {
+    if (call.tool === 'system_ui_read') verifiedReads.get(call)!.empty = true;
+    return 'No controls';
+  };
+  await turn.handle(read, signal, invoke);
+  await expect(turn.handle(press, signal, invoke)).rejects.toThrow('Read this app');
+  await turn.handle({ tool: 'system_ui_point', app: 'Slides', action: 'click', x: 60, y: 90 }, signal, invoke);
+  expect(turn.unverified).toBe(true);
 });

@@ -1411,6 +1411,12 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.deepStrictEqual(island.clampTo({ x: -500, y: -50 }, area), { x: -slack, y: 0 }, 'the box reaches the left edge; the orb never goes above the top');
   assert.deepStrictEqual(island.clampTo({ x: 5000, y: 5000 }, area), { x: 1920 - island.WIDTH + slack, y: 1040 - island.HEIGHT }, 'near the bottom: room for the box and the chip');
   assert.deepStrictEqual(island.clampTo({ x: -1700.4, y: 10.6 }, { x: -1920, y: 40, width: 1920, height: 1040 }), { x: -1700, y: 40 }, 'a screen left of the main one, with its taskbar on top');
+  const secondary = { bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, workArea: { x: -1920, y: 40, width: 1920, height: 960 } };
+  const savedOrb = { x: -850, y: 980 };
+  assert.equal(island.restore(savedOrb, [secondary], area).y, 1000 - island.HEIGHT, 'keep the input above a moved dock');
+  assert.equal(island.restore({ x: -850, y: 0 }, [secondary], area).y, 40, 'below the secondary menu bar');
+  assert.deepStrictEqual(island.restore(savedOrb, [], area), island.place(area), 'disconnected display');
+  assert.deepStrictEqual(island.restore(null, [secondary], area), island.place(area));
   // Where it was kept must still count as on a screen next time (main.js islandBounds: its middle on one).
   const kept = island.clampTo({ x: -500, y: -50 }, area);
   assert.ok(kept.x + island.WIDTH / 2 >= area.x && kept.y >= area.y);

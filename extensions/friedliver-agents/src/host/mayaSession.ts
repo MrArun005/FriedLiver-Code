@@ -1,4 +1,4 @@
-import { verifiedReads } from './verifiedRead';
+import { verifiedReads, type ReadReceipt } from './verifiedRead';
 // One subscription-backed chat for ordinary conversation, screen guidance and actions.
 // All operations (including verification reads) still pass through AgentCore's permission gateway.
 import { matchInstant, instantCall, type Instant } from '../shared/instant';
@@ -23,6 +23,7 @@ const brief = [
 
 export class ScreenTurn {
   private readonly observed = new Map<string, string>();
+  private readonly reading = new Set<string>();
   private writing = false;
   private uncertain = false;
   readonly controller = new AbortController();
@@ -36,34 +37,59 @@ export class ScreenTurn {
     if (!call.tool.startsWith('system_')) throw new Error('Only FriedLiver desktop tools are available to Maya.');
     if (this.guide && !readTools.has(call.tool)) throw new Error('Guidance only. Point to the control without changing it.');
     const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
-    if (call.tool === 'system_ui_read' && !call.from && !call.menus) {
-      const view = await invoke(call, live);
-      live.throwIfAborted();
-      this.observed.set(app, /\bobservation (o\d+)\b/.exec(view.split('\n', 1)[0])?.[1] ?? '');
-      return view;
+    if (call.tool === 'system_ui_read' && !call.from && !call.menus && !call.ocr) {
+      if (this.writing || this.reading.has(app)) throw new Error('Wait for verification before reading this window again.');
+      this.reading.add(app);
+      this.observed.delete(app);
+      call = { ...call };
+      const receipt: ReadReceipt = {};
+      verifiedReads.set(call, receipt);
+      try {
+        const view = await invoke(call, live);
+        live.throwIfAborted();
+        if (receipt.observation) this.observed.set(app, receipt.observation);
+        else if (receipt.empty) this.observed.set(app, '');
+        return view;
+      } finally {
+        this.reading.delete(app);
+        verifiedReads.delete(call);
+      }
     }
     if (!editing.has(call.tool) || !app) return invoke(call, live);
-    if (this.writing || this.uncertain) throw new Error('Wait for verification before another action.');
-    if (!this.observed.has(app)) throw new Error('Read this app with system_ui_read before acting.');
+    if (this.writing || this.reading.size || this.uncertain) throw new Error('Wait for verification before another action.');
     const observation = this.observed.get(app);
-    if (call.tool === 'system_ui_act' && !observation) throw new Error('No current control observation. Read the window again.');
-    if (call.tool === 'system_ui_act' && !call.observation && observation) call = { ...call, observation };
+    // A canvas with no accessible nodes may still accept a host-checked pointer action.
+    if (!observation && !(observation === '' && call.tool === 'system_ui_point')) throw new Error('Read this app with system_ui_read before acting.');
+    if (call.tool === 'system_ui_act' && call.observation && call.observation !== observation) {
+      throw new Error('Stale observation. Read the window again.');
+    }
+    call = call.tool === 'system_ui_act' ? { ...call, observation: observation! } : { ...call };
     this.writing = true;
     this.observed.clear();
     try {
       this.uncertain = true;
-      const receipt: { observation?: string } = {};
+      const receipt: ReadReceipt = {};
       verifiedReads.set(call, receipt);
       const result = await invoke(call, live);
       live.throwIfAborted();
-      if (receipt.observation) {
+      // Read back once through the permission gateway when the write did not include a window.
+      let answer = result;
+      if (!receipt.observation) {
+        const read = { tool: 'system_ui_read', app } as const;
+        verifiedReads.set(read, receipt);
+        try {
+          const after = await invoke(read, live);
+          live.throwIfAborted();
+          answer += '\nCheck the requested outcome against this fresh read. If unclear, report unverified.\n' + after;
+        } finally {
+          verifiedReads.delete(read);
+        }
+      }
+      if (receipt.observation && !receipt.unchanged && !/^(Not confirmed|Not done):/i.test(result)) {
         this.observed.set(app, receipt.observation);
         this.uncertain = false;
-        return result;
       }
-      const after = await this.handle({ tool: 'system_ui_read', app }, live, invoke);
-      this.uncertain = !this.observed.get(app);
-      return result + '\nCheck the requested outcome against this fresh read. If unclear, report unverified.\n' + after;
+      return answer;
     } finally { verifiedReads.delete(call); this.writing = false; }
   }
 }
@@ -149,7 +175,7 @@ export class MayaSession {
     const cmd = matchInstant(text);
     const last = this.previous;
     this.previous = undefined;
-    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'more', 'again'].includes(cmd.kind)) return false;
+    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'browser', 'zoom', 'more', 'again'].includes(cmd.kind)) return false;
     const repeat = cmd.kind === 'again' || cmd.kind === 'more';
     if (repeat && !last) return false;
     const stop = new AbortController();
