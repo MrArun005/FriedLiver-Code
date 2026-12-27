@@ -31,7 +31,7 @@ public struct VoiceLinkInfo: Equatable {
     }
 
     /// The window to talk to: of the live ones, the one most recently in front.
-    public static func pick(texts: [String], alive: (Int) -> Bool) -> VoiceLinkInfo? {
+    public static func pick(texts: [String], target: String = "", alive: (Int) -> Bool) -> VoiceLinkInfo? {
         var best: VoiceLinkInfo?
         for text in texts.prefix(20) {
             guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
@@ -43,6 +43,10 @@ public struct VoiceLinkInfo: Equatable {
             let focused = (o["focusedAt"] as? NSNumber)?.doubleValue ?? 0
             let workspace = ClipboardHistory.label(for: o["workspace"] as? String ?? "", max: 40)
             let link = VoiceLinkInfo(pid: pid, address: address, token: token, focusedAt: focused, workspace: workspace, agents: agentNames(o["agents"]))
+            if !target.isEmpty {
+                guard workspace.caseInsensitiveCompare(target) == .orderedSame else { continue }
+                if best != nil { return nil }
+            }
             if best == nil || link.focusedAt > best!.focusedAt || (link.focusedAt == best!.focusedAt && link.pid > best!.pid) { best = link }
         }
         return best
@@ -107,6 +111,14 @@ public enum VoiceWire {
         return o
     }
     public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
+    public static func assistant(_ text: String, front: String? = nil) -> String {
+        var o: [String: Any] = ["type": "assistant", "text": clean(text)]
+        if let app = frontApp(front) { o["front"] = app }
+        return line(o)
+    }
+    public static func project(action: String, target: String) -> String {
+        line(["type": "project", "action": action, "target": target])
+    }
     public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
     /// The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does.
     public static func stop() -> String { line(["type": "stop"]) }

@@ -187,6 +187,7 @@ export interface CoreUi {
 }
 
 export interface CoreOptions {
+  mayaGuard?(id: string): import('./mayaSession').Guard | undefined;
   folders(): string[];
   /** This system (process.platform unless a test says): agents it can't run are refused by name. */
   platform?: NodeJS.Platform;
@@ -709,9 +710,9 @@ export class AgentCore {
     // Pickers and "/" show the agent's last known options and commands until its session answers.
     const known = this.options.defaults?.get(agent);
     if (known?.options.length || known?.commands?.length) view.session = { ...EMPTY_SESSION, options: known.options, commands: known.commands ?? [], live: false };
-    if (this.options.warmStart !== false) view.session = { ...(view.session ?? { ...EMPTY_SESSION, live: false }), starting: true };
+    if (this.options.warmStart !== false && !options.deferSession) view.session = { ...(view.session ?? { ...EMPTY_SESSION, live: false }), starting: true };
     this.dispatch({ t: 'created', chat: view });
-    if (this.options.warmStart !== false) void this.warmStart(chat.id);
+    if (this.options.warmStart !== false && !options.deferSession) void this.warmStart(chat.id);
     return view;
   }
 
@@ -1514,6 +1515,12 @@ export class AgentCore {
   }
 
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
+    const guard = this.options.mayaGuard?.(chatId);
+    return guard ? guard(call, signal, (step, live) => this.checkedBridgeCall(chatId, step, live))
+      : this.checkedBridgeCall(chatId, call, signal);
+  }
+
+  private checkedBridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     if (this.discussing.has(chatId) && !discussionAllowsBridge(call)) return Promise.reject(new Error(DISCUSS_READ_ONLY));
     const role = this.chat(chatId)?.role;
     const group = toolGroup(call.tool);

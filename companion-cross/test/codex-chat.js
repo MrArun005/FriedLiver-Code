@@ -54,3 +54,36 @@ try {
   assert.match(events.at(-1).message, /disconnected/);
   console.log('Codex chat: ok');
 } finally { chat.stop(); }
+
+const { SpeechBuffer, routing, localAnswer } = require('../src/codex-chat');
+const speech = new SpeechBuffer();
+assert.equal(speech.take('Dr. Smith paid 3.14'), '');
+assert.equal(speech.take('Dr. Smith paid 3.14 dollars. Then'), 'Dr. Smith paid 3.14 dollars.');
+assert.equal(speech.take('Dr. Smith paid 3.14 dollars. Then he left.'), '');
+assert.equal(speech.take('Dr. Smith paid 3.14 dollars. Then he left.', true), 'Then he left.');
+assert.equal(speech.take('Changed text.', true), '');
+assert.equal(new SpeechBuffer().take('See https://example.com. More'), '');
+assert.equal(new SpeechBuffer().take('a'.repeat(500), true).length, 300);
+assert.equal(routing('Can you debug this code?').effort, 'medium');
+assert.equal(routing('How are you?').effort, 'low');
+assert.equal(localAnswer('What time is it in Berlin?'), '');
+const previous = launches;
+assert.ok(chat.ask('What time is it?'));
+assert.equal(events.at(-1).agent, 'Maya');
+assert.equal(launches, previous);
+try {
+  chat.ask('Analyze this');
+  reply('initialize', {});
+  reply('account/read', { account: { type: 'chatgpt' } });
+  reply('thread/start', { thread: { id: 'two' } });
+  assert.equal(calls.at(-1).params.effort, 'medium');
+  reply('turn/start', { turn: { id: 'second' } });
+  const params = { threadId: 'two', turnId: 'second', itemId: 'a' };
+  for (const phase of ['commentary', 'final_answer']) {
+    send({ method: 'item/started', params: { ...params, item: { type: 'agentMessage', id: 'a', phase } } });
+    send({ method: 'item/agentMessage/delta', params: { ...params, delta: 'First sentence. Second sentence.' } });
+    assert.equal(events.at(-1).speech, phase === 'commentary' ? '' : 'First sentence.');
+  }
+  send({ method: 'turn/completed', params: { threadId: 'two', turn: { id: 'second', status: 'completed' } } });
+  assert.equal(events.at(-1).speech, 'Second sentence.');
+} finally { chat.stop(); }

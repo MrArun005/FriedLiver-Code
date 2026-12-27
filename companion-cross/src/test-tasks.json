@@ -1,0 +1,21 @@
+{
+  "prefix": "^(?:(?:hey )?maya[, ]+)?(?:please )?(?:(?:can|could|would) you (?:please )?)?",
+  "run": "(?:(?:run|rerun|re-run|execute|start) (?:(?:all|the|my|our|project|this project's|unit|integration|end[- ]to[- ]end|e2e|regression|full|automated|existing) )*(?:tests?|test suites?|test cases?|test suite again|tests again|test suite for this project|tests for this project)|test (?:this|the|my|our) (?:project|app|code|repo)|(?:run )?(?:npm test|yarn test|pnpm test|pytest|swift test|cargo test|go test))",
+  "repair": "(?:(?:, *| +)(?:then |and )?(?:find|identify|diagnose|analyze) (?:any |the )?(?:failures|errors|issues))?(?:, *| +)(?:and |then |and then )?(?:fix|repair) (?:them|any failures|any failing tests|any test failures|the failures|failures|the failing tests|failing tests|any errors|the errors|any problems|what fails|any issues|it)(?:(?:, *| +)(?:and |then )?(?:retest|rerun(?: the tests)?|verify))?",
+  "fixOnly": "(?:fix|repair) (?:the |all |any )?(?:failing tests|test failures|broken tests)(?: and (?:verify|retest|rerun the tests))?",
+  "suffix": "[.!?]*$",
+  "instructions": "[Maya test task] Use the open workspace and follow its project instructions and existing approval rules. Start the requested tests promptly. Use the project's supported parallel runner when safe. Inspect failures as output arrives. Never weaken tests or skip checks. Report actual results, failures and blockers briefly. Put the verified outcome first in one short sentence.",
+  "readOnly": "Do not edit project files. Report failures for review.",
+  "fix": "Reproduce failures, make minimal relevant fixes, rerun failed checks and verify with the original suite. Limit repairs to two attempts. Stop on unrelated failures, missing permissions or setup problems.",
+  "stop": "^(?:please )?(?:stop|cancel)(?: (?:the )?(?:tests?|test run|test task|test suite))?[.!]*$",
+  "projects": {
+    "profile": "(?:open ([a-z0-9][a-z0-9_.-]{0,79})(?:, *| and ))?(?:test (?:the |this )?(?:game|app|project)(?:, *| and ))?(?:find performance issues|(?:check|find out|diagnose) why (?:it(?:'s| is)|this (?:game|app|project) is) (?:so )?slow|profile (?:this |the )?(?:game|app|project)|benchmark (?:this |the )?(?:game|app|project))",
+    "optimize": "(?:open ([a-z0-9][a-z0-9_.-]{0,79})(?:, *| and ))?(?:test (?:the |this )?(?:game|app|project)(?:, *| and ))?(?:find performance issues|(?:check|find out|diagnose) why (?:it(?:'s| is)|this (?:game|app|project) is) (?:so )?slow|profile (?:this |the )?(?:game|app|project)|benchmark (?:this |the )?(?:game|app|project))(?:, *| and )(?:fix them|fix it|fix performance issues|optimize it)(?:,? and (?:verify|retest|tell me when (?:it's|it is) ready))?",
+    "check": "(?:open ([a-z0-9][a-z0-9_.-]{0,79})(?:, *| and ))?(?:check project health|run project checks|run (?:all )?(?:the )?tests|test (?:this|the) (?:game|app|project))",
+    "repair": "(?:open ([a-z0-9][a-z0-9_.-]{0,79})(?:, *| and ))?(?:(?:run project checks|run (?:all )?(?:the )?tests)(?:(?:, *| +)(?:then |and )?(?:find|identify|diagnose|analyze) (?:any |the )?(?:failures|errors|issues))?(?:, *| +)(?:and |then |and then )?(?:fix|repair) (?:them|any failures|any failing tests|any test failures|the failures|failures|the failing tests|failing tests|any errors|the errors|any problems|what fails|any issues|it)(?:(?:, *| +)(?:and |then )?(?:retest|rerun(?: the tests)?|verify))?|(?:fix|repair) (?:the |all |any )?(?:failing tests|test failures|broken tests)(?: and (?:verify|retest|rerun the tests))?|repair (?:this |the )?project)",
+    "status": "(?:project (?:task )?status|how is the project task going|what's the project status)",
+    "stop": "(?:stop|cancel) (?:the )?project task",
+    "resume": "(?:resume|continue) (?:the )?project task",
+    "discard": "discard project checkpoint"
+  }
+}

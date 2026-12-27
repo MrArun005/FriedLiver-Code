@@ -108,31 +108,36 @@ final class MayaSpeaker {
     }
 
     // The shared recordings include a quiet cue where appropriate.
-    private lazy var recordings: [String: AVAudioPCMBuffer] = {
+    private lazy var recordingIndex: [String: String] = {
         guard let dir = Bundle.main.resourceURL?.appendingPathComponent("maya-replies"),
               let data = try? Data(contentsOf: dir.appendingPathComponent("index.json")),
               let index = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        var buffers = [String: AVAudioPCMBuffer]()
-        for name in Set(index.values) {
-            guard let file = try? AVAudioFile(forReading: dir.appendingPathComponent(name)),
-                  file.processingFormat == self.format, file.length > 0, file.length < 240000,
-                  let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(file.length)) else { continue }
-            do {
-                try file.read(into: buffer)
-                if buffer.frameLength == buffer.frameCapacity { buffers[name] = buffer }
-            } catch { continue }
-        }
-        return index.compactMapValues { buffers[$0] }
+        return index
     }()
+    private let clips = NSCache<NSString, AVAudioPCMBuffer>()
+
+    private func recording(for text: String, index: [String: String]) -> AVAudioPCMBuffer? {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "[.!,]+$", with: "", options: .regularExpression)
+        guard let name = index[key] else { return nil }
+        if let cached = clips.object(forKey: name as NSString) { return cached }
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("maya-replies"),
+              let file = try? AVAudioFile(forReading: dir.appendingPathComponent(name)),
+              file.processingFormat == format, file.length > 0, file.length < 240000,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else { return nil }
+        do { try file.read(into: buffer) } catch { return nil }
+        guard buffer.frameLength == buffer.frameCapacity else { return nil }
+        clips.setObject(buffer, forKey: name as NSString)
+        return buffer
+    }
 
     /// Says text. On the main thread, once, when the reply is over: onFinish, or onFailed when none of it was heard (no
     /// piece could be made, or the sound output changed first); neither after stop(). False when Maya is not ready or the
     /// sound does not start, so the caller speaks with the Mac's voice instead.
     func speak(_ text: String, onFinish: (() -> Void)?, onFailed: @escaping () -> Void) -> Bool {
-        let key = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            .replacingOccurrences(of: "’", with: "'")
-            .replacingOccurrences(of: "[.!]+$", with: "", options: .regularExpression)
-        let recording = recordings[key]
+        let index = recordingIndex
+        let recording = self.recording(for: text, index: index)
         guard recording != nil || ready else { return false }
         let voice = self.voice
         lock.lock(); defer { lock.unlock() }
@@ -157,7 +162,7 @@ final class MayaSpeaker {
             for piece in lexicon.chunks(text) {
                 guard let self, self.current(g) else { return }
                 let key = piece.phonemes as NSString
-                if let cached = cache.object(forKey: key) {
+                if let cached = self.recording(for: piece.text, index: index) ?? cache.object(forKey: key) {
                     self.schedule(cached, g)
                     continue
                 }

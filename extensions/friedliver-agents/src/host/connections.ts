@@ -14,6 +14,7 @@ import { consultBrief, consultFollowUp, forwardText, handoffContext, handoffSumm
 export const MAX_PIPE_FORWARDS = 20;
 
 export interface NewChat {
+  deferSession?: boolean;
   /** Shown as the chat's title; also names a new worktree. */
   title?: string;
   /** Give the chat its own git worktree. */

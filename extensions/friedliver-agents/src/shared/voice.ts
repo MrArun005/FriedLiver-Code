@@ -1,3 +1,5 @@
+export const PROJECT_ACTIONS = ['profile', 'optimize', 'check', 'repair', 'status', 'resume', 'stop', 'discard'] as const;
+export type ProjectAction = typeof PROJECT_ACTIONS[number];
 // Voice from the Companion: what it says to the editor, and when spoken words become an agent's work.
 //
 // The Companion (companion-app/ on the Mac, companion-cross/ on Windows) turns speech into text on the
@@ -53,7 +55,7 @@ export type VoiceIn =
   | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string; front?: string }
   | { type: 'cancel'; utterance: string }
   /** `id` (optional): the Companion waits for `got` with it before it counts the words as sent. */
-  | { type: 'typed'; text: string; id?: string }
+  | { type: 'typed'; text: string; id?: string; assistant?: { front?: string }; project?: { action: ProjectAction; target: string } }
   /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
   | { type: 'stop' }
   /** `partial`: the notes so far, while it still listens. */
@@ -162,6 +164,18 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
       };
     case 'cancel':
       return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
+    case 'assistant': {
+      if (typeof o.text !== 'string' || !cleanSpoken(o.text)) return null;
+      const front = typeof o.front === 'string' && /^[\p{L}\p{N}._ -]{1,60}$/u.test(o.front) ? o.front : undefined;
+      return { type: 'typed', text: cleanSpoken(o.text), assistant: { front },
+        ...(typeof o.id === 'string' && ID.test(o.id) ? { id: o.id } : {}) };
+    }
+    case 'project': {
+      const action = PROJECT_ACTIONS.find(a => a === o.action);
+      if (!action || typeof o.target !== 'string' || !/^[a-zA-Z0-9 _.-]{0,80}$/.test(o.target)) return null;
+      return { type: 'typed', text: '', project: { action, target: o.target.trim() },
+        ...(typeof o.id === 'string' && ID.test(o.id) ? { id: o.id } : {}) };
+    }
     case 'typed':
       if (typeof o.text !== 'string') return null;
       // A bad id is left out: the words still go, and the Companion then hears no `got` for them.

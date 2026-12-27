@@ -10,7 +10,7 @@ for (const phrase of Object.keys(index)) {
   assert.ok(data.every(x => Math.abs(x) < 1) && data.some(x => Math.abs(x) > 0.1));
   clips.add(data);
 }
-assert.equal(clips.size, 6);
+assert.equal(clips.size, 100);
 assert.equal(quickReply('  I’m on it! '), quickReply('On it.'));
 assert.equal(quickReply('All done.'), quickReply('Done.'));
 assert.equal(quickReply('Stopped.'), quickReply("Okay, I've stopped."));

@@ -18,7 +18,7 @@ import { isExternal } from './bridge/protocol';
 import { ProjectIndexHost } from './host/projectIndexHost';
 import type { AgentToAgent, BridgeAnswer } from './host/bridgeRequests';
 import { registerBeforeProvider, viewChanges } from './host/changes';
-import { AgentCore, VENDOR_AGENTS, messageOf } from './host/core';
+import { AgentCore, frontApp, VENDOR_AGENTS, messageOf } from './host/core';
 import { CustomSecrets, parseCustomAgents, publicCustomAgents, type CustomAgentConfig } from './host/customAgents';
 import { OTHER_AGENTS } from './host/otherAgents';
 import { Dictation, dictationSettings, helperArgs, helperPath, micSettings } from './host/dictation';
@@ -43,6 +43,8 @@ import { HistoryPage } from './host/historyPage';
 import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
 import type { ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
+import { MayaSession, assistantControl } from './host/mayaSession';
+import { ProjectRun, chatGPTLogin } from './host/projectRun';
 import { VoiceLink } from './host/voiceLink';
 import { realMayaSystem } from './host/maya';
 import { MayaButton } from './host/mayaButton';
@@ -239,6 +241,8 @@ export class Controller {
   /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
+  private projectRun?: ProjectRun;
+  private mayaSession?: MayaSession;
   /** Fires when a Companion links to this window's voice link or goes: Maya's status-bar item follows. */
   private readonly mayaLinked = new vscode.EventEmitter<void>();
   /** Maya in the status bar, and FriedLiver: Open Maya (host/mayaButton.ts). */
@@ -419,6 +423,7 @@ export class Controller {
       clientVersion: String(context.extension.packageJSON.version ?? '0.0.0'),
     });
     this.core = new AgentCore({
+      mayaGuard: id => this.mayaSession?.guard(id),
       folders: () => this.folders(),
       noFolderCwd,
       permissions: this.permissions,
@@ -2783,8 +2788,89 @@ export class Controller {
       reply: (m) => this.voiceLink?.reply(m),
       error: (err) => this.log.warn(`Meeting notes: ${messageOf(err)}`),
     });
+    const signedIn = async () => {
+      const config = this.agentConfig.codex;
+      return !this.accounts.savedSetup('codex') && (!config.command || config.command === 'codex-acp') && !config.args.length && await chatGPTLogin();
+    };
+    const assistant = new MayaSession({
+      quick: {
+        create: async () => (await this.core.createChat('codex', {
+          title: 'Maya shortcuts', approval: 'ask', likeAPerson: true, noFolder: true, deferSession: true,
+        })).id,
+        invoke: (id, call, signal) => this.core.bridgeCall(id, call, signal),
+        front: async (id, signal) => frontApp(await this.core.bridgeCall(id, { tool: 'system_apps' }, signal)),
+      },
+      signedIn,
+      enabled: () => this.appControlOn(),
+      create: async () => {
+        const chat = await this.core.createChat('codex', { noFolder: true, title: 'Maya Assistant', approval: 'ask', likeAPerson: true, messageFollows: true });
+        return chat.id;
+      },
+      available: id => {
+        const chat = this.core.chat(id);
+        return !!chat && !chat.archived && !!chat.likeAPerson && chat.agent === 'codex';
+      },
+      send: (id, text) => this.core.send(id, text),
+      follow: (id, text) => this.core.followUp(id, text),
+      cancel: async id => { this.core.clearQueue(id); await this.core.cancel(id); },
+      last: id => this.core.lastReplyOf(id),
+      failure: id => {
+        const items = this.core.chat(id)?.items ?? [];
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          if (item.kind === 'user') break;
+          if (item.kind === 'notice' && item.tone === 'error') return item.text + ' ' + (item.detail ?? '');
+        }
+        return undefined;
+      },
+      waiting: id => {
+        const chat = this.core.chat(id);
+        return !!chat && !!cardAsk(this.core.snapshot, chat);
+      },
+      reply: message => this.voiceLink?.reply(message),
+    });
+    this.mayaSession = assistant;
+    run.onStop({ voiceStop: () => assistant.stop(false) });
+    const project = new ProjectRun({
+      root: () => vscode.workspace.isTrusted && vscode.workspace.workspaceFolders?.length === 1 ? this.folders()[0] : undefined,
+      signedIn,
+      create: async root => {
+        const chat = await this.core.createChat('codex', { cwd: root, title: 'Maya project task', approval: 'ask', messageFollows: true });
+        if (chat.cwd !== root) throw new Error('Project changed');
+        void this.showChat(chat.id);
+        return chat.id;
+      },
+      send: (id, prompt) => this.core.send(id, prompt),
+      last: id => this.core.lastReplyOf(id),
+      cancel: async id => { this.core.clearQueue(id); await this.core.cancel(id); },
+      waiting: id => {
+        const chat = this.core.chat(id);
+        return !!chat && !!cardAsk(this.core.snapshot, chat);
+      },
+      save: checkpoint => this.context.workspaceState.update('maya.projectRun.v1', checkpoint),
+      read: () => this.context.workspaceState.get('maya.projectRun.v1'),
+      reply: message => this.voiceLink?.reply(message),
+    });
+    this.projectRun = project;
+    run.onStop({ voiceStop: () => project.stop() });
     const link = new VoiceLink({
       message: (m) => {
+        if (m.type === 'typed' && m.assistant) {
+          const control = assistantControl(m.text);
+          if (project.busy && control) void project.take(control, '');
+          else if (project.busy) this.voiceLink?.reply({ type: 'said', agent: 'Maya', text: 'A project task is running. Say status or stop first.' });
+          else void assistant.take(m.text, m.assistant.front);
+          return;
+        }
+        if (m.type === 'typed' && m.project) {
+          if (assistant.busy && !project.busy) {
+            if (m.project.action === 'stop') void assistant.stop();
+            else this.voiceLink?.reply({ type: 'said', agent: 'Maya', text: 'Wait for the current request or say stop before starting a project.' });
+            return;
+          }
+          void project.take(m.project.action, m.project.target).catch(() => this.voiceLink?.reply({ type: 'error', message: 'Could not update the project checkpoint.' }));
+          return;
+        }
         // A spoken request while the setup is open: its try-it step says voice reached FriedLiver.
         if (m.type === 'final' && m.text.trim()) this.setupPage.voiceHeard(m.text);
         void (m.type === 'notes' ? notes.take(m) : run.take(m));
@@ -2866,6 +2952,10 @@ export class Controller {
   private async stopVoice(): Promise<void> {
     const link = this.voiceLink;
     this.voiceLink = undefined;
+    this.mayaSession?.dispose();
+    this.mayaSession = undefined;
+    await this.projectRun?.stop().catch(() => undefined);
+    this.projectRun = undefined;
     this.voiceRun?.dispose();
     this.voiceRun = undefined;
     this.voiceItem.hide();

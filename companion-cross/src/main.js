@@ -344,11 +344,28 @@ function menuTemplate() {
           { label: mayaDir() ? 'Maya (made on this PC)' : maya.downloaded() ? (mayaGetting ? 'Maya (downloading her voice…)' : 'Maya (downloads her voice once)') : 'Maya (not in this copy)', type: 'radio', enabled: !!mayaDir() || maya.downloaded(), checked: mayaOn(), click: () => setVoice('maya') },
           { label: process.platform === 'win32' ? "Windows' Voice" : "The System's Voice", type: 'radio', checked: !mayaOn(), click: () => setVoice('system') },
         ] },
+        { label: 'Maya Assistant (ChatGPT + App Control)', type: 'checkbox', checked: !!settings.mayaAssistant, click: item => {
+          stopChat();
+          settings.mayaAssistant = item.checked;
+          taskEpoch++;
+          saveSettings();
+          say(item.checked ? 'Maya can read and operate apps through FriedLiver. Review permissions in the editor.' : 'Maya Assistant off.', { sticky: true });
+        } },
         { label: 'ChatGPT Answers (Codex)', type: 'checkbox', checked: !!settings.codexChat, click: item => {
           stopChat();
           settings.codexChat = item.checked;
           saveSettings();
-          say(item.checked ? 'Questions go to ChatGPT. Turn this off for editor tasks.' : 'Back to FriedLiver.', { sticky: true });
+          say(item.checked ? 'Questions go to ChatGPT. Test routing is a separate option.' : 'Back to FriedLiver.', { sticky: true });
+        } },
+        { label: 'Maya Project Tasks (Codex)', type: 'checkbox', checked: !!settings.projectTasks, click: item => {
+          settings.projectTasks = item.checked;
+          saveSettings();
+          say(item.checked ? 'Use ChatGPT Answers and open one trusted folder in FriedLiver.' : 'Project routing off.', { sticky: true });
+        } },
+        { label: 'Route Test Commands to FriedLiver', type: 'checkbox', checked: !!settings.routeTests, click: item => {
+          settings.routeTests = item.checked;
+          saveSettings();
+          say(item.checked ? 'Test commands use the open editor’s agent and permissions. Choose Codex there for ChatGPT sign-in.' : 'Test routing off.', { sticky: true });
         } },
         { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
         // Listening on after an answer goes with the wake word (spokeReply): Windows and Linux.
@@ -1010,7 +1027,7 @@ function setTalkSeconds(sec) {
 }
 /** A request went, or an answer was said: listen again, without the name, while the conversation lasts. */
 function listenOnInTalk() {
-  setTimeout(() => { if (talking() && Date.now() > speakingUntil) spokeReply(); }, 600);
+  setTimeout(() => { if (!readingChat && talking() && Date.now() > speakingUntil) spokeReply(); }, 600);
 }
 /** Whether the last thing said back was a question (followUpCheck.asks): then the next words are its answer. */
 let lastReplyAsked = false;
@@ -1052,26 +1069,57 @@ function followUpDropped(why) {
 const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0, sent: [], prefix: '', draft: '', typeFocus: false };
 /** Whether the request runs in the editor (its started/sent until stopped, done or an error): the session shortcut stops it then. */
 let voiceRunning = false;
+const { testTask, stopTests, projectTask } = require('./test-tasks');
+let taskEpoch = 0;
+let sendingTest = false;
+function stoppingTests(text) {
+  return settings.codexChat && (settings.routeTests || voiceLink?.projectPinned) && (sendingTest || voiceRunning) && !chat.busy && stopTests(text);
+}
+function routedProject(text) {
+  return (settings.mayaAssistant || (settings.codexChat && settings.projectTasks)) ? projectTask(text) : null;
+}
+function routedTest(text) {
+  return !settings.mayaAssistant && settings.codexChat && settings.routeTests ? testTask(text) : null;
+}
 const { CodexChat } = require('./codex-chat');
+const chatSpeech = [];
+let readingChat = false;
+function readNextChat() {
+  if (readingChat || !chatSpeech.length) return;
+  if (settings.speakReplies === false || (voiceNow.listening && (!voiceNow.followUp || voiceNow.heardAny))) {
+    chatSpeech.length = 0;
+    return;
+  }
+  readingChat = true;
+  speakReply({ type: 'said', text: chatSpeech.shift() });
+}
+
 const chat = new CodexChat(reply => {
+  if (reply.speech && settings.speakReplies !== false) {
+    chatSpeech.push(reply.speech);
+    readNextChat();
+  }
   if (reply.type === 'delta') {
     voiceNow.status = reply.text;
     voiceUpdate();
     return;
   }
   if (reply.type === 'said') voiceReply({ type: 'done' });
-  voiceReply(reply);
+  if (reply.type === 'error') hush();
+  voiceReply(reply, reply.type === 'said');
 });
 
 function askChat(text) {
   if (!text.trim()) return false;
-  if (chat.busy) { say('Please wait for my answer or stop it first.'); return false; }
-  voiceReply({ type: 'started', agent: 'Codex', text });
+  if (chat.busy || sendingTest || voiceRunning) { say('Please wait for the current request or stop it first.'); return false; }
+  hush();
+  voiceReply({ type: 'started', agent: 'Codex', text }, true);
   return chat.ask(text);
 }
 
 function stopChat() {
-  const active = chat.busy;
+  const active = chat.busy || readingChat;
+  if (active) hush();
   chat.stop();
   if (active) voiceReply({ type: 'stopped' });
   return active;
@@ -1137,13 +1185,14 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   else if (settings.speakReplies !== false) mayaFetch();
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   // No FriedLiver window listens: start it; what is said meanwhile goes once it listens.
-  const direct = !!settings.codexChat;
+  const direct = !!(settings.mayaAssistant || settings.codexChat);
+  if (direct && (settings.mayaAssistant || settings.routeTests || settings.projectTasks)) await voiceLink.connect();
   if (!direct && !(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
   // A follow-up's words go to the editor only once they read as a request to her (followUpCheck.judge): `accepted`.
   Object.assign(voiceNow, { direct, utterance: nextUtterance(), seq: 0, mode, to, followUp, accepted: !followUp, asked: followUp && lastReplyAsked, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
-    status: followUp ? "Listening… say “that's all” when you're done" : direct ? 'Talking to ChatGPT' : talkingTo() });
+    status: followUp ? "Listening… say “that's all” when you're done" : settings.mayaAssistant ? 'Talking to Maya Assistant' : direct ? 'Talking to ChatGPT' : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
   if (!keepWindow) extendTalk();
@@ -1627,6 +1676,13 @@ function voiceEvent(e) {
         extendTalk();
       }
       if (voiceNow.direct) {
+        if ((settings.mayaAssistant && voiceNow.words.trim()) || routedProject(voiceNow.words) || routedTest(voiceNow.words) || stoppingTests(voiceNow.words)) {
+          const request = voiceNow.words;
+          voiceStopped();
+          setDraft(request);
+          void voiceTypeHow(request, e.front || voiceNow.front);
+          return;
+        }
         if (settings.codexChat && voiceNow.words.trim() && !askChat(voiceNow.words)) {
           setDraft(voiceNow.words);
           voiceStopped();
@@ -1741,7 +1797,7 @@ function speakReply(r) {
     onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) characterWin?.webContents.send('speak', words); },
   });
 }
-function hush() { speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
+function hush() { readingChat = false; chatSpeech.length = 0; speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
 /**
  * Maya, the Companion's own voice (maya.js): on by default where this copy carries her model, made in her own process
  * (maya-worker.js) so the app's memory stays small; the process ends after a quiet spell.
@@ -1803,22 +1859,33 @@ function setVoice(v) {
 function spokeReply() {
   speakingUntil = 0;
   echoUntil = Date.now() + ECHO_MS;
-  // Stopped from the orb a moment ago: the conversation is over, so nothing listens again by itself.
+  if (continueChatSpeech()) return;
   if (Date.now() - islandStoppedAt < ISLAND_QUIET_MS) return;
+  resumeListening();
+}
+function continueChatSpeech() {
+  if (readingChat) {
+    readingChat = false;
+    if (chatSpeech.length) { readNextChat(); return true; }
+  }
+  return chat.busy;
+}
+function resumeListening() {
   if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
   listener?.wakeOff();
   wakeListening = false;
   voiceStart('toggle', null, true);
 }
-function voiceReply(r) {
+function voiceReply(r, silent = false) {
   if (notesReply(r)) return;
+  if (voiceLink && r.type === 'started' && ['Maya Project', 'Maya Assistant'].includes(r.agent)) voiceLink.projectPinned = true;
   // The request as the editor took it, and her answers: whisper's prompt for the next words (whisper.conversation).
   if ((r.type === 'started' || r.type === 'sent' || r.type === 'said') && r.text) saidLately = whisper.remember(saidLately, r.text);
   islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());
   workingSince = island.workingAfter(workingSince, r, Date.now());
   // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
   if (voice.spokenReply(r)) lastReplyAsked = r.type === 'said' && followUpCheck.asks(r.text);
-  speakReply(r);
+  if (!silent) speakReply(r);
   voiceRunning = voice.runningAfter(voiceRunning, r);
   // What the editor took of this utterance: switching to typing keeps only the rest (voice.draftAfter).
   if ((r.type === 'started' || r.type === 'sent') && voiceNow.utterance) voiceNow.sent.push(r.text);
@@ -1836,11 +1903,12 @@ function voiceReply(r) {
  * request runs, stop it, as Skydive's same shortcut does.
  */
 function voiceSession() {
-  const action = voice.sessionAction({ listening: !!voiceNow.utterance, running: voiceRunning });
+  const action = voice.sessionAction({ listening: !!voiceNow.utterance, running: voiceRunning || sendingTest });
   recent.add(`session: ${action}`);
   if (action === 'start') voiceStart('toggle', null, false, voiceNow.draft);
   else if (action === 'finish') voiceFinish();
   else {
+    taskEpoch++;
     if (stopChat()) return;
     // Nothing held while FriedLiver starts may run after this stop.
     voiceLink?.dropHeld();
@@ -1931,9 +1999,60 @@ const TYPED_NOT_SENT = {
  * else why not: 'empty', 'none' (nothing to start), 'start' (it did not start), 'stopped' (Stop dropped it while
  * FriedLiver started), 'lost' (the link closed under it) or 'unanswered' (written, no `got` in time: the draft stays).
  */
-async function voiceTypeHow(text) {
+async function voiceTypeHow(text, front) {
   const t = voice.clean(text);
   if (!t) return 'empty';
+  if (stoppingTests(t)) {
+    taskEpoch++;
+    voiceLink?.dropHeld();
+    voiceLink?.send(voice.wire.stop());
+    hush();
+    return typedAccepted();
+  }
+  const project = routedProject(t);
+  const task = routedTest(t);
+  const assistant = settings.mayaAssistant && !project;
+  if (assistant && /^(?:please )?(?:stop|cancel)(?: the task)?[.!]?$/i.test(t)) {
+    await islandStop();
+    return typedAccepted();
+  }
+  if (task || project || assistant) {
+    const control = project && ['status', 'stop'].includes(project.action);
+    if (sendingTest || chat.busy || (voiceRunning && !control && !assistant)) {
+      say('Please wait for the current request or stop it first.');
+      return 'none';
+    }
+    sendingTest = true;
+    try {
+      const epoch = taskEpoch;
+      voiceLink = voiceLink || new VoiceLink(voiceReply);
+      const connected = await voiceLink.connect(project?.target || '');
+      if (epoch !== taskEpoch || !(assistant ? settings.mayaAssistant : project ? routedProject(t) : routedTest(t))) return 'none';
+      if (assistant && !connected && !startEditorForVoice()) {
+        say('Open FriedLiver to use Maya Assistant.');
+        return 'none';
+      }
+      if (!assistant && (!connected || !voiceLink.workspace)) {
+        voiceNow.status = 'Open the project in FriedLiver first.';
+        voiceUpdate();
+        say(voiceNow.status);
+        return 'none';
+      }
+      const id = voiceLink.newId();
+      voiceNow.words = t;
+      voiceNow.status = assistant ? 'Sending to Maya Assistant…' : 'Sending request to ' + voiceLink.workspace;
+      voiceUpdate();
+      const message = assistant ? voice.wire.assistant(t, id, front) : project ? voice.wire.project(project, id) : voice.wire.typed(task, id);
+      const how = await voiceLink.deliverHow(message, id);
+      if (how !== 'sent') {
+        voiceNow.status = TYPED_NOT_SENT[how] || TYPED_NOT_SENT.lost;
+        voiceUpdate();
+        return how;
+      }
+      if (voice.clean(voiceNow.draft) === t) return typedAccepted();
+      return 'sent';
+    } finally { sendingTest = false; }
+  }
   if (settings.codexChat) {
     if (!askChat(t)) return 'none';
     voiceNow.words = t;
@@ -2136,6 +2255,7 @@ async function islandStop() {
   // While FriedLiver starts, what was said or typed waits for it: dropped now, so nothing runs after this stop (the
   // editor's own stop below goes only where something already arrived).
   voiceLink?.dropHeld();
+  taskEpoch++;
   stopChat();
   hush();
   if (voiceNow.utterance) voiceClose();
@@ -2745,6 +2865,10 @@ if (!single) {
     const icon = nativeImage.createFromPath(path.join(__dirname, 'trayTemplate.png'));
     if (process.platform === 'darwin') icon.setTemplateImage(true);
     tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon.resize({ width: 18, height: 18 }));
+    // Warm installed voices off the UI thread. Never initiate a download on launch.
+    setTimeout(() => {
+      if (settings.speakReplies !== false && mayaOn()) mayaHost().warm();
+    }, 1500).unref();
     tray.setToolTip('Companion');
     tray.setContextMenu(buildMenu());
     tray.on('click', () => tray.popUpContextMenu());

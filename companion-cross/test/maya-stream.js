@@ -3,7 +3,7 @@ const { Maya, RATE } = require('../src/maya');
 const g2p = require('../src/maya-g2p');
 
 module.exports = (async () => {
-  const intro = "I've saved your changes,";
+  const intro = "I've checked your project,";
   const tail = 'and the updated report is ready for review.';
   const text = intro + ' ' + tail;
   assert.deepEqual(g2p.sentences(text), [intro, tail]);

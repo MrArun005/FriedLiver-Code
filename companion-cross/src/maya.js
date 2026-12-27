@@ -164,6 +164,8 @@ class Maya {
     // Leave room for playback and the editor on small Linux CPU quotas.
     const cores = os.availableParallelism();
     opts.intraOpNumThreads = this.threads > 0 ? this.threads : process.platform === 'linux' && cores <= 3 ? 1 : Math.min(6, cores);
+    // Avoid busy-waiting on the thread pool between short voice requests.
+    opts.extra = { session: { 'intra_op.allow_spinning': '0', 'inter_op.allow_spinning': '0' } };
     // A file that does not match its checksum is the error to report, even when loading it failed too.
     const { session, failed } = await ort.InferenceSession.create(f.model, opts).then((s) => ({ session: s }), (e) => ({ failed: e }));
     if (checks) {
@@ -211,18 +213,24 @@ class Maya {
   say(text, { onPiece, cancelled = () => false, speed = 1 } = {}) {
     const run = async () => {
       if (cancelled()) return;
-      await this.load();
+      this.lexicon ||= g2p.lexicon();
       const pieces = g2p.chunks(this.lexicon, text);
       for (let i = 0; i < pieces.length; i++) {
         if (cancelled()) return;
         const key = speed + ':' + pieces[i].phonemes;
-        const hit = this.recent.get(key);
+        // Reuse a recording for a complete clause, even inside a longer response.
+        const clip = speed === 1 && require('./quick-replies').quickReply(pieces[i].text.replace(/,$/, ''));
+        const hit = clip || this.recent.get(key);
         const start = performance.now();
+        if (!hit) {
+          await this.load();
+          if (cancelled()) return;
+        }
         const samples = hit || await this.sound(pieces[i].phonemes, speed);
         this.touch();
         if (cancelled()) return;
         if (!samples.length || !samples.every(Number.isFinite)) throw new Error('Maya returned invalid audio');
-        if (samples.length <= 4 * RATE) {
+        if (!clip && samples.length <= 4 * RATE) {
           this.recent.delete(key);
           if (this.recent.size >= 16) this.recent.delete(this.recent.keys().next().value);
           this.recent.set(key, samples);

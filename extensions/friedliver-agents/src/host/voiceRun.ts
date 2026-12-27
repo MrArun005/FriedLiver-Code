@@ -114,7 +114,43 @@ export const ANSWER_WAIT_MS = 10 * 60_000;
 /** The first request after a stop waits at most this long for the stopped turn to end. */
 export const STOP_ENDS_MS = 5000;
 
+// Keep a test request and its verification instructions together in separate-task mode.
+function testRequest(text: string): boolean {
+  return text.includes('[Maya test task]');
+}
+
 export class VoiceRun {
+  private readonly updates = new Map<string, ReturnType<typeof setTimeout>>();
+
+  private track(chatId: string, text: string, began: number, done: Promise<void>, failed: (e: unknown) => void): void {
+    let update: ReturnType<typeof setTimeout> | undefined;
+    if (testRequest(text)) {
+      clearTimeout(this.updates.get(chatId));
+      update = setTimeout(() => {
+        this.updates.delete(chatId);
+        const chat = this.deps.core.chat(chatId);
+        if (this.disposed || this.stops !== began || !chat?.busy || chat.archived) return;
+        const waiting = this.deps.waitingAsk?.(chatId);
+        this.deps.reply({ type: 'said', agent: chat.label, text: waiting
+          ? 'Your test request is waiting for you to review a permission in FriedLiver.'
+          : 'I’m still working on your test request.' });
+      }, 15000);
+      this.updates.set(chatId, update);
+    }
+    const clear = () => {
+      if (update && this.updates.get(chatId) === update) {
+        clearTimeout(update);
+        this.updates.delete(chatId);
+      }
+    };
+    done.then(() => { clear(); this.finished(chatId, began); }, error => { clear(); failed(error); });
+  }
+
+  private clearUpdates(): void {
+    for (const update of this.updates.values()) clearTimeout(update);
+    this.updates.clear();
+  }
+
   private readonly session: VoiceSession;
   private chatId: string | undefined;
   private lastAt = 0;
@@ -314,6 +350,7 @@ export class VoiceRun {
 
   dispose(): void {
     this.disposed = true;
+    this.clearUpdates();
     clearTimeout(this.timer);
   }
 
@@ -417,6 +454,7 @@ export class VoiceRun {
     const { core } = this.deps;
     if (await this.crewAct(action)) return;
     if (action.kind === 'stop') {
+      this.clearUpdates();
       const id = this.current();
       // Separate tasks: a plain "stop" stops every task voice started that is working, as it stopped the one chat before.
       const ids = new Set([...(id ? [id] : []), ...this.cards.filter((c) => core.chat(c.chatId)?.busy).map((c) => c.chatId)]);
@@ -455,7 +493,7 @@ export class VoiceRun {
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
       const began = this.stops;
       await core.lookFirst?.(chat.id, this.front);
-      core.send(chat.id, action.text).then(() => this.finished(chat.id, began), failed);
+      this.track(chat.id, action.text, began, core.send(chat.id, action.text), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
@@ -464,7 +502,7 @@ export class VoiceRun {
     if (!core.chat(id)?.busy) await core.lookFirst?.(id, this.front);
     const { into, done } = await core.followUp(id, action.text);
     const chatId = id;
-    done.then(() => this.finished(chatId, began), failed);
+    this.track(chatId, action.text, began, done, failed);
     this.deps.reply({ type: 'sent', text: action.text, into });
   }
 
@@ -485,7 +523,7 @@ export class VoiceRun {
       return;
     }
     // "Open Notes and find me a flight to Delhi": two tasks said in one breath, each its own (shared/dispatch.ts).
-    const parts = splitTasks(action.text);
+    const parts = testRequest(action.text) ? [action.text] : splitTasks(action.text);
     for (const [i, part] of parts.entries()) {
       const heldId = action.utterance ? this.taskOf.get(action.utterance) : undefined;
       const held = heldId ? this.cards.find((c) => c.chatId === heldId) : undefined;
@@ -524,7 +562,7 @@ export class VoiceRun {
       card.at = now;
       remember(to);
       const { into, done } = await core.followUp(to, text);
-      done.then(() => this.finished(to, began), failed);
+      this.track(to, text, began, done, failed);
       this.deps.reply({ type: 'sent', text, into });
       if (back) this.deps.reply({ type: 'said', agent: core.chat(to)?.label ?? 'FriedLiver', text: `Back to “${back}”.` });
       return;
@@ -537,7 +575,7 @@ export class VoiceRun {
     remember(chat.id);
     this.deps.show(chat.id);
     // Not awaited: this task runs while the person asks for the next one.
-    core.send(chat.id, text).then(() => this.finished(chat.id, began), failed);
+    this.track(chat.id, text, began, core.send(chat.id, text), failed);
     this.deps.reply({ type: 'started', agent: chat.label, text });
   }
 

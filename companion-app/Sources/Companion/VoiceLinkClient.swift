@@ -15,7 +15,7 @@ final class VoiceLinkClient {
     private let writes = DispatchQueue(label: "dev.friedliver.companion.voice-out")
 
     /// The editor window to talk to now: the live one most recently in front.
-    static func current() -> VoiceLinkInfo? {
+    static func current(target: String = "") -> VoiceLinkInfo? {
         let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("voice-") && $0.pathExtension == "json" }
             .prefix(20)
@@ -23,13 +23,16 @@ final class VoiceLinkClient {
             guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16_000 else { return nil }
             return try? String(contentsOf: file, encoding: .utf8)
         }
-        return VoiceLinkInfo.pick(texts: texts) { pid in kill(pid_t(pid), 0) == 0 || errno == EPERM }
+        return VoiceLinkInfo.pick(texts: texts, target: target) { pid in kill(pid_t(pid), 0) == 0 || errno == EPERM }
     }
 
     /// Connected to the window most recently in front (reconnecting when that changed). False when no
     /// FriedLiver window listens.
-    func connect() -> Bool {
-        guard let link = VoiceLinkClient.current() else {
+    var projectPinned = false
+
+    func connect(target: String = "") -> Bool {
+        if projectPinned { return fd >= 0 }
+        guard let link = VoiceLinkClient.current(target: target) else {
             close()
             return false
         }
@@ -160,6 +163,9 @@ final class VoiceLinkClient {
     }
 
     func close() {
+        let lostProject = projectPinned
+        projectPinned = false
+        if lostProject { onReply(.error("Project connection lost. Check FriedLiver before resuming.")) }
         guard fd >= 0 else { return }
         Darwin.shutdown(fd, SHUT_RDWR)
         Darwin.close(fd)

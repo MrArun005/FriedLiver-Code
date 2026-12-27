@@ -2293,7 +2293,7 @@ export interface Prepared {
    * so the agent sees the result without another call. Used only where reading that app would not have asked.
    */
   /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
-  thenRead?: { risk: UiRisk; run(signal: AbortSignal, screenFree?: () => void): Promise<string> };
+  thenRead?: { risk: UiRisk; run(signal: AbortSignal, screenFree?: () => void, receipt?: { observation?: string }): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -3939,7 +3939,7 @@ export class SystemControl {
   private thenRead(app: RunningApp, action: (signal: AbortSignal) => Promise<string>): NonNullable<Prepared['thenRead']> {
     return {
       risk: appRisk(app.name),
-      run: async (signal, screenFree) => {
+      run: async (signal, screenFree, receipt) => {
         const said = await action(signal);
         // The keys and clicks are done: another task may have the screen while this one reads the window (CI 50149793193:
         // a ⌘N held the screen 2 s, most of it this read, while a flight search just asked for waited).
@@ -3947,9 +3947,14 @@ export class SystemControl {
         // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
         await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
         try {
+          const previous = receipt && this.observation(app.pid)?.id;
           const before = this.seen.get(app.pid);
           const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
           const after = this.seen.get(app.pid);
+          if (receipt && after?.nodes.length) {
+            const current = this.observation(app.pid)?.id;
+            if (current && current !== previous) receipt.observation = current;
+          }
           // Nothing in the window changed: the action is not reported as done.
           const head = before && after && after.nodes.length && sameWindow(before, after) ? notConfirmed(said, app.name) : said;
           return `${head} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${now}`;

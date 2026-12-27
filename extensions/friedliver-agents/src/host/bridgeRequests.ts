@@ -1,3 +1,4 @@
+import { verifiedReads } from './verifiedRead';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
 import { chatRef } from '../shared/names';
 import type { IndexCall } from './projectIndex';
@@ -797,7 +798,7 @@ export class BridgeRequests {
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
     try {
-      text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
+      text = covered ? await now.thenRead!.run(signal, screenFree, verifiedReads.get(call)) : await now.run(signal, { redirected, ...approved });
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });

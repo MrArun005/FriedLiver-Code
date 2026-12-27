@@ -246,6 +246,40 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
 - `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it). `test/voice-win.js` — voice on a real Windows desktop (CI runs it). `test/notes-win.js` — taking notes on a real Windows desktop (CI runs it).
 
+### Maya Assistant with screen access
+
+Install the matching FriedLiver editor extension and Companion. Install the
+Codex CLI and the default `codex-acp` adapter. Run `codex login` and choose
+ChatGPT. The editor checks for this sign-in and rejects a saved Codex API
+key, key environment variables or custom Codex adapter settings.
+
+Enable **Maya Assistant (ChatGPT + App Control)** in the voice menu. This one
+switch takes precedence over the separate ChatGPT Answers and test routing
+options. Leave FriedLiver's `friedliver.system.enabled` on and review
+`friedliver.system.appControl`. Grant OS permissions only for the controls
+you want to use. The editor opens a Codex chat in Ask mode. Requests and
+permitted screen content can reach the signed-in model. This feature uses
+Codex plan limits and does not require a separate API key.
+
+- Ask “Where do I turn on dark mode?” and follow up with “Turn it on for me.”
+  Maya uses one editor chat across voice and typed messages. It starts a new
+  chat after ten minutes of inactivity. Prior editor chats can remain in history.
+- For “Show me where to change the chart type”, guidance restricts the bridge
+  to screen reads and annotations. With ordinary requests the model decides
+  which tools to use. Screen reading is on demand, without continuous recording.
+- The assistant requires an app read before app-scoped input and requests a
+  fresh read afterward. A read can show evidence for the model to interpret.
+  Check the app before relying on the reported outcome.
+- Correct a running request by speaking or typing again. The editor steers the
+  current turn when supported or queues the correction. Use Stop to cancel.
+  A spoken yes cannot accept a permission card.
+- Explicit project workflows such as “Open Nightfall, check why it’s slow
+  and fix it” still use a separate project chat and checkpoint. Use one open,
+  trusted folder per editor window. See the project workflow below.
+- If sign-in expires, run `codex login` again and repeat the request only
+  after checking the app. Maya does not replay failed actions. For a missing
+  adapter, install `@agentclientprotocol/codex-acp` and restart FriedLiver.
+
 ### Maya with ChatGPT sign-in
 
 Install the current OpenAI Codex CLI and run `codex login`. Choose ChatGPT and
@@ -255,13 +289,21 @@ and /usr/local/bin). Rebuild the app after updating the source.
 
 Enable **ChatGPT Answers (Codex)** in the Companion voice menu. This sends
 typed messages and final recognized questions to Codex. It skips editor startup
-and uses the signed-in account's default model with low reasoning effort.
-Set FRIEDLIVER_MAYA_MODEL in the app environment to select another supported
-low-effort model. No API key is required. Codex plan limits, workspace controls
+and uses the signed-in account's default model. Short questions use low reasoning
+effort. Longer requests and prompts such as code reviews or debugging use medium
+effort. Set FRIEDLIVER_MAYA_MODEL for the default model or configure both
+FRIEDLIVER_MAYA_FAST_MODEL and FRIEDLIVER_MAYA_DEEP_MODEL with model IDs
+available to your workspace for per-turn selection. No API key is required. Codex plan limits, workspace controls
 and any enabled usage credits still apply. Maya will report sign-in failures
 instead of routing those questions to another provider.
 
-The panel displays incoming text and Speak Replies reads the completed answer.
+The panel displays incoming text. Speak Replies queues complete sentences from
+confirmed final-answer messages and reads any remainder on completion. Servers
+without message phases use the completed answer. Spoken output is capped at 300
+characters. Simple local time and date questions bypass Codex. The desktop
+app warms an installed Maya model at startup when spoken replies are enabled.
+The 100 bundled clips use Maya's local Kokoro af_heart voice. Matching is by
+complete phrase, including individual clauses in longer answers.
 One turn runs at a time. Stop cancels the active request. Turning the option off
 clears the session and restores editor task routing with its own provider settings
 and approvals. The ephemeral thread expires after ten idle minutes. There is no
@@ -269,3 +311,65 @@ background polling. The CLI runs in a temporary directory with a read-only
 sandbox, shell and web search disabled. Use a trusted CLI installation and
 configuration. This mode is for questions. It does not pass the open project
 or selected files to the model.
+
+To measure synthesis locally, run `node test/maya-benchmark.js /path/to/maya`
+from companion-cross. The first example starts with a bundled clip. The second
+uses fresh synthesis. Times measure audio availability before playback buffering,
+excluding speech recognition, model response time and device output.
+
+### Run project tests from Maya
+
+Open the project in FriedLiver and select the intended editor agent first.
+For ChatGPT sign-in, install Codex ACP, sign in with Codex, choose
+`codex` for `friedliver.voice.agent` and use a fresh voice chat. Check the
+editor's approval settings and account before enabling routing. The editor
+has its own provider, authentication and billing settings. ChatGPT Answers
+does not enforce its account check on the editor.
+
+Enable **ChatGPT Answers (Codex)** and **Route Test Commands to FriedLiver**
+in Companion. Routing is off by default. The most recently focused open
+project receives matching commands, once speech recognition is final or
+you submit typed text. A request without an open project stays in the draft.
+
+- “Run the tests” asks the editor agent to run the project suite without edits.
+- “Run the tests, find failures and fix them” requests up to two repair
+  attempts, targeted retesting and a full verification run.
+- “Stop the tests” uses the editor's voice stop, which stops all active voice tasks.
+- “How do I run tests?” stays a question for ChatGPT.
+
+These are agent instructions. The agent chooses commands and whether the
+project supports parallel execution. Review changes and actual test output
+in the editor. A spoken acknowledgement confirms dispatch only. After 15
+seconds a busy agent gets one progress announcement or a permission reminder.
+
+### Multi-step project tasks with ChatGPT sign-in
+
+Update the editor extension and Companion together. Install the default
+`codex-acp` adapter and Codex CLI, run `codex login` and choose ChatGPT.
+Enable **ChatGPT Answers (Codex)** and **Maya Project Tasks (Codex)**.
+Leave **Route Test Commands to FriedLiver** off if you only want the
+subscription workflow. That independent option uses the editor's configured
+agent for additional commands. The project workflow checks CLI login on each
+step and declines custom adapter commands, saved Codex credentials and
+API-key environment variables. Codex workspace restrictions and usage limits apply.
+
+Open one trusted folder per editor window. Say “Run project checks” to inspect
+the current project or “Run the tests and fix them” to allow repairs. Say
+“Open Nightfall, test the game, find performance issues, fix them, and tell me
+when it's ready” to target an already open folder named Nightfall. The name
+selects an existing window. Missing or ambiguous names require you to select
+the project first. A benchmark requires a working runtime and suitable hardware.
+
+Maya starts a dedicated Codex chat with Ask permissions. Review commands and
+edits there. The editor tracks inspection, at most two repair attempts and
+verification. Each step depends on the agent's reported results. A pass is
+an agent report, not independent proof. A diagnostic goal like “Profile this
+game” requests no edits. Speech is limited to the supported phrases.
+
+Use “Project status” or “Stop project task” during a run. The editor also
+reports progress every 45 seconds. It saves the folder, goal, stage, attempt
+count and short evidence summary in local VS Code workspace state. After an
+interruption, use “Resume project task” to continue in a fresh chat. A
+possibly interrupted edit is checked before another repair. “Discard project
+checkpoint” removes a paused checkpoint without reverting files. Closing
+the editor interrupts the workflow. No background service runs while closed.

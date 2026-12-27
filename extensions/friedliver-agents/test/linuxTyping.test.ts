@@ -155,3 +155,20 @@ describe.skipIf(!python)('typing on Linux: lines and Return', () => {
     expect(out).toEqual(['ready', '1']);
   });
 });
+
+it.skipIf(!python)('falls back to the sole active X11 client only when it is unambiguous', () => {
+  expect(py([
+    'from types import SimpleNamespace',
+    'h.WAYLAND = False',
+    'props = {"_NET_CLIENT_LIST_STACKING": "", "_NET_CLIENT_LIST": "0x12", "_NET_ACTIVE_WINDOW": "0x12, 0x0"}',
+    'h.x = lambda *args: SimpleNamespace(returncode=1, stdout=props.get(args[-1], ""))',
+    'cases = [h.stacking()]',
+    'props["_NET_ACTIVE_WINDOW"] = "0x14"',
+    'cases.append(h.stacking())',
+    'props["_NET_CLIENT_LIST"] = "0x12, 0x14"',
+    'cases.append(h.stacking())',
+    'props["_NET_CLIENT_LIST_STACKING"] = "0x12, 0x14"',
+    'cases.append(h.stacking())',
+    'print(json.dumps(cases))',
+  ].join('\n'))).toEqual([[18], [], [], [20, 18]]);
+});

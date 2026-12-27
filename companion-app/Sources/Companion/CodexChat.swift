@@ -5,7 +5,7 @@ final class CodexChat {
     private var process: Process?
     private var input: FileHandle?
     private(set) var busy = false
-    var event: (String, String) -> Void = { _, _ in }
+    var event: (String, String, String) -> Void = { _, _, _ in }
 
     func ask(_ text: String) -> Bool {
         guard !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -17,7 +17,7 @@ final class CodexChat {
             return true
         } catch {
             stop()
-            event("error", "Install Node.js and Codex CLI, then run codex login.")
+            event("error", "Install Node.js and Codex CLI, then run codex login.", "")
             return false
         }
     }
@@ -45,13 +45,13 @@ final class CodexChat {
                     let frame = try JSONDecoder().decode([String: String].self, from: Data(line.utf8))
                     let kind = frame["type"] ?? "error"
                     if kind != "delta" { self.busy = false }
-                    self.event(kind, frame["text"] ?? frame["message"] ?? "Codex error")
+                    self.event(kind, frame["text"] ?? frame["message"] ?? "Codex error", frame["speech"] ?? "")
                 }
             } catch { /* report the disconnected helper below */ }
             guard let self, self.process === child else { return }
             let active = self.busy
             self.stop()
-            if active { self.event("error", "Maya disconnected. Check Node.js and Codex CLI.") }
+            if active { self.event("error", "Maya disconnected. Check Node.js and Codex CLI.", "") }
         }
     }
 
