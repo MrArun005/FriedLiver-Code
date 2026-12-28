@@ -91,6 +91,21 @@ describe('a film by its name', () => {
     expect(tools(asked.calls).filter((t) => t.startsWith('ui_act'))).toEqual(['ui_act 0.5']);
   });
 
+  it('looks again when the page moved under it while loading', async () => {
+    const { calls, invoke } = browser([RESULTS, RESULTS.replace('#0.5 ', '#0.15 '), PLAYING]);
+    let moved = false;
+    const end = await watchRun(matchWatch('play Dangal on hotstar')!, async (c) => {
+      const said = await invoke(c);
+      if (c.tool === 'system_ui_act' && !moved) {
+        moved = true;
+        throw new Error('That control is not there any more. Read the window again with system_ui_read.');
+      }
+      return said;
+    }, never);
+    expect(end).toEqual({ say: 'Playing Dangal on JioHotstar.' });
+    expect(tools(calls)).toEqual(['open', 'ui_read', 'ui_act 0.5', 'ui_read', 'ui_act 0.15', 'ui_read']);
+  });
+
   it('never presses a subscription, and says what stands in the way', async () => {
     const { calls, invoke } = browser([RESULTS, PAYWALL]);
     expect(await watchRun(matchWatch('play Dangal on hotstar')!, invoke, never)).toEqual({ say: 'Dangal is open, but JioHotstar asks for a subscription or sign-in to play it.' });

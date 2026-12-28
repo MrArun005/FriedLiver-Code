@@ -55,7 +55,20 @@ export async function watchRun(watch: Watch, invoke: (call: SystemCall) => Promi
         await new Promise((r) => setTimeout(r, LOOK_MS));
       }
     };
-    const press = (id: string, observation?: string) => step({ tool: 'system_ui_act', app, id, action: 'press', ...(observation ? { observation } : {}) });
+    /** Presses what `find` finds. A page still loading moves its controls between the look and the press: looked for again. */
+    const press = async (id: string, observation: string | undefined, find: (outline: string) => string | undefined) => {
+      for (let tries = 0; ; tries++) {
+        try {
+          return await step({ tool: 'system_ui_act', app, id, action: 'press', ...(observation ? { observation } : {}) });
+        } catch (err) {
+          if (tries >= 3 || !/not there any more/.test(String(err))) throw err;
+          const again = await look(find);
+          if (!again) throw err;
+          ({ found: id, observation } = again);
+        }
+      }
+    };
+    const idOf = (x: ReturnType<typeof pickResult> | ReturnType<typeof playState> | ReturnType<typeof pickProfile>) => (x && typeof x === 'object' && 'id' in x ? x.id : undefined);
 
     let who: ReturnType<typeof pickProfile>;
     let result = await look((o) => (who = pickProfile(o)) ?? pickResult(o, title));
@@ -69,19 +82,19 @@ export async function watchRun(watch: Watch, invoke: (call: SystemCall) => Promi
           if (Date.now() >= end) return { say: `${site.name} is open and still asks who is watching. Pick a profile, then ask me again.` };
           await new Promise((r) => setTimeout(r, LOOK_MS));
         }
-      } else await press(profile.id, result.observation);
+      } else await press(profile.id, result.observation, (o) => idOf(pickProfile(o)));
       result = await look((o) => (pickProfile(o) ? undefined : pickResult(o, title)));
     }
     if (!result) return { agent: `${done}, but no result has exactly that name.` };
     if (typeof result.found === 'string') return { agent: `${done}, and more than one result has that name: ask which.` };
-    await press(result.found.id, result.observation);
+    await press(result.found.id, result.observation, (o) => idOf(pickResult(o, title)));
     done = `${name}'s page on ${site.name} is already open in ${app}`;
 
     const page = await look(playState);
     if (!page) return { agent: `${done}, but its play button was not found.` };
     if (page.found.is === 'subscribe') return { say: `${name} is open, but ${site.name} asks for a subscription or sign-in to play it.` };
     if (page.found.is === 'button') {
-      await press(page.found.id, page.observation);
+      await press(page.found.id, page.observation, (o) => idOf(playState(o)));
       const playing = await look((o) => {
         const now = playState(o);
         return now?.is === 'button' ? undefined : now;
