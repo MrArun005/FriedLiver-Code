@@ -2855,6 +2855,7 @@ export class Controller {
     run.onStop({ voiceStop: () => project.stop() });
     const link = new VoiceLink({
       message: (m) => {
+        if ((m.type === 'partial' || m.type === 'final' || m.type === 'typed') && this.appControlOn()) this.systemControl?.warm();
         if (m.type === 'typed' && m.assistant) {
           const control = assistantControl(m.text);
           if (project.busy && control) void project.take(control, '');

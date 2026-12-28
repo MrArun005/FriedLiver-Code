@@ -328,7 +328,7 @@ export class VoiceRun {
       if ('site' in plan) {
         this.deps.reply({ type: 'started', agent: 'FriedLiver', text });
         const chatId = id;
-        const end = await watchRun(plan, (call) => core.bridgeCall!(chatId, call, stop.signal), stop.signal);
+        const end = await watchRun(plan, (call) => core.bridgeCall!(chatId, call, stop.signal), stop.signal, (t) => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: t }));
         if ('agent' in end) {
           await this.act({ kind: 'send', text: withDone(text, end.agent), first: true, utterance });
           return;

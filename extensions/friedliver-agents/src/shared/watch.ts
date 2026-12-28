@@ -85,6 +85,26 @@ export function pickResult(outline: string, title: string): { id: string } | 'se
   return new Set(hits.map((h) => h.year).filter(Boolean)).size > 1 ? 'several' : { id: hits[0].id };
 }
 
+/**
+ * "Who is watching?" before anything else shows: the one profile there is, or the one named as the browser's own
+ * profile is (Chrome on Windows ends its window's name with it: "… - Google Chrome - Arun"). Otherwise 'ask': whose it
+ * is, is the person's to say. Undefined when the page asks no such thing.
+ */
+export function pickProfile(outline: string): { id: string } | 'ask' | undefined {
+  const all = controls(outline);
+  const asks = all.findIndex((c) => /^who(?:['’]s| is) watching\b/i.test(c.name));
+  if (asks < 0) return undefined;
+  const page = all[asks].id.replace(/\.[^.]*$/, '');
+  const profiles = all.slice(asks + 1).filter((c) => c.role === 'button' && !c.disabled && c.id.startsWith(`${page}.`) && !/^(?:edit|new|add|kids|manage|done|log ?out)\b/i.test(c.name));
+  const mine = all.map((c) => (c.id.split('.').length <= 2 ? / - Google Chrome - ([^-]+)$/.exec(c.name)?.[1] : undefined)).find(Boolean);
+  const same = mine ? profiles.filter((p) => words(p.name) === words(mine)) : [];
+  const one = same.length === 1 ? same[0] : profiles.length === 1 ? profiles[0] : undefined;
+  return one ? { id: one.id } : 'ask';
+}
+
+/** The page is still on its way: nothing it lacks means anything yet. */
+export const stillLoading = (outline: string): boolean => /^\s*#[\d.]+ progress "Loading/im.test(outline);
+
 /** What the title's own page offers: it plays, a button that plays it, or only a subscription. */
 export function playState(outline: string): { is: 'playing' | 'subscribe' } | { is: 'button'; id: string } | undefined {
   const all = controls(outline).filter((c) => PRESSABLE.has(c.role) && !c.disabled);

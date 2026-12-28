@@ -692,7 +692,9 @@ it on a Mac):
   result whose name is exactly that title (never a trailer or a longer name), then its play button. No model is used,
   and each step has the usual approvals. A subscription is never pressed: she says it is needed. No exact result, two
   films of that name, or no play button goes to the agent, told what is already open. JioHotstar only, for now: a
-  site is added once its search address has been seen to work. Not yet tried signed in on a real desktop.
+  site is added once its search address has been seen to work. "Who is watching?" is answered with the profile named as
+  the browser's own, else she asks and waits. Tried signed in, in Chrome on Windows (2026-12-28): play pressed 15 s
+  after the request, most of it the site loading.
 - **Press**: Enter (Return), Escape, Tab, Space, Backspace, Delete, the arrows, Page Up, Page Down, Home, End and
   F1 to F12, alone or after Control, Command, Shift or Alt (Option); a letter or digit only with Control, Command or
   Alt ("press control t"). "Press the button", "press submit" or any key not on the list go to the agent, and so does a

@@ -158,7 +158,7 @@ export class MayaSession {
       const id = this.shortcutId && this.deps.available(this.shortcutId) ? this.shortcutId : await quick.create();
       stop.signal.throwIfAborted();
       this.shortcutId = id;
-      const end = await watchRun(watch, call => quick.invoke(id, call, stop.signal), stop.signal);
+      const end = await watchRun(watch, call => quick.invoke(id, call, stop.signal), stop.signal, t => this.say(t));
       if ('agent' in end) return withDone(text, end.agent);
       this.deps.reply({ type: 'done' });
       this.say(end.say, true);

@@ -1964,10 +1964,14 @@ foreach ($f in $frames) {
 const PS_START_APPS = String.raw`$all = @(Get-StartApps | Where-Object { $_.AppID -match '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$' } | ForEach-Object { @{ name = [string]$_.Name; id = [string]$_.AppID } })
 ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
 
+const PS_OPEN_URL = String.raw`Start-Process -FilePath ([string]$d.url)`;
+
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
   /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
   running: PS_RUNNING,
+  /** A page in the person's browser: a PowerShell of its own took over 2 s to start on a tester's PC. */
+  openUrl: PS_OPEN_URL,
   uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`),
   uiDescribe: pinned(String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`),
   uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background, [string]$d.role, [string]$d.name)`)),
@@ -2044,7 +2048,7 @@ foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction Silen
 if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
 Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`,
   /** An http(s) URL, checked before: the default browser. */
-  openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
+  openUrl: PS_OPEN_URL,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
   /** A file in exactly the app named (its Start Menu shortcut), the file quoted as one argument (a path holds no "). */
   openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
@@ -2456,6 +2460,8 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 
 /** How long system_open waits, at most, for what it opened to show a window. */
 export const OPEN_WAIT_MS = 10_000;
+/** …and how long for a new title in a browser that was already open. */
+const SAME_TITLE_MS = 2500;
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
 /** On Linux, said plainly: not yet (docs/SYSTEM-CONTROL.md, "Linux"). */
@@ -3171,7 +3177,7 @@ export class SystemControl {
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
-          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : powershell(PS.openUrl, { url: href }, this.env), signal);
+          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : this.hostable('openUrl', { url: href }, 15_000), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
         });
@@ -4292,6 +4298,18 @@ export class SystemControl {
           return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
         }
       }
+      // A browser that was already open and shows no new title: another page of a site it had open has the same one. It is
+      // not waited out: whoever reads the window sees whether the page is there.
+      if (now && Date.now() >= end - this.openWaitMs() + SAME_TITLE_MS) {
+        const open = now.windows.filter((x) => x.title && appRisk(x.app) === 'browser' && (!asked || appKey(x.app) === appKey(matchRunningApp(asked, now.apps, now.windows)?.name ?? name)));
+        const w = open[0];
+        if (w && new Set(open.map((x) => x.pid)).size === 1 && seen.has(`${w.pid} ${w.title}`)) {
+          const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
+          if (asked) this.remember(asked, app);
+          await this.pinFront(app, asked ?? app.name, signal);
+          return `Opened ${href} in ${name}, whose window shows the same title as before (read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+        }
+      }
       if (Date.now() >= end) break;
       await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
     }
@@ -4581,6 +4599,11 @@ export class SystemControl {
     const last = this.lastRunning;
     if (last && Date.now() - last.at < 2000) return last.value;
     return this.running(signal).catch(() => undefined);
+  }
+
+  /** Starts the long-lived helper before it is needed (the person is speaking): its first answer took 6 s on a tester's PC. */
+  warm(): void {
+    if (this.uiHost && !this.uiHost.running()) void this.running(AbortSignal.timeout(30_000)).catch(() => {});
   }
 
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
