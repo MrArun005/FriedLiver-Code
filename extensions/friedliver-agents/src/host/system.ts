@@ -4850,6 +4850,8 @@ export class SystemControl {
     if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
     if (v.error === 'nowindow' && this.platform === 'linux') throw new Error('The app has no window on screen. Open it with system_open, or bring it to the front with system_focus.');
     if (v.error === 'nowindow') throw new Error(`The app did not take it: nowindow${typeof (v as { windows?: unknown }).windows === 'string' ? ` [open ${plain((v as { windows?: string }).windows!, 120)}]` : ''}`);
+    // What to do instead: a calculator's display cannot be set, and the same step was tried again and again.
+    if (v.error === 'that control does not take this action') throw new Error('The app did not take it: that control does not take this action. Do not try the same again: to enter text or numbers, use system_ui_type in that app; otherwise press the button or key that does it.');
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
     return v;
