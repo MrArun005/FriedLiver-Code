@@ -250,7 +250,7 @@ const CAN_SAVE = /^(?:write_file|system_ui_(?:keys|act|point|plan)|system_shortc
  */
 export function unfounded(content: string, ran: readonly string[]): string | undefined {
   const plain = content.replace(/[^.!?\n]*\b(?:not|n't|n’t|never|cannot|unable|could|would|will|please|before|once|if)\b[^.!?\n]*/gi, ' ');
-  const done = /\b(?:has|have|had) (?:now |all |successfully |already )*been (?:\w+ly )?(saved|created|copied|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain) ?? /\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*(saved|created|copied|wrote|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain);
+  const done = /\b(?:has|have|had) (?:now |all |successfully |already )*been (?:\w+ly )?(saved|created|copied|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|selected|sorted|organi[sz]ed|downloaded)\b/i.exec(plain) ?? /\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*(saved|created|copied|wrote|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain);
   const saved = /\b(?:has|have) (?:now |also |successfully )*been saved\b|\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*saved\b|\b(?:and|is|was) (?:now )?saved\b/i.test(plain);
   if (done && !ran.some((t) => !CHANGES_NOTHING.test(t))) return done[1].toLowerCase();
   return saved && !ran.some((t) => CAN_SAVE.test(t)) ? 'saved' : undefined;
@@ -265,6 +265,7 @@ const COMPUTER = [
   '3. Read a window (system_ui_read) before acting in it, and act only on what it shows.',
   '4. After each step, check that it did what you meant (read again) before the next one, and say plainly what did not work.',
   '5. Before you answer that you are done, go over every request the user made in this conversation, including ones that arrived while you worked, and do what is left.',
+  '6. Do not describe the next step: call its tool. In a form, fill every field you already know in one answer, one call for each field.',
 ].join(' ');
 
 interface Session {

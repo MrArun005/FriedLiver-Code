@@ -608,6 +608,21 @@ describe('app control: careful and Do it', () => {
       expect(await p).toBe('done, and the window');
     });
 
+    it('a control that is gone comes back with the window as it is now, only where reading would not have asked', async () => {
+      const gone = (s: ReturnType<typeof setup>) =>
+        s.setPrepared((call) => {
+          if (call.tool === 'system_ui_act') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
+          return { risk: 'none', run: async () => 'the fresh window' };
+        });
+      const s = setup();
+      gone(s);
+      await expect(s.requests.call('chat-1', press, s.signal)).rejects.toThrow(/^That control is not there any more\. Read the window again with system_ui_read\.$/);
+      const d = setup();
+      d.settings.appControl = 'doit';
+      gone(d);
+      await expect(d.requests.call('chat-1', press, d.signal)).rejects.toThrow(/not there any more, so nothing was done\. Notes's window now[\s\S]*the fresh window$/);
+    });
+
     it('remembered reading counts; Do it counts; a browser (asked every time in careful) or the read tool off does not', async () => {
       const s = setup();
       s.permissions!.add({ kind: 'system', tool: 'system_ui_read', target: 'app:Notes' }, 'Claude');

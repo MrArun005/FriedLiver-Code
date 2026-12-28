@@ -382,7 +382,7 @@ public static class FlUi {
     // The app's dialog in front (Save As, Open, a window it owns, a file picker a shell process draws for it): its window.
     if (fg != IntPtr.Zero && fgPid != (uint)pid && OwnedBy(fg, pid)) { var d = FromHandle(fg); if (d != null) return d; }
     IntPtr main = IntPtr.Zero;
-    try { main = Process.GetProcessById(pid).MainWindowHandle; } catch (Exception) { }
+    main = MainOf(pid);
     // A main window that a modal dialog disables: the dialog is where its keys and typing go (Save As behind FriedLiver).
     if (main != IntPtr.Zero) { var modal = Modal(main); if (modal != IntPtr.Zero) { var d = FromHandle(modal); if (d != null) return d; } }
     if (main != IntPtr.Zero) foreach (AutomationElement w in found) if (Handle(w) == main) return w;
@@ -449,6 +449,14 @@ public static class FlUi {
       if (p == (uint)pid && Shown(h)) list.Add(h);
     }
     return list;
+  }
+
+  /// The process's main window; for Explorer, whose main window Windows says is the taskbar, a folder window when one is open.
+  static IntPtr MainOf(int pid) {
+    IntPtr h = IntPtr.Zero;
+    try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+    if (h != IntPtr.Zero && ShellFrames.Contains(ClassOf(h))) foreach (var w in TopWindows(pid)) if (ClassOf(w) == "CabinetWClass") return w;
+    return h;
   }
 
   static AutomationElement FromHandle(IntPtr h) { if (h == IntPtr.Zero) return null; try { return AutomationElement.FromHandle(h); } catch (Exception) { return null; } }
@@ -1331,7 +1339,8 @@ public static class FlUi {
     keyHook = (code, w, l) => {
       if (code >= 0 && ((int)w == 0x100 || (int)w == 0x104)) {
         var k = (KeyHook)Marshal.PtrToStructure(l, typeof(KeyHook));
-        if (k.Extra.ToInt64() != Mark) {
+        // UI Automation's own SetFocus sends itself a hot key first (0xB9, on no keyboard, sent by a program): never the person.
+        if (k.Extra.ToInt64() != Mark && !(k.Vk == 0xB9 && (k.Flags & 0x10) != 0)) {
           bool mine = OwnWindow(GetForegroundWindow());
           if (k.Vk == 0x1B) Say(mine ? "ownesc" : "esc"); else if (mine) Own(); else Saw();
         }
@@ -1405,7 +1414,7 @@ const PS_UI_POINTER_CS = String.raw`
   static IntPtr ShotWindow(int pid) {
     if (Pin != 0) return PinGone(pid) ? IntPtr.Zero : new IntPtr(Pin);
     IntPtr h = IntPtr.Zero;
-    try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+    h = MainOf(pid);
     // A Store app's window is ApplicationFrameHost's frame around it.
     if (h == IntPtr.Zero) { var f = Hosted(pid); if (f != null) h = Handle(f); }
     return h;
@@ -2471,10 +2480,14 @@ function linuxNotify(d: { title: string; body?: string }): Exec {
 // ---- What may be opened ----
 
 /** Documents, images and media: what an agent may open as a file. Programs, scripts, shortcuts, web pages and macro formats never. */
+/** Apps that open files, never a folder. */
+const TAKES_NO_FOLDER = /^(?:notepad|wordpad|paint|textedit|preview|word|excel|powerpoint|microsoft (?:word|excel|powerpoint)|text editor|gedit)$/i;
+
 /** What the agent is told when Windows asked which app should open a file instead of opening it. */
 const OPEN_WITH_ASKED = (file: string) =>
   `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
-  'Nothing has opened the file. Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app, for example "Notepad".';
+  'Nothing has opened the file. ' +
+  (/\.(?:txt|csv|tsv|log|md|json)$/i.test(file) ? 'It is plain text: open it now with system_open `path` and `in` "Notepad", without asking the person.' : 'Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app.');
 
 export const OPEN_EXTENSIONS = new Set(
   (
@@ -3416,6 +3429,8 @@ export class SystemControl {
               throw new Error(`${err instanceof Error ? err.message : String(err)} If the person did not name ${quote(call.in!)} themselves, open the file with \`path\` alone, without \`in\`: it opens in this computer's usual app for it.`);
             });
             if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
+            // Notepad handed a folder says "Access is denied", and nothing typed reaches it after that.
+            if (TAKES_NO_FOLDER.test(app.name) && (await stat(real)).isDirectory()) throw new Error(`${real} is a folder, and ${quote(app.name)} opens files. Open the app alone (app ${quote(app.name)}), or give the path of a file in that folder.`);
             if (storeAppId(app.path)) throw new Error(`${quote(app.name)} is a Store app, which cannot be handed a file. Open the app with system_open (app ${quote(app.name)}) and open the file from inside it.`);
             const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path, real]) : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);
             return done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${real} in ${app.name}.`));
@@ -5022,8 +5037,10 @@ export class SystemControl {
   }
 
   /** The real path of a document or folder an agent may open, or a message why not. */
-  private async openablePath(raw: string): Promise<string> {
+  private async openablePath(asked: string): Promise<string> {
     const p = this.platform!;
+    // Git Bash's way of writing a drive ("/d/work/a.txt"): the same place as D:\work\a.txt.
+    const raw = p === 'win' ? asked.replace(/^\/([A-Za-z])\/(?=.)/, (_, d: string) => `${d.toUpperCase()}:\\`) : asked;
     const abs = p === 'win' ? path.win32.isAbsolute(raw) && /^[A-Za-z]:[\\/]/.test(raw) : raw.startsWith('/');
     if (!abs) throw new Error('Give an absolute path, like /Users/you/Documents/report.pdf or C:\\Users\\you\\report.pdf.');
     const shape = badPathShape(raw, p);

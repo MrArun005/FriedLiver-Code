@@ -539,6 +539,22 @@ export class BridgeRequests {
     return this.allowedChats.has(`${id} system system_ui_read ${target}`) || !!this.host.permissions?.system?.('system_ui_read', target);
   }
 
+  /** The window as it is now, for a step whose control was gone: saves the agent a read. Only when reading would go ahead unasked. */
+  private async shownNow(id: string, caller: ChatView | undefined, app: string, signal: AbortSignal): Promise<string> {
+    const sys = this.host.system;
+    if (!sys || signal.aborted || sys.paused?.()) return '';
+    try {
+      const settings = sys.settings();
+      const mode: UiMode = caller?.approval === 'full' && settings.fullAutoAllowed ? 'doit' : (settings.appControl ?? 'careful');
+      const read = await sys.prepare({ tool: 'system_ui_read', app });
+      if (!settings.enabled || !this.readCovered(id, settings, mode, read.target, read.risk ?? 'none')) return '';
+      if (!this.readRate.take(id, 1)) return '';
+      return await read.run(signal);
+    } catch {
+      return '';
+    }
+  }
+
   /** A system_* call from a chat (`caller`) or an external session; every attempt goes in the audit log. */
   private async system(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
@@ -560,6 +576,8 @@ export class BridgeRequests {
       log(`not done: ${message}`);
       record(false, { error: message });
       if (caller) this.stuck.after(this.chat(caller.id) ?? caller, call, false, message);
+      const now = call.tool === 'system_ui_act' && /not there any more/.test(message) ? await this.shownNow(id, caller, call.app, signal) : '';
+      if (now && call.tool === 'system_ui_act') throw new Error(`That control is not there any more, so nothing was done. ${call.app}'s window now (use the ids below):\n\n${now}`, { cause: err });
       throw err;
     }
   }
