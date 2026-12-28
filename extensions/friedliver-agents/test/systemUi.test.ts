@@ -4,6 +4,7 @@
 // real window is used by native/ui-check.sh on CI's Mac and by the smoke block at the end on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { handle } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { auditLine, JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
 import { alwaysAllowable, isBrowserApp, isDangerousApp, isRiskyControl, isRiskyKeys, KEY_NAMES, keysWords, parseKeys, SYSTEM_LIMITS, uiOutline, unsupportedOn, UI_TOOLS, winKeysWords } from '../src/shared/system';
@@ -339,9 +340,9 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
   const names: Record<string, string> = { '0.1': 'Title', '0.2': 'Save', '0.3': 'Pay now', '0.4': 'Send' };
   const plan = (steps: object[]) => parseCall('system_ui_plan', { app: 'Notes', steps }) as SystemCall;
 
-  it('takes only steps the single tools would take, up to 20', () => {
+  it('takes only steps the single tools would take, up to 40', () => {
     expect(plan([{ do: 'set_value', id: '0.1', value: 'milk\neggs', expect: { id: '0.1', value: 'milk' } }, { do: 'keys', keys: 'cmd+s' }, { do: 'type', text: 'x' }, { do: 'press', id: '0.2' }])).not.toBeNull();
-    for (const bad of [[], Array(21).fill({ do: 'press', id: '0.1' }), [{ do: 'press', id: '0..1' }], [{ do: 'keys', keys: 'cmd+q' }], [{ do: 'click', id: '0.1' }], [{ do: 'press', id: '0.1', value: 'x' }], [{ do: 'set_value', id: '0.1', value: 'a\u0000b' }], [{ do: 'press', id: '0.1', expect: { name: 'a\nb' } }], [{ do: 'press', id: '0.1', expect: {} }], [{ do: 'press', id: '0.1', expect: { colour: 'red' } }]])
+    for (const bad of [[], Array(41).fill({ do: 'press', id: '0.1' }), [{ do: 'press', id: '0..1' }], [{ do: 'keys', keys: 'cmd+q' }], [{ do: 'click', id: '0.1' }], [{ do: 'press', id: '0.1', value: 'x' }], [{ do: 'set_value', id: '0.1', value: 'a\u0000b' }], [{ do: 'press', id: '0.1', expect: { name: 'a\nb' } }], [{ do: 'press', id: '0.1', expect: {} }], [{ do: 'press', id: '0.1', expect: { colour: 'red' } }]])
       expect(parseCall('system_ui_plan', { app: 'Notes', steps: bad }), JSON.stringify(bad).slice(0, 60)).toBeNull();
   });
 
@@ -358,6 +359,39 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
     expect(p.text).toBe('2 steps in Notes:\n1. Fill text field “Title” with “milk”, then check control #0.1 holding “milk”\n2. Press button “Save”, then check a title with “Shopping”');
     expect(await p.run(signal)).toMatch(/^Done: all 2 steps in Notes\.\n\nNotes's window now:[\s\S]*#0\.1 text field "Title" = "milk"/);
     expect(helper().filter((e) => e.args[0] === 'act').map((e) => e.args.slice(2, 4))).toEqual([['0.1', 'set'], ['0.2', 'press']]);
+  });
+
+  it('goes fast: the window is read once, after the last step, and each control is looked at twice, not three times', async () => {
+    const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : e.args[0] === 'read' ? { title: 'Notes', nodes: [{ id: '0.1', role: 'text', name: 'x' }] } : { ok: true }));
+    const p = await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.1' }, { do: 'press', id: '0.2' }]));
+    expect(await p.again!()).toBeDefined();
+    expect(await p.run(signal)).toMatch(/^Done: all 3 steps/);
+    const calls = helper().map((e) => e.args[0]);
+    expect(calls.filter((c) => c === 'describe')).toHaveLength(6);
+    expect(calls.slice(0, calls.lastIndexOf('act')).filter((c) => c === 'read')).toHaveLength(0);
+  });
+
+  it('waits a moment for a control the step before is still opening, and stops when it is another one', async () => {
+    let looks = 0;
+    let other = false;
+    const { sys } = control((e) => {
+      if (e.args[0] !== 'describe') return { ok: true, nodes: [] };
+      if (e.args[2] !== '0.1') return { role: 'button', name: names[e.args[2]] };
+      looks++;
+      return looks === 2 || looks === 3 || other ? { role: 'button', name: 'Loading' } : { role: 'button', name: 'Title' };
+    });
+    const steps = plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.1' }]);
+    expect(await (await sys.prepare(steps)).run(signal)).toMatch(/^Done: all 2 steps/);
+    looks = 10;
+    const p = await sys.prepare(steps);
+    other = true;
+    expect(await p.run(signal)).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): it changed since it was approved/);
+  });
+
+  it('takes ids as the outline shows them', () => {
+    const call = (steps: unknown) => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_ui_plan', arguments: { app: 'Notes', steps } } });
+    expect(JSON.stringify(call([{ do: 'press', id: '#0.2', expect: { id: '#0.1' } }]))).not.toMatch(/validation error/);
+    expect(JSON.stringify(call([{ do: 'press', id: '##0.2' }]))).toMatch(/validation error/);
   });
 
   it('putting the cursor in a field, then typing: the typing goes to that field, however its wording read before the plan ran', async () => {

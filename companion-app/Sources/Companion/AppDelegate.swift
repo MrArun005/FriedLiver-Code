@@ -414,12 +414,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             note("Listens while on, so it uses some battery"),
             .separator(),
             accurateSpeechItem(),
+            assistantItem(),
+            chatItem(),
+            projectTasksItem(),
+            testRouteItem(),
             speakRepliesItem(),
             keepListeningItem(),
         ])
     }
 
     /// The answer said aloud ("Claude is on it.", "Stopped.", what a named agent says); on unless turned off.
+    private func assistantItem() -> NSMenuItem {
+        let on = VoiceController.assistantEnabled
+        let item = action("Maya Assistant (ChatGPT + App Control)", help: "Use one Codex session for conversation and screen tasks through FriedLiver.") { [weak self] in
+            self?.voice.stopChat()
+            UserDefaults.standard.set(!on, forKey: "mayaAssistant")
+            self?.character?.say(on ? "Maya Assistant off." : "Maya can read and operate apps through FriedLiver. Review permissions in the editor.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
+    }
+
+    private func projectTasksItem() -> NSMenuItem {
+        let on = VoiceController.projectTasks
+        let item = action("Maya Project Tasks (Codex)", help: "Use ChatGPT Answers with one trusted FriedLiver folder.") { [weak self] in
+            UserDefaults.standard.set(!on, forKey: "projectTasks")
+            self?.character?.say(on ? "Project routing off." : "Open one trusted project in FriedLiver.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
+    }
+
+    private func testRouteItem() -> NSMenuItem {
+        let on = VoiceController.routeTests
+        let item = action("Route Test Commands to FriedLiver", help: "In ChatGPT Answers, use the open editor’s agent and permissions for explicit test commands.") { [weak self] in
+            UserDefaults.standard.set(!on, forKey: "routeTests")
+            self?.character?.say(on ? "Test routing off." : "Test commands use the editor’s agent. Choose Codex there for ChatGPT sign-in.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
+    }
+
+    private func chatItem() -> NSMenuItem {
+        let on = VoiceController.chatEnabled
+        let item = action("ChatGPT Answers (Codex)", help: "Send questions to signed-in Codex. Turn off for editor tasks.") { [weak self] in
+            self?.voice.stopChat()
+            UserDefaults.standard.set(!on, forKey: "codexChat")
+            self?.character?.say(on ? "Back to FriedLiver." : "Questions go to ChatGPT. Test routing is a separate option.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
+    }
+
     private func speakRepliesItem() -> NSMenuItem {
         let on = VoiceController.speaksReplies
         let item = action("Speak Replies", help: "Says the answer aloud, in the voice picked under Voice") { [weak self] in

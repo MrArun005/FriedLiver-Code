@@ -16,14 +16,14 @@ const ACK_MS = 8000;
 function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
 
 /** The editor window to talk to now, or null when none listens. */
-function current(dir = DIR) {
+function current(dir = DIR, target = '') {
   let texts = [];
   try {
     texts = fs.readdirSync(dir).filter((f) => /^voice-\d+\.json$/.test(f)).slice(0, 20).map((f) => {
       try { const p = path.join(dir, f); return fs.statSync(p).size <= 16_000 ? fs.readFileSync(p, 'utf8') : ''; } catch { return ''; }
     });
   } catch { /* no editor has written one */ }
-  return voice.pickLink(texts, runs);
+  return voice.pickLink(texts, runs, target);
 }
 
 class VoiceLink {
@@ -40,8 +40,9 @@ class VoiceLink {
   }
 
   /** Connected to the window most recently in front (reconnecting when that changed). Resolves false when none listens. */
-  connect() {
-    const link = current(this.dir);
+  connect(target = '') {
+    if (this.projectPinned) return Promise.resolve(!!this.open);
+    const link = current(this.dir, target);
     if (!link) { this.close(); return Promise.resolve(false); }
     if (this.socket && !this.socket.destroyed && this.link && this.link.pid === link.pid && this.link.address === link.address) return Promise.resolve(true);
     this.close();
@@ -68,12 +69,15 @@ class VoiceLink {
         for (const l of lines) {
           const r = voice.parseReply(l.trim());
           if (!r) continue;
-          if (this.socket === socket) this.heard(r);
+          if (this.socket === socket) {
+            if (r.type === 'done' || r.type === 'stopped' || r.type === 'error') this.projectPinned = false;
+            this.heard(r);
+          }
           // `got` is the link's own: it settles a typed line and is never shown.
           if (r.type !== 'got') this.onReply(r);
         }
       });
-      socket.on('close', () => { if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
+      socket.on('close', () => { if (this.socket === socket) this.close(); });
     });
   }
 
@@ -212,8 +216,11 @@ class VoiceLink {
   }
 
   close() {
+    const lostProject = this.projectPinned;
+    this.projectPinned = false;
     if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; }
     this.answerAll('lost');
+    if (lostProject) this.onReply({ type: 'error', message: 'Project connection lost. Check FriedLiver before resuming.' });
   }
 }
 

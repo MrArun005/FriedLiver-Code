@@ -519,7 +519,7 @@ describe('app control: careful and Do it', () => {
     const read = { tool: 'system_ui_read' as const, app: 'Notes' };
     for (let i = 0; i < SYSTEM_LIMITS.readsPerMinute; i++) await s.requests.call('chat-1', read, s.signal);
     await expect(s.requests.call('chat-1', read, s.signal)).rejects.toThrow(/Too many window reads/);
-    // The actions' own 30 are all still there.
+    // The actions' own are all still there.
     for (let i = 0; i < SYSTEM_LIMITS.perMinute; i++) await s.requests.call('chat-1', press, s.signal);
     await expect(s.requests.call('chat-1', press, s.signal)).rejects.toThrow(/Too many system actions/);
   });
@@ -671,6 +671,25 @@ describe('while the person works, and after a stop', () => {
       await expect(p).rejects.toThrow(/did not allow/);
       expect(s.ran).toHaveLength(2);
     }
+  });
+
+  it('in the background, a chat in Full auto does not ask for the screen: it waits for the person to pause', async () => {
+    const s = setup();
+    s.settings.fullAutoAllowed = true;
+    s.settings.whileIWork = 'background';
+    s.setLevel('full');
+    ui(s);
+    let idled = 0;
+    s.h.system!.idle = async () => void idled++;
+    await expect(s.requests.call('chat-1', keys, s.signal)).resolves.toBe('done');
+    expect(idled).toBe(1);
+    // What asks in every mode still asks.
+    ui(s, 'money');
+    const p = s.requests.call('chat-1', press, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting' });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow(/did not allow/);
   });
 
   describe('hands-free ("Hey Jarvis, do it")', () => {

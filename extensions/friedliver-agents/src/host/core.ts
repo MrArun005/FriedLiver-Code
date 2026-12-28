@@ -187,6 +187,7 @@ export interface CoreUi {
 }
 
 export interface CoreOptions {
+  mayaGuard?(id: string): import('./mayaSession').Guard | undefined;
   folders(): string[];
   /** This system (process.platform unless a test says): agents it can't run are refused by name. */
   platform?: NodeJS.Platform;
@@ -324,6 +325,21 @@ type TaskWorktree = git.Worktree & { repo: string; title: string };
  * each other (connections.ts), and the FriedLiver tools agents use to reach
  * other agents with the user's OK (bridgeRequests.ts).
  */
+/** How long a spoken request waits for the window in front to be read with it, and how much of it goes along. */
+const LOOK_FIRST_MS = 1200;
+const LOOK_FIRST_CHARS = 8000;
+
+/** The app of the top window that is not FriedLiver's own, from system_apps' answer (its windows come top first). */
+export function frontApp(apps: string): string | undefined {
+  try {
+    const { windows } = JSON.parse(apps.slice(apps.indexOf('{'), apps.lastIndexOf('}') + 1)) as { windows?: { app?: unknown }[] };
+    const top = windows?.find((w) => typeof w.app === 'string' && !/^friedliver\b/i.test(w.app));
+    return top?.app as string | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class AgentCore {
   private state: AppState = EMPTY_STATE;
   private readonly listeners = new Set<(action: Action, state: AppState) => void>();
@@ -694,9 +710,9 @@ export class AgentCore {
     // Pickers and "/" show the agent's last known options and commands until its session answers.
     const known = this.options.defaults?.get(agent);
     if (known?.options.length || known?.commands?.length) view.session = { ...EMPTY_SESSION, options: known.options, commands: known.commands ?? [], live: false };
-    if (this.options.warmStart !== false) view.session = { ...(view.session ?? { ...EMPTY_SESSION, live: false }), starting: true };
+    if (this.options.warmStart !== false && !options.deferSession) view.session = { ...(view.session ?? { ...EMPTY_SESSION, live: false }), starting: true };
     this.dispatch({ t: 'created', chat: view });
-    if (this.options.warmStart !== false) void this.warmStart(chat.id);
+    if (this.options.warmStart !== false && !options.deferSession) void this.warmStart(chat.id);
     return view;
   }
 
@@ -1135,6 +1151,28 @@ export class AgentCore {
     await this.setApproval(chatId, 'full');
   }
 
+  /**
+   * What a spoken request is most likely about, given with it: the window the person has in front, read as
+   * system_ui_read reads it, so the agent's first answer can act instead of asking which app is open and what it
+   * shows (two answers of the model, several seconds). Only in a hands-free chat, where that read is not asked about,
+   * and through the same call and checks as the agent's own; anything slow, refused or asked for is left out.
+   */
+  async lookFirst(chatId: string, front?: string): Promise<void> {
+    if (!this.handsFreeChats.has(chatId)) return;
+    const stop = AbortSignal.timeout(LOOK_FIRST_MS);
+    const call = (c: BridgeCall) => Promise.race([this.bridgeCall(chatId, c, stop), new Promise<never>((_, no) => stop.addEventListener('abort', () => no(new Error('too slow')), { once: true }))]);
+    try {
+      const app = front || frontApp(await call({ tool: 'system_apps' }));
+      if (!app || /^friedliver\b/i.test(app)) return;
+      const seen = await call({ tool: 'system_ui_read', app });
+      if (!seen.includes('#0')) return;
+      const note = `The window the person has in front as they speak, already read for you (system_ui_read ${JSON.stringify({ app })}): act on it at once if the request is about it, and read it again only when it has changed. Ignore it if the request is about something else.\n\n${seen.length > LOOK_FIRST_CHARS ? `${seen.slice(0, LOOK_FIRST_CHARS)}\n… (cut: read it for the rest)` : seen}`;
+      this.preambles.set(chatId, [this.preambles.get(chatId), note].filter(Boolean).join('\n\n'));
+    } catch {
+      // The agent looks for itself, as before.
+    }
+  }
+
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
@@ -1477,6 +1515,12 @@ export class AgentCore {
   }
 
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
+    const guard = this.options.mayaGuard?.(chatId);
+    return guard ? guard(call, signal, (step, live) => this.checkedBridgeCall(chatId, step, live))
+      : this.checkedBridgeCall(chatId, call, signal);
+  }
+
+  private checkedBridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     if (this.discussing.has(chatId) && !discussionAllowsBridge(call)) return Promise.reject(new Error(DISCUSS_READ_ONLY));
     const role = this.chat(chatId)?.role;
     const group = toolGroup(call.tool);

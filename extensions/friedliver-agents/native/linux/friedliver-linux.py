@@ -128,16 +128,34 @@ def stacking():
     if WAYLAND:
         return []
     r = x('xprop', '-root', '_NET_CLIENT_LIST_STACKING')
-    return [int(i, 16) for i in reversed(re.findall(r'0x[0-9a-fA-F]+', r.stdout))]
+    order = [int(i, 16) for i in reversed(re.findall(r'0x[0-9a-fA-F]+', r.stdout))]
+    if order:
+        return order
+    # Some window managers publish only the unordered client list on first map.
+    # Never guess stacking order. A single active, listed client is unambiguous.
+    clients = re.findall(r'0x[0-9a-fA-F]+', x('xprop', '-root', '_NET_CLIENT_LIST').stdout)
+    if len(clients) == 1 and int(clients[0], 16) == active_window():
+        return [int(clients[0], 16)]
+    return []
 
 
 def prop(w, name):
     return x('xprop', '-id', str(w), name).stdout
 
 
+_PIDS = {}
+
+
 def window_pid(w):
+    """The window's process: asked once a request for each window (it does not change), as every window is gone through
+    several times. Not remembered by `watch`, which runs on while windows come and go."""
+    if w in _PIDS:
+        return _PIDS[w]
     m = re.search(r'=\s*(\d+)', prop(w, '_NET_WM_PID'))
-    return int(m.group(1)) if m else None
+    pid = int(m.group(1)) if m else None
+    if pid is not None and ARGS[:1] != ['watch']:
+        _PIDS[w] = pid
+    return pid
 
 
 def window_title(w):
@@ -187,7 +205,7 @@ def desktop_names():
     global _DESKTOP
     if _DESKTOP is not None:
         return _DESKTOP
-    by_class, by_program, by_id = {}, {}, {}
+    by_class, by_program, by_id, with_options = {}, {}, {}, {}
     for d in desktop_dirs():
         try:
             files = sorted(f for f in os.listdir(d) if f.endswith('.desktop'))
@@ -211,9 +229,11 @@ def desktop_names():
             if keys.get('StartupWMClass'):
                 by_class.setdefault(keys['StartupWMClass'].lower(), keys['Name'])
             if words:
-                by_program.setdefault(os.path.basename(words[0]).lower(), keys['Name'])
+                # The entry that just runs the program names it, not one that opens a part of it ("mousepad --preferences"
+                # is "Text Editor Settings", and sorted first it named every Mousepad window).
+                (by_program if len(words) == 1 else with_options).setdefault(os.path.basename(words[0]).lower(), keys['Name'])
             by_id.setdefault(f[: -len('.desktop')].lower(), keys['Name'])
-    _DESKTOP = (by_class, by_program, by_id)
+    _DESKTOP = (by_class, {**with_options, **by_program}, by_id)
     return _DESKTOP
 
 
@@ -227,12 +247,27 @@ def name_for(classes, proc, tables):
         hit = by_class.get(c.lower()) or by_id.get(c.lower())
         if hit:
             return hit
+    # Its start, recovery and import windows carry only the class "Soffice", which nobody calls it.
+    if classes and proc.lower().startswith('soffice') and proc.lower() not in by_program:
+        return 'LibreOffice'
     return by_program.get(proc.lower()) or (classes[-1] if classes else '') or proc
 
 
 def app_name(pid, w=None):
     """The app's name as its menu entry gives it (the name system_open takes), else its window class or process."""
     return name_for(window_classes(w) if w else [], process_name(pid), desktop_names()) or f'process {pid}'
+
+
+def dialog_over(w, pid):
+    """The app's own shown dialog that waits over `w` (WM_TRANSIENT_FOR, modal), or `w`: opened from the background, a
+    Save As box is never the active window, and the window under it takes nothing until it is answered."""
+    for _ in range(4):
+        above = next((c for c in stacking() if c != w and window_pid(c) == pid and f'{w:#x}' in prop(c, 'WM_TRANSIENT_FOR').lower().split()
+                      and '_NET_WM_STATE_MODAL' in prop(c, '_NET_WM_STATE') and geometry(c)), None)
+        if above is None:
+            break
+        w = above
+    return w
 
 
 def front_window(pid):
@@ -243,7 +278,7 @@ def front_window(pid):
     if pin and pin.isdigit():
         w = int(pin)
         if w in stacking() and window_pid(w) == pid and geometry(w):
-            return w
+            return dialog_over(w, pid)
         known = {int(k) for k in ENV.get('FL_UI_KNOWN', '').split(',') if k.isdigit()}
         newer = [c for c in stacking() if window_pid(c) == pid and c not in known and geometry(c)]
         if known and newer:
@@ -251,13 +286,18 @@ def front_window(pid):
         fail('window-gone', wanted=pin)
     for w in stacking():
         if window_pid(w) == pid and geometry(w):
-            return w
+            return dialog_over(w, pid)
     return None
 
 
 def active_window():
     r = x('xdotool', 'getactivewindow')
-    return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
+    if r.returncode == 0 and r.stdout.strip().isdigit():
+        return int(r.stdout.strip())
+    # Xfwm may expose the 32-bit id followed by zero padding, rejected by xdotool.
+    raw = x('xprop', '-root', '_NET_ACTIVE_WINDOW').stdout
+    ids = [int(v, 16) for v in re.findall(r'0x[0-9a-fA-F]+', raw)]
+    return ids[0] if ids and ids[0] and not any(ids[1:]) else None
 
 
 def focused_pid():
@@ -690,21 +730,50 @@ def focus_by_click(text_field, grabbed, moved):
     return bool(text_field) and not (grabbed and moved)
 
 
+def child_count(e):
+    try:
+        return e.get_child_count()
+    except Exception:  # noqa: BLE001 (a control that went away)
+        return 0
+
+
 def focused_in(front, limit=4000):
-    queue, seen = [front], 0
+    """What has the keyboard. Qt marks a tab focused along with the field that has it (LibreCAD's command line), so
+    past something that takes no text the rest is looked through for a field that does (a password field counts: it is
+    refused where it is found). Not past a sheet or a canvas, and then not into tables, lists and trees: a spreadsheet's
+    table has millions of cells, and asking for them all crashed LibreOffice."""
+    queue, seen, first = [front], 0, None
     while queue and seen < limit:
         n = queue.pop(0)
         seen += 1
         st = states(n)
         if has(n, 'FOCUSED', st):
-            return n
+            if is_secure(n) or takes_text(n) or role_word(n) not in NOT_FOR_TYPING:
+                return n
+            first = first or n
+        if role_word(n) in ('table', 'list', 'outline') and (first is not None or child_count(n) > limit):
+            continue
         if has(n, 'SHOWING', st) or n is front:
             queue.extend(kids(n))
-    return None
+    return first
 
 
 def takes_text(e):
     return has(e, 'EDITABLE') or role_name(e) in ('entry', 'text', 'terminal', 'search box')
+
+
+# Where typed keys would press, choose or open something instead of writing.
+NOT_FOR_TYPING = {'button', 'menu button', 'switch', 'checkbox', 'radio button', 'menu', 'menu item', 'menu bar', 'tab', 'tabs', 'link',
+                  'slider', 'toolbar', 'dialog', 'list', 'row', 'outline'}
+
+
+def types_unchecked(front, target):
+    """Whether typing may go to something that is no text field: a spreadsheet's cell, a drawing, a canvas, a game or a
+    CAD window takes keys without saying so. Never a button, a menu or a list, and nothing focused only in a window
+    that is no dialog. What was typed there cannot be read back, so the answer says it was not checked."""
+    if target is None or target is front:
+        return role_word(front) == 'window'
+    return role_word(target) not in NOT_FOR_TYPING
 
 
 def under(front, sx, sy):
@@ -951,6 +1020,17 @@ LAUNCHERS = {'gio': '/usr/bin/gio', 'xdg-open': '/usr/bin/xdg-open'}
 LAUNCH_WAIT_S = float(ENV.get('FL_LINUX_LAUNCH_WAIT_S', '5'))
 
 
+def launch_path():
+    """PATH for an app that is opened. The helper's own is only the system's folders; a desktop's also has the ones games,
+    Snap, Flatpak and the person's own installs go in, and an entry whose program is not found there does not start
+    (2048 and Mines, in /usr/games). After the system's, so nothing in them stands in for a system program."""
+    home = os.path.expanduser('~')
+    more = ['/usr/local/bin', '/usr/games', '/usr/local/games', '/snap/bin', '/var/lib/flatpak/exports/bin',
+            f'{home}/.local/share/flatpak/exports/bin', f'{home}/.local/bin', f'{home}/bin']
+    path = [d for d in ENV.get('PATH', '/usr/bin:/bin').split(':') if d]
+    return ':'.join(path + [d for d in more if d not in path])
+
+
 def launch():
     """Starts an app with gio or xdg-open, cut off from this helper's output: the app (gio's child) must not hold
     FriedLiver's pipe open, or the request waits until the app quits. gio itself ends at once; its failure is said."""
@@ -962,7 +1042,7 @@ def launch():
     with tempfile.TemporaryFile() as err:
         try:
             proc = subprocess.Popen([LAUNCHERS[ARGS[1]], *ARGS[2:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=err, start_new_session=True, close_fds=True)
+                                    stderr=err, start_new_session=True, close_fds=True, env={**ENV, 'PATH': launch_path()})
         except OSError:
             fail('the app could not be started')
         try:
@@ -1290,12 +1370,20 @@ def ui_main():
             fail('secure')
         # With the app's controls readable, only into something that takes text. An app with no AT-SPI tree (xterm, many
         # games) cannot say what has the keyboard: the text goes to its window, and the answer says it was not checked.
+        unchecked = front is None
         if front is not None and (target is None or not takes_text(target)):
-            fail('notext')
+            if not types_unchecked(front, target):
+                fail('notext')
+            unchecked, target = True, None
         before = text_of(target) if target is not None else None
         field, returned = target, False
+        # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
+        # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
+        ask = not (unchecked and process_name(pid).startswith('soffice'))
         for step, line in typing_steps(value):
-            if step == 'type' and returned and front is not None:
+            if returned and not ask and active_window() != w:
+                fail('its window left the front while typing: the text may not all have arrived')
+            if step == 'type' and returned and front is not None and ask:
                 # The Return before may have moved the keyboard on, to a password field: that is never typed into. In a
                 # field of many lines it does not move, so nothing is waited for there.
                 if field is not None and not has(field, 'MULTI_LINE'):
@@ -1306,7 +1394,7 @@ def ui_main():
                     fail('secure')
             if step == 'return':
                 returned = True
-                if line and front is not None:
+                if line and front is not None and ask:
                     # A Return can move the keyboard on (a search runs, a page opens): the line goes to what has it now.
                     if field is None or not has(field, 'FOCUSED'):
                         field = focused_in(front)
@@ -1328,7 +1416,7 @@ def ui_main():
             want = as_typed(value.replace('\r', ''))
             if not wait_until(lambda: want in as_typed(text_of(target) or ''), 0.3, 0.03):
                 fail('the text did not all arrive')
-        finish({'trusted': True, 'ok': True, **({} if front is not None else {'unchecked': True})})
+        finish({'trusted': True, 'ok': True, **({'unchecked': True} if unchecked else {})})
 
     if cmd == 'arrange':
         if len(ARGS) != 3:

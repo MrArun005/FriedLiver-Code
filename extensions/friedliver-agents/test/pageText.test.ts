@@ -93,6 +93,12 @@ describe('browser_snapshot as readable text', () => {
     expect(shortUrl('javascript:alert(1)', URL_)).toBe('');
   });
 
+  it('is not built with keepNames, whose helper no web page has', async () => {
+    // Released builds had it, and every browser_snapshot failed with "c is not defined".
+    const config = await readFile(path.join(__dirname, '../esbuild.mjs'), 'utf8');
+    expect(config).not.toMatch(/^\s*keepNames:\s*(?!false)/m);
+  });
+
   it('still runs on its own after a minified production bundle', async () => {
     const r = await build({ entryPoints: [path.join(__dirname, '../src/host/pageText.ts')], bundle: true, minify: true, format: 'esm', platform: 'node', target: 'node20', write: false });
     const src = r.outputFiles[0].text;

@@ -154,6 +154,34 @@ describe('a chat voice started like a person, against the Demo agent', () => {
     expect(said.indexOf('only through what is on the screen')).toBeLessThan(said.indexOf('the person is hands-free'));
   });
 
+  it('hands-free: the window in front goes along with the first words; not in another chat, nor when it cannot be read', async () => {
+    const core = makeCore(await gitRepo());
+    const calls: string[] = [];
+    let screen = 'Mousepad — Untitled\n#0 window "Untitled"\n  #0.1 text area (focused)';
+    core.bridgeCall = async (_id, call) => {
+      calls.push(call.tool === 'system_ui_read' ? `read ${call.app}` : call.tool);
+      if (call.tool === 'system_apps') return `{"running":[],"windows":[{"id":1,"app":"FriedLiver"},{"id":2,"app":"Mousepad"},{"id":3,"app":"Files"}]}`;
+      if (!screen) throw new Error('The user did not allow this.');
+      return screen;
+    };
+    const asked = async (handsFree: boolean, front?: string) => {
+      const chat = await core.createChat('claude', { likeAPerson: true });
+      if (handsFree) await core.startHandsFree(chat.id);
+      calls.length = 0;
+      await core.lookFirst(chat.id, front);
+      await core.send(chat.id, 'write a list');
+      return lastReply(core.chat(chat.id)!);
+    };
+    expect(await asked(true)).toContain('#0.1 text area (focused)');
+    expect(calls).toEqual(['system_apps', 'read Mousepad']);
+    expect(await asked(true, 'notepad')).toContain('already read for you');
+    expect(calls).toEqual(['read notepad']);
+    expect(await asked(false)).not.toContain('already read for you');
+    expect(calls).toEqual([]);
+    screen = '';
+    expect(await asked(true)).not.toContain('already read for you');
+  });
+
   it('a read-only chat stays read-only, never like a person', async () => {
     const dir = await gitRepo();
     const core = makeCore(dir);

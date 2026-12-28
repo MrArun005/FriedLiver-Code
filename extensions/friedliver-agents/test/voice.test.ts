@@ -1400,3 +1400,32 @@ describe('a card waiting in a chat that is not in front', () => {
     for (const t of ['yes open the file', 'allow notifications in settings', 'do it again tomorrow', '', 'no', 'stop']) expect(isSpokenYes(t), t).toBe(false);
   });
 });
+
+it('keeps test repairs together, reports a pending permission and suppresses stopped progress', async () => {
+  vi.useFakeTimers();
+  const { core, calls, chats } = fakeCore();
+  const replies: VoiceOut[] = [];
+  const run = new VoiceRun({ core, agent: () => 'codex', show: () => {}, reply: m => replies.push(m),
+    waitingAsk: () => 'Run tests', separateTasks: () => true });
+  const { testTask } = createRequire(import.meta.url)('../../../companion-cross/src/test-tasks.js') as { testTask(text: string): string };
+  const text = testTask('Run tests and fix failures');
+  core.send = async (id, prompt) => {
+    calls.push('suite ' + prompt);
+    chats.get(id)!.busy = true;
+    await new Promise<void>(() => {});
+  };
+  try {
+    await run.take({ type: 'typed', text });
+    expect(calls.filter(c => c.startsWith('suite '))).toEqual(['suite ' + text]);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(replies.at(-1)).toMatchObject({ type: 'said', text: expect.stringContaining('permission') });
+    await run.take({ type: 'stop' });
+    await run.take({ type: 'typed', text });
+    await run.take({ type: 'stop' });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+  } finally {
+    run.dispose();
+    vi.useRealTimers();
+  }
+});

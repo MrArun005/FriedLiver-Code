@@ -30,6 +30,7 @@ class MayaHost {
       const c = this.current;
       this.current = null;
       // It ended before saying anything (its runtime would not load, say): the system's voice takes over for this run.
+      clearTimeout(c?.timer);
       if (c && !c.pieces) this.broken = this.broken || "Maya's voice could not start";
       if (c) c.onError?.(new Error("Maya's voice stopped"), c.pieces);
     });
@@ -60,6 +61,7 @@ class MayaHost {
   cancel() {
     const c = this.current;
     if (!c) return;
+    clearTimeout(c.timer);
     this.current = null;
     this.child?.postMessage({ kind: 'cancel', id: c.id });
   }
@@ -70,7 +72,24 @@ class MayaHost {
     if (m.kind === 'error' && m.id == null) { this.broken = m.message; return; }
     const c = this.current;
     if (!c || m.id !== c.id) return;
-    if (m.kind === 'piece') { c.pieces++; c.onPiece?.({ samples: m.samples, rate: m.rate, last: !!m.last }); return; }
+    // The worker can block its own timers during inference. Buffer here so
+    // playback starts on time, or immediately if the next piece is ready.
+    clearTimeout(c.timer);
+    if (m.kind === 'piece') {
+      c.flush?.();
+      if (this.current !== c) return;
+      const emit = () => {
+        c.flush = null;
+        if (this.current !== c) return;
+        c.pieces++;
+        c.onPiece?.({ samples: m.samples, rate: m.rate, last: !!m.last });
+      };
+      if (!c.pieces && !m.last && m.leadMs > 100) {
+        c.flush = emit;
+        c.timer = setTimeout(emit, Math.min(2300, m.leadMs));
+      } else emit();
+      return;
+    }
     if (m.kind === 'done') { this.current = null; c.onDone?.(); return; }
     if (m.kind === 'error') { this.current = null; this.broken = this.broken || (c.pieces ? null : m.message); c.onError?.(new Error(m.message), c.pieces); }
   }
@@ -85,6 +104,7 @@ class MayaHost {
   /** End the process: its memory goes back to the system. */
   stop() {
     clearTimeout(this.idle);
+    clearTimeout(this.current?.timer);
     const child = this.child;
     this.child = null;
     this.current = null;

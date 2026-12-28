@@ -290,7 +290,20 @@ public final class MayaLexicon {
     }
 
     /// A piece Maya says: the sentence it comes from and its phonemes.
-    public struct Piece: Equatable { public let text: String; public let phonemes: String }
+    public struct Piece: Equatable {
+        public let text: String
+        public let phonemes: String
+
+        init(text: String, phonemes: String) {
+            self.text = text
+            // Match the FP16 clause ending in maya-g2p.js.
+            if let last = phonemes.last, ",;:".contains(last) {
+                self.phonemes = String(phonemes.dropLast()) + "."
+            } else {
+                self.phonemes = phonemes
+            }
+        }
+    }
 
     /// The pieces of a reply, in order: sentences, a long one cut at a comma, then a space (maya-g2p.js chunks).
     public func chunks(_ text: String) -> [Piece] {
