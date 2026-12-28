@@ -13,11 +13,13 @@ afterEach(() => closing.splice(0).forEach((f) => f()));
 /** One turn with a model that gives these answers in order (the last one again and again), and what it was sent last. */
 async function turn(answers: Answer[], checks = 1) {
   const asked: { role: string; content: string }[][] = [];
+  let said = '';
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      asked.push((JSON.parse(body) as { messages: { role: string; content: string }[] }).messages);
+      const sent = JSON.parse(body) as { messages: { role: string; content: string }[] };
+      asked.push(sent.messages);
       const a = answers[Math.min(asked.length, answers.length) - 1];
       const tool_calls = a.call ? [{ id: `c${asked.length}`, type: 'function', function: { name: a.call.name, arguments: JSON.stringify(a.call.args) } }] : undefined;
       res.end(JSON.stringify({ choices: [{ message: { content: a.content ?? '', ...(tool_calls ? { tool_calls } : {}) } }] }));
@@ -30,17 +32,34 @@ async function turn(answers: Answer[], checks = 1) {
   const reads: string[] = [];
   const conn = acp
     .client({ name: 'test' })
-    .onNotification(acp.methods.client.session.update, () => {})
+    .onNotification(acp.methods.client.session.update, ({ params }) => {
+      const u = params.update;
+      if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text') said += u.content.text;
+    })
     .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => (reads.push(params.path), { content: 'text' }))
     .connect(acp.ndJsonStream(toAgent.writable, toClient.readable));
   closing.push(() => (conn.close(), served.close(), server.closeAllConnections(), server.close()));
   await conn.agent.request(acp.methods.agent.initialize, { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: true, writeTextFile: false } } });
   const { sessionId } = await conn.agent.request(acp.methods.agent.session.new, { cwd: process.cwd(), mcpServers: [] });
   const end = await conn.agent.request(acp.methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: 'Read a and b' }] });
-  return { end: end.stopReason, requests: asked.length, reads: reads.length, told: asked.at(-1)!.filter((m) => m.role === 'user').map((m) => m.content) };
+  return { end: end.stopReason, requests: asked.length, reads: reads.length, told: asked.at(-1)!.filter((m) => m.role === 'user').map((m) => m.content), answers: asked.at(-1)!.filter((m) => m.role === 'tool').map((m) => m.content), said };
 }
 
 const read = (path: string): Answer => ({ call: { name: 'read_file', args: { path } } });
+
+describe('a model that asks the same thing over and over', () => {
+  it('is told the answer has not changed, is not run again until it does something else, and goes on', async () => {
+    const r = await turn([read('a'), read('a'), read('a'), read('a'), read('a'), read('b'), { content: 'Both are read.' }]);
+    expect(r).toMatchObject({ end: 'end_turn', reads: 5, requests: 8 });
+    expect(r.answers.filter((x) => /nothing has changed/.test(x))).toHaveLength(3);
+  });
+
+  it('never gets on: the turn ends and says the task is not finished', async () => {
+    const r = await turn([read('a')]);
+    expect(r).toMatchObject({ end: 'end_turn', reads: 4, requests: 8 });
+    expect(r.said).toMatch(/kept repeating the same step.*not finished/);
+  });
+});
 
 describe('a model that says what it will do and calls nothing', () => {
   it('is told nothing happened, and goes on when it then calls the tool', async () => {

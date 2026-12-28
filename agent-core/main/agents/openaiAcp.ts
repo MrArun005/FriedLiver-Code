@@ -168,6 +168,15 @@ const PROMISED = '[FriedLiver] You said what you will do next, but you called no
 /** How many times in a row that is asked, before the answer is taken as it is. */
 const PROMISES = 3;
 
+/** Tools that only look: asked the same again with the same answer, nothing has been learnt. (Keys may well be pressed again.) */
+const LOOKS = new Set(['system_apps', 'system_ui_read', 'read_file']);
+/** The answer to the same look a third time in a row: small models went on asking until their steps ran out. */
+const AGAIN = '[FriedLiver] You have asked this before and the answer is the same: nothing has changed. The answer is above. Do not ask it again: do the next step of the task with another tool, or say plainly what is not done.';
+/** After this many in a row it is not even run, until another tool has been used; at the last the turn ends. (The tool
+ * stays on the list: a changed list makes a local model read its whole prompt again, minutes on a slow computer.) */
+const AGAIN_REFUSED = 4;
+const AGAIN_STOP = 8;
+
 /** Whether an answer without a tool call only announces a step ("I will open Excel…", "Reading it with system_ui_read"). */
 export function promises(content: string, tools: readonly string[] = []): boolean {
   if (tools.some((t) => t.includes('_') && content.includes(t))) return true;
@@ -316,6 +325,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       let used = 0;
       let checks = opts.checks;
       let promised = 0;
+      // The same look again and again: which one, what it answered, and how many times in a row.
+      let look = { key: '', text: '', times: 0 };
       // The turn's tokens, as ACP's usage (FriedLiver keeps them in the chat's usage log).
       const turnUsage = () => ({ inputTokens: tokensIn, outputTokens: tokensOut, totalTokens: tokensIn + tokensOut });
 
@@ -376,7 +387,15 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
               const parsed: unknown = JSON.parse(c.function.arguments || '{}');
               args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
               await notify({ sessionUpdate: 'tool_call', toolCallId: c.id, title: `${c.function.name} ${c.function.arguments.slice(0, 120)}`, kind: c.function.name === 'read_file' ? 'read' : c.function.name === 'write_file' ? 'edit' : 'other', status: 'in_progress', rawInput: args });
-              result = await callTool(c.function.name, args);
+              const key = LOOKS.has(c.function.name) ? `${c.function.name} ${JSON.stringify(args)}` : '';
+              if (key && key === look.key && look.times >= AGAIN_REFUSED) {
+                look.times++;
+                result = { text: AGAIN, ok: false };
+              } else {
+                result = await callTool(c.function.name, args);
+                look = key && key === look.key && result.ok && result.text === look.text ? { ...look, times: look.times + 1 } : { key, text: result.text, times: 1 };
+                if (key && look.times > 2) result = { text: AGAIN, ok: true };
+              }
             } catch (err) {
               if (abort.signal.aborted) return { stopReason: 'cancelled' };
               result = { text: err instanceof SyntaxError ? `The arguments were not valid JSON: ${err.message}` : `Error: ${err instanceof Error ? err.message : String(err)}`, ok: false };
@@ -388,6 +407,11 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
             results.push({ name: c.function.name, ok: result.ok, ms: Date.now() - t, said: result.text.slice(0, 300), ...(/sent a new instruction while you worked/.test(result.text) ? { newInstruction: true } : {}) });
           }
           log({ ...entry, results });
+          if (look.times >= AGAIN_STOP) {
+            log({ kind: 'limit', sessionId: params.sessionId, repeated: look.key.slice(0, 200), turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
+            await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I stopped: I kept repeating the same step and got no further, so the task is not finished.' } });
+            return { stopReason: 'end_turn', usage: turnUsage() };
+          }
           await notify({ sessionUpdate: 'usage_update', used: s.used, size: 0 } as acp.SessionUpdate);
         }
         log({ kind: 'limit', sessionId: params.sessionId, maxSteps: opts.maxSteps, turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
