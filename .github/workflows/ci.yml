@@ -64,6 +64,13 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=everyday
           pactl set-default-sink everyday
+      # A person's Edge has been through its first run: without this it covers the first page.
+      - name: Edge past its first run (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name HideFirstRunExperience -Value 1 -Type DWord
       - run: npm ci
       - name: Everyday commands
         working-directory: extensions/friedliver-agents

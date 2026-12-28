@@ -206,8 +206,22 @@ public static class FlAudio {
     IAudioEndpointVolume v = null; var id = typeof(IAudioEndpointVolume).GUID;
     Marshal.ThrowExceptionForHR(dev.Activate(ref id, 23, 0, out v)); return v;
   }
-  public static float Level { get { float v = -1; Marshal.ThrowExceptionForHR(Vol().GetMasterVolumeLevelScalar(out v)); return v; } set { Marshal.ThrowExceptionForHR(Vol().SetMasterVolumeLevelScalar(value, Guid.Empty)); } }
-  public static bool Muted { get { bool m; Marshal.ThrowExceptionForHR(Vol().GetMute(out m)); return m; } set { Marshal.ThrowExceptionForHR(Vol().SetMute(value, Guid.Empty)); } }
+  /// One change (or none, "get") and what the volume is then. Methods, not properties: PowerShell takes a property that
+  /// throws as empty, and a computer with no sound output answered "Volume 0".
+  public static string Do(string action, int level) {
+    IAudioEndpointVolume v;
+    try { v = Vol(); } catch (COMException x) { return x.ErrorCode == unchecked((int)0x80070490) ? "none" : "error " + x.Message; }
+    float now; bool muted;
+    Marshal.ThrowExceptionForHR(v.GetMasterVolumeLevelScalar(out now));
+    if (action == "set") now = level / 100f;
+    if (action == "up") now = Math.Min(1f, now + 0.1f);
+    if (action == "down") now = Math.Max(0f, now - 0.1f);
+    if (action == "set" || action == "up" || action == "down") Marshal.ThrowExceptionForHR(v.SetMasterVolumeLevelScalar(now, Guid.Empty));
+    if (action == "mute" || action == "unmute" || action == "up") Marshal.ThrowExceptionForHR(v.SetMute(action == "mute", Guid.Empty));
+    Marshal.ThrowExceptionForHR(v.GetMasterVolumeLevelScalar(out now));
+    Marshal.ThrowExceptionForHR(v.GetMute(out muted));
+    return "{\"level\":" + (int)Math.Round(now * 100) + ",\"muted\":" + (muted ? "true" : "false") + "}";
+  }
 }
 '@
 `;
@@ -2207,12 +2221,10 @@ const UI_CALLS = {
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
   hosted: PS_HOSTED,
   /** Its class is compiled on the first use, not when the host starts: most sessions never need it. */
-  volume: `if (-not ('FlAudio' -as [type])) {\n${PS_VOLUME_TYPE}}\n${String.raw`if ($d.action -eq 'set') { [FlAudio]::Level = [float]([int]$d.level) / 100 }
-if ($d.action -eq 'up') { [FlAudio]::Level = [Math]::Min([float]1, [FlAudio]::Level + [float]0.1); [FlAudio]::Muted = $false }
-if ($d.action -eq 'down') { [FlAudio]::Level = [Math]::Max([float]0, [FlAudio]::Level - [float]0.1) }
-if ($d.action -eq 'mute') { [FlAudio]::Muted = $true }
-if ($d.action -eq 'unmute') { [FlAudio]::Muted = $false }
-ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ level = [int][Math]::Round([FlAudio]::Level * 100); muted = [FlAudio]::Muted })`}`,
+  volume: `if (-not ('FlAudio' -as [type])) {\n${PS_VOLUME_TYPE}}\n${String.raw`$v = [FlAudio]::Do([string]$d.action, [int]$d.level)
+if ($v -eq 'none') { throw 'This computer has no sound output.' }
+if ($v -like 'error*') { throw $v }
+$v`}`,
   /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. Compiled on first use too. */
   uiArrange: `if (-not ('FlWin' -as [type])) {\n${PS_WINDOW_TYPE}}\n${String.raw`[FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window)`}`,
 } as const;

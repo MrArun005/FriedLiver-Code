@@ -12,7 +12,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { matchQuick, quickRun } from '../src/host/quickTask';
 import { SystemControl } from '../src/host/system';
@@ -71,6 +71,19 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
     }
   }
 
+  afterEach((ctx) => {
+    if (ctx.task.result?.state !== 'fail' || !(WIN || MAC)) return;
+    // What was on the screen then.
+    mkdirSync(OUT, { recursive: true });
+    const file = path.join(OUT, `${ctx.task.name.replace(/[^\w]+/g, '-').slice(0, 40)}.png`);
+    try {
+      if (MAC) execFileSync('/usr/sbin/screencapture', ['-x', file], { timeout: 15_000, stdio: 'ignore' });
+      else execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($m).CopyFromScreen($b.Left, $b.Top, 0, 0, $m.Size); $m.Save($env:FL_SHOT)'], { env: { ...process.env, FL_SHOT: file }, timeout: 30_000, stdio: 'ignore' });
+    } catch {
+      // Without a picture.
+    }
+  });
+
   beforeAll(async () => {
     let uiHelper: string | undefined;
     if (MAC) {
@@ -78,7 +91,7 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
       execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 600_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
     } else if (!WIN) uiHelper = '/bin/true'; // Linux: the volume only, which needs no helper.
-    sys = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-everyday-')), ...(uiHelper ? { uiHelper } : {}), ...(!WIN && !MAC ? { platform: 'linux' as const } : {}), appControl: () => 'doit', whileIWork: () => 'pause', ownCursor: () => true });
+    sys = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-everyday-')), ...(uiHelper ? { uiHelper } : {}), ...(!WIN && !MAC ? { platform: 'linux' as const, env: { ...process.env, DISPLAY: process.env.DISPLAY ?? ':99' } } : {}), appControl: () => 'doit', whileIWork: () => 'pause', ownCursor: () => true });
     server = createServer((rq, rs) => {
       const page = (rq.url ?? '').slice(1);
       hits[page] = (hits[page] ?? 0) + 1;
@@ -158,7 +171,8 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
     };
     // The browser's own first run is not what is timed.
     await act({ tool: 'system_open', url: `${base}/first`, in: MAC ? 'Safari' : 'Microsoft Edge' });
-    await showing('Everyday first');
+    const first = await showing('Everyday first');
+    console.log(`After the first page: ${first.join(' | ')}`);
     // Said to show the page only once it does, not the empty tab before it.
     expect(await go('slow')).toContain('Everyday slow');
     // Two pages in one tab: the address is typed where the first one is.

@@ -21,6 +21,7 @@ describe('the instant grammar', () => {
     expect(matchInstant('do that again')).toEqual({ kind: 'again' });
     expect(matchInstant('A little more.')).toEqual({ kind: 'more', little: true });
     expect(matchInstant('Open Notepad.')).toEqual({ kind: 'open', app: 'Notepad' });
+    expect(matchInstant('Open File Explorer.')).toEqual({ kind: 'open', app: 'File Explorer' });
     expect(matchInstant('okay, open visual studio code')).toEqual({ kind: 'open', app: 'Visual Studio Code' });
   });
 

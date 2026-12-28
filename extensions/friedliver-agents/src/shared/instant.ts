@@ -212,6 +212,8 @@ export function matchInstant(text: string): Instant | null {
   if (m) return { kind: 'click', action: m[1] === 'double' ? 'double_click' : m[1] === 'right' ? 'right_click' : 'click' };
   m = /^(?:(a little|a bit|a little bit|a lot|much|some) )?more$/.exec(said);
   if (m) return { kind: 'more', little: !!m[1] && /little|bit/.test(m[1]) };
+  // Its name starts with a word that otherwise means a request ("open file …").
+  if (/^(?:open|launch|start) (?:the )?(?:file|windows) explorer$/.test(said)) return { kind: 'open', app: 'File Explorer' };
   m = /^(?:open|launch|start) ([\p{L}\p{N}' ]{2,30})$/u.exec(said);
   if (m) {
     const app = m[1].trim();
