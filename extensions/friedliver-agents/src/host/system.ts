@@ -1952,10 +1952,22 @@ const PS_UI_POINTER_CS = String.raw`
         for (int n = 0; owner != pid && n < 20; n++) { System.Threading.Thread.Sleep(25); owner = OwnerAt(x, y); }
         if (owner != pid) return Answer("error", "covered", "by", ProcessName(owner));
         if (!GlideTo(x, y) || !Ours(pid) || !Press(MLeftDown, MLeftUp)) return Answer("error", "moved");
-        System.Threading.Thread.Sleep(120);
-        var now = FocusIn(pid);
-        if (now == null || Secure(now)) return Answer("error", "secure");
-        if (now.Current.ControlType != ControlType.Edit && now.Current.ControlType != ControlType.ComboBox) return Answer("error", "left");
+        // A busy page gives the box the keyboard a moment after the click. Never: nothing is typed, and the results
+        // address is opened instead (nosearch), while the page is still this one.
+        System.Threading.Thread.Sleep(60);
+        bool ready = false;
+        for (int n = 0; !ready && n < 25; n++) {
+          if (n > 0) System.Threading.Thread.Sleep(40);
+          if (!Ours(pid)) return Answer("error", "background");
+          try {
+            var now = FocusIn(pid);
+            if (now == null) continue;
+            if (Secure(now)) return Answer("error", "secure");
+            // The address bar has it from before the click: not the page's box.
+            ready = (now.Current.ControlType == ControlType.Edit || now.Current.ControlType == ControlType.ComboBox) && !Automation.Compare(now, bar);
+          } catch (ElementNotAvailableException) { }
+        }
+        if (!ready) return Answer("error", StillAt(bar, site) ? "nosearch" : "left");
         foreach (char ch in text) {
           // Still this app, and still this page: another tab brought forward would get the keys.
           if (!Ours(pid)) return Answer("error", "background");
