@@ -102,7 +102,7 @@ describe('GitHub workflows', () => {
     const ci = read('ci.yml');
     expect(triggers('ci.yml')).toMatch(/^ {2}push:\n {4}branches: \[main\]\n {2}pull_request:\n/);
     expect(ci).toContain(`os: \${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}`);
-    expect(ci).toMatch(/^concurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true$/m);
+    expect(ci).toMatch(/^concurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\$\{\{ inputs\.everyday && '-everyday' \|\| '' \}\}\n {2}cancel-in-progress: true$/m);
   });
 
   it('starts the slow or fan-out workflows only by hand (index bench: also on index changes)', () => {

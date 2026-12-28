@@ -71,17 +71,21 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
     }
   }
 
-  afterEach((ctx) => {
-    if (ctx.task.result?.state !== 'fail' || !(WIN || MAC)) return;
-    // What was on the screen then.
+  /** What is on the screen now, kept with the results. */
+  function picture(name: string): void {
+    if (!(WIN || MAC)) return;
     mkdirSync(OUT, { recursive: true });
-    const file = path.join(OUT, `${ctx.task.name.replace(/[^\w]+/g, '-').slice(0, 40)}.png`);
+    const file = path.join(OUT, `${name.replace(/[^\w]+/g, '-').slice(0, 40)}.png`);
     try {
       if (MAC) execFileSync('/usr/sbin/screencapture', ['-x', file], { timeout: 15_000, stdio: 'ignore' });
       else execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Drawing, System.Windows.Forms; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($m).CopyFromScreen($b.Left, $b.Top, 0, 0, $m.Size); $m.Save($env:FL_SHOT)'], { env: { ...process.env, FL_SHOT: file }, timeout: 30_000, stdio: 'ignore' });
     } catch {
       // Without a picture.
     }
+  }
+
+  afterEach((ctx) => {
+    if (ctx.task.result?.state === 'fail') picture(ctx.task.name);
   });
 
   beforeAll(async () => {
@@ -203,6 +207,7 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
         result = `failed: ${String(err instanceof Error ? err.message : err).slice(0, 160)}`;
       }
       rows.push({ said, ms: Math.round(performance.now() - t), target: 5000, result });
+      if (!result.startsWith("Here's ")) picture(said);
     }
   }, 180_000);
 

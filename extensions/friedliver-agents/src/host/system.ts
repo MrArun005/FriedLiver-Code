@@ -473,8 +473,8 @@ public static class FlUi {
     }
     try { using (var q = Process.GetProcessById((int)pid)) return q.ProcessName; } catch (Exception) { return ""; }
   }
-  /// The apps with a window, as Get-Process names them (the first shown window with no owner is an app's main one), in
-  /// one pass over the windows: Get-Process makes that pass again for every process, 0.2 s before each step.
+  /// The apps with a window, as the system names their processes (the first shown window with no owner is an app's main one), in
+  /// one pass over the windows: asking for the processes makes that pass again for every process, 0.2 s before each step.
   /// File Explorer's windows belong to the shell's own process, whose main window is the desktop: the front folder
   /// window's title is given for it, or "open File Explorer" is never seen to have opened one.
   public static string Running() {
@@ -1911,6 +1911,8 @@ const PS_UI_POINTER_CS = String.raw`
       // Each look asks for all it needs at once: a page's controls answer one question at a time, slowly.
       var all = new CacheRequest();
       all.Add(AutomationElement.NameProperty); all.Add(AutomationElement.IsPasswordProperty); all.Add(ValuePattern.Pattern); all.Add(ValuePattern.ValueProperty);
+      // The page is up and shows no box (Wikipedia folds its into an icon in a narrow window): not waited out.
+      long arrived = -1;
       for (int look = 0; clock.ElapsedMilliseconds < waitMs; look++) {
         // Several browsers open: the page is in the one that came forward, or, every other look, in one of the others.
         int pid = pids[0];
@@ -1932,6 +1934,9 @@ const PS_UI_POINTER_CS = String.raw`
           }
           if (box != null && Secure(box)) box = null;
         } catch (ElementNotAvailableException) { box = null; }
+        if (bar == null) arrived = -1;
+        else if (box == null) { if (arrived < 0) arrived = clock.ElapsedMilliseconds; else if (clock.ElapsedMilliseconds - arrived > 2000) return Answer("error", "nosearch"); }
+        else arrived = -1;
         var f = bar != null && box != null ? FrameOf(box) : null;
         // Only a box that stands still, on the page (below the address bar): one read while the page was being laid out
         // was clicked where a tab was (a live run, 2026-12-28).
@@ -2703,6 +2708,12 @@ const SAME_TITLE_MS = 2500;
 /** A browser window whose page has no title yet, and how long that is waited out (a page may have none at all). */
 export const BLANK_TAB = /^\s*(?:$|(?:untitled|new tab|new private tab|about:blank|start page|loading\b)(?:\W|$))/i;
 const BLANK_TAB_MS = 5000;
+/** A title that is only the page's address (Safari and Chrome show it, with invisible marks, until the page has its own). */
+export function addressTitle(title: string, href: string): boolean {
+  const bare = (s: string) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#]+$/, '');
+  const shown = bare(title);
+  return shown !== '' && (shown === bare(href) || (URL.canParse(href) && shown === bare(new URL(href).host)));
+}
 /** A search on a page (prepareSearch): how long for a browser window, and for its search box. */
 const SEARCH_BROWSER_MS = 6000;
 const SEARCH_BOX_MS = 8000;
@@ -4599,7 +4610,7 @@ export class SystemControl {
         const browser = asked ? (matchRunningApp(asked, now.apps, now.windows) ?? matchRunningApp(name, now.apps, now.windows)) : undefined;
         const w = now.windows.find((x) => x.title && !seen.has(`${x.pid} ${x.title}`) && (browser ? x.pid === browser.pid || appKey(x.app) === appKey(browser.name) : appRisk(x.app) === 'browser'));
         // "Untitled", "New Tab": the tab is there and the page is not. A model that read it then took it as still loading and gave up.
-        if (w && (!BLANK_TAB.test(w.title) || Date.now() >= end - this.openWaitMs() + BLANK_TAB_MS)) {
+        if (w && ((!BLANK_TAB.test(w.title) && !addressTitle(w.title, href)) || Date.now() >= end - this.openWaitMs() + BLANK_TAB_MS)) {
           const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
           if (asked) this.remember(asked, app);
           await this.pinFront(app, asked ?? app.name, signal);
@@ -4802,6 +4813,7 @@ export class SystemControl {
     if (v.error === 'noaccessibility') throw new Error("FriedLiver can't read that app's controls: it gives no accessibility tree (AT-SPI). Work from a screenshot with system_screenshot_window and system_ui_point instead.");
     if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
     if (v.error === 'nowindow' && this.platform === 'linux') throw new Error('The app has no window on screen. Open it with system_open, or bring it to the front with system_focus.');
+    if (v.error === 'nowindow') throw new Error(`The app did not take it: nowindow${typeof (v as { windows?: unknown }).windows === 'string' ? ` [open ${plain((v as { windows?: string }).windows!, 120)}]` : ''}`);
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
     return v;
