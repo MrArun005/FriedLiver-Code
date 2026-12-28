@@ -345,7 +345,7 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
   it('takes `in` with a path (the app to open it in), never with an app', async () => {
     const { parseCall } = await import('../src/bridge/protocol');
     expect(parseCall('system_open', { path: '/tmp/a.txt', in: 'Notepad' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt', in: 'Notepad' });
-    expect(parseCall('system_open', { path: '/tmp/a.txt', in: '' })).toBeNull();
+    expect(parseCall('system_open', { path: '/tmp/a.txt', in: '' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt' });
     expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toBeNull();
   });
 

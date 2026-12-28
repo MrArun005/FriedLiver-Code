@@ -25,12 +25,18 @@ describe('system tool arguments (parseCall)', () => {
     expect(ok('system_open', { path: '/tmp/a.pdf' })).toEqual({ tool: 'system_open', path: '/tmp/a.pdf' });
     expect(ok('system_open', { url: 'https://example.com' })).toEqual({ tool: 'system_open', url: 'https://example.com' });
     expect(ok('system_open', {})).toBeNull();
-    expect(ok('system_open', { app: 'A', url: 'https://x.y' })).toBeNull();
+    expect(ok('system_open', { path: '/tmp/a.pdf', url: 'https://x.y' })).toBeNull();
+    // As smaller models write it: the app with the file or link is where to open it, and an empty argument is none.
+    expect(ok('system_open', { app: 'Excel', path: 'D:/a/order.csv' })).toEqual({ tool: 'system_open', path: 'D:/a/order.csv', in: 'Excel' });
+    expect(ok('system_open', { app: 'Google Chrome', url: 'https://x.y' })).toEqual({ tool: 'system_open', url: 'https://x.y', in: 'Google Chrome' });
+    expect(ok('system_open', { app: 'File Explorer', path: 'D:/a' })).toEqual({ tool: 'system_open', path: 'D:/a' });
+    expect(ok('system_open', { app: 'Spotify', url: '' })).toEqual({ tool: 'system_open', app: 'Spotify' });
+    expect(ok('system_open', { app: 'A', path: '/tmp/a', url: 'https://x.y' })).toBeNull();
     expect(ok('system_open', { app: '' })).toBeNull();
     expect(ok('system_open', { app: 42 })).toBeNull();
     // A link in a named browser: `in` goes with `url` only.
     expect(ok('system_open', { url: 'https://example.com', in: 'Google Chrome' })).toEqual({ tool: 'system_open', url: 'https://example.com', in: 'Google Chrome' });
-    expect(ok('system_open', { url: 'https://example.com', in: '' })).toBeNull();
+    expect(ok('system_open', { url: 'https://example.com', in: '' })).toEqual({ tool: 'system_open', url: 'https://example.com' });
     expect(ok('system_open', { app: 'Spotify', in: 'Google Chrome' })).toBeNull();
   });
 
@@ -93,8 +99,8 @@ describe('system tool schemas (mcp.ts)', () => {
   });
 
   it('turns away bad arguments before they reach the editor', () => {
-    const r = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_open', arguments: { app: 'a', path: '/b' } } });
-    expect(r).toMatchObject({ reply: { result: { isError: true } } });
+    const r = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_open', arguments: { url: 'https://x.y', path: '/b' } } });
+    expect(r).toMatchObject({ reply: { result: { isError: true, content: [{ text: expect.stringContaining('exactly one of') }] } } });
   });
 });
 

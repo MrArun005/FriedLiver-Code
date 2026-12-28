@@ -142,6 +142,22 @@ const relPath = (v: unknown): v is string => query(v) && !/^([/\\]|[A-Za-z]:)/.t
 /** "In the default browser": the app the system uses anyway, which is what leaving `in` out means; never an app of that name. */
 const USUAL_APP = /^\s*(?:(?:the |my )?(?:system(?:'s)? )?default(?: (?:web )?(?:browser|app|application|program))?|(?:the |my |a )?(?:system |web )?browser)\s*$/i;
 
+/** The file manager, named with a folder: a folder opens in it anyway. */
+const FILE_MANAGER = /^\s*(?:(?:windows |file )?explorer|finder|files|file manager)\s*$/i;
+
+/**
+ * system_open as models write it: "app: Excel, path: order.csv" is that file in that app, and an argument left empty is
+ * one left out. The smaller models gave up after three such calls were refused.
+ */
+function openArgs(a: Obj): Obj {
+  const given = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== '' && v !== null && v !== undefined));
+  const both = given.app !== undefined && given.in === undefined && (given.path === undefined) !== (given.url === undefined);
+  const { app, ...rest } = given;
+  const o: Obj = both ? { ...rest, in: app } : given;
+  if (typeof o.in === 'string' && (USUAL_APP.test(o.in) || (o.path !== undefined && FILE_MANAGER.test(o.in)))) delete o.in;
+  return o;
+}
+
 export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
   const a = args === undefined ? {} : args;
   if (!isObj(a)) return null;
@@ -214,7 +230,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_screen':
       return { tool };
     case 'system_open': {
-      if (typeof a.in === 'string' && USUAL_APP.test(a.in)) return parseCall(tool, { ...a, in: undefined });
+      const a = openArgs(args as Obj);
       const key = oneOf(a, ['app', 'path', 'url']);
       // `in`: a link in a browser the person has, or a file in exactly the app the person named.
       if (a.in !== undefined && (key === 'app' || !name(a.in))) return null;

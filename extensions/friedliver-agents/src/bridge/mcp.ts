@@ -691,7 +691,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(tool.name, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
-        return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
+        return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};
       return { call: tool.name as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };

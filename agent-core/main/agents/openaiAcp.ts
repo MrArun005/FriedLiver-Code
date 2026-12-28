@@ -17,7 +17,8 @@
 //   FRIEDLIVER_OPENAI_CONTEXT_CHARS  the conversation sent with each request, in characters (about 4 a token), default
 //                                40000: keep it under the model's context (Ollama's OLLAMA_CONTEXT_LENGTH)
 //   FRIEDLIVER_OPENAI_CHECKS     when the model stops after using tools, ask it this many times whether everything asked is
-//                                done (small models often say what they will do next and stop), default 1; 0 turns it off
+//                                done (small models often say what they will do next and stop), default 1; 0 turns it off. While
+//                                it is on, a step said and not done ("I will open Excel") is asked for up to 3 times in a row
 //   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
 //   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
 import { appendFileSync } from 'node:fs';
@@ -162,6 +163,17 @@ function fitted(messages: Message[], budget: number): Message[] {
 /** Asked when the model stops after using tools: is everything done, or was that a plan it did not carry out? */
 const CHECK = '[FriedLiver] Before you finish: is everything the user asked in this conversation done? If something is left, call the tool for the next step now. If all of it is done, or cannot be done, reply with one short summary and no tool call.';
 
+/** Asked when the model says what it will do next and calls nothing: small models announce a step and stop there. */
+const PROMISED = '[FriedLiver] You said what you will do next, but you called no tool, so nothing has happened. Call the tool for that step now. If you cannot go on, say plainly what is not done.';
+/** How many times in a row that is asked, before the answer is taken as it is. */
+const PROMISES = 3;
+
+/** Whether an answer without a tool call only announces a step ("I will open Excel…", "Reading it with system_ui_read"). */
+export function promises(content: string, tools: readonly string[] = []): boolean {
+  if (tools.some((t) => t.includes('_') && content.includes(t))) return true;
+  return /\b(?:I(?:'|’)ll|I will|I(?:'|’)m going to|I am going to|let(?:'|’)s|let me|we need to|I need to)\b(?!\s+(?:know|not\b))/i.test(content);
+}
+
 /** General habits for working in the user's apps with the system_* tools (nothing about any one app or site). */
 const COMPUTER = [
   'Habits when working in apps:',
@@ -303,6 +315,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       let tokensOut = 0;
       let used = 0;
       let checks = opts.checks;
+      let promised = 0;
       // The turn's tokens, as ACP's usage (FriedLiver keeps them in the chat's usage log).
       const turnUsage = () => ({ inputTokens: tokensIn, outputTokens: tokensOut, totalTokens: tokensIn + tokensOut });
 
@@ -340,12 +353,20 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
             log({ ...entry, end: 'checked', check: CHECK });
             continue;
           }
+          // Only while it is asked to check at all (checks: 0 takes every answer as it is).
+          if (!calls.length && used > 0 && opts.checks > 0 && promised < PROMISES && promises(content, s.tools.map((t) => t.function.name))) {
+            promised++;
+            s.messages.push({ role: 'user', content: PROMISED });
+            log({ ...entry, end: 'promised', check: PROMISED });
+            continue;
+          }
           if (!calls.length) {
             log({ ...entry, end: 'answered', turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
             if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
             return { stopReason: 'end_turn', usage: turnUsage() };
           }
           used += calls.length;
+          promised = 0;
           const results: Record<string, unknown>[] = [];
           for (const c of calls) {
             let args: Record<string, unknown> = {};
