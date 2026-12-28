@@ -324,8 +324,8 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  // Linux (X11, with its helper): no Apple Shortcuts, and the volume is not set from here yet.
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : platform === 'linux' ? ['system_shortcut', 'system_volume'] : [...SYSTEM_TOOLS];
+  // Apple Shortcuts are the Mac's own.
+  return platform === 'mac' ? [] : platform === 'win' || platform === 'linux' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----

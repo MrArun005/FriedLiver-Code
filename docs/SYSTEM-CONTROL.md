@@ -23,7 +23,7 @@ Windows control".
 | `system_shortcut` | Runs an Apple Shortcut by exact name from `shortcuts list` | `/usr/bin/shortcuts run -- <name>` | Not supported (Power Automate may come later) |
 | `system_clipboard_read` / `_write` | Clipboard text, up to 100 KB | `pbpaste` / `pbcopy` (stdin) | `Get-Clipboard -Raw` / `Set-Clipboard` |
 | `system_notify` | A notification (title ≤ 100, body ≤ 1,000 characters) | `displayNotification` (JXA) | A toast through WinRT |
-| `system_volume` | `get`, `set` 0–100, `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
+| `system_volume` | `get`, `set` 0–100, `up` and `down` (by 10), `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
 | `system_screenshot_window` | A PNG of one window for the model, saved to a private folder in the system's temp folder (0700 folder, 0600 file), deleted once used (see "Seeing what happened") | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
 
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
@@ -963,7 +963,7 @@ strokes and scrolls in a window or anywhere on the screen, a click where the poi
 pointer (`hold`) and `release`, keys, typing, arranging windows (`wmctrl`), pictures (`import`), the person's input
 watched (`xinput test-xi2`, XTEST events left out). Needs `xdotool`, `xprop`, `xwininfo`, `wmctrl`, `xrandr`,
 `xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how),
-OCR, the volume, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
+OCR, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
 and says so.
 
 **Wayland sessions (`XDG_SESSION_TYPE=wayland`, GNOME, KDE Plasma, Sway and the rest):** Wayland gives no app the

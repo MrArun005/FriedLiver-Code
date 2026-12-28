@@ -66,8 +66,8 @@ describe('when Linux app control is on', () => {
     expect(controlPlatform('linux')).toBeNull();
   });
 
-  it('leaves out only Shortcuts and the volume', () => {
-    expect(unsupportedOn('linux')).toEqual(['system_shortcut', 'system_volume']);
+  it('leaves out only Shortcuts', () => {
+    expect(unsupportedOn('linux')).toEqual(['system_shortcut']);
   });
 });
 
@@ -229,9 +229,25 @@ describe('Linux tools through the helper', () => {
     expect(runs.some((e) => e.file.endsWith('/import'))).toBe(false);
   });
 
-  it('does not set the volume or run Shortcuts on Linux', async () => {
+  it('sets the volume with pactl, never past 100, and says what it reads back', async () => {
+    let level = 95;
+    let muted = true;
+    const { sys, runs } = control(undefined, { other: (e) => {
+      const [what, , to] = e.args;
+      if (what === 'set-sink-volume') level = parseInt(to, 10);
+      if (what === 'set-sink-mute') muted = to === '1';
+      return { code: 0, stderr: '', stdout: what === 'get-sink-volume' ? `Volume: front-left: 62259 /  ${level}% / -1.34 dB,   front-right: 62259 /  ${level}% / -1.34 dB` : what === 'get-sink-mute' ? `Mute: ${muted ? 'yes' : 'no'}` : '' };
+    } });
+    const say = async (call: object) => (await sys.prepare({ tool: 'system_volume', ...call } as never)).run(signal);
+    expect(await say({ action: 'get' })).toBe('Volume 95 of 100, muted.');
+    expect(await say({ action: 'up' })).toBe('Volume 100 of 100.');
+    expect(await say({ action: 'down' })).toBe('Volume 90 of 100.');
+    expect(await say({ action: 'set', level: 30 })).toBe('Volume 30 of 100.');
+    expect(runs.every((e) => e.file === '/usr/bin/pactl')).toBe(true);
+  });
+
+  it('does not run Shortcuts on Linux', async () => {
     const { sys } = control();
-    await expect(sys.prepare({ tool: 'system_volume', level: 50 } as never).then((p) => p.run(signal))).rejects.toThrow(/volume on Linux/);
     await expect(sys.prepare({ tool: 'system_shortcut', name: 'X' })).rejects.toThrow(/macOS only/);
   });
 });

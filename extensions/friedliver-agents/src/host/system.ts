@@ -87,6 +87,8 @@ export const LINUX_BIN = {
   xclip: '/usr/bin/xclip',
   notify: '/usr/bin/notify-send',
   import: '/usr/bin/import',
+  /** PulseAudio's, which PipeWire answers too. */
+  pactl: '/usr/bin/pactl',
 } as const;
 
 /** The .desktop folders apps are installed in: the XDG data folders' applications, the user's own first. */
@@ -437,6 +439,61 @@ public static class FlUi {
 
   static AutomationElement FromHandle(IntPtr h) { if (h == IntPtr.Zero) return null; try { return AutomationElement.FromHandle(h); } catch (Exception) { return null; } }
 
+  delegate bool EachWindow(IntPtr h, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr data);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p, uint flags, StringBuilder name, ref int size);
+  static string TextOf(IntPtr h) { var b = new StringBuilder(1024); GetWindowText(h, b, b.Capacity); return b.ToString(); }
+  static string NameOf(uint pid) {
+    var p = OpenProcess(0x1000, false, pid);
+    if (p != IntPtr.Zero) {
+      try {
+        var b = new StringBuilder(1024); int n = b.Capacity;
+        if (QueryFullProcessImageName(p, 0, b, ref n)) {
+          var file = b.ToString(); file = file.Substring(file.LastIndexOf((char)92) + 1);
+          return file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? file.Substring(0, file.Length - 4) : file;
+        }
+      } finally { CloseHandle(p); }
+    }
+    try { using (var q = Process.GetProcessById((int)pid)) return q.ProcessName; } catch (Exception) { return ""; }
+  }
+  /// The apps with a window, as Get-Process names them (the first shown window with no owner is an app's main one), in
+  /// one pass over the windows: Get-Process makes that pass again for every process, 0.2 s before each step.
+  /// File Explorer's windows belong to the shell's own process, whose main window is the desktop: the front folder
+  /// window's title is given for it, or "open File Explorer" is never seen to have opened one.
+  public static string Running() {
+    var main = new Dictionary<uint, IntPtr>();
+    var folder = new Dictionary<uint, IntPtr>();
+    EnumWindows(delegate(IntPtr h, IntPtr data) {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (!main.ContainsKey(p)) main[p] = h;
+      if (!folder.ContainsKey(p) && ClassOf(h) == "CabinetWClass") folder[p] = h;
+      return true;
+    }, IntPtr.Zero);
+    var list = new List<Dictionary<string, object>>();
+    foreach (var m in main) {
+      var name = NameOf(m.Key);
+      if (name == "") continue;
+      IntPtr f; bool isFolder = folder.TryGetValue(m.Key, out f);
+      list.Add(new Dictionary<string, object> { { "id", (int)m.Key }, { "name", name }, { "title", TextOf(isFolder ? f : m.Value) } });
+    }
+    list.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b) {
+      int c = string.Compare((string)a["name"], (string)b["name"], StringComparison.OrdinalIgnoreCase);
+      return c != 0 ? c : ((int)a["id"]).CompareTo((int)b["id"]);
+    });
+    var o = new StringBuilder(); Val(o, list); return o.ToString();
+  }
+  static AutomationElement FolderWindow(int pid) {
+    foreach (var h in TopWindows(pid)) if (ClassOf(h) == "CabinetWClass") { var w = FromHandle(h); if (w != null) return w; }
+    return null;
+  }
+  /// Brings the app's window forward after FriedLiver opened it: started by the helper, it may come up behind.
+  public static string PtFront(int pid) {
+    try { var w = FolderWindow(pid) ?? Window(pid); return w == null ? Answer("error", "nowindow") : Answer("ok", Front(Handle(w))); } catch (Exception x) { return Failed(x); }
+  }
   static string ClassOf(IntPtr h) { var b = new StringBuilder(128); GetClassName(h, b, b.Capacity); return b.ToString(); }
 
   /// A pop-up window: a menu (#32768), a tooltip, or a caption-less pop-up that another window owns or that floats as a
@@ -2114,14 +2171,23 @@ foreach ($f in $frames) {
 const PS_START_APPS = String.raw`$all = @(Get-StartApps | Where-Object { $_.AppID -match '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$' } | ForEach-Object { @{ name = [string]$_.Name; id = [string]$_.AppID } })
 ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
 
+/** An app's Start Menu shortcut, a file or a folder, by literal path (no wildcards). */
+const PS_OPEN_PATH = String.raw`Invoke-Item -LiteralPath ([string]$d.path)`;
+/** A Store app by its AppID, through the shell. */
+const PS_OPEN_STORE_APP = String.raw`$id = [string]$d.id
+if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
+Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`;
 const PS_OPEN_URL = String.raw`Start-Process -FilePath ([string]$d.url)`;
 
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
   /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
-  running: PS_RUNNING,
+  running: String.raw`[FlUi]::Running()`,
   /** A page in the person's browser: a PowerShell of its own took over 2 s to start on a tester's PC. */
   openUrl: PS_OPEN_URL,
+  openPath: PS_OPEN_PATH,
+  openStoreApp: PS_OPEN_STORE_APP,
+  uiFront: pinned(String.raw`[FlUi]::PtFront([int]$d.pid)`),
   uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`),
   uiDescribe: pinned(String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`),
   uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background, [string]$d.role, [string]$d.name)`)),
@@ -2201,14 +2267,11 @@ public static class FlFlash {
 }
 '@
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
-  /** A file, folder or Start Menu shortcut, by literal path (no wildcards). */
-  openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
+  openPath: PS_OPEN_PATH,
   /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
   startApps: PS_START_APPS,
   /** One of those by its AppID (checked here and before), as Start opens it. */
-  openStoreApp: String.raw`$id = [string]$d.id
-if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
-Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`,
+  openStoreApp: PS_OPEN_STORE_APP,
   /** An http(s) URL, checked before: the default browser. */
   openUrl: PS_OPEN_URL,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
@@ -2232,6 +2295,7 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
 if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
 [FlShot]::Save($p.MainWindowHandle, [string]$d.file)`}`,
   /** system_ui_*: each prints the one line of JSON the Mac helper would. */
+  uiFront: `${PS_UI_TYPE}${UI_CALLS.uiFront}`,
   uiRead: `${PS_UI_TYPE}${UI_CALLS.uiRead}`,
   uiDescribe: `${PS_UI_TYPE}${UI_CALLS.uiDescribe}`,
   uiAct: `${PS_UI_TYPE}${UI_CALLS.uiAct}`,
@@ -2624,6 +2688,9 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 export const OPEN_WAIT_MS = 10_000;
 /** …and how long for a new title in a browser that was already open. */
 const SAME_TITLE_MS = 2500;
+/** A browser window whose page has no title yet, and how long that is waited out (a page may have none at all). */
+export const BLANK_TAB = /^\s*(?:$|(?:untitled|new tab|new private tab|about:blank|start page|loading\b)(?:\W|$))/i;
+const BLANK_TAB_MS = 5000;
 /** A search on a page (prepareSearch): how long for a browser window, and for its search box. */
 const SEARCH_BROWSER_MS = 6000;
 const SEARCH_BOX_MS = 8000;
@@ -3282,7 +3349,7 @@ export class SystemControl {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
           const store = storeAppId(app.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? this.hostable('openStoreApp', { id: store }, 20_000) : this.hostable('openPath', { path: app.path }, 20_000);
           const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
@@ -3425,11 +3492,11 @@ export class SystemControl {
       case 'system_volume': {
         const data = call.action === 'set' ? { action: 'set', level: call.level } : { action: call.action };
         const summary = call.action === 'set' ? `Set the volume to ${call.level}` : { get: 'Read the volume', up: 'Turn the volume up', down: 'Turn the volume down', mute: 'Mute', unmute: 'Unmute' }[call.action];
-        if (p === 'linux') throw new Error("FriedLiver doesn't set the volume on Linux yet. Do this step another way (pactl or amixer in a terminal, or ask the user).");
         return done('', summary, summary, async (signal) => {
+          if (p === 'linux') return volumeWords(await this.linuxVolume(call, signal));
           const r = await this.checked(p === 'mac' ? jxa(JXA.volume, data) : this.hostable('volume', data, 20_000), signal);
           const v = JSON.parse(r.stdout) as { level: number; muted: boolean };
-          return `Volume ${v.level} of 100${v.muted ? ', muted' : ''}.`;
+          return volumeWords(v);
         });
       }
       case 'system_screenshot_window': {
@@ -4410,8 +4477,9 @@ export class SystemControl {
    * running before, and remembers which app the name means. Says honestly when the window is not up yet.
    */
   /** `named`: " (the app named …)" when the person said it otherwise, so the agent knows which app it got. */
-  private async openedApp(asked: string, name: string, before: { apps: RunningApp[] } | undefined, signal: AbortSignal, named = ''): Promise<string> {
+  private async openedApp(asked: string, name: string, before: { apps: RunningApp[]; windows?: RunningWindow[] } | undefined, signal: AbortSignal, named = ''): Promise<string> {
     const old = new Set((before?.apps ?? []).map((a) => a.pid));
+    const titles = new Set((before?.windows ?? []).map((w) => `${w.pid} ${w.title}`));
     const end = Date.now() + this.openWaitMs();
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
@@ -4421,7 +4489,12 @@ export class SystemControl {
         const freshWindows = now.windows.filter((w) => !old.has(w.pid));
         // A new process first; one that was already running (the app had a window open) after a moment.
         const settled = Date.now() > end - this.openWaitMs() + 1500;
-        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
+        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows);
+        if (!found) {
+          // At once when that process shows a window it did not have (File Explorer, a second document's window).
+          const there = runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows);
+          if (there && (settled || (before?.windows && now.windows.some((w) => w.pid === there.pid && w.title && !titles.has(`${w.pid} ${w.title}`))))) found = there;
+        }
         if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
         // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
@@ -4432,6 +4505,11 @@ export class SystemControl {
           // A moment for the window to take input once it is there.
           await new Promise((r) => setTimeout(r, 300));
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
+          // Not in the background, where the person's own window keeps the front.
+          if (this.uiHost && this.platform === 'win' && this.workMode() === 'pause') {
+            this.windowsOf.delete(found.pid);
+            await this.ui(['front', String(found.pid)], signal).catch(() => undefined);
+          }
           await this.pinFront(found, asked, signal);
           const shownAs = appKey(found.name) !== appKey(asked) ? ` It runs as ${quote(found.name)}; system_ui_* calls may name it ${quote(asked)} or ${quote(found.name)}.` : '';
           return `Opened ${name}${named}: its window is up${window?.title ? ` (${quote(plain(window.title, 80))})` : ''}.${shownAs}`;
@@ -4508,7 +4586,8 @@ export class SystemControl {
       if (now) {
         const browser = asked ? (matchRunningApp(asked, now.apps, now.windows) ?? matchRunningApp(name, now.apps, now.windows)) : undefined;
         const w = now.windows.find((x) => x.title && !seen.has(`${x.pid} ${x.title}`) && (browser ? x.pid === browser.pid || appKey(x.app) === appKey(browser.name) : appRisk(x.app) === 'browser'));
-        if (w) {
+        // "Untitled", "New Tab": the tab is there and the page is not. A model that read it then took it as still loading and gave up.
+        if (w && (!BLANK_TAB.test(w.title) || Date.now() >= end - this.openWaitMs() + BLANK_TAB_MS)) {
           const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
           if (asked) this.remember(asked, app);
           await this.pinFront(app, asked ?? app.name, signal);
@@ -4577,6 +4656,24 @@ export class SystemControl {
     return e;
   }
 
+  /** The default output's volume with pactl (PulseAudio, or PipeWire in its place); up and down never go past 100. */
+  private async linuxVolume(call: Extract<SystemCall, { tool: 'system_volume' }>, signal: AbortSignal): Promise<{ level: number; muted: boolean }> {
+    const sink = '@DEFAULT_SINK@';
+    const pactl = async (...args: string[]) => (await this.checked({ file: LINUX_BIN.pactl, args, env: { LC_ALL: 'C' }, timeoutMs: 10_000 }, signal)).stdout;
+    try {
+      const level = async () => Math.round(Number(/(\d+)%/.exec(await pactl('get-sink-volume', sink))?.[1] ?? NaN));
+      const to = call.action === 'set' ? call.level : call.action === 'up' ? Math.min(100, (await level()) + 10) : call.action === 'down' ? Math.max(0, (await level()) - 10) : undefined;
+      if (to !== undefined) await pactl('set-sink-volume', sink, `${to}%`);
+      if (call.action === 'mute' || call.action === 'unmute' || call.action === 'up') await pactl('set-sink-mute', sink, call.action === 'mute' ? '1' : '0');
+      const now = await level();
+      if (!Number.isFinite(now)) throw new Error('no output was named');
+      return { level: now, muted: /yes/i.test(await pactl('get-sink-mute', sink)) };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      throw new Error(`The volume could not be read or set (pactl, from pulseaudio-utils: ${plain(err instanceof Error ? err.message : String(err), 160)}).`, { cause: err });
+    }
+  }
+
   private async hostedApp(want: string | string[]): Promise<RunningApp | undefined> {
     const names = (Array.isArray(want) ? want : [want]).filter(Boolean);
     if (this.platform !== 'win' || !names.length) return undefined;
@@ -4639,6 +4736,8 @@ export class SystemControl {
       // system_ui_point and system_ui_type: the same requests as the Mac helper's; text and expectations only as data.
       case 'window':
         return ps(PS.uiWindow, {});
+      case 'front':
+        return ps(PS.uiFront, {});
       case 'point':
         return ps(PS.uiPoint, { x: Number(args[2]), y: Number(args[3]) });
       case 'pointer':
@@ -5679,6 +5778,8 @@ export function waitingWords(body: string, careful: boolean): { title: string; b
 
 /** The window ids a read reported (numbers or handles, as strings), checked. */
 const windowIds = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^\d{1,20}$/.test(x) && x !== '0').slice(0, 200) : []);
+
+const volumeWords = (v: { level: number; muted: boolean }): string => `Volume ${v.level} of 100${v.muted ? ', muted' : ''}.`;
 
 export function windowWords(app: string, r: WindowState): string {
   if (r.minimized) return `${app}'s window is minimized.`;
