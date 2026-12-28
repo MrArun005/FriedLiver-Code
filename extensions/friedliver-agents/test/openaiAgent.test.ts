@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fitHistory, listFiles, openAiAgent, promises } from '@friedliver/main/agents/openaiAcp';
+import { fitHistory, listFiles, openAiAgent, promises, unfounded } from '@friedliver/main/agents/openaiAcp';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -49,6 +49,25 @@ async function turn(answers: Answer[], checks = 1) {
 }
 
 const read = (path: string): Answer => ({ call: { name: 'read_file', args: { path } } });
+
+describe('a model that says it did what no tool did', () => {
+  it('is told so, and when it goes on saying it the person is told', async () => {
+    const r = await turn([read('a'), { content: 'All changes have been made and the file has been saved.' }]);
+    expect(r).toMatchObject({ end: 'end_turn', requests: 5 });
+    expect(r.told[1]).toMatch(/no tool that ran in this conversation did that.*\nThe user asked: Read a and b/s);
+    expect(r.said).toMatch(/nothing was saved here.*not finished/s);
+  });
+
+  it('is held against the tools that went through', () => {
+    // As answered in the use cases of 2026-12-28.
+    expect(unfounded('The task is complete. The opening hours have been copied into a text file named `hours.txt`.', ['system_open', 'system_ui_read'])).toBe('copied');
+    expect(unfounded('The typo has been corrected to "writing". The file has been saved in Notepad.', ['system_open', 'system_ui_read', 'system_ui_act:set_value'])).toBe('saved');
+    expect(unfounded('I have saved the file.', ['read_file'])).toBe('saved');
+    expect(unfounded('The file has been saved.', ['system_ui_type', 'system_ui_keys'])).toBeUndefined();
+    expect(unfounded('I have saved report.txt.', ['read_file', 'write_file'])).toBeUndefined();
+    for (const t of ['The file has not been saved.', 'It could not be moved.', 'The page says 18:00.', 'Once the file has been saved, I can send it.', 'The opening hours are 8 to 18.', 'I opened the folder.']) expect(unfounded(t, ['system_ui_read']), t).toBeUndefined();
+  });
+});
 
 describe('list_files', () => {
   it('names the files of a project folder, and nothing outside it', async () => {

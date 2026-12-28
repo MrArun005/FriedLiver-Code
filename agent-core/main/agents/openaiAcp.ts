@@ -239,6 +239,24 @@ export function promises(content: string, tools: readonly string[] = []): boolea
   return /\b(?:I(?:'|’)ll|I will|I(?:'|’)m going to|I am going to|let(?:'|’)s|let me|we need to|I need to)\b(?!\s+(?:know|not\b))/i.test(content);
 }
 
+/** Tools that change nothing of the person's: after only these, nothing was saved, sent or moved. */
+const CHANGES_NOTHING = /^(?:system_(?:apps|open|focus|window|ui_read|ui_annotate|ui_say|notify|volume|screen\w*|clipboard_read)|read_file|list_files|read_\w+|list_\w+)$/;
+/** Tools that can save a file: writing it, or a key or a button in the app that has it. */
+const CAN_SAVE = /^(?:write_file|system_ui_(?:keys|act|point|plan)|system_shortcut|(?!system_|read_|list_).*)$/;
+
+/**
+ * What an answer says was done though no tool that ran could have done it ("The file has been saved" after only reading a
+ * window), or undefined. `ran`: the tools that went through in this conversation, with a set_value told apart (it fills, it does not save).
+ */
+export function unfounded(content: string, ran: readonly string[]): string | undefined {
+  const plain = content.replace(/[^.!?\n]*\b(?:not|n't|n’t|never|cannot|unable|could|would|will|please|before|once|if)\b[^.!?\n]*/gi, ' ');
+  const done = /\b(?:has|have|had) (?:now |all |successfully |already )*been (?:\w+ly )?(saved|created|copied|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain) ?? /\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*(saved|created|copied|wrote|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain);
+  const saved = /\b(?:has|have) (?:now |also |successfully )*been saved\b|\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*saved\b|\b(?:and|is|was) (?:now )?saved\b/i.test(plain);
+  if (done && !ran.some((t) => !CHANGES_NOTHING.test(t))) return done[1].toLowerCase();
+  return saved && !ran.some((t) => CAN_SAVE.test(t)) ? 'saved' : undefined;
+}
+const UNFOUNDED = (what: string) => `[FriedLiver] You said something was ${what}, but no tool that ran in this conversation did that, so it has not happened. Do it now with a tool, or say plainly that it is not done.`;
+
 /** General habits for working in the user's apps with the system_* tools (nothing about any one app or site). */
 const COMPUTER = [
   'Habits when working in apps:',
@@ -253,6 +271,8 @@ interface Session {
   cwd: string;
   mcp?: Mcp;
   tools: FunctionTool[];
+  /** The tools that went through so far. */
+  ran?: string[];
   instructions: string;
   messages: Message[];
   abort?: AbortController;
@@ -348,6 +368,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         'The user may be asked to approve a call and may refuse it: then do not try the same thing another way; carry on with the rest, or stop and say so.',
         'Never pay, buy, sign in or enter personal details. When everything asked is done (or cannot be done), answer in one or two short sentences.',
         tools.some((t) => t.function.name.startsWith('system_')) ? COMPUTER : '',
+        tools.some((t) => t.function.name === 'write_file') ? 'For a plain text or CSV file in the project folder, read_file and write_file are quicker and surer than an app, unless the user names the app. list_files finds a file.' : '',
         instructions,
         typeof meta === 'string' ? meta : '',
         opts.system ?? '',
@@ -383,6 +404,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       let used = 0;
       let checks = opts.checks;
       let promised = 0;
+      // What went through in this conversation, by tool: what an answer says was done is held against it.
+      const ran = (s.ran ??= []);
       // Said again when it is asked to go on: after long windows a small model no longer goes by what was asked.
       const asked = `\nThe user asked: ${text.length > 800 ? `…${text.slice(-800)}` : text}`;
       // The same look again and again: which one, what it answered, and how many times in a row.
@@ -419,14 +442,22 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           s.messages.push({ role: 'assistant', content: inText ? '' : content, ...(calls.length ? { tool_calls: calls } : {}) });
           const entry: Record<string, unknown> = { kind: 'request', sessionId: params.sessionId, step, ms: Date.now() - started, promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens, requests, said: inText ? '' : content.slice(0, 500), calls: calls.map((c) => ({ name: c.function.name, args: c.function.arguments.slice(0, 400) })) };
           if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
-          if (!calls.length && used > 0 && checks > 0) {
+          const claim = calls.length || opts.checks === 0 ? undefined : unfounded(content, ran);
+          if (claim && promised < PROMISES) {
+            promised++;
+            s.messages.push({ role: 'user', content: UNFOUNDED(claim) + asked });
+            log({ ...entry, end: 'unfounded', check: claim });
+            continue;
+          }
+          if (claim) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `\n\nFriedLiver's note: nothing was ${claim} here. No step that ran could have done it, so the task is not finished.` } });
+          if (!calls.length && !claim && used > 0 && checks > 0) {
             checks--;
             s.messages.push({ role: 'user', content: CHECK + asked });
             log({ ...entry, end: 'checked', check: CHECK });
             continue;
           }
           // Only while it is asked to check at all (checks: 0 takes every answer as it is).
-          if (!calls.length && used > 0 && opts.checks > 0 && promised < PROMISES && promises(content, s.tools.map((t) => t.function.name))) {
+          if (!calls.length && !claim && used > 0 && opts.checks > 0 && promised < PROMISES && promises(content, s.tools.map((t) => t.function.name))) {
             promised++;
             s.messages.push({ role: 'user', content: PROMISED + asked });
             log({ ...entry, end: 'promised', check: PROMISED });
@@ -463,6 +494,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
               if (abort.signal.aborted) return { stopReason: 'cancelled' };
               result = { text: err instanceof SyntaxError ? `The arguments were not valid JSON: ${err.message}` : `Error: ${err instanceof Error ? err.message : String(err)}`, ok: false };
             }
+            if (result.ok) ran.push(c.function.name === 'system_ui_act' && args.action === 'set_value' ? 'system_ui_act:set_value' : c.function.name);
             await notify({ sessionUpdate: 'tool_call_update', toolCallId: c.id, status: result.ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: result.text.slice(0, 2000) } }] });
             const kept = result.text.length > RESULT_CHARS ? `${result.text.slice(0, RESULT_CHARS)}\n… (${result.text.length - RESULT_CHARS} more characters cut)` : result.text;
             s.messages.push({ role: 'tool', tool_call_id: c.id, content: kept });
