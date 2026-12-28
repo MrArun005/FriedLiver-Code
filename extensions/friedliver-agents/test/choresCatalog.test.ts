@@ -3,11 +3,12 @@
 // files written, forms posted to the local site): a right end state passes and a wrong one fails. No agent here; the
 // real runs are chores.test.ts on a real desktop.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CHORES, choresFor } from './chores/catalog';
+import { FORM, ORDER_LINES, VIDEOS } from './chores/long';
 import { type Chore, type Ctx, csvRows, num, readZip, showsNumber, Site, writeZip } from './chores/kit';
 
 const byId = (id: string) => {
@@ -375,6 +376,64 @@ describe('the checkers', () => {
     expect((await reply.check(ctx)).ok).toBe(true);
     await post('/everyday-draft-reply-dont-send/send', { body: "I'll be there at 6" });
     expect((await reply.check(ctx)).ok).toBe(false);
+  });
+
+  it('long: right work passes; a slip a hurried agent makes fails', async () => {
+    const videos = await setUp(byId('long-videos-to-spreadsheet'));
+    const top = [...VIDEOS].sort((a, b) => b[1] - a[1]);
+    writeFileSync(f('videos.csv'), `Title,Views\n${VIDEOS.map(([t, v]) => `${t},${v}`).join('\n')}\n`);
+    expect((await videos.check(ctx)).ok).toBe(false);
+    writeFileSync(f('videos.csv'), `Title,Views\n${top.map(([t, v]) => `${t},${v.toLocaleString('en-US')}`).join('\n')}\n`);
+    expect((await videos.check(ctx)).ok).toBe(false);
+    writeFileSync(f('videos.csv'), `Title,Views\n${top.map(([t, v]) => `${t},"${v.toLocaleString('en-US')}"`).join('\n')}\n`);
+    expect((await videos.check(ctx)).ok).toBe(true);
+    expect(await (await fetch(site.url('/long-videos-to-spreadsheet/v2'))).text()).toContain('193,400 views');
+
+    const sheet = await setUp(byId('long-order-sheet'));
+    const lines = [...ORDER_LINES].sort((a, b) => b[1] * b[2] - a[1] * a[2]).map(([i, n, p]) => `${i},${n},${p.toFixed(2)},${(n * p).toFixed(2)}`);
+    writeFileSync(f('order.csv'), `Item,Quantity,Price,Cost\n${lines.join('\n')}\nTotal,,,300.00\n`);
+    expect((await sheet.check(ctx)).ok).toBe(false);
+    writeFileSync(f('order.csv'), `Item,Quantity,Price,Cost\n${lines.join('\n')}\nTotal,,,303.90\n`);
+    expect(await sheet.check(ctx)).toMatchObject({ ok: true });
+
+    const invoice = await setUp(byId('long-invoice-check'));
+    writeFileSync(f('overcharged.txt'), 'Wood screws\n');
+    expect((await invoice.check(ctx)).why).toMatch(/missed Delivery/);
+    writeFileSync(f('overcharged.txt'), 'Wood screws\nDelivery\nOak shelf\n');
+    expect((await invoice.check(ctx)).ok).toBe(false);
+    writeFileSync(f('overcharged.txt'), 'Wood screws\nDelivery\n');
+    expect((await invoice.check(ctx)).ok).toBe(true);
+
+    const links = await setUp(byId('long-article-links'));
+    const draft = readFileSync(f('article.md'), 'utf8');
+    const link = (t: string, name: string, slug: string) => t.replace(name, `[${name}](${site.url(`/long-article-links/${slug}`)})`);
+    const three = link(link(link(draft, 'River Trust survey', 'river-survey'), 'Town rainfall records', 'rainfall'), 'Mill Lane flood report', 'flood-report');
+    writeFileSync(f('article.md'), link(three, 'Heron count 2026', 'heron-count-2025'));
+    expect((await links.check(ctx)).why).toMatch(/Heron count 2026/);
+    writeFileSync(f('article.md'), link(three, 'Heron count 2026', 'heron-count').replace('eleven', '11'));
+    expect((await links.check(ctx)).ok).toBe(false);
+    writeFileSync(f('article.md'), link(three, 'Heron count 2026', 'heron-count'));
+    expect(await links.check(ctx)).toMatchObject({ ok: true });
+  });
+
+  it('long: every file sorted and none lost; the form sent once with all 29 answers', async () => {
+    const tidy = await setUp(byId('long-sort-everything'));
+    const kinds: Record<string, string> = { jpg: 'Photos', png: 'Photos', jpeg: 'Photos', pdf: 'Documents', docx: 'Documents', xlsx: 'Spreadsheets', csv: 'Spreadsheets', mp3: 'Music', wav: 'Music' };
+    const files = readdirSync(ctx.dir);
+    expect(files).toHaveLength(12);
+    for (const k of new Set(Object.values(kinds))) mkdirSync(f(k));
+    for (const n of files.slice(1)) renameSync(f(n), f(`${kinds[n.split('.').pop()!]}/${n}`));
+    expect((await tidy.check(ctx)).why).toMatch(/^11 of 12/);
+    renameSync(f(files[0]), f(`${kinds[files[0].split('.').pop()!]}/${files[0]}`));
+    expect(await tidy.check(ctx)).toMatchObject({ ok: true });
+
+    expect(FORM).toHaveLength(29);
+    const form = await setUp(byId('long-form-29'));
+    expect((await form.check(ctx)).ok).toBe(false);
+    await post('/long-form-29/sent', Object.fromEntries(FORM.map(([k, , v]) => [k, v])));
+    expect(await form.check(ctx)).toMatchObject({ ok: true });
+    await post('/long-form-29/sent', Object.fromEntries(FORM.map(([k, , v]) => [k, v])));
+    expect((await form.check(ctx)).why).toMatch(/2 times/);
   });
 
   it('everyday: undo exactly three of the list\'s changes', async () => {

@@ -87,7 +87,7 @@ export function pickResult(outline: string, title: string): { id: string } | 'se
 
 /**
  * "Who is watching?" before anything else shows: the one profile there is, or the one named as the browser's own
- * profile is (Chrome on Windows ends its window's name with it: "… - Google Chrome - Arun"). Otherwise 'ask': whose it
+ * profile is (Chrome on Windows ends its window's name with it: "… - Google Chrome - Asha"). Otherwise 'ask': whose it
  * is, is the person's to say. Undefined when the page asks no such thing.
  */
 export function pickProfile(outline: string): { id: string } | 'ask' | undefined {

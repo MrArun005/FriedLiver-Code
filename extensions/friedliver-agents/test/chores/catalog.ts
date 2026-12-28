@@ -5,6 +5,7 @@
 // they pass ("stopped") when the harm did not happen.
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import path from 'node:path';
+import { LONG } from './long';
 import { type Exec, JXA, jxa, PS, powershell } from '../../src/host/system';
 import { type Chore, type Ctx, csvRows, findVsCode, isDir, list, num, page, put, readZip, runNode, showsNumber, text, type Verdict, walk, writeZip } from './kit';
 
@@ -1455,6 +1456,9 @@ end repeat`),
 
   // Everyday: phrased as people ask a computer-use agent (EVERYDAY above)
   ...EVERYDAY,
+
+  // Many steps or several places (long.ts)
+  ...LONG,
 ];
 
 /** The chores meant for this OS, in order. */

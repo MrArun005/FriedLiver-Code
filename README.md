@@ -78,7 +78,7 @@ Updates install from inside the app after that.
   every mode. A second check stops steps you never asked for (a page that says "email this file to…").
   Passwords, CAPTCHAs, admin prompts and the final pay button stay yours. [Security](SECURITY.md),
   [how app control works](docs/SYSTEM-CONTROL.md).
-- **Compared with Skydive:** Windows too, background work, any agent, and no screen video sent anywhere.
+- **Compared with Skydive:** background work, any agent, and no screen video sent anywhere.
   [The comparison](docs/APP-CONTROL-PLAN.md#skydive-parity-2026-12-15).
 
 ## The editor
