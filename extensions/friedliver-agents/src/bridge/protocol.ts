@@ -139,6 +139,9 @@ const int = (v: unknown, min: number, max: number) => v === undefined || (Number
 const relPath = (v: unknown): v is string => query(v) && !/^([/\\]|[A-Za-z]:)/.test(v) && !v.split(/[/\\]/).includes('..');
 
 /** The tool call in a request, or null when anything about it is off. */
+/** "In the default browser": the app the system uses anyway, which is what leaving `in` out means; never an app of that name. */
+const USUAL_APP = /^\s*(?:(?:the |my )?(?:system(?:'s)? )?default(?: (?:web )?(?:browser|app|application|program))?|(?:the |my |a )?(?:system |web )?browser)\s*$/i;
+
 export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
   const a = args === undefined ? {} : args;
   if (!isObj(a)) return null;
@@ -211,6 +214,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_screen':
       return { tool };
     case 'system_open': {
+      if (typeof a.in === 'string' && USUAL_APP.test(a.in)) return parseCall(tool, { ...a, in: undefined });
       const key = oneOf(a, ['app', 'path', 'url']);
       // `in`: a link in a browser the person has, or a file in exactly the app the person named.
       if (a.in !== undefined && (key === 'app' || !name(a.in))) return null;

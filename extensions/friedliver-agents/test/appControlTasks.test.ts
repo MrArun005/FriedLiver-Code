@@ -15,6 +15,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
+import { matchQuick, quickRun } from '../src/host/quickTask';
 import { JXA, jxa, SystemControl, winPowerShell, type Prepared, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
@@ -943,6 +944,12 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       const save = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Save$/.test(n.name), { what: 'the Save button', tries: 3 });
       await a.act(NOTEPAD, save, 'press', 'none');
     }
+
+    task('open the text editor and type, as said to Maya (no model)', 'Notepad', async (a) => {
+      expect(await quickRun(matchQuick('Open Notepad and type hello from Maya')!, (c) => a.do(c), new AbortController().signal)).toEqual({ say: 'Typed in Notepad.' });
+      const area = await a.find(NOTEPAD, textArea, { what: 'Notepad\'s text' });
+      expect(area.value).toBe('hello from Maya');
+    }, [NOTEPAD]);
 
     task('type and save as', 'Notepad', async (a) => {
       const apps = JSON.parse(await a.do({ tool: 'system_apps' })) as { installed: string[] };

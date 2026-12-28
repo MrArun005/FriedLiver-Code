@@ -694,6 +694,9 @@ it on a Mac):
   the person's mouse or keys stop it. Elsewhere, in the background, or when no search box shows, the site's results
   address is opened. "Here's …" is said only when a window was seen to show the results. Wikipedia, YouTube and Google;
   words with a later step ("and open the first one") go to the agent.
+- **Exact words into a new document** (`shared/openAndType.ts`): "open Notepad and type hello" (TextEdit on a Mac). No
+  model: opens it, checks the document is empty, types, reads it back. A document that already holds text, something to
+  compose ("a letter to …") or a later step goes to the agent.
 - **Whose cursor** (`friedliver.system.cursor`, Windows): `mine` (the default) moves the person's own cursor to what is
   used while working in front and draws nothing; `friedliver` draws FriedLiver's cursor with its label.
 - **A film by its name** (`shared/watch.ts`, `host/watchRun.ts`): opens the site's search for the title, presses the

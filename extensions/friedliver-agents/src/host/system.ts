@@ -914,6 +914,9 @@ public static class FlUi {
     return f != null && chain.Contains(Handle(f));
   }
 
+  /// Whether the window itself has the front already: nothing then moves, so only the last click is given a moment.
+  static bool Ahead(IntPtr h) { return h != IntPtr.Zero && !IsIconic(h) && GetForegroundWindow() == h; }
+
   /// Brings the app's window to the front; true when it is there, or a dialog it waits on is (keys and typing go there).
   static bool Front(IntPtr h) {
     if (h == IntPtr.Zero || !IsWindow(h)) return false;
@@ -1563,8 +1566,9 @@ const PS_UI_POINTER_CS = String.raw`
       PtRect r;
       var h = ShotWindow(pid);
       if (!Frame(h, out r)) return Answer("error", "nowindow");
+      bool ahead = Ahead(h);
       if (!Front(h)) return Answer("error", "background");
-      System.Threading.Thread.Sleep(150);
+      System.Threading.Thread.Sleep(ahead ? 40 : 150);
       // In front now: the window and the point are worked out again, as they are on screen.
       h = ShotWindow(pid);
       if (!Frame(h, out r)) return Answer("error", "nowindow");
@@ -1912,8 +1916,9 @@ const PS_UI_POINTER_CS = String.raw`
       if (before != null && Secure(before)) return Answer("error", "secure");
       var window = Window(pid);
       if (window == null) return Answer("error", "nowindow");
+      bool ahead = Ahead(Handle(window));
       if (!Front(Handle(window))) return Answer("error", "background");
-      System.Threading.Thread.Sleep(200);
+      System.Threading.Thread.Sleep(ahead ? 40 : 200);
       // Checked again in front: the focus may be in a password field now.
       var now = FocusIn(pid);
       if (now != null && Secure(now)) return Answer("error", "secure");
@@ -1940,8 +1945,9 @@ const PS_UI_POINTER_CS = String.raw`
       if (string.IsNullOrEmpty(value) || value.IndexOf((char)10) >= 0 || value.IndexOf((char)13) >= 0) return Answer("error", "not text FriedLiver types");
       var window = Window(pid);
       if (window == null) return Answer("error", "nowindow");
+      bool ahead = Ahead(Handle(window));
       if (!Front(Handle(window))) return Answer("error", "background");
-      System.Threading.Thread.Sleep(150);
+      System.Threading.Thread.Sleep(ahead ? 40 : 150);
       var e = FocusIn(pid);
       if (e == null) return Answer("error", "notext");
       if (Secure(e)) return Answer("error", "secure");

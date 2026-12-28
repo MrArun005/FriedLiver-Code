@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { matchQuick, quickRun } from '../src/host/quickTask';
+import { documentText, matchType } from '../src/shared/openAndType';
 import { matchSearch, NO_SEARCH_BOX } from '../src/shared/siteSearch';
 
 const never = new AbortController().signal;
@@ -50,5 +51,46 @@ describe('a search on a named site', () => {
 
   it('is never an agent’s to ask for this way', () => {
     expect(parseCall('system_open', { url: 'https://example.com/', search: 'x' })).toEqual({ tool: 'system_open', url: 'https://example.com/' });
+  });
+});
+
+it('takes "in the default browser" as the browser the person uses, never an app to install', () => {
+  for (const said of ['default', 'Default Browser', 'the system browser', 'my default web browser', 'browser'])
+    expect(parseCall('system_open', { url: 'https://example.com/', in: said }), said).toEqual({ tool: 'system_open', url: 'https://example.com/' });
+  expect(parseCall('system_open', { path: 'C:\\a.md', in: 'default' })).toEqual({ tool: 'system_open', path: 'C:\\a.md' });
+  for (const said of ['Google Chrome', 'Brave Browser', 'Tor Browser']) expect(parseCall('system_open', { url: 'https://example.com/', in: said })).toMatchObject({ in: said });
+});
+
+describe('exact words into a new document', () => {
+  it('takes words given exactly, and leaves composing and later steps to the agent', () => {
+    for (const [said, write] of [
+      ['Open Notepad and type hello', 'hello'], ['Hey Maya, open Notepad and type Hello, Sam. See you at 6!', 'Hello, Sam. See you at 6!'],
+      ['open the text editor and type milk and eggs please', 'milk and eggs'], ['Open Notepad and write “A letter to Sam”.', 'A letter to Sam'],
+    ])
+      expect(matchType(said, 'win32'), said).toEqual({ app: 'Notepad', write });
+    expect(matchType('open the text editor and type hello', 'darwin')).toEqual({ app: 'TextEdit', write: 'hello' });
+    for (const said of ['open Notepad and type a letter to my landlord', 'open Notepad and write about spring', 'open Notepad and type hello and save it as notes', 'open Notepad, type hello, then close it', 'open Word and type hello', 'open Notepad', 'type hello'])
+      expect(matchType(said, 'win32'), said).toBeNull();
+    expect(matchType('open the text editor and type hello', 'linux')).toBeNull();
+  });
+
+  const editor = async (first: string, after = first) => {
+    const calls: SystemCall[] = [];
+    const end = await quickRun({ app: 'Notepad', write: 'hello' }, async (c) => {
+      const typed = calls.some((x) => x.tool === 'system_ui_type');
+      calls.push(c);
+      return c.tool === 'system_ui_read' ? `Notepad — Untitled\n${typed ? after : first}` : 'ok';
+    }, never);
+    return { tools: calls.map((c) => c.tool), end };
+  };
+
+  it('types only into an empty document, and says "typed" only when it was read back', async () => {
+    const EMPTY = '#0.1 text field "Text editor"';
+    expect(documentText('#0.1 button "Close"')).toBeUndefined();
+    expect(await editor(EMPTY, `${EMPTY} = "hello"`)).toEqual({ tools: ['system_open', 'system_ui_read', 'system_ui_type', 'system_ui_read'], end: { say: 'Typed in Notepad.' } });
+    expect((await editor(EMPTY)).end).toEqual({ say: "I typed it in Notepad, but I couldn't read it back to check." });
+    const full = await editor(`${EMPTY} = "my notes" (focused)`);
+    expect(full.tools).not.toContain('system_ui_type');
+    expect(full.end).toHaveProperty('agent', expect.stringMatching(/already has text/));
   });
 });
