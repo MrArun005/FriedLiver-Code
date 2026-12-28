@@ -1988,6 +1988,8 @@ const PS_UI_POINTER_CS = String.raw`
             try { t = window.Current.Name ?? ""; } catch (Exception) { }
             if (t != "" && (t.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0 || clock.ElapsedMilliseconds - moved > 1500)) { shown = t; break; }
           }
+          // Enter did nothing (Google's page under its own "Choose Chrome" box): the results address is opened instead.
+          else if (clock.ElapsedMilliseconds - entered > 2000 && StillAt(bar, site)) return Answer("error", "nosearch");
           System.Threading.Thread.Sleep(50);
         }
         return Answer("ok", true, "shown", shown, "looks", looks, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
@@ -2724,7 +2726,10 @@ const BLANK_TAB_MS = 5000;
 export function addressTitle(title: string, href: string): boolean {
   const bare = (s: string) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#]+$/, '');
   const shown = bare(title);
-  return shown !== '' && (shown === bare(href) || (URL.canParse(href) && shown === bare(new URL(href).host)));
+  if (shown === '' || !URL.canParse(href)) return false;
+  // Another address of the same site too: the page sent the browser on (a Wikipedia search to its article).
+  const host = bare(new URL(href).host);
+  return shown === bare(href) || shown === host || (shown.startsWith(`${host}/`) && !/\s/.test(shown));
 }
 /** A search on a page (prepareSearch): how long for a browser window, and for its search box. */
 const SEARCH_BROWSER_MS = 6000;
