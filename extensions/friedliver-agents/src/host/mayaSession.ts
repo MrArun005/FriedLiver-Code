@@ -3,7 +3,7 @@ import { verifiedReads } from './verifiedRead';
 // All operations (including verification reads) still pass through AgentCore's permission gateway.
 import { matchQuick, quickRun, type QuickTask } from './quickTask';
 import { withDone } from './watchRun';
-import { matchInstant, instantCall, type Instant } from '../shared/instant';
+import { matchInstant, instantCall, instantSaid, type Instant } from '../shared/instant';
 import type { BridgeCall } from '../bridge/protocol';
 import { isSpokenYes, type VoiceOut } from '../shared/voice';
 
@@ -175,9 +175,11 @@ export class MayaSession {
     const cmd = matchInstant(text);
     const last = this.previous;
     this.previous = undefined;
-    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'more', 'again'].includes(cmd.kind)) return false;
+    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'volume', 'window', 'browse', 'more', 'again'].includes(cmd.kind)) return false;
     const repeat = cmd.kind === 'again' || cmd.kind === 'more';
     if (repeat && !last) return false;
+    // The volume is the computer's: no app has to be in front, for it or for its repeat.
+    const anywhere = (repeat ? last!.command : cmd).kind === 'volume';
     const stop = new AbortController();
     this.shortcut = stop;
     const { signal } = stop;
@@ -186,11 +188,13 @@ export class MayaSession {
       const id = this.shortcutId && this.deps.available(this.shortcutId) ? this.shortcutId : await quick.create();
       signal.throwIfAborted();
       this.shortcutId = id;
-      const navigation = cmd.kind !== 'open' && cmd.kind !== 'site';
+      const navigation = cmd.kind !== 'open' && cmd.kind !== 'site' && !anywhere;
       const app = navigation ? front || await quick.front(id, signal) : undefined;
       signal.throwIfAborted();
       const plan = instantCall(cmd, app, last?.command, process.platform === 'darwin');
-      if (!plan || (repeat && (!last || last.app !== app || Date.now() - last.time > 60000))) {
+      // "Go back" outside a browser: the model's, which can see what is there.
+      if (!plan && cmd.kind === 'browse' && app) return false;
+      if (!plan || (repeat && (!last || (!anywhere && last.app !== app) || Date.now() - last.time > 60000))) {
         this.deps.reply({ type: 'error', message: 'Name the command again with the target app in front.' });
         return true;
       }
@@ -200,10 +204,10 @@ export class MayaSession {
         this.deps.reply({ type: 'error', message: 'I could not confirm the command. Check the app before trying again.' });
         return true;
       }
-      if (app) this.previous = { app, command: plan.did, time: Date.now() };
+      if (app || anywhere) this.previous = { app: app ?? '', command: plan.did, time: Date.now() };
       this.deps.reply({ type: 'done' });
       // A bridge response may contain private window text. Never speak or retain it.
-      this.say(navigation ? 'Sent the shortcut.' : 'Sent the request to open it.', true);
+      this.say(instantSaid(plan.did, result) ?? (navigation || anywhere ? 'Sent the shortcut.' : 'Sent the request to open it.'), true);
     } catch {
       if (!signal.aborted) this.deps.reply({ type: 'error', message: 'I could not confirm that command. Check the app and its permissions before retrying.' });
     } finally {

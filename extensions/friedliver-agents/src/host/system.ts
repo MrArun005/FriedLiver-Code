@@ -163,7 +163,8 @@ JSON.stringify({ apps, windows, tips });`,
 app.displayNotification(String(d.body), { withTitle: String(d.title) }); 'ok';`,
   volume: `const app = Application.currentApplication(); app.includeStandardAdditions = true;
 if (d.action === 'set') app.setVolume(null, { outputVolume: Number(d.level) });
-if (d.action === 'mute' || d.action === 'unmute') app.setVolume(null, { outputMuted: d.action === 'mute' });
+if (d.action === 'up' || d.action === 'down') { const now = app.getVolumeSettings().outputVolume; app.setVolume(null, { outputVolume: Math.max(0, Math.min(100, now + (d.action === 'up' ? 10 : -10))) }); }
+if (d.action === 'mute' || d.action === 'unmute' || d.action === 'up') app.setVolume(null, { outputMuted: d.action === 'mute' });
 const s = app.getVolumeSettings(); JSON.stringify({ level: s.outputVolume, muted: s.outputMuted });`,
 };
 
@@ -2139,6 +2140,15 @@ const UI_CALLS = {
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
   hosted: PS_HOSTED,
+  /** Its class is compiled on the first use, not when the host starts: most sessions never need it. */
+  volume: `if (-not ('FlAudio' -as [type])) {\n${PS_VOLUME_TYPE}}\n${String.raw`if ($d.action -eq 'set') { [FlAudio]::Level = [float]([int]$d.level) / 100 }
+if ($d.action -eq 'up') { [FlAudio]::Level = [Math]::Min([float]1, [FlAudio]::Level + [float]0.1); [FlAudio]::Muted = $false }
+if ($d.action -eq 'down') { [FlAudio]::Level = [Math]::Max([float]0, [FlAudio]::Level - [float]0.1) }
+if ($d.action -eq 'mute') { [FlAudio]::Muted = $true }
+if ($d.action -eq 'unmute') { [FlAudio]::Muted = $false }
+ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ level = [int][Math]::Round([FlAudio]::Level * 100); muted = [FlAudio]::Muted })`}`,
+  /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. Compiled on first use too. */
+  uiArrange: `if (-not ('FlWin' -as [type])) {\n${PS_WINDOW_TYPE}}\n${String.raw`[FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window)`}`,
 } as const;
 export type UiOp = keyof typeof UI_CALLS;
 
@@ -2217,10 +2227,7 @@ $t = $x.GetElementsByTagName('text')
 [void]$t.Item(1).AppendChild($x.CreateTextNode([string]$d.body))
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))`,
-  volume: `${PS_VOLUME_TYPE}${String.raw`if ($d.action -eq 'set') { [FlAudio]::Level = [float]([int]$d.level) / 100 }
-if ($d.action -eq 'mute') { [FlAudio]::Muted = $true }
-if ($d.action -eq 'unmute') { [FlAudio]::Muted = $false }
-ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ level = [int][Math]::Round([FlAudio]::Level * 100); muted = [FlAudio]::Muted })`}`,
+  volume: UI_CALLS.volume,
   screenshot: `${PS_SHOT_TYPE}${String.raw`$p = Get-Process -Id ([int]$d.pid)
 if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
 [FlShot]::Save($p.MainWindowHandle, [string]$d.file)`}`,
@@ -2241,8 +2248,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
   uiRetype: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRetype}`,
   uiRelease: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRelease}`,
-  /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. A one-off script. */
-  uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window))`}`,
+  uiArrange: UI_CALLS.uiArrange,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
@@ -3418,10 +3424,10 @@ export class SystemControl {
       }
       case 'system_volume': {
         const data = call.action === 'set' ? { action: 'set', level: call.level } : { action: call.action };
-        const summary = call.action === 'set' ? `Set the volume to ${call.level}` : call.action === 'get' ? 'Read the volume' : call.action === 'mute' ? 'Mute' : 'Unmute';
+        const summary = call.action === 'set' ? `Set the volume to ${call.level}` : { get: 'Read the volume', up: 'Turn the volume up', down: 'Turn the volume down', mute: 'Mute', unmute: 'Unmute' }[call.action];
         if (p === 'linux') throw new Error("FriedLiver doesn't set the volume on Linux yet. Do this step another way (pactl or amixer in a terminal, or ask the user).");
         return done('', summary, summary, async (signal) => {
-          const r = await this.checked(p === 'mac' ? jxa(JXA.volume, data) : powershell(PS.volume, data, this.env), signal);
+          const r = await this.checked(p === 'mac' ? jxa(JXA.volume, data) : this.hostable('volume', data, 20_000), signal);
           const v = JSON.parse(r.stdout) as { level: number; muted: boolean };
           return `Volume ${v.level} of 100${v.muted ? ', muted' : ''}.`;
         });
@@ -4823,6 +4829,9 @@ export class SystemControl {
     void this.running(signal)
       // Among no browser: does nothing, but loads what a search needs (0.8 s the first time).
       .then(() => (cold ? this.run(this.hostable('uiSearch', { pids: '', site: '-', text: '-', wait: 0 }, 20_000), signal) : undefined))
+      // The volume read, and a window of no process: nothing changes, but what each needs is compiled (0.5 s each).
+      .then(() => (cold ? this.run(this.hostable('volume', { action: 'get' }, 20_000), signal) : undefined))
+      .then(() => (cold ? this.run(this.hostable('uiArrange', { pid: 0, action: 'frame' }, 20_000), signal) : undefined))
       .catch(() => {})
       .finally(() => (this.warming = false));
   }

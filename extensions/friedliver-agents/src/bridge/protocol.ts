@@ -66,7 +66,7 @@ export type SystemCall =
   | { tool: 'system_shortcut'; name: string }
   | { tool: 'system_clipboard_write'; text: string }
   | { tool: 'system_notify'; title: string; body: string }
-  | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
+  | { tool: 'system_volume'; action: 'get' | 'up' | 'down' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
   /** `crop`: a closer look at a part of the window (pixels of its whole screenshot), each pixel `zoom` × `zoom` (1–4, 2 by default). */
   | { tool: 'system_screenshot_window'; window: number; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
@@ -243,7 +243,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
         : null;
     case 'system_volume':
       if (a.action === 'set') return Number.isInteger(a.level) && (a.level as number) >= 0 && (a.level as number) <= 100 ? { tool, action: 'set', level: a.level as number } : null;
-      return (a.action === 'get' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
+      return (a.action === 'get' || a.action === 'up' || a.action === 'down' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
     case 'system_screenshot_window': {
       if (!windowId(a.window)) return null;
       if (a.zoom !== undefined && (a.crop === undefined || !int(a.zoom, 1, 4))) return null;

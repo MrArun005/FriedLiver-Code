@@ -405,7 +405,7 @@ function systemTools() {
       title: 'Volume',
       description: 'Reads the output volume, sets it (0–100), mutes or unmutes it.' + ASKS,
       inputSchema: schema(
-        { action: { type: 'string', enum: ['get', 'set', 'mute', 'unmute'] }, level: { type: 'integer', minimum: 0, maximum: 100, description: 'For "set" only.' } },
+        { action: { type: 'string', enum: ['get', 'set', 'up', 'down', 'mute', 'unmute'] }, level: { type: 'integer', minimum: 0, maximum: 100, description: 'For "set" only.' } },
         ['action'],
       ),
     },

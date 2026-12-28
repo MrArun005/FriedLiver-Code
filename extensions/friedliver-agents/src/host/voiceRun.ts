@@ -5,7 +5,7 @@
 import type { SystemCall } from '../bridge/protocol';
 import { matchQuick, quickRun, type QuickTask } from './quickTask';
 import { withDone } from './watchRun';
-import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
+import { instantCall, instantSaid, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
@@ -339,7 +339,7 @@ export class VoiceRun {
       }
       const done = await core.bridgeCall!(id, plan.call, stop.signal);
       this.lastInstant = plan.did;
-      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(plan.did, done) ?? done.slice(0, 300) });
     } catch (err) {
       // Stopped: not the agent's to do instead.
       if (stop.signal.aborted) return;

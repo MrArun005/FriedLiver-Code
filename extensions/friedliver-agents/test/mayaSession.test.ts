@@ -157,6 +157,31 @@ it('runs navigation locally and restricts repeats to the same app', async () => 
   expect(deps.send).toHaveBeenCalledOnce();
 });
 
+it('sets the volume and moves the window with no model, and says only what the result shows', async () => {
+  const { session, deps, quick, replies } = shortcuts();
+  quick.invoke.mockResolvedValueOnce('Volume 40 of 100.').mockResolvedValueOnce('Volume 50 of 100.').mockResolvedValueOnce("Done: x. Browser's window is minimized.");
+  await session.take('turn it up', 'Browser');
+  expect(replies.at(-1)).toMatchObject({ type: 'said', text: 'Volume 40.' });
+  // Said again from another app: the volume is the computer's.
+  await session.take('again', 'Mail');
+  expect(replies.at(-1)).toMatchObject({ text: 'Volume 50.' });
+  await session.take('minimize this window', 'Browser');
+  expect(replies.at(-1)).toMatchObject({ text: 'Minimized.' });
+  expect(quick.invoke.mock.calls.map(c => c[1])).toEqual([
+    { tool: 'system_volume', action: 'up' },
+    { tool: 'system_volume', action: 'up' },
+    { tool: 'system_window', app: 'Browser', action: 'minimize' },
+  ]);
+  expect(deps.send).not.toHaveBeenCalled();
+});
+
+it('leaves "go back" outside a browser to the model', async () => {
+  const { session, deps, quick } = shortcuts();
+  await session.take('go back', 'Mail');
+  expect(quick.invoke).not.toHaveBeenCalled();
+  expect(deps.send).toHaveBeenCalledOnce();
+});
+
 it('answers locally during work without steering or closing it', async () => {
   const { session, deps, replies } = fixture();
   deps.send.mockReturnValueOnce(new Promise<void>(() => {}));

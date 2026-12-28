@@ -63,6 +63,8 @@ describe('system tool arguments (parseCall)', () => {
     for (const level of [-1, 101, 40.5, '40', undefined]) expect(ok('system_volume', { action: 'set', level })).toBeNull();
     expect(ok('system_volume', { action: 'mute' })).toEqual({ tool: 'system_volume', action: 'mute' });
     expect(ok('system_volume', { action: 'mute', level: 3 })).toBeNull();
+    expect(ok('system_volume', { action: 'up' })).toEqual({ tool: 'system_volume', action: 'up' });
+    expect(ok('system_volume', { action: 'down', level: 3 })).toBeNull();
     expect(ok('system_volume', { action: 'louder' })).toBeNull();
     for (const window of [0, -3, 1.5, 2 ** 31, '12']) {
       expect(ok('system_screenshot_window', { window })).toBeNull();
