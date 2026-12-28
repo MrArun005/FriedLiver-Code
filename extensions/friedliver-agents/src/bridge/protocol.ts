@@ -155,6 +155,9 @@ function openArgs(a: Obj): Obj {
   const { app, ...rest } = given;
   const o: Obj = both ? { ...rest, in: app } : given;
   if (typeof o.in === 'string' && (USUAL_APP.test(o.in) || (o.path !== undefined && FILE_MANAGER.test(o.in)))) delete o.in;
+  // "Explorer in File Explorer", "Notepad in Notepad": one app said twice.
+  const same = (x: unknown, y: unknown) => typeof x === 'string' && typeof y === 'string' && (x.trim().toLowerCase() === y.trim().toLowerCase() || (FILE_MANAGER.test(x) && FILE_MANAGER.test(y)));
+  if (o.path === undefined && o.url === undefined && same(o.app, o.in)) delete o.in;
   return o;
 }
 

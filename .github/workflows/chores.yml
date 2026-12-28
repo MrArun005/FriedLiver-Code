@@ -209,10 +209,10 @@ jobs:
           FRIEDLIVER_CHORES_ONLY: ${{ inputs.only }}
           FRIEDLIVER_CHORES_DIR: ${{ runner.temp }}/chores
           FRIEDLIVER_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
-          FRIEDLIVER_OPENAI_MAX_STEPS: '30'
+          FRIEDLIVER_OPENAI_MAX_STEPS: '60'
           FRIEDLIVER_OPENAI_MAX_TOKENS: '1024'
           # Under OLLAMA_CONTEXT_LENGTH (tokens, about 4 characters each), or Ollama cuts the system prompt.
-          FRIEDLIVER_OPENAI_CONTEXT_CHARS: '32000'
+          FRIEDLIVER_OPENAI_CONTEXT_CHARS: '42000'
           FRIEDLIVER_POINTER_CAPTURABLE: '1'
           # Claude's own sign-in for this run (masked by GitHub, never written to disk); empty for the baseline.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.brain == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}

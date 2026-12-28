@@ -346,7 +346,10 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     const { parseCall } = await import('../src/bridge/protocol');
     expect(parseCall('system_open', { path: '/tmp/a.txt', in: 'Notepad' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt', in: 'Notepad' });
     expect(parseCall('system_open', { path: '/tmp/a.txt', in: '' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt' });
-    expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toBeNull();
+    expect(parseCall('system_open', { app: 'Notepad', in: 'Paint' })).toBeNull();
+    // One app said twice, as small models do.
+    expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toEqual({ tool: 'system_open', app: 'Notepad' });
+    expect(parseCall('system_open', { app: 'Explorer', in: 'Windows Explorer' })).toEqual({ tool: 'system_open', app: 'Explorer' });
   });
 
   // A Mac path is not a whole path on a Windows host (the file must exist there): Mac and Linux hosts only.

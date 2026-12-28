@@ -145,19 +145,49 @@ export function callInText(content: string): { name: string; arguments: object }
   }
 }
 
-/** The history that fits in `budget` characters: the system prompt and tools, then the newest messages, from a person's. */
-function fitted(messages: Message[], budget: number): Message[] {
-  const [system, ...rest] = messages;
-  let size = 0;
-  let from = rest.length;
-  while (from > 0) {
-    const m = rest[from - 1];
-    size += JSON.stringify(m).length;
-    if (size > budget && from < rest.length) break;
-    from--;
+/** What is left of an old tool result once there is no room for it. */
+const OLD_RESULT = 200;
+const LEFT_OUT = '… (older result shortened; ask again if you need it)';
+
+/**
+ * The history made to fit in `budget` characters, in place. What the person last asked is never dropped: without it a
+ * model only has its tools, and wanders. Old tool results are shortened first (a window read before the last step says
+ * little), then the oldest steps go, then the newest result is cut. It makes room for several more steps at once: each
+ * change to what was already sent makes a local model read it all again.
+ */
+export function fitHistory(messages: Message[], budget: number): void {
+  const sizeOf = (m: Message) => JSON.stringify(m).length;
+  let size = messages.slice(1).reduce((n, m) => n + sizeOf(m), 0);
+  if (size <= budget) return;
+  const goal = budget * 0.7;
+  const own = (m: Message) => m.role === 'user' && !m.content.startsWith('[FriedLiver] ');
+  const change = (m: { content: string } & Message, content: string) => {
+    size -= sizeOf(m);
+    m.content = content;
+    size += sizeOf(m);
+  };
+  // The results of the last step stay whole: the next one is decided on them.
+  let last = messages.length;
+  while (last > 1 && messages[last - 1].role !== 'assistant') last--;
+  for (let i = 1; i < last - 1 && size > goal; i++) {
+    const m = messages[i];
+    if (m.role === 'tool' && m.content.length > OLD_RESULT + LEFT_OUT.length) change(m, m.content.slice(0, OLD_RESULT) + LEFT_OUT);
   }
-  while (from < rest.length && rest[from].role !== 'user') from++;
-  return [system, ...rest.slice(from)];
+  // Whole steps, a call with its results (an API refuses one without the other); of the person's messages all but the last.
+  while (size > budget) {
+    let task = messages.length - 1;
+    while (task > 0 && !own(messages[task])) task--;
+    let from = 1;
+    if (from === task) from++;
+    let to = from + 1;
+    while (to < messages.length && messages[to].role === 'tool') to++;
+    if (from >= messages.length || to >= messages.length || messages.slice(from).every((m) => m.role !== 'assistant') || messages.findLastIndex((m) => m.role === 'assistant') <= from) break;
+    for (const m of messages.splice(from, to - from)) size -= sizeOf(m);
+  }
+  for (let i = messages.length - 1; i > 0 && size > budget; i--) {
+    const m = messages[i];
+    if (m.role === 'tool' && m.content.length > 1000) change(m, `${m.content.slice(0, Math.max(1000, m.content.length - (size - budget) - 60))}\n… (the rest did not fit)`);
+  }
 }
 
 /** Asked when the model stops after using tools: is everything done, or was that a plan it did not carry out? */
@@ -233,10 +263,11 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
   }
 
   async function complete(s: Session, signal: AbortSignal): Promise<{ message: { content?: string | null; tool_calls?: ToolCall[] }; usage?: { prompt_tokens?: number; completion_tokens?: number } }> {
+    fitHistory(s.messages, Math.max(4000, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length));
     for (let attempt = 0; ; attempt++) {
       await paced(signal);
       requests++;
-      const res = await post(`${opts.baseUrl}/chat/completions`, { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) }, JSON.stringify({ model: opts.model, messages: fitted(s.messages, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }), signal);
+      const res = await post(`${opts.baseUrl}/chat/completions`, { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) }, JSON.stringify({ model: opts.model, messages: s.messages, ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }), signal);
       if ((res.status === 429 || res.status >= 500) && attempt < 3) {
         const wait = Math.min(120, Number(res.retryAfter) || 10 * (attempt + 1));
         log({ kind: 'retry', status: res.status, waitSeconds: wait });
@@ -388,13 +419,15 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
               args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
               await notify({ sessionUpdate: 'tool_call', toolCallId: c.id, title: `${c.function.name} ${c.function.arguments.slice(0, 120)}`, kind: c.function.name === 'read_file' ? 'read' : c.function.name === 'write_file' ? 'edit' : 'other', status: 'in_progress', rawInput: args });
               const key = LOOKS.has(c.function.name) ? `${c.function.name} ${JSON.stringify(args)}` : '';
-              if (key && key === look.key && look.times >= AGAIN_REFUSED) {
+              // Only while that answer is still there to look at: one shortened to make room (fitHistory) is given again.
+              const there = s.messages.some((m) => m.role === 'tool' && m.content.startsWith(look.text.slice(0, 1000)));
+              if (key && key === look.key && look.times >= AGAIN_REFUSED && there) {
                 look.times++;
                 result = { text: AGAIN, ok: false };
               } else {
                 result = await callTool(c.function.name, args);
                 look = key && key === look.key && result.ok && result.text === look.text ? { ...look, times: look.times + 1 } : { key, text: result.text, times: 1 };
-                if (key && look.times > 2) result = { text: AGAIN, ok: true };
+                if (key && look.times > 2 && there) result = { text: AGAIN, ok: true };
               }
             } catch (err) {
               if (abort.signal.aborted) return { stopReason: 'cancelled' };

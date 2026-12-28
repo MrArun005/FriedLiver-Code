@@ -152,7 +152,7 @@ jobs:
           FRIEDLIVER_OPENAI_MAX_STEPS: '40'
           FRIEDLIVER_OPENAI_MAX_TOKENS: '1024'
           # Under OLLAMA_CONTEXT_LENGTH (tokens, about 4 characters each), or Ollama cuts the system prompt.
-          FRIEDLIVER_OPENAI_CONTEXT_CHARS: '32000'
+          FRIEDLIVER_OPENAI_CONTEXT_CHARS: '42000'
           FRIEDLIVER_POINTER_CAPTURABLE: '1'
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/live-model
           FRIEDLIVER_SCENARIO_RECORD: '1'

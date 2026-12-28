@@ -3410,7 +3410,11 @@ export class SystemControl {
           if (call.in !== undefined) {
             // In exactly the app the person named, given the file directly: never the default handler (which may be
             // another app, or Windows asking "Select an app to open this file").
-            const app = await this.installedApp(call.in);
+            const app = await this.installedApp(call.in).catch((err: unknown) => {
+              // An app the agent thought of itself ("Excel" for a .csv): the file still opens in the computer's own app for it.
+              if (!/isn't installed on this computer/.test(String(err))) throw err;
+              throw new Error(`${err instanceof Error ? err.message : String(err)} If the person did not name ${quote(call.in!)} themselves, open the file with \`path\` alone, without \`in\`: it opens in this computer's usual app for it.`);
+            });
             if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
             if (storeAppId(app.path)) throw new Error(`${quote(app.name)} is a Store app, which cannot be handed a file. Open the app with system_open (app ${quote(app.name)}) and open the file from inside it.`);
             const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path, real]) : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);

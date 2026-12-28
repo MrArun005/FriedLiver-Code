@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openAiAgent, promises } from '@friedliver/main/agents/openaiAcp';
+import { fitHistory, openAiAgent, promises } from '@friedliver/main/agents/openaiAcp';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -46,6 +46,49 @@ async function turn(answers: Answer[], checks = 1) {
 }
 
 const read = (path: string): Answer => ({ call: { name: 'read_file', args: { path } } });
+
+describe('a conversation longer than the model can take', () => {
+  const step = (n: number, size: number) => [
+    { role: 'assistant' as const, content: '', tool_calls: [{ id: `c${n}`, type: 'function' as const, function: { name: 'system_ui_read', arguments: '{}' } }] },
+    { role: 'tool' as const, tool_call_id: `c${n}`, content: `window ${n} ${'x'.repeat(size)}` },
+  ];
+  const long = (steps: number, size: number) => [{ role: 'system' as const, content: 'You are…' }, { role: 'user' as const, content: 'Fill in the form at /form' }, ...Array.from({ length: steps }, (_, i) => step(i, size)).flat()];
+  const total = (m: object[]) => m.slice(1).reduce((n, x) => n + JSON.stringify(x).length, 0);
+
+  it('keeps what the person asked and the newest window, whatever else has to go', () => {
+    // One big window read was enough to lose the request (the long tasks, 2026-12-28).
+    for (const [steps, size, budget] of [[1, 6000, 5000], [2, 6000, 7200], [6, 6000, 7200], [60, 300, 7200], [200, 10, 7200]]) {
+      const m = long(steps, size);
+      fitHistory(m, budget);
+      const label = `${steps} steps of ${size}`;
+      expect(total(m), label).toBeLessThanOrEqual(budget);
+      expect(m.filter((x) => x.role === 'user').map((x) => x.content), label).toEqual(['Fill in the form at /form']);
+      expect(m.at(-1)!.content, label).toMatch(new RegExp(`^window ${steps - 1} x{8}`));
+      // Each result still follows its call.
+      m.forEach((x, i) => x.role === 'tool' && expect(m[i - 1], label).toMatchObject({ role: 'assistant', tool_calls: [{ id: x.tool_call_id }] }));
+    }
+  });
+
+  it('is left alone while it fits, and after it is shortened stays the same for some steps', () => {
+    const m = long(3, 1000);
+    const before = JSON.stringify(m);
+    fitHistory(m, 9000);
+    expect(JSON.stringify(m)).toBe(before);
+    const n = long(6, 1500);
+    fitHistory(n, 9000);
+    const cut = JSON.stringify(n);
+    fitHistory(n, 9000);
+    expect(JSON.stringify(n)).toBe(cut);
+    expect(total(n)).toBeLessThan(6500);
+  });
+
+  it('of several requests, the last is the one that must stay', () => {
+    const m = [...long(4, 3000), { role: 'user' as const, content: 'Now send it' }, ...step(9, 3000), { role: 'user' as const, content: '[FriedLiver] Before you finish…' }];
+    fitHistory(m, 4000);
+    expect(m.some((x) => x.content === 'Now send it')).toBe(true);
+    expect(total(m)).toBeLessThanOrEqual(4000);
+  });
+});
 
 describe('a model that asks the same thing over and over', () => {
   it('is told the answer has not changed, is not run again until it does something else, and goes on', async () => {
