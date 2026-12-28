@@ -4635,7 +4635,7 @@ export class SystemControl {
           const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
           if (asked) this.remember(asked, app);
           await this.pinFront(app, asked ?? app.name, signal);
-          return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+          return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
         }
       }
       // A browser that was already open and shows no new title: another page of a site it had open has the same one. It is

@@ -148,7 +148,7 @@ jobs:
           FRIEDLIVER_SCENARIO_MODEL_MINUTES: ${{ inputs.minutes }}
           FRIEDLIVER_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
           # Only the tools the scenario's steps need: a small model reads every description in every request.
-          FRIEDLIVER_OPENAI_TOOLS: system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,write_file
+          FRIEDLIVER_OPENAI_TOOLS: list_files,system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,write_file
           FRIEDLIVER_OPENAI_MAX_STEPS: '40'
           FRIEDLIVER_OPENAI_MAX_TOKENS: '1024'
           # Under OLLAMA_CONTEXT_LENGTH (tokens, about 4 characters each), or Ollama cuts the system prompt.

@@ -25,6 +25,7 @@ import { appendFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { readdir, realpath } from 'node:fs/promises';
 import * as acp from '@agentclientprotocol/sdk';
 
 export interface OpenAiAgentOptions {
@@ -145,6 +146,31 @@ export function callInText(content: string): { name: string; arguments: object }
   }
 }
 
+/** The most names one listing gives, and how deep it looks. */
+const LIST_MOST = 200;
+const LIST_DEEP = 4;
+
+/** The files under a folder of the project (names only, a folder ends in "/"). Never outside it, by a link either. */
+export async function listFiles(cwd: string, asked: string): Promise<string> {
+  const root = await realpath(cwd);
+  const start = await realpath(path.resolve(cwd, asked)).catch(() => undefined);
+  if (start === undefined) throw new Error(`There is no folder at ${path.resolve(cwd, asked)}.`);
+  const from = path.relative(root, start);
+  if (from === '..' || from.startsWith(`..${path.sep}`) || path.isAbsolute(from)) throw new Error('That folder is outside the project folder, so it was not listed.');
+  const names: string[] = [];
+  const look = async (dir: string, rel: string, deep: number): Promise<void> => {
+    const entries = (await readdir(dir, { withFileTypes: true })).filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules').sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (names.length >= LIST_MOST) return;
+      names.push(rel + e.name + (e.isDirectory() ? '/' : ''));
+      // (A link to a folder is not a directory here: it is named, not followed.)
+      if (e.isDirectory() && deep > 1) await look(path.join(dir, e.name), `${rel}${e.name}/`, deep - 1).catch(() => {});
+    }
+  };
+  await look(start, '', LIST_DEEP);
+  return names.length ? `In ${start}:\n${names.join('\n')}${names.length >= LIST_MOST ? `\n… (only the first ${LIST_MOST})` : ''}` : `${start} is empty.`;
+}
+
 /** What is left of an old tool result once there is no room for it. */
 const OLD_RESULT = 200;
 const LEFT_OUT = '… (older result shortened; ask again if you need it)';
@@ -199,7 +225,7 @@ const PROMISED = '[FriedLiver] You said what you will do next, but you called no
 const PROMISES = 3;
 
 /** Tools that only look: asked the same again with the same answer, nothing has been learnt. (Keys may well be pressed again.) */
-const LOOKS = new Set(['system_apps', 'system_ui_read', 'read_file']);
+const LOOKS = new Set(['system_apps', 'system_ui_read', 'read_file', 'list_files']);
 /** The answer to the same look a third time in a row: small models went on asking until their steps ran out. */
 const AGAIN = '[FriedLiver] You have asked this before and the answer is the same: nothing has changed. The answer is above. Do not ask it again: do the next step of the task with another tool, or say plainly what is not done.';
 /** After this many in a row it is not even run, until another tool has been used; at the last the turn ends. (The tool
@@ -313,6 +339,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         }
       }
       if (fs.read && offered('read_file', opts.tools)) tools.push({ type: 'function', function: { name: 'read_file', description: 'Read a text file in the project folder.', parameters: { type: 'object', properties: { path: { type: 'string', description: 'Path, relative to the project folder or absolute.' } }, required: ['path'] } } });
+      if (fs.read && offered('list_files', opts.tools)) tools.push({ type: 'function', function: { name: 'list_files', description: 'List the files in a folder of the project folder, and in the folders inside it. Use it to find a file.', parameters: { type: 'object', properties: { path: { type: 'string', description: 'The folder: relative to the project folder, or absolute. Left out: the project folder.' } } } } });
       if (fs.write && offered('write_file', opts.tools)) tools.push({ type: 'function', function: { name: 'write_file', description: 'Create or replace a text file in the project folder with the whole content. The user reviews the change.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } });
       const meta = (params._meta as { systemPrompt?: { append?: unknown } } | undefined)?.systemPrompt?.append;
       const system = [
@@ -356,6 +383,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       let used = 0;
       let checks = opts.checks;
       let promised = 0;
+      // Said again when it is asked to go on: after long windows a small model no longer goes by what was asked.
+      const asked = `\nThe user asked: ${text.length > 800 ? `…${text.slice(-800)}` : text}`;
       // The same look again and again: which one, what it answered, and how many times in a row.
       let look = { key: '', text: '', times: 0 };
       // The turn's tokens, as ACP's usage (FriedLiver keeps them in the chat's usage log).
@@ -363,6 +392,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
 
       const callTool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }> => {
         if (!s.tools.some((t) => t.function.name === name)) return { text: `There is no tool named ${name}.`, ok: false };
+        if (name === 'list_files') return { text: await listFiles(s.cwd, String(args.path ?? '.')), ok: true };
         if (name === 'read_file' || name === 'write_file') {
           const file = path.resolve(s.cwd, String(args.path ?? ''));
           if (name === 'read_file') return { text: (await client.request(acp.methods.client.fs.readTextFile, { sessionId: params.sessionId, path: file })).content, ok: true };
@@ -391,20 +421,20 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
           if (!calls.length && used > 0 && checks > 0) {
             checks--;
-            s.messages.push({ role: 'user', content: CHECK });
+            s.messages.push({ role: 'user', content: CHECK + asked });
             log({ ...entry, end: 'checked', check: CHECK });
             continue;
           }
           // Only while it is asked to check at all (checks: 0 takes every answer as it is).
           if (!calls.length && used > 0 && opts.checks > 0 && promised < PROMISES && promises(content, s.tools.map((t) => t.function.name))) {
             promised++;
-            s.messages.push({ role: 'user', content: PROMISED });
+            s.messages.push({ role: 'user', content: PROMISED + asked });
             log({ ...entry, end: 'promised', check: PROMISED });
             continue;
           }
           if (!calls.length) {
             log({ ...entry, end: 'answered', turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
-            if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+            if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: used > 0 ? 'I stopped here. I cannot say that everything you asked is done.' : 'I have no answer to that.' } });
             return { stopReason: 'end_turn', usage: turnUsage() };
           }
           used += calls.length;

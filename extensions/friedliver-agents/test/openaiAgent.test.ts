@@ -1,10 +1,13 @@
 // The agent for OpenAI-compatible models (agent-core openaiAcp.ts), with a stand-in model that answers from a list.
 // What small local models do in long tasks: say the next step and stop there, with nothing called.
 import http from 'node:http';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fitHistory, openAiAgent, promises } from '@friedliver/main/agents/openaiAcp';
+import { fitHistory, listFiles, openAiAgent, promises } from '@friedliver/main/agents/openaiAcp';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -46,6 +49,19 @@ async function turn(answers: Answer[], checks = 1) {
 }
 
 const read = (path: string): Answer => ({ call: { name: 'read_file', args: { path } } });
+
+describe('list_files', () => {
+  it('names the files of a project folder, and nothing outside it', async () => {
+    const cwd = mkdtempSync(path.join(os.tmpdir(), 'fl-list-'));
+    mkdirSync(path.join(cwd, 'notes/old'), { recursive: true });
+    for (const f of ['a.csv', 'notes/boat.txt', 'notes/old/b.txt', '.secret']) writeFileSync(path.join(cwd, f), 'x');
+    expect((await listFiles(cwd, '.')).split('\n').slice(1)).toEqual(['a.csv', 'notes/', 'notes/boat.txt', 'notes/old/', 'notes/old/b.txt']);
+    expect(await listFiles(cwd, path.join(cwd, 'notes', 'old'))).toMatch(/\nb\.txt$/);
+    await expect(listFiles(cwd, '..')).rejects.toThrow(/outside the project folder/);
+    await expect(listFiles(cwd, os.homedir())).rejects.toThrow(/outside the project folder/);
+    await expect(listFiles(cwd, 'none')).rejects.toThrow(/no folder at/);
+  });
+});
 
 describe('a conversation longer than the model can take', () => {
   const step = (n: number, size: number) => [
@@ -116,6 +132,13 @@ describe('a model that says what it will do and calls nothing', () => {
     // The call, the check, then three times.
     expect(await turn([read('a'), { content: 'I will read b.' }])).toMatchObject({ end: 'end_turn', requests: 6 });
     expect(await turn([read('a'), { content: 'I will read b.' }], 0)).toMatchObject({ end: 'end_turn', requests: 2 });
+  });
+
+  it('is told again what was asked, and an empty answer is never called done', async () => {
+    const r = await turn([read('a'), { content: 'I will read b.' }, { content: '' }]);
+    expect(r.told[1]).toMatch(/Before you finish.*\nThe user asked: Read a and b$/s);
+    expect(r.said).toMatch(/cannot say that everything you asked is done/);
+    expect(r.said).not.toMatch(/Done/);
   });
 
   it('a plain summary ends the turn', async () => {
