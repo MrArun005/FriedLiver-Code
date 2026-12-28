@@ -1,0 +1,79 @@
+import type { SystemCall } from '../bridge/protocol';
+import { refused } from '../shared/instant';
+import { pickResult, playState, type Watch } from '../shared/watch';
+
+/**
+ * How it ended: `say` is for the person and the request is over; `agent` hands it over, with what is already done, so
+ * the agent goes on from the open page instead of starting again.
+ */
+export type WatchEnd = { say: string } | { agent: string };
+
+/** How long the results, and then the title's page, may take to show. */
+export const WATCH_WAIT_MS = 10_000;
+const LOOK_MS = 300;
+/** Players hide their controls, so whether it plays is not looked for longer than this. */
+const PLAYING_MS = 4000;
+
+/**
+ * Plays a film or show named exactly on a site named exactly, with no model: its search page, the result, its play
+ * button. Every step goes through `invoke`, so through the same permissions and checks as an agent's.
+ */
+export async function watchRun(watch: Watch, invoke: (call: SystemCall) => Promise<string>, signal: AbortSignal, waitMs = WATCH_WAIT_MS): Promise<WatchEnd> {
+  const { title, site } = watch;
+  const name = title.replace(/(^| )\p{L}/gu, (c) => c.toUpperCase());
+  let done = '';
+  const step = async (call: SystemCall) => {
+    signal.throwIfAborted();
+    const said = await invoke(call);
+    signal.throwIfAborted();
+    return said;
+  };
+  try {
+    const opened = await step({ tool: 'system_open', url: site.search(title) });
+    done = `${site.name}'s search for “${title}” is already open`;
+    // FriedLiver's own words come after the page's title in that answer: the last match is ours.
+    const app = [...opened.matchAll(/system_ui_read, app “([^”]+)”/g)].at(-1)?.[1];
+    if (!app) return { agent: `${done}.` };
+    done += ` in ${app}`;
+
+    const look = async <T>(find: (outline: string) => T | undefined, atMost = waitMs): Promise<{ found: T; observation?: string } | undefined> => {
+      for (const end = Date.now() + atMost; ; ) {
+        const seen = await step({ tool: 'system_ui_read', app });
+        const found = find(seen);
+        if (found !== undefined) return { found, observation: /\bobservation (o\d+)\b/.exec(seen)?.[1] };
+        if (Date.now() >= end) return undefined;
+        await new Promise((r) => setTimeout(r, LOOK_MS));
+      }
+    };
+    const press = (id: string, observation?: string) => step({ tool: 'system_ui_act', app, id, action: 'press', ...(observation ? { observation } : {}) });
+
+    const result = await look((o) => pickResult(o, title));
+    if (!result) return { agent: `${done}, but no result has exactly that name.` };
+    if (result.found === 'several') return { agent: `${done}, and more than one result has that name: ask which.` };
+    await press(result.found.id, result.observation);
+    done = `${name}'s page on ${site.name} is already open in ${app}`;
+
+    const page = await look(playState);
+    if (!page) return { agent: `${done}, but its play button was not found.` };
+    if (page.found.is === 'subscribe') return { say: `${name} is open, but ${site.name} asks for a subscription or sign-in to play it.` };
+    if (page.found.is === 'button') {
+      await press(page.found.id, page.observation);
+      const playing = await look((o) => {
+        const now = playState(o);
+        return now?.is === 'button' ? undefined : now;
+      }, Math.min(waitMs, PLAYING_MS));
+      if (playing?.found.is === 'subscribe') return { say: `${name} is open, but ${site.name} asks for a subscription or sign-in to play it.` };
+      // Players hide their controls: pressed, and not seen to play, is said as just that.
+      if (!playing) return { say: `I pressed play for ${name} on ${site.name}.` };
+    }
+    return { say: `Playing ${name} on ${site.name}.` };
+  } catch (err) {
+    if (signal.aborted) throw err;
+    const message = err instanceof Error ? err.message : String(err);
+    if (refused(message)) throw err;
+    return { agent: done ? `${done}. The next step failed: ${message.slice(0, 200)}` : '' };
+  }
+}
+
+/** The person's words for the agent, with what was done before it took over. */
+export const withDone = (text: string, done: string): string => (done ? `${text}\n\n(Already done by FriedLiver: ${done} Go on from there; do not open it again.)` : text);

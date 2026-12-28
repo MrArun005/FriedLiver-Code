@@ -682,11 +682,17 @@ it on a Mac):
 | "type hello world" (short text, see below) | `system_ui_type` that text where the keyboard focus is |
 | "open Notepad" (an app's name, up to three words) | `system_open` that app |
 | "open github.com", "go to example.com/path" | `system_open` that page (https) |
+| "play Dangal on JioHotstar" (a film or show by its exact name) | its search page, the result with exactly that name, its play button: see below |
 | "again", "do that again" | the last instant command |
 | "a little more", "more" | the last scroll or zoom, again (a scroll a little: arrow keys) |
 | "click", "left click" (… "here") | `system_ui_point` `at: 'pointer'`, `click`, where your pointer is |
 | "double click" / "right click" (… "here") | the same, `double_click` / `right_click` |
 
+- **A film by its name** (`shared/watch.ts`, `host/watchRun.ts`): opens the site's search for the title, presses the
+  result whose name is exactly that title (never a trailer or a longer name), then its play button. No model is used,
+  and each step has the usual approvals. A subscription is never pressed: she says it is needed. No exact result, two
+  films of that name, or no play button goes to the agent, told what is already open. JioHotstar only, for now: a
+  site is added once its search address has been seen to work. Not yet tried signed in on a real desktop.
 - **Press**: Enter (Return), Escape, Tab, Space, Backspace, Delete, the arrows, Page Up, Page Down, Home, End and
   F1 to F12, alone or after Control, Command, Shift or Alt (Option); a letter or digit only with Control, Command or
   Alt ("press control t"). "Press the button", "press submit" or any key not on the list go to the agent, and so does a

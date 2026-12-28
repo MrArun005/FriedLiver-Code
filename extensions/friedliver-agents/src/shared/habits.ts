@@ -5,6 +5,7 @@
 /** The habits, in the server's instructions when system_ui_* tools are offered. */
 export const APP_HABITS = [
   'Reading requests in apps:',
+  'Few calls: go straight to a site\'s page or search results with system_open `url`; skip system_apps when you know the app; send known steps together in one system_ui_plan; do not re-read a window an answer already shows.',
   'Use the app and the item exactly as the person named them; prefer the app they named over a similar one.',
   '"Don\'t send it", "stop before submitting", "then wait", "leave it open": do everything up to that point, then stop and say so; never press send or submit.',
   '"Circle it, don\'t click it", "show me where", "don\'t click anything", "teach me step by step, wait for me": teach mode even with the setting off: system_ui_annotate with `step` and `wait`, never act.',
