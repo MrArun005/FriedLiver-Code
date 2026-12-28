@@ -3,8 +3,8 @@
 // request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
 import type { SystemCall } from '../bridge/protocol';
-import { matchWatch, type Watch } from '../shared/watch';
-import { watchRun, withDone } from './watchRun';
+import { matchQuick, quickRun, type QuickTask } from './quickTask';
+import { withDone } from './watchRun';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
@@ -260,11 +260,11 @@ export class VoiceRun {
       return true;
     }
     if (!this.deps.core.bridgeCall) return false;
-    const watch = matchWatch(message.text);
-    const cmd = watch ? null : matchInstant(message.text);
-    if (!cmd && !watch) return false;
+    const quick = matchQuick(message.text);
+    const cmd = quick ? null : matchInstant(message.text);
+    if (!cmd && !quick) return false;
     if (message.type === 'partial') return true;
-    const plan = watch ?? instantCall(cmd!, message.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
+    const plan = quick ?? instantCall(cmd!, message.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
     if (!plan) return false;
     first();
     this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
@@ -310,7 +310,7 @@ export class VoiceRun {
     return { ...this.modelFor(agent, text), ...(this.deps.likeAPerson?.() ? { likeAPerson: true } : {}) };
   }
 
-  private async instant(plan: { call: SystemCall; did: Instant } | Watch, text: string, utterance: string): Promise<void> {
+  private async instant(plan: { call: SystemCall; did: Instant } | QuickTask, text: string, utterance: string): Promise<void> {
     const { core } = this.deps;
     let id = this.current();
     if (!id) {
@@ -325,10 +325,10 @@ export class VoiceRun {
     await this.go(id);
     const stop = (this.instantStop = new AbortController());
     try {
-      if ('site' in plan) {
+      if (!('call' in plan)) {
         this.deps.reply({ type: 'started', agent: 'FriedLiver', text });
         const chatId = id;
-        const end = await watchRun(plan, (call) => core.bridgeCall!(chatId, call, stop.signal), stop.signal, (t) => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: t }));
+        const end = await quickRun(plan, (call) => core.bridgeCall!(chatId, call, stop.signal), stop.signal, (t) => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: t }));
         if ('agent' in end) {
           await this.act({ kind: 'send', text: withDone(text, end.agent), first: true, utterance });
           return;
@@ -346,7 +346,7 @@ export class VoiceRun {
       const message = err instanceof Error ? err.message : String(err);
       // A click at the pointer that could not be done (nothing FriedLiver may click is under it, FriedLiver's own
       // window, a password field) is said as it is: an agent cannot see the pointer, so it would only guess.
-      if (refused(message) || 'site' in plan || plan.did.kind === 'click') {
+      if (refused(message) || !('call' in plan) || plan.did.kind === 'click') {
         this.deps.reply({ type: 'error', message });
         return;
       }

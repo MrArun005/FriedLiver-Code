@@ -688,6 +688,14 @@ it on a Mac):
 | "click", "left click" (… "here") | `system_ui_point` `at: 'pointer'`, `click`, where your pointer is |
 | "double click" / "right click" (… "here") | the same, `double_click` / `right_click` |
 
+- **A search on a site** (`shared/siteSearch.ts`, `host/quickTask.ts`): "go to Wikipedia and search Taj Mahal", "search
+  lo-fi on YouTube", "search Google for …". No model. On Windows, in front, one request to the running helper
+  (`PtSearch`) waits for the page, moves the person's own cursor to its search box, clicks once, types and presses Enter;
+  the person's mouse or keys stop it. Elsewhere, in the background, or when no search box shows, the site's results
+  address is opened. "Here's …" is said only when a window was seen to show the results. Wikipedia, YouTube and Google;
+  words with a later step ("and open the first one") go to the agent.
+- **Whose cursor** (`friedliver.system.cursor`, Windows): `mine` (the default) moves the person's own cursor to what is
+  used while working in front and draws nothing; `friedliver` draws FriedLiver's cursor with its label.
 - **A film by its name** (`shared/watch.ts`, `host/watchRun.ts`): opens the site's search for the title, presses the
   result whose name is exactly that title (never a trailer or a longer name), then its play button. No model is used,
   and each step has the usual approvals. A subscription is never pressed: she says it is needed. No exact result, two

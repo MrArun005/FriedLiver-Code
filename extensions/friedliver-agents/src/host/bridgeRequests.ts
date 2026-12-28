@@ -573,17 +573,21 @@ export class BridgeRequests {
   private async systemCall(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {}): Promise<{ text: string; summary: string }> {
     const sys = this.host.system;
     if (!sys) throw new Error("FriedLiver's Mac & Windows control isn't available in this editor.");
+    const searches = call.tool === 'system_open' && 'search' in call && call.search !== undefined;
     const on = () => {
       const s = sys.settings();
       if (!s.enabled) throw new Error('The user turned off Mac & Windows control in FriedLiver.');
       if (!s.tools[call.tool]) throw new Error(`The user turned off ${call.tool} in FriedLiver's settings.`);
+      // Opening a page and searching on it also clicks and types.
+      const off = searches ? (['system_ui_point', 'system_ui_type'] as const).find((t) => !s.tools[t]) : undefined;
+      if (off) throw new Error(`The user turned off ${off} in FriedLiver's settings.`);
       // Like a person: in front ("pause") for this chat only; the person's own setting stays as it is.
       return caller?.likeAPerson ? { ...s, whileIWork: 'pause' as const } : s;
     };
     const settings = on();
     // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.
     const latest = this.latestWords(caller);
-    if (TEACH_REFUSES.has(call.tool) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
+    if ((searches || TEACH_REFUSES.has(call.tool)) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
     if (call.tool === 'system_ui_read') {
       // Reading a part of a window (from a control in it) counts a quarter: exploring one deep page is not 120 windows.
       if (!this.readRate.take(id, 'from' in call && call.from ? SYSTEM_LIMITS.partReadWeight : 1)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute (a part of a window counts a quarter). Wait a moment before the next.`);
@@ -591,7 +595,7 @@ export class BridgeRequests {
     // The person took over in "pause" and it resumes by itself: the step waits for them to be quiet (no card), then is
     // prepared from scratch below (the window may have changed) and checked again before acting, as every step is.
     let resumedNow = false;
-    if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.resumesByItself?.() && sys.resumed) resumedNow = await sys.resumed(signal);
+    if ((searches || isUiTool(call.tool)) && call.tool !== 'system_ui_read' && sys.resumesByItself?.() && sys.resumed) resumedNow = await sys.resumed(signal);
     if (signal.aborted) throw new Error('The agent stopped waiting.');
     const prepared = await sys.prepare(call);
     // The usage meter, before the step: a brief notice at a lower threshold; at a pause threshold this step waits on the
@@ -607,7 +611,7 @@ export class BridgeRequests {
     const chatFullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed;
     const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
-    const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
+    const halted = (searches || isUiTool(call.tool)) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
     const needsScreen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);

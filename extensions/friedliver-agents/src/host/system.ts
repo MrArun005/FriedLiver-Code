@@ -33,6 +33,7 @@ import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
+import { NO_SEARCH_BOX } from '../shared/siteSearch';
 import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
@@ -1772,6 +1773,35 @@ const PS_UI_POINTER_CS = String.raw`
   /// Types into what has the keyboard in the app: through a Win32 text box's own messages when it is one (Insert), else
   /// as key events (Keyed). The answer has what the field held before and after (when it can be read), for FriedLiver
   /// to check the text arrived (typedCheck.ts), and "via": "message" or "keys".
+  /// Whether an address bar shows exactly this page (host and path, no scheme or "www."): never another site whose
+  /// address only mentions it, nor another page of the site left open from before.
+  static bool AtPage(string address, string page) { return string.Equals(PlainAddress(address), page, StringComparison.OrdinalIgnoreCase); }
+
+  /// Another page of the same site: the host is the same, the page is not.
+  static bool MovedOn(string address, string page) {
+    string a = PlainAddress(address);
+    return a != "" && string.Equals(a.Split('/')[0], page.Split('/')[0], StringComparison.OrdinalIgnoreCase) && !AtPage(address, page);
+  }
+
+  static string AddressIn(AutomationElement bar) {
+    try { return ((ValuePattern)bar.GetCurrentPattern(ValuePattern.Pattern)).Current.Value ?? ""; } catch (Exception) { return ""; }
+  }
+
+  static string PlainAddress(string address) {
+    string a = (address ?? "").Trim();
+    int scheme = a.IndexOf("://", StringComparison.Ordinal);
+    if (scheme >= 0) a = a.Substring(scheme + 3);
+    if (a.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) a = a.Substring(4);
+    int end = a.IndexOfAny(new char[] { '?', '#' });
+    if (end >= 0) a = a.Substring(0, end);
+    return a.TrimEnd('/');
+  }
+
+  /// Moves the person's own cursor to where the next step acts, as a hand would. Nothing is pressed.
+  public static string PtHand(int x, int y) {
+    try { Aware(); return Answer("ok", GlideTo(x, y)); } catch (Exception e) { return Failed(e); }
+  }
+
   /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
   /// person's own cursor to the page's search box, clicks once, types, presses Enter. Nothing is read back between: each
   /// key goes down only while this app is in front, and never into a password field.
@@ -1784,38 +1814,58 @@ const PS_UI_POINTER_CS = String.raw`
         new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)),
         new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsEnabledProperty, true));
       var clock = Stopwatch.StartNew();
+      // In front from the start: the person sees it, and Chrome lists a page slowly while another window covers it.
+      var first = Window(pid);
+      if (first != null) Front(Handle(first));
       while (clock.ElapsedMilliseconds < waitMs) {
         var window = Window(pid);
-        AutomationElement box = null;
-        bool there = false;
+        AutomationElement box = null, bar = null;
         if (window != null) try {
           foreach (AutomationElement e in window.FindAll(TreeScope.Descendants, kinds)) {
             string name = e.Current.Name ?? "";
             object v;
             if (name.IndexOf("address", StringComparison.OrdinalIgnoreCase) >= 0) {
-              if (e.TryGetCurrentPattern(ValuePattern.Pattern, out v)) there = (((ValuePattern)v).Current.Value ?? "").IndexOf(site, StringComparison.OrdinalIgnoreCase) >= 0;
+              if (bar == null && e.TryGetCurrentPattern(ValuePattern.Pattern, out v) && AtPage(((ValuePattern)v).Current.Value, site)) bar = e;
             } else if (box == null && name.IndexOf("search", StringComparison.OrdinalIgnoreCase) >= 0 && !Secure(e)) box = e;
           }
         } catch (ElementNotAvailableException) { box = null; }
-        var f = there && box != null ? FrameOf(box) : null;
+        var f = bar != null && box != null ? FrameOf(box) : null;
         if (f == null) { System.Threading.Thread.Sleep(60); continue; }
         long found = clock.ElapsedMilliseconds;
+        string title = window.Current.Name ?? "";
         if (!Front(Handle(window))) return Answer("error", "background");
         int x = f[0] + Math.Min(f[2] / 2, 120), y = f[1] + f[3] / 2;
         int owner = OwnerAt(x, y);
+        // The window just brought forward may still be on its way over the one that was there.
+        for (int n = 0; owner != pid && n < 20; n++) { System.Threading.Thread.Sleep(25); owner = OwnerAt(x, y); }
         if (owner != pid) return Answer("error", "covered", "by", ProcessName(owner));
-        if (!GlideTo(x, y) || !Ours(pid) || !Press(MLeftDown, MLeftUp)) return Answer("error", "the mouse event could not be made");
+        if (!GlideTo(x, y) || !Ours(pid) || !Press(MLeftDown, MLeftUp)) return Answer("error", "moved");
         System.Threading.Thread.Sleep(120);
         var now = FocusIn(pid);
         if (now == null || Secure(now)) return Answer("error", "secure");
         foreach (char ch in text) {
+          // Still this app, and still this page: another tab brought forward would get the keys.
           if (!Ours(pid)) return Answer("error", "background");
+          if (!AtPage(AddressIn(bar), site)) return Answer("error", "left");
           if (!TypeOne(ch)) return Answer("error", "the keys could not be sent");
           System.Threading.Thread.Sleep(25);
         }
         System.Threading.Thread.Sleep(80);
+        if (!AtPage(AddressIn(bar), site)) return Answer("error", "left");
         if (!Ours(pid) || !TypeOne((char)10)) return Answer("error", "background");
-        return Answer("ok", true, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
+        // The results are seen, not supposed: another page of this very site, and its title once that has changed.
+        long entered = clock.ElapsedMilliseconds, moved = 0;
+        string shown = null;
+        while (clock.ElapsedMilliseconds - entered < 4000) {
+          if (MovedOn(AddressIn(bar), site)) {
+            if (moved == 0) moved = clock.ElapsedMilliseconds;
+            string t = "";
+            try { t = window.Current.Name ?? ""; } catch (Exception) { }
+            if (t != "" && (t != title || clock.ElapsedMilliseconds - moved > 1500)) { shown = t; break; }
+          }
+          System.Threading.Thread.Sleep(50);
+        }
+        return Answer("ok", true, "shown", shown, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
       }
       return Answer("error", "nosearch");
     } catch (Exception x) { return Failed(x); }
@@ -2043,6 +2093,7 @@ const UI_CALLS = {
   /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
   uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
+  uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y)`),
   /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
   uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([int]$d.pid, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
@@ -2144,6 +2195,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent, [string](@($d.own) -join ','))`}`,
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
   uiWindow: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiWindow}`,
+  uiHand: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiHand}`,
   uiSearch: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiSearch}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPoint}`,
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
@@ -2475,6 +2527,8 @@ export interface SystemDeps {
   uiHelper?: string;
   /** The FriedLiver pointer (pointerOverlay.ts): shows where and what app control acts on, draws system_ui_annotate's notes. */
   pointer?: PointerOverlay;
+  /** friedliver.system.cursor: on Windows, in front, the person's own cursor moves to what is used and nothing is drawn. */
+  ownCursor?: () => boolean;
   /**
    * friedliver.system.showMeHow ("Show me how", teach mode): agents show each step (system_ui_annotate with `step`
    * and `wait`) and the person does it; acting in apps is refused.
@@ -2526,6 +2580,9 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 export const OPEN_WAIT_MS = 10_000;
 /** …and how long for a new title in a browser that was already open. */
 const SAME_TITLE_MS = 2500;
+/** A search on a page (prepareSearch): how long for a browser window, and for its search box. */
+const SEARCH_BROWSER_MS = 6000;
+const SEARCH_BOX_MS = 8000;
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
 /** On Linux, said plainly: not yet (docs/SYSTEM-CONTROL.md, "Linux"). */
@@ -3144,7 +3201,7 @@ export class SystemControl {
    * (a tester saw 9 s with nothing shown on a fresh machine), until the step ends.
    */
   private working(call: SystemCall, prepared: Prepared): Prepared {
-    const pointer = this.deps.pointer;
+    const pointer = this.actPointer();
     const app = prepared.target.startsWith('app:') ? prepared.target.slice(4) : '';
     if (!pointer || !app || !isUiTool(call.tool) || call.tool === 'system_ui_say' || call.tool === 'system_ui_annotate') return prepared;
     const shown = <A extends unknown[]>(run: (signal: AbortSignal, ...rest: A) => Promise<string>) =>
@@ -3222,6 +3279,7 @@ export class SystemControl {
         const url = new URL(checkBrowserUrl(call.url));
         if (url.username || url.password) throw new Error('Links with a user name or password in them are not opened.');
         const href = url.href;
+        if (call.search !== undefined) return this.prepareSearch(url, call.search, done);
         if (call.in !== undefined) {
           // A browser the person has, named: the page opens in it directly (a new tab, or its first window).
           const browser = await this.installedApp(call.in);
@@ -3433,8 +3491,8 @@ export class SystemControl {
         let reading: Promise<string | undefined> = Promise.resolve(undefined);
         let answer: SaveAnswer = {};
         let saveNote = '';
-        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
-          await reading;
+        const shown = pointed(this.actPointer(), actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
+          await Promise.all([reading, this.hand(c.frame, s)]);
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
           answer = await this.ui<SaveAnswer>(exec, s);
         });
@@ -3532,7 +3590,7 @@ export class SystemControl {
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
+        const shown = pointed(this.actPointer(), keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
         const press = async (signal: AbortSignal) => {
           await this.guarded(signal, shown);
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
@@ -4346,6 +4404,59 @@ export class SystemControl {
    * browser, for the system's) shows a title it did not show before, the page's loading having begun, and remembers
    * which app the browser's name means.
    */
+  /** In front on Windows, the person's own cursor shows where a step acts, with nothing drawn (friedliver.system.cursor). */
+  private ownCursor(): boolean {
+    return this.platform === 'win' && this.workMode() === 'pause' && !!this.deps.ownCursor?.();
+  }
+
+  /** The FriedLiver pointer, unless the person's own cursor does the showing. */
+  private actPointer(): PointerOverlay | undefined {
+    return this.ownCursor() ? undefined : this.deps.pointer;
+  }
+
+  /** Moves the person's own cursor to the control about to be used. Only for the eye: the step goes on without it. */
+  private async hand(frame: unknown, signal: AbortSignal): Promise<void> {
+    if (!this.ownCursor() || !Array.isArray(frame) || frame.length !== 4 || !frame.every((n) => typeof n === 'number' && Number.isFinite(n))) return;
+    const [x, y, w, h] = frame as number[];
+    await this.run(this.hostable('uiHand', { x: Math.round(x + Math.min(w / 2, 120)), y: Math.round(y + h / 2) }, 3000), signal).catch(() => {});
+    signal.throwIfAborted();
+  }
+
+  /**
+   * Opens a page and searches it as a person does: cursor to its search box, one click, the words, Enter (PtSearch), in
+   * one request to the running helper. In the person's own browser, in front, and stopped by their mouse or keys.
+   */
+  private prepareSearch(url: URL, text: string, done: (target: string, text: string, summary: string, run: Prepared['run']) => Prepared): Prepared {
+    // Only in front: in the background the mouse is the person's.
+    if (this.platform !== 'win' || this.workMode() !== 'pause') throw new Error(`${NO_SEARCH_BOX} here.`);
+    if (this.deps.teach?.()) throw new Error(TEACH_REFUSAL);
+    // eslint-disable-next-line no-control-regex
+    if (!text.trim() || text.length > 200 || /[\u0000-\u001f\u007f]/.test(text)) throw new Error('The search must be one line of at most 200 characters.');
+    const site = `${url.host.replace(/^www\./, '')}${url.pathname}`.replace(/\/$/, '');
+    return done(`url:${siteOrigin(url.href)}`, `${url.href}, and search it for ${quote(text, 200)}`, `Search ${url.host}`, (signal) =>
+      this.guarded(signal, async (s) => {
+        const browsers = (r: { windows: RunningWindow[] } | undefined) => (r?.windows ?? []).filter((w) => appRisk(w.app) === 'browser');
+        const before = browsers(await this.runningBefore(s));
+        const seen = new Set(before.map((w) => `${w.pid} ${w.title}`));
+        await this.checked(this.hostable('openUrl', { url: url.href }, 15_000), s);
+        // One browser open: the page goes there, and the helper waits for it. Otherwise the one whose title changed.
+        const pids = new Set(before.map((w) => w.pid));
+        let pid = pids.size === 1 ? [...pids][0] : undefined;
+        for (const end = Date.now() + SEARCH_BROWSER_MS; pid === undefined && Date.now() < end; ) {
+          pid = browsers(await this.running(s)).find((w) => w.title && !seen.has(`${w.pid} ${w.title}`))?.pid;
+          if (pid === undefined) await new Promise((r) => setTimeout(r, 100));
+        }
+        if (pid === undefined) throw new Error(`${NO_SEARCH_BOX}: no browser window showed ${url.host}.`);
+        const r = await this.run(this.hostable('uiSearch', { pid, site, text, wait: SEARCH_BOX_MS }, SEARCH_BOX_MS + 20_000), s);
+        const v = JSON.parse(r.stdout.trim()) as { ok?: boolean; error?: string; by?: string; shown?: string };
+        if (v.error === 'nosearch') throw new Error(`${NO_SEARCH_BOX}: ${url.host} showed none.`);
+        if (!v.ok) throw new Error(v.error === 'covered' ? `another window${v.by ? ` (${plain(v.by, 60)})` : ''} is in front of the search box.` : v.error === 'background' ? 'the browser lost the front, so typing stopped.' : v.error === 'left' ? 'the browser went to another page or tab, so typing stopped.' : v.error === 'moved' ? 'the mouse moved away before the click.' : v.error === 'secure' ? PASSWORD_FIELD : `the browser did not take it: ${plain(v.error ?? '', 200)}`);
+        if (v.shown) return `Searched ${url.host} for ${quote(text, 200)}: its window now shows ${quote(plain(v.shown, 80))} (read it with system_ui_read before acting on it).`;
+        return `Typed ${quote(text, 200)} into the search box of ${url.host} and pressed Enter; no results have been seen yet.`;
+      }),
+    );
+  }
+
   private async openedPage(href: string, asked: string | undefined, name: string, before: { windows: RunningWindow[] } | undefined, signal: AbortSignal): Promise<string> {
     const seen = new Set((before?.windows ?? []).map((w) => `${w.pid} ${w.title}`));
     const end = Date.now() + this.openWaitMs();
@@ -4833,7 +4944,7 @@ export class SystemControl {
     const saidEnd = call.action === 'drag' ? this.screen.wordsAt(app.pid, call.toX, call.toY) : '';
     if (said) text += ` (the screen says ${quote(said, 80)} there)`;
     const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
-    const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
+    const shown = pointed(this.actPointer(), pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
       target: `app:${app.name}`,
@@ -5101,7 +5212,7 @@ export class SystemControl {
     const steady = `Type ${quote(call.text, 400)}`;
     const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
-    const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
+    const shown = pointed(this.actPointer(), typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.

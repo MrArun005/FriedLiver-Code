@@ -351,6 +351,8 @@ export class Controller {
     context.subscriptions.push({ dispose: () => pointer.dispose() });
     const system = new SystemControl({
       pointer,
+      // The person's own value only: a repository never changes how app control is shown.
+      ownCursor: () => vscode.workspace.getConfiguration('friedliver.system').inspect('cursor')?.globalValue !== 'friedliver',
       home: os.homedir(),
       shotsBase: context.globalStorageUri.fsPath,
       // Never opened for agents, like the places "Always allow" never covers.

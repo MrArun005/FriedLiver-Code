@@ -58,7 +58,8 @@ export type BridgeCall =
 export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string; in?: string }
-  | { tool: 'system_open'; url: string; in?: string }
+  /** `search`: typed into that page's own search box. FriedLiver's own (host/quickTask.ts): parseCall never passes it on. */
+  | { tool: 'system_open'; url: string; in?: string; search?: string }
   | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }

@@ -1372,6 +1372,23 @@
             "friedliver:mac-windows-only"
           ]
         },
+        "friedliver.system.cursor": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "friedliver"
+          ],
+          "enumDescriptions": [
+            "Your own cursor moves to what is used. Nothing is drawn and there are no labels.",
+            "FriedLiver's own cursor, with a label of what it is about to do."
+          ],
+          "default": "mine",
+          "scope": "machine",
+          "markdownDescription": "**Windows only.** Which cursor shows what is being used when FriedLiver works in front of you (Maya, or `#friedliver.system.whileIWork#` set to `pause`). In the background, and for notes drawn on the screen, FriedLiver's own is always used. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
         "friedliver.system.showPointer": {
           "type": "boolean",
           "default": true,

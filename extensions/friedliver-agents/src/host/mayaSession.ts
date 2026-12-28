@@ -1,8 +1,8 @@
 import { verifiedReads } from './verifiedRead';
 // One subscription-backed chat for ordinary conversation, screen guidance and actions.
 // All operations (including verification reads) still pass through AgentCore's permission gateway.
-import { matchWatch, type Watch } from '../shared/watch';
-import { watchRun, withDone } from './watchRun';
+import { matchQuick, quickRun, type QuickTask } from './quickTask';
+import { withDone } from './watchRun';
 import { matchInstant, instantCall, type Instant } from '../shared/instant';
 import type { BridgeCall } from '../bridge/protocol';
 import { isSpokenYes, type VoiceOut } from '../shared/voice';
@@ -148,7 +148,7 @@ export class MayaSession {
   }
 
   /** A film or show by name, with no model: '' when it is over, else the request for the model with what is done already. */
-  private async watchRequest(watch: Watch, text: string): Promise<string> {
+  private async quickRequest(watch: QuickTask, text: string): Promise<string> {
     const quick = this.deps.quick!;
     this.previous = undefined;
     const stop = new AbortController();
@@ -158,7 +158,7 @@ export class MayaSession {
       const id = this.shortcutId && this.deps.available(this.shortcutId) ? this.shortcutId : await quick.create();
       stop.signal.throwIfAborted();
       this.shortcutId = id;
-      const end = await watchRun(watch, call => quick.invoke(id, call, stop.signal), stop.signal, t => this.say(t));
+      const end = await quickRun(watch, call => quick.invoke(id, call, stop.signal), stop.signal, t => this.say(t));
       if ('agent' in end) return withDone(text, end.agent);
       this.deps.reply({ type: 'done' });
       this.say(end.say, true);
@@ -250,8 +250,8 @@ export class MayaSession {
       if (epoch !== this.epoch) return;
       try {
         if (!this.deps.enabled()) throw new Error('Enable App Control in FriedLiver to use Maya Assistant.');
-        const watch = !this.turn && this.deps.quick ? matchWatch(text) : null;
-        const request = watch ? await this.watchRequest(watch, text) : text;
+        const watch = !this.turn && this.deps.quick ? matchQuick(text) : null;
+        const request = watch ? await this.quickRequest(watch, text) : text;
         if (!request) return;
         if (!watch && !this.turn && this.deps.quick && await this.shortcutRequest(text, front)) return;
         if (epoch !== this.epoch) return;
