@@ -1421,10 +1421,22 @@ const PS_UI_POINTER_CS = String.raw`
     if (c.X != sx || c.Y != sy) { SetCursorPos(sx, sy); System.Threading.Thread.Sleep(10); GetCursorPos(out c); }
     return sent && c.X == sx && c.Y == sy;
   }
+  /// The person's own cursor, seen on its way as a hand moves it: about 0.2 s, slowing down at the end.
+  static bool GlideTo(int sx, int sy) {
+    PtXY c;
+    if (GetCursorPos(out c)) {
+      int fx = c.X, fy = c.Y;
+      for (int i = 1; i < 10; i++) {
+        double t = 1 - Math.Pow(1 - i / 10.0, 3);
+        MoveTo((int)(fx + (sx - fx) * t), (int)(fy + (sy - fy) * t));
+      }
+    }
+    return MoveTo(sx, sy);
+  }
   static bool Press(uint down, uint up) { bool ok = SendMouse(down, 0, 0, 0); System.Threading.Thread.Sleep(40); return SendMouse(up, 0, 0, 0) && ok; }
 
   static bool Mouse(string action, int sx, int sy, int ex, int ey, int dx, int dy) {
-    if (!MoveTo(sx, sy)) return false;
+    if (!GlideTo(sx, sy)) return false;
     System.Threading.Thread.Sleep(60);
     switch (action) {
       case "click": return Press(MLeftDown, MLeftUp);
@@ -1760,6 +1772,55 @@ const PS_UI_POINTER_CS = String.raw`
   /// Types into what has the keyboard in the app: through a Win32 text box's own messages when it is one (Insert), else
   /// as key events (Keyed). The answer has what the field held before and after (when it can be read), for FriedLiver
   /// to check the text arrived (typedCheck.ts), and "via": "message" or "keys".
+  /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
+  /// person's own cursor to the page's search box, clicks once, types, presses Enter. Nothing is read back between: each
+  /// key goes down only while this app is in front, and never into a password field.
+  public static string PtSearch(int pid, string site, string text, int waitMs) {
+    try {
+      Aware();
+      if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(site)) return Answer("error", "nothing to type");
+      foreach (char ch in text) if (ch < (char)32 || ch == (char)127) return Answer("error", "not text FriedLiver types");
+      var kinds = new AndCondition(
+        new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)),
+        new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+      var clock = Stopwatch.StartNew();
+      while (clock.ElapsedMilliseconds < waitMs) {
+        var window = Window(pid);
+        AutomationElement box = null;
+        bool there = false;
+        if (window != null) try {
+          foreach (AutomationElement e in window.FindAll(TreeScope.Descendants, kinds)) {
+            string name = e.Current.Name ?? "";
+            object v;
+            if (name.IndexOf("address", StringComparison.OrdinalIgnoreCase) >= 0) {
+              if (e.TryGetCurrentPattern(ValuePattern.Pattern, out v)) there = (((ValuePattern)v).Current.Value ?? "").IndexOf(site, StringComparison.OrdinalIgnoreCase) >= 0;
+            } else if (box == null && name.IndexOf("search", StringComparison.OrdinalIgnoreCase) >= 0 && !Secure(e)) box = e;
+          }
+        } catch (ElementNotAvailableException) { box = null; }
+        var f = there && box != null ? FrameOf(box) : null;
+        if (f == null) { System.Threading.Thread.Sleep(60); continue; }
+        long found = clock.ElapsedMilliseconds;
+        if (!Front(Handle(window))) return Answer("error", "background");
+        int x = f[0] + Math.Min(f[2] / 2, 120), y = f[1] + f[3] / 2;
+        int owner = OwnerAt(x, y);
+        if (owner != pid) return Answer("error", "covered", "by", ProcessName(owner));
+        if (!GlideTo(x, y) || !Ours(pid) || !Press(MLeftDown, MLeftUp)) return Answer("error", "the mouse event could not be made");
+        System.Threading.Thread.Sleep(120);
+        var now = FocusIn(pid);
+        if (now == null || Secure(now)) return Answer("error", "secure");
+        foreach (char ch in text) {
+          if (!Ours(pid)) return Answer("error", "background");
+          if (!TypeOne(ch)) return Answer("error", "the keys could not be sent");
+          System.Threading.Thread.Sleep(25);
+        }
+        System.Threading.Thread.Sleep(80);
+        if (!Ours(pid) || !TypeOne((char)10)) return Answer("error", "background");
+        return Answer("ok", true, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
+      }
+      return Answer("error", "nosearch");
+    } catch (Exception x) { return Failed(x); }
+  }
+
   public static string PtType(int pid, string text) {
     try {
       Aware();
@@ -1982,6 +2043,8 @@ const UI_CALLS = {
   /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
   uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
+  /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
+  uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([int]$d.pid, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** After typing as keys that read back wrong: the field's value put right, while it still holds what was read. */
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
@@ -2081,6 +2144,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent, [string](@($d.own) -join ','))`}`,
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
   uiWindow: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiWindow}`,
+  uiSearch: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiSearch}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPoint}`,
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
