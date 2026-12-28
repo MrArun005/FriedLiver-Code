@@ -1787,6 +1787,18 @@ const PS_UI_POINTER_CS = String.raw`
     try { return ((ValuePattern)bar.GetCurrentPattern(ValuePattern.Pattern)).Current.Value ?? ""; } catch (Exception) { return ""; }
   }
 
+  /// The address bar redraws while a page finishes loading and can answer nothing for a moment: asked again before the
+  /// page counts as left. No key goes down meanwhile.
+  static bool StillAt(AutomationElement bar, string page) {
+    for (int n = 0; n < 12; n++) {
+      string a = AddressIn(bar);
+      if (AtPage(a, page)) return true;
+      if (a != "") return false;
+      System.Threading.Thread.Sleep(25);
+    }
+    return false;
+  }
+
   static string PlainAddress(string address) {
     string a = (address ?? "").Trim();
     int scheme = a.IndexOf("://", StringComparison.Ordinal);
@@ -1805,7 +1817,7 @@ const PS_UI_POINTER_CS = String.raw`
   /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
   /// person's own cursor to the page's search box, clicks once, types, presses Enter. Nothing is read back between: each
   /// key goes down only while this app is in front, and never into a password field.
-  public static string PtSearch(int pid, string site, string text, int waitMs) {
+  public static string PtSearch(string among, string site, string text, int waitMs) {
     try {
       Aware();
       if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(site)) return Answer("error", "nothing to type");
@@ -1815,24 +1827,43 @@ const PS_UI_POINTER_CS = String.raw`
         new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsEnabledProperty, true));
       var clock = Stopwatch.StartNew();
       // In front from the start: the person sees it, and Chrome lists a page slowly while another window covers it.
-      var first = Window(pid);
+      var pids = new List<int>();
+      foreach (var one in (among ?? "").Split(',')) { int n; if (int.TryParse(one, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n > 0) pids.Add(n); }
+      if (pids.Count == 0) return Answer("error", "nosearch");
+      var first = pids.Count == 1 ? Window(pids[0]) : null;
       if (first != null) Front(Handle(first));
-      while (clock.ElapsedMilliseconds < waitMs) {
+      // Each look asks for all it needs at once: a page's controls answer one question at a time, slowly.
+      var all = new CacheRequest();
+      all.Add(AutomationElement.NameProperty); all.Add(AutomationElement.IsPasswordProperty); all.Add(ValuePattern.Pattern); all.Add(ValuePattern.ValueProperty);
+      for (int look = 0; clock.ElapsedMilliseconds < waitMs; look++) {
+        // Several browsers open: the page is in the one that came forward, or, every other look, in one of the others.
+        int pid = pids[0];
+        if (pids.Count > 1) {
+          uint ahead; GetWindowThreadProcessId(GetForegroundWindow(), out ahead);
+          pid = look % 2 == 0 && pids.Contains((int)ahead) ? (int)ahead : pids[look / 2 % pids.Count];
+        }
         var window = Window(pid);
         AutomationElement box = null, bar = null;
         if (window != null) try {
-          foreach (AutomationElement e in window.FindAll(TreeScope.Descendants, kinds)) {
-            string name = e.Current.Name ?? "";
+          AutomationElementCollection found0;
+          using (all.Activate()) found0 = window.FindAll(TreeScope.Descendants, kinds);
+          foreach (AutomationElement e in found0) {
+            string name = e.Cached.Name ?? "";
             object v;
             if (name.IndexOf("address", StringComparison.OrdinalIgnoreCase) >= 0) {
-              if (bar == null && e.TryGetCurrentPattern(ValuePattern.Pattern, out v) && AtPage(((ValuePattern)v).Current.Value, site)) bar = e;
-            } else if (box == null && name.IndexOf("search", StringComparison.OrdinalIgnoreCase) >= 0 && !Secure(e)) box = e;
+              if (bar == null && e.TryGetCachedPattern(ValuePattern.Pattern, out v) && AtPage(((ValuePattern)v).Cached.Value, site)) bar = e;
+            } else if (box == null && name.IndexOf("search", StringComparison.OrdinalIgnoreCase) >= 0 && !e.Cached.IsPassword) box = e;
           }
+          if (box != null && Secure(box)) box = null;
         } catch (ElementNotAvailableException) { box = null; }
         var f = bar != null && box != null ? FrameOf(box) : null;
-        if (f == null) { System.Threading.Thread.Sleep(60); continue; }
+        // Only a box that stands still, on the page (below the address bar): one read while the page was being laid out
+        // was clicked where a tab was (a live run, 2026-12-28).
+        var top = f == null ? null : FrameOf(bar);
+        if (f != null) { System.Threading.Thread.Sleep(40); var again = FrameOf(box); if (again == null || again[0] != f[0] || again[1] != f[1] || again[2] != f[2] || again[3] != f[3]) f = null; }
+        if (f == null || top == null || f[1] < top[1] + top[3]) { System.Threading.Thread.Sleep(40); continue; }
         long found = clock.ElapsedMilliseconds;
-        string title = window.Current.Name ?? "";
+        int looks = look + 1;
         if (!Front(Handle(window))) return Answer("error", "background");
         int x = f[0] + Math.Min(f[2] / 2, 120), y = f[1] + f[3] / 2;
         int owner = OwnerAt(x, y);
@@ -1843,15 +1874,16 @@ const PS_UI_POINTER_CS = String.raw`
         System.Threading.Thread.Sleep(120);
         var now = FocusIn(pid);
         if (now == null || Secure(now)) return Answer("error", "secure");
+        if (now.Current.ControlType != ControlType.Edit && now.Current.ControlType != ControlType.ComboBox) return Answer("error", "left");
         foreach (char ch in text) {
           // Still this app, and still this page: another tab brought forward would get the keys.
           if (!Ours(pid)) return Answer("error", "background");
-          if (!AtPage(AddressIn(bar), site)) return Answer("error", "left");
+          if (!StillAt(bar, site)) return Answer("error", "left", "at", PlainAddress(AddressIn(bar)).Split('/')[0]);
           if (!TypeOne(ch)) return Answer("error", "the keys could not be sent");
           System.Threading.Thread.Sleep(25);
         }
         System.Threading.Thread.Sleep(80);
-        if (!AtPage(AddressIn(bar), site)) return Answer("error", "left");
+        if (!StillAt(bar, site)) return Answer("error", "left", "at", PlainAddress(AddressIn(bar)).Split('/')[0]);
         if (!Ours(pid) || !TypeOne((char)10)) return Answer("error", "background");
         // The results are seen, not supposed: another page of this very site, and its title once that has changed.
         long entered = clock.ElapsedMilliseconds, moved = 0;
@@ -1861,11 +1893,11 @@ const PS_UI_POINTER_CS = String.raw`
             if (moved == 0) moved = clock.ElapsedMilliseconds;
             string t = "";
             try { t = window.Current.Name ?? ""; } catch (Exception) { }
-            if (t != "" && (t != title || clock.ElapsedMilliseconds - moved > 1500)) { shown = t; break; }
+            if (t != "" && (t.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0 || clock.ElapsedMilliseconds - moved > 1500)) { shown = t; break; }
           }
           System.Threading.Thread.Sleep(50);
         }
-        return Answer("ok", true, "shown", shown, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
+        return Answer("ok", true, "shown", shown, "looks", looks, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
       }
       return Answer("error", "nosearch");
     } catch (Exception x) { return Failed(x); }
@@ -2095,7 +2127,7 @@ const UI_CALLS = {
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
   uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y)`),
   /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
-  uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([int]$d.pid, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
+  uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([string]$d.pids, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** After typing as keys that read back wrong: the field's value put right, while it still holds what was read. */
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
@@ -4437,17 +4469,15 @@ export class SystemControl {
       this.guarded(signal, async (s) => {
         const browsers = (r: { windows: RunningWindow[] } | undefined) => (r?.windows ?? []).filter((w) => appRisk(w.app) === 'browser');
         const before = browsers(await this.runningBefore(s));
-        const seen = new Set(before.map((w) => `${w.pid} ${w.title}`));
         await this.checked(this.hostable('openUrl', { url: url.href }, 15_000), s);
-        // One browser open: the page goes there, and the helper waits for it. Otherwise the one whose title changed.
-        const pids = new Set(before.map((w) => w.pid));
-        let pid = pids.size === 1 ? [...pids][0] : undefined;
-        for (const end = Date.now() + SEARCH_BROWSER_MS; pid === undefined && Date.now() < end; ) {
-          pid = browsers(await this.running(s)).find((w) => w.title && !seen.has(`${w.pid} ${w.title}`))?.pid;
-          if (pid === undefined) await new Promise((r) => setTimeout(r, 100));
+        // The page goes to a browser that is open, where the helper waits for it; else to one that is starting.
+        let pids = [...new Set(before.map((w) => w.pid))];
+        for (const end = Date.now() + SEARCH_BROWSER_MS; !pids.length && Date.now() < end; ) {
+          pids = browsers(await this.running(s)).map((w) => w.pid);
+          if (!pids.length) await new Promise((r) => setTimeout(r, 100));
         }
-        if (pid === undefined) throw new Error(`${NO_SEARCH_BOX}: no browser window showed ${url.host}.`);
-        const r = await this.run(this.hostable('uiSearch', { pid, site, text, wait: SEARCH_BOX_MS }, SEARCH_BOX_MS + 20_000), s);
+        if (!pids.length) throw new Error(`${NO_SEARCH_BOX}: no browser window showed ${url.host}.`);
+        const r = await this.run(this.hostable('uiSearch', { pids: pids.join(','), site, text, wait: SEARCH_BOX_MS }, SEARCH_BOX_MS + 20_000), s);
         const v = JSON.parse(r.stdout.trim()) as { ok?: boolean; error?: string; by?: string; shown?: string };
         if (v.error === 'nosearch') throw new Error(`${NO_SEARCH_BOX}: ${url.host} showed none.`);
         if (!v.ok) throw new Error(v.error === 'covered' ? `another window${v.by ? ` (${plain(v.by, 60)})` : ''} is in front of the search box.` : v.error === 'background' ? 'the browser lost the front, so typing stopped.' : v.error === 'left' ? 'the browser went to another page or tab, so typing stopped.' : v.error === 'moved' ? 'the mouse moved away before the click.' : v.error === 'secure' ? PASSWORD_FIELD : `the browser did not take it: ${plain(v.error ?? '', 200)}`);
@@ -4776,9 +4806,19 @@ export class SystemControl {
     return this.running(signal).catch(() => undefined);
   }
 
+  private warming = false;
+
   /** Starts the long-lived helper before it is needed (the person is speaking): its first answer took 6 s on a tester's PC. */
   warm(): void {
-    if (this.uiHost && !this.uiHost.running()) void this.running(AbortSignal.timeout(30_000)).catch(() => {});
+    if (!this.uiHost || this.warming || Date.now() - (this.lastRunning?.at ?? 0) < 1500) return;
+    const cold = !this.uiHost.running();
+    this.warming = true;
+    const signal = AbortSignal.timeout(30_000);
+    void this.running(signal)
+      // Among no browser: does nothing, but loads what a search needs (0.8 s the first time).
+      .then(() => (cold ? this.run(this.hostable('uiSearch', { pids: '', site: '-', text: '-', wait: 0 }, 20_000), signal) : undefined))
+      .catch(() => {})
+      .finally(() => (this.warming = false));
   }
 
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
