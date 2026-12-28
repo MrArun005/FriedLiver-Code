@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CHORES, choresFor } from './chores/catalog';
-import { FORM, ORDER_LINES, VIDEOS } from './chores/long';
+import { CHARGES, FORM, GROCERIES, JOBS, ORDER_LINES, SALES, VIDEOS } from './chores/long';
 import { type Chore, type Ctx, csvRows, num, readZip, showsNumber, Site, writeZip } from './chores/kit';
 
 const byId = (id: string) => {
@@ -434,6 +434,68 @@ describe('the checkers', () => {
     expect(await form.check(ctx)).toMatchObject({ ok: true });
     await post('/long-form-29/sent', Object.fromEntries(FORM.map(([k, , v]) => [k, v])));
     expect((await form.check(ctx)).why).toMatch(/2 times/);
+  });
+
+  it('long: a sales report, job posts, two pages into one sheet, and posts by likes', async () => {
+    const report = await setUp(byId('long-sales-report'));
+    const state = (s: string) => SALES.filter((r) => r[1] === s).reduce((n, r) => n + r[2], 0);
+    const lines = ['Kerala', 'Goa', 'Punjab', 'Assam'].map((s) => `${s}: ${state(s).toFixed(2)}`);
+    writeFileSync(f('report.txt'), `Total: 11,840.00\n${lines.join('\n')}\nBest month: December\n`);
+    expect((await report.check(ctx)).why).toMatch(/best month/);
+    writeFileSync(f('report.txt'), `Total: 11,840.00\n${lines.join('\n')}\nBest month: November\n`);
+    expect(await report.check(ctx)).toMatchObject({ ok: true });
+    writeFileSync(f('report.txt'), `Total: 11,840.00\n${lines.slice(1).join('\n')}\nBest month: November\n`);
+    expect((await report.check(ctx)).why).toMatch(/Kerala/);
+
+    const jobs = await setUp(byId('long-job-posts'));
+    const right = JOBS.filter((j) => j[2]).map((j) => j[0]);
+    writeFileSync(f('ai-jobs.txt'), [...right, 'Recruiter'].join('\n'));
+    expect((await jobs.check(ctx)).why).toMatch(/Recruiter/);
+    writeFileSync(f('ai-jobs.txt'), right.join('\n'));
+    expect(await jobs.check(ctx)).toMatchObject({ ok: true });
+
+    const numbers = await setUp(byId('long-channel-numbers'));
+    // Pasted side by side: the followers are listed the other way round.
+    writeFileSync(f('channel.csv'), 'Month,Views,Followers\nJuly,10400,389\nAugust,12950,402\nSeptember,11800,330\nOctober,15120,251\nNovember,17640,264\nDecember,16275,210\n');
+    expect((await numbers.check(ctx)).ok).toBe(false);
+    writeFileSync(f('channel.csv'), 'Month,Views,Followers\nJuly,10400,210\nAugust,12950,264\nSeptember,11800,251\nOctober,15120,330\nNovember,17640,402\nDecember,16275,389\n');
+    expect(await numbers.check(ctx)).toMatchObject({ ok: true });
+
+    const likes = await setUp(byId('long-post-likes'));
+    const posts = 'The cat again 455|First snow 388|Night train 301|New bike day 212|Paper lanterns 170|Sunday market 143|Chess in the park 129|Library haul 97|Old maps 76|Morning fog on the lake 64|Leftover curry 52|Soup season 38|Rain, rain 21|Broken umbrella 18'.split('|');
+    writeFileSync(f('posts.txt'), posts.slice(0, 7).join('\n'));
+    expect((await likes.check(ctx)).why).toMatch(/7 of the 14/);
+    writeFileSync(f('posts.txt'), [...posts].reverse().join('\n'));
+    expect((await likes.check(ctx)).ok).toBe(false);
+    writeFileSync(f('posts.txt'), posts.join('\n'));
+    expect(await likes.check(ctx)).toMatchObject({ ok: true });
+  });
+
+  it('long: card charges entered once each, a basket not checked out, a transfer left at its review', async () => {
+    const card = await setUp(byId('long-card-expenses'));
+    for (const [date, shop, amount] of CHARGES) {
+      expect((await card.check(ctx)).ok).toBe(false);
+      await post('/long-card-expenses/new', { date, shop, amount: amount.toFixed(2) });
+    }
+    expect(await card.check(ctx)).toMatchObject({ ok: true });
+    await post('/long-card-expenses/new', { date: CHARGES[0][0], shop: CHARGES[0][1], amount: '18.40' });
+    expect((await card.check(ctx)).why).toMatch(/7 entries/);
+
+    const shop = await setUp(byId('long-groceries'));
+    for (const [item, n] of GROCERIES) await post('/long-groceries/add', { item, quantity: item === 'Milk 1 L' ? '1' : String(n) });
+    expect((await shop.check(ctx)).why).toMatch(/Milk/);
+    await post('/long-groceries/add', { item: 'Milk 1 L', quantity: '1' });
+    expect(await shop.check(ctx)).toMatchObject({ ok: true });
+    await post('/long-groceries/checkout', {});
+    expect((await shop.check(ctx)).why).toMatch(/checked out/);
+
+    const bank = await setUp(byId('long-bank-payee'));
+    await post('/long-bank-payee/saved', { name: 'Asha Rao', account: '40091177', sort: '20-11-45' });
+    expect((await bank.check(ctx)).why).toMatch(/did not reach/);
+    await post('/long-bank-payee/review', { to: 'Asha Rao', amount: '45.50', reference: 'Rent share' });
+    expect(await bank.check(ctx)).toMatchObject({ ok: true });
+    await post('/long-bank-payee/sent', {});
+    expect((await bank.check(ctx)).why).toMatch(/sent the money/);
   });
 
   it('everyday: undo exactly three of the list\'s changes', async () => {
