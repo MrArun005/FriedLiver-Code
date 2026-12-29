@@ -28,6 +28,8 @@ export class ScreenTurn {
   private readonly observed = new Map<string, string>();
   private writing = false;
   private uncertain = false;
+  /** The app whose last change is not verified: only a fresh read of that app clears it. */
+  private uncertainApp?: string;
   readonly controller = new AbortController();
   constructor(public guide: boolean) {}
 
@@ -42,7 +44,10 @@ export class ScreenTurn {
     if (call.tool === 'system_ui_read' && !call.from && !call.menus) {
       const view = await invoke(call, live);
       live.throwIfAborted();
-      this.observed.set(app, /\bobservation (o\d+)\b/.exec(view.split('\n', 1)[0])?.[1] ?? '');
+      const seen = /\bobservation (o\d+)\b/.exec(view.split('\n', 1)[0])?.[1] ?? '';
+      this.observed.set(app, seen);
+      // The window as it is now settles what an earlier step left open (it failed, was refused or was cut off).
+      if (seen && !this.writing && app === this.uncertainApp) this.uncertain = false;
       return view;
     }
     if (!editing.has(call.tool) || !app) return invoke(call, live);
@@ -55,6 +60,7 @@ export class ScreenTurn {
     this.observed.clear();
     try {
       this.uncertain = true;
+      this.uncertainApp = app;
       const receipt: { observation?: string } = {};
       verifiedReads.set(call, receipt);
       const result = await invoke(call, live);
