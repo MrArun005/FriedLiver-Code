@@ -505,10 +505,3 @@ export function discussingLabel(items: Item[]): string | undefined {
   if (d.state === 'summarizing') return `Discussing · ${name(speakerOf(d.participants[0]))} summing up`;
   return d.speaking ? `Discussing · ${name(d.speaking)} speaking` : 'Discussing';
 }
-
-/** How far it got, 0..1: turns spoken of all the rounds' turns. */
-export function discussProgress(d: DiscussionItem): number {
-  if (d.state !== 'running') return 1;
-  const spoken = d.turns.filter((t) => t.by !== 'you').length;
-  return Math.min(1, spoken / Math.max(1, d.maxRounds * d.participants.length));
-}

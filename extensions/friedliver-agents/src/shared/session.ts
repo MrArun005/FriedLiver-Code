@@ -262,10 +262,6 @@ export function optionKey(o: Pick<SessionOption, 'id' | 'category'>): string {
   return o.category === 'model' || o.category === 'thought_level' ? o.category : `id:${o.id}`;
 }
 
-export function findByKey(session: ChatSession | undefined, key: string): SessionOption | undefined {
-  return session?.options.find((o) => optionKey(o) === key);
-}
-
 /** A value the option offers. */
 export function offers(o: SessionOption, value: string | boolean): boolean {
   if (o.type === 'boolean') return typeof value === 'boolean';

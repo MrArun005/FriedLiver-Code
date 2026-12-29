@@ -418,7 +418,6 @@ export const DEFAULT_OFF: ReadonlySet<SystemTool> = new Set<SystemTool>();
 /** A control's id in an outline: its path from the window, child by child ("0.3.1"). */
 export const UI_ID = /^\d{1,3}(\.\d{1,3}){0,23}$/;
 export const UI_ACTIONS = ['press', 'set_value', 'select', 'focus'] as const;
-export type UiAction = (typeof UI_ACTIONS)[number];
 
 /**
  * Browsers show any site, so "always allow Safari" would be "always allow every site": each use in
@@ -553,9 +552,6 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
 }
 
 // ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): system_ui_point, system_ui_type ----
-
-/** The tools that act at a point of a window's screenshot, and type there (macOS and Windows). */
-export const POINTER_TOOLS = ['system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
 
 export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'path'] as const;
 export type PointerAction = (typeof POINTER_ACTIONS)[number];

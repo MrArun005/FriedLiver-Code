@@ -14,7 +14,6 @@ import type { Checkpoint } from './model';
  * editor is one of them, so changing code in a project by voice needs `agent`.
  */
 export type VoiceMode = 'likeAPerson' | 'agent';
-export const VOICE_MODES: readonly VoiceMode[] = ['likeAPerson', 'agent'];
 
 /** The setting's value as a mode: anything but "agent" is like a person (the default). */
 export function voiceModeOf(v: unknown): VoiceMode {

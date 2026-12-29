@@ -48,8 +48,6 @@ export function parseBudget(v: unknown): Budget {
   };
 }
 
-export const hasBudget = (b: Budget): boolean => b.tokens > 0 || b.cost > 0 || b.steps > 0 || b.minutes > 0;
-
 /** What the agent reported for the chat, from its usage reports: tokens (input and output) and cost, when it gives them. */
 export interface Reported {
   tokens?: number;

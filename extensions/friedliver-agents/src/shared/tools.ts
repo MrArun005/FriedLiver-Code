@@ -104,14 +104,6 @@ export function planOf(rawInput: unknown): string | undefined {
 /** Option names that change the agent's mode or keep allowing: never picked for you, and never the loud button. */
 export const ESCALATING = /bypass|auto mode|auto-accept|don['’]t ask again|always|full access|yolo|clear context/i;
 
-/** What each kind of answer does, spelled out on its button. */
-export const OPTION_KINDS: Record<string, string> = {
-  allow_once: 'Allows this once',
-  allow_always: 'Allows this and the same again later, without asking',
-  reject_once: 'Says no this time',
-  reject_always: 'Says no now and to the same again later',
-};
-
 /** The answer a shortcut or a notification gives for "yes": the first one-time allow that changes nothing else. */
 export function primaryOption<T extends { kind: string; name: string }>(options: T[]): T | undefined {
   return options.find((o) => o.kind === 'allow_once' && !ESCALATING.test(o.name));
