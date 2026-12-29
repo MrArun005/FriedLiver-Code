@@ -114,7 +114,8 @@ App control on Linux, one test window, no AI model, middle time ([how it was mea
 | An app that answers after 0.25 s or more | its change was missed | **seen every time** |
 
 A press that shows nothing takes longer than before (0.89 s, was 0.38 s): FriedLiver looks again before it says so.
-Windows, the Mac and whole tasks with a model were not measured this way. [183 everyday chores](docs/CHORES.md) are the
+**In VS Code on Windows most steps got slower** (a terminal command 2.8 s, was 1.7 s): checks that were not made before cost
+time there. The Mac and whole tasks with a model were not measured. [183 everyday chores](docs/CHORES.md) are the
 benchmark for whole tasks.
 
 ## FriedLiver, NOCA and Skydive

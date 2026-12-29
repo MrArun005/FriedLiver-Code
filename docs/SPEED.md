@@ -2,9 +2,10 @@
 
 Measured on 2026-12-29 on Linux, on two GitHub machines, two rounds each, with one test window and no AI model
 (`bench/speed`, [the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52600281209)). "Now" is commit
-`b19a96fc` of `feature`. Windows, the Mac and whole tasks with a model were **not** measured this way.
+`b19a96fc` of `feature`. The Mac and whole tasks with a model were **not** measured. Windows was, in VS Code, and is
+**slower** than before there: see [Windows](#windows-vs-code).
 
-## Results (middle time)
+## Linux (middle time)
 
 | Step | `main` before | Now |
 |---|---|---|
@@ -26,6 +27,29 @@ The two slower rows are on purpose. When nothing has changed, FriedLiver looks a
 
 A missed effect costs another answer of the model, which takes far longer than 0.6 s.
 
+## Windows: VS Code
+
+Commit `5d25209b` against `main` on one GitHub machine, in turn, twice each, six rounds (`demo.yml`, job "terminal",
+[the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52632149779)):
+
+| Step | `main` before | Now |
+|---|---|---|
+| A short command in the terminal | **1.7 s** | 2.8 s |
+| A long command in the terminal | **2.1 s** | 3.5 s |
+| Show or hide the terminal (Ctrl+`) | **0.7 s** | 1.4 s |
+| Type a file's path | **1.9 s** | 3.0 s |
+| Select all | 0.6 s | 0.6 s |
+
+Every one of 40 commands arrived whole. The time goes into checks that `main` does not make:
+
+- The window is read before a step is weighed and once more just before it is done (0.3 s each on that machine). A command
+  is compared with its approval twice.
+- What has the keyboard is asked before every letter, so that none goes into a password field. The demo's `App.jsx` took
+  7 to 8 s to type, against about 5 s on `main` (other machines, one recording each).
+
+The test does not read the window before it types; once an agent has, a command is done up to about a second sooner. What
+would help next is a quicker reading of the window on Windows, not fewer checks.
+
 ### Known faults the bench shows
 
 - A button whose name changes from "Save draft" to "Next page" after the read is pressed all the same (20 of 20). One that
@@ -46,12 +70,14 @@ path for password fields, terminals and selected text.
 
 ## What is next
 
-1. Time a whole task with a model: model, helper and waiting apart. The model is likely the largest part (not measured).
-2. More steps in one plan: a simple step in a plan takes the helper about 10 ms.
-3. Long text at once in Qt apps and browsers; today only GTK apps take it so.
-4. On Linux, the X11 DAMAGE signal in place of repeated looks.
+1. A quicker reading of a window on Windows: most of a step in VS Code is that.
+2. Time a whole task with a model: model, helper and waiting apart. The model is likely the largest part (not measured).
+3. More steps in one plan: a simple step in a plan takes the helper about 10 ms.
+4. Long text at once in Qt apps and browsers; today only GTK apps take it so.
+5. On Linux, the X11 DAMAGE signal in place of repeated looks.
 
 ## Run it
 
 `bash bench/speed/run.sh plan`, `slow` or `steps` on Linux (it uses a screen of its own; paths are in
-`bench/speed/config.env`), or Actions ▸ **Speed bench** ▸ Run workflow. Compare versions within one run only.
+`bench/speed/config.env`), or Actions ▸ **Speed bench** ▸ Run workflow. For VS Code on
+Windows: Actions ▸ **Demo** ▸ Run workflow (the lines that start with `TIME`). Compare versions within one run only.
