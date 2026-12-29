@@ -1803,7 +1803,7 @@ export default function App() {
   async function warmUp(): Promise<void> {
     mark('warm-up', { wallpaper: LOCAL ? 'left as it is (a laptop of its own)' : setWallpaper() });
     for (const u of SAID) await voiceOf(u);
-    if (MAYA && WIN) {
+    if ((MAYA || REACT) && WIN) {
       const whisper = req(path.join(REPO, 'companion-cross', 'src', 'whisper.js'));
       const bin = whisper.findBinary() as string | null;
       if (bin) {

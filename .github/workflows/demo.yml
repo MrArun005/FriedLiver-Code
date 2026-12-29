@@ -5,7 +5,7 @@ name: Demo
 # as a counter; npm run dev), "Hey Maya, now test it in Chrome" (localhost:5173, "+" pressed three times, the page read:
 # "Count: 3"), "Hey Maya, make the button blue" (App.css edited in VS Code, Vite's hot update, the button checked blue
 # on the screen and as computed). Spoken by a neural voice (Piper, en_US-ljspeech-high: public domain), heard by the
-# Companion's recognizer, through FriedLiver's voice link, approvals and app control; the agent's thinking scripted (no
+# Companion (her name by Windows, the request by whisper.cpp), through FriedLiver's voice link, approvals and app control; the agent's thinking scripted (no
 # model key here). Uploads demo-react-windows: desktop.mp4 and desktop-with-voice.mp4. Manual runs only.
 on:
   workflow_dispatch:
@@ -118,6 +118,12 @@ jobs:
           New-Item -Path $k -Force | Out-Null
           $policies = @{ DefaultBrowserSettingEnabled = 0; BrowserSignin = 0; SyncDisabled = 1; PromotionsEnabled = 0; PrivacySandboxPromptEnabled = 0; MetricsReportingEnabled = 0; PasswordManagerEnabled = 0; TranslateEnabled = 0 }
           foreach ($p in $policies.GetEnumerator()) { New-ItemProperty -Path $k -Name $p.Key -Value $p.Value -PropertyType DWord -Force | Out-Null }
+      # The Companion's accurate speech: Windows' own dictation heard "make me a React counter app" as "But we are a tax
+      # shelter at" (run 52612161580), and the demo did nothing.
+      - name: Build whisper.cpp (Windows)
+        shell: bash
+        working-directory: companion-cross
+        run: scripts/build-whisper.sh
       - name: The React demo
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
