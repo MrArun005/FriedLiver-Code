@@ -4020,7 +4020,11 @@ export class SystemControl {
     if (v.dialog) l.dialog = true;
   }
 
-  async prepare(call: SystemCall): Promise<Prepared> {
+  prepare(call: SystemCall): Promise<Prepared> {
+    return SystemControl.weighing.run({ of: this, whole: new Map() }, () => this.prepareNow(call));
+  }
+
+  private async prepareNow(call: SystemCall): Promise<Prepared> {
     const looked: Looked = {};
     const raw = await SystemControl.looks.run(looked, () => this.prepareCall(call));
     let prepared = await this.handsOver(call, this.working(call, raw), looked);
@@ -4363,28 +4367,51 @@ export class SystemControl {
    */
   private async askedOnce(exec: Exec, signal: AbortSignal): Promise<ExecResult> {
     const plan = this.planApp.getStore();
-    const [cmd, pid, id] = exec.args;
-    if (!plan || pid !== String(plan.app.pid)) return this.send(exec, signal);
-    const looks = cmd === 'read' || cmd === 'focused' || (cmd === 'describe' && id === '-');
-    if (!looks) {
+    const look = this.lookOf(exec);
+    if (!plan || this.execPids.get(exec) !== plan.app.pid) {
+      // One step, while it is weighed: what it would run and what its card says are told from the same reading of the window.
+      const store = SystemControl.weighing.getStore();
+      const step = store?.of === this ? store : undefined;
+      if (!look) step?.whole.clear();
+      return step && look?.whole ? SystemControl.once(step.whole, look.key, () => this.send(exec, signal)) : this.send(exec, signal);
+    }
+    if (!look) {
       if (this.actingExecs.has(exec)) plan.sofar = plan.last = undefined;
       return this.send(exec, signal);
     }
-    const settles = cmd === 'read' && exec.args.length === 7;
-    const key = JSON.stringify([settles ? exec.args.slice(0, 6) : exec.args, exec.input ?? '', exec.env ?? {}]);
-    if (plan.sofar) {
-      const had = plan.sofar.get(key);
-      if (had) return had;
-      const now = this.send(exec, signal);
-      plan.sofar.set(key, now);
-      // One that failed is asked again.
-      now.then((r) => r.code !== 0 && plan.sofar?.delete(key), () => plan.sofar?.delete(key));
-      return now;
-    }
+    const { key, settles } = look;
+    if (plan.sofar) return SystemControl.once(plan.sofar, key, () => this.send(exec, signal));
     if (plan.take && plan.last?.key === key && Date.now() - plan.last.at < PLAN_READ_MS) return plan.last.result;
     const result = await this.send(exec, signal);
     if (settles && result.code === 0) plan.last = { key, at: Date.now(), result };
     return result;
+  }
+
+  /** The same question of one card asked once; one that failed is asked again. */
+  private static once(asked: Map<string, Promise<ExecResult>>, key: string, ask: () => Promise<ExecResult>): Promise<ExecResult> {
+    const had = asked.get(key);
+    if (had) return had;
+    const now = ask();
+    asked.set(key, now);
+    now.then((r) => r.code !== 0 && asked.delete(key), () => asked.delete(key));
+    return now;
+  }
+
+  /** The step being weighed, and the window as it was read whole for that. Nothing is done meanwhile, and before it is done all is read again. */
+  private static readonly weighing = new AsyncLocalStorage<{ of: SystemControl; whole: Map<string, Promise<ExecResult>> }>();
+
+  /** A request that only looks (the window, what has the keyboard, what a dialog says): what it asks, apart from how long the window is held still for. */
+  private lookOf(exec: Exec): { key: string; settles: boolean; whole: boolean } | undefined {
+    const op = this.uiOps.get(exec);
+    if (op) {
+      const { settle, ...data } = op.data as { settle?: number; id?: string; valueMax?: number };
+      if (op.op !== 'uiRead' && op.op !== 'uiFocused' && !(op.op === 'uiDescribe' && data.id === '-')) return undefined;
+      return { key: JSON.stringify([op.op, data]), settles: settle !== undefined, whole: op.op === 'uiRead' && data.valueMax !== undefined && settle === undefined };
+    }
+    const [cmd, , id] = exec.args;
+    if (cmd !== 'read' && cmd !== 'focused' && !(cmd === 'describe' && id === '-')) return undefined;
+    const settles = cmd === 'read' && exec.args.length === 7;
+    return { key: JSON.stringify([settles ? exec.args.slice(0, 6) : exec.args, exec.input ?? '', exec.env ?? {}]), settles, whole: cmd === 'read' && !!exec.env?.FL_UI_VALUE_MAX && !settles };
   }
 
   /**
@@ -5526,10 +5553,19 @@ export class SystemControl {
    * as done. Changed: ids from the agent's last read are checked before they are used again. Only whether it changed
    * is said, never what the window shows.
    */
-  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`, check?: (nodes: UiNode[]) => string | undefined, drew = false): Promise<string> {
+  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`, check?: (nodes: UiNode[]) => string | undefined, drew = false, ran = false): Promise<string> {
     const was = this.seen.get(app.pid);
     let now: { title: string; nodes: UiNode[] };
     try {
+      // A command may write for minutes: that the window changed is all there is to see, and it is not held still for.
+      if (ran && was && !check) {
+        const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+        const soon = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
+        if (soon.nodes.length && !sameWindow(unfocused(was), unfocused(soon))) {
+          this.expireObservations('the window changed after the last step', app.pid);
+          return `${said} ${READ_AGAIN}`;
+        }
+      }
       const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), String(SETTLE_MS)], signal);
       now = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
     } catch (err) {
@@ -8163,7 +8199,7 @@ export class SystemControl {
           const why = back.hidden && allEmpty(nodes) ? undefined : own(nodes);
           if (why) hooks?.failed?.(`${did} ${why}`);
           return why;
-        } : undefined, typed.drew === true);
+        } : undefined, typed.drew === true, !!ran && /[\r\n]$/.test(call.text));
         // Neither the field nor the window's one document told whether it all arrived: the answer says so.
         return back.unread && !looked ? result.replace(did, () => `${did.slice(0, -1)}, not read back: ${back.unread}.`) : result;
       },

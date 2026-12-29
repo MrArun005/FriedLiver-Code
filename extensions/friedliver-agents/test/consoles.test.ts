@@ -33,8 +33,11 @@ interface Desk {
 const octave = (): Desk => ({ app: 'GNU Octave', title: 'Octave', nodes: OCTAVE.map((n) => ({ ...n })), focus: { role: 'window', name: 'Command Window' } });
 function desk(d: Desk) {
   const acts: string[] = [];
+  /** How often the window was read whole, for what a step would do. */
+  const whole = { reads: 0 };
   const run = async (e: Exec) => {
     const [cmd, , id] = e.args;
+    if (cmd === 'read' && e.env?.FL_UI_VALUE_MAX) whole.reads++;
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: d.app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app: d.app, title: d.title }] };
       if (cmd === 'read') return { title: d.title, nodes: d.nodes.filter((n) => id === '-' || n.id === id || n.id.startsWith(`${id}.`)) };
@@ -51,7 +54,7 @@ function desk(d: Desk) {
   // The program was started by FriedLiver: its prompt is known to be empty.
   if (!d.already) (sys as unknown as { startedHere: Set<number> }).startedHere.add(7);
   const go = async (call: SystemCall): Promise<string> => (await sys.prepare(call)).run(signal);
-  return { d, sys, acts, go, type: (text: string, effect?: 'read_only' | 'reversible' | 'irreversible') => go({ tool: 'system_ui_type', app: d.app, text, ...(effect ? { effect } : {}) }), enter: (effect?: 'read_only' | 'reversible' | 'irreversible'): SystemCall => ({ tool: 'system_ui_keys', app: d.app, keys: 'return', ...(effect ? { effect } : {}) }) };
+  return { d, sys, acts, whole, go, type: (text: string, effect?: 'read_only' | 'reversible' | 'irreversible') => go({ tool: 'system_ui_type', app: d.app, text, ...(effect ? { effect } : {}) }), enter: (effect?: 'read_only' | 'reversible' | 'irreversible'): SystemCall => ({ tool: 'system_ui_keys', app: d.app, keys: 'return', ...(effect ? { effect } : {}) }) };
 }
 
 const card = (p: { shows?: string[] }) => (p.shows ?? []).join('\n');
@@ -115,6 +118,20 @@ describe('Return in a command window', () => {
   };
   for (const [what, command] of Object.entries(DANGEROUS))
     for (const [who, effect] of Object.entries(SAYS)) it(`asks for one that ${what}, with it on the card (${who})`, () => asked(octave(), command, effect));
+
+  it('reads the window once to weigh a command and put it on its card, and again before it is run', async () => {
+    const o = desk(octave());
+    const p = await o.sys.prepare({ tool: 'system_ui_type', app: o.d.app, text: "print('sine.png')\n" });
+    expect(card(p)).toContain("print('sine.png')");
+    expect(o.whole.reads).toBe(1);
+    p.authorize!('person');
+    await p.run(signal);
+    // Its own look at the prompt, and the approval's.
+    expect(o.whole.reads).toBe(3);
+    // Nothing read for one step is used for the next.
+    await o.sys.prepare({ tool: 'system_ui_type', app: o.d.app, text: "print('sine.png')\n" });
+    expect(o.whole.reads).toBe(4);
+  });
 
   it('is done once it is approved, and not when the prompt holds something else by then', async () => {
     const o = desk(octave());
