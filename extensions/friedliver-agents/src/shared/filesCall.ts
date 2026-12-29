@@ -28,3 +28,16 @@ export function parseFiles(a: Record<string, unknown>, isName: (v: unknown) => v
   if ((action === 'rename' || action === 'list' || action === 'unzip') && paths.length !== 1) return null;
   return { tool: 'system_files', action, paths: paths as string[], ...(to !== undefined ? { to } : {}) };
 }
+
+/** Why parseFiles refused a call whose arguments are each fine: what that action takes instead. */
+export function filesProblem(a: Record<string, unknown>): string | undefined {
+  const action = FILE_ACTIONS.find((x) => x === a.action);
+  if (!action) return undefined;
+  const count = (a.path == null ? 0 : 1) + (Array.isArray(a.paths) ? a.paths.length : a.paths == null ? 0 : 1);
+  if (!count) return `${action} needs \`path\` or \`paths\``;
+  if ((action === 'move' || action === 'copy') && !a.to) return `${action} needs \`to\`, the folder they go in; \`paths\` holds only what is to be ${action === 'move' ? 'moved' : 'copied'}`;
+  if (action === 'rename' && (!a.to || count !== 1)) return 'rename takes one `path` and the new name in `to`: one call for each file';
+  if ((action === 'create_folder' || action === 'list' || action === 'trash') && a.to) return `${action} takes no \`to\`: only the full \`path\``;
+  if (count > 1 && (action === 'list' || action === 'unzip')) return `${action} takes one \`path\``;
+  return undefined;
+}

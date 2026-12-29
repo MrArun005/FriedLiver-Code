@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fitHistory, listFiles, openAiAgent, promises, unfounded, withFolder } from '@friedliver/main/agents/openaiAcp';
 import { belongs, foldersNamed, meant, notContent, notMeant, unmade } from '@friedliver/main/agents/openaiPaths';
 
-type Answer = { content?: string; call?: { name: string; args: object } };
+type Answer = { content?: string; tokens?: number; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
 afterEach(() => closing.splice(0).forEach((f) => f()));
 
@@ -26,7 +26,7 @@ async function turn(answers: Answer[], checks = 1) {
       asked.push(sent.messages);
       const a = answers[Math.min(asked.length, answers.length) - 1];
       const tool_calls = a.call ? [{ id: `c${asked.length}`, type: 'function', function: { name: a.call.name, arguments: JSON.stringify(a.call.args) } }] : undefined;
-      res.end(JSON.stringify({ choices: [{ message: { content: a.content ?? '', ...(tool_calls ? { tool_calls } : {}) } }] }));
+      res.end(JSON.stringify({ choices: [{ message: { content: a.content ?? '', ...(tool_calls ? { tool_calls } : {}) } }], ...(a.tokens ? { usage: { prompt_tokens: 10, completion_tokens: a.tokens } } : {}) }));
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -166,6 +166,16 @@ describe('a model that says what it will do and calls nothing', () => {
     expect(r.told[1]).toMatch(/Before you finish.*\nThe user asked: Read a and b$/s);
     expect(r.said).toMatch(/cannot say that everything you asked is done/);
     expect(r.said).not.toMatch(/Done/);
+  });
+
+  it('a reply that was written and never arrived is asked for again, twice at most', async () => {
+    const r = await turn([{ content: '', tokens: 90 }, read('a'), { content: 'It is done.' }]);
+    expect(r).toMatchObject({ end: 'end_turn', reads: 1, requests: 4 });
+    expect(r.told[1]).toMatch(/Nothing of your last reply arrived.*\nThe user asked: Read a and b$/s);
+    expect((await turn([{ content: '', tokens: 100 }, read('a'), { content: 'It is done.' }])).told[1]).toMatch(/too long and was cut off/);
+    const never = await turn([{ content: '', tokens: 90 }]);
+    expect(never).toMatchObject({ end: 'end_turn', requests: 3 });
+    expect(never.said).toBe('I have no answer to that.');
   });
 
   it('a plain summary ends the turn', async () => {

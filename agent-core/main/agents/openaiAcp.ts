@@ -224,6 +224,10 @@ const CHECK = '[FriedLiver] Before you finish: is everything the user asked in t
 const PROMISED = '[FriedLiver] You said what you will do next, but you called no tool, so nothing has happened. Call the tool for that step now. If you cannot go on, say plainly what is not done.';
 /** How many times in a row that is asked, before the answer is taken as it is. */
 const PROMISES = 3;
+/** A reply of which nothing arrived is asked for again this often in a row. */
+const LOST_AGAIN = 2;
+const LOST = '[FriedLiver] Nothing of your last reply arrived: the tool call in it could not be read. Make one tool call again, its arguments as plain valid JSON, or answer in words.';
+const LOST_CUT = '[FriedLiver] Your last reply was too long and was cut off, so nothing in it was done. Do a smaller part now, with one short tool call.';
 
 /** Tools that only look: asked the same again with the same answer, nothing has been learnt. (Keys may well be pressed again.) */
 const LOOKS = new Set(['system_apps', 'system_ui_read', 'read_file', 'list_files']);
@@ -470,6 +474,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         return { text: r?.isError ? withFolder(said, s.cwd) : said, ok: !r?.isError };
       };
 
+      let lost = 0;
       try {
         for (let step = 1; step <= opts.maxSteps; step++) {
           if (abort.signal.aborted) return { stopReason: 'cancelled' };
@@ -486,6 +491,17 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           s.messages.push({ role: 'assistant', content: inText ? '' : content, ...(calls.length ? { tool_calls: calls } : {}) });
           const entry: Record<string, unknown> = { kind: 'request', sessionId: params.sessionId, step, ms: Date.now() - started, promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens, requests, said: inText ? '' : content.slice(0, 500), calls: calls.map((c) => ({ name: c.function.name, args: c.function.arguments.slice(0, 400) })) };
           if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
+          // It wrote something and nothing of it arrived: the server could not read the tool call in it, or cut it at the
+          // limit (19 of 632 replies in one run of the use cases; three tasks ended there before their first step).
+          const wrote = usage?.completion_tokens ?? 0;
+          if (!calls.length && !content && wrote > 0 && lost < LOST_AGAIN) {
+            lost++;
+            s.messages.pop();
+            const cut = wrote >= opts.maxTokens;
+            s.messages.push({ role: 'user', content: (cut ? LOST_CUT : LOST) + asked });
+            log({ ...entry, end: cut ? 'cut' : 'lost' });
+            continue;
+          }
           // Only when the person named the folder: saved by an app, it can be anywhere else.
           const nowhere = calls.length || opts.checks === 0 || !foldersNamed(s.words ?? '').length ? undefined : unmade(content, s.words ?? '', s.cwd, [...foldersNamed(s.words ?? ''), ...(s.listed ? [s.listed] : [])]);
           const claim = calls.length || opts.checks === 0 ? undefined : (unfounded(content, ran) ?? (nowhere && 'saved'));
@@ -516,6 +532,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           }
           used += calls.length;
           promised = 0;
+          lost = 0;
           const results: Record<string, unknown>[] = [];
           for (const c of calls) {
             let args: Record<string, unknown> = {};
