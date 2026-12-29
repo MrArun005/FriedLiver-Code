@@ -114,6 +114,22 @@ it('requires fresh control IDs, refuses non-screen calls and blocks another clic
   await expect(turn.handle(press, signal, invoke)).rejects.toThrow('verification');
 });
 
+it('acts again after a failed step once that app, and no other, was read again', async () => {
+  const turn = new ScreenTurn(false);
+  let reads = 0;
+  const invoke: Invoke = async c => c.tool === read.tool ? `observation o${++reads}` : 'pressed';
+  await turn.handle(read, signal, invoke);
+  await expect(turn.handle(press, signal, async () => { throw new Error('Nothing was done. Read the window again'); })).rejects.toThrow('Nothing was done');
+  await expect(turn.handle(press, signal, invoke)).rejects.toThrow('verification');
+  await turn.handle({ ...read, app: 'Notes' }, signal, invoke);
+  expect(turn.unverified).toBe(true);
+  await turn.handle(read, signal, async () => 'no observation here');
+  expect(turn.unverified).toBe(true);
+  await turn.handle(read, signal, invoke);
+  expect(turn.unverified).toBe(false);
+  await expect(turn.handle(press, signal, invoke)).resolves.toContain('pressed');
+});
+
 it('does not let a spoken yes approve a pending card or permit a new action', async () => {
   const { deps, session, replies } = fixture();
   deps.send.mockReturnValueOnce(new Promise<void>(() => {}));
