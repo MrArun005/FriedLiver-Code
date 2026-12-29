@@ -126,6 +126,21 @@ describe('observations: each read has an id, and the person\'s input or a stop m
     await expect((await c.sys.prepare(actOn(fresh))).run(signal)).resolves.toMatch(/^(Done|Not confirmed):/);
   });
 
+  it('the read after a step hands its id back with the step, whether or not the step was asked for (Maya goes on from it)', async () => {
+    for (const name of ['Save', 'Delete account']) {
+      let n = 0;
+      const c = control({ mode: 'pause', reply: (e) => (e.args[0] === 'read' ? { title: 'Note', window: '7', nodes: [{ id: '0.1', role: 'button', name }, { id: '0.2', role: 'text', name: `pressed ${n}` }] } : (e.args[0] === 'act' && n++, { ok: true, role: 'button', name })) });
+      await (await c.sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+      const before = c.sys.observation(501)?.id;
+      const p = await c.sys.prepare(act);
+      p.authorize?.('person');
+      const receipt: { observation?: string } = {};
+      await p.thenRead!.run(signal, undefined, receipt);
+      expect(receipt.observation, name).toBe(c.sys.observation(501)?.id);
+      expect(receipt.observation, name).not.toBe(before);
+    }
+  });
+
   it('an older read is refused once there is a newer one; a stop makes the latest out of date', async () => {
     const c = control({ mode: 'pause', reply: window });
     const first = /window shows \(observation (o\d+)\)/.exec(await (await c.sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal))![1];

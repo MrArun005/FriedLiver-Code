@@ -4129,7 +4129,7 @@ export class SystemControl {
       const out: Prepared = {
         ...prepared,
         run: (signal, hooks) => free(() => run(signal, hooks)),
-        ...(thenRead ? { thenRead: { ...thenRead, run: (signal: AbortSignal, then?: () => void) => free(() => thenRead.run(signal, then)) } } : {}),
+        ...(thenRead ? { thenRead: { ...thenRead, run: (signal: AbortSignal, then?: () => void, receipt?: { observation?: string }) => free(() => thenRead.run(signal, then, receipt)) } } : {}),
       };
       if (again) out.again = async () => ((await again()) ? out : undefined);
       return out;
@@ -4220,7 +4220,7 @@ export class SystemControl {
         if (ticked(card.demand.act, act)) demand.act = card.demand.act;
       },
       run: (signal, hooks) => gate(() => run(signal, hooks)),
-      ...(thenRead ? { thenRead: { ...thenRead, run: (signal: AbortSignal, free?: () => void) => gate(() => thenRead.run(signal, free)) } } : {}),
+      ...(thenRead ? { thenRead: { ...thenRead, run: (signal: AbortSignal, free?: () => void, receipt?: { observation?: string }) => gate(() => thenRead.run(signal, free, receipt)) } } : {}),
     };
     // The cheap second look hands back the step itself: this one, with its gate.
     const again = prepared.again;
@@ -6471,7 +6471,8 @@ export class SystemControl {
         // "Untitled", "New Tab": the tab is there and the page is not. A model that read it then took it as still loading and gave up.
         const blank = !!w && (BLANK_TAB.test(w.title) || addressTitle(w.title, href));
         if (blank) blankSince ||= Date.now();
-        if (w && (!blank || Date.now() - blankSince >= BLANK_TAB_MS)) {
+        // …or the wait is nearly over: that tab is then what there is.
+        if (w && (!blank || Date.now() - blankSince >= BLANK_TAB_MS || Date.now() >= end - 1000)) {
           const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
           if (asked) this.remember(asked, app);
           await this.pinFront(app, asked ?? app.name, signal);
