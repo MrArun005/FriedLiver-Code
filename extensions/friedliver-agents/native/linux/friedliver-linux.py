@@ -1919,6 +1919,29 @@ def keysym(ch):
     return 0xFF09 if ch == '\t' else n if 0x20 <= n < 0x7F or 0xA0 <= n < 0x100 else 0x1000000 + n
 
 
+def at_once(e, value, base, spot):
+    """Puts all of `value` where typing goes in text field `e`, in one step: True once the app took it, False when nothing was
+    done and it is to be typed. As Windows' text boxes are written to (system.ts PtType), and faster than any key: 8 ms a
+    character was most of what a step with a paragraph took. Only a GTK text field, that has the keyboard at this moment and
+    is no password field, with nothing selected in it (keys replace that, and undo it in one). A tab moves on, and a line
+    break in a field of one line is its Return: those are keys, whatever they do in that app."""
+    if spot is None or len(value) <= SHORT_TEXT or not value.replace('\n', '').isprintable():
+        return False
+    try:
+        e.clear_cache_single()
+        if is_secure(e) or not has(e, 'FOCUSED') or not has(e, 'EDITABLE') or role_name(e) not in ('text', 'entry'):
+            return False
+        if (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or from_chromium(e) or ('\n' in value and not has(e, 'MULTI_LINE')):
+            return False
+        et = e.get_editable_text_iface()
+        if not et or Atspi.Text.get_n_selections(e) or text_of(e) != base or Atspi.Text.get_caret_offset(e) != spot:
+            return False
+        return bool(et.insert_text(spot, value, len(value.encode('utf-8'))))
+    except Exception:  # noqa: BLE001
+        # Whether it was put in cannot be told: typed after it, it could be there twice.
+        return text_of(e) != base
+
+
 def type_text(text, kb, delay, done=0, of=0):
     """Types it, asking before every character whether the keyboard is still where it should be. Fails at the first that
     may not be sent, with how many of all the characters (`of`) were typed: `done` before this text."""
@@ -3376,7 +3399,10 @@ def ui_main():
         Atspi.set_timeout(int(NO_ANSWER_S * 1000), 0) if Atspi else None
         kb.within = in_password if front is not None and ask else None
         done, total = 0, len(value.replace('\r\n', '\n'))
-        was, steps = None, typing_steps(value)
+        # A document or a field that says all it holds takes a longer text in one step; anything else is typed.
+        plain = value.replace('\r\n', '\n').replace('\r', '\n')
+        put = target is not None and before is not None and not unchecked and focused_pid() == pid and at_once(target, plain, before, spot)
+        was, steps = None, [] if put else typing_steps(value)
         for i, (step, line) in enumerate(steps):
             if step == 'type' and returned and front is not None and ask:
                 # The Return before may have moved the keyboard on, to a password field: that is never typed into. In a
