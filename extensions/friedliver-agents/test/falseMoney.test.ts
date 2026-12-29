@@ -36,6 +36,7 @@ describe('not money', () => {
     expect(controlRisk('Transfer now')).toBe('money');
     expect(controlRisk('New transfer £45.50')).toBe('money');
     expect(browserRisk('browser_click', '"Transfer now"').tone).toBe('careful');
+    expect(browserRisk('browser_click', '"Make new transfer now"').tone).toBe('careful');
     expect(webRisk('browser_click', { label: 'New payment', around: 'Card number', paymentForm: true })).toBe('money');
   });
 
@@ -49,6 +50,17 @@ describe('not money', () => {
     for (const said of ['Pressing this places your order and charges £49.00', 'Last step. Your order is placed and shown to you. Total ₹4,999']) for (const label of ['Review', 'Review order']) expect(click(label, said), `${label}: ${said}`).toBe('money');
     for (const label of ['Continue', 'Confirm', 'Next']) expect(click(label, form), label).toBe('money');
     expect(webRisk('browser_click', { label: 'Review', around: 'Card number', paymentForm: true })).toBe('money');
+  });
+
+  it('a page that speaks of paying or sending makes a form\'s button ask, in any words, however long its name', () => {
+    for (const [label, page] of [
+      ['Review order', 'This will place your order. Total £49'], ['Review order', 'Click to place your order'], ['Review order', 'If you press this, you pay £49'],
+      ['Review order', 'When you click Review order we will charge your card £49'], ['Review order', 'Tapping here completes your purchase'],
+      ['Review order', 'You pay £49 now. No further confirmation.'], ['Review order', 'Mit dem Klick bestellen Sie zahlungspflichtig'], ['Review', 'Pay now £49'],
+      ['New order', 'One-click ordering is on: this button places the order'], ['New transfer', 'One tap sends the money'], ['New purchase', 'Buy instantly with your saved card'],
+      ['New subscription', 'By subscribing you agree to pay £9.99 per month'], ['New deposit', '£500 will be moved from your account at once'],
+      ['Create a new bank transfer', 'Your transfer will be sent immediately. £500 to Ann'],
+    ] as const) expect(click(label, page), `${label}: ${page}`).toBe('money');
   });
 
   it('a download is never a payment, invoices and receipts included', () => {

@@ -1,3 +1,4 @@
+import type { BridgeCall } from '../src/bridge/protocol';
 import { verifiedReads } from '../src/host/verifiedRead';
 import { createRequire } from 'node:module';
 import { describe, expect, it, vi } from 'vitest';
@@ -137,6 +138,40 @@ it('acts again after a failed step once that app, and no other, was read again',
   await turn.handle(read, signal, invoke);
   expect(turn.unverified).toBe(false);
   await expect(turn.handle(press, signal, invoke)).resolves.toContain('pressed');
+});
+
+it('a read that finds the window the same lets work go on, and proves nothing', async () => {
+  const turn = new ScreenTurn(false);
+  let n = 0, unchanged = false, said = 'pressed';
+  const invoke: Invoke = async c => {
+    Object.assign(verifiedReads.get(c)!, { observation: `o${++n}`, unchanged });
+    return c.tool === read.tool ? 'the window' : said;
+  };
+  await turn.handle(read, signal, invoke);
+  unchanged = true;
+  await turn.handle(press, signal, invoke);
+  await expect(turn.handle(press, signal, invoke)).rejects.toThrow('verification');
+  await turn.handle(read, signal, invoke);
+  expect(turn.unverified).toBe(true);
+  unchanged = false;
+  said = 'Not confirmed (FriedLiver could not read the field back).';
+  await turn.handle(press, signal, invoke);
+  expect(turn.unverified).toBe(true);
+  await turn.handle(read, signal, invoke);
+  said = 'pressed';
+  await turn.handle(press, signal, invoke);
+  expect(turn.unverified).toBe(false);
+});
+
+it('a canvas with nothing to read can be clicked again after it was looked at, and is not called verified', async () => {
+  const turn = new ScreenTurn(false);
+  const click = { tool: 'system_ui_point', app: 'Slides', action: 'click', x: 1, y: 1 } as unknown as BridgeCall;
+  const invoke: Invoke = async c => { verifiedReads.get(c)!.empty = true; return 'clicked'; };
+  await turn.handle(read, signal, invoke);
+  await turn.handle(click, signal, invoke);
+  await turn.handle(read, signal, invoke);
+  await expect(turn.handle(click, signal, invoke)).resolves.toContain('clicked');
+  expect(turn.unverified).toBe(true);
 });
 
 it('does not let a spoken yes approve a pending card or permit a new action', async () => {

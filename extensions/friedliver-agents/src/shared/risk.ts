@@ -355,7 +355,7 @@ export function filesRisk(files: string[], access: 'read' | 'write', cwd?: strin
 
 const BUY = /\b(place[-_\s]?order|buy|purchase|pay|checkout|check[-_\s]?out|subscribe|donate|transfer|send[-_\s]?money|confirm[-_\s]?(order|payment))\b/i;
 /** "New transfer" opens an empty form; "Transfer now", "Confirm transfer" are still what they say (appControlMode.ts OPENS_FORM). */
-const NEW_FORM = /\bnew[-_\s]+(?:(?:bank|money)[-_\s]+)?(?:transfer|purchase)\b/gi;
+const NEW_FORM = /\bnew[-_\s]+(?:(?:bank|money)[-_\s]+)?(?:transfer|purchase)\b(?!.*\bnow\b)/gi;
 const SUBMIT = /\b(submit|send|delete|remove|confirm|sign[-_\s]?up|register|publish|post|apply)\b|type=["']?submit/i;
 
 /** How careful to be with a browser action: `text` is the element (selector or its words) or what it types. */

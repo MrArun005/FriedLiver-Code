@@ -7586,7 +7586,8 @@ export class SystemControl {
       const open = last?.do === 'type' && SHEETS.test(app.name) && !/\s$/.test(last.text) ? ' If the last text went into a cell, that cell is still open: press Return before you save or go on, or it is lost.' : '';
       if (receipt) {
         receipt.planCompleted = true;
-        receipt.unchanged = unmoved;
+        // One step that showed nothing is not made good by a later one that did.
+        receipt.unchanged = unmoved || still.length > 0;
       }
       return `Done: all ${call.steps.length} steps in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
     };

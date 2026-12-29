@@ -35,13 +35,15 @@ export class ScreenTurn {
   private readonly reading = new Set<string>();
   private writing = false;
   private uncertain = false;
+  /** Whether the last change showed: a read that finds the window the same lets work go on, and is no proof of it. */
+  private unshown = false;
   /** The app whose last change is not verified: only a fresh read of that app clears it. */
   private uncertainApp?: string;
   readonly controller = new AbortController();
   private readonly deletions = new Map<string, Deletion[]>();
   constructor(public guide: boolean, public request = '') {}
 
-  get unverified(): boolean { return this.uncertain; }
+  get unverified(): boolean { return this.uncertain || this.unshown; }
 
   async handle(call: BridgeCall, signal: AbortSignal, invoke: Invoke): Promise<string> {
     const live = AbortSignal.any([signal, this.controller.signal]);
@@ -64,7 +66,11 @@ export class ScreenTurn {
         if (receipt.observation) this.observed.set(app, receipt.observation);
         else if (receipt.empty) this.observed.set(app, '');
         // The window as it is now settles what an earlier step left open (it failed, was refused or was cut off).
-        if (receipt.observation && app === this.uncertainApp) this.uncertain = false;
+        // A canvas with nothing to read is seen by its picture alone: the next step may be tried, the last is not proven.
+        if ((receipt.observation || receipt.empty) && app === this.uncertainApp) {
+          this.uncertain = false;
+          if (receipt.observation && !receipt.unchanged) this.unshown = false;
+        }
         return view;
       } finally {
         this.reading.delete(app);
@@ -86,7 +92,7 @@ export class ScreenTurn {
     this.writing = true;
     this.observed.clear();
     try {
-      this.uncertain = true;
+      this.uncertain = this.unshown = true;
       this.uncertainApp = app;
       const receipt: ReadReceipt = { expectedDeletion };
       verifiedReads.set(call, receipt);
@@ -105,11 +111,11 @@ export class ScreenTurn {
           verifiedReads.delete(read);
         }
       }
-      const completed = call.tool === 'system_ui_plan' ? receipt.planCompleted === true : !/^(Not confirmed|Not done):/i.test(result);
+      const completed = call.tool === 'system_ui_plan' ? receipt.planCompleted === true : !/\bnot (?:confirmed|done)\b/i.test(result.split('\n', 1)[0]);
       if (receipt.observation && !receipt.unchanged && completed) {
         this.observed.set(app, receipt.observation);
         if (receipt.deletions) this.deletions.set(app, receipt.deletions);
-        this.uncertain = false;
+        this.uncertain = this.unshown = false;
       }
       return answer;
     } finally { verifiedReads.delete(call); this.writing = false; }
