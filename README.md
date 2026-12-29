@@ -2,8 +2,9 @@
 
 **An open-source (MIT) alternative to OpenAI's Skydive, for Windows and Mac.** Talk to it or type. It reads
 the app on your screen, works out the steps and does them, using the AI agent you already have (Claude,
-Codex, Gemini, Copilot, OpenCode). It works in the background while you keep working, always asks before
-paying, sending or deleting for good, and never reads or types your passwords.
+Codex, Gemini, Copilot, OpenCode). It works in the background while you keep working and is built to ask
+before paying or deleting for good. The default mode, **Careful**, also asks before sending;
+**Do it** does not. [What the current downloads can miss](#known-limits).
 
 > "Hey Maya, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
 > scene on a whiteboard"
@@ -80,6 +81,32 @@ Updates install from inside the app after that.
   [how app control works](docs/SYSTEM-CONTROL.md).
 - **Compared with Skydive:** background work, any agent, and no screen video sent anywhere.
   [The comparison](docs/APP-CONTROL-PLAN.md#skydive-parity-2026-12-15).
+
+## FriedLiver, NOCA and Skydive
+
+[NOCA](https://github.com/NVIDIA/NOCA) is NVIDIA's open-source research toolkit for computer-use agents (Apache 2.0).
+All three let an AI use a computer, for different people:
+
+| | FriedLiver | NVIDIA NOCA | OpenAI Skydive |
+|---|---|---|---|
+| Made for | Your own daily computer | Researchers running experiments | ChatGPT users |
+| Where it acts | The apps already open on your Windows PC or Mac | A separate target, usually a VM | Your own desktop |
+| How you use it | Voice or typing | Command line, with Docker | Voice or typing, in the ChatGPT app |
+| AI | The agent you already have | Any model behind an OpenAI-compatible endpoint | OpenAI's |
+| Source | Open (MIT) | Open (Apache 2.0) | Closed |
+| Agent runs in a sandbox | No: it runs as you ([why](SECURITY.md)) | Yes | Not compared |
+| Published benchmark scores | None against the other two yet | [Yes](https://github.com/NVIDIA/NOCA#benchmark-results) | Not compared |
+
+**Pick NOCA** to study agents in isolation, with a sandbox and recorded evidence. **Pick FriedLiver** to get things done in
+your own apps by voice. Nobody has run all three on the same tasks yet, so this says how they differ, not which is best.
+Read from both projects' code and docs on 2026-12-29 (NOCA v0.0.2); neither was run for this table.
+
+### Known limits
+
+- Published versions up to `v1.142.0-36` can miss a stop before paying, sending or deleting. The fix is not released yet:
+  stay near the computer, and do not use them where a payment is one click away.
+- FriedLiver knows a pay or delete button by its name. A button the app does not name may not be recognized.
+- An optional hands-free spending limit (off by default) lets a small purchase you asked for go ahead after 5 seconds.
 
 ## The editor
 
