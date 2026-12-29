@@ -1,7 +1,7 @@
 // The wake word on Linux: "Hey Maya", or "Maya" as the first thing said, heard by whisper.cpp, since Linux has no
 // speech recognizer of its own to listen for a name (Windows uses System.Speech, voice-win.js; the Mac its own,
 // companion-app). While the wake word is on and not muted, the microphone stays open (voice-linux.js LinuxMic) and its
-// sound goes through the same endpointing as a request (vad.js). Each stretch of speech that ends in half a second of
+// sound goes through the same endpointing as a request (vad.js). Each stretch of speech that ends in a short stretch of
 // quiet, or its first 3 s while it goes on, is transcribed alone by whisper (short audio, so whisper's encoder looks
 // at little: whisper.audioContext) and matched as on Windows and the Mac (wake.matchWakeAny: the name first, or after
 // "hey"; "I told Maya" and "Mayan ruins" do not wake her; a repeated name is taken once). Heard: the same `wake` event
@@ -18,6 +18,9 @@ const wake = require('./wake');
 const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
 /** What the endpointing counts as one stretch of speech: it ends after this much quiet (longer than a request's 300 ms, so a short pause inside a sentence does not start a new one, where "Maya" would count as said first). */
 const PAUSE_MS = 500;
+// Leave space for a breath after a short greeting. Whisper has little context
+// to score an isolated name. Longer sentences keep the usual endpoint.
+const GREETING_PAUSE_MS = 750;
 /** Shorter than this, a stretch cannot hold "Maya" (a cough, a click): not transcribed. A first value, not measured. */
 const MIN_MS = 250;
 /** Only the first this much of a stretch is transcribed: the name comes first, or it does not count. */
@@ -120,7 +123,7 @@ function aboutHer(text, m) {
  * whisper that failed. `stats` counts what happened to each stretch, for the tests and the bench.
  */
 class WakeSpotter {
-  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs = PAUSE_MS, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300, prompt = wakePrompt } = {}) {
+  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300, prompt = wakePrompt } = {}) {
     Object.assign(this, { transcribe, names, bare, allowed, onWake, onFailure, now, pauseMs, minMs, maxMs, noiseMs, holdMs, minRms, prompt });
     this.on = false;
     this.ep = null;
@@ -141,7 +144,7 @@ class WakeSpotter {
   push(pcm, at) {
     if (!this.on || !pcm || !pcm.length) return;
     if (!this.ep) {
-      this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: 3_600_000, minRms: this.minRms });
+      this.ep = new vad.Endpointer({ pauseMs: this.pauseMs ?? GREETING_PAUSE_MS, endMs: 3_600_000, minRms: this.minRms });
       if (this.floor != null) this.ep.floor = this.floor;
       this.base = at;
     }
@@ -156,6 +159,7 @@ class WakeSpotter {
     }
     const seg = this.seg;
     if (!seg) return;
+    if (this.pauseMs == null && ep.speechEndMs - seg.startMs >= 900) ep.pauseMs = PAUSE_MS;
     seg.quietest = Math.min(seg.quietest, vad.rms(pcm, 0, Math.floor(pcm.length / 2)));
     const long = ep.nowMs - seg.startMs;
     if (!seg.judged && long + 60 >= this.maxMs) this.judge(true);

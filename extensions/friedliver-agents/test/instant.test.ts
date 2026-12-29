@@ -553,3 +553,18 @@ describe('changing the mode by voice', () => {
     expect(calls).toEqual(['create "Do it in front of the file list."', 'send chat-1 Do it in front of the file list.']);
   });
 });
+
+it.each([
+  ['go back one page', 'cmd+[', 'alt+left'],
+  ['go forward in the browser', 'cmd+]', 'alt+right'],
+  ['focus the address bar', 'cmd+l', 'ctrl+l'],
+])('routes "%s" only to a browser', (words, mac, other) => {
+  const command = matchInstant(words)!;
+  expect(instantCall(command, 'Safari', undefined, true)?.call).toMatchObject({ keys: mac });
+  expect(instantCall(command, 'chrome.exe')?.call).toMatchObject({ keys: other });
+  expect(instantCall(command, 'Terminal')).toBeUndefined();
+});
+
+it.each(['Firefox ESR', 'firefox-esr', 'Firefox Web Browser', 'Mozilla Firefox'])('recognizes %s as a browser for navigation', name => {
+  expect(instantCall({ kind: 'browser', action: 'back' }, name)?.call).toEqual({ tool: 'system_ui_keys', app: name, keys: 'alt+left' });
+});

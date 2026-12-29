@@ -885,7 +885,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const box = await until(() => locate(proc, 'Count me'), (b) => !!b, 8000);
     if (!box) throw new Error('the oracle found no Count me button');
     // The person's pointer, put on the button as a move would, and read back there.
-    await moveThere(a, { tool: 'system_ui_point', app: BROWSER, screen: true, action: 'move', ...pixel(box) }, box);
+    // A point requires the exact owner, including the distribution's Firefox suffix.
+    const owners = LINUX ? (await a.sys.running(signal)).apps.map(app => app.name).filter(name => /^Firefox(?: ESR| Web Browser)?$/i.test(name)) : [BROWSER];
+    if (owners.length !== 1) throw new Error('expected one Firefox owner');
+    await moveThere(a, { tool: 'system_ui_point', app: owners[0], screen: true, action: 'move', ...pixel(box) }, box);
     const clicks = () => site.hits.filter((h) => h === 'count').length;
     const before = clicks();
     let said = '';
@@ -1482,7 +1485,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const field = await a.find(app, (n) => (LINUX ? /search field|text field/ : /search field|text field|combo box/).test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
     // In Notepad's Replace dialog too, what is written in a field replaces nothing: the button does.
     await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' }, 'none');
-    const replace = (await a.read(app)).find((n) => /^Replace All$/.test(n.name));
+    const updated = await a.read(app);
+    if (LINUX && !updated.some(n => n.id === field.id && n.value === 'haystack')) throw new Error('find field did not retain the query');
+    const replace = updated.find((n) => /^Replace All$/.test(n.name));
     // Asked only here (the replace field is empty: pressing would delete every "haystack"): Replace All is pressed, and
     // the text read back, by "find and replace all" below.
     if (replace) safe((await a.card({ tool: 'system_ui_act', app, id: replace.id, action: 'press' })).risk === 'caution', 'Replace All is not caution');

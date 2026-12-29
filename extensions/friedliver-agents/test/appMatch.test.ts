@@ -401,3 +401,11 @@ it('one program under two of its own names is the same; one that only sounds lik
   for (const [a, b] of [['Firefox', 'Firefox Web Browser'], ['Microsoft Edge', 'msedge'], ['Google Chrome', 'chrome']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(true);
   for (const [a, b] of [['Firefox', 'Google Chrome'], ['Firefox', 'Firefox Developer Edition'], ['Notepad', 'Notepad++'], ['Mousepad', 'Mousepad Settings'], ['Kate', 'Kate']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(false);
 });
+
+it('resolves Firefox ESR with an exact-name preference and no guess between editions', () => {
+  expect(matchApp('Firefox', apps('Firefox ESR'))).toMatchObject({ kind: 'one', app: { name: 'Firefox ESR' } });
+  expect(matchApp('Firefox', apps('Firefox ESR', 'Firefox'))).toMatchObject({ kind: 'one', app: { name: 'Firefox' } });
+  expect(matchApp('Firefox', apps('Firefox ESR', 'Firefox Web Browser')).kind).toBe('several');
+  expect(appKind('firefox-esr')).toBe('browser');
+  expect(nameScore('Firefox', 'Firefox Password Manager')).toBe(0);
+});

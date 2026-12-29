@@ -223,3 +223,18 @@ describe('agent-to-agent reuses the linked chat', () => {
     expect(parseWebviewMessage({ type: 'consult', chatId: 'c1', agent: 'gemini', text: 'q', fresh: true })).toMatchObject({ fresh: true });
   });
 });
+
+it('checks live choices before a Maya prompt and leaves model selection to the user', async () => {
+  const core = makeCore(await gitRepo(), { modelVisibility: async () => ({ listed: ['demo-small'], hidden: ['demo-smart'] }) });
+  const chat = await core.createChat('demo', { likeAPerson: true, deferSession: true });
+  expect(await core.mayaModelReady(chat.id)).toBe(true);
+  const option = core.chat(chat.id)!.session!.options.find(o => o.id === 'model')!;
+  expect(option.current).toBe('demo-smart');
+  // Simulate an adapter which retains a configured model absent from the offered list.
+  option.current = 'retired';
+  expect(await core.mayaModelReady(chat.id)).toBe(false);
+  expect(notices(core.chat(chat.id)).at(-1)?.actions).toContainEqual(expect.objectContaining({ do: 'setOption', value: 'demo-small' }));
+  expect(core.chat(chat.id)!.items.some(item => item.kind === 'user')).toBe(false);
+  await core.setOption(chat.id, 'model', 'demo-small');
+  expect(await core.mayaModelReady(chat.id)).toBe(true);
+});

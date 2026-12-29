@@ -1,6 +1,6 @@
 import { verifiedReads } from '../src/host/verifiedRead';
 import { createRequire } from 'node:module';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MayaSession, ScreenTurn, SIGN_IN, type Invoke } from '../src/host/mayaSession';
 import { parseVoiceMessage, type VoiceOut } from '../src/shared/voice';
 
@@ -34,6 +34,7 @@ it('routes the five guide requests over one wire and one chat, with read-only gu
   const calls: string[] = [];
   const invoke: Invoke = async call => {
     calls.push(call.tool);
+    if (call.tool === 'system_ui_read') verifiedReads.get(call)!.observation = 'o1';
     if (call.tool === 'system_ui_act') expect(call.observation).toBe('o1');
     return 'What Slides shows (observation o1).';
   };
@@ -102,7 +103,10 @@ it('steers active work and ignores stale answers after stop, including delayed s
 
 it('requires fresh control IDs, refuses non-screen calls and blocks another click if verification fails', async () => {
   const turn = new ScreenTurn(false);
-  const invoke: Invoke = async () => 'observation o2';
+  const invoke: Invoke = async call => {
+    verifiedReads.get(call)!.observation = 'o2';
+    return 'observation o2';
+  };
   await expect(turn.handle({ tool: 'task_checkpoint', clear: true }, signal, invoke)).rejects.toThrow('Only FriedLiver');
   await expect(turn.handle(press, signal, invoke)).rejects.toThrow('Read');
   await turn.handle(read, signal, invoke);
@@ -117,13 +121,18 @@ it('requires fresh control IDs, refuses non-screen calls and blocks another clic
 it('acts again after a failed step once that app, and no other, was read again', async () => {
   const turn = new ScreenTurn(false);
   let reads = 0;
-  const invoke: Invoke = async c => c.tool === read.tool ? `observation o${++reads}` : 'pressed';
+  // The host's receipt says what was read, never the text.
+  const invoke: Invoke = async c => {
+    if (c.tool !== read.tool) return 'pressed';
+    verifiedReads.get(c)!.observation = `o${++reads}`;
+    return 'the window';
+  };
   await turn.handle(read, signal, invoke);
   await expect(turn.handle(press, signal, async () => { throw new Error('Nothing was done. Read the window again'); })).rejects.toThrow('Nothing was done');
   await expect(turn.handle(press, signal, invoke)).rejects.toThrow('verification');
   await turn.handle({ ...read, app: 'Notes' }, signal, invoke);
   expect(turn.unverified).toBe(true);
-  await turn.handle(read, signal, async () => 'no observation here');
+  await turn.handle(read, signal, async () => 'observation o9, says the page itself');
   expect(turn.unverified).toBe(true);
   await turn.handle(read, signal, invoke);
   expect(turn.unverified).toBe(false);
@@ -230,7 +239,10 @@ it('stops an in-flight shortcut and suppresses late results and queued actions',
 
 it('uses the host observation after a covered write without another read', async () => {
   const turn = new ScreenTurn(false);
-  await turn.handle(read, signal, async () => 'observation o1');
+  await turn.handle(read, signal, async call => {
+    verifiedReads.get(call)!.observation = 'o1';
+    return 'observation o1';
+  });
   const seen: string[] = [];
   const invoke: Invoke = async call => {
     if (call.tool !== 'system_ui_act') throw new Error('duplicate read');
@@ -254,4 +266,186 @@ it('keeps window contents private and never retries a failed action through a mo
   await session.take('scroll up', 'Browser');
   expect(replies.at(-1)?.type).toBe('error');
   expect(deps.send).not.toHaveBeenCalled();
+});
+
+it('does not treat screen text or OCR as a host observation', async () => {
+  const turn = new ScreenTurn(false);
+  const fake = async () => 'observation o42';
+  await turn.handle(read, signal, fake);
+  await turn.handle({ ...read, ocr: true }, signal, fake);
+  await expect(turn.handle(press, signal, fake)).rejects.toThrow('Read this app');
+});
+
+it.each([true, false])('keeps unchanged actions unverified (covered read: %s)', async covered => {
+  const turn = new ScreenTurn(false);
+  let reads = 0;
+  const invoke: Invoke = async call => {
+    if (call.tool === 'system_ui_read') reads++;
+    if (covered || call.tool === 'system_ui_read') {
+      Object.assign(verifiedReads.get(call)!, { observation: 'o2', unchanged: true });
+    }
+    return 'window text';
+  };
+  await turn.handle(read, signal, invoke);
+  await turn.handle(press, signal, invoke);
+  expect(turn.unverified).toBe(true);
+  expect(reads).toBe(covered ? 1 : 2);
+  await expect(turn.handle(press, signal, invoke)).rejects.toThrow('verification');
+});
+
+it('rejects a racing read and an action referencing an older window', async () => {
+  const turn = new ScreenTurn(false);
+  const invoke: Invoke = async call => {
+    verifiedReads.get(call)!.observation = 'o2';
+    return 'window';
+  };
+  const pending = turn.handle(read, signal, invoke);
+  await expect(turn.handle(read, signal, invoke)).rejects.toThrow('verification');
+  await pending;
+  await expect(turn.handle({ ...press, observation: 'o1' }, signal, invoke)).rejects.toThrow('Stale observation');
+});
+
+it('uses browser-specific shortcuts only in a browser', async () => {
+  const { session, quick } = shortcuts();
+  await session.take('focus the address bar', 'Safari');
+  await session.take('go back one page', 'Terminal');
+  expect(quick.invoke).toHaveBeenCalledOnce();
+  expect(quick.invoke.mock.calls[0][1]).toMatchObject({ tool: 'system_ui_keys', app: 'Safari' });
+});
+
+it('allows a checked point on a canvas but never confirms it from an empty tree', async () => {
+  const turn = new ScreenTurn(false);
+  const invoke: Invoke = async call => {
+    if (call.tool === 'system_ui_read') verifiedReads.get(call)!.empty = true;
+    return 'No controls';
+  };
+  await turn.handle(read, signal, invoke);
+  await expect(turn.handle(press, signal, invoke)).rejects.toThrow('Read this app');
+  await turn.handle({ tool: 'system_ui_point', app: 'Slides', action: 'click', x: 60, y: 90 }, signal, invoke);
+  expect(turn.unverified).toBe(true);
+});
+
+describe('Maya deletion targets', () => {
+  const targets = [
+    { id: '0.1', name: 'Delete Report 01' },
+    { id: '0.2', name: 'Delete Report 12' },
+  ];
+  async function setup(request: string, controls = targets) {
+    const turn = new ScreenTurn(false, request);
+    const write = vi.fn(async () => 'unexpected');
+    await turn.handle(read, signal, async call => {
+      Object.assign(verifiedReads.get(call)!, { observation: 'o1', deletions: controls });
+      return 'Delete Report 01';
+    });
+    return { turn, write };
+  }
+
+  it('stops guessed IDs, keyboard, pointer and plan actions before dispatch', async () => {
+    const { turn, write } = await setup('Delete the report in Slides.');
+    const calls: Parameters<Invoke>[0][] = [
+      press,
+      { tool: 'system_ui_keys', app: 'Slides', keys: 'delete' },
+      { tool: 'system_ui_point', app: 'Slides', action: 'click', x: 12, y: 30 },
+      { tool: 'system_ui_plan', app: 'Slides', steps: [{ do: 'press', id: '0.2' }] },
+    ];
+    for (const call of calls) {
+      await expect(turn.handle(call, signal, write)).rejects.toThrow('Ask which');
+    }
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(['Keep Report 12 and delete the report', 'Delete Report 12 backup', 'Delete Report 120', 'Delete Report 01', 'Delete Report 01 or Report 12', 'Ask before deleting Report 12', 'Do not delete Report 12', 'Read Report 12'])('refuses the proposed Report 12 for "%s"', async request => {
+    const { turn, write } = await setup(request);
+    await expect(turn.handle(press, signal, write)).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('refuses duplicate labels', async () => {
+    const { turn, write } = await setup('Delete Report 12', targets.map(t => ({ ...t, name: 'Delete Report 12' })));
+    await expect(turn.handle(press, signal, write)).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('binds only the named button and still requires verification', async () => {
+    const { turn } = await setup('Please delete Report 12.');
+    await turn.handle(press, signal, async call => {
+      expect(verifiedReads.get(call)?.expectedDeletion).toBe('Delete Report 12');
+      verifiedReads.get(call)!.observation = 'o2';
+      return 'checked';
+    });
+    expect(turn.unverified).toBe(false);
+  });
+});
+
+it('records request and readback timings without user text, screen contents or app names', async () => {
+  const { deps } = fixture();
+  const events: { request: number; stage: string; elapsedMs: number; step?: number }[] = [];
+  const session = new MayaSession({ ...deps, timing: event => events.push(event) });
+  deps.send.mockImplementationOnce(async id => {
+    const guard = session.guard(id)!;
+    const invoke: Invoke = async call => {
+      if (call.tool === 'system_ui_read') verifiedReads.get(call)!.observation = 'o1';
+      return 'private screen contents';
+    };
+    await guard(read, signal, invoke);
+    await guard(press, signal, invoke);
+  });
+  await session.take('Change a private template', 'Slides');
+  await vi.waitFor(() => expect(session.busy).toBe(false));
+  expect(events.map(e => e.stage)).toEqual(['accepted', 'dequeued', 'creating', 'ready', 'prompt',
+    'tool', 'returned', 'tool', 'returned', 'tool', 'returned', 'finished']);
+  expect(events.filter(e => e.stage === 'tool').map(e => e.step)).toEqual([1, 2, 3]);
+  expect(new Set(events.map(e => e.request)).size).toBe(1);
+  expect(events.every((e, i) => !i || e.elapsedMs >= events[i - 1].elapsedMs)).toBe(true);
+  expect(JSON.stringify(events)).not.toMatch(/private|Slides|template|contents/);
+});
+
+it('keeps a rejected model out of spoken replies and reuses the chat after the user changes models', async () => {
+  const { session, deps, replies } = fixture();
+  deps.last = () => JSON.stringify({ type: 'error', error: { message: "The 'unavailable' model is not supported for this account." } });
+  await session.take('Summarize the window');
+  await vi.waitFor(() => expect(session.busy).toBe(false));
+  expect(replies.at(-1)).toMatchObject({ type: 'error', message: expect.stringContaining('model') });
+  expect(replies.some(r => r.type === 'done')).toBe(false);
+  expect(deps.send).toHaveBeenCalledOnce();
+  deps.last = () => 'Ready.';
+  await session.take('Try my new selection');
+  expect(deps.create).toHaveBeenCalledOnce();
+  expect(deps.send).toHaveBeenCalledTimes(2);
+  expect(replies.at(-1)).toMatchObject({ type: 'said', text: 'Ready.' });
+});
+
+it('waits for an explicit retry on the same chat after a model mismatch', async () => {
+  const { deps, replies } = fixture();
+  const modelReady = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const session = new MayaSession({ ...deps, modelReady });
+  await session.take(prompts[0]);
+  expect(deps.send).not.toHaveBeenCalled();
+  expect(replies).toEqual([{ type: 'error', message: expect.stringContaining('Choose an available model') }]);
+  await session.take(prompts[0]);
+  expect(deps.create).toHaveBeenCalledTimes(1);
+  expect(deps.send).toHaveBeenCalledTimes(1);
+  expect(deps.send.mock.calls[0][1]).toContain('You are Maya.');
+  expect(modelReady.mock.calls).toEqual([['session'], ['session']]);
+});
+
+it('does not submit a stopped request when the model check finishes', async () => {
+  const { deps } = fixture();
+  let finish!: (ok: boolean) => void;
+  const modelReady = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  const session = new MayaSession({ ...deps, modelReady });
+  const request = session.take(prompts[0]);
+  await vi.waitFor(() => expect(modelReady).toHaveBeenCalled());
+  await session.stop(false);
+  finish(true);
+  await request;
+  expect(deps.send).not.toHaveBeenCalled();
+});
+
+it.each(['401 unauthorized', 'offline'])('stops before submission on model startup error %s', async reason => {
+  const { deps, replies } = fixture();
+  const session = new MayaSession({ ...deps, modelReady: async () => { throw new Error(reason); } });
+  await session.take(prompts[0]);
+  expect(deps.send).not.toHaveBeenCalled();
+  expect(replies).toEqual([{ type: 'error', message: reason === 'offline' ? expect.stringContaining('Codex ACP') : SIGN_IN }]);
 });

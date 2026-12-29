@@ -146,6 +146,15 @@ module.exports = (async () => {
 
   // ---- what wakes her, and where the request starts ----
   {
+    const parts = [[400, false], [440, true], [600, false], [1000, true], [900, false]];
+    const r = await spot(parts, ['Hey Maya. Open the text editor and type hello.']);
+    assert.strictEqual(r.calls(), 1, 'keep a short greeting and the following command together');
+    assert.ok(r.heard[0].bytes >= 2000 * wl.BYTES_PER_MS);
+    assert.ok(r.woke[0].micMs < 200, 'replay the complete request');
+    const separate = await spot(parts, ['Hello.', 'Open Notes.'], { pauseMs: 500 });
+    assert.strictEqual(separate.calls(), 2, 'respect a caller-specified endpoint');
+  }
+  {
     // "Hey Maya open Notes": one stretch (900 ms), then quiet. Transcribed once, with the names as the prompt.
     const r = await spot([[500, false], [900, true], [800, false]], ['Hey Maya, open Notes.']);
     assert.strictEqual(r.calls(), 1);
@@ -230,13 +239,13 @@ module.exports = (async () => {
     s.start();
     let at = 0;
     const feed = (b) => { for (let i = 0; i < b.length; i += 1600) { s.push(b.subarray(i, i + 1600), at); at += 1600; } };
-    feed(Buffer.concat([sound(300, false), sound(600, true), sound(700, false), sound(600, true), sound(700, false)]));
+    feed(Buffer.concat([sound(300, false), sound(600, true), sound(900, false), sound(600, true), sound(900, false)]));
     await ticks();
     assert.deepStrictEqual([calls, s.stats.busy], [1, 1], 'the second stretch is dropped while the first is heard');
     release();
     await ticks();
     assert.strictEqual(woke.length, 1);
-    feed(Buffer.concat([sound(600, true), sound(700, false)]));
+    feed(Buffer.concat([sound(600, true), sound(900, false)]));
     await ticks();
     assert.strictEqual(s.stats.held, 1, 'nothing wakes her again right after a wake');
   }
@@ -250,7 +259,7 @@ module.exports = (async () => {
     const woke = [];
     const s = new wl.WakeSpotter({ transcribe: () => new Promise((res) => { releaseText = () => res({ text: 'Hey Maya.', words: wordsOf('Hey Maya.') }); }), allowed: () => ok, onWake: (e) => woke.push(e) });
     s.start();
-    const b = Buffer.concat([sound(300, false), sound(700, true), sound(700, false)]);
+    const b = Buffer.concat([sound(300, false), sound(700, true), sound(900, false)]);
     for (let i = 0; i < b.length; i += 1600) s.push(b.subarray(i, i + 1600), i);
     await ticks();
     ok = false;
@@ -274,7 +283,7 @@ module.exports = (async () => {
     const errs = [];
     const s = new wl.WakeSpotter({ transcribe: async () => { throw new Error('whisper exited with 1'); }, onFailure: (e) => errs.push(e.message) });
     s.start();
-    const b = Buffer.concat([sound(300, false), sound(700, true), sound(700, false)]);
+    const b = Buffer.concat([sound(300, false), sound(700, true), sound(900, false)]);
     for (let i = 0; i < b.length; i += 1600) s.push(b.subarray(i, i + 1600), i);
     await ticks();
     assert.deepStrictEqual(errs, ['whisper exited with 1']);

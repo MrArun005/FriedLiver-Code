@@ -1,3 +1,5 @@
+import { modelProblem } from '../shared/modelProblem';
+export { modelProblem } from '../shared/modelProblem';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -802,6 +804,21 @@ export class AgentCore {
       .finally(() => this.preparing.delete(chatId));
   }
 
+  /** Open Maya's selected account without sending a prompt or picking a replacement model. */
+  async mayaModelReady(chatId: string): Promise<boolean> {
+    if (!this.hub.hasSession(chatId)) {
+      await this.ensureBridge();
+      await this.hub.startSession(chatId);
+    }
+    const chat = this.requireChat(chatId);
+    const option = chat.session?.options.find(o => o.category === 'model' && o.type === 'select');
+    if (!option || !option.choices.length || typeof option.current !== 'string' || !option.current) return true;
+    const model = baseModel(option.current);
+    if (option.choices.some(c => baseModel(c.value) === model)) return true;
+    this.items(chatId, [this.modelNotice(chatId, chat.agent, { model, outdated: false }, 'The active model is missing from the offered choices.')]);
+    return false;
+  }
+
   /**
    * Starts the chat's agent and session now, without a model turn, so its
    * settings show at once and a sign-in problem shows before the first message.
@@ -1363,7 +1380,10 @@ export class AgentCore {
     const chat = this.chat(chatId);
     if (!chat) return;
     const offered = sessionOptions(start);
-    const hidden = hiddenModels(start, offered, await this.options.modelVisibility?.(chat.agent).catch(() => undefined));
+    // A cached picker list may belong to another account. Maya gates requests
+    // on the connected adapter's choices, so only use live data in these chats.
+    const records = chat.likeAPerson ? undefined : await this.options.modelVisibility?.(chat.agent).catch(() => undefined);
+    const hidden = hiddenModels(start, offered, records);
     // Read after the await: commands or usage the agent sent meanwhile stay.
     const prev = this.chat(chatId)?.session;
     const session: ChatSession = {
@@ -3331,12 +3351,6 @@ export class AgentCore {
 /** An error in plain words: for an agent's error, what the agent itself said, never a bare "Internal error". */
 export function messageOf(err: unknown): string {
   return agentErrorMessage(err);
-}
-
-/** The model an agent says this account can't use, from its error or its reply. */
-export function modelProblem(text: string): { model: string; outdated: boolean } | undefined {
-  const m = /\bThe '([^']{1,80})' model (is not supported|requires a newer version)/i.exec(text);
-  return m ? { model: m[1], outdated: /newer version/i.test(m[2]) } : undefined;
 }
 
 /** How a turn that didn't end normally reads. */

@@ -16,6 +16,7 @@ export type PressMod = 'cmd' | 'ctrl' | 'alt' | 'shift';
 
 export type Instant =
   | { kind: 'scroll'; dir: 'up' | 'down'; little: boolean }
+  | { kind: 'browser'; action: 'back' | 'forward' | 'address' }
   | { kind: 'tab'; dir: 'next' | 'previous' }
   | { kind: 'zoom'; dir: 'in' | 'out' | 'reset' }
   /** `key`: a name from PRESS_KEYS' values, or one letter or digit (only with a modifier other than shift). */
@@ -232,6 +233,9 @@ export function matchInstant(text: string): Instant | null {
   m = /^zoom (in|out)(?: (?:a (?:little|bit)|a little bit|more))?$/.exec(said);
   if (m) return { kind: 'zoom', dir: m[1] as 'in' | 'out' };
   if (/^(?:reset (?:the )?zoom|zoom reset|reset zoom level)$/.test(said)) return { kind: 'zoom', dir: 'reset' };
+  if (/^(?:focus|select) (?:the )?address bar$/.test(said)) return { kind: 'browser', action: 'address' };
+  m = /^go (back|forward) (?:in (?:the )?browser|one page)$/.exec(said);
+  if (m) return { kind: 'browser', action: m[1] === 'back' ? 'back' : 'forward' };
   const press = matchPress(said);
   if (press) return press;
   if (/^(?:again|do (?:it|that) again|one more time|same again|repeat(?: that)?)$/.test(said)) return { kind: 'again' };
@@ -309,6 +313,13 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };
   if (!front) return undefined;
   if (cmd.kind === 'scroll') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.little ? cmd.dir : cmd.dir === 'down' ? 'pagedown' : 'pageup' }, did: cmd };
+  if (cmd.kind === 'browser') {
+    if (!isBrowserApp(front)) return undefined;
+    const back = cmd.action === 'back';
+    const keys = cmd.action === 'address' ? (mac ? 'cmd+l' : 'ctrl+l')
+      : mac ? (back ? 'cmd+[' : 'cmd+]') : (back ? 'alt+left' : 'alt+right');
+    return parseKeys(keys) ? { call: { tool: 'system_ui_keys', app: front, keys }, did: cmd } : undefined;
+  }
   if (cmd.kind === 'tab') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.dir === 'next' ? 'ctrl+tab' : 'ctrl+shift+tab' }, did: cmd };
   if (cmd.kind === 'zoom') return { call: { tool: 'system_ui_keys', app: front, keys: `${mac ? 'cmd' : 'ctrl'}+${cmd.dir === 'in' ? '=' : cmd.dir === 'out' ? '-' : '0'}` }, did: cmd };
   if (cmd.kind === 'window') return { call: { tool: 'system_window', app: front, action: cmd.action }, did: cmd };

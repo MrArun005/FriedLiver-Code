@@ -33,6 +33,15 @@ function clampTo(at, area) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 
+// A dock, taskbar or scale change can leave the orb visible but its input below the screen.
+// Keep the saved preference intact so reconnecting the original display restores its position.
+function restore(at, displays, primary) {
+  if (!Number.isFinite(at?.x) || !Number.isFinite(at?.y)) return place(primary);
+  const middle = at.x + WIDTH / 2;
+  const display = displays.find(({ bounds: b }) => middle >= b.x && middle < b.x + b.width && at.y >= b.y && at.y < b.y + b.height);
+  return display ? { ...clampTo(at, display.workArea), width: WIDTH, height: HEIGHT } : place(primary);
+}
+
 /** A task voice started counts as running for this long at most, when no word of its end ever came. */
 const WORK_MS = 15 * 60_000;
 
@@ -141,4 +150,4 @@ function openLink(tasks) {
   return task ? chatLink(task.id) : EDITOR_LINK;
 }
 
-module.exports = { WIDTH, HEIGHT, BOX, TOP, WORK_MS, ACK_MS, ACK_WAIT_MS, EDITOR_LINK, place, clampTo, workingAfter, stillWorking, ackAfter, ackNow, tasksNow, view, chatLink, openLink };
+module.exports = { WIDTH, HEIGHT, BOX, TOP, WORK_MS, ACK_MS, ACK_WAIT_MS, EDITOR_LINK, place, clampTo, restore, workingAfter, stillWorking, ackAfter, ackNow, tasksNow, view, chatLink, openLink };

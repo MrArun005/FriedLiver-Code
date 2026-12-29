@@ -59,7 +59,7 @@ const SAME_APP: readonly (readonly string[])[] = [
   ['vlc', 'vlcmediaplayer'],
   ['sublimetext', 'sublime', 'sublimetext3', 'sublimetext4'],
   // "Firefox Web Browser" is its menu entry on Debian and Ubuntu.
-  ['firefox', 'firefoxbrowser', 'firefoxwebbrowser'],
+  ['firefox', 'firefoxbrowser', 'firefoxwebbrowser', 'firefoxesr', 'mozillafirefox', 'mozillafirefoxesr'],
   ['intellijidea', 'idea64', 'intellij'],
   ['androidstudio', 'studio64'],
   ['photoshop', 'adobephotoshop'],

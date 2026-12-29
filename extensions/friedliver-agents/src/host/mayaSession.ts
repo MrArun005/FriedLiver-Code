@@ -1,4 +1,7 @@
-import { verifiedReads } from './verifiedRead';
+import { modelProblem } from '../shared/modelProblem';
+import { traceRequest, type MayaTiming } from './mayaTiming';
+import { deletionTarget, type Deletion } from './mayaDeletion';
+import { verifiedReads, type ReadReceipt } from './verifiedRead';
 // One subscription-backed chat for ordinary conversation, screen guidance and actions.
 // All operations (including verification reads) still pass through AgentCore's permission gateway.
 import { matchQuick, quickRun, type QuickTask } from './quickTask';
@@ -8,6 +11,8 @@ import type { BridgeCall } from '../bridge/protocol';
 import { isSpokenYes, type VoiceOut } from '../shared/voice';
 
 export const SIGN_IN = 'Sign in again with codex login, choose ChatGPT, then repeat your request. Nothing will be retried automatically.';
+const authFailure = /unauthorized|invalid_grant|(?:refresh|access) token|sign in again|not authenticated|authentication required|401\b/i;
+const MODEL_UNAVAILABLE = 'Choose an available model in the Maya Assistant chat in FriedLiver, then repeat your request. Nothing was retried.';
 export type Invoke = (call: BridgeCall, signal: AbortSignal) => Promise<string>;
 export type Guard = (call: BridgeCall, signal: AbortSignal, invoke: Invoke) => Promise<string>;
 
@@ -20,18 +25,21 @@ const brief = [
   'Use as few calls as you can: for a website open the page or its search results directly with system_open url, and send steps you already know together in one system_ui_plan. When an action\'s answer shows the window as it is now, do not read it again.',
   'Use a permitted window screenshot or OCR only if needed. For guidance, use system_ui_annotate to point without changing anything.',
   'Keep the same target for follow-ups unless corrected. If ambiguous ask which app. Act only when requested.',
+  'Before deleting, identify exactly one user-named target. If several are possible, ask which one and stop. Never guess or use the first match.',
   'Use current control IDs. Inspect the returned window after each change. Never repeat an uncertain action or claim success without evidence.',
   'If permission is denied or a tool is missing, say what is blocked. Never use shell commands or another agent. Give a short spoken result.',
 ].join(' ');
 
 export class ScreenTurn {
   private readonly observed = new Map<string, string>();
+  private readonly reading = new Set<string>();
   private writing = false;
   private uncertain = false;
   /** The app whose last change is not verified: only a fresh read of that app clears it. */
   private uncertainApp?: string;
   readonly controller = new AbortController();
-  constructor(public guide: boolean) {}
+  private readonly deletions = new Map<string, Deletion[]>();
+  constructor(public guide: boolean, public request = '') {}
 
   get unverified(): boolean { return this.uncertain; }
 
@@ -41,38 +49,69 @@ export class ScreenTurn {
     if (!call.tool.startsWith('system_')) throw new Error('Only FriedLiver desktop tools are available to Maya.');
     if (this.guide && !readTools.has(call.tool)) throw new Error('Guidance only. Point to the control without changing it.');
     const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
-    if (call.tool === 'system_ui_read' && !call.from && !call.menus) {
-      const view = await invoke(call, live);
-      live.throwIfAborted();
-      const seen = /\bobservation (o\d+)\b/.exec(view.split('\n', 1)[0])?.[1] ?? '';
-      this.observed.set(app, seen);
-      // The window as it is now settles what an earlier step left open (it failed, was refused or was cut off).
-      if (seen && !this.writing && app === this.uncertainApp) this.uncertain = false;
-      return view;
+    if (call.tool === 'system_ui_read' && !call.from && !call.menus && !call.ocr) {
+      if (this.writing || this.reading.has(app)) throw new Error('Wait for verification before reading this window again.');
+      this.reading.add(app);
+      this.observed.delete(app);
+      this.deletions.delete(app);
+      call = { ...call };
+      const receipt: ReadReceipt = {};
+      verifiedReads.set(call, receipt);
+      try {
+        const view = await invoke(call, live);
+        live.throwIfAborted();
+        if (receipt.deletions) this.deletions.set(app, receipt.deletions);
+        if (receipt.observation) this.observed.set(app, receipt.observation);
+        else if (receipt.empty) this.observed.set(app, '');
+        // The window as it is now settles what an earlier step left open (it failed, was refused or was cut off).
+        if (receipt.observation && app === this.uncertainApp) this.uncertain = false;
+        return view;
+      } finally {
+        this.reading.delete(app);
+        verifiedReads.delete(call);
+      }
     }
-    if (!editing.has(call.tool) || !app) return invoke(call, live);
-    if (this.writing || this.uncertain) throw new Error('Wait for verification before another action.');
-    if (!this.observed.has(app)) throw new Error('Read this app with system_ui_read before acting.');
+    if (!editing.has(call.tool)) return invoke(call, live);
+    if (!app) throw new Error('Name the target app before acting.');
+    if (this.writing || this.reading.size || this.uncertain) throw new Error('Wait for verification before another action.');
     const observation = this.observed.get(app);
-    if (call.tool === 'system_ui_act' && !observation) throw new Error('No current control observation. Read the window again.');
-    if (call.tool === 'system_ui_act' && !call.observation && observation) call = { ...call, observation };
+    // A canvas with no accessible nodes may still accept a host-checked pointer action.
+    if (!observation && !(observation === '' && call.tool === 'system_ui_point')) throw new Error('Read this app with system_ui_read before acting.');
+    if (call.tool === 'system_ui_act' && call.observation && call.observation !== observation) {
+      throw new Error('Stale observation. Read the window again.');
+    }
+    call = call.tool === 'system_ui_act' ? { ...call, observation: observation! } : { ...call };
+    const expectedDeletion = deletionTarget(this.request, call, this.deletions.get(app) ?? []);
+    this.deletions.clear();
     this.writing = true;
     this.observed.clear();
     try {
       this.uncertain = true;
       this.uncertainApp = app;
-      const receipt: { observation?: string } = {};
+      const receipt: ReadReceipt = { expectedDeletion };
       verifiedReads.set(call, receipt);
       const result = await invoke(call, live);
       live.throwIfAborted();
-      if (receipt.observation) {
-        this.observed.set(app, receipt.observation);
-        this.uncertain = false;
-        return result;
+      // Read back once through the permission gateway when the write did not include a window.
+      let answer = result;
+      if (!receipt.observation) {
+        const read = { tool: 'system_ui_read', app } as const;
+        verifiedReads.set(read, receipt);
+        try {
+          const after = await invoke(read, live);
+          live.throwIfAborted();
+          answer += '\nCheck the requested outcome against this fresh read. If unclear, report unverified.\n' + after;
+        } finally {
+          verifiedReads.delete(read);
+        }
       }
-      const after = await this.handle({ tool: 'system_ui_read', app }, live, invoke);
-      this.uncertain = !this.observed.get(app);
-      return result + '\nCheck the requested outcome against this fresh read. If unclear, report unverified.\n' + after;
+      const completed = call.tool === 'system_ui_plan' ? receipt.planCompleted === true : !/^(Not confirmed|Not done):/i.test(result);
+      if (receipt.observation && !receipt.unchanged && completed) {
+        this.observed.set(app, receipt.observation);
+        if (receipt.deletions) this.deletions.set(app, receipt.deletions);
+        this.uncertain = false;
+      }
+      return answer;
     } finally { verifiedReads.delete(call); this.writing = false; }
   }
 }
@@ -110,6 +149,8 @@ function localAnswer(t: string): string | undefined {
 }
 
 interface SessionDeps {
+  timing?: MayaTiming;
+  modelReady?(id: string): Promise<boolean>;
   quick?: {
     create(): Promise<string>;
     invoke(id: string, call: BridgeCall, signal: AbortSignal): Promise<string>;
@@ -132,10 +173,12 @@ export class MayaSession {
   // A late tool call after Stop must never fall through to the ordinary chat gateway.
   private readonly owned = new Set<string>();
   private id?: string;
+  private needsBrief = true;
   private used = 0;
   private epoch = 0;
   private revision = 0;
   private turn?: ScreenTurn;
+  private trace?: ReturnType<typeof traceRequest>;
   private pending = Promise.resolve();
   private disposed = false;
   constructor(private readonly deps: SessionDeps) {}
@@ -176,12 +219,12 @@ export class MayaSession {
     return '';
   }
 
-  private async shortcutRequest(text: string, front?: string): Promise<boolean> {
+  private async shortcutRequest(text: string, front?: string, trace?: ReturnType<typeof traceRequest>): Promise<boolean> {
     const quick = this.deps.quick;
     const cmd = matchInstant(text);
     const last = this.previous;
     this.previous = undefined;
-    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'volume', 'window', 'browse', 'edit', 'ends', 'focus', 'more', 'again'].includes(cmd.kind)) return false;
+    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'volume', 'window', 'browse', 'browser', 'edit', 'ends', 'focus', 'more', 'again'].includes(cmd.kind)) return false;
     const repeat = cmd.kind === 'again' || cmd.kind === 'more';
     if (repeat && !last) return false;
     // The volume is the computer's: no app has to be in front, for it or for its repeat.
@@ -204,7 +247,9 @@ export class MayaSession {
         this.deps.reply({ type: 'error', message: 'Name the command again with the target app in front.' });
         return true;
       }
-      const result = await quick.invoke(id, plan.call, signal);
+      trace?.mark('shortcut');
+      const result = trace ? await trace.wrap((call, live) => quick.invoke(id, call, live))(plan.call, signal)
+        : await quick.invoke(id, plan.call, signal);
       signal.throwIfAborted();
       if (/Not (?:confirmed|done):|could not read|did not allow|Nobody answered/i.test(result)) {
         this.deps.reply({ type: 'error', message: 'I could not confirm the command. Check the app before trying again.' });
@@ -227,7 +272,8 @@ export class MayaSession {
     if (!this.owned.has(id)) return undefined;
     if (id !== this.id || !this.turn || this.disposed) return async () => { throw new Error('Maya session is inactive.'); };
     const turn = this.turn;
-    return (call, signal, invoke) => turn.handle(call, signal, invoke);
+    const trace = this.trace;
+    return (call, signal, invoke) => turn.handle(call, signal, trace ? trace.wrap(invoke) : invoke);
   }
 
   take(text: string, front?: string): Promise<void> {
@@ -258,14 +304,22 @@ export class MayaSession {
     if (!this.busy) this.since = Date.now();
     this.queued++;
     const epoch = this.epoch;
+    const trace = this.deps.timing && traceRequest(this.deps.timing);
     const next = async () => {
       if (epoch !== this.epoch) return;
       try {
+        trace?.mark('dequeued');
         if (!this.deps.enabled()) throw new Error('Enable App Control in FriedLiver to use Maya Assistant.');
         const watch = !this.turn && this.deps.quick ? matchQuick(text) : null;
         const request = watch ? await this.quickRequest(watch, text) : text;
-        if (!request) return;
-        if (!watch && !this.turn && this.deps.quick && await this.shortcutRequest(text, front)) return;
+        if (!request) {
+          trace?.mark('finished');
+          return;
+        }
+        if (!watch && !this.turn && this.deps.quick && await this.shortcutRequest(text, front, trace)) {
+          trace?.mark('finished');
+          return;
+        }
         if (epoch !== this.epoch) return;
         if (!await this.deps.signedIn()) throw new Error(SIGN_IN);
         if (epoch !== this.epoch) return;
@@ -274,17 +328,35 @@ export class MayaSession {
           return;
         }
         const fresh = !this.id || !this.deps.available(this.id) || (!this.turn && Date.now() - this.used > 600000);
+        if (fresh) trace?.mark('creating');
         const id = fresh ? await this.deps.create() : this.id!;
         this.owned.add(id);
         if (epoch !== this.epoch) return;
         this.id = id;
+        if (fresh) this.needsBrief = true;
+        if (!this.turn && this.deps.modelReady) {
+          const ready = await this.deps.modelReady(id);
+          if (epoch !== this.epoch) return;
+          if (!ready) {
+            this.used = Date.now();
+            trace?.mark('finished');
+            this.deps.reply({ type: 'error', message: MODEL_UNAVAILABLE });
+            return;
+          }
+        }
+        this.trace = trace;
+        trace?.mark('ready');
         const guide = teaching.test(text.trim().replace(/’/g, "'"));
         const continuing = !!this.turn;
-        if (!this.turn) this.turn = new ScreenTurn(guide);
-        else if (guide) this.turn.guide = true;
+        if (!this.turn) this.turn = new ScreenTurn(guide, text);
+        else {
+          this.turn.request = text;
+          if (guide) this.turn.guide = true;
+        }
         const revision = ++this.revision;
-        const prompt = [fresh ? brief : '', front ? 'Previous foreground app: ' + front : '',
+        const prompt = [this.needsBrief ? brief : '', front ? 'Previous foreground app: ' + front : '',
           guide ? 'Guidance only. Do not change the app.' : '', 'User request: ' + request].filter(Boolean).join('\n');
+        trace?.mark('prompt');
         let done: Promise<void>;
         if (continuing) {
           const follow = await this.deps.follow(id, prompt);
@@ -293,17 +365,26 @@ export class MayaSession {
         } else {
           this.deps.reply({ type: 'started', agent: 'Maya Assistant', text });
           done = this.deps.send(id, prompt);
+          this.needsBrief = false;
         }
         const finish = (failure?: unknown) => {
+          trace?.mark('finished');
           if (epoch !== this.epoch || revision !== this.revision) return;
+          this.trace = undefined;
           const answer = this.deps.last(id).trim();
           const error = String(failure ?? this.deps.failure?.(id) ?? "");
-          const auth = /unauthorized|invalid_grant|(?:refresh|access) token|sign in again|not authenticated|401\b/i.test(error);
+          const auth = authFailure.test(error);
           const uncertain = this.turn?.unverified;
           this.turn?.controller.abort();
           this.turn = undefined;
           this.used = Date.now();
-          if (error || !answer) {
+          // ACP can return a subscription refusal as a normal reply. Keep the chat so a
+          // model selected on its error card is used when the person explicitly tries again.
+          const problem = modelProblem(error) || (/^(?:Warning: Model metadata|\{.*"error"|The ')/i.test(answer) && modelProblem(answer));
+          if (problem || /can't (?:run|use) the model/i.test(error)) {
+            this.needsBrief = true;
+            this.deps.reply({ type: 'error', message: problem && problem.outdated ? 'Update Codex in FriedLiver, then repeat your request.' : MODEL_UNAVAILABLE });
+          } else if (error || !answer) {
             this.id = undefined;
             this.deps.reply({ type: 'error', message: auth ? SIGN_IN : 'Maya could not complete the request. Check Codex ACP and the editor chat.' });
           } else {
@@ -315,7 +396,8 @@ export class MayaSession {
       } catch (e) {
         if (epoch !== this.epoch) return;
         await this.stop(false);
-        this.deps.reply({ type: 'error', message: e instanceof Error && [SIGN_IN, 'Enable App Control in FriedLiver to use Maya Assistant.'].includes(e.message) ? e.message : 'Check that Codex ACP is installed and signed in.' });
+        trace?.mark('finished');
+        this.deps.reply({ type: 'error', message: authFailure.test(String(e)) ? SIGN_IN : e instanceof Error && [SIGN_IN, 'Enable App Control in FriedLiver to use Maya Assistant.'].includes(e.message) ? e.message : 'Check that Codex ACP is installed and signed in.' });
       }
     };
     this.pending = this.pending.then(next, next).finally(() => { if (epoch === this.epoch) this.queued--; });
@@ -323,6 +405,8 @@ export class MayaSession {
   }
 
   async stop(announce = true): Promise<void> {
+    this.trace?.mark('stopped');
+    this.trace = undefined;
     this.epoch++;
     this.pending = Promise.resolve();
     this.queued = 0;

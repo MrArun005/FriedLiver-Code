@@ -1,3 +1,4 @@
+import { deletionControls, checkDeletionLabel } from './mayaDeletion';
 // Level 1 system control (docs/SYSTEM-CONTROL.md): the fixed OS actions behind the system_* tools,
 // on macOS and Windows. Every program runs from a fixed absolute path with an argv array (never a
 // shell, never a PATH lookup), and scripts are fixed text: an agent's strings reach osascript only as
@@ -9,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { verifiedReads, type ReadReceipt } from './verifiedRead';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
 import os from 'node:os';
@@ -2923,7 +2925,7 @@ export interface Prepared {
    */
   /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
   /** `target`: what the read is of, when that is not what the step is on (a file opened in an app). */
-  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void, receipt?: { observation?: string }): Promise<string> };
+  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void, receipt?: ReadReceipt): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -3378,6 +3380,22 @@ const wordsOf = (nodes: readonly UiNode[]): string => plain(nodes.filter((n) => 
 const NEW_FOLDER = 'A folder has opened since the taskbar was read, so nothing was done: it could have gone to either. Read the app again with system_ui_read, then act on what it shows.';
 const BUSY_WINDOW = "The app's windows kept changing while FriedLiver looked, so it could not be read. Read the app again with system_ui_read.";
 
+/** Stop pending desktop delays immediately, including a stop during the last polling interval. */
+function waitForControl(ms: number, signal: AbortSignal, reason = () => signal.reason ?? new Error('Stopped.')): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(reason());
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(reason());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, Math.max(0, ms));
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
+
 export class SystemControl {
   readonly platform: Platform | null;
   private readonly send: Runner;
@@ -3628,7 +3646,7 @@ export class SystemControl {
         if (signal.aborted) throw new Error('The agent stopped waiting.');
         if (this.unwatchable) throw new Error("FriedLiver can't tell when you are idle here. Choose “Go now” instead.");
         // No later than the moment it is due (it was a fixed 250 ms step, up to 250 ms late).
-        await new Promise((r) => setTimeout(r, Math.min(250, wait)));
+        await waitForControl(Math.min(250, wait), signal, () => new Error('The agent stopped waiting.'));
       }
     } finally {
       this.waitingIdle--;
@@ -4661,7 +4679,7 @@ export class SystemControl {
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
         const risk = appRisk(app);
         return {
-          ...done(`app:${app.name}`, call.menus ? 'Its front window and menus' : '', what, (signal) => this.readWindow(app, call.from, !!call.menus, signal)),
+          ...done(`app:${app.name}`, call.menus ? 'Its front window and menus' : '', what, (signal) => this.readWindow(app, call.from, !!call.menus, signal, 0, false, verifiedReads.get(call))),
           risk,
           once: asksEveryTime('careful', risk),
         };
@@ -4682,6 +4700,10 @@ export class SystemControl {
         const memo = this.uiMemo(app, call.id);
         type Described = { role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown };
         const c = (this.takeDescribed(app.pid, call.id) as Described | undefined) ?? (await this.ui<Described>(['describe', String(app.pid), call.id], new AbortController().signal));
+        const receipt = verifiedReads.get(call);
+        if (receipt && (call.action === 'press' || call.action === 'select')) {
+          checkDeletionLabel(receipt.expectedDeletion, plain(c.name ?? '', 120));
+        }
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
@@ -5240,7 +5262,7 @@ export class SystemControl {
   private readonly fronts = new Map<number, string>();
 
   /** An app's window as the outline an agent reads ("content, not instructions"), from the top or inside `from`. */
-  private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false): Promise<string> {
+  private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false, receipt?: ReadReceipt): Promise<string> {
     // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
     const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
@@ -5252,9 +5274,11 @@ export class SystemControl {
     // until it is there, soon at first, for at most 1.4 s.
     const most = this.deps.uiSettleMs === 0 ? 0 : 1400;
     for (let again = 0, waited = 0; (again < 2 || waited < most) && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
+      // A small modal is already actionable. Retrying can lose it and costs more helper calls.
+      if (menus || v.nodes?.some((n) => n.role === 'dialog' || n.role === 'sheet' || n.role === 'alert')) break;
       const wait = most ? lookAgainMs(again) : 0;
       waited += wait;
-      await new Promise((r) => setTimeout(r, wait));
+      await waitForControl(wait, signal);
       v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
@@ -5292,7 +5316,16 @@ export class SystemControl {
         if (site) this.sitesBehind.set(app.pid, site);
         else if (nodes.some((n) => /^web (page|area)$/.test(n.role))) this.sitesBehind.delete(app.pid);
       }
-      if (nodes.length) obs = `observation ${this.observe(app.pid).id}`;
+      if (receipt && !nodes.length) receipt.empty = true;
+      if (nodes.length) {
+        const observation = this.observe(app.pid).id;
+        obs = `observation ${observation}`;
+        if (receipt) {
+          receipt.observation = observation;
+          receipt.deletions = deletionControls(nodes);
+          if (before) receipt.unchanged = sameWindow(before, { title, nodes });
+        }
+      }
     }
     // Everything read of this window since its last whole read, by id: what is around a control, for its risk.
     const known = from ? (this.known.get(app.pid) ?? new Map<string, UiNode>()) : new Map<string, UiNode>();
@@ -5965,30 +5998,27 @@ export class SystemControl {
         // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait. None on
         // Linux: a window that did not change is looked at again there (below), so the pause only made quick steps slow.
         const looksAgain = this.platform === 'linux' && this.deps.uiSettleMs === undefined;
-        if (!looksAgain) await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
+        if (!looksAgain) await waitForControl(this.deps.uiSettleMs ?? 80, signal);
         const before = this.seen.get(app.pid);
         const was = this.windowsOf.get(app.pid);
         try {
-          const previous = receipt && this.observation(app.pid)?.id;
           let closed = '';
-          let now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true).catch((err: unknown) => {
+          let now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true, receipt).catch((err: unknown) => {
             // The step closed its own window (Return in a Save box): that is what it did, and the app's next one is read.
             if (!(err instanceof WindowGone)) throw err;
             closed = ` The window it was in${was?.title ? ` (${quote(was.title)})` : ''} closed.`;
-            return this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
+            return this.readWindow(app, undefined, false, signal, SETTLE_MS, true, receipt);
           });
           // Nothing but the keyboard's place changed yet: a slow app may still be at it. Peeked at until it has, for at most
           // LATE_MS after the step; only then read whole again, and told against the window as it was before the step.
           const first = this.seen.get(app.pid);
           if (looksAgain && !closed && before && first?.nodes.length && sameWindow(unfocused(before), unfocused(first)) && (await this.changesLate(app, before, acted + LATE_MS, signal))) {
             this.seen.set(app.pid, before);
-            now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
+            now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true, receipt);
           }
           const after = this.seen.get(app.pid);
-          if (receipt && after?.nodes.length) {
-            const current = this.observation(app.pid)?.id;
-            if (current && current !== previous) receipt.observation = current;
-          }
+          // Told against the window as it was before the step, however often it was read since; one that closed did change.
+          if (receipt) receipt.unchanged = !closed && !!before && !!after?.nodes.length && sameWindow(before, after);
           // Nothing in the window changed: the action is not reported as done.
           const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? (this.drewLast.get(app.pid) ? onlyDrew(said, app.name) : notConfirmed(said, app.name)) : said;
           return `${head} ${app.name}'s window now (up to date: act on these ids without reading it again; ids not listed under changes are as they were):\n\n${now}`;
@@ -6141,7 +6171,7 @@ export class SystemControl {
       }
       const wait = lookAgainMs(i);
       waited += wait;
-      await new Promise((r) => setTimeout(r, wait));
+      await waitForControl(wait, signal);
     }
     if (want.checks >= 3 || kept) {
       this.saves.delete(app.pid);
@@ -6294,7 +6324,7 @@ export class SystemControl {
       p.authorize?.('plan');
       return p.run(signal);
     };
-    const pause = (ms: number) => new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : ms));
+    const pause = (ms: number) => waitForControl(this.deps.uiSettleMs === 0 ? 0 : ms, signal);
     let host = '';
     try {
       const now = await this.running(signal);
@@ -6431,7 +6461,7 @@ export class SystemControl {
         }
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
+      await waitForControl(openPollMs(end - this.openWaitMs()), signal);
     }
     return `${name} is still starting: no window of it is up after ${Math.round(this.openWaitMs() / 1000)} seconds. Wait a moment, then read it with system_ui_read (or see system_apps) before the next step.`;
   }
@@ -6545,7 +6575,7 @@ export class SystemControl {
         } else shown = false;
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, openPollMs(start)));
+      await waitForControl(openPollMs(start), signal);
     }
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(wait / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
   }
@@ -7352,6 +7382,9 @@ export class SystemControl {
     const steady = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, true)).join('\n')}`;
     const run = (signal: AbortSignal, hooks?: RunHooks): Promise<string> => this.planApp.run({ asked: call.app, app, at: Date.now() }, () => steps(signal, hooks));
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
+      // Reuse this authorized final read. A second read would compare the result to itself.
+      const receipt = verifiedReads.get(call);
+      const windowNow = () => this.windowNow(app, signal, receipt);
       // What the window read as before the first step, for the last word: steps that left it the same are not plain "Done".
       let unmoved = false;
       /** The steps that showed nothing: each is told, not the last alone (shared/deeds.ts). */
@@ -7404,14 +7437,14 @@ export class SystemControl {
           return left < 0 ? '' : `${after}the window it was in closed, and ${app.name} shows what step ${i + 1} expects. Step ${left + 1} was meant for the window that closed, so it was not done.`;
         };
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
-        if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await windowNow()}`;
         // Saving under a name: its next part takes its place in the plan, until the file is there.
         let part: UiNode | true | undefined;
         if (step.do === 'save_as') {
           // One that the plan itself made new is the one that is meant.
           const fresh = call.steps.slice(0, i).some((s) => s.do === 'keys' && /^(cmd|ctrl)\+n$/i.test(s.keys.replace(/\s/g, '')));
           const next = await this.nextOfSaving(app, step, (saving ??= { at: 'new', began: 0 }), signal, stood.get(step), fresh);
-          if ('stop' in next) return `${stop(`${next.stop}`)}\n\n${await this.windowNow(app, signal)}`;
+          if ('stop' in next) return `${stop(`${next.stop}`)}\n\n${await windowNow()}`;
           if ('saved' in next) {
             saved.push(next.saved);
             saving = undefined;
@@ -7439,7 +7472,7 @@ export class SystemControl {
             early.push(`the wait of step ${i + 1} ended after ${((Date.now() - t) / 1000).toFixed(1)} s of ${step.ms / 1000}, as the window had changed and held still`);
             continue;
           }
-          if (missed) return `${stop(at.closed && missed.startsWith('the window it was in closed') ? missed : `waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
+          if (missed) return `${stop(at.closed && missed.startsWith('the window it was in closed') ? missed : `waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await windowNow()}`;
           continue;
         }
         // Named by what it is: the only one that fits, in the window as it is now. From here on it goes by its id, and is
@@ -7448,7 +7481,7 @@ export class SystemControl {
         let named: UiNode | undefined = part === true ? undefined : part;
         if (byName) {
           const found = await this.findNamed(app, (step as { on: ControlName }).on, step.do, signal, lastPress);
-          if (typeof found === 'string') return `${stop(`${found} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
+          if (typeof found === 'string') return `${stop(`${found} Step ${i + 1} was not done.`)}\n\n${await windowNow()}`;
           (step as { id: string }).id = found.id;
           named = found;
           if (step.do === 'press') lastPress = { id: found.id, name: found.name, face: faceOf(this.seen.get(app.pid)), front: this.fronts.get(app.pid) };
@@ -7458,19 +7491,19 @@ export class SystemControl {
         const card = shown[i];
         if (card?.still?.()) {
           const unlike = await letsGo(card, card);
-          if (unlike) return `${stop(unlike)}\n\n${await this.windowNow(app, signal)}`;
+          if (unlike) return `${stop(unlike)}\n\n${await windowNow()}`;
           try {
             const said = await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
             looked(said, i);
             const expect = step.expect;
             const failed = expect ? await look(`after “${card.text}”, `, () => this.check(app, expect, signal, at)) : '';
-            if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
+            if (failed) return `${stop(failed)}\n\n${await windowNow()}`;
             continue;
           } catch (err) {
             // Neither of these did anything: the control changed, or is not there (yet).
             const msg = err instanceof Error ? err.message : String(err);
             // Refused by the app itself: told with how far the plan got, or the agent does the first steps again.
-            if (/^The app did not take it: /.test(msg) && !signal.aborted && !this.halted && !wasCutOff(err)) return `${stop(msg)}\n\n${await this.windowNow(app, signal)}`;
+            if (/^The app did not take it: /.test(msg) && !signal.aborted && !this.halted && !wasCutOff(err)) return `${stop(msg)}\n\n${await windowNow()}`;
             if (!(err instanceof ControlChanged) && !/^That control is not there any more/.test(msg)) throw err;
           }
         }
@@ -7481,18 +7514,18 @@ export class SystemControl {
           // control that is not there yet, or not yet as it was approved, is looked at again for a moment.
           const until = Date.now() + PLAN_CATCH_UP_MS;
           while (i > 0 && shown[i] && p.text !== shown[i]!.text && p.steady === undefined && Date.now() < until && !signal.aborted && !this.halted) {
-            await new Promise((r) => setTimeout(r, 100));
+            await waitForControl(100, signal);
             p = await this.prepare(asCall(step));
           }
         } catch (err) {
           const late = i > 0 && (/not there any more/.test(String(err)) || OFF_NOW.test(String(err))) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
-          if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
+          if (!late) return `${stop(`${(err instanceof Error ? err.message : String(err)).replace(/([^.!?])$/, '$1.')} Step ${i + 1} was not done.`)}\n\n${await windowNow()}`;
           p = late;
         }
         // Looked at again for this, it is still the one that was found.
-        if (named && (p.on?.name !== undefined ? p.on.name !== named.name || p.on.role !== named.role : !p.text.includes(named.name))) return `${stop(`${nameWords((step as { on?: ControlName }).on ?? named)} is not where it was found any more. Step ${i + 1} was not done.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (named && (p.on?.name !== undefined ? p.on.name !== named.name || p.on.role !== named.role : !p.text.includes(named.name))) return `${stop(`${nameWords((step as { on?: ControlName }).on ?? named)} is not where it was found any more. Step ${i + 1} was not done.`)}\n\n${await windowNow()}`;
         // One that was only named says on the card what it was called, not what it would do: whatever is asked about anywhere is asked for on its own.
-        if (p.risk && (STOPS.has(p.risk) || ((byName || part) && GATED.has(p.risk)))) return byName || part ? `${stop(`${p.text} needs its own approval. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}` : stop(`${p.text} needs its own approval. Ask for it on its own.`);
+        if (p.risk && (STOPS.has(p.risk) || ((byName || part) && GATED.has(p.risk)))) return byName || part ? `${stop(`${p.text} needs its own approval. Ask for it on its own.`)}\n\n${await windowNow()}` : stop(`${p.text} needs its own approval. Ask for it on its own.`);
         const was = shown[i];
         // Typing's field may read differently now: after the plan put the cursor in a field, it is that field; else the
         // step looks again with its app in front and types only into the field on the card.
@@ -7500,13 +7533,13 @@ export class SystemControl {
         // the dialog it opened). A password field is still refused, and so is text that would now replace a document's.
         const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus' || (mode === 'doit' && x.do === 'keys'));
         const loose = !!was && was.steady !== undefined && was.steady === p.steady && was.text !== p.text;
-        if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
+        if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await windowNow()}`;
         // It would now replace words that were not there when it was approved.
-        if (p.overwrite && !overwrite) return `${stop(`${p.text} would now replace text already in the document. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (p.overwrite && !overwrite) return `${stop(`${p.text} would now replace text already in the document. Ask for it on its own.`)}\n\n${await windowNow()}`;
         // What cannot be taken back is let go by the plan's card only as that card showed it, but for what the plan's own
         // steps before it put there.
         const unlike = await letsGo(p, was);
-        if (unlike) return `${stop(unlike)}\n\n${await this.windowNow(app, signal)}`;
+        if (unlike) return `${stop(unlike)}\n\n${await windowNow()}`;
         // A step that was not on the card, and would be asked for on its own in this mode, is not done unseen.
         if (!was && p.risk && asksEveryTime(mode, p.risk) && worse(p.risk, risk) !== risk) return stop(`${p.text} was not on the card and is asked for on its own: ask for it.`);
         try {
@@ -7525,23 +7558,23 @@ export class SystemControl {
           if (going) going.begun = true;
           looked(said, i);
           // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
-          if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
+          if (failed) return `${stop(failed)}\n\n${await windowNow()}`;
         } catch (err) {
           // Not done: what has the keyboard, or what is asked there, is no longer what was looked at.
-          if (err instanceof ControlChanged) return `${stop(err.message)}\n\n${await this.windowNow(app, signal)}`;
+          if (err instanceof ControlChanged) return `${stop(err.message)}\n\n${await windowNow()}`;
           // Stopped, taken over or cut off, that is the answer; what the helper or the app refused stops the plan at this step.
           if (signal.aborted || this.halted || wasCutOff(err) || err instanceof NotAuthorized) throw err;
-          return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await windowNow()}`;
         }
         const expect = step.expect;
         if (expect) {
           const failed = await look(`after “${p.text}”, `, () => this.check(app, expect, signal, at));
-          if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
+          if (failed) return `${stop(failed)}\n\n${await windowNow()}`;
         }
       }
       const plan = this.planApp.getStore();
       if (plan) plan.take = true;
-      const now = await this.windowNow(app, signal);
+      const now = await windowNow();
       // A wait at the end: the step before it was sent on unchecked (RunHooks.between), so it is told here, from the read
       // that follows anyway. "Done: all 3 steps" was said of a Return and a Ctrl+S that did nothing (2026-12-23).
       const after = this.seen.get(app.pid);
@@ -7551,6 +7584,10 @@ export class SystemControl {
       // A sheet keeps what is typed in a cell only once it is left: saved before that, the file lacks the last one (Gnumeric).
       const last = call.steps.findLast((s) => s.do !== 'wait');
       const open = last?.do === 'type' && SHEETS.test(app.name) && !/\s$/.test(last.text) ? ' If the last text went into a cell, that cell is still open: press Return before you save or go on, or it is lost.' : '';
+      if (receipt) {
+        receipt.planCompleted = true;
+        receipt.unchanged = unmoved;
+      }
       return `Done: all ${call.steps.length} steps in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
@@ -7789,7 +7826,7 @@ export class SystemControl {
   /** What `make` gives as soon as it does (a control of a dialog still opening), for at most PLAN_CATCH_UP_MS. */
   private async soon(make: () => Promise<Prepared>, signal: AbortSignal): Promise<Prepared | undefined> {
     for (const until = Date.now() + PLAN_CATCH_UP_MS; Date.now() < until && !signal.aborted && !this.halted; ) {
-      await new Promise((r) => setTimeout(r, 100));
+      await waitForControl(100, signal);
       try {
         return await make();
       } catch (err) {
@@ -7813,13 +7850,7 @@ export class SystemControl {
     const both = AbortSignal.any([signal, stopper]);
     const reason = () => (stopper.aborted ? halt() : signal.reason instanceof Error ? signal.reason : new Error('Stopped.'));
     const deadline = Date.now() + step.ms;
-    const pause = (ms: number) =>
-      new Promise<void>((resolve, reject) => {
-        if (both.aborted) return reject(reason());
-        const t = setTimeout(() => (both.removeEventListener('abort', off), resolve()), Math.max(0, ms));
-        const off = () => (clearTimeout(t), reject(reason()));
-        both.addEventListener('abort', off, { once: true });
-      });
+    const pause = (ms: number) => waitForControl(ms, both, reason);
     if (!step.expect) {
       // Linux: the helper watches the window meanwhile. Before a key or typing, which go to whatever has the keyboard, only
       // another window (a dialog that came up) ends the wait; whatever it cannot tell takes the whole time.
@@ -7900,14 +7931,14 @@ export class SystemControl {
   }
 
   /** The window as it is now, framed as content, for a plan's result (empty if it cannot be read). */
-  private async windowNow(app: RunningApp, signal: AbortSignal): Promise<string> {
+  private async windowNow(app: RunningApp, signal: AbortSignal, receipt?: ReadReceipt): Promise<string> {
     try {
       let closed = '';
-      const now = await this.readWindow(app, undefined, false, signal).catch((err: unknown) => {
+      const now = await this.readWindow(app, undefined, false, signal, 0, false, receipt).catch((err: unknown) => {
         // The plan closed the window it was in (a Save box): the app's next one is read, as after a single step (thenRead).
         if (!(err instanceof WindowGone)) throw err;
         closed = 'The window it was in closed. ';
-        return this.readWindow(app, undefined, false, signal);
+        return this.readWindow(app, undefined, false, signal, 0, false, receipt);
       });
       return `${closed}${app.name}'s window now:\n\n${now}`;
     } catch (err) {

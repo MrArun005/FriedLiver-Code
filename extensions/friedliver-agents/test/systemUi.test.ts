@@ -3,6 +3,7 @@
 // helper is started and its answers turned into words. The helper (on Windows, PowerShell) is mocked here; a
 // real window is used by native/ui-check.sh on CI's Mac and by the smoke block at the end on CI's Windows.
 import os from 'node:os';
+import { ScreenTurn } from '../src/host/mayaSession';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { letGo, plainWindow, weighs } from './letGo';
 import { handle } from '../src/bridge/mcp';
@@ -1021,4 +1022,68 @@ describe("a browser's site, for Do it's per-site list (doitSites.ts)", () => {
     // Not for an app that is not a browser.
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).site).toBeUndefined();
   });
+});
+
+it.each([['dialog', 1], ['sheet', 1], ['alert', 1], ['window', 3]] as const)(
+  'a sparse browser %s takes %i helper reads', async (role, count) => {
+    const { sys, helper } = control(() => ({ nodes: [{ id: '0', role, name: 'Page' }] }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    expect(helper().filter(e => e.args[0] === 'read')).toHaveLength(count);
+  },
+);
+
+it('rejects a renamed deletion control when rechecking an approved card', async () => {
+  let name = 'Delete Report 12';
+  const { sys, helper } = control(e => e.args[0] === 'read'
+    ? { nodes: [{ id: '0.1', role: 'button', name }, { id: '0.2', role: 'button', name: 'Delete Report 01' }] }
+    : { role: 'button', name });
+  const turn = new ScreenTurn(false, 'Delete Report 12');
+  await turn.handle({ tool: 'system_ui_read', app: 'Notes' }, signal, async call => {
+    if (call.tool !== 'system_ui_read') throw new Error('unexpected');
+    return (await sys.prepare(call)).run(signal);
+  });
+  let approved = false;
+  await expect(turn.handle({ tool: 'system_ui_act', app: 'Notes', action: 'press', id: '0.1' }, signal, async call => {
+    if (call.tool !== 'system_ui_act') throw new Error('unexpected');
+    const card = await sys.prepare(call);
+    expect(card.text).toContain('Delete Report 12');
+    approved = true;
+    name = 'Delete Report 01';
+    const rechecked = (await card.again?.()) ?? await sys.prepare(call);
+    return rechecked.run(signal);
+  })).rejects.toThrow('Ask which');
+  expect(approved).toBe(true);
+  expect(helper().some(e => e.args[0] === 'act')).toBe(false);
+});
+
+it.each([true, false])('checks the Budget search plan once and blocks continuation on a failed check (found=%s)', async found => {
+  let query = '', result = '';
+  const turn = new ScreenTurn(false, 'Search for Budget in Notes');
+  const { sys } = control(e => {
+    const [op, , id, action] = e.args;
+    const nodes = [
+      { id: '0.1', role: 'text field', name: 'Search reports', value: query },
+      { id: '0.2', role: 'button', name: 'Search' },
+      { id: '0.3', role: 'static text', name: 'Result', value: result },
+    ];
+    if (op === 'describe') return nodes.find(n => n.id === id);
+    if (op === 'read') return { title: 'Reports', nodes };
+    if (op === 'act' && action === 'set') query = e.input ?? '';
+    if (op === 'act' && id === '0.2') result = found ? query : 'No matches';
+    return { ok: true };
+  });
+  const dispatches: string[] = [];
+  const invoke: import('../src/host/mayaSession').Invoke = async call => {
+    if (call.tool !== 'system_ui_read' && call.tool !== 'system_ui_plan') throw new Error('Unexpected dispatch');
+    dispatches.push(call.tool);
+    return (await sys.prepare(call)).run(signal);
+  };
+  await turn.handle({ tool: 'system_ui_read', app: 'Notes' }, signal, invoke);
+  const reply = await turn.handle({ tool: 'system_ui_plan', app: 'Notes', steps: [
+    { do: 'set_value', id: '0.1', value: 'Budget', expect: { id: '0.1', value: 'Budget' } },
+    { do: 'press', id: '0.2', expect: { id: '0.3', value: 'Budget' } },
+  ] }, signal, invoke);
+  expect(reply).toMatch(found ? /^Done: all 2 steps/ : /^Stopped at step 2/);
+  expect(turn.unverified).toBe(!found);
+  expect(dispatches).toEqual(['system_ui_read', 'system_ui_plan']);
 });

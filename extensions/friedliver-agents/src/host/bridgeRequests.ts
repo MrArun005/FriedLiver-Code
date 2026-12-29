@@ -1,3 +1,4 @@
+import { markTool } from './mayaTiming';
 import { verifiedReads } from './verifiedRead';
 import type { ProvingStep, StepMark } from './jobProofs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -861,6 +862,7 @@ export class BridgeRequests {
     if ((searches || isUiTool(call.tool)) && call.tool !== 'system_ui_read' && sys.resumesByItself?.() && sys.resumed) resumedNow = await sys.resumed(signal);
     if (signal.aborted) throw new Error('The agent stopped waiting.');
     const prepared = await sys.prepare(call);
+    markTool(call, 'prepared');
     // The usage meter, before the step: a brief notice at a lower threshold; at a pause threshold this step waits on the
     // person's "Continue?" on its card. Between steps only: a step that started is never cut off for the budget.
     const meterKey = caller?.id ?? id;
@@ -968,7 +970,9 @@ export class BridgeRequests {
         ...(prepared.risk === 'money' && prepared.moneyLine ? { moneyLine: clean(prepared.moneyLine, 160) } : {}),
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
       };
+      markTool(call, 'approval');
       const answer = await this.approve(caller, item, auto, signal, grant, false, allowKey);
+      markTool(call, 'answered');
       // That very card, and no other reason on it.
       if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
@@ -984,7 +988,9 @@ export class BridgeRequests {
     } else if (!auto) {
       this.room(id);
       const title = `Claude Code wants to ${SYSTEM_VERBS[call.tool]}${call.tool === 'system_open' || call.tool === 'system_focus' || call.tool === 'system_shortcut' ? ` ${clean(shown, 60)}` : ''}`;
+      markTool(call, 'approval');
       const answer = await this.waitFor(id, allowKey, title, clean([budgetPause?.text, prepared.text || prepared.summary, ...(prepared.shows ?? [])].filter(Boolean).join(' · '), 900), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once);
+      markTool(call, 'answered');
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
       settled(answer);
     }
@@ -1053,6 +1059,7 @@ export class BridgeRequests {
     // Inside an app the check is made cheap where it can be (Prepared.again): the control or the keyboard focus is asked
     // about again, and when the app answers exactly as it did for the card, with FriedLiver's own notes on the window
     // unchanged, the card's own Prepared is acted on; when that cannot be told, it is prepared again in full.
+    markTool(call, 'recheck');
     const now = unseen && !isUiTool(call.tool) ? prepared : ((await prepared.again?.()) ?? (await sys.prepare(call)));
     // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
     // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
@@ -1075,6 +1082,7 @@ export class BridgeRequests {
     const nodes = [...(was?.texts?.() ?? [])];
     this.begun.add(call);
     try {
+      markTool(call, 'execute');
       text = covered ? await now.thenRead!.run(signal, screenFree, verifiedReads.get(call)) : await now.run(signal, { redirected, ...approved });
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
