@@ -89,7 +89,7 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
     Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
     Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0),
     Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, ""), InTerminal(),
-    Line("npm react\\n", -1, "row"), Rows("npm react\\n", -1), Rows("npm react\\n", 4)
+    Line("npm react\\n", -1, "row"), Rows("npm react\\n", -1)
   }; }
 }
 `;
@@ -148,10 +148,9 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       'a<lf>b<lf>|4|',
       // A terminal drops a character that overtakes its key: there the key goes first, to the same window.
       '|h<cr>|2||send 5 100 e7;send 5 102 68;send 5 101 e7;post 5 100 d;post 5 101 d;',
-      // Only the beginning is there: held in a field, but a terminal gives a long line's first row alone. A letter lost in that is seen.
+      // Only its beginning shows: held in a field; what a terminal's field shows says nothing of what the shell has.
       'npm react|9|the line did not all arrive in the field, so Return was not pressed',
       'npm react<lf>|10|',
-      'npm eact|9|the line did not all arrive in the field, so Return was not pressed',
     ]);
   }, 120_000);
 });

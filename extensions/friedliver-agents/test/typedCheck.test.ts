@@ -138,7 +138,7 @@ describe('typing on Windows is read back', () => {
     expect(calls.filter((c) => c.call === 'PtType')).toHaveLength(1);
     // The helper looks at the field between the line and its Return, and has one way in for text typed as keys.
     const looks = PS.uiType.slice(PS.uiType.indexOf('static string KeyedLine('), PS.uiType.indexOf('static int Sent;'));
-    const order = ['Keyed(pid, taker, line, 0)', 'Lacks(had, has, line, KeyFirst)', error, 'Keyed(pid, taker, text.Substring(line.Length), line.Length)'].map((x) => looks.indexOf(x));
+    const order = ['Keyed(pid, taker, line, 0)', 'Lacks(had, has, line)', error, 'Keyed(pid, taker, text.Substring(line.Length), line.Length)'].map((x) => looks.indexOf(x));
     expect(order.every((n, i) => n > (order[i - 1] ?? -1))).toBe(true);
     expect(PS.uiType).toContain(': KeyedLine(pid, taker, text, now, had);');
   });

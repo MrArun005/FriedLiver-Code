@@ -2105,14 +2105,12 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// Whether a line reached the field with some of its letters missing: what came in is the line with letters left out.
   /// Anything else (its own spelling, a suggestion put behind it, nothing to be read) is no sign of that.
-  /// VS Code's terminal gives the first row alone of a line that goes on in the next: its beginning is no sign there either (rows).
-  static bool Lacks(string had, string has, string line, bool rows) {
+  static bool Lacks(string had, string has, string line) {
     int p = 0, q = 0;
     while (p < had.Length && p < has.Length && had[p] == has[p]) p++;
     while (q < had.Length - p && q < has.Length - p && had[had.Length - 1 - q] == has[has.Length - 1 - q]) q++;
     string came = has.Substring(p, has.Length - q - p).Replace((char)160, ' ').Trim(), want = line.Trim();
     if (came.Length == 0 || came.Length >= want.Length || p + q < had.Length) return false;
-    if (rows && want.StartsWith(came, StringComparison.OrdinalIgnoreCase)) return false;
     int j = 0;
     foreach (char ch in want) if (j < came.Length && char.ToLowerInvariant(came[j]) == char.ToLowerInvariant(ch)) j++;
     return j == came.Length;
@@ -2121,9 +2119,11 @@ const PS_UI_POINTER_CS = String.raw`
   /// A line that ends in Return, typed as keys: Return runs a command or sends a message, so it is pressed only once the line
   /// is seen in the field, at most 1 s. A key can be lost ("--template eact" was run for "react", CI 52599901405). A field
   /// that shows nothing of it cannot say, and gets its Return after 0.3 s, as does one that wrote the line its own way.
+  /// Not in a terminal: VS Code writes its own idea of the command into that field, over and over, and a command that had
+  /// arrived whole was held (CI 52609633136, 52613292479). There the way of typing sees to it that no letter is lost (KeyFirst).
   static string KeyedLine(int pid, IntPtr taker, string text, AutomationElement field, string had) {
     string line = text.TrimEnd((char)10);
-    if (had == null || line.Length < 2 || line.Length == text.Length || line.IndexOf((char)10) >= 0) return Keyed(pid, taker, text, 0);
+    if (KeyFirst || had == null || line.Length < 2 || line.Length == text.Length || line.IndexOf((char)10) >= 0) return Keyed(pid, taker, text, 0);
     string error = Keyed(pid, taker, line, 0);
     if (error != null) return error;
     var clock = Stopwatch.StartNew();
@@ -2131,7 +2131,7 @@ const PS_UI_POINTER_CS = String.raw`
       bool s;
       string has = FieldText(field, out s);
       if (has == null || (has != had && has.Replace((char)160, ' ').IndexOf(line, StringComparison.OrdinalIgnoreCase) >= 0)) break;
-      bool lacks = Lacks(had, has, line, KeyFirst);
+      bool lacks = Lacks(had, has, line);
       if (clock.ElapsedMilliseconds > (lacks ? 1000 : 300)) {
         if (lacks) return "the line did not all arrive in the field, so Return was not pressed";
         break;
