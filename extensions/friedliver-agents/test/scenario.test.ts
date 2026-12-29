@@ -527,6 +527,13 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   /** One turn: the first request's steps, and the person's further words as they arrive (redirects), in one run. */
   async function plan(text: string): Promise<string> {
     if (OVERLAP) return overlapPlan(text);
+    // FriedLiver's own check at the end of a turn, not a request: the window is looked at, as it asks, and nothing done again.
+    const unseen = /^FriedLiver checked: your last step in (.+?) was not looked at\./.exec(text)?.[1];
+    if (unseen) {
+      const shows = await read(unseen);
+      mark('looked', { app: unseen, title: shows.title });
+      return `Looked at ${unseen}: it shows “${shows.title}”.`;
+    }
     queue.push(...stepsFor(text, utterOf(text)));
     const done: string[] = [];
     while (queue.length) done.push(await runStep(queue.shift()!));

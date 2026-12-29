@@ -40,7 +40,7 @@ describe.runIf(ON)('typing into a real terminal', () => {
     const user = path.join(dir, 'profile', 'User');
     mkdirSync(user, { recursive: true });
     mkdirSync(work);
-    writeFileSync(path.join(user, 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'update.mode': 'none', 'telemetry.telemetryLevel': 'off' }));
+    writeFileSync(path.join(user, 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'workbench.secondarySideBar.defaultVisibility': 'hidden', 'update.mode': 'none', 'telemetry.telemetryLevel': 'off' }));
     const exe = [path.join(process.env.ProgramFiles ?? '', 'Microsoft VS Code', 'Code.exe'), path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe')].find((f) => existsSync(f));
     if (!exe) throw new Error('VS Code is not installed here');
     sys = new SystemControl({ home: os.homedir(), shotsBase: dir });
@@ -49,8 +49,8 @@ describe.runIf(ON)('typing into a real terminal', () => {
     if (!(await until(async () => (await sys.running(signal)).windows.some((w) => /^code$/i.test(w.app) && /work/.test(w.title)), 90_000))) throw new Error('VS Code showed no window');
     await sleep(4000);
     await act({ tool: 'system_focus', app: 'Code' });
-    // As in the demo: beside VS Code's side bars the terminal is narrow, and a command goes on in its next rows.
-    await act({ tool: 'system_window', app: 'Code', action: 'maximize' });
+    // Half the screen: the terminal is narrow, as in the demo, and a command goes on in its next rows.
+    await act({ tool: 'system_window', app: 'Code', action: 'tile_left' });
     await act({ tool: 'system_ui_keys', app: 'Code', keys: 'ctrl+`' });
     await sleep(8000);
   }, 180_000);
