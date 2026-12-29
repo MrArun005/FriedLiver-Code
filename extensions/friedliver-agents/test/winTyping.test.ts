@@ -47,7 +47,10 @@ public static class FlUi {
   static int GetWindowLong(IntPtr h, int i) { return 0; }
   static uint GetWindowThreadProcessId(IntPtr h, out uint p) { p = Owner; return 1; }
   static bool Ours(int pid) { return true; }
-  static bool TypeOne(char c) { Typed.Append(c); return true; }
+  static bool TypeOne(char c) { if (Typed.Length != Lost) Typed.Append(c); else Lost = -1; return true; }
+  /// The letter that never arrives, and what the field shows of the text: all of it, nothing, or its own way of writing it.
+  static int Lost = -1; static string Shows = "";
+  static string FieldText(AutomationElement e, out bool s) { s = false; return Shows == "nothing" ? "" : Shows == "rewritten" ? "PS> 1,234" : "PS> " + Typed; }
   static void Caught(IntPtr h) { }
   static bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l) { Sends.Append("post " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); if (m == 0x102 || w.ToInt64() == 0x0D && m == 0x100) Typed.Append((char)w.ToInt64()); return true; }
   static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
@@ -64,15 +67,23 @@ ${part('  const string Untold', '  public static string Keys(')}
 ${part('  static int PasswordNow()', '  /// How many characters of the text went in')}
   public static string Try(string how, int from, int ms, string text) {
     How = how; From = from; Ms = ms; Asked = 0; Typed.Length = 0; Sent = 0;
-    var why = Keyed(1, new IntPtr(5), text);
+    var why = Keyed(1, new IntPtr(5), text, 0);
     return how + "|" + Typed.ToString() + "|" + Sent + "|" + why;
+  }
+  /// A line and its Return: what was typed, how many went in, and why it stopped.
+  public static string Line(string text, int lost, string shows) {
+    How = ""; Typed.Length = 0; Sent = 0; Lost = lost; Shows = shows;
+    var why = KeyedLine(1, new IntPtr(5), text, new AutomationElement(), shows == "nothing" ? "" : "PS> ");
+    Lost = -1;
+    return (Typed + "|" + Sent + "|" + why).Replace("\\n", "<lf>");
   }
   public static void Main() { foreach (var line in Lines()) Console.WriteLine(line); }
   public static string[] Lines() { return new string[] {
     Try("", 0, 0, "hello"), Try("password", 3, 0, "hello"), Try("password", 0, 0, "hello"), Try("untold", 2, 0, "hello"), Try("none", 0, 0, "hello"),
     Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
     Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
-    Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0)
+    Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0),
+    Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, "")
   }; }
 }
 `;
@@ -120,6 +131,15 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       '|h|1||post 5 102 68;send 5 100 e7;send 5 101 e7;',
       // Nowhere from the start: nothing is typed.
       '||0|background|input',
+      // Return runs a command: pressed once the line is seen whole, not when a letter of it was lost ("--template eact").
+      'npm react<lf>|10|',
+      'npm eact|9|the line did not all arrive in the field, so Return was not pressed',
+      // A field that shows nothing cannot say, and one that writes it its own way lost nothing.
+      'npm eact<lf>|10|',
+      '1234<lf>|5|',
+      // No Return, and lines of a document: as before.
+      'npm eact|9|',
+      'a<lf>b<lf>|4|',
     ]);
   }, 120_000);
 });

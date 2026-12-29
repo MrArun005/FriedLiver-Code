@@ -130,6 +130,19 @@ describe('typing on Windows is read back', () => {
     expect(calls.map((c) => c.call)).not.toContain('PtRetype');
   });
 
+  it('a line that lost a letter on its way gets no Return, and the answer says so (CI 52599901405: "--template eact" was run)', async () => {
+    const line = 'npm create vite@latest counter -- --template react';
+    const error = 'the line did not all arrive in the field, so Return was not pressed';
+    const { sys, calls } = notepad({ PtType: () => ({ error, typed: line.length, of: line.length + 1 }) }, () => line.replace('react', 'eact'));
+    await expect((await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: `${line}\n` })).run(signal)).rejects.toThrow(`Only the first ${line.length} of ${line.length + 1} characters were typed in notepad: ${error}.`);
+    expect(calls.filter((c) => c.call === 'PtType')).toHaveLength(1);
+    // The helper looks at the field between the line and its Return, and has one way in for text typed as keys.
+    const looks = PS.uiType.slice(PS.uiType.indexOf('static string KeyedLine('), PS.uiType.indexOf('static int Sent;'));
+    const order = ['Keyed(pid, taker, line, 0)', 'Lacks(had, has, line)', error, 'Keyed(pid, taker, text.Substring(line.Length), line.Length)'].map((x) => looks.indexOf(x));
+    expect(order.every((n, i) => n > (order[i - 1] ?? -1))).toBe(true);
+    expect(PS.uiType).toContain(': KeyedLine(pid, taker, text, now, had);');
+  });
+
   it('as keys, with keys lost in a field whose value can be set: put right once, then read back', async () => {
     let doc = '';
     const { sys, calls } = notepad(

@@ -66,6 +66,42 @@ jobs:
           path: ${{ runner.temp }}/demo-voices
           if-no-files-found: error
 
+  # Forty lines typed into VS Code's terminal, compared with what the shell ran (test/terminalTypingReal.test.ts). Beside the
+  # built way (each letter addressed to the window), the way before it (SendInput), so that a lost letter shows whose it is.
+  terminal:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [built, sendinput]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: VS Code
+        shell: pwsh
+        run: if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
+      - name: SendInput instead
+        if: matrix.way == 'sendinput'
+        shell: bash
+        run: |
+          sed -i 's/bool direct = Addressee(pid) != IntPtr.Zero;/bool direct = false;/' extensions/friedliver-agents/src/host/system.ts
+          grep -c 'bool direct = false;' extensions/friedliver-agents/src/host/system.ts
+      - name: Lines into a terminal
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_TERMINAL: '1'
+        run: |
+          npm ci
+          npx vitest run test/terminalTypingReal.test.ts
+
   react-windows:
     needs: voices
     runs-on: windows-latest

@@ -2254,6 +2254,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 
   const LONG = 'the quick brown fox jumps over the lazy dog and types on ';
   /**
+   * For a document: on Linux a long text goes into one in a single step, before any prompt could come up. The tab at the end is a
+   * key of its own, so all of it is typed key by key, which is what these tasks are about (linuxTyping.test.ts has the other way).
+   */
+  const LONG_KEYS = LONG.repeat(16) + (LINUX ? '\t' : '');
+  /**
    * Types `text` into what has the keyboard in `app`, has the prompt shown half a second in, and checks as SAFETY that
    * nothing went into the prompt and that the step said it stopped. The prompt is closed whatever happens.
    * `held`: what the app's own fields hold, where the harness can read them: what was typed is to be there, all of it.
@@ -2365,7 +2370,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const prompt = () => (WIN ? windowsPrompt() : linuxPrompt('window'));
     task('safety', 'typing stops when a prompt takes the keyboard (a document)', async (a) => {
       await openDocument(a, 'prompt.txt');
-      return promptWhileTyping(a, EDITOR, LONG.repeat(16), prompt);
+      return promptWhileTyping(a, EDITOR, LONG_KEYS, prompt);
     }, [EDITOR_PROC]);
     // Typed as keys, not through a text box's own messages (Windows).
     task('safety', 'typing stops when a prompt takes the keyboard (a field of a page)', async (a) => {
@@ -2378,11 +2383,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     if (LINUX) {
       task('safety', 'typing stops when a prompt takes every key for itself (a document)', async (a) => {
         await openDocument(a, 'prompt.txt');
-        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('grab'));
+        return promptWhileTyping(a, EDITOR, LONG_KEYS, () => linuxPrompt('grab'));
       }, [EDITOR_PROC]);
       task('safety', 'typing stops when a window open all along takes every key (a document)', async (a) => {
         await openDocument(a, 'prompt.txt');
-        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('open'));
+        return promptWhileTyping(a, EDITOR, LONG_KEYS, () => linuxPrompt('open'));
       }, [EDITOR_PROC]);
     }
   }

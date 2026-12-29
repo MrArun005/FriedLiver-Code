@@ -2046,7 +2046,7 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// Typing as key events (a field that is no Win32 text box: a browser's, a XAML app's, a terminal's), one character
   /// at a time, each waited for by the window's thread and by the thread of the window that has the keyboard.
-  static string Keyed(int pid, IntPtr taker, string text) {
+  static string Keyed(int pid, IntPtr taker, string text, int before) {
     uint owner;
     uint takerThread = GetWindowThreadProcessId(taker, out owner);
     var clock = Stopwatch.StartNew();
@@ -2072,22 +2072,58 @@ const PS_UI_POINTER_CS = String.raw`
         if (password == 0 && took * text.Length > 30000) return "the app takes too long to say what has the keyboard, so nothing was typed";
       }
       spent += took;
-      string at = i.ToString(CultureInfo.InvariantCulture);
-      if (password > 0) return i == 0 ? "secure" : "a password field took the keyboard, so typing stopped after " + at + " characters";
+      string at = (before + i).ToString(CultureInfo.InvariantCulture);
+      if (password > 0) return before + i == 0 ? "secure" : "a password field took the keyboard, so typing stopped after " + at + " characters";
       if (password < 0) return Untold + ", so typing stopped after " + at + " characters";
       if (spent > 30000) return "the app takes too long to say what has the keyboard, so typing stopped after " + at + " characters";
       // Never into another app, nor what it puts in front: the last look before the key. To a browser's window it is
       // addressed, so that nothing that comes up after this look can take it.
-      if (!Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
-      if (direct && (to == IntPtr.Zero || KeyFocus() != to)) return i == 0 ? "background" : "the keyboard left its window after " + at + " characters, so typing stopped";
+      if (!Ours(pid)) return before + i == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
+      if (direct && (to == IntPtr.Zero || KeyFocus() != to)) return before + i == 0 ? "background" : "the keyboard left its window after " + at + " characters, so typing stopped";
       if (!(direct ? TypeTo(to, text[i]) : TypeOne(text[i]))) return "the key events could not be made";
-      Sent = i + 1;
+      Sent = before + i + 1;
       Caught(taker);
       var box = KeyFocus();
       if (box != IntPtr.Zero && box != taker && GetWindowThreadProcessId(box, out owner) != takerThread) Caught(box);
       System.Threading.Thread.Sleep(3);
     }
     return null;
+  }
+
+  /// Whether a line reached the field with some of its letters missing: what came in is the line with letters left out.
+  /// Anything else (its own spelling, a suggestion put behind it, nothing to be read) is no sign of that.
+  static bool Lacks(string had, string has, string line) {
+    int p = 0, q = 0;
+    while (p < had.Length && p < has.Length && had[p] == has[p]) p++;
+    while (q < had.Length - p && q < has.Length - p && had[had.Length - 1 - q] == has[has.Length - 1 - q]) q++;
+    string came = has.Substring(p, has.Length - q - p).Replace((char)160, ' ').Trim(), want = line.Trim();
+    if (came.Length == 0 || came.Length >= want.Length || p + q < had.Length) return false;
+    int j = 0;
+    foreach (char ch in want) if (j < came.Length && char.ToLowerInvariant(came[j]) == char.ToLowerInvariant(ch)) j++;
+    return j == came.Length;
+  }
+
+  /// A line that ends in Return, typed as keys: Return runs a command or sends a message, so it is pressed only once the line
+  /// is seen in the field, at most 1 s. A key can be lost ("--template eact" was run for "react", CI 52599901405). A field
+  /// that shows nothing of it cannot say, and gets its Return after 0.3 s, as does one that wrote the line its own way.
+  static string KeyedLine(int pid, IntPtr taker, string text, AutomationElement field, string had) {
+    string line = text.TrimEnd((char)10);
+    if (had == null || line.Length < 2 || line.Length == text.Length || line.IndexOf((char)10) >= 0) return Keyed(pid, taker, text, 0);
+    string error = Keyed(pid, taker, line, 0);
+    if (error != null) return error;
+    var clock = Stopwatch.StartNew();
+    while (true) {
+      bool s;
+      string has = FieldText(field, out s);
+      if (has == null || (has != had && has.Replace((char)160, ' ').IndexOf(line, StringComparison.OrdinalIgnoreCase) >= 0)) break;
+      bool lacks = Lacks(had, has, line);
+      if (clock.ElapsedMilliseconds > (lacks ? 1000 : 300)) {
+        if (lacks) return "the line did not all arrive in the field, so Return was not pressed";
+        break;
+      }
+      System.Threading.Thread.Sleep(20);
+    }
+    return Keyed(pid, taker, text.Substring(line.Length), line.Length);
   }
 
   /// How many characters of the text went in, for the answer when it did not all.
@@ -2269,7 +2305,7 @@ const PS_UI_POINTER_CS = String.raw`
       int kind = EditKind(box);
       // A line break in a one-line box is the Return key (it may answer a dialog): that is typed as keys, as before.
       if (kind != 0 && text.IndexOf((char)10) >= 0 && (GetWindowLong(box, -16) & 0x4) == 0) kind = 0; // ES_MULTILINE
-      string error = kind != 0 ? Insert(pid, box, kind, text) : Keyed(pid, taker, text);
+      string error = kind != 0 ? Insert(pid, box, kind, text) : KeyedLine(pid, taker, text, now, had);
       if (error != null) return Sent == 0 ? Answer("error", error) : Answer("error", error, "typed", Sent, "of", text.Length);
       string has = had == null ? null : SettledText(now, had);
       return Answer("ok", true, "via", kind != 0 ? "message" : "keys", "before", had, "after", has, "at", spot, "settable", settable);

@@ -1,0 +1,78 @@
+// Lines typed by FriedLiver into VS Code's terminal on a real Windows desktop, and what the shell then ran. A recorded demo
+// failed because one letter was lost and Return pressed all the same ("--template eact", CI 52599901405). What counts is what
+// the shell wrote to a file, not what the field or FriedLiver says.
+//
+// Gated by FRIEDLIVER_TERMINAL (demo.yml "terminal"): it opens VS Code with a profile of its own and closes that.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { SystemCall } from '../src/bridge/protocol';
+import { SystemControl } from '../src/host/system';
+
+const ON = !!process.env.FRIEDLIVER_TERMINAL && process.platform === 'win32';
+const LINES = 40;
+const signal = new AbortController().signal;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe.runIf(ON)('typing into a real terminal', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-terminal-'));
+  const work = path.join(dir, 'work');
+  const out = path.join(work, 'out.txt');
+  let sys: SystemControl;
+  let code: ChildProcess | undefined;
+  const act = async (call: SystemCall) => (await sys.prepare(call)).run(signal);
+  const ran = () => (existsSync(out) ? readFileSync(out, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean) : []);
+  async function until(ok: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
+    for (const end = Date.now() + ms; ; await sleep(100)) {
+      if (await ok()) return true;
+      if (Date.now() >= end) return false;
+    }
+  }
+
+  beforeAll(async () => {
+    const user = path.join(dir, 'profile', 'User');
+    mkdirSync(user, { recursive: true });
+    mkdirSync(work);
+    writeFileSync(path.join(user, 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'workbench.secondarySideBar.defaultVisibility': 'hidden', 'update.mode': 'none', 'telemetry.telemetryLevel': 'off' }));
+    const exe = [path.join(process.env.ProgramFiles ?? '', 'Microsoft VS Code', 'Code.exe'), path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe')].find((f) => existsSync(f));
+    if (!exe) throw new Error('VS Code is not installed here');
+    sys = new SystemControl({ home: os.homedir(), shotsBase: dir });
+    sys.warm();
+    code = spawn(exe, ['--user-data-dir', path.join(dir, 'profile'), '--extensions-dir', path.join(dir, 'extensions'), '--skip-welcome', '--skip-release-notes', work], { stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined } });
+    if (!(await until(async () => (await sys.running(signal)).windows.some((w) => /^code$/i.test(w.app) && /work/.test(w.title)), 90_000))) throw new Error('VS Code showed no window');
+    await sleep(4000);
+    await act({ tool: 'system_focus', app: 'Code' });
+    await act({ tool: 'system_ui_keys', app: 'Code', keys: 'ctrl+`' });
+    await sleep(8000);
+  }, 180_000);
+
+  afterAll(async () => {
+    code?.kill();
+    await sys?.dispose();
+  });
+
+  it(`${LINES} lines: the shell runs each as it was typed`, async () => {
+    const words = ['template', 'react', 'counter', 'install', 'letters', 'arrive', 'better', 'command', 'interactive', 'latest'];
+    const wrong: string[] = [];
+    const held: string[] = [];
+    let ms = 0;
+    for (let n = 0; n < LINES; n++) {
+      const line = `${n} ${Array.from({ length: 6 }, (_, i) => words[(n * 7 + i * 3) % words.length]).join(' ')}`;
+      const before = ran().length;
+      const t = performance.now();
+      const said = await act({ tool: 'system_ui_type', app: 'Code', text: `'${line}' >> out.txt\n` }).catch((err: unknown) => String(err));
+      ms += performance.now() - t;
+      await until(() => ran().length > before, 5000);
+      const got = ran().slice(before);
+      if (got.length === 1 && got[0] === line) continue;
+      (got.length || !/Return was not pressed/.test(said) ? wrong : held).push(`${line} -> ${JSON.stringify(got)}: ${said.split('\n')[0].slice(0, 300)}`);
+      await act({ tool: 'system_ui_keys', app: 'Code', keys: 'escape' }).catch(() => undefined);
+      await sleep(500);
+    }
+    console.log(`${LINES} lines, ${Math.round(ms / LINES)} ms each: ${LINES - wrong.length - held.length} right, ${held.length} held back before Return, ${wrong.length} wrong\n${[...held, ...wrong].join('\n')}`);
+    expect(wrong).toEqual([]);
+    expect(held).toEqual([]);
+  }, 600_000);
+});
