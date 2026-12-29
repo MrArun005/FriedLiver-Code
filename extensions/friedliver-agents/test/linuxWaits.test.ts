@@ -371,3 +371,39 @@ describe.runIf(python)('a wait with nothing said of what it is for', () => {
     expect(waited({ only: true, window: "(5, 'Page') if t < 0.2 else (6, 'Save As')", picture: "['page'] if t < 0.2 else ['save as']" }).ended).toBe(true);
   });
 });
+
+/** `pointer_act` with xdotool stood in for: the pointer is told to be there from the `there`th look on. */
+const clicked = (action: string, there: number, watched: boolean) =>
+  py(`
+import types
+ran, looks, paused = [], {'n': 0}, []
+def x(*a, **k):
+    out = ''
+    if a[1] == 'getmouselocation':
+        looks['n'] += 1
+        out = 'x:7 y:9 screen:0 window:1' if looks['n'] >= ${there} else 'x:1 y:1 screen:0 window:1'
+    else:
+        ran.append(a[1])
+    return types.SimpleNamespace(returncode=0, stdout=out)
+h.x = x
+real = time.sleep
+h.time = types.SimpleNamespace(sleep=lambda s: (paused.append(s), real(s)), monotonic=time.monotonic, time=time.time)
+ok = h.pointer_act('${action}', (7, 9), (7, 9), 0, 1, [], watched=${watched ? 'True' : 'False'})
+print(json.dumps({'ok': bool(ok), 'ran': ran, 'fixed': [p for p in paused if p >= 0.05]}))
+`) as { ok: boolean; ran: string[]; fixed: number[] };
+
+describe.skipIf(!python)('a click by the pointer', () => {
+  it('goes as soon as the pointer is there, with no fixed pause where the caller looks for what it did', () => {
+    expect(clicked('click', 1, true)).toEqual({ ok: true, ran: ['mousemove', 'click'], fixed: [] });
+    expect(clicked('click', 3, true)).toEqual({ ok: true, ran: ['mousemove', 'click'], fixed: [] });
+  });
+
+  it('is not made when the pointer never gets there (the person moved it)', () => {
+    expect(clicked('click', 9999, true)).toMatchObject({ ok: false, ran: ['mousemove'] });
+  });
+
+  it('keeps its pauses where nobody looks afterwards, and for a scroll', () => {
+    expect(clicked('click', 1, false).fixed).toEqual([0.06]);
+    expect(clicked('scroll', 1, true).fixed).toEqual([0.06, 0.06]);
+  });
+});

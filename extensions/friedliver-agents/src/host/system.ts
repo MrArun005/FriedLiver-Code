@@ -5471,6 +5471,19 @@ export class SystemControl {
   }
 
 
+  /** Whether an app's window comes to read otherwise than `before` (the keyboard's place aside) by `until`: one quick read a look. */
+  private async changesLate(app: RunningApp, before: { title: string; nodes: UiNode[] }, until: number, signal: AbortSignal): Promise<boolean> {
+    while (!signal.aborted) {
+      const left = until - Date.now();
+      if (left <= 0) return false;
+      await new Promise((r) => setTimeout(r, Math.min(LATE_LOOK_MS, left)));
+      const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+      const now = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
+      if (now.nodes.length && !sameWindow(unfocused(before), unfocused(now))) return true;
+    }
+    return false;
+  }
+
   /** The action, a moment for the window to settle, then the window read again; the action stands even if that read fails. */
   private thenRead(app: RunningApp, action: (signal: AbortSignal) => Promise<string>): NonNullable<Prepared['thenRead']> {
     return {
@@ -5481,18 +5494,28 @@ export class SystemControl {
         // The keys and clicks are done: another task may have the screen while this one reads the window (CI 50149793193:
         // a ⌘N held the screen 2 s, most of it this read, while a flight search just asked for waited).
         screenFree?.();
-        // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
-        await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
+        const acted = Date.now();
+        // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait. None on
+        // Linux: a window that did not change is looked at again there (below), so the pause only made quick steps slow.
+        const looksAgain = this.platform === 'linux' && this.deps.uiSettleMs === undefined;
+        if (!looksAgain) await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
         const before = this.seen.get(app.pid);
         const was = this.windowsOf.get(app.pid);
         try {
           let closed = '';
-          const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true).catch((err: unknown) => {
+          let now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true).catch((err: unknown) => {
             // The step closed its own window (Return in a Save box): that is what it did, and the app's next one is read.
             if (!(err instanceof WindowGone)) throw err;
             closed = ` The window it was in${was?.title ? ` (${quote(was.title)})` : ''} closed.`;
             return this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
           });
+          // Nothing but the keyboard's place changed yet: a slow app may still be at it. Peeked at until it has, for at most
+          // LATE_MS after the step; only then read whole again, and told against the window as it was before the step.
+          const first = this.seen.get(app.pid);
+          if (looksAgain && !closed && before && first?.nodes.length && sameWindow(unfocused(before), unfocused(first)) && (await this.changesLate(app, before, acted + LATE_MS, signal))) {
+            this.seen.set(app.pid, before);
+            now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
+          }
           const after = this.seen.get(app.pid);
           // Nothing in the window changed: the action is not reported as done.
           const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? (this.drewLast.get(app.pid) ? onlyDrew(said, app.name) : notConfirmed(said, app.name)) : said;
@@ -7838,6 +7861,12 @@ const OPENED_PAUSE_MS = 300;
 
 /** How long the helper may keep reading a window after an action until it holds still. */
 const SETTLE_MS = 1500;
+/** Linux: how long after a step a window that has not changed is still looked at again, before it is said that nothing did. */
+const LATE_MS = 600;
+/** Between two of those looks. */
+const LATE_LOOK_MS = 60;
+/** A window as read, without which control has the keyboard: a press moves that at once, whatever else it does later. */
+const unfocused = <T extends { nodes: UiNode[] }>(w: T): T => ({ ...w, nodes: w.nodes.map(({ focused: _, ...n }) => n) });
 
 /**
  * How long system_open waits between looks for what it opened: 100 ms for the first 2 s, when a window or a page's
