@@ -10,6 +10,7 @@ import { PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS,
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
+import { TABLE_ACTIONS, TABLE_OPS } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
@@ -522,6 +523,27 @@ function systemTools() {
         "Switches one of the computer's settings on or off in one step, without opening the Settings app: `dark_mode` (off is the light look), or `file_extensions` (Windows: whether File Explorer shows endings like .pdf). The answer says what the computer reports afterwards. For any other setting use the Settings app." +
         ASKS,
       inputSchema: schema({ name: { type: 'string', enum: [...SETTING_NAMES] }, on: { type: 'boolean' } }, ['name', 'on']),
+    },
+    {
+      name: 'system_table',
+      title: 'Spreadsheet files',
+      description:
+        "Works on a spreadsheet file (.csv or .tsv) directly and does the sums exactly: never add numbers up yourself. `sort` the rows by `column` (`order` up: A to Z, smallest or oldest first; down: the other way), `total` adds a Total row at the bottom (`column`: which to add up), `add_column` adds the column `column` worked out as `left` `op` `right` (two columns; times, plus or minus), `sums` only tells the sum of `column`, for each value of the column `by` when given, with the highest. " +
+        'The first row holds the column names and stays on top; a Total row stays at the bottom, so sort and add columns first, then total. The file as it was goes to the Recycle Bin or Trash.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          action: { type: 'string', enum: [...TABLE_ACTIONS] },
+          path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file: an absolute path.' },
+          column: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: "A column's name, as in the first row. add_column: the new name." },
+          order: { type: 'string', enum: ['up', 'down'] },
+          by: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'sums: one sum for each value of this column.' },
+          left: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'add_column: the first column.' },
+          op: { type: 'string', enum: [...TABLE_OPS] },
+          right: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'add_column: the second column.' },
+        },
+        ['action', 'path'],
+      ),
     },
   ];
 }

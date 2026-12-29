@@ -1770,6 +1770,11 @@
               "type": "boolean",
               "default": true,
               "description": "Switch dark mode and, on Windows, file extensions on or off in one step"
+            },
+            "system_table": {
+              "type": "boolean",
+              "default": true,
+              "description": "Sort, total and add up .csv and .tsv files directly (asked first; the file as it was goes to the Recycle Bin or Trash)"
             }
           },
           "additionalProperties": false,
@@ -1794,7 +1799,8 @@
             "system_window": true,
             "system_ui_say": true,
             "system_files": true,
-            "system_setting": true
+            "system_setting": true,
+            "system_table": true
           },
           "tags": [
             "friedliver:mac-windows-only"

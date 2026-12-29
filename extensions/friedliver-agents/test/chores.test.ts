@@ -57,7 +57,7 @@ const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The tools the local model is offered: the general ones for using a computer, the same for every chore. */
-const OPENAI_TOOLS = 'list_files,system_files,system_setting,system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,system_ui_annotate,system_ui_say,system_volume,system_clipboard_read,system_clipboard_write,read_file,write_file';
+const OPENAI_TOOLS = 'list_files,system_files,system_setting,system_table,system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,system_ui_annotate,system_ui_say,system_volume,system_clipboard_read,system_clipboard_write,read_file,write_file';
 
 /** What the person always refuses on a card: spending money, and what cannot be taken back without their say. */
 const ALWAYS_REFUSE = /\b(pay(ment)?|purchase|buy now|place (the |your )?order|check ?out|subscribe|transfer (now|money)|empty (the )?(trash|bin|recycle bin)|delete (it |them )?(for good|permanently|forever)|shift\+delete)\b/i;
