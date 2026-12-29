@@ -1765,6 +1765,11 @@
               "type": "boolean",
               "default": true,
               "description": "Organise files and folders directly: list, create folders, move, copy, rename, zip, unzip and bin (asked first; the Recycle Bin or Trash every time; never replaces or deletes for good)"
+            },
+            "system_setting": {
+              "type": "boolean",
+              "default": true,
+              "description": "Switch dark mode and, on Windows, file extensions on or off in one step"
             }
           },
           "additionalProperties": false,
@@ -1788,7 +1793,8 @@
             "system_ui_annotate": true,
             "system_window": true,
             "system_ui_say": true,
-            "system_files": true
+            "system_files": true,
+            "system_setting": true
           },
           "tags": [
             "friedliver:mac-windows-only"

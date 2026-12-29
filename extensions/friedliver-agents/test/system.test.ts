@@ -72,6 +72,8 @@ describe('system tool arguments (parseCall)', () => {
     expect(ok('system_volume', { action: 'up' })).toEqual({ tool: 'system_volume', action: 'up' });
     expect(ok('system_volume', { action: 'down', level: 3 })).toBeNull();
     expect(ok('system_volume', { action: 'louder' })).toBeNull();
+    expect(ok('system_setting', { name: 'dark_mode', on: true })).toEqual({ tool: 'system_setting', name: 'dark_mode', on: true });
+    for (const bad of [{ name: 'firewall', on: false }, { name: 'dark_mode', on: 'yes' }, { name: 'dark_mode' }]) expect(ok('system_setting', bad)).toBeNull();
     for (const window of [0, -3, 1.5, 2 ** 31, '12']) {
       expect(ok('system_screenshot_window', { window })).toBeNull();
       expect(ok('system_focus', { window })).toBeNull();

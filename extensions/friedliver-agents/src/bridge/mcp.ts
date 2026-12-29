@@ -6,7 +6,7 @@
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
-import { PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
@@ -514,6 +514,14 @@ function systemTools() {
         },
         ['action'],
       ),
+    },
+    {
+      name: 'system_setting',
+      title: 'Change a setting',
+      description:
+        "Switches one of the computer's settings on or off in one step, without opening the Settings app: `dark_mode` (off is the light look), or `file_extensions` (Windows: whether File Explorer shows endings like .pdf). The answer says what the computer reports afterwards. For any other setting use the Settings app." +
+        ASKS,
+      inputSchema: schema({ name: { type: 'string', enum: [...SETTING_NAMES] }, on: { type: 'boolean' } }, ['name', 'on']),
     },
   ];
 }

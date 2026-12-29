@@ -2238,6 +2238,33 @@ public static class FlBin {
 }
 '@
 [FlBin]::Put($file)`;
+/** Dark mode or File Explorer's file extensions, told to the running apps, and what the computer holds afterwards. */
+const PS_SETTING = String.raw`if (-not ('FlSetting' -as [type])) {
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class FlSetting {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr r);
+  [DllImport("shell32.dll")] static extern void SHChangeNotify(int e, uint flags, IntPtr a, IntPtr b);
+  public static void Tell(string what) { IntPtr r; SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, what, 2, 100, out r); }
+  public static void Associations() { SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+}
+$off = if ([bool]$d.on) { 0 } else { 1 }
+if ([string]$d.name -eq 'dark_mode') {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+  if (-not (Test-Path $k)) { [void](New-Item -Path $k -Force) }
+  foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty -Path $k -Name $n -Value $off -Type DWord }
+  [FlSetting]::Tell('ImmersiveColorSet')
+  $now = (Get-ItemProperty -Path $k).AppsUseLightTheme -eq 0
+} else {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+  Set-ItemProperty -Path $k -Name 'HideFileExt' -Value $off -Type DWord
+  [FlSetting]::Associations()
+  [FlSetting]::Tell('ShellState')
+  $now = (Get-ItemProperty -Path $k).HideFileExt -eq 0
+}
+@{ on = [bool]$now } | ConvertTo-Json -Compress`;
 const PS_OPEN_URL = String.raw`Start-Process -FilePath ([string]$d.url)`;
 
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
@@ -2267,6 +2294,7 @@ const UI_CALLS = {
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
   hosted: PS_HOSTED,
+  setting: PS_SETTING,
   /** Its class is compiled on the first use, not when the host starts: most sessions never need it. */
   volume: `if (-not ('FlAudio' -as [type])) {\n${PS_VOLUME_TYPE}}\n${String.raw`$v = [FlAudio]::Do([string]$d.action, [int]$d.level)
 if ($v -eq 'none') { throw 'This computer has no sound output.' }
@@ -2328,6 +2356,7 @@ public static class FlFlash {
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
   openPath: PS_OPEN_PATH,
   trash: PS_TRASH,
+  setting: PS_SETTING,
   /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
   startApps: PS_START_APPS,
   /** One of those by its AppID (checked here and before), as Start opens it. */
@@ -2725,7 +2754,7 @@ const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
-export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files']);
+export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files', 'system_setting']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
@@ -3843,6 +3872,22 @@ export class SystemControl {
         });
       case 'system_window':
         return this.prepareWindow(call);
+      case 'system_setting': {
+        const what = call.name === 'dark_mode' ? (call.on ? 'dark mode' : 'the light look') : `file extensions ${call.on ? 'shown' : 'hidden'}`;
+        if (call.name === 'file_extensions' && p !== 'win') throw new Error(p === 'mac' ? 'On the Mac this is in Finder: Settings, Advanced, "Show all filename extensions".' : 'File managers here always show file extensions.');
+        return done('', `Switch to ${what}`, `Switch to ${what}`, async (signal) => {
+          let on: boolean;
+          if (p === 'linux') {
+            await this.checked({ file: '/usr/bin/gsettings', args: ['set', 'org.gnome.desktop.interface', 'color-scheme', call.on ? 'prefer-dark' : 'default'] }, signal);
+            on = (await this.checked({ file: '/usr/bin/gsettings', args: ['get', 'org.gnome.desktop.interface', 'color-scheme'] }, signal)).stdout.includes('dark');
+          } else {
+            const exec = p === 'mac' ? jxa(`const look = Application('System Events').appearancePreferences; look.darkMode = d.on; JSON.stringify({ on: look.darkMode() })`, { on: call.on }) : this.hostable('setting', { name: call.name, on: call.on }, 20_000);
+            on = (JSON.parse((await this.checked(exec, signal)).stdout.trim()) as { on: boolean }).on;
+          }
+          if (on !== call.on) throw new Error(`The computer did not take it: it still reports ${call.name === 'dark_mode' ? (on ? 'dark mode' : 'the light look') : `file extensions ${on ? 'shown' : 'hidden'}`}.`);
+          return `Done: the computer now reports ${what}.`;
+        });
+      }
       case 'system_files':
         return { tool, ...(await planFiles(call, { platform: p, home: this.deps.home, documents: OPEN_EXTENSIONS, trash: (file, signal) => this.trash(file, signal), sensitive: (real, access) => isSensitive(real, this.deps.home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], access) })) };
       case 'system_ui_say': {

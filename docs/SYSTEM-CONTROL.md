@@ -37,6 +37,7 @@ Windows control".
 | `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; on by default, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 | `system_files` | Files and folders directly: `list`, `create_folder`, `move`, `copy`, `rename`, `zip`, `unzip`, `trash` (up to 100 at once). Never replaces a file, never deletes for good, follows no links, stays out of system folders, settings, keys and dot folders. Asked first; in Do it only the bin asks; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
+| `system_setting` | One setting on or off, read back afterwards: `dark_mode`, `file_extensions` (Windows) | System Events' appearance (asks for Automation once) | The user's own registry values, and the running apps told |
 
 No brightness: neither OS has a built-in way without extra programs.
 

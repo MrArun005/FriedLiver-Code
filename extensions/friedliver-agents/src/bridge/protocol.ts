@@ -7,7 +7,7 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
-import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
+import { SETTING_NAMES, type SettingName, SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
 import { parseSay, type SayCall } from '../shared/say';
@@ -80,6 +80,7 @@ export type SystemCall =
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | { tool: 'system_window'; app: string; action: WindowAction }
   | FilesCall
+  | { tool: 'system_setting'; name: SettingName; on: boolean }
   | PointerCall
   | ScreenPointerCall
   | PointerHereCall
@@ -317,6 +318,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return parseSay(a);
     case 'system_files':
       return parseFiles(a, name);
+    case 'system_setting':
+      return (SETTING_NAMES as readonly unknown[]).includes(a.name) && typeof a.on === 'boolean' && only(a, ['name', 'on']) ? { tool, name: a.name as SettingName, on: a.on } : null;
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;

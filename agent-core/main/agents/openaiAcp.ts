@@ -268,7 +268,7 @@ const COMPUTER = [
   '3. Read a window (system_ui_read) before acting in it, and act only on what it shows.',
   '4. After each step, check that it did what you meant (read again) before the next one, and say plainly what did not work.',
   '5. Before you answer that you are done, go over every request the user made in this conversation, including ones that arrived while you worked, and do what is left.',
-  '6. Files and folders (find, move, copy, rename, zip, bin): use system_files, and list the folder first; do not click in a file manager for that.',
+  '6. Files and folders (find, move, copy, rename, zip, bin): use system_files, and list the folder first; do not click in a file manager for that. Dark or light look and file extensions: system_setting.',
   '7. Do not describe the next step: call its tool. In a form, fill every field you already know in one answer, one call for each field.',
 ].join(' ');
 

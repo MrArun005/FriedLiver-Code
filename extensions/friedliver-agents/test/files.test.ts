@@ -101,6 +101,16 @@ describe('files and folders changed directly', () => {
   }, 60_000);
 });
 
+// On CI's own Windows machine only: it changes that computer's settings, and puts them back.
+it.runIf(!!process.env.CI && platform === 'win')('dark mode and file extensions really switch, both ways', async () => {
+  const sys = new SystemControl({ home: os.homedir(), shotsBase: home });
+  const set = async (name: 'dark_mode' | 'file_extensions', on: boolean) => (await sys.prepare({ tool: 'system_setting', name, on })).run(signal);
+  expect(await set('dark_mode', true)).toBe('Done: the computer now reports dark mode.');
+  expect(await set('dark_mode', false)).toBe('Done: the computer now reports the light look.');
+  expect(await set('file_extensions', true)).toBe('Done: the computer now reports file extensions shown.');
+  expect(await set('file_extensions', false)).toBe('Done: the computer now reports file extensions hidden.');
+}, 120_000);
+
 describe('zips', () => {
   it('a folder zipped beside itself comes out the same, ü and empty folders too', async () => {
     put('trip/día 1.txt', 'x'.repeat(5000));
