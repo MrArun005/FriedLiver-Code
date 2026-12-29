@@ -5559,7 +5559,8 @@ export class SystemControl {
     let now: { title: string; nodes: UiNode[] };
     try {
       // A command may write for minutes: that the window changed is all there is to see, and it is not held still for.
-      if (ran && was && !check) {
+      if (ran && !was) return plainly;
+      if (ran && was) {
         const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
         const soon = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
         if (soon.nodes.length && !sameWindow(unfocused(was), unfocused(soon))) {
@@ -8195,12 +8196,14 @@ export class SystemControl {
           return said;
         }
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        const result = await this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
+        // What a console shows after a command is no document that holds what was typed.
+        const ranLine = !!ran && /[\r\n]$/.test(call.text);
+        const result = await this.effect(app, did, signal, said, !ranLine && (blank || unread || redo) ? (nodes) => {
           // The window's read of it says as little.
           const why = back.hidden && allEmpty(nodes) ? undefined : own(nodes);
           if (why) hooks?.failed?.(`${did} ${why}`);
           return why;
-        } : undefined, typed.drew === true, !!ran && /[\r\n]$/.test(call.text));
+        } : undefined, typed.drew === true, ranLine);
         // Neither the field nor the window's one document told whether it all arrived: the answer says so.
         return back.unread && !looked ? result.replace(did, () => `${did.slice(0, -1)}, not read back: ${back.unread}.`) : result;
       },
