@@ -31,6 +31,37 @@ describe('the instant grammar', () => {
     }
   });
 
+  it('knows what is the same in nearly every app: undo, copy, find, the top; and an app to switch to', () => {
+    const keys = (said: string, front: string, mac = false) => {
+      const cmd = matchInstant(said);
+      expect(cmd, said).not.toBeNull();
+      const made = instantCall(cmd!, front, undefined, mac)?.call;
+      return made && 'keys' in made ? made.keys : undefined;
+    };
+    const cases: [string, string, string][] = [
+      ['Undo.', 'ctrl+z', 'cmd+z'], ['redo', 'ctrl+y', 'cmd+shift+z'], ['Copy that.', 'ctrl+c', 'cmd+c'], ['paste it here please', 'ctrl+v', 'cmd+v'],
+      ['select all', 'ctrl+a', 'cmd+a'], ['open the find bar', 'ctrl+f', 'cmd+f'], ['scroll to the top', 'ctrl+home', 'cmd+up'], ['go to the bottom of the page', 'ctrl+end', 'cmd+down'],
+    ];
+    for (const [said, win, mac] of cases) {
+      expect(keys(said, 'notepad'), said).toBe(win);
+      expect(keys(said, 'TextEdit', true), said).toBe(mac);
+      expect(parseKeys(win), win).toBeDefined();
+      expect(parseKeys(mac), mac).toBeDefined();
+      // Ctrl+C in a terminal stops what runs in it: the agent's.
+      for (const t of ['WindowsTerminal', 'powershell', 'cmd', 'xterm', 'gnome-terminal-server', 'konsole', 'iTerm2', 'Warp']) expect(keys(said, t), `${said} in ${t}`).toBeUndefined();
+    }
+    expect(keys('copy', 'Code')).toBeUndefined();
+    expect(keys('copy', 'Code', true)).toBe('cmd+c');
+    expect(keys('undo', 'Code')).toBe('ctrl+z');
+    // Finder's Cmd+Up goes to the folder above.
+    expect(keys('scroll to the top', 'Finder', true)).toBeUndefined();
+    expect(instantCall(matchInstant('Switch to Google Chrome.')!, undefined)?.call).toEqual({ tool: 'system_focus', app: 'Google Chrome' });
+  });
+
+  it('leaves to the agent what only sounds like one of those', () => {
+    for (const t of ['undo that', 'undo everything you did', 'copy the title', 'copy this into Notepad', 'paste it in the email', 'select all the photos', 'find', 'find my report', 'go to the top story', 'switch to dark mode', 'switch to the other window', 'switch to my work account', 'switch to Gemini model', 'switch to Chrome and open Gmail']) expect(matchInstant(t), t).toBeNull();
+  });
+
   it('two sentences are one request, never one command', () => {
     // A Linux run: "Open Notes. Type hello." opened an app named "Notes Type Hello".
     for (const t of ['Open Notes. Type hello.', 'Open Notes. Type', 'Scroll down. Then summarize it.', 'Next tab! Close it.']) expect(matchInstant(t), t).toBeNull();
