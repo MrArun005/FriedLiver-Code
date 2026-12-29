@@ -9,7 +9,7 @@
 // (system_ui_point at: 'pointer', host/screen.ts); one that cannot be done is said, never handed to an agent, which
 // cannot see the pointer. ("Stop" is voice.ts's own and stops the agent.)
 import type { PointerHereAction, SystemCall } from '../bridge/protocol';
-import { isBrowserApp, parseKeys, type WindowAction } from './system';
+import { isBrowserApp, isDangerousApp, parseKeys, type WindowAction } from './system';
 
 /** The modifiers "press …" takes, as system_ui_keys names them (cmd is Ctrl on Windows there). */
 export type PressMod = 'cmd' | 'ctrl' | 'alt' | 'shift';
@@ -30,6 +30,12 @@ export type Instant =
   | { kind: 'window'; action: WindowAction }
   /** In a browser only: the same keys do other things elsewhere (F5 writes the time in Notepad and starts a debugger). */
   | { kind: 'browse'; go: 'back' | 'forward' | 'refresh' | 'new_tab' | 'reopen_tab' }
+  /** A few keys that mean the same in nearly every app; never in a terminal, where Ctrl+C stops what runs. */
+  | { kind: 'edit'; do: 'undo' | 'redo' | 'copy' | 'paste' | 'select_all' | 'find' }
+  /** The top or the end of what is in front. */
+  | { kind: 'ends'; to: 'top' | 'bottom' }
+  /** An app that runs already, brought to the front. */
+  | { kind: 'focus'; app: string }
   | { kind: 'again' }
   | { kind: 'more'; little: boolean }
   /** Where the person's pointer is: the app under it decides, not the app in front. */
@@ -183,6 +189,28 @@ function matchBrowse(said: string): Instant | null {
   return /^(?:reopen|open) (?:the )?(?:last )?closed tab$|^reopen (?:the |that )?(?:last )?tab$/.test(said) ? { kind: 'browse', go: 'reopen_tab' } : null;
 }
 
+/** "Undo", "copy that", "select all", "open the find bar": only said alone. "Undo that" may mean a whole task: the agent's. */
+const EDITS: readonly [RegExp, Extract<Instant, { kind: 'edit' }>['do']][] = [
+  [/^undo$/, 'undo'],
+  [/^redo$/, 'redo'],
+  [/^copy(?: (?:that|this|it))?$/, 'copy'],
+  [/^paste(?: (?:that|this|it))?(?: here)?$/, 'paste'],
+  [/^select (?:all|everything)$/, 'select_all'],
+  [/^(?:open |show )?(?:the )?find bar$|^(?:find|search) (?:on|in) (?:this|the) page$/, 'find'],
+];
+function matchEdit(said: string): Instant | null {
+  for (const [re, does] of EDITS) if (re.test(said)) return { kind: 'edit', do: does };
+  const m = /^(?:scroll|go|jump) (?:all the way )?(?:to the |back to the )?(top|bottom|very top|very bottom)(?: of (?:the|this) page)?$/.exec(said);
+  return m ? { kind: 'ends', to: m[1].endsWith('top') ? 'top' : 'bottom' } : null;
+}
+
+/** "Switch to Chrome": an app's name, never a mode, a tab, a theme or an account. */
+function matchFocus(said: string): Instant | null {
+  const app = /^switch (?:back )?to ([\p{L}\p{N}' ]{2,30})$/u.exec(said)?.[1].trim();
+  if (!app || app.split(' ').length > 3 || NOT_APPS.has(app.split(' ')[0]) || /\b(?:mode|tab|window|theme|account|user|profile|screen|desktop|view|page|chat|agent|model|dark|light|in|on|with|and|for|from)\b/.test(app)) return null;
+  return { kind: 'focus', app: app.replace(/\b\p{L}/gu, (c) => c.toUpperCase()) };
+}
+
 /** The command these words are, or null for anything else. */
 export function matchInstant(text: string): Instant | null {
   // On the words as said: what is typed keeps its case and punctuation, and a web address its dots.
@@ -194,7 +222,7 @@ export function matchInstant(text: string): Instant | null {
   if (/[.!?…]+\s+\S/.test(text.trim())) return null;
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim();
   if (!said || said.split(' ').length > 8) return null;
-  const own = matchVolume(said) ?? matchWindow(said) ?? matchBrowse(said);
+  const own = matchVolume(said) ?? matchWindow(said) ?? matchBrowse(said) ?? matchEdit(said) ?? matchFocus(said);
   if (own) return own;
   if (said.split(' ').length > 6) return null;
   let m = /^(?:scroll|page|go) (down|up)(?: (?:a (?:little|bit)|a little bit|slightly))?$/.exec(said);
@@ -225,6 +253,15 @@ export function matchInstant(text: string): Instant | null {
 
 /** What a browser takes for each: [Windows and Linux, Mac]. */
 const BROWSE_KEYS = { back: ['alt+left', 'cmd+['], forward: ['alt+right', 'cmd+]'], refresh: ['f5', 'cmd+r'], new_tab: ['ctrl+t', 'cmd+t'], reopen_tab: ['ctrl+shift+t', 'cmd+shift+t'] } as const;
+
+/** The same, in any app but a terminal. */
+const EDIT_KEYS = { undo: ['ctrl+z', 'cmd+z'], redo: ['ctrl+y', 'cmd+shift+z'], copy: ['ctrl+c', 'cmd+c'], paste: ['ctrl+v', 'cmd+v'], select_all: ['ctrl+a', 'cmd+a'], find: ['ctrl+f', 'cmd+f'] } as const;
+/** Terminals by name, besides system.ts isDangerousApp's. */
+const TERMINALS = /term(?:inal)?(?:\d|-|$)|konsole|kitty|alacritty|ghostty|wezterm|tilix|tabby|warp|\bfoot\b|\brio\b|guake|yakuake|putty|hyper/i;
+const runsCommands = (app: string): boolean => isDangerousApp(app) || TERMINALS.test(app);
+/** Editors with a terminal in them, by app or process name. */
+const HAS_TERMINAL = /^(?:code(?: - insiders)?|visual studio code|vscodium|codium|cursor|windsurf|antigravity|friedliver|zed|idea(?:64)?|pycharm(?:64)?|webstorm(?:64)?)(?:\.exe)?$/i;
+const ENDS_KEYS = { top: ['ctrl+home', 'cmd+up'], bottom: ['ctrl+end', 'cmd+down'] } as const;
 
 /** What the helper says of a window once it is where it was asked to be (system.ts windowWords), and how that is said aloud. */
 const PLACED: Readonly<Partial<Record<WindowAction, [RegExp, string]>>> = {
@@ -267,6 +304,7 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   if (cmd.kind === 'open') return { call: { tool: 'system_open', app: cmd.app }, did: cmd };
   if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url }, did: cmd };
   if (cmd.kind === 'volume') return { call: typeof cmd.to === 'number' ? { tool: 'system_volume', action: 'set', level: cmd.to } : { tool: 'system_volume', action: cmd.to }, did: cmd };
+  if (cmd.kind === 'focus') return { call: { tool: 'system_focus', app: cmd.app }, did: cmd };
   // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).
   if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };
   if (!front) return undefined;
@@ -275,6 +313,10 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   if (cmd.kind === 'zoom') return { call: { tool: 'system_ui_keys', app: front, keys: `${mac ? 'cmd' : 'ctrl'}+${cmd.dir === 'in' ? '=' : cmd.dir === 'out' ? '-' : '0'}` }, did: cmd };
   if (cmd.kind === 'window') return { call: { tool: 'system_window', app: front, action: cmd.action }, did: cmd };
   if (cmd.kind === 'browse') return isBrowserApp(front) ? { call: { tool: 'system_ui_keys', app: front, keys: BROWSE_KEYS[cmd.go][mac ? 1 : 0] }, did: cmd } : undefined;
+  // An editor's own terminal has the keyboard as often as its text: there Ctrl+C would stop what runs in it (Cmd+C does not).
+  if (cmd.kind === 'edit') return runsCommands(front) || (cmd.do === 'copy' && !mac && HAS_TERMINAL.test(front)) ? undefined : { call: { tool: 'system_ui_keys', app: front, keys: EDIT_KEYS[cmd.do][mac ? 1 : 0] }, did: cmd };
+  // In Finder Cmd+Up goes to the folder above, and Cmd+Down opens what is selected.
+  if (cmd.kind === 'ends') return runsCommands(front) || /^finder$/i.test(front) ? undefined : { call: { tool: 'system_ui_keys', app: front, keys: ENDS_KEYS[cmd.to][mac ? 1 : 0] }, did: cmd };
   if (cmd.kind === 'type') return { call: { tool: 'system_ui_type', app: front, text: cmd.text }, did: cmd };
   // system_ui_keys' "delete" is Backspace (the Mac's Delete key), "forwarddelete" is Windows' Delete.
   const key = cmd.key === 'backspace' ? 'delete' : cmd.key === 'delete' ? (mac ? 'delete' : 'forwarddelete') : cmd.key;

@@ -677,6 +677,9 @@ it on a Mac):
 |---|---|
 | "scroll down" / "scroll up" (… "a little") | `system_ui_keys` Page Down / Page Up (↓ / ↑) |
 | "next tab" / "previous tab" | `system_ui_keys` Ctrl+Tab / Ctrl+Shift+Tab |
+| "undo", "redo", "copy that", "paste it", "select all", "open the find bar" | `system_ui_keys` Ctrl+Z, Y, C, V, A, F (⌘ on the Mac; redo ⇧⌘Z). Never in a terminal, where Ctrl+C stops what runs; "copy" not in an editor with one |
+| "scroll to the top" / "go to the bottom" | `system_ui_keys` Ctrl+Home / Ctrl+End (⌘↑ / ⌘↓; not in Finder) |
+| "switch to Chrome" | `system_focus`, for an app that runs; else the agent |
 | "zoom in" / "zoom out" / "reset zoom" | `system_ui_keys` Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on a Mac) |
 | "press escape", "press control shift t" (a key from the list below, with or without modifiers) | `system_ui_keys` that combination |
 | "type hello world" (short text, see below) | `system_ui_type` that text where the keyboard focus is |
