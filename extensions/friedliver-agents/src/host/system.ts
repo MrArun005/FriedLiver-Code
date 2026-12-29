@@ -4581,7 +4581,17 @@ export class SystemControl {
       // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
       host = mac ? 'Spotlight' : (/app "([^"]+)"/.exec(opened)?.[1] ?? 'SearchHost');
       await pause(400);
-      await step({ tool: 'system_ui_type', app: host, text: name });
+      // The first time after the computer started, search can take seconds to come up: until then it "isn't running",
+      // which is said before anything is typed.
+      for (let i = 0; ; i++) {
+        try {
+          await step({ tool: 'system_ui_type', app: host, text: name });
+          break;
+        } catch (err) {
+          if (i >= 5 || signal.aborted || this.halted || !/ isn't running/.test(err instanceof Error ? err.message : '')) throw err;
+          await pause(700);
+        }
+      }
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
       let listed = false;
