@@ -1904,15 +1904,28 @@ const PS_UI_POINTER_CS = String.raw`
       System.Threading.Thread.Sleep(20);
     }
   }
+  /// In a terminal (xterm.js: VS Code's, and those on web pages) the key goes first and its character after it, each waited for.
+  /// A character that overtakes its key is dropped there, as one the key before had written: 38 of 40 lines lost a letter,
+  /// and none this way (CI 52606832127). A page is not typed into so: its key down would no longer say which letter it is.
+  static bool KeyFirst;
+  static bool Terminal(AutomationElement e) {
+    try { return e != null && (e.Current.ClassName ?? "").IndexOf("xterm", StringComparison.OrdinalIgnoreCase) >= 0; } catch (Exception) { return false; }
+  }
   /// One character to that very window. SendInput has no address: a password window that came up between the last look and
   /// the key took it (CI 51639666360 and later: 10 of 800 tries, within 0.35 ms). The character waits in the window's queue when the key
   /// down of an injected one (VK_PACKET) is sent, as after TranslateMessage: a page gets the same events, in the same order
   /// (CI 51642748500). The key down posted instead would add a stray character. Return has a key of its own.
   static bool TypeTo(IntPtr box, char ch) {
     if (ch == (char)10) return PostMessageW(box, 0x100, new IntPtr(0x0D), new IntPtr(0x1C0001)) && PostMessageW(box, 0x101, new IntPtr(0x0D), new IntPtr(unchecked((int)0xC01C0001)));
+    IntPtr r;
+    if (KeyFirst) {
+      SendMessageTimeout(box, 0x100, new IntPtr(0xE7), new IntPtr(1), 0x0002, 500, out r);
+      bool took = SendMessageTimeout(box, 0x102, new IntPtr(ch), new IntPtr(1), 0x0002, 500, out r) != IntPtr.Zero;
+      SendMessageTimeout(box, 0x101, new IntPtr(0xE7), new IntPtr(unchecked((int)0xC0000001)), 0x0002, 500, out r);
+      return took;
+    }
     if (!PostMessageW(box, 0x102, new IntPtr(ch), new IntPtr(1))) return false;
     // The character is on its way: whatever becomes of the other two, it is not typed a second time.
-    IntPtr r;
     SendMessageTimeout(box, 0x100, new IntPtr(0xE7), new IntPtr(1), 0x0002, 500, out r);
     SendMessageTimeout(box, 0x101, new IntPtr(0xE7), new IntPtr(unchecked((int)0xC0000001)), 0x0002, 500, out r);
     return true;
@@ -2303,6 +2316,7 @@ const PS_UI_POINTER_CS = String.raw`
       var taker = Handle(window);
       var box = KeyFocus();
       int kind = EditKind(box);
+      KeyFirst = Terminal(now);
       // A line break in a one-line box is the Return key (it may answer a dialog): that is typed as keys, as before.
       if (kind != 0 && text.IndexOf((char)10) >= 0 && (GetWindowLong(box, -16) & 0x4) == 0) kind = 0; // ES_MULTILINE
       string error = kind != 0 ? Insert(pid, box, kind, text) : KeyedLine(pid, taker, text, now, had);

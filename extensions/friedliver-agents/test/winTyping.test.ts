@@ -25,6 +25,7 @@ namespace System.Windows.Automation {
   public class AutomationElement {
     public static readonly object IsPasswordProperty = new object();
     public struct Info { public bool IsPassword; }
+    public class Now { public string ClassName = "xterm-helper-textarea"; } public Now Current = new Now();
     public Info Cached;
     /// By how many characters were typed: "password", "slow", "untold" or "flicker" from "From" on.
     public static AutomationElement FocusedElement { get {
@@ -53,7 +54,7 @@ public static class FlUi {
   static string FieldText(AutomationElement e, out bool s) { s = false; return Shows == "nothing" ? "" : Shows == "rewritten" ? "PS> 1,234" : "PS> " + Typed; }
   static void Caught(IntPtr h) { }
   static bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l) { Sends.Append("post " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); if (m == 0x102 || w.ToInt64() == 0x0D && m == 0x100) Typed.Append((char)w.ToInt64()); return true; }
-  static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
+  static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; if (m == 0x102) Typed.Append((char)w.ToInt64()); Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
 ${part('  static bool Chromium(', '  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")]')}
   /// By which way it went: to the window itself, or as input for whatever has the keyboard.
   public static string Way(string cls, uint owner, string text, int gone) {
@@ -62,6 +63,8 @@ ${part('  static bool Chromium(', '  [DllImport("user32.dll", CharSet = CharSet.
     Cls = "MozillaWindowClass"; Owner = 1; Gone = 9999;
     return got.Replace("\\r", "<cr>").Replace("\\n", "<lf>").Replace("\\u00e9", "<e9>");
   }
+  /// The same in a terminal: which of the two comes first.
+  public static string InTerminal() { KeyFirst = Terminal(new AutomationElement()); var got = Way("Chrome_WidgetWin_1", 1, "h\\n", 9999); KeyFirst = false; return got; }
   static int Sent;
 ${part('  const string Untold', '  public static string Keys(')}
 ${part('  static int PasswordNow()', '  /// How many characters of the text went in')}
@@ -83,7 +86,7 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
     Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
     Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
     Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0),
-    Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, "")
+    Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, ""), InTerminal()
   }; }
 }
 `;
@@ -140,6 +143,8 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       // No Return, and lines of a document: as before.
       'npm eact|9|',
       'a<lf>b<lf>|4|',
+      // A terminal drops a character that overtakes its key: there the key goes first, to the same window.
+      '|h<cr>|2||send 5 100 e7;send 5 102 68;send 5 101 e7;post 5 100 d;post 5 101 d;',
     ]);
   }, 120_000);
 });

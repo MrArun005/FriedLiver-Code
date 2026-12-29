@@ -66,15 +66,10 @@ jobs:
           path: ${{ runner.temp }}/demo-voices
           if-no-files-found: error
 
-  # Forty lines typed into VS Code's terminal, compared with what the shell ran (test/terminalTypingReal.test.ts). Beside the
-  # built way (each letter addressed to the window), the way before it (SendInput), so that a lost letter shows whose it is.
+  # Forty lines typed into VS Code's terminal, compared with what the shell ran (test/terminalTypingReal.test.ts).
   terminal:
     runs-on: windows-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [built, sendinput, packet, key-first]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,26 +82,6 @@ jobs:
       - name: VS Code
         shell: pwsh
         run: if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
-      - name: Another way of sending letters
-        if: matrix.way != 'built'
-        shell: bash
-        env:
-          WAY: ${{ matrix.way }}
-        run: |
-          node - <<'JS'
-          const fs = require('fs');
-          const f = 'extensions/friedliver-agents/src/host/system.ts';
-          const s = fs.readFileSync(f, 'utf8');
-          const post = 'if (!PostMessageW(box, 0x102, new IntPtr(ch), new IntPtr(1))) return false;';
-          const [from, to] = {
-            sendinput: ['bool direct = Addressee(pid) != IntPtr.Zero;', 'bool direct = false;'],
-            // The key down carries its character, as Windows' own does: one message, nothing to come between.
-            packet: [post, 'return PostMessageW(box, 0x100, new IntPtr(((long)ch << 16) | 0xE7), new IntPtr(1)) && PostMessageW(box, 0x101, new IntPtr(0xE7), new IntPtr(unchecked((int)0xC0000001)));'],
-            'key-first': [post, '{ IntPtr c; SendMessageTimeout(box, 0x100, new IntPtr(0xE7), new IntPtr(1), 0x0002, 500, out c); bool ok = SendMessageTimeout(box, 0x102, new IntPtr(ch), new IntPtr(1), 0x0002, 500, out c) != IntPtr.Zero; SendMessageTimeout(box, 0x101, new IntPtr(0xE7), new IntPtr(unchecked((int)0xC0000001)), 0x0002, 500, out c); return ok; }'],
-          }[process.env.WAY];
-          if (s.split(from).length !== 2) throw new Error('the typing code changed shape');
-          fs.writeFileSync(f, s.replace(from, to));
-          JS
       - name: Lines into a terminal
         working-directory: extensions/friedliver-agents
         shell: bash
