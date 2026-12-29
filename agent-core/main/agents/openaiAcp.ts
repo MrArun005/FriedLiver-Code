@@ -239,6 +239,9 @@ export function promises(content: string, tools: readonly string[] = []): boolea
   return /\b(?:I(?:'|’)ll|I will|I(?:'|’)m going to|I am going to|let(?:'|’)s|let me|we need to|I need to)\b(?!\s+(?:know|not\b))/i.test(content);
 }
 
+/** A path that is not there: a small model writes the drive its own way ("/c/D/work") and goes on guessing, so the folder is said as it is. */
+export const withFolder = (said: string, cwd: string): string => (/There is no file or folder at|Give an absolute path/.test(said) ? `${said} The project folder is exactly ${cwd}` : said);
+
 /** Tools that change nothing of the person's: after only these, nothing was saved, sent or moved. */
 const CHANGES_NOTHING = /^(?:system_(?:apps|open|focus|window|ui_read|ui_annotate|ui_say|notify|volume|screen\w*|clipboard_read)|read_file|list_files|read_\w+|list_\w+)$/;
 /** Tools that can save a file: writing it, or a key or a button in the app that has it. */
@@ -424,7 +427,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           return { text: `Saved ${file}.`, ok: true };
         }
         const r = (await s.mcp!.request('tools/call', { name, arguments: args }, abort.signal)) as { content?: { type: string; text?: string }[]; isError?: boolean };
-        return { text: (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') || '(no text)', ok: !r?.isError };
+        const said = (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') || '(no text)';
+        return { text: r?.isError ? withFolder(said, s.cwd) : said, ok: !r?.isError };
       };
 
       try {

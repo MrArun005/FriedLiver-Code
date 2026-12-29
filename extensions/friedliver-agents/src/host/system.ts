@@ -2480,6 +2480,9 @@ function linuxNotify(d: { title: string; body?: string }): Exec {
 // ---- What may be opened ----
 
 /** Documents, images and media: what an agent may open as a file. Programs, scripts, shortcuts, web pages and macro formats never. */
+/** A sum as a calculator's keyboard takes it: "÷", "×" and "−" are on its buttons, not among its keys. */
+export const calculatorKeys = (text: string): string => text.replace(/÷/g, '/').replace(/×/g, '*').replace(/−/g, '-');
+
 /** Apps that open files, never a folder. */
 const TAKES_NO_FOLDER = /^(?:notepad|wordpad|paint|textedit|preview|word|excel|powerpoint|microsoft (?:word|excel|powerpoint)|text editor|gedit)$/i;
 
@@ -5414,8 +5417,9 @@ export class SystemControl {
   }
 
   /** Text typed as keys into what has the keyboard focus in the app: for canvases and other places with no field to fill. */
-  private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
-    const app = await this.uiApp(call.app);
+  private async prepareType(asked: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
+    const app = await this.uiApp(asked.app);
+    const call = /^(?:win32calc|calc|calculator|calculatorapp|gnome-calculator)$/i.test(app.name) ? { ...asked, text: calculatorKeys(asked.text) } : asked;
     const pid = String(app.pid);
     const focused = async (signal: AbortSignal) => {
       const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown; dialog?: boolean }>(this.uiExec(['focused', pid]), app.name, call, signal);

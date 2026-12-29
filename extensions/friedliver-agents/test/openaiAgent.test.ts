@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fitHistory, listFiles, openAiAgent, promises, unfounded } from '@friedliver/main/agents/openaiAcp';
+import { fitHistory, listFiles, openAiAgent, promises, unfounded, withFolder } from '@friedliver/main/agents/openaiAcp';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -49,6 +49,11 @@ async function turn(answers: Answer[], checks = 1) {
 }
 
 const read = (path: string): Answer => ({ call: { name: 'read_file', args: { path } } });
+
+it('a path that is not there is answered with the project folder as it is written; other refusals are left alone', () => {
+  expect(withFolder('There is no file or folder at C:\\D/work.', 'D:\\work')).toBe('There is no file or folder at C:\\D/work. The project folder is exactly D:\\work');
+  expect(withFolder('The user did not allow this.', 'D:\\work')).toBe('The user did not allow this.');
+});
 
 describe('a model that says it did what no tool did', () => {
   it('is told so, and when it goes on saying it the person is told', async () => {
