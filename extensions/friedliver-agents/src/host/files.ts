@@ -85,6 +85,9 @@ async function place(asked: string, deps: FilesDeps): Promise<string> {
     base = up;
   }
   const real = path.join(await realpath(base), ...rest);
+  // "C:/Users/YourUsername/Desktop": a made-up person's folder is not made.
+  const homes = path.dirname(await realpath(deps.home).catch(() => deps.home));
+  if (rest.length && /^(?:users|home)$/i.test(path.basename(homes)) && path.relative(homes, path.dirname(path.join(real, ...rest.map(() => '..'), 'x'))) === '') throw new Error(`There is no person's folder at ${path.join(homes, rest[0])}. This person's own folder is ${deps.home}.`);
   if (deps.sensitive(real, 'write')) throw new Error(PRIVATE);
   return real;
 }
@@ -190,9 +193,13 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
     const [was, now] = [path.extname(from[0]).slice(1).toLowerCase(), path.extname(to).slice(1).toLowerCase()];
     if ((await stat(from[0])).isFile() && was !== now && !deps.documents.has(now)) throw new Error(now ? `FriedLiver does not turn a file into a .${now} file (it could run code). Keep .${was}.` : `Keep the file's ending: .${was}.`);
   } else if (action === 'move' || action === 'copy') {
-    const to = await folder(call.to!, deps);
+    // One file "to budget-backup.csv" is its new name, not a folder of that name.
+    const asked = await place(call.to!, deps);
+    const ending = path.extname(from[0]).toLowerCase();
+    const named = from.length === 1 && !!ending && path.extname(asked).toLowerCase() === ending && (await stat(from[0])).isFile() && !((await there(asked)) && (await stat(asked)).isDirectory());
+    const to = named ? path.dirname(asked) : await folder(call.to!, deps);
     for (const f of from) if (within(f, to)) throw new Error(`${to} is inside ${f}: it cannot go into itself.`);
-    pairs = from.map((f) => [f, path.join(to, path.basename(f))]);
+    pairs = from.map((f) => [f, named ? asked : path.join(to, path.basename(f))]);
     if (new Set(pairs.map(([, t]) => t.toLowerCase())).size !== pairs.length) throw new Error('Two of those have the same name: they cannot both go in one folder.');
   }
   if (pairs.length) {
@@ -202,7 +209,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
     return {
       target: `file:${where}${to === where ? '' : ` → ${to}`}`,
       text: pairs.map(([f, t]) => `${f} → ${t}`).join('\n'),
-      summary: action === 'rename' ? `Rename ${path.basename(from[0])} to ${path.basename(pairs[0][1])}` : `${verb} ${names(from)} to ${to}`,
+      summary: pairs.length === 1 && action !== 'rename' && path.basename(pairs[0][1]) !== path.basename(from[0]) ? `${verb} ${path.basename(from[0])} to ${pairs[0][1]}` : action === 'rename' ? `Rename ${path.basename(from[0])} to ${path.basename(pairs[0][1])}` : `${verb} ${names(from)} to ${to}`,
       run: async (signal) => {
         await mkdir(to, { recursive: true });
         const dest = new Map(pairs);
@@ -210,7 +217,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
           const t = dest.get(f)!;
           await free(f, t);
           await (action === 'copy' ? copy(f, t) : move(f, t));
-        }, action === 'rename' ? `Renamed to ${path.basename(pairs[0][1])}` : `${action === 'move' ? 'Moved' : 'Copied'} to ${to}`);
+        }, action === 'rename' ? `Renamed to ${path.basename(pairs[0][1])}` : `${action === 'move' ? 'Moved' : 'Copied'} to ${pairs.length === 1 ? pairs[0][1] : to}`);
       },
     };
   }

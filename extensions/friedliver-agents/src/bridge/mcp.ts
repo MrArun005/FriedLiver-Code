@@ -502,7 +502,7 @@ function systemTools() {
       name: 'system_files',
       title: 'Files and folders',
       description:
-        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `move` or `copy` files into the folder `to` (made when it is not there), `rename` one to the name `to`, " +
+        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
         '`zip` files or a folder (`to`: the zip to make; beside them by default), `unzip` one (`to`: the folder), `trash` to the Recycle Bin or Trash (asked every time). ' +
         `Several files at once in \`paths\`, up to ${FILES_MAX}. It never replaces a file that is there, never deletes for good, and does not touch system folders, settings or keys.` +
         ASKS,

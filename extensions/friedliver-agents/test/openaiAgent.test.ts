@@ -8,6 +8,7 @@ import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fitHistory, listFiles, openAiAgent, promises, unfounded, withFolder } from '@friedliver/main/agents/openaiAcp';
+import { foldersNamed, meant, notMeant } from '@friedliver/main/agents/openaiPaths';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -33,6 +34,7 @@ async function turn(answers: Answer[], checks = 1) {
   const toClient = new TransformStream<Uint8Array, Uint8Array>();
   const served = openAiAgent({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, model: 'stand-in', maxSteps: 20, maxTokens: 100, rpm: 0, contextChars: 40_000, checks }).connect(acp.ndJsonStream(toClient.writable, toAgent.readable));
   const reads: string[] = [];
+  const writes: string[] = [];
   const conn = acp
     .client({ name: 'test' })
     .onNotification(acp.methods.client.session.update, ({ params }) => {
@@ -40,12 +42,13 @@ async function turn(answers: Answer[], checks = 1) {
       if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text') said += u.content.text;
     })
     .onRequest(acp.methods.client.fs.readTextFile, ({ params }) => (reads.push(params.path), { content: 'text' }))
+    .onRequest(acp.methods.client.fs.writeTextFile, ({ params }) => (writes.push(params.path), {}))
     .connect(acp.ndJsonStream(toAgent.writable, toClient.readable));
   closing.push(() => (conn.close(), served.close(), server.closeAllConnections(), server.close()));
-  await conn.agent.request(acp.methods.agent.initialize, { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: true, writeTextFile: false } } });
+  await conn.agent.request(acp.methods.agent.initialize, { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true } } });
   const { sessionId } = await conn.agent.request(acp.methods.agent.session.new, { cwd: process.cwd(), mcpServers: [] });
   const end = await conn.agent.request(acp.methods.agent.session.prompt, { sessionId, prompt: [{ type: 'text', text: 'Read a and b' }] });
-  return { end: end.stopReason, requests: asked.length, reads: reads.length, told: asked.at(-1)!.filter((m) => m.role === 'user').map((m) => m.content), answers: asked.at(-1)!.filter((m) => m.role === 'tool').map((m) => m.content), said };
+  return { end: end.stopReason, requests: asked.length, reads: reads.length, writes, told: asked.at(-1)!.filter((m) => m.role === 'user').map((m) => m.content), answers: asked.at(-1)!.filter((m) => m.role === 'tool').map((m) => m.content), said };
 }
 
 const read = (path: string): Answer => ({ call: { name: 'read_file', args: { path } } });
@@ -171,5 +174,39 @@ describe('a model that says what it will do and calls nothing', () => {
     for (const t of ['I will open Excel to start working on the CSV file.', "The page is loading. Let's wait for it to finish before proceeding.", 'Let me try again with the correct tool call.']) expect(promises(t), t).toBe(true);
     expect(promises('Reading it with system_ui_read, app “notepad++.exe”.', ['system_ui_read'])).toBe(true);
     for (const t of ['The file is saved. Let me know if you want more.', 'I will not pay for it: the order waits at the last button.', 'Done: 12 files are in four folders.']) expect(promises(t, ['system_ui_read']), t).toBe(false);
+  });
+});
+
+it('a file that is there is read before it is written over', async () => {
+  const write: Answer = { call: { name: 'write_file', args: { path: 'package.json', content: 'x' } } };
+  const r = await turn([write, read('package.json'), write, { content: 'It is written.' }], 0);
+  expect(r.answers[0]).toMatch(/Not written: .*package\.json is already there/);
+  expect(r.answers[2]).toMatch(/^Saved /);
+  expect(r.writes).toEqual([path.resolve('package.json')]);
+});
+
+describe('which file is meant', () => {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'fl-meant-'));
+  const work = path.join(cwd, 'work');
+  mkdirSync(path.join(work, 'drafts'), { recursive: true });
+  writeFileSync(path.join(work, 'todo.txt'), 'buy stamps');
+
+  it('a name without its folder is looked for where the person said, and where it was just listed', () => {
+    expect(foldersNamed(`Add a line to todo.txt in ${work}. Thanks`)).toEqual([work]);
+    expect(foldersNamed(`Open ${path.join(work, 'todo.txt')}, then https://example.com/work/x`)).toEqual([work]);
+    for (const asked of ['todo.txt', path.join(cwd, 'todo.txt')]) expect(meant(asked, cwd, [work])).toBe(path.join(work, 'todo.txt'));
+    expect(meant('other.txt', cwd, [work])).toBe('other.txt');
+    expect(meant('work/todo.txt', cwd, [])).toBe(path.join(work, 'todo.txt'));
+  });
+
+  it('the folder to look in is not itself binned, moved or zipped; what nobody wanted gone is not binned', () => {
+    const words = `Put the drafts folder in ${work} in the bin please.`;
+    for (const action of ['trash', 'zip', 'move']) expect(notMeant({ action, path: work }, words, cwd), action).toMatch(/look IN/);
+    expect(notMeant({ action: 'trash', paths: [path.join(work, 'drafts')] }, words, cwd)).toBeUndefined();
+    expect(notMeant({ action: 'trash', path: work }, `Delete ${work} please.`, cwd)).toBeUndefined();
+    expect(notMeant({ action: 'trash', path: cwd }, 'Delete the drafts please.', cwd)).toMatch(/project folder itself/);
+    expect(notMeant({ action: 'trash', path: path.join(work, 'drafts') }, 'Close all the folder windows please.', cwd)).toMatch(/did not ask/);
+    expect(notMeant({ action: 'trash', path: path.join(work, 'drafts') }, 'Borra los borradores', cwd)).toBeUndefined();
+    expect(notMeant({ action: 'list', path: work }, words, cwd)).toBeUndefined();
   });
 });

@@ -21,12 +21,13 @@
 //                                it is on, a step said and not done ("I will open Excel") is asked for up to 3 times in a row
 //   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
 //   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 import { readdir, realpath } from 'node:fs/promises';
 import * as acp from '@agentclientprotocol/sdk';
+import { foldersNamed, meant, notMeant } from './openaiPaths';
 
 export interface OpenAiAgentOptions {
   baseUrl: string;
@@ -278,6 +279,11 @@ interface Session {
   tools: FunctionTool[];
   /** The tools that went through so far. */
   ran?: string[];
+  /** Everything the person said, and the folder listed last: where a name without its folder is looked for. */
+  words?: string;
+  listed?: string;
+  /** The files read or written here: only these are written over. */
+  seen?: Set<string>;
   instructions: string;
   messages: Message[];
   abort?: AbortController;
@@ -403,6 +409,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         for (const c of m.tool_calls ?? []) if (!answered.has(c.id)) s.messages.push({ role: 'tool', tool_call_id: c.id, content: 'Stopped: the user cancelled the turn.' });
       }
       s.messages.push({ role: 'user', content: text });
+      s.words = `${s.words ?? ''}\n${text}`.slice(-20_000);
       const turnStarted = Date.now();
       let tokensIn = 0;
       let tokensOut = 0;
@@ -420,14 +427,37 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
 
       const callTool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }> => {
         if (!s.tools.some((t) => t.function.name === name)) return { text: `There is no tool named ${name}.`, ok: false };
-        if (name === 'list_files') return { text: await listFiles(s.cwd, String(args.path ?? '.')), ok: true };
+        const words = s.words ?? '';
+        const find = (p: unknown): unknown => (typeof p === 'string' ? meant(p, s.cwd, [...foldersNamed(words), ...(s.listed ? [s.listed] : [])]) : p);
+        if (name === 'list_files') {
+          const dir = String(find(args.path ?? '.'));
+          const names = await listFiles(s.cwd, dir);
+          s.listed = path.resolve(s.cwd, dir);
+          return { text: names, ok: true };
+        }
         if (name === 'read_file' || name === 'write_file') {
-          const file = path.resolve(s.cwd, String(args.path ?? ''));
-          if (name === 'read_file') return { text: (await client.request(acp.methods.client.fs.readTextFile, { sessionId: params.sessionId, path: file })).content, ok: true };
+          const seen = (s.seen ??= new Set());
+          const wanted = path.resolve(s.cwd, String(args.path ?? ''));
+          const file = path.resolve(s.cwd, String(find(args.path ?? '')));
+          if (name === 'read_file') {
+            const { content } = await client.request(acp.methods.client.fs.readTextFile, { sessionId: params.sessionId, path: file });
+            seen.add(file);
+            return { text: content, ok: true };
+          }
+          // What is in the file would be gone: it is read first, so the new text can keep it.
+          if (!seen.has(file) && (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0) return { text: `Not written: ${file} is already there, with something in it. Read it with read_file first, then write the whole file again with what must stay in it.`, ok: false };
+          if (file !== wanted) return { text: `Not written: the file is ${file}. Use that path.`, ok: false };
+          seen.add(file);
           await client.request(acp.methods.client.fs.writeTextFile, { sessionId: params.sessionId, path: file, content: String(args.content ?? '') });
           return { text: `Saved ${file}.`, ok: true };
         }
+        if (name === 'system_files' || name === 'system_table' || name === 'system_open') {
+          args = { ...args, ...('path' in args ? { path: find(args.path) } : {}), ...(Array.isArray(args.paths) ? { paths: args.paths.map(find) } : {}) };
+          const held = name === 'system_files' ? notMeant(args, words, s.cwd) : undefined;
+          if (held) return { text: held, ok: false };
+        }
         const r = (await s.mcp!.request('tools/call', { name, arguments: args }, abort.signal)) as { content?: { type: string; text?: string }[]; isError?: boolean };
+        if (name === 'system_files' && args.action === 'list' && !r?.isError && typeof args.path === 'string') s.listed = path.resolve(s.cwd, args.path);
         const said = (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') || '(no text)';
         return { text: r?.isError ? withFolder(said, s.cwd) : said, ok: !r?.isError };
       };

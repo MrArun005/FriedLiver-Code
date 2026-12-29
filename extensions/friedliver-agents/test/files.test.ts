@@ -48,6 +48,19 @@ describe('files and folders changed directly', () => {
     expect(existsSync(at('x', 'y')) && existsSync(at('Documents', 'First.txt'))).toBe(true);
   });
 
+  it('one file copied or moved to a path with its own ending gets that name; a made-up person has no folder', async () => {
+    const a = put('budget.csv', 'jan,1');
+    expect(await run({ action: 'copy', paths: [a], to: at('budget-backup.csv') })).toBe(`Copied to ${at('budget-backup.csv')}: budget.csv.`);
+    expect(readFileSync(at('budget-backup.csv'), 'utf8')).toBe('jan,1');
+    await expect(plan({ action: 'copy', paths: [a], to: at('budget-backup.csv') })).rejects.toThrow(/never replaces/);
+    await run({ action: 'move', paths: [at('budget-backup.csv')], to: at('old', 'b.csv') });
+    expect(readFileSync(at('old', 'b.csv'), 'utf8')).toBe('jan,1');
+    mkdirSync(path.join(home, 'Users', 'sam'), { recursive: true });
+    deps = { ...deps, home: path.join(home, 'Users', 'sam') };
+    await expect(plan({ action: 'zip', paths: [a], to: path.join(home, 'Users', 'YourUsername', 'Desktop', 'a.zip') })).rejects.toThrow(/no person's folder at .*YourUsername.*own folder is .*sam/);
+    expect((await plan({ action: 'zip', paths: [a], to: path.join(home, 'Users', 'sam', 'Desktop', 'a.zip') })).text).toContain('a.zip');
+  });
+
   it('never replaces what is there, now or by the time it runs', async () => {
     const a = put('a.txt', 'new');
     put('to/a.txt', 'old');
