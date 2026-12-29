@@ -4372,7 +4372,8 @@ export class SystemControl {
       // One step, while it is weighed: what it would run and what its card says are told from the same reading of the window.
       const store = SystemControl.weighing.getStore();
       const step = store?.of === this ? store : undefined;
-      if (!look) step?.whole.clear();
+      // Which apps run is asked in between; anything else may bring a window forward or change it.
+      if (!look && exec.args[0] !== 'apps' && this.uiOps.get(exec)?.op !== 'running') step?.whole.clear();
       return step && look?.whole ? SystemControl.once(step.whole, look.key, () => this.send(exec, signal)) : this.send(exec, signal);
     }
     if (!look) {
