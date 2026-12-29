@@ -1568,12 +1568,13 @@ const PS_UI_POINTER_CS = String.raw`
     return sent && c.X == sx && c.Y == sy;
   }
   /// The person's own cursor, seen on its way as a hand moves it: about 0.2 s, slowing down at the end.
-  static bool GlideTo(int sx, int sy) {
+  /// moves: fewer for the next of several steps, already being watched.
+  static bool GlideTo(int sx, int sy, int moves = 10) {
     PtXY c;
     if (GetCursorPos(out c)) {
       int fx = c.X, fy = c.Y;
-      for (int i = 1; i < 10; i++) {
-        double t = 1 - Math.Pow(1 - i / 10.0, 3);
+      for (int i = 1; i < moves; i++) {
+        double t = 1 - Math.Pow(1 - i / (double)moves, 3);
         MoveTo((int)(fx + (sx - fx) * t), (int)(fy + (sy - fy) * t));
       }
     }
@@ -1956,8 +1957,8 @@ const PS_UI_POINTER_CS = String.raw`
   }
 
   /// Moves the person's own cursor to where the next step acts, as a hand would. Nothing is pressed.
-  public static string PtHand(int x, int y) {
-    try { Aware(); return Answer("ok", GlideTo(x, y)); } catch (Exception e) { return Failed(e); }
+  public static string PtHand(int x, int y, int moves) {
+    try { Aware(); return Answer("ok", GlideTo(x, y, moves < 1 ? 10 : moves)); } catch (Exception e) { return Failed(e); }
   }
 
   /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
@@ -2346,7 +2347,7 @@ const UI_CALLS = {
   /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
   uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
-  uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y)`),
+  uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y, [int]$d.moves)`),
   /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
   uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([string]$d.pids, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
@@ -3777,7 +3778,7 @@ export class SystemControl {
           await Promise.all([reading, this.hand(c.frame, s)]);
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
           answer = await this.ui<SaveAnswer>(exec, s);
-        });
+        }, this.followsStep);
         const act = async (signal: AbortSignal) => {
           this.selectedAll.delete(app.pid);
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
@@ -3872,7 +3873,7 @@ export class SystemControl {
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const shown = pointed(this.actPointer(), keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
+        const shown = pointed(this.actPointer(), keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s), this.followsStep);
         const press = async (signal: AbortSignal) => {
           await this.guarded(signal, shown);
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
@@ -4537,7 +4538,9 @@ export class SystemControl {
     return app;
   }
 
-  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number }>();
+  /** `begun`: a step of the plan has been done (the next ones follow at once). */
+  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number; begun?: boolean }>();
+  private readonly followsStep = (): boolean => !!this.planApp.getStore()?.begun;
 
   private async findUiApp(name: string): Promise<RunningApp> {
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
@@ -4742,7 +4745,7 @@ export class SystemControl {
   private async hand(frame: unknown, signal: AbortSignal): Promise<void> {
     if (!this.ownCursor() || !Array.isArray(frame) || frame.length !== 4 || !frame.every((n) => typeof n === 'number' && Number.isFinite(n))) return;
     const [x, y, w, h] = frame as number[];
-    await this.run(this.hostable('uiHand', { x: Math.round(x + Math.min(w / 2, 120)), y: Math.round(y + h / 2) }, 3000), signal).catch(() => {});
+    await this.run(this.hostable('uiHand', { x: Math.round(x + Math.min(w / 2, 120)), y: Math.round(y + h / 2), moves: this.followsStep() ? 4 : 10 }, 3000), signal).catch(() => {});
     signal.throwIfAborted();
   }
 
@@ -5033,7 +5036,10 @@ export class SystemControl {
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Windows' Store apps in Start (Get-StartApps), read once and kept 10 minutes; none in tests unless they say. */
+  /**
+   * Windows' Store apps in Start (Get-StartApps), none in tests unless they say. Read again after 10 minutes, but the list
+   * from before answers meanwhile: it takes 4.5 s on a slow PC, and nobody waits for it twice.
+   */
   private storeAppsRead?: { at: number; value: Promise<{ name: string; id: string }[]> };
   private storeApps(): Promise<{ name: string; id: string }[]> {
     if (this.platform !== 'win') return Promise.resolve([]);
@@ -5048,8 +5054,9 @@ export class SystemControl {
     const value = this.checked({ ...powershell(PS.startApps, {}, this.env), timeoutMs: 20_000 }, new AbortController().signal)
       .then((r) => parseStoreApps(r.stdout))
       .catch(() => [] as { name: string; id: string }[]);
-    this.storeAppsRead = { at: Date.now(), value };
-    return value;
+    this.storeAppsRead = { at: Date.now(), value: kept ? kept.value : value };
+    if (kept) void value.then((now) => now.length && (this.storeAppsRead = { at: Date.now(), value }));
+    return this.storeAppsRead.value;
   }
 
   private appDirs(): string[] {
@@ -5139,6 +5146,8 @@ export class SystemControl {
   warm(): void {
     if (!this.uiHost || this.warming || Date.now() - (this.lastRunning?.at ?? 0) < 1500) return;
     const cold = !this.uiHost.running();
+    // What system_open looks an app up in: 4.5 s the first time on a slow PC.
+    void this.storeApps();
     this.warming = true;
     const signal = AbortSignal.timeout(30_000);
     void this.running(signal)
@@ -5434,6 +5443,8 @@ export class SystemControl {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
           await p.run(signal, { ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
+          const held = this.planApp.getStore();
+          if (held) held.begun = true;
         } catch (err) {
           if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
           throw err;

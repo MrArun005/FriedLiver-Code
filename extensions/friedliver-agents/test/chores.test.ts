@@ -134,7 +134,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
     sys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}) });
     // What the agent drives: the same host code a person's FriedLiver runs, the pointer on screen.
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
-    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
+    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause', ownCursor: () => WIN });
+    // As the app does while the person is still typing or speaking (extension.ts).
+    agentSys.warm();
     const call = async ({ tool, ...args }: Record<string, unknown>) => {
       const parsed = parseCall(tool, args);
       if (!parsed) throw new Error(`the harness made a bad call: ${String(tool)}`);

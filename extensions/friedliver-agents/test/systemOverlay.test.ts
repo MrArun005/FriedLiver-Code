@@ -255,6 +255,14 @@ describe('the pointer around an action', () => {
     expect(POINTER_SPEEDS).toEqual({ slow: { leadMs: 900, moveMs: 700 }, normal: { leadMs: 350, moveMs: 260 }, fast: { leadMs: 80, moveMs: 120 } });
   });
 
+  it('the next step of several goes at the quickest, except where the person chose slow', async () => {
+    for (const [speed, want] of [['normal', 'fast'], ['fast', 'fast'], ['slow', 'slow']] as const) {
+      const { o, fake } = overlay({ speed });
+      await o.around({ kind: 'window', pid: 1, app: 'Mail', label: 'Click' }, async () => undefined, true);
+      expect(fake.lines()[0], speed).toMatchObject(POINTER_SPEEDS[want]);
+    }
+  });
+
   it('the Stop pill reaches SystemControl.onStop, and halt and clear go to the overlay', async () => {
     const { o, fake } = overlay();
     const { sys } = control(() => ({ ok: true }), o);

@@ -536,9 +536,21 @@ export const CLAUDE_NO_WEB_META = {
 };
 
 /**
- * Claude's session options for a chat (not read-only), by whether voice started it like a person and how it
- * researches (shared/research.ts researchOf): undefined for a typed chat that uses its own tools, as before.
+ * The server FriedLiver writes into Claude's own settings for Claude Code outside FriedLiver (host/externalBrowser.ts).
+ * In a FriedLiver chat it is a second way to the same browser, answered by whichever window started last: a page asked
+ * for there was waited on for four minutes (a live run, 2026-12-29). A chat here has the browser as its own tools.
  */
+const OUTSIDE_BROWSER = 'mcp__friedliver-browser';
+
+/**
+ * Claude's session options for a chat (not read-only), by whether voice started it like a person and how it
+ * researches (shared/research.ts researchOf). Never the browser server meant for Claude Code outside FriedLiver.
+ */
+export function claudeOptionsFor(likeAPerson: boolean, research: ResearchMode): { claudeCode: { options: { disallowedTools: string[] } } } {
+  return { claudeCode: { options: { disallowedTools: [...(claudeMetaFor(likeAPerson, research)?.claudeCode.options.disallowedTools ?? []), OUTSIDE_BROWSER] } } };
+}
+
+/** What claudeOptionsFor adds the outside browser server to: undefined for a typed chat that uses its own tools. */
 export function claudeMetaFor(likeAPerson: boolean, research: ResearchMode): { claudeCode: { options: { disallowedTools: string[] } } } | undefined {
   if (likeAPerson) return research === 'agent' ? CLAUDE_LIKE_A_PERSON_WEB_META : CLAUDE_LIKE_A_PERSON_META;
   return research === 'agent' ? undefined : CLAUDE_NO_WEB_META;

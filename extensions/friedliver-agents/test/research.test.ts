@@ -324,7 +324,7 @@ describe('typed chats and voice chats, against the Demo agent', () => {
     await core.send(typed.id, 'hello');
     expect(lastReply(core.chat(typed.id)!)).toContain('look things up the way the person does, on screen');
     await core.send(typed.id, 'session');
-    expect(lastReply(core.chat(typed.id)!)).toContain('"disallowedTools":["WebFetch","WebSearch"]');
+    expect(lastReply(core.chat(typed.id)!)).toContain('"disallowedTools":["WebFetch","WebSearch","mcp__friedliver-browser"]');
     const other = await core.createChat('codex');
     await core.send(other.id, 'native-fetch https://docs.python.org/3/');
     expect(lastReply(core.chat(other.id)!)).toBe('Not allowed to fetch https://docs.python.org/3/.');
@@ -339,7 +339,7 @@ describe('typed chats and voice chats, against the Demo agent', () => {
     expect(core.chat(typed.id)!.research).toBeUndefined();
     expect(core.chat(typed.id)!.items).toContainEqual({ kind: 'notice', tone: 'info', text: RESEARCH_FALLBACK });
     await core.send(typed.id, 'session');
-    expect(lastReply(core.chat(typed.id)!)).not.toContain('disallowedTools');
+    expect(lastReply(core.chat(typed.id)!)).toContain('"disallowedTools":["mcp__friedliver-browser"]');
 
     const plain = makeCore(dir, { research: () => ({ settings: settings(), appControl: true }) });
     const chat = await plain.createChat('claude');
@@ -368,7 +368,7 @@ describe('typed chats and voice chats, against the Demo agent', () => {
     expect(lastReply(core.chat(voice.id)!)).toContain('you may use your own web search and web fetch');
     await core.send(voice.id, 'session');
     const meta = lastReply(core.chat(voice.id)!);
-    expect(meta).toContain('"disallowedTools":["Bash","Read","Edit","MultiEdit","Write","NotebookEdit","Glob","Grep","Agent","Task"]');
+    expect(meta).toContain('"disallowedTools":["Bash","Read","Edit","MultiEdit","Write","NotebookEdit","Glob","Grep","Agent","Task","mcp__friedliver-browser"]');
     const turn = core.send(voice.id, 'native-fetch https://docs.python.org/3/');
     await waitFor(() => perms(core, voice.id).some((p) => !p.answer));
     const card = perms(core, voice.id).find((p) => !p.answer)!;
