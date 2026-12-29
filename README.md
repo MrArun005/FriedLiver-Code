@@ -88,12 +88,12 @@ App control on Linux, one test window, no AI model, middle time ([how it was mea
 
 | Step | Before | Now |
 |---|---|---|
-| A plan of four steps with a paragraph | 1.27 s | **0.38 s** |
-| Type a long text | 1.35 s | **0.17 s** |
-| Fill a field | 0.45 s | **0.17 s** |
+| A plan of four steps with a paragraph | 1.27 s | **0.40 s** |
+| Type a long text | 1.32 s | **0.16 s** |
+| Fill a field | 0.44 s | **0.17 s** |
 | An app that answers after 0.25 s or more | its change was missed | **seen every time** |
 
-A press that shows nothing takes longer than before (0.90 s, was 0.38 s): FriedLiver looks again before it says so.
+A press that shows nothing takes longer than before (0.89 s, was 0.38 s): FriedLiver looks again before it says so.
 Windows, the Mac and whole tasks with a model were not measured this way. [183 everyday chores](docs/CHORES.md) are the
 benchmark for whole tasks.
 

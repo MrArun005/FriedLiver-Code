@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [built, sendinput]
+        way: [built, sendinput, char-sent, char-posted]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,12 +87,25 @@ jobs:
       - name: VS Code
         shell: pwsh
         run: if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
-      - name: SendInput instead
-        if: matrix.way == 'sendinput'
+      - name: Another way of sending letters
+        if: matrix.way != 'built'
         shell: bash
+        env:
+          WAY: ${{ matrix.way }}
         run: |
-          sed -i 's/bool direct = Addressee(pid) != IntPtr.Zero;/bool direct = false;/' extensions/friedliver-agents/src/host/system.ts
-          grep -c 'bool direct = false;' extensions/friedliver-agents/src/host/system.ts
+          node - <<'JS'
+          const fs = require('fs');
+          const f = 'extensions/friedliver-agents/src/host/system.ts';
+          const s = fs.readFileSync(f, 'utf8');
+          const post = 'if (!PostMessageW(box, 0x102, new IntPtr(ch), new IntPtr(1))) return false;';
+          const [from, to] = {
+            sendinput: ['bool direct = Addressee(pid) != IntPtr.Zero;', 'bool direct = false;'],
+            'char-sent': [post, '{ IntPtr c; return SendMessageTimeout(box, 0x102, new IntPtr(ch), new IntPtr(1), 0x0002, 500, out c) != IntPtr.Zero; }'],
+            'char-posted': [post, 'return PostMessageW(box, 0x102, new IntPtr(ch), new IntPtr(1));'],
+          }[process.env.WAY];
+          if (s.split(from).length !== 2) throw new Error('the typing code changed shape');
+          fs.writeFileSync(f, s.replace(from, to));
+          JS
       - name: Lines into a terminal
         working-directory: extensions/friedliver-agents
         shell: bash

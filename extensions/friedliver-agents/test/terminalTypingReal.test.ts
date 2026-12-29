@@ -22,7 +22,12 @@ describe.runIf(ON)('typing into a real terminal', () => {
   const out = path.join(work, 'out.txt');
   let sys: SystemControl;
   let code: ChildProcess | undefined;
-  const act = async (call: SystemCall) => (await sys.prepare(call)).run(signal);
+  /** The person at this throwaway desktop says yes to what the test itself does: opening the terminal, and its own lines. */
+  const act = async (call: SystemCall) => {
+    const p = await sys.prepare(call);
+    if (p.demand) p.authorize!('person');
+    return p.run(signal);
+  };
   const ran = () => (existsSync(out) ? readFileSync(out, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean) : []);
   async function until(ok: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
     for (const end = Date.now() + ms; ; await sleep(100)) {

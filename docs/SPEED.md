@@ -1,20 +1,20 @@
 # How fast app control is, and how to make it faster
 
 Measured on 2026-12-29 on Linux, on two GitHub machines, two rounds each, with one test window and no AI model
-(`bench/speed`, [the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52590400782)). "Now" is commit
-`7c988e08`. Windows, the Mac and whole tasks with a model were **not** measured this way.
+(`bench/speed`, [the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52600281209)). "Now" is commit
+`b19a96fc` of `feature`. Windows, the Mac and whole tasks with a model were **not** measured this way.
 
 ## Results (middle time)
 
 | Step | `main` before | Now |
 |---|---|---|
-| A plan of four steps with a paragraph | 1.27 s | **0.38 s** |
-| Type a long text | 1.35 s, 55 of 60 right | **0.17 s**, 60 of 60 right |
-| Type a short text | 0.41 s | **0.16 s** |
-| Fill a field | 0.45 s | **0.17 s** |
+| A plan of four steps with a paragraph | 1.27 s | **0.40 s** |
+| Type a long text | 1.32 s, 45 of 60 right | **0.16 s**, 60 of 60 right |
+| Type a short text | 0.40 s | **0.16 s** |
+| Fill a field | 0.44 s | **0.17 s** |
 | Press a button that shows its effect at once | 0.33 s | **0.27 s** |
-| Press a button that shows nothing | 0.38 s | 0.90 s (slower) |
-| Click in a picture that does not change | 0.43 s | 0.76 s (slower) |
+| Press a button that shows nothing | 0.38 s | 0.89 s (slower) |
+| Click in a picture that does not change | 0.42 s | 0.75 s (slower) |
 
 The two slower rows are on purpose. When nothing has changed, FriedLiver looks again for up to 0.6 s before it says so:
 
