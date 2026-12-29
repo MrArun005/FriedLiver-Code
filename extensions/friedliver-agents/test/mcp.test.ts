@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, instructionsFor, omittedTools, toolsFor } from '../src/bridge/mcp';
-import { BRIDGE_LIMITS, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
+import { BRIDGE_LIMITS, parseCall, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
 import { AGENT_KEYS } from '../src/shared/model';
 import { SYSTEM_TOOLS, UI_TOOLS, type SystemTool } from '../src/shared/system';
 import { buildBridge } from './helpers';
@@ -9,6 +9,13 @@ import { buildBridge } from './helpers';
 const request = (id: number, method: string, params?: object) => ({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) });
 
 describe('the FriedLiver tools server (MCP)', () => {
+  it('offers another agent only for when the user wants one, and says how a file is written without a file tool', () => {
+    expect(TOOLS.find((t) => t.name === 'ask_agent')!.description).toMatch(/do app work yourself/);
+    const told = instructionsFor(TOOLS);
+    expect(told).toMatch(/write files in an editor app/);
+    expect(told).not.toMatch(/other coding agents/);
+  });
+
   it('agrees on a protocol version and describes itself', () => {
     expect(handle(request(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} }))).toEqual({
       reply: {
@@ -211,4 +218,51 @@ describe('a fresh install (no settings of the user’s) on the Mac and Windows',
     // Linux: none, as before.
     expect(toolsFor(omittedTools({ platform: 'other', system: fresh, index: true })).some((t) => t.name.startsWith('system_'))).toBe(false);
   }, 40_000);
+});
+
+describe('typed text with tabs in it', () => {
+  const call = (args: object, omit: string[] = []) => handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_ui_type', arguments: args } }, false, omit) as { call?: string; args?: object; reply?: { result: { isError?: boolean; content: { text: string }[] } } };
+  it('is the plan the agent was told to make of it: the pieces typed, the Tab key between, each with its effect', () => {
+    expect(call({ app: 'Calc', text: 'Team\tPoints\nRovers\t\t31', effect: 'reversible' })).toMatchObject({
+      call: 'system_ui_plan',
+      args: {
+        app: 'Calc',
+        steps: [
+          { do: 'type', text: 'Team', effect: 'reversible' },
+          { do: 'keys', keys: 'tab', effect: 'reversible' },
+          { do: 'type', text: 'Points\nRovers', effect: 'reversible' },
+          { do: 'keys', keys: 'tab', effect: 'reversible' },
+          { do: 'keys', keys: 'tab', effect: 'reversible' },
+          { do: 'type', text: '31', effect: 'reversible' },
+        ],
+      },
+    });
+    expect(call({ app: 'Calc', text: 'no tab', effect: 'reversible' })).toMatchObject({ call: 'system_ui_type', args: { text: 'no tab' } });
+  });
+  it('is refused with the reason, as before, where that is no plan or plans are off', () => {
+    for (const r of [call({ app: 'Calc', text: 'a\tb'.repeat(30), effect: 'reversible' }), call({ app: 'Calc', text: '\t', effect: 'reversible' }), call({ app: 'Calc', text: 'a\tb', effect: 'reversible' }, ['system_ui_plan'])]) {
+      expect(r.reply?.result.isError).toBe(true);
+      expect(r.reply?.result.content[0].text).toContain('a tab is not typed as text');
+    }
+  });
+});
+
+describe('a call that can only mean one thing', () => {
+  const taken = (name: string, args: object) => {
+    const h = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) as { call?: string; args?: object };
+    return h.call ? { call: h.call, args: h.args } : undefined;
+  };
+  it('is taken as that: an app to open, no window 0', () => {
+    expect(taken('system_open', { in: 'Kate' })).toMatchObject({ args: { app: 'Kate' } });
+    expect(taken('system_screenshot_window', { app: 'Kate', window: 0 })).toMatchObject({ args: { app: 'Kate' } });
+  });
+  it('a file with the app it is for: that file in that app', () => {
+    expect(parseCall('system_open', taken('system_open', { app: 'Kate', path: '/a/b.txt' })!.args)).toEqual({ tool: 'system_open', path: '/a/b.txt', in: 'Kate' });
+  });
+  it('is as it was where it is right, and sent back where it could mean two', () => {
+    expect(taken('system_open', { in: 'Kate', path: '/a/b.txt' })).toMatchObject({ args: { in: 'Kate', path: '/a/b.txt' } });
+    expect(taken('system_open', { app: 'Kate' })).toMatchObject({ args: { app: 'Kate' } });
+    for (const args of [{ app: 'Kate', in: 'Gedit', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit' }, { path: '/a', url: 'https://example.com/', app: 'Kate' }, {}]) expect(taken('system_open', args), JSON.stringify(args)).toBeUndefined();
+    expect(taken('system_screenshot_window', { window: 0 })).toBeUndefined();
+  });
 });

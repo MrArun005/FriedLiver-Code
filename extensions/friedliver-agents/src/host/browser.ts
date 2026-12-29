@@ -14,7 +14,10 @@ import { userSetting } from './settings';
 import { estimateTokens } from '../shared/tokens';
 import { extractPage, PageMemory, toSelector, type PageData } from './pageText';
 import { commandsApi, withAgentDownloads, type DownloadInfo, type DownloadsApi } from './browserDownloads';
-import { webRisk, type UiRisk, type WebTarget } from '../shared/appControlMode';
+import { webStepRisk } from '../shared/stepPolicy';
+import { webAsksEveryTime, type UiRisk, type WebTarget } from '../shared/appControlMode';
+import { changes, NotAuthorized } from './authority';
+import { settled } from './transaction';
 import { ConsoleLog, clampBrowserWidth, imageTokens, ownTab, saveScreenshot, shotParams, relaxLocalhostCors, type PausedResponse } from './browserRules';
 
 const WIDTH_KEY = 'friedliver.browser.width';
@@ -135,6 +138,7 @@ class Cdp {
         for (const l of [...this.loads]) l();
         return;
       case 'Network.requestWillBeSent':
+        if (ownIcon(params)) return;
         this.requests++;
         if (typeof params.requestId === 'string') this.inflight.add(params.requestId);
         return;
@@ -221,6 +225,10 @@ export interface PageTarget extends WebTarget {
   y: number;
   /** A field that takes typed text. */
   editable: boolean;
+  /** The page's whole address, for telling one page from another (shared/deeds.ts). */
+  url?: string;
+  /** What its form (or the part of the page around it) holds, and the prices there: what an approval of it is for (authority.ts). */
+  holds?: string[];
 }
 
 /**
@@ -269,6 +277,26 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const heads = [document.title, ...[...document.querySelectorAll('h1')].filter(shown).map((h) => sq(h.innerText))].filter(Boolean).join(' · ');
   around = sq(around + (heads ? ' · ' + heads : ''));
   const form = el.form || el.closest('form');
+  // What it would act on: the fields of its form, else of the nearest part of the page that has some, else of the page.
+  let part = form;
+  for (let p = el.parentElement; !part && p; p = p.parentElement) if (p.querySelector('input,textarea,select')) part = p;
+  part = part || document.body;
+  const holds = [];
+  const mark = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h.toString(36); };
+  for (const f of [...part.querySelectorAll('input,textarea,select,[contenteditable=""],[contenteditable=true]')].slice(0, 60)) {
+    if (/^(button|submit|reset|image)$/i.test(f.type || '')) continue;
+    const n = fieldName(f) || f.tagName.toLowerCase();
+    const facts = fieldFacts(f);
+    // A hidden field counts where it says how much, of what or to whom; never a page's own token.
+    if (f.type === 'hidden' && !/amount|price|total|sum|qty|quantity|currency|payee|recipient|account|item|sku|product|plan|\\bto\\b|email|role|access|permission/i.test(n)) continue;
+    const v = /^(checkbox|radio)$/i.test(f.type || '') ? (f.checked ? 'on ' + sq(f.value) : '') : f.isContentEditable ? sq(f.innerText) : f.tagName === 'SELECT' ? sq(f.selectedOptions[0] ? f.selectedOptions[0].text : '') : f.type === 'file' ? [...(f.files || [])].map((x) => x.name).join(', ') : sq(f.value);
+    // A password, a card or an account number is told to have changed, never what it is.
+    if (v) holds.push(n + ' = ' + (facts.password || facts.payment ? '(kept private) ' + mark(v) : v.slice(0, 300)));
+  }
+  for (const m of (part.innerText || '').matchAll(/[^\\n]{0,60}(?:[$€£₹¥₩]\\s?\\d[\\d,.]*|\\d[\\d,.]*\\s?(?:usd|eur|gbp|inr|jpy|aud|cad)\\b)[^\\n]{0,30}/gi)) if (holds.length < 80) holds.push(sq(m[0]));
+  // Every word where it stands: who is paid, what is bought, in whatever element says it (transaction.ts does the same).
+  const region = el.closest('dialog,[role=dialog],[role=alertdialog]') || document.querySelector('main') || document.body;
+  const reads = (region.innerText || '').split('\\n').map(sq).filter(Boolean).slice(0, 2000).map((l) => 'reads: ' + l.replace(/ = /g, ' ='));
   const paymentForm = !!form && [...form.querySelectorAll('input,select')].some((f) => fieldFacts(f).payment);
   const paymentPage = [...document.querySelectorAll('input,select')].some((f) => fieldFacts(f).payment && shown(f));
   if (focus) {
@@ -281,8 +309,8 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const name = label(el);
   const kind = el.tagName.toLowerCase() + (el.tagName === 'INPUT' ? '[' + (el.type || 'text') + ']' : '');
   return {
-    origin: location.origin, label: name.slice(0, 200), around: around.slice(0, 800),
-    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el),
+    origin: location.origin, url: location.href, label: name.slice(0, 200), around: around.slice(0, 800),
+    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds: holds.concat(reads), apart: /^(BODY|MAIN)$/.test(part.tagName),
     x: r.left + r.width / 2, y: r.top + r.height / 2,
     what: kind + ' “' + (name.slice(0, 60) || (el.getAttribute('data-fl') ? 'e' + el.getAttribute('data-fl') : 'unnamed')) + '”',
   };
@@ -441,8 +469,20 @@ export class BrowserPanel implements vscode.Disposable {
     };
     // What was weighed (and asked about) is what it acts on: the control read again just now, its name and its risk.
     const sameTarget = (tool: 'browser_click' | 'browser_type', at: PageTarget) => {
+      const risk = webStepRisk(tool, at, 'effect' in call ? call.effect : undefined);
+      // What spends, sends, deletes, grants or takes a password is done here only when exactly it was approved; a caller
+      // that did not ask gets no further than one that was refused.
+      if (webAsksEveryTime(risk) && !expect?.approved) throw new NotAuthorized(`${tool === 'browser_click' ? 'Clicking' : 'Typing into'} ${at.what} cannot be taken back, and it was not approved: nothing was done.`, 'none');
       if (!expect) return;
-      if (at.label !== expect.label || webRisk(tool, at) !== expect.risk || (expect.origin !== undefined && at.origin !== expect.origin)) {
+      if (tool === 'browser_click' && webAsksEveryTime(risk) && expect.holds) {
+        const now = settled(expect.holds, at.holds ?? []);
+        // The same words in another order are not the same ("From Savings to Current").
+        const swapped = now.findIndex((l, i) => l !== expect.holds![i]);
+        const other = changes(expect.holds, now);
+        if (!other.length && swapped >= 0) other.push(`moved: ${now[swapped]}`);
+        if (other.length) throw new NotAuthorized(`What ${at.what} would act on changed after it was approved (${other.slice(0, 4).join('; ').replace(/\(kept private\) \w+/g, '(kept private)')}); nothing was done. Look at it again and ask again.`, 'changed');
+      }
+      if (at.label !== expect.label || risk !== expect.risk || (expect.origin !== undefined && at.origin !== expect.origin)) {
         throw new Error(`What this would act on changed (now ${at.what} on ${at.origin.slice(0, 120)}) after it was checked; nothing was done. Ask again.`);
       }
     };
@@ -605,7 +645,7 @@ export class BrowserPanel implements vscode.Disposable {
       }
       // Done only once the page is quiet: no new content, no request out, no navigation, for a moment (bounded).
       await quiet(cdp);
-      const probe = await cdp.evaluate<{ hit: boolean; muts: number; changed: boolean } | null>('window.__flProbe ? Object.assign(window.__flProbe, { changed: window.__flProbe.state !== window.__flState() }) : null').catch(() => null);
+      const probe = await cdp.evaluate<{ hit: boolean; muts: number; own: number; changed: boolean } | null>('window.__flProbe ? Object.assign(window.__flProbe, { changed: window.__flProbe.state !== window.__flState() }) : null').catch(() => null);
       const url = await cdp.evaluate<string>('location.href').catch(() => '');
       const navigated = cdp.navigations > before.navigations || (!!url && url !== before.url) || probe === null;
       const requests = cdp.requests - before.requests;
@@ -613,14 +653,20 @@ export class BrowserPanel implements vscode.Disposable {
       if (probe?.hit || navigated) {
         // A new page: the next step reads it first (browser_snapshot), never what the old one said.
         if (navigated) this.moved = url || 'another page';
+        if (!navigated && !probe!.muts && !requests && !probe!.changed && probe!.own) {
+          return this.where(cdp, `Clicked ${at.what}, but the page changes by itself, and nothing else on it changed, so it may not have done anything. Check with browser_snapshot before going on. At`);
+        }
         if (!navigated && !probe!.muts && !requests && !probe!.changed) {
           return this.where(cdp, `Not confirmed: the click reached ${at.what}, but nothing on the page changed afterwards (no navigation, no new content, no request, and the control itself is as it was), so it may not have done anything. Check with browser_snapshot before going on. At`);
         }
+        const sent = `${requests} request${requests === 1 ? '' : 's'}`;
         const effects = navigated
           ? `the page went to ${url || 'another page'}; read it with browser_snapshot before the next step`
-          : probe!.muts || requests
-            ? `the page changed${requests ? ` and sent ${requests} request${requests === 1 ? '' : 's'}` : ''}`
-            : 'its state changed';
+          : probe!.muts
+            ? `the page changed${requests ? ` and sent ${sent}` : ''}`
+            : requests
+              ? `the page sent ${sent}, and nothing on it changed`
+              : 'its state changed';
         return this.where(cdp, `Clicked ${at.what}: ${effects}. Now at`);
       }
       // Nothing reached the control and nothing happened: the tab may be behind another one. Once more, in front.
@@ -653,6 +699,7 @@ export class BrowserPanel implements vscode.Disposable {
 
   private async where(cdp: Cdp, verb: string): Promise<string> {
     const { title, url } = await cdp.evaluate<{ title: string; url: string }>('({ title: document.title, url: location.href })');
+    await cdp.evaluate(WATCH_OWN).catch(() => {});
     return `${verb} ${url}${title ? ` (“${title}”)` : ''}`;
   }
 
@@ -685,6 +732,10 @@ export interface ExpectTarget {
   label: string;
   risk: UiRisk;
   origin?: string;
+  /** What its form held when it was shown to the person. */
+  holds?: string[];
+  /** The person let exactly this go, on its card, just now (bridgeRequests.ts). Without it nothing that asks every time is done. */
+  approved?: true;
 }
 
 /** Nothing matched: what to tell the agent. */
@@ -712,15 +763,37 @@ const PROBE = (x: number, y: number) => `((x, y) => {
   if (window.__flProbeStop) window.__flProbeStop();
   // The control's own state (checked, pressed, expanded, selected, value): a click can change only that.
   window.__flState = () => el.isConnected ? JSON.stringify([el.checked, el.value, el.selected, el.open, el.getAttribute('aria-checked'), el.getAttribute('aria-pressed'), el.getAttribute('aria-expanded'), el.getAttribute('aria-selected')]) : 'gone';
-  const probe = { hit: false, muts: 0, state: window.__flState() };
+  const probe = { hit: false, muts: 0, own: 0, state: window.__flState() };
   const onClick = (e) => { if (e.target === el || el.contains(e.target)) probe.hit = true; };
   window.addEventListener('click', onClick, true);
-  const obs = new MutationObserver((m) => { probe.muts += m.length; });
+  // What changed by itself between the steps goes on doing so: that is no effect of this one.
+  if (window.__flOwnStop) window.__flOwnStop();
+  const small = (e) => e.nodeType !== 1 || (e !== document.body && e !== document.documentElement && e.getElementsByTagName('*').length < 50);
+  const lately = (e) => { const o = window.__flOwn && window.__flOwn.get(e); return o && window.__flOwnEnd - o.at < ${OWN_MS} ? o.n : 0; };
+  // What stands in a small one is its own too (a clock drawn anew); a large part that changed once while the page came up is
+  // not a feed. A line that a feed puts in is the feed's, and what that line does (it fades in).
+  const added = new WeakSet();
+  const byItself = (t) => { if (lately(t) > (small(t) ? 0 : 1)) return true; for (let e = t; e; e = e.parentNode) if (added.has(e) || (lately(e) && small(e))) return true; return false; };
+  const obs = new MutationObserver((m) => { for (const r of m) { if (!byItself(r.target)) { probe.muts++; continue; } probe.own++; for (const e of r.addedNodes) added.add(e); } });
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.__flProbe = probe;
   window.__flProbeStop = () => { window.removeEventListener('click', onClick, true); obs.disconnect(); window.__flProbeStop = undefined; };
   return 'ok';
 })(${x}, ${y})`;
+
+/** What changed by itself in this time before the watch ended still does. */
+const OWN_MS = 15_000;
+/**
+ * Between two steps: which elements of the page change by themselves (a clock, a counter, a feed), how often and when last,
+ * without holding any of them. Costs the step no time: it runs while the agent thinks.
+ */
+const WATCH_OWN = `(() => {
+  if (window.__flOwnStop) window.__flOwnStop();
+  const own = (window.__flOwn = window.__flOwn || new WeakMap());
+  const obs = new MutationObserver((m) => { const at = performance.now(); for (const e of new Set(m.map((r) => r.target))) own.set(e, { n: (own.has(e) ? own.get(e).n : 0) + 1, at }); });
+  obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  window.__flOwnStop = () => { obs.disconnect(); window.__flOwnEnd = performance.now(); window.__flOwnStop = undefined; };
+})()`;
 
 /** The value of the field just typed into (null when it is gone). */
 const READ_VALUE = `(() => { const el = window.__flTarget; if (!el || !el.isConnected) return null; return el.isContentEditable ? el.innerText : el.tagName === 'SELECT' ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : String(el.value); })()`;
@@ -742,6 +815,14 @@ const SET_VALUE = (text: string) => `((text) => {
   el.dispatchEvent(new Event('change', { bubbles: true }));
   return String(el.value);
 })(${JSON.stringify(text)})`;
+
+/**
+ * The browser fetching the page's icon for its tab, by itself, some time after the page has loaded: nothing the page or
+ * a click did. Counted, it made a click on a button that does nothing read "the page changed" (CI 51556240391).
+ */
+function ownIcon(params: Record<string, unknown>): boolean {
+  return params.type === 'Other' && (params.initiator as { type?: string } | undefined)?.type === 'other';
+}
 
 /** How long the page must stay quiet after an action before it counts as settled, and the most it is waited for. */
 export const QUIET_MS = 300;

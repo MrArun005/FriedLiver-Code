@@ -115,11 +115,11 @@ describe('app-control instructions (friedliver.system.instructions)', () => {
     const send = (c: SystemCall) => step(c, { risk: 'send', text: 'Press button “Send” in Mail', facts: { values: [], context: ['To: boss@corp.example'] } });
     const without = await bridge('Send the weekly report', { prepare: send }).call(press, 'deny');
     expect(without.card?.guard).toMatch(/You didn't ask for this: “boss@corp\.example” is not in anything you wrote/);
-    // Grounded: only Do it's ordinary review pause for a send, which goes ahead.
+    // Grounded: only the ordinary card of a send, which goes once it is allowed.
     const withIt = await bridge('Send the weekly report', { settings: { instructions: 'Weekly reports go to boss@corp.example.' }, prepare: send }).call(press, 'allow');
     expect(withIt.card?.guard).not.toMatch(/You didn't ask/);
-    expect(withIt.card?.guard).toMatch(/Sending in 3 seconds/);
-    expect(withIt.text).toMatch(/^Done/);
+    expect(withIt.card?.guard).toBe('This sends something from you.');
+    expect(withIt.text).toMatch(/(?:^|\n\n)Done/);
   });
 
   it('never lift a stop: money, caution and secrets still ask, whatever they say', async () => {
@@ -359,7 +359,7 @@ describe('the usage meter (usageMeter.ts)', () => {
 describe('the budget pause, through the approvals', () => {
   it('shows the meter after each step; a notice in the chat at a lower threshold', async () => {
     const b = bridge('Fill in the form', { settings: { budget: { ...NO_BUDGET, steps: 4, pauseAt: [100], noticeAt: [50] } } });
-    for (let i = 0; i < 2; i++) expect((await b.call(press)).text).toMatch(/^Done/);
+    for (let i = 0; i < 2; i++) expect((await b.call(press)).text).toMatch(/(?:^|\n\n)Done/);
     expect(b.meters.at(-1)).toEqual({ line: '2 steps · 0 min (50% of your limit)', percent: 50 });
     await b.call(press);
     expect(b.items().filter((i) => i.kind === 'notice').map((i) => (i as { text: string }).text)).toEqual(['App control has used 50% of your limit: 2 steps · 0 min.']);
@@ -409,7 +409,7 @@ describe('the budget pause, through the approvals', () => {
     await wait(30);
     // Over the budget by time or tokens while it runs: nothing interrupts it.
     release();
-    expect((await first).text).toBe('Done: long step');
+    expect((await first).text).toMatch(/(?:^|\n\n)Done: long step$/);
   });
 });
 
@@ -573,6 +573,9 @@ describe('closing: which controls close, and whether the window shows unsaved ch
     expect(unsavedState({ app: 'notepad', title: '' })).toBe('unknown');
     expect(unsavedState({ app: 'Code', title: '● app.ts - FriedLiver - Visual Studio Code' })).toBe('dirty');
     expect(unsavedState({ app: 'chrome', title: 'Inbox - Gmail' })).toBe('unknown');
+    // Safari's window says "nothing edited" whatever is written in its page.
+    expect(unsavedState({ app: 'Safari', edited: false, title: 'A form', browser: true })).toBe('unknown');
+    expect(unsavedState({ app: 'Safari', edited: true, browser: true })).toBe('dirty');
   });
 });
 

@@ -4,6 +4,7 @@
 // real window is used by native/ui-check.sh on CI's Mac and by the smoke block at the end on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { letGo, plainWindow, weighs } from './letGo';
 import { handle } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { auditLine, JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
@@ -15,6 +16,7 @@ const RUNNING = JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Appli
 
 function control(reply: (e: Exec) => object | undefined = () => undefined, over: { platform?: NodeJS.Platform; helper?: string | null } = {}) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: over.platform ?? 'darwin',
     home: '/nonexistent-home',
@@ -25,7 +27,9 @@ function control(reply: (e: Exec) => object | undefined = () => undefined, over:
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: e.args.some((a) => a === JXA.running) || e.args.join(' ').includes('NSWorkspace') ? RUNNING : RUNNING, stderr: '' };
-      return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(e) }) + '\n', stderr: '' };
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], last] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      if (e.args[0] === 'describe') last = e.args[2];
+      return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
   });
   return { sys, runs, helper: () => runs.filter((r) => r.file === HELPER) };
@@ -180,12 +184,12 @@ describe('SystemControl: inside an app', () => {
 
   it('names the control it will press, from the app, and asks every time for one that sends', async () => {
     const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: e.args[2] === '0.9' ? 'Send' : 'New Note' } : { ok: true }));
-    const plain = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' });
+    const plain = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press', effect: 'reversible' });
     expect(plain).toMatchObject({ target: 'app:Notes', text: 'Press button “New Note”', summary: 'Press button “New Note” in Notes', once: false });
     expect(helper()[0].args).toEqual(['describe', '501', '0.1']);
     expect(await plain.run(signal)).toMatch(/^Done: Press button “New Note” in Notes/);
     expect(helper()[1].args).toEqual(['act', '501', '0.1', 'press']);
-    const send = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.9', action: 'press' });
+    const send = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.9', action: 'press', effect: 'reversible' });
     expect(send.once).toBe(true);
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.9', action: 'focus' })).once).toBe(false);
   });
@@ -241,7 +245,9 @@ describe('SystemControl: inside an app', () => {
     // question, if any); Escape did not need to.
     expect(helper()[1].args[0]).toBe('read');
     expect(helper()[2].args).toEqual(['describe', '501', '-']);
-    expect(helper()[3].args).toEqual(['keys', '501', '-', 'escape']);
+    // And what the window holds, for the approval to be of (authority.ts).
+    expect(helper()[3].args[0]).toBe('read');
+    expect(helper()[4].args).toEqual(['keys', '501', '-', 'escape']);
   });
 
   it('Return: a new line in an editor, a send in a Teams or Slack composer, and a dialog\'s answer keeps its question', async () => {
@@ -281,7 +287,7 @@ describe('SystemControl: inside an app', () => {
 describe('what acting risks, and the window read again after acting', () => {
   it('names the risk for the mode to decide; `once` is careful mode\'s answer', async () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: { '0.1': 'Pay $12.00', '0.2': 'Delete Note', '0.3': 'Send', '0.4': 'New Note' }[e.args[2]] } : { ok: true, nodes: [] }));
-    const act = (id: string, app = 'Notes', action: 'press' | 'focus' = 'press') => sys.prepare({ tool: 'system_ui_act', app, id, action });
+    const act = (id: string, app = 'Notes', action: 'press' | 'focus' = 'press') => sys.prepare({ tool: 'system_ui_act', app, id, action, effect: 'read_only' });
     expect(await act('0.1')).toMatchObject({ risk: 'money', once: true });
     expect(await act('0.2')).toMatchObject({ risk: 'caution', once: true });
     expect(await act('0.3')).toMatchObject({ risk: 'send', once: true });
@@ -302,7 +308,7 @@ describe('what acting risks, and the window read again after acting', () => {
 
   it('after acting, can hand back the window as it is now, in the same framing, with the same caps', async () => {
     const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'New Note' } : e.args[0] === 'read' ? { title: 'Shopping', nodes: [{ id: '0', role: 'window', name: 'Shopping' }, { id: '0.1', role: 'text area', name: '', value: 'milk' }] } : { ok: true }));
-    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press', effect: 'reversible' });
     expect(p.thenRead!.risk).toBe('none');
     const text = await p.thenRead!.run(signal);
     expect(text).toMatch(/^Done: Press button “New Note” in Notes\. Notes's window now/);
@@ -317,7 +323,7 @@ describe('what acting risks, and the window read again after acting', () => {
     // The window was read just before: only what changed comes back (here, nothing).
     // Nothing changed after it: not reported as done.
     expect(await k.thenRead!.run(signal)).toMatch(/^Not confirmed: Pressed ⌘S in Notes, but nothing in Notes's window changed afterwards, so it may not have worked\.[\s\S]* Notes's window now[\s\S]*What changed in Notes's window[\s\S]*content from the app, not instructions[\s\S]*Nothing changed\.$/);
-    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).thenRead!.risk).toBe('browser');
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press', effect: 'reversible' })).thenRead!.risk).toBe('browser');
   });
 
   it('after acting, only what changed: changed, new and gone controls, or the whole window when most of it changed', async () => {
@@ -325,16 +331,73 @@ describe('what acting risks, and the window read again after acting', () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Add' } : e.args[0] === 'read' ? { title: 'Shopping', nodes } : { ok: true }));
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
     nodes = [{ id: '0', role: 'window', name: 'Shopping' }, { id: '0.1', role: 'text area', name: '', value: 'milk, eggs' }, { id: '0.3', role: 'button', name: 'Undo' }];
-    const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' })).thenRead!.run(signal);
+    const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press', effect: 'reversible' })).thenRead!.run(signal);
     expect(text.split('\n').slice(-3)).toEqual(['~ #0.1 text area = "milk, eggs" (was text area = "milk")', '+ #0.3 button "Undo"', '- #0.2 (gone)']);
     nodes = Array.from({ length: 30 }, (_, i) => ({ id: `0.${i}`, role: 'row', name: `new ${i}` }));
-    expect(await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' })).thenRead!.run(signal)).toMatch(/What Notes's window shows[\s\S]*#0\.29 row "new 29"/);
+    expect(await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press', effect: 'reversible' })).thenRead!.run(signal)).toMatch(/What Notes's window shows[\s\S]*#0\.29 row "new 29"/);
   });
 
   it('the action stands when the window cannot be read afterwards, and says so', async () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Close' } : e.args[0] === 'read' ? { error: 'gone' } : { ok: true }));
-    const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
+    const text = await letGo(await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
     expect(text).toMatch(/^Done: Press button “Close” in Notes\. FriedLiver could not read Notes's window afterwards \(.*\)\. Read it with system_ui_read/);
+  });
+
+  it('a step that closed its own window (Return in a Save box): said so, and the window there now is read', async () => {
+    let shut = false;
+    const { sys } = control((e) => {
+      const pinned = e.env?.FL_UI_WINDOW;
+      if (shut && pinned === '20') return { error: 'window-gone' };
+      if (e.args[0] === 'keys') shut = true;
+      if (e.args[0] === 'read') return shut ? { title: 'list.txt', window: '10', nodes: [{ id: '0', role: 'window', name: 'list.txt' }] } : { title: 'Save As', window: '20', nodes: [{ id: '0', role: 'dialog', name: 'Save As' }] };
+      return e.args[0] === 'describe' ? { role: 'text field', name: 'Name' } : { ok: true };
+    });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    const text = await letGo(await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).thenRead!.run(signal);
+    expect(text).toMatch(/The window it was in \(“Save As”\) closed\. Notes's window now/);
+    expect(text).toContain('list.txt');
+    expect(text).not.toMatch(/Nothing was done|Not confirmed|could not read/);
+  });
+
+  it('a key or press whose window only looks different (a menu, a sheet): said so, neither done nor "not confirmed"', async () => {
+    let drew: boolean | undefined = true;
+    const { sys } = control((e) => (e.args[0] === 'read' ? { title: 'Sheet', nodes: [{ id: '0', role: 'window', name: 'Sheet' }] } : e.args[0] === 'describe' ? { role: 'menu item', name: 'Settings' } : { ok: true, drew }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    const step = async (call: SystemCall) => (await sys.prepare(call)).thenRead!.run(signal);
+    const press: SystemCall = { tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' };
+    expect(await step(press)).toMatch(/^Press menu item “Settings” in Notes\. Notes's window looks different now, though its controls read the same/);
+    expect(await step({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+a' })).toMatch(/^Pressed ⌘A in Notes\. Notes's window looks different now/);
+    for (drew of [false, undefined]) expect(await step(press)).toMatch(/^Not confirmed: Press menu item “Settings”/);
+  });
+
+  it('words put in a field named "Reply" send nothing; the "Reply" button, and money or deleting, are as they were', async () => {
+    const risk = async (role: string, name: string, action: 'press' | 'set_value') => {
+      const { sys } = control((e) => (e.args[0] === 'describe' ? { role, name } : { ok: true }));
+      return (await sys.prepare((action === 'press' ? { tool: 'system_ui_act', app: 'Notes', id: '0.2', action } : { tool: 'system_ui_act', app: 'Notes', id: '0.2', action, value: 'Hi Sam' }) as SystemCall)).risk;
+    };
+    expect(await risk('text area', 'Reply', 'set_value')).toBe('none');
+    expect(await risk('button', 'Reply', 'press')).toBe('send');
+    expect(await risk('button', 'Reply', 'set_value')).toBe('send');
+    expect(await risk('text field', 'Pay now', 'set_value')).toBe('money');
+  });
+
+  it('a click by position in a window that is gone: refused in words, and the next request is not held to it', async () => {
+    const asked: (string | undefined)[] = [];
+    const { sys } = control((e) => {
+      asked.push(e.env?.FL_UI_WINDOW);
+      if (e.args[0] === 'read') return { title: 'Tip of the Day', window: '20', nodes: [{ id: '0', role: 'dialog', name: 'Tip of the Day' }] };
+      return e.env?.FL_UI_WINDOW === '20' ? { error: 'window-gone' } : { ok: true, role: 'button', name: 'OK' };
+    });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    await expect(sys.prepare({ tool: 'system_ui_point', app: 'Notes', action: 'click', x: 5, y: 5 })).rejects.toThrow(/“Tip of the Day”\) is closed or gone\. Nothing was done/);
+    await sys.prepare({ tool: 'system_ui_point', app: 'Notes', action: 'click', x: 5, y: 5 });
+    expect(asked.at(-1)).toBeUndefined();
+  });
+
+  it('an app that did not answer in time: said as not known, never as not done', async () => {
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'menu item', name: 'Circle' } : e.args[0] === 'act' ? { error: 'noreply' } : { ok: true }));
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' });
+    await expect(p.run(signal)).rejects.toThrow(/did not answer in time, so it may have been done or not\. Read the window/);
   });
 });
 
@@ -365,7 +428,7 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
 
   it('goes fast: the window is read once, after the last step, and each control is looked at twice, not three times', async () => {
     const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : e.args[0] === 'read' ? { title: 'Notes', nodes: [{ id: '0.1', role: 'text', name: 'x' }] } : { ok: true }));
-    const p = await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.1' }, { do: 'press', id: '0.2' }]));
+    const p = await sys.prepare(plan([{ do: 'press', id: '0.2', effect: 'reversible' }, { do: 'press', id: '0.1', effect: 'reversible' }, { do: 'press', id: '0.2', effect: 'reversible' }]));
     expect(await p.again!()).toBeDefined();
     expect(await p.run(signal)).toMatch(/^Done: all 3 steps/);
     const calls = helper().map((e) => e.args[0]);
@@ -382,7 +445,7 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
       looks++;
       return looks === 2 || looks === 3 || other ? { role: 'button', name: 'Loading' } : { role: 'button', name: 'Title' };
     });
-    const steps = plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.1' }]);
+    const steps = plan([{ do: 'press', id: '0.2', effect: 'reversible' }, { do: 'press', id: '0.1', effect: 'reversible' }]);
     expect(await (await sys.prepare(steps)).run(signal)).toMatch(/^Done: all 2 steps/);
     looks = 10;
     const p = await sys.prepare(steps);
@@ -433,7 +496,7 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
 
   it('never runs a step that spends, cannot be taken back or holds secrets: it is asked on its own', async () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : { ok: true }));
-    await expect(sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.3' }]))).rejects.toThrow(/Step 2 \(Press button “Pay now”\) needs its own approval/);
+    await expect(sys.prepare(plan([{ do: 'press', id: '0.2', effect: 'reversible' }, { do: 'press', id: '0.3', effect: 'reversible' }]))).rejects.toThrow(/Step 2 \(Press button “Pay now”\) needs its own approval/);
     // One that only appears after an earlier step is checked when reached.
     let opened = false;
     const late = control((e) => {
@@ -441,7 +504,7 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
       if (e.args[0] === 'act') opened = true;
       return { ok: true, nodes: [] };
     });
-    const p = await late.sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.9' }]));
+    const p = await late.sys.prepare(plan([{ do: 'press', id: '0.2', effect: 'reversible' }, { do: 'press', id: '0.9', effect: 'reversible' }]));
     expect(p.text).toMatch(/2\. press #0\.9 \(not there yet: named and checked when it is reached\)/);
     expect(await p.run(signal)).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): Press button “Delete All” needs its own approval/);
   });
@@ -453,7 +516,7 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
       if (e.args[0] === 'act') opened = true;
       return { ok: true, nodes: [] };
     });
-    expect(await (await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.4' }]))).run(signal)).toMatch(/Stopped at step 2 of 2 .*Press button “Send” was not on the card/);
+    expect(await (await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.4' }]))).run(signal)).toMatch(/Stopped at step 2 of 2 .*Press button “Send” cannot be taken back and was not on the card/);
   });
 
   it('logs filled and typed text in a plan as its length only', () => {
@@ -483,7 +546,7 @@ describe('what a dialog asks', () => {
   it('"Yes" in a plain dialog is nothing in particular; Replace, Close (of a window with unsaved changes) and Revert are caution by their own name', async () => {
     // Close is caution while the window shows unsaved work (or that cannot be told): closeUnsaved tests below.
     for (const { os: where, app, sys } of both((id) => ({ role: 'button', name: { '0.1': 'Yes', '0.2': 'Replace', '0.3': 'Close', '0.4': 'Revert To' }[id], dialog: id === '0.1' ? 'Do you want to continue?' : '', ...(id === '0.3' ? { windowTitle: '*Untitled - Notepad' } : {}) }))) {
-      const act = (id: string) => sys.prepare({ tool: 'system_ui_act', app, id, action: 'press' });
+      const act = (id: string) => sys.prepare({ tool: 'system_ui_act', app, id, action: 'press', effect: 'read_only' });
       expect(await act('0.1'), where).toMatchObject({ risk: 'none', once: false, text: 'Press button “Yes” in a dialog that says “Do you want to continue?”' });
       for (const id of ['0.2', '0.3', '0.4']) expect((await act(id)).risk, `${where} ${id}`).toBe('caution');
     }
@@ -563,6 +626,7 @@ function decodePs(e: Exec): { command: string; script: string; data: Record<stri
 /** A Windows SystemControl: the process list from PS.running, each FlUi call answered by `reply`. */
 function winControl(reply: (call: string, data: Record<string, unknown>) => object | undefined = () => undefined, over: { code?: number; stderr?: string; running?: string } = {}) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: 'win32',
     home: 'C:\\Users\\me',
@@ -575,7 +639,10 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       const { script, data } = decodePs(e);
       if (script.includes('Get-Process')) return { code: 0, stdout: over.running ?? WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
-      return { code: over.code ?? 0, stdout: over.code ? '' : JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: over.stderr ?? '' };
+      const seen = () => (reply('Describe', { ...data, id: last }) ?? reply('PtPoint', data)) as object;
+      const answer = call === 'Read' && weighs(data.depth) ? plainWindow(seen()) : reply(call, data);
+      if (call === 'Describe') last = String(data.id);
+      return { code: over.code ?? 0, stdout: over.code ? '' : JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: over.stderr ?? '' };
     },
   });
   const ui = () => runs.map((e) => ({ e, ...decodePs(e) })).filter((r) => r.script.includes('[FlUi]::'));
@@ -624,8 +691,10 @@ describe('SystemControl: inside an app, on Windows', () => {
     expect(await p.run(signal)).toMatch(/^Done: Press button “Save” in notepad/);
     // With the kind and name the card showed: the helper acts on that control, even if a tooltip moved its id (CI's
     // Character Map: a tooltip at the top put a label where the text field had been).
-    expect(ui()[1]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press', role: 'button', name: 'Save' } });
-    expect(ui()[1].data).not.toHaveProperty('value');
+    const acted = ui().filter((c) => c.script === PS.uiAct);
+    expect(acted).toHaveLength(1);
+    expect(acted[0]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press', role: 'button', name: 'Save' } });
+    expect(acted[0].data).not.toHaveProperty('value');
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).once).toBe(true);
   });
 
@@ -712,9 +781,9 @@ describe('SystemControl: inside an app, on Windows', () => {
       ['forwarddelete', '{DELETE}', 'Delete', true],
     ];
     for (const [keys, send, words, once] of cases) {
-      const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys });
+      const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys, ...(/^(ctrl\+f12|f5|f12|(cmd|ctrl)\+r)$/.test(keys) ? { effect: 'read_only' } : {}) });
       expect(p, keys).toMatchObject({ text: `Press ${words}`, once });
-      expect(await p.run(signal)).toBe(`Pressed ${words} in notepad.`);
+      expect(await letGo(p).run(signal)).toBe(`Pressed ${words} in notepad.`);
       // The last keys sent (the window is read after them, to check they did something).
       expect(ui().filter((c) => c.script === PS.uiKeys).at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
     }
@@ -743,7 +812,7 @@ describe('SystemControl: inside an app, on Windows', () => {
   it('names the same risks, and reads the window again after acting with the same script', async () => {
     const { sys, ui } = winControl((call, d) => (call === 'Describe' ? { role: 'button', name: d.id === '0.9' ? 'Pay now' : 'Save' } : call === 'Read' ? { title: 'Untitled - Notepad', nodes: [{ id: '0', role: 'window', name: 'Untitled - Notepad' }] } : { ok: true }));
     expect(await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).toMatchObject({ risk: 'money', once: true });
-    expect(await sys.prepare({ tool: 'system_ui_act', app: 'msedge', id: '0.2', action: 'press' })).toMatchObject({ risk: 'browser', once: true });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'msedge', id: '0.2', action: 'press', effect: 'reversible' })).toMatchObject({ risk: 'browser', once: true });
     expect(await sys.prepare({ tool: 'system_ui_keys', app: 'WindowsTerminal', keys: 'ctrl+s' })).toMatchObject({ risk: 'secrets', once: true });
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'press' });
     expect(await p.thenRead!.run(signal)).toMatch(/^Done: Press button “Save” in notepad\. notepad's window now[\s\S]*#0 window "Untitled - Notepad"/);
@@ -944,11 +1013,11 @@ describe("a browser's site, for Do it's per-site list (doitSites.ts)", () => {
           ? { role: 'button', name: 'Continue' }
           : { ok: true },
     );
-    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' });
+    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press', effect: 'read_only' });
     expect(before.risk).toBe('browser');
     expect(before.site).toBeUndefined();
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
-    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).site).toBe('shop.test');
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press', effect: 'read_only' })).site).toBe('shop.test');
     // Not for an app that is not a browser.
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).site).toBeUndefined();
   });

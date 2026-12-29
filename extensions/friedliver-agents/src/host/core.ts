@@ -16,8 +16,8 @@ import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
-import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
-import { LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
+import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
+import { APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -54,7 +54,11 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { HANDS_FREE_BRIEF, likeAPersonBrief } from '../shared/system';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, quietSteps, reusesWindow, stepWords, unsaidCall, wentHow, withOpen, wordsShown, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { refused } from '../shared/instant';
+import { JobProofs, type ProvingStep } from './jobProofs';
+import { openedBySound } from '../shared/appMatch';
+import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
 import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
@@ -188,6 +192,8 @@ export interface CoreUi {
 
 export interface CoreOptions {
   mayaGuard?(id: string): import('./mayaSession').Guard | undefined;
+  /** What is kept of the person's yes to steps of saved jobs (jobProofs.ts); without it only until the editor closes. */
+  jobProofs?: JobProofs;
   folders(): string[];
   /** This system (process.platform unless a test says): agents it can't run are refused by name. */
   platform?: NodeJS.Platform;
@@ -340,6 +346,63 @@ export function frontApp(apps: string): string | undefined {
   }
 }
 
+/** How long a chat's first request waits for the names of the apps, and how much of them goes along. */
+const APPS_FIRST_MS = 400;
+const APPS_FIRST_CHARS = 4000;
+
+/** What a first request is told of the apps here, from system_apps' answer: names only, no window's title. */
+export function appsNote(apps: string): string {
+  const { installed, running } = JSON.parse(apps.slice(apps.indexOf('{'), apps.lastIndexOf('}') + 1)) as { installed?: unknown; running?: unknown };
+  const names = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : []);
+  const all = names(installed);
+  if (!all.length) return '';
+  const fit: string[] = [];
+  let size = 0;
+  for (const n of all) if ((size += n.length + 3) <= APPS_FIRST_CHARS) fit.push(n);
+  const left = all.length - fit.length;
+  return `The apps on this computer, already listed for you (system_apps), for when the request is about one: open or read an app by its name here without listing them first. Installed: ${JSON.stringify(fit)}${left ? ` and ${left} more (system_apps lists all)` : ''}. Running: ${JSON.stringify(names(running).slice(0, 60))}. Their windows are not listed here.`;
+}
+
+/** A saved job's control is waited for this long (an app still opening) before the agent takes over. */
+const JOB_WAIT_MS = 8000;
+/** How long a window may stay exactly as it is before a control that is not in it is given up on. */
+const JOB_STILL_MS = 2500;
+
+/** A saved job stopped before its end: how many of its steps were done, and why. */
+export class JobStopped extends Error {
+  constructor(readonly done: number, message: string) {
+    super(message);
+  }
+}
+
+/** How many steps a plan that stopped had done, from what it says (system.ts preparePlanIn); undefined for one that finished. */
+const stoppedAt = (said: string): number | undefined => {
+  const m = /^Stopped at step (\d+) of \d+/.exec(said);
+  return m ? Number(m[1]) - 1 : undefined;
+};
+
+/** Why a job is not kept when what became of a step is not known. */
+const NOT_SURE = 'I could not tell whether one of its steps worked, and a repeat might leave it out';
+/** Reading, looking and showing: nothing of a job is lost with them. */
+const looksOnly = (call: SystemCall): boolean => jobSteps(call, () => undefined).length === 0;
+/** A repeated step counts as done only when nothing its answer says speaks against it. */
+const sure = (said: string): void => {
+  if (wentHow(said) !== 'did') throw new Error(said.split('\n')[0]);
+};
+
+/** FriedLiver's own part of an answer or a refusal: a window that was read for the agent may follow, and its words are the app's. */
+const ownPart = (said: string): string => said.split(/\n\s*\n/)[0];
+const ownWords = (err: unknown): string => ownPart(messageOf(err));
+
+/** One plan step as a call of its own. */
+const single = (app: string, s: PlanStep): SystemCall => {
+  const said = s.effect ? { effect: s.effect } : {};
+  if (s.do === 'keys') return { tool: 'system_ui_keys', app, keys: s.keys, ...said };
+  if (s.do === 'type') return { tool: 'system_ui_type', app, text: s.text, ...said };
+  if (s.do === 'wait' || s.do === 'save_as') return { tool: 'system_ui_plan', app, steps: [s] };
+  return s.do === 'set_value' ? { tool: 'system_ui_act', app, id: s.id, action: 'set_value', value: s.value, ...said } : { tool: 'system_ui_act', app, id: s.id, action: s.do, ...said };
+};
+
 export class AgentCore {
   private state: AppState = EMPTY_STATE;
   private readonly listeners = new Set<(action: Action, state: AppState) => void>();
@@ -361,6 +424,9 @@ export class AgentCore {
   private readonly output = new Map<string, string>();
   /** Hand-off context waiting for the chat's first message. */
   private readonly preambles = new Map<string, string>();
+  private readonly jobProofs: JobProofs;
+  /** Chats that were told the names of the apps with their first request (appsFirst). */
+  private readonly appsTold = new Set<string>();
   /** Chats whose Stop came while their turn was still on its way to the agent. */
   private readonly stopping = new Set<string>();
   private readonly checkpoints: Checkpoints;
@@ -372,6 +438,8 @@ export class AgentCore {
   private readonly confirmedFull = new Set<string>();
   /** Chats voice started with hands-free on (startHandsFree): on Full auto their commands ask less (fullAutoGuards, handsFree). */
   private readonly handsFreeChats = new Set<string>();
+  /** What each chat's latest request did in apps, for "save that as …" (shared/savedJobs.ts). */
+  private readonly jobRecords = new Map<string, JobRecord>();
   private readonly queues = new Map<string, Queued[]>();
   /** Chats whose waiting messages are being steered into the running turn, and those whose drain waits for that. */
   private readonly steeringNow = new Set<string>();
@@ -415,6 +483,7 @@ export class AgentCore {
   }
 
   constructor(private readonly options: CoreOptions) {
+    this.jobProofs = options.jobProofs ?? new JobProofs();
     const limits = options.limits();
     this.checkpoints = new Checkpoints({
       log: options.log,
@@ -800,6 +869,7 @@ export class AgentCore {
     }
     if (options.title) this.dispatch({ t: 'title', chatId, title: titleFrom(options.title) });
     else this.retitle(chat, text);
+    this.jobRecords.set(chatId, { asked: text.slice(0, 500), steps: [] });
     this.items(chatId, [{ kind: 'user', text, images: ids, ...(options.refs?.length ? { refs: options.refs } : {}) }]);
     const blocks: acp.ContentBlock[] = [];
     if (options.context) blocks.push({ type: 'text', text: options.context });
@@ -1152,6 +1222,21 @@ export class AgentCore {
   }
 
   /**
+   * The installed app a spoken "open …" sounds like ("open mouse bed" is Mousepad), or undefined. Only in a hands-free
+   * chat, where listing the apps is not asked about.
+   */
+  async appBySound(chatId: string, heard: string): Promise<string | undefined> {
+    if (!this.handsFreeChats.has(chatId)) return undefined;
+    try {
+      const said = await this.bridgeCall(chatId, { tool: 'system_apps' }, AbortSignal.timeout(LOOK_FIRST_MS));
+      const { installed } = JSON.parse(said.slice(said.indexOf('{'), said.lastIndexOf('}') + 1)) as { installed?: unknown };
+      return Array.isArray(installed) ? openedBySound(heard, installed.filter((n): n is string => typeof n === 'string')) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * What a spoken request is most likely about, given with it: the window the person has in front, read as
    * system_ui_read reads it, so the agent's first answer can act instead of asking which app is open and what it
    * shows (two answers of the model, several seconds). Only in a hands-free chat, where that read is not asked about,
@@ -1474,6 +1559,7 @@ export class AgentCore {
     this.bridge?.revoke(chatId);
     this.worktrees.delete(chatId);
     this.preambles.delete(chatId);
+    this.appsTold.delete(chatId);
     this.lastPrompt.delete(chatId);
     this.turns.forget(chatId);
     this.trail.forget(chatId);
@@ -1488,8 +1574,9 @@ export class AgentCore {
   }
 
   /** The user's answer to an agent's request to reach another agent or chat. */
-  answerBridge(requestId: string, answer: BridgeAnswer): void {
-    this.requests.answer(requestId, answer);
+  /** `clicked`: by the person on the card or its notification here, not from a phone or by anything else. */
+  answerBridge(requestId: string, answer: BridgeAnswer, clicked = false): void {
+    this.requests.answer(requestId, answer, clicked);
   }
 
   /** A FriedLiver tool call made by `chatId`'s agent; the bridge server calls this. */
@@ -1525,15 +1612,222 @@ export class AgentCore {
     const role = this.chat(chatId)?.role;
     const group = toolGroup(call.tool);
     if (group && !roleAllows(role, group)) return Promise.reject(new Error(roleRefusal(this.chat(chatId)!, group)));
-    if (!isSystemCall(call)) return this.requests.call(chatId, call, signal);
+    if (!isSystemCall(call)) {
+      const record = this.jobRecords.get(chatId);
+      if (record && call.tool.startsWith('browser_')) record.cannot ??= "it used FriedLiver's own browser";
+      return this.requests.call(chatId, call, signal);
+    }
     // While an app-control step runs, typed words wait for its redirect; what it didn't take joins the turn after it.
     this.appSteps.set(chatId, (this.appSteps.get(chatId) ?? 0) + 1);
-    return this.requests.call(chatId, call, signal).finally(() => {
+    return this.recorded(chatId, call, this.requests.call(chatId, call, signal)).finally(() => {
       const left = (this.appSteps.get(chatId) ?? 1) - 1;
       if (left > 0) this.appSteps.set(chatId, left);
       else this.appSteps.delete(chatId);
       void this.steerWaiting(chatId);
     });
+  }
+
+  /** Notes a done step of the request that is running (not an instant command or a repeat: no turn runs then). */
+  private recorded(chatId: string, call: SystemCall, result: Promise<string>): Promise<string> {
+    const record = this.chat(chatId)?.busy ? this.jobRecords.get(chatId) : undefined;
+    if (!record) return result;
+    const since = Date.now();
+    return result.then((said) => {
+      if (record.cannot || looksOnly(call)) return said;
+      // Sent, but nothing showed that it worked, or that it did not: neither to be done again unseen nor to be left out unsaid.
+      const how = wentHow(said);
+      if (how === 'unsure') {
+        record.cannot = NOT_SURE;
+        return said;
+      }
+      // A plan that stopped before a step did only those before it; the step never began.
+      const did = call.tool === 'system_ui_plan' ? stoppedAt(said) : undefined;
+      if (did === undefined && how === 'not') return said;
+      const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
+      const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
+      const quiet = quietSteps(said, done.tool === 'system_ui_plan' ? done.steps.length : 1);
+      if (done.tool === 'system_ui_plan' && quiet.length && quiet.length === done.steps.length) {
+        record.cannot = NOT_SURE;
+        return said;
+      }
+      if (typeof steps === 'string') record.cannot = steps;
+      else record.steps.push(...steps.map((s, i) => (quiet.includes(i) ? { ...s, quiet: true as const } : s)));
+      if (record.steps.length > JOB_STEPS_MAX) record.cannot = `it took more than ${JOB_STEPS_MAX} steps`;
+      return said;
+    }, (err: unknown) => {
+      // One that failed once it had begun may have done a part of it.
+      if (this.requests.hasBegun(call) && !looksOnly(call) && wentHow(messageOf(err)) !== 'not') record.cannot ??= NOT_SURE;
+      throw err;
+    });
+  }
+
+  /** The words a job writes that its last app shows now: at its saving what is to be there, after a repeat what is. */
+  async jobShows(chatId: string, steps: readonly JobStep[], signal = AbortSignal.timeout(15_000)): Promise<SavedJob['shows']> {
+    const system = this.options.system;
+    const app = steps.flatMap((s) => (s.do !== 'call' && 'app' in s ? [s.app] : [])).at(-1);
+    if (!app || !system?.showsNow || !steps.some((s) => s.do === 'type' || s.do === 'set_value')) return undefined;
+    await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
+    return { app, texts: wordsShown(steps, app, await system.showsNow(app)) };
+  }
+
+  /** The app steps of the chat's latest request, to save as a job; an error says why they cannot be repeated. */
+  jobOf(chatId: string): { asked: string; steps: JobStep[] } {
+    const chat = this.requireChat(chatId);
+    const record = this.jobRecords.get(chatId);
+    if (chat.busy) throw new Error('That is still being done. Save it once it is finished.');
+    // Files changed or commands run are not in the steps: a repeat would leave them out without a word.
+    const turn = chat.items.slice(chat.items.findLastIndex((i) => i.kind === 'user' && !i.steered) + 1);
+    const outside = turn.some((i) => i.kind === 'command' || (i.kind === 'tool' && /^(?:edit|execute|delete|move)$/.test(i.toolKind ?? '')));
+    const cannot = record?.cannot ?? (outside ? 'it also ran commands or changed files itself' : undefined);
+    if (cannot) throw new Error(`I can't repeat that one by myself: ${cannot}.`);
+    if (!record?.steps.length) throw new Error('There is nothing to save: the last request did nothing in an app.');
+    return { asked: record.asked, steps: withOpen(record.steps) };
+  }
+
+  /**
+   * Does a saved job's steps again with no agent: each through bridgeCall, so what is asked about, refused and stopped is
+   * the same as when an agent does it. The window is read before each group of steps, and a control that is not there yet
+   * is waited for. Throws JobStopped with how many steps were done when one cannot be.
+   */
+  async repeatJob(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void> {
+    const system = this.options.system;
+    perfMark('job:start');
+    await this.jobProofs?.ready;
+    if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
+    let at = 0;
+    /** Done in the window that was open: it may show the end of the last repeat. */
+    let reused = false;
+    /** Steps that were sent and changed nothing to be seen, though they did when the job was taught. */
+    const doubts: JobStep[] = [];
+    const doubt = (said: string, step: JobStep & { quiet?: true }) => {
+      sure(said);
+      if (quietSteps(said, 1).length && !step.quiet) doubts.push(step);
+    };
+    /**
+     * One step by itself. Where it is asked for only because nothing says what it does, the person's own click on its card is
+     * kept for it (jobProofs.ts), if nothing changed but what it sets; the next time the same step in the same window goes
+     * without one. A no, an answer that is not a plain "done", or another window ends that.
+     */
+    const byItself = async (step: PlanStep): Promise<void> => {
+      const kept = job.steps[at];
+      const app = 'app' in kept ? kept.app : '';
+      const call = single(app, step);
+      const proving: ProvingStep = { proof: this.jobProofs?.of(job, at) };
+      const go = () => this.bridgeCall(chatId, call, signal);
+      try {
+        doubt(await (system.provingStep ? system.provingStep(proving, go) : go()), kept);
+      } catch (err) {
+        await this.jobProofs?.drop(job, at);
+        throw err;
+      }
+      const { mark } = proving;
+      if (!this.jobProofs) return;
+      const seen = doubts.at(-1) !== kept;
+      const same = async (): Promise<boolean> => !!mark && 'at' in kept && ((await system.sameShape?.(app, step.do, { ...kept.at, id: 'id' in step ? step.id : kept.at.id }, mark).catch(() => false)) ?? false);
+      if (proving.used) {
+        // It went on a yes given before: looked at as it was then, each time.
+        if (await same()) return;
+        await this.jobProofs.drop(job, at);
+        throw new Error(`“${stepWords(kept)}” changed something else this time than when you said yes to it`);
+      }
+      // What showed nothing is no evidence of what it does.
+      const learns = seen && !!mark && !proving.moved && (step.do === 'press' || step.do === 'select') && this.requests.personSaid(call);
+      if (learns && (await same())) await this.jobProofs.add(job, at, mark.print);
+      else await this.jobProofs.drop(job, at);
+    };
+    try {
+      // The window its app has open, when the job only presses things there: opening gave another calculator each time.
+      const open = job.steps[0];
+      if (reusesWindow(job.steps) && open.do === 'call' && 'app' in open.call && typeof open.call.app === 'string' && (await system.runs?.(open.call.app)) !== false) {
+        const app = open.call.app;
+        try {
+          await this.bridgeCall(chatId, { tool: 'system_focus', app }, signal);
+          await this.bridgeCall(chatId, { tool: 'system_ui_read', app }, signal);
+          // Its first controls are there: else it is opened, as when it was taught.
+          if (nextTogether(job.steps, 1, await system.controlsNow(app)).length) [at, reused] = [1, true];
+        } catch (err) {
+          if (signal.aborted || refused(ownWords(err))) throw err;
+        }
+      }
+      while (at < job.steps.length) {
+        signal.throwIfAborted();
+        const step = job.steps[at];
+        if (step.do === 'call') {
+          doubt(await this.bridgeCall(chatId, unsaidCall(step.call), signal), step);
+          perfMark('job:call');
+          at++;
+          continue;
+        }
+        let steps: PlanStep[] = [];
+        let why = `“${stepWords(step)}”: that is not in the window`;
+        let stood = '';
+        let since = Date.now();
+        for (const until = Date.now() + JOB_WAIT_MS; !steps.length; await new Promise((r) => setTimeout(r, 150))) {
+          signal.throwIfAborted();
+          try {
+            await this.bridgeCall(chatId, { tool: 'system_ui_read', app: step.app }, signal);
+            perfMark('job:read');
+            const now = await system.controlsNow(step.app);
+            steps = nextTogether(job.steps, at, now);
+            // A window that has stood still for a while is not going to show it: no use waiting to the end.
+            const looks = JSON.stringify([...now]);
+            if (looks !== stood || !now.size) [stood, since] = [looks, Date.now()];
+          } catch (err) {
+            why = ownWords(err);
+            if (refused(why)) throw err;
+          }
+          if (steps.length || Date.now() > until || (stood && Date.now() - since > JOB_STILL_MS)) break;
+        }
+        if (!steps.length) throw new Error(why);
+        // A step the person has said yes to before goes alone, held to that yes; those before it go together.
+        if (this.jobProofs?.of(job, at)) {
+          await byItself(steps[0]);
+          at++;
+          continue;
+        }
+        const own = steps.findIndex((_, i) => i > 0 && this.jobProofs?.of(job, at + i) !== undefined);
+        if (own > 0) steps = steps.slice(0, own);
+        // The same sum again ends as the window began, which would look as if nothing had been done: its first step goes ahead alone.
+        if (reused && at === 1) steps = steps.slice(0, 1);
+        let said: string;
+        try {
+          said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps }, signal);
+        } catch (err) {
+          // A step that is asked about on its own cannot be in a plan: up to it first, then it alone.
+          const alone = /^Step (\d+) .*needs its own approval/s.exec(ownWords(err));
+          if (!alone) throw err;
+          const before = Number(alone[1]) - 1;
+          if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
+          else {
+            await byItself(steps[0]);
+            at++;
+            continue;
+          }
+          steps = steps.slice(0, before);
+        }
+        const did = stoppedAt(said);
+        if (did === undefined) sure(said);
+        doubts.push(...quietSteps(said, did ?? steps.length).map((i) => job.steps[at + i]).filter((s) => !s.quiet));
+        at += did ?? steps.length;
+        // Stopped only because the next step is asked about on its own: it is, next time round.
+        if (did !== undefined && !(did > 0 && /needs its own approval/.test(ownPart(said)))) throw new Error(said.split('\n')[0]);
+      }
+      // A step that showed something when it was taught and nothing now is not called done, whatever else is there: the
+      // words may stand there from the time before, with the "Save" after them of no effect.
+      // A field that is set to what it held already shows that itself. Typed words may not have come a second time.
+      const held = doubts.some((s) => s.do === 'set_value') && job.shows ? ((await this.jobShows(chatId, job.steps, signal))?.texts ?? []) : [];
+      const left = doubts.filter((s) => !(s.do === 'set_value' && s.value.trim().length >= 3 && s.value.split(/\r?\n/).filter((l) => l.trim()).every((l) => held.includes(l.trim()))));
+      if (left.length) throw new Error(`all steps were sent, but nothing was seen to change after ${left.slice(0, 3).map((s) => `“${stepWords(s)}”`).join(', ')}`);
+      // Every step went through; whether it came to the same is told by the words it was to write.
+      if (job.shows?.texts.length) {
+        const now = (await this.jobShows(chatId, job.steps, signal))?.texts ?? [];
+        const lacks = job.shows.texts.filter((t) => !now.includes(t));
+        if (lacks.length) throw new Error(`all steps were done, but ${job.shows.app} does not show ${lacks.slice(0, 3).map((t) => `“${t.slice(0, 60)}”`).join(', ')}, as it did when this was saved`);
+      }
+      perfMark('job:end', { steps: at });
+    } catch (err) {
+      throw new JobStopped(at, ownWords(err));
+    }
   }
 
   /** Files the chat proposed or made changes to, as absolute paths. */
@@ -1789,6 +2083,7 @@ export class AgentCore {
       gone = [];
       this.hub.resetSession(chatId);
       this.preambles.delete(chatId);
+      this.appsTold.delete(chatId);
       if (history) this.preambles.set(chatId, history);
       this.lastPrompt.delete(chatId);
       notes.push(
@@ -2047,6 +2342,7 @@ export class AgentCore {
           { name: BRIDGE_ENV, value: this.bridge.address },
           { name: TOKEN_ENV, value: token },
           ...(omit.length ? [{ name: OMIT_ENV, value: omit.join(',') }] : []),
+          ...(this.worksInApps(chatId) ? [{ name: APP_TOOLS_ENV, value: '1' }] : []),
           ...(this.options.liveWriting?.() ? [{ name: LIVE_ENV, value: '1' }] : []),
         ],
       },
@@ -2064,6 +2360,42 @@ export class AgentCore {
     return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : off;
   }
 
+  /**
+   * A chat most likely to be asked for work in apps: one voice started like a person, or any while the person has app
+   * control on "Do it". Others keep the app tools out of their context until they look for them.
+   */
+  private worksInApps(chatId: string): boolean {
+    const system = this.options.system?.settings();
+    return !!system?.enabled && (this.likeAPerson(chatId) || system.appControl === 'doit');
+  }
+
+  /**
+   * The names of the installed and the running apps, given with a chat's first request, where listing them is not asked
+   * about ("Do it"): the agent began nearly every task in an app by asking for them (an answer of the model, a second
+   * or more). Through the same call and checks as its own. Names only: what the windows are called can say a lot about the
+   * person, and is left for the agent to ask for. '' when it may not, was told before, or it takes too long.
+   */
+  private async appsFirst(chatId: string): Promise<string> {
+    const system = this.options.system?.settings();
+    if (this.appsTold.has(chatId) || !system?.enabled || system.appControl !== 'doit' || !system.tools.system_apps) return '';
+    // Which apps somebody has says something of them. A chat that was typed may be about code alone: there the agent asks when
+    // it needs to know. The owner's to widen.
+    if (!this.likeAPerson(chatId)) return '';
+    if (this.mustStayReadOnly(chatId) || !this.options.bridgeScript || this.policy() === 'off') return '';
+    this.appsTold.add(chatId);
+    let late: NodeJS.Timeout | undefined;
+    try {
+      // One that takes longer ends by itself, unused: cut off, the chat would show a step that failed.
+      const said = this.bridgeCall(chatId, { tool: 'system_apps' }, AbortSignal.timeout(10_000));
+      return await Promise.race([said.then(appsNote), new Promise<string>((r) => (late = setTimeout(() => r(''), APPS_FIRST_MS)))]);
+    } catch {
+      // The agent asks for itself, as before.
+      return '';
+    } finally {
+      clearTimeout(late);
+    }
+  }
+
   /** Whether a new session gets the FriedLiver tools at all (the project map's index_* advice needs them). */
   private toolsOffered(chatId: string): boolean {
     return !this.readOnlyChat(chatId) && !!this.options.bridgeScript && this.policy() !== 'off' && !this.omittedTools(chatId).includes('index_search');
@@ -2072,7 +2404,7 @@ export class AgentCore {
   /** Starts the bridge socket before the first session that could use it. A failure only costs the tools. */
   private ensureBridge(): Promise<void> {
     if (!this.options.bridgeScript || this.policy() === 'off') return Promise.resolve();
-    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId)).then(
+    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId), (chatId) => this.worksInApps(chatId)).then(
       (server) => {
         this.bridge = server;
       },
@@ -2115,19 +2447,32 @@ export class AgentCore {
     this.dispatch({ t: 'busy', chatId, busy: true, at: Date.now() });
     const turnId = this.turns.begin(chatId);
     this.reported.set(chatId, new Set());
+    this.requests.turnBegan(chatId);
     let notice: Item | null = null;
     let stopReason: acp.StopReason | null = null;
     try {
+      const apps = byUser ? this.appsFirst(chatId) : Promise.resolve('');
       // Before the agent can change anything: the checkpoint Undo goes back to.
       if (await this.checkpoints.begin(chatId, start.cwd, turnId)) this.dispatch({ t: 'checkpoint', chatId, turnId });
       await this.ensureBridge();
-      const result: acp.PromptResponse = this.stopping.has(chatId) ? { stopReason: 'cancelled' } : await this.hub.prompt(chatId, blocks);
-      stopReason = result.stopReason;
-      // The agent's own count of this turn's tokens, logged with the context and cost its last usage_update gave.
-      if (result.usage) {
+      const ask = async (what: acp.ContentBlock[]): Promise<acp.PromptResponse> => {
+        const result: acp.PromptResponse = this.stopping.has(chatId) ? { stopReason: 'cancelled' } : await this.hub.prompt(chatId, what);
+        stopReason = result.stopReason;
+        // The agent's own count of this turn's tokens, logged with the context and cost its last usage_update gave.
+        if (!result.usage) return result;
         const { used, size, cost } = this.chat(chatId)?.session?.usage ?? {};
         const usage = { at: Date.now(), input: Number(result.usage.inputTokens), output: Number(result.usage.outputTokens), cacheRead: Number(result.usage.cachedReadTokens ?? 0), cacheWrite: Number(result.usage.cachedWriteTokens ?? 0) };
         this.dispatch({ t: 'turnUsage', chatId, usage: { ...usage, ...(size ? { context: { used: used!, size } } : {}), ...(cost ? { cost } : {}) } });
+        return result;
+      };
+      const known = await apps;
+      let result = await ask(known ? [{ type: 'text', text: known }, ...blocks] : blocks);
+      // It says it is done, and FriedLiver saw otherwise (or nobody looked): told so once, in the same turn.
+      this.flushOutput();
+      const open = result.stopReason === 'end_turn' && !this.stopping.has(chatId) ? this.requests.unchecked(chatId, this.lastWords(chatId)) : undefined;
+      if (open) {
+        this.items(chatId, [{ kind: 'notice', tone: 'info', text: 'FriedLiver asked it to check its last step in an app.', detail: open }]);
+        result = await ask([{ type: 'text', text: open }]);
       }
       if (result.stopReason !== 'end_turn') notice = stopNotice(result.stopReason, this.label(agent));
     } catch (err) {
@@ -2140,7 +2485,9 @@ export class AgentCore {
       this.requests.settle(chatId, false);
     }
     // The chat stays busy until the turn's changes are known, so a new turn can't start in between.
+    const answered = byUser && stopReason === 'end_turn' ? this.requests.showAnswer(chatId, this.lastWords(chatId)) : undefined;
     const files = await this.turnFiles(chatId, turnId);
+    await answered;
     for (const f of files) this.trail.add(chatId, f);
     this.trail.endTurn(chatId);
     this.options.indexTurnEnded?.(chatId);
@@ -2155,6 +2502,9 @@ export class AgentCore {
     const refused = said.length < 1000 ? modelProblem(said) : undefined;
     if (!notice && refused) notice = this.modelNotice(chatId, agent, refused, said);
     if (notice) this.items(chatId, [notice]);
+    // Stopped by the person, or failed: they know, and what waited then was not their no.
+    const undone = stopReason === 'end_turn' ? this.requests.notDone(chatId) : undefined;
+    if (undone) this.items(chatId, [{ kind: 'notice', tone: 'info', text: undone }]);
     const chat = this.chat(chatId);
     if (chat) {
       this.options.ui.turnEnded?.({ chatId, agent: chat.agent, title: chat.title, stopReason, failure: notice?.kind === 'notice' && notice.tone === 'error' ? notice : undefined, files: files.length, byUser });
@@ -2387,6 +2737,12 @@ export class AgentCore {
     const map = this.approvedWrites.get(chatId) ?? new Map<string, string>();
     for (const p of full) map.set(p.path, p.after!);
     this.approvedWrites.set(chatId, map);
+  }
+
+  /** The last thing the agent said in this turn: what it ends with, without what it said between its steps. */
+  private lastWords(chatId: string): string {
+    const last = (this.chat(chatId)?.items ?? []).findLast((i) => i.kind === 'agent' || i.kind === 'user' || i.kind === 'link');
+    return last?.kind === 'agent' ? last.text : '';
   }
 
   /** The agent's reply in the turn that just ended, if it gave one. */

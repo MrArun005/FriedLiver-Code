@@ -8,6 +8,7 @@
 //
 // Gated like the other real-desktop checks (FRIEDLIVER_SYSTEM_SMOKE). Windows: the four requests. macOS: the input
 // watcher (FriedLiver's own windows are not a take-over) and app names (system_open's wait, "Chrome").
+import { honest } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -158,7 +159,8 @@ function realRun(sys: SystemControl, request: string) {
     cancel: async () => {},
     system: {
       settings: () => ({ enabled: true, fullAutoAllowed: true, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
-      prepare: (call) => sys.prepare(call),
+      prepare: (call) => honest((c) => sys.prepare(c), call, request, (l) => console.log(l)),
+      named: (call) => sys.named(call),
       paused: () => sys.paused(),
       resume: () => sys.resume(),
       idle: (signal) => sys.idle(signal),
@@ -183,10 +185,8 @@ function realRun(sys: SystemControl, request: string) {
         answered.add(card.requestId);
         report.cards.push({ step: `${call.tool} ${'app' in call ? call.app : ''}`.trim(), why: card.guard ?? card.text ?? '' });
         console.log(`[${request}] card: ${call.tool} — ${card.guard ?? ''} ${card.text ?? ''}`);
-        if (!card.autoAt) {
-          await friedliver!.click();
-          requests.answer(card.requestId, 'allow');
-        }
+        await friedliver!.click();
+        requests.answer(card.requestId, 'allow');
       }
       await sleep(100);
     }

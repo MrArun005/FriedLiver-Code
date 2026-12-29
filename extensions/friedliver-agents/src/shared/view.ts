@@ -15,7 +15,6 @@ import {
   type AgentKey,
   type BuiltinAgentKey,
   type AppState,
-  type BoardColumn,
   type BridgeItem,
   type ChatLink,
   type ChatStatus,
@@ -721,8 +720,6 @@ export function tabAfterClose(strip: readonly string[], closing: string, active:
   const at = strip.indexOf(closing);
   return strip[at + 1] ?? (at > 0 ? strip[at - 1] : undefined);
 }
-
-export const COLUMN_TITLES: Record<BoardColumn, string> = { 'needs-you': 'Needs you', working: 'Working', done: 'Done' };
 
 /** The order chats are grouped in: what waits on you first, finished work last. */
 export const STATUS_ORDER: ChatStatus[] = ['needs-you', 'working', 'error', 'idle', 'done'];

@@ -8,7 +8,6 @@
  * installed: found where its installer puts it. missing: not found there.
  */
 export type MayaState = 'running' | 'installed' | 'missing';
-export const isMayaState = (v: unknown): v is MayaState => v === 'running' || v === 'installed' || v === 'missing';
 
 /** The Mac Companion's bundle id (companion-app/Info.plist CFBundleIdentifier; scripts/bundle.sh signs with it). */
 export const COMPANION_BUNDLE_ID = 'dev.friedliver.companion';

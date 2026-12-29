@@ -1,4 +1,4 @@
-// Typing read back (system_ui_type on Windows): the helper reads the focused field before and after it types, and
+// Typing read back (system_ui_type on Windows and the Mac; the Linux helper has the same rule, typed_as): the helper reads the focused field before and after it types, and
 // this works out whether the field now holds the text, and if not, what landed and what went missing. Pure: no I/O.
 
 /** Line breaks counted one way: an Edit box holds "\r\n", a rich edit (Notepad's text on Windows 11) "\r". */
@@ -83,11 +83,33 @@ function onlyFix(before: string, after: string, typed: string): string | undefin
   return fixes.size === 1 ? [...fixes][0] : undefined;
 }
 
+const ONLY_SIGNS = /^[!-/:-@[-`{-~\s]*$/;
+const countOf = (s: string): Map<string, number> => {
+  const n = new Map<string, number>();
+  for (const c of loosely(s).trim().replace(/\s+/g, ' ')) n.set(c, (n.get(c) ?? 0) + 1);
+  return n;
+};
+/**
+ * Whether typed characters are not in what landed, in any order: then something went wrong. With all of them there, the
+ * app wrote the text its own way (commas in a number, a spelling put right). `stood`: what was there before and is
+ * written anew with it ("1,234" and a 5 make "12,345"), which is no part of what was typed.
+ */
+function lacksTyped(typed: string, landed: string, stood: string): boolean {
+  const got = countOf(landed);
+  const signs = [...got.keys()].some((c) => c > '\x7f' && !loosely(typed).includes(c));
+  for (const [c, n] of countOf(stood)) got.set(c, (got.get(c) ?? 0) - n);
+  const lacks = [...countOf(typed)].filter(([c, n]) => (got.get(c) ?? 0) < n).map(([c]) => c);
+  // Signs that became a symbol: a smiley, an arrow.
+  return lacks.length > 0 && !(signs && ONLY_SIGNS.test(lacks.join('')));
+}
+
 export type TypedCheck =
   /** The field holds the text, where it was typed. */
   | { kind: 'ok' }
   /** It could not be read before and after (no value or text to read, or too long): not compared. */
   | { kind: 'unknown' }
+  /** All of it is there, written the app's own way: `landed` is what the typing left. */
+  | { kind: 'rewritten'; landed: string }
   /**
    * Something else landed: `landed` is what the typing left in the field (line breaks as "\n"), `missing` the typed
    * characters that did not arrive when only some went missing, and `fixed` the whole field as it should be when that
@@ -95,11 +117,16 @@ export type TypedCheck =
    */
   | { kind: 'wrong'; landed: string; missing?: string; fixed?: string };
 
-/** What a field read before (`before`) and after (`after`) typing `typed` says about the typing. */
-export function checkTyped(before: unknown, after: unknown, typed: string): TypedCheck {
+/**
+ * What a field read before (`before`) and after (`after`) typing `typed` says about the typing. `at`: where the cursor
+ * was in `before`, or from where to where it was selected, when the helper could tell; without it any place counts.
+ */
+export function checkTyped(before: unknown, after: unknown, typed: string, at?: unknown): TypedCheck {
   if (typeof before !== 'string' || typeof after !== 'string') return { kind: 'unknown' };
-  const [b, a, t] = [flatLines(before), flatLines(after), flatLines(typed)];
-  if (holdsTyped(b, a, t) || holdsTyped(loosely(before), loosely(after), loosely(typed))) return { kind: 'ok' };
+  const spot = Array.isArray(at) && at.length === 2 && at.every((n) => Number.isSafeInteger(n)) && at[0] >= 0 && at[0] <= at[1] && at[1] <= before.length ? (at as [number, number]) : undefined;
+  const base = spot ? before.slice(0, spot[0]) + before.slice(spot[1]) : before;
+  const [b, a, t] = [flatLines(base), flatLines(after), flatLines(typed)];
+  if (spot ? loosely(base.slice(0, spot[0]) + typed + base.slice(spot[0])) === loosely(after) : holdsTyped(b, a, t) || holdsTyped(loosely(before), loosely(after), loosely(typed))) return { kind: 'ok' };
   // The smallest change that explains the two reads: what came in (`landed`) in place of what went (`removed`).
   const p = samePrefix(b, a);
   const q = Math.min(sameSuffix(b, a), Math.min(a.length, b.length) - p);
@@ -108,6 +135,7 @@ export function checkTyped(before: unknown, after: unknown, typed: string): Type
   // All of it arrived, and the app put more right after it: an address bar's completion ("goo" showing "google.com"),
   // an editor's closing bracket. That is the app's, not a key gone wrong.
   if (t && loosely(landed).startsWith(loosely(t))) return { kind: 'ok' };
+  if (!lacksTyped(t, landed, spot ? removed : '')) return { kind: 'rewritten', landed };
   const missing = missingFrom(t, landed);
   const fixed = removed === '' ? onlyFix(b, a, t) : undefined;
   return { kind: 'wrong', landed, ...(missing ? { missing } : {}), ...(fixed !== undefined ? { fixed } : {}) };

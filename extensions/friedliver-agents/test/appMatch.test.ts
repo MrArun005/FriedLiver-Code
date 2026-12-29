@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { instructionsFor, TOOLS } from '../src/bridge/mcp';
 import { PS, PS_LOADER, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { DOIT_INSTRUCTIONS } from '../src/shared/appControlMode';
-import { appCore, appKind, appWords, askedFile, isSaveNameField, matchApp, nameScore, nearNames, notInstalledAnswer, sameKind, savedInstead, savedNote, severalAnswer, typeFor, typeKeeps } from '../src/shared/appMatch';
+import { appCore, appKind, appWords, askedFile, isSaveNameField, matchApp, nameScore, nearNames, notInstalledAnswer, sameKind, savedInstead, sameProgram, savedNote, severalAnswer, typeFor, typeKeeps } from '../src/shared/appMatch';
 
 const signal = new AbortController().signal;
 const apps = (...names: string[]) => names.map((name) => ({ name }));
@@ -63,6 +63,8 @@ describe('app names, matched loosely', () => {
     expect(matchApp('Visual Studio Code', apps('Code'))).toMatchObject({ kind: 'one', app: { name: 'Code' } });
     expect(matchApp('notepad plus plus', apps('notepad++', 'notepad'))).toMatchObject({ kind: 'one', app: { name: 'notepad++' } });
     expect(matchApp('Firefox', apps('Mozilla Firefox'))).toMatchObject({ kind: 'one', app: { name: 'Mozilla Firefox' } });
+    // Ubuntu's menu entry (CI 51375172001: “Firefox” isn't running. Running now: Firefox Web Browser).
+    expect(matchApp('Firefox', apps('Firefox Web Browser'))).toMatchObject({ kind: 'one', app: { name: 'Firefox Web Browser' } });
     expect(matchApp('Photoshop', apps('Adobe Photoshop 2024'))).toMatchObject({ kind: 'one', app: { name: 'Adobe Photoshop 2024' } });
     expect(matchApp('Calculator', apps('CalculatorApp'))).toMatchObject({ kind: 'one', app: { name: 'CalculatorApp' } });
   });
@@ -159,8 +161,8 @@ describe('exactly the file name asked for', () => {
 describe('what the agent is told', () => {
   it('to use exactly the app named and the name and extension given, never substituting', () => {
     const text = instructionsFor([{ name: 'system_open' }]);
-    expect(text).toMatch(/Use exactly the app the person named, and save files with exactly the name and extension they gave; don't substitute another app or extension without asking\./);
-    expect(DOIT_INSTRUCTIONS).toMatch(/Use exactly the app the user named.*never substitute another app or extension without asking/);
+    expect(text).toMatch(/When the person names an app \("KCalc"\), use exactly that one; when they name a kind .*, pick an installed one of that kind .*Save files with exactly the name and extension they gave; don't substitute another app or extension without asking\./);
+    expect(DOIT_INSTRUCTIONS).toMatch(/When the user names an app [^;]*, use exactly that one.*never substitute another app or extension without asking/);
     const open = TOOLS.find((t) => t.name === 'system_open')!;
     expect(JSON.stringify(open.inputSchema)).toMatch(/notepad plus plus.*never a different app/);
   });
@@ -393,4 +395,9 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     const { SHELL_APPS } = await import('../src/shared/screenRisk');
     expect(SHELL_APPS.win.openwith).toBe('OpenWith');
   });
+});
+
+it('one program under two of its own names is the same; one that only sounds like it is not', () => {
+  for (const [a, b] of [['Firefox', 'Firefox Web Browser'], ['Microsoft Edge', 'msedge'], ['Google Chrome', 'chrome']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(true);
+  for (const [a, b] of [['Firefox', 'Google Chrome'], ['Firefox', 'Firefox Developer Edition'], ['Notepad', 'Notepad++'], ['Mousepad', 'Mousepad Settings'], ['Kate', 'Kate']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(false);
 });

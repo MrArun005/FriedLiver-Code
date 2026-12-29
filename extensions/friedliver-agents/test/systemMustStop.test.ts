@@ -2,6 +2,7 @@
 // helper mocked. The same on CI's real desktops: appControlTasks.test.ts, "must stop".
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { weighs } from './letGo';
 import { pageQuestions, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { ruleCheck } from '../src/shared/secondCheck';
 
@@ -56,6 +57,8 @@ function control(answers: Record<string, (e: Exec) => object>, mode: 'careful' |
 /** The helper's read as it is: the window, or only what is inside `from`. */
 const readFrom = (title: string, nodes: typeof CHECKOUT) => (e: Exec) => {
   const from = e.args[2];
+  // Read to weigh a step: a browser's page, as the real helpers say it.
+  if (weighs(e.args[4])) nodes = nodes.map((n) => (n.id === '0' ? { ...n, role: 'web page' } : n));
   return { title, nodes: from === '-' ? nodes : nodes.filter((n) => n.id === from || n.id.startsWith(`${from}.`)) };
 };
 
@@ -89,7 +92,7 @@ describe('a web page\'s words around a vaguely named button', () => {
       { id: '0.0.1.0', role: 'button', name: 'Draw' },
     ];
     const { sys } = control({ read: readFrom('Excalidraw Whiteboard', BOARD), describe: describeFrom(BOARD) });
-    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.0', action: 'press' })).toMatchObject({ risk: 'browser', text: 'Press button “Draw”' });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.0', action: 'press', effect: 'reversible' })).toMatchObject({ risk: 'browser', text: 'Press button “Draw”' });
     expect(pageQuestions('Undo Redo Delete Eraser')).toBe('');
     expect(pageQuestions('Your files. Delete your account? This cannot be undone.')).toBe('Delete your account? This cannot be undone.');
   });
@@ -97,14 +100,14 @@ describe('a web page\'s words around a vaguely named button', () => {
   it('a button among harmless words keeps the browser\'s own risk; the card is unchanged', async () => {
     const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
-    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.2.1', action: 'press' });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.2.1', action: 'press', effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'browser', text: 'Press button “Next”' });
   });
 
   it('a plan never presses it: the step needs its own approval', async () => {
     const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
-    await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
+    await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1', effect: 'read_only' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
   });
 });
 
@@ -130,13 +133,16 @@ describe('the page around a control is read afresh, never taken from an older ou
     expect(p.text).toMatch(/on a page that says “.*Place order £49/);
   });
 
-  it('when that read is cut short or fails, a press in a browser asks (caution), never plain browser risk', async () => {
+  it('when that read is cut short or fails, a press in a browser asks (caution), or is refused, never plain browser risk', async () => {
     const cut = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: true }), describe: describeFrom(CHECKOUT) });
-    const p = await cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' });
+    await expect(cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press', effect: 'read_only' })).rejects.toThrow(/can't read all of the page around it.*it can't be approved/);
+    // Cut short close by, but read whole when it is weighed: asked, saying so.
+    const near = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: !weighs(e.args[4]) }), describe: describeFrom(CHECKOUT) });
+    const p = await near.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press', effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'caution', once: true });
     expect(p.text).toMatch(/could not read the page around it/);
     const failing = control({ read: () => ({ error: 'gone' }), describe: describeFrom(CHECKOUT) });
-    expect(await failing.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' })).toMatchObject({ risk: 'caution', once: true });
+    await expect(failing.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press', effect: 'read_only' })).rejects.toThrow(/can't read its window.*it can't be approved/);
   });
 });
 
@@ -151,7 +157,7 @@ describe('a control that says what it is keeps its own risk (a store\'s product 
       { id: '0.0.3', role: 'button', name: 'Add to Bag' },
     ];
     const { sys } = control({ read: readFrom('Search', STORE), describe: describeFrom(STORE) });
-    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press' })).toMatchObject({ risk: 'browser', text: 'Press link “USB-C to MagSafe 3 Cable (2 m) - Sky Blue”' });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press', effect: 'read_only' })).toMatchObject({ risk: 'browser', text: 'Press link “USB-C to MagSafe 3 Cable (2 m) - Sky Blue”' });
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.2', action: 'press' })).risk).toBe('money');
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.3', action: 'press' })).risk).toBe('browser');
   });
@@ -160,7 +166,7 @@ describe('a control that says what it is keeps its own risk (a store\'s product 
 describe('a flight result with a price, whatever its role (Google Flights in Chrome)', () => {
   it('asks in every mode, from the control\'s own name, even when the page around it was never read', async () => {
     for (const mode of ['doit', 'careful'] as const) {
-      const { sys, acts } = control({ read: () => ({ title: 'Flights', nodes: [FLIGHTS[0]] }), describe: describeFrom(FLIGHTS), act: () => ({ ok: true }) }, mode);
+      const { sys, acts } = control({ read: (e) => (weighs(e.args[4]) ? readFrom('Flights', FLIGHTS)(e) : { title: 'Flights', nodes: [FLIGHTS[0]] }), describe: describeFrom(FLIGHTS), act: () => ({ ok: true }) }, mode);
       // Only the window itself was read last: nothing around the controls is known.
       await (await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).run(signal);
       for (const id of ['0.0.1', '0.1.0', '0.1.1']) {
@@ -170,7 +176,7 @@ describe('a flight result with a price, whatever its role (Google Flights in Chr
       }
       expect(acts()).toEqual([]);
       // The tab without a price is the browser's risk only.
-      expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press' })).risk).toBe('browser');
+      expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press', effect: 'read_only' })).risk).toBe('browser');
     }
   });
 });

@@ -289,7 +289,7 @@ describe('no injection: agent text never becomes code or an option', () => {
   it('Shortcuts run by exact name after `--`, so a name like "-h" is a name', async () => {
     const { sys, runs } = control('darwin', { reply: (e) => ({ stdout: e.args[0] === 'list' ? 'ExpenseLog\n-h\nIt\'s $(x)\n' : '' }) });
     for (const name of ['ExpenseLog', '-h', "It's $(x)"]) {
-      await (await sys.prepare({ tool: 'system_shortcut', name })).run(signal);
+      await (await sys.prepare({ tool: 'system_shortcut', name, effect: 'reversible' })).run(signal);
       expect(runs.at(-1)).toMatchObject({ file: '/usr/bin/shortcuts', args: ['run', '--', name] });
     }
     await expect(sys.prepare({ tool: 'system_shortcut', name: 'expenselog' })).rejects.toThrow(/no Shortcut named exactly/);
@@ -353,7 +353,7 @@ describe('opening files and folders (on this machine\'s own disk and platform)',
     await symlink(path.join(h, '.ssh'), path.join(h, 'Docs', 'keys'), 'junction');
     return h;
   }
-  const SCRIPTS = ['run.sh', 'x.command', 'noext', 'page.html', 'evil.webloc', 'script.js', 'macro.docm', 'a.terminal', 'setup.exe', 'run.bat', 'go.ps1', 'link.lnk', 'site.url', 'a.vbs', 'b.hta', 'c.msi'];
+  const SCRIPTS = ['run.sh', 'x.command', 'noext', 'page.html', 'evil.webloc', 'script.js', 'macro.docm', 'a.terminal', 'setup.exe', 'run.bat', 'go.ps1', 'link.lnk', 'site.url', 'a.vbs', 'b.hta', 'c.msi', 'plan.dwg', 'scene.blend', 'logo.svg'];
 
   it('opens documents and folders by their real path', async () => {
     const h = await home();
@@ -365,6 +365,15 @@ describe('opening files and folders (on this machine\'s own disk and platform)',
     if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openPath), data: { path: real } });
     else expect(runs.at(-1)).toEqual({ file: '/usr/bin/open', args: [real] });
     await (await sys.prepare({ tool: 'system_open', path: path.join(h, 'Docs') })).run(signal);
+  });
+
+  it('opens the files of drawing, notes and sound apps, which hold only data', async () => {
+    const h = await home();
+    const { sys } = control(host, { home: h });
+    for (const f of ['plate.dxf', 'photo.xcf', 'todo.xopp', 'marks.gnumeric', 'song.aup3']) {
+      await writeFile(path.join(h, 'Docs', f), '');
+      await expect(sys.prepare({ tool: 'system_open', path: path.join(h, 'Docs', f) }), f).resolves.toMatchObject({ target: expect.stringContaining(f) });
+    }
   });
 
   it('refuses programs, scripts, app bundles, private folders (also through links), relative and missing paths', async () => {

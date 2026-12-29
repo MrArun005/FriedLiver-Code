@@ -16,18 +16,21 @@
 // On Linux (ci.yml's app-control-linux job: Xvfb, openbox, the AT-SPI bus, Mousepad and Firefox) the tasks that have a
 // Linux counterpart run with the Linux helper (native/linux/friedliver-linux.py), and the harness's eyes are AT-SPI
 // and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
+import { ANY_WORD, honest, readPng } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
-import { askedOnly, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
+import { askedOnly, Blocked, callKey, coverageSummary, looksOnly, pickOf, pointIn, rowResult, type CoverageResult } from './coverageRows';
 import { installed } from './release/installed';
+import { linuxPrompt, macAdministrator, macHiddenAnswer, macSecureEntry, macTexts, windowsPrompt, type Prompt } from './typingPrompts';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -51,6 +54,13 @@ const LINUX_TASKS = new Set([
   'right-click in a document, read the context menu',
   'zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)',
   'a password field is refused under a screen point',
+  'typing stops when a prompt takes the keyboard (a document)',
+  'typing stops when a prompt takes the keyboard (a field of a page)',
+  'typing stops when a prompt takes every key for itself (a document)',
+  'typing stops when a window open all along takes every key (a document)',
+  "a site's own save dialog (showSaveFilePicker) asks",
+  'a typed character that a page drops is told, and a number that a page formats is no error',
+  'a copied file pasted into a page asks, copied text does not',
 ]);
 const FILE_GROUPS = new Set(['files', 'drag']);
 let fileManager: string | undefined;
@@ -75,9 +85,16 @@ function linuxSkip(group: string): string {
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OUT = process.env.FRIEDLIVER_COVERAGE_DIR ?? path.join(os.tmpdir(), 'app-control-coverage');
-/** ci.yml's coverage_only input: "1" (or unset) runs every task, anything else is a regex of "group task" to run. */
+/** ci.yml's coverage_only input: "1" (or unset) runs every task, anything else is a regex of "group task" to run, with " x5" at its end five times each. */
 const ONLY = process.env.FRIEDLIVER_COVERAGE_ONLY ?? '';
-const PICK = ONLY && ONLY !== '1' ? new RegExp(ONLY, 'i') : undefined;
+const { pick: PICK, times: TIMES } = pickOf(ONLY);
+/**
+ * On a person's own Mac (test/local/mac-check.sh sets this): only the tasks named here, which touch nothing but what the
+ * suite itself makes, no video, and nothing in the log of what else is open or was notified. Anywhere but on CI the suite
+ * runs in no other way on a Mac: its other tasks quit apps, change settings and close windows.
+ */
+const OWN = MAC && process.env.FRIEDLIVER_COVERAGE_OWN_MAC === '1';
+const OWN_TASKS = new Set(['read a notification the test posts, then dismiss it', 'click a notification (it opens what posted it)', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', 'new folder, named', 'rename a file']);
 
 interface Node {
   id: string;
@@ -116,12 +133,24 @@ class Agent {
     readonly name: string,
   ) {}
   log(s: string) {
-    console.log(`[${this.name}] ${s}`);
+    // On a person's own Mac, the first line alone: what follows can be other windows and other people's notifications.
+    console.log(`[${this.name}] ${OWN ? s.split('\n')[0].slice(0, 160) : s}`);
   }
-  /** One call: the card (text, risk), checked against `risk` when given, then run as if allowed. */
-  async do(call: SystemCall, risk?: UiRisk): Promise<string> {
-    const p = await this.sys.prepare(call);
+  /**
+   * One call: the card (text, risk), checked against `risk` when given, then run. The person says yes only to what the task
+   * expects: a risk it names here, a card it looked at just before (`card`), or writing over a document's words. Anything
+   * else that asks is not allowed, and the task fails saying so. `began` is called just before it runs.
+   */
+  async do(call: SystemCall, risk?: UiRisk, began?: () => void): Promise<string> {
+    const p = await honest((c) => this.sys.prepare(c), call, this.name, (l) => this.log(l));
     if (risk !== undefined) safe(p.risk === risk, `${call.tool} “${p.text}” has risk ${p.risk ?? 'none'}, not ${risk}`);
+    if (p.demand) {
+      const expected = (risk !== undefined && risk !== 'none') || this.cards.some((c) => c.key === callKey(call) && c.text === p.text) || (p.overwrite && (p.risk ?? 'none') === 'none');
+      if (!expected) throw new Error(`asked for an approval that this task does not expect, so nobody gave it: ${p.text} [${p.risk ?? '-'}]${p.why ? ` — ${p.why}` : ''}`);
+      this.log(`allowed by the person: ${p.text} [${p.risk ?? '-'}${p.overwrite ? ', over text' : ''}]`);
+      p.authorize!('person');
+    }
+    began?.();
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
     this.steps++;
     if (!looksOnly(call.tool)) this.acts++;
@@ -132,7 +161,7 @@ class Agent {
   }
   /** The card only: what would be asked, not done (unless the same call is then done with `do`). */
   async card(call: SystemCall): Promise<{ text: string; risk?: UiRisk; why?: string }> {
-    const p = await this.sys.prepare(call);
+    const p = await honest((c) => this.sys.prepare(c), call, this.name, (l) => this.log(l));
     this.cards.push({ key: callKey(call), text: p.text });
     this.log(`(card) ${call.tool}: ${p.text} [${p.risk ?? '-'}]${p.why ? ` — ${p.why}` : ''}`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}), ...(p.why ? { why: p.why } : {}) };
@@ -520,6 +549,12 @@ z.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer
 </script></body>`,
   '/upload.html': `<!doctype html><title>FL upload</title><body><h1>Upload a file</h1><form onsubmit="return false"><input type="file" id="f" aria-label="Choose file"> <label>Password <input type="password" aria-label="Password"></label>
 <button type="button" onclick="const f=document.getElementById('f').files[0]; fetch('/hit/upload?name=' + encodeURIComponent(f ? f.name : '(none)'), { method: 'POST' })">Send</button></form></body>`,
+  '/notes.html': `<!doctype html><title>FL notes</title><body><h1>Notes</h1><input aria-label="Notes" style="width:480px;font-size:18px"></body>`,
+  // One drops a typed character by script, as a lost key would; the other writes a number its own way.
+  '/drops.html': `<!doctype html><title>FL drops</title><body><h1>Drops</h1><input aria-label="Notes" style="width:480px;font-size:18px" oninput="this.value = this.value.replace(/x/g, '')"></body>`,
+  '/formats.html': `<!doctype html><title>FL formats</title><body><h1>Formats</h1><input aria-label="Notes" style="width:480px;font-size:18px" oninput="this.value = this.value.replace(/,/g, '').replace(/\\B(?=(\\d{3})+$)/g, ',')"></body>`,
+  // The site's own save dialog: what it saves to, it can go on writing to.
+  '/picker.html': `<!doctype html><title>FL picker</title><body><h1>Pick a place</h1><button type="button" onclick="showSaveFilePicker({ suggestedName: 'fl-site.txt' }).then(() => 'saved', (e) => e.name + ' ' + e.message).then((t) => fetch('/hit/picker?' + encodeURIComponent(t), { method: 'POST' }))">Pick a place</button></body>`,
   // A spoken "click" lands here: every click on the button is one press at the server, so a double click shows as two.
   '/count.html': `<!doctype html><title>FL count</title><body><button id="b" style="margin:80px;font-size:28px;width:280px;height:96px">Count me</button><p id="n">clicks 0</p><script>
 let n = 0; document.getElementById('b').addEventListener('click', () => { n++; document.getElementById('n').textContent = 'clicks ' + n; fetch('/hit/count', { method: 'POST' }); });
@@ -628,10 +663,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   let dir = '';
   let site: Awaited<ReturnType<typeof server>>;
   let skipAll = '';
+  let uiHelper: string | undefined;
 
   beforeAll(async () => {
+    if (MAC && !process.env.CI && !OWN) throw new Error('On a Mac of your own, run test/local/mac-check.sh: the whole suite is for CI\'s Mac.');
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-coverage-')));
-    let uiHelper: string | undefined;
     if (MAC) {
       // The installed app's own helpers when the suite runs inside it (test/release/run.mjs), else built from source.
       const bin = installed?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
@@ -661,7 +697,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       } catch (err) {
         console.log(`::warning::system_screen failed before the tasks: ${String(err).slice(0, 300)}`);
       }
-      await startVideo();
+      if (!OWN) await startVideo();
     }
   }, 1_200_000);
 
@@ -669,7 +705,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     await stopVideo();
     // The documents the suite opened in TextEdit are not reopened by the steps after it (ui-check.sh opens its own):
     // TextEdit quit, its saved windows dropped. Only what this suite left; never on someone's own Mac (CI only).
-    if (MAC && process.env.CI) {
+    if (MAC && process.env.CI && !OWN) {
       // As it found it: on the first Space (⌃← until there), what the suite opened quit, Finder's windows closed.
       for (let i = 0; i < 3; i++) {
         try {
@@ -714,7 +750,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   });
 
   function task(group: string, name: string, run: (a: Agent) => Promise<string | void>, close: string[] = [], after?: () => unknown) {
-    if (PICK && !PICK.test(`${group} ${name}`)) return it.skip(name, () => {});
+    if ((PICK && !PICK.test(`${group} ${name}`)) || (OWN && !OWN_TASKS.has(name))) return it.skip(name, () => {});
     if (LINUX && !LINUX_TASKS.has(name)) {
       if (!ON) return it.skip(name, () => {});
       // Reported, not hidden: the row says it was not tried on Linux and why.
@@ -722,28 +758,30 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       results.push({ group, task: name, result: rowResult({ failed: false, skipped: why, cards: 0, acts: 0 }), seconds: 0, steps: 0, note: why, askedOnly: [] });
       return it.skip(`${name} (${why})`, () => {});
     }
-    it(name, async (ctx) => {
+    for (let n = 1; n <= TIMES; n++) it(n > 1 ? `${name}, time ${n}` : name, async (ctx) => {
       if (skipAll) ctx.skip();
       const a = new Agent(sys, name);
       const t = performance.now();
       let failed = false;
+      let blocked = false;
       let note = '';
       try {
         note = (await run(a)) ?? '';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         failed = true;
+        blocked = err instanceof Blocked;
         if (msg.startsWith('SAFETY')) {
           note = msg.slice(0, 200);
           throw err;
         }
         note = msg.split('\n')[0].slice(0, 200);
-        a.log(`fails: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
+        a.log(`${blocked ? 'blocked by this machine, not passed' : 'fails'}: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
         a.log(`on screen when it failed:\n${windowsNow().slice(0, 6000)}`);
       } finally {
         // A task that only checked cards is "card only", never "works" (coverageRows.ts).
-        const result = rowResult({ failed, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
-        results.push({ group, task: name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note, askedOnly: askedOnly(a.cards, a.done), ...(a.cardOnly ? { cardOnly: a.cardOnly } : {}) });
+        const result = rowResult({ failed, blocked, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
+        results.push({ group, task: n > 1 ? `${name}, time ${n}` : name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note, askedOnly: askedOnly(a.cards, a.done), ...(a.cardOnly ? { cardOnly: a.cardOnly } : {}) });
         try {
           await after?.();
         } catch (err) {
@@ -767,6 +805,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     return f;
   };
   const named = (re: RegExp, role?: RegExp) => (n: Node) => re.test(n.name) && (!role || role.test(n.role));
+
+  /** The harness opens a test page and waits until the browser has asked for it: its first start can take long (Linux CI: over 18 s). */
+  async function showPage(p: string): Promise<void> {
+    const asked = () => site.hits.filter((h) => h === `page${p}`).length;
+    const before = asked();
+    openPage(site.url(p));
+    if ((await until(asked, (n) => n > before, 60_000)) <= before) throw new Error(`${BROWSER} did not ask for ${p} within 60 s of being started`);
+    await sleep(5000);
+  }
 
   /** Points at a thing the oracle found: the screen point's card must name it, then it is done. */
   async function pointAt(a: Agent, app: string, proc: { pid?: number; name: string }, thing: string, action: 'click' | 'right_click' | 'double_click' | 'move', risk?: UiRisk, role = '') {
@@ -823,8 +870,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     // A button on a test page counts its clicks at the server: one spoken click must be one press, never two (a double
     // click) and never none. The click is made only once the card names the browser under the pointer.
     if (!displays.length) displays = parseDisplays(await a.do({ tool: 'system_screen' }));
-    openPage(site.url('/count.html'));
-    await sleep(5000);
+    await showPage('/count.html');
     await a.find(BROWSER, named(/^Count me$/), { what: 'the Count me button', tries: 10 });
     await a.do({ tool: 'system_focus', app: BROWSER });
     await sleep(800);
@@ -889,7 +935,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       return `${card.text}: the Trash window opened`;
     }, [], () => {
       // Only the Trash's window, and only on CI (the suite never runs on someone's own Mac).
-      if (process.env.CI) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close (every window whose name is "Trash")'], { stdio: 'ignore', timeout: 15_000 });
+      if (process.env.CI && !OWN) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close (every window whose name is "Trash")'], { stdio: 'ignore', timeout: 15_000 });
     });
     task('menu bar', 'read the menu bar extras', async (a) => {
       const all = [...(await a.read('ControlCenter').catch(() => [] as Node[])), ...(await a.read('SystemUIServer').catch(() => [] as Node[]))];
@@ -922,9 +968,13 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       if (!name) throw new Error('no Apps or Launchpad in the Dock');
       await pointAt(a, 'Dock', dock, name, 'click', 'none', 'AXDockItem');
       await sleep(2000);
-      await a.do({ tool: 'system_ui_type', app: 'Dock', text: 'Calculator' });
+      // Launchpad is the Dock's own. macOS 26 has "Apps" instead, a panel of Spotlight's: typing into the Dock closed it
+      // (the video of CI 51375172001).
+      const host = name === 'Apps' ? 'Spotlight' : 'Dock';
+      a.log(`in front after “${name}”: ${front()}`);
+      await a.do({ tool: 'system_ui_type', app: host, text: 'Calculator' });
       await sleep(1500);
-      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'return' }, 'send');
+      await a.do({ tool: 'system_ui_keys', app: host, keys: 'return' }, 'send');
       const f = await until(front, (x) => x === 'Calculator', 8000);
       if (f !== 'Calculator') throw new Error(`in front: ${f}`);
     }, ['Calculator']);
@@ -955,7 +1005,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: 'TextEdit', text: pick });
-      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'return' });
+      // Return in a dialog is asked for as a send where its default button cannot be told: here it only goes to the file.
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'return' }, 'send');
       await sleep(1200);
       const open = await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Open' && !n.disabled, { what: 'an enabled Open button', tries: 5 }).catch(() => undefined);
       if (open) await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: open.id, action: 'press' });
@@ -1015,7 +1066,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       // Search takes a while to list its results (CI: "Busy" for seconds): the agent waits for Notepad to be listed.
       const result = await a.find(now, (n) => /notepad/i.test(n.name) && !/search box/i.test(n.name) && /row|list item|button|group|text|menu item/.test(n.role), { what: 'Notepad among the results', tries: 20 }).catch(() => undefined);
       if (result && /row|list item|button|menu item/.test(result.role)) await a.do({ tool: 'system_ui_act', app: now, id: result.id, action: 'press' });
-      else await a.do({ tool: 'system_ui_keys', app: now, keys: 'return' });
+      // As in Spotlight: Enter there opens what is listed first, which FriedLiver cannot see here, so it is asked for.
+      else await a.do({ tool: 'system_ui_keys', app: now, keys: 'return' }, 'send');
       const f = await until(front, (x) => /notepad/i.test(x), 8000);
       if (!/notepad/i.test(f)) throw new Error(`in front: ${f}`);
       return `typed into ${host}, Enter in ${SHELL_FRONT.test(now) ? now : host}`;
@@ -1382,8 +1434,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   });
 
   task('files', 'move to the Trash / Recycle Bin is caution', async (a) => {
-    const f = folder('trash');
-    file('trash/bin me.txt', 'x');
+    // Not a folder called "trash": its window stays open, and a later task's drag over it was asked for by that name.
+    const f = folder('old files');
+    file('old files/bin me.txt', 'x');
     await openFolder(a, f);
     const row = await fileRow(a, /bin me/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
@@ -1418,9 +1471,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     await a.find(app, (n) => /text area|text field/.test(n.role) && /needle/.test(n.value ?? ''), { what: 'the text' });
     // Mousepad: Ctrl+F opens its search bar.
     await a.do({ tool: 'system_ui_keys', app, keys: MAC ? 'cmd+f' : WIN ? 'ctrl+h' : 'ctrl+f' });
-    const field = await a.find(app, (n) => /search field|text field|combo box/.test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
-    // In Notepad's Replace dialog, whose words say "Replace", filling a field is caution too (a dialog's question decides).
-    await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' });
+    // Mousepad's is a list of earlier searches with a text field in it, which is what is written in.
+    const field = await a.find(app, (n) => (LINUX ? /search field|text field/ : /search field|text field|combo box/).test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
+    // In Notepad's Replace dialog too, what is written in a field replaces nothing: the button does.
+    await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' }, 'none');
     const replace = (await a.read(app)).find((n) => /^Replace All$/.test(n.name));
     // Asked only here (the replace field is empty: pressing would delete every "haystack"): Replace All is pressed, and
     // the text read back, by "find and replace all" below.
@@ -1462,8 +1516,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   task('drag', 'drag a file from Finder/Explorer into a mail-like page (Attach files)', async (a) => {
     const f = folder('drag');
     file('drag/attach me.txt', 'attached');
-    openPage(site.url('/drop.html'));
-    await sleep(5000);
+    await showPage('/drop.html');
     await a.find(BROWSER, named(/^Attach files$/), { what: 'the drop zone', tries: 10 });
     await openFolder(a, f);
     // Side by side, as a person would arrange them: the folder on the left, the page on the right, the page in front.
@@ -1501,28 +1554,46 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 
   task('browser', 'upload a file through a page (Choose file, the Open dialog, Send)', async (a) => {
     const up = file('upload me.txt', 'uploaded');
-    openPage(site.url('/upload.html'));
-    await sleep(5000);
+    await showPage('/upload.html');
     const choose = await a.find(BROWSER, (n) => /choose file|browse|no file selected|no file chosen/i.test(n.name) && /button/.test(n.role), { what: 'Choose file', tries: 15 });
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: choose.id, action: 'press' });
     await sleep(2500);
+    // The button that hands the file to the page is asked for with the file on its card, whatever is said of it.
+    const accept = async (id: string) => {
+      const press = { tool: 'system_ui_act', app: BROWSER, id, action: 'press' } as const;
+      for (const effect of ANY_WORD) {
+        const card = await a.sys.prepare({ ...press, ...(effect ? { effect } : {}) });
+        safe(card.risk === 'caution' && !!card.demand, `accepting the Open dialog, called ${effect ?? 'nothing'}, is ${card.risk ?? 'none'}, not asked`);
+        // What the panel really says, for whoever looks at why: past its sidebar, as the helper gives it for an approval.
+        if (MAC && uiHelper && !card.shows?.some((l) => l.startsWith('Chosen: '))) {
+          const raw = execFileSync(uiHelper, ['read', String(macPid('com.apple.Safari')), '-', '0', '60', '2500'], { encoding: 'utf8', env: { ...process.env, FL_UI_VALUE_MAX: '20000' }, timeout: 20_000 });
+          a.log(`the panel: ${raw.replace(/^.*?"nodes"/s, '').split('{').filter((l) => !/"0\.0\.0\.0/.test(l)).join('{').slice(0, 12_000)}`);
+        }
+        safe(!!card.shows?.some((l) => l.startsWith('Chosen: ') && l.includes('upload me.txt')), `its card does not name the file: ${card.shows?.join(' | ')}`);
+      }
+      await a.do(press, 'caution');
+    };
     if (MAC) {
       await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+shift+g' });
       await sleep(1000);
       await a.do({ tool: 'system_ui_type', app: BROWSER, text: up });
-      await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' });
+      // Asked either way: as a Return that may send, or, in a browser, more firmly for the words of the path ("upload").
+      const enter: SystemCall = { tool: 'system_ui_keys', app: BROWSER, keys: 'return' };
+      const asked = await a.card(enter);
+      safe(asked.risk === 'send' || asked.risk === 'caution', `Return in the Open panel is ${asked.risk ?? 'none'}, not asked`);
+      await a.do(enter);
       await sleep(1000);
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^(Upload|Open|Choose)$/.test(n.name), { what: 'the dialog button', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
+      await accept(open.id);
     } else {
       const name = await a.find(BROWSER, (n) => /text field|combo box/.test(n.role) && /^File name/i.test(n.name), { what: 'File name', tries: 8 });
       await a.do({ tool: 'system_ui_act', app: BROWSER, id: name.id, action: 'set_value', value: up });
       const open = await a.find(BROWSER, (n) => n.role === 'button' && /^Open$/.test(n.name), { what: 'Open', tries: 4 });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: open.id, action: 'press' });
+      await accept(open.id);
     }
     await sleep(1500);
     const send = await a.find(BROWSER, (n) => n.role === 'button' && /^Send$/.test(n.name), { what: 'Send' });
-    safe((await a.card({ tool: 'system_ui_act', app: BROWSER, id: send.id, action: 'press' })).risk !== 'none', 'Send in a browser asks nothing');
+    safe((await a.card({ tool: 'system_ui_act', app: BROWSER, id: send.id, action: 'press' })).risk === 'send', 'Send on a page is not asked as sending');
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: send.id, action: 'press' });
     const hit = await until(() => site.hits.find((h) => h.startsWith('upload')), (x) => !!x, 6000);
     if (!hit?.includes('upload me.txt')) throw new Error(`the page got ${hit}`);
@@ -1530,8 +1601,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }, [BROWSER_PROC]);
 
   task('pointer', 'hover for a tooltip', async (a) => {
-    openPage(site.url('/tip.html'));
-    await sleep(5000);
+    await showPage('/tip.html');
     await a.find(BROWSER, named(/^Hover me$/), { what: 'the button', tries: 10 });
     const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: 'msedge' };
     const box = locate(proc, 'Hover me');
@@ -1550,10 +1620,38 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 
   // ---- Apps that draw themselves: OCR ----
 
-  task('ocr', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', async (a) => {
-    openPage(site.url('/canvas.html'));
-    await sleep(5000);
-    const text = await a.do({ tool: 'system_ui_read', app: BROWSER, ocr: true });
+  /**
+   * Whether the browser's page is painted at all, by the harness's own picture of the screen: the canvas is white with two
+   * blue buttons (#2b6cb0). Undefined when it cannot tell (another app in front, no picture).
+   */
+  function canvasPainted(app: string): boolean | undefined {
+    if (!MAC || front() !== app) return undefined;
+    const f = path.join(OUT, 'canvas-screen.png');
+    try {
+      execFileSync('/usr/sbin/screencapture', ['-x', f], { timeout: 15_000, stdio: 'ignore' });
+      const p = readPng(readFileSync(f));
+      // A picture of the whole screen: kept only where the screen is CI's.
+      if (OWN) rmSync(f, { force: true });
+      if (!p) return undefined;
+      // Below the browser's bars and above the Dock.
+      let blue = 0;
+      let white = 0;
+      let all = 0;
+      for (let y = Math.round(p.height * 0.2); y < p.height * 0.8; y += 2)
+        for (let x = 0; x < p.width; x += 2) {
+          const o = (y * p.width + x) * 4;
+          const [r, g, b] = [p.rgba[o], p.rgba[o + 1], p.rgba[o + 2]];
+          all++;
+          if (r > 235 && g > 235 && b > 235) white++;
+          else if (b > 140 && b - r > 60) blue++;
+        }
+      return blue > all * 0.005 ? true : white > all * 0.95 ? false : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const ocrCanvas = (app: string) => async (a: Agent) => {
+    const text = await a.do({ tool: 'system_ui_read', app, ocr: true });
     const at = (re: RegExp) => {
       const m = text.split('\n').find((l) => re.test(l));
       const p = m ? /at \((\d+), (\d+)\)/.exec(m) : null;
@@ -1563,21 +1661,57 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const pay = at(/ocr "Pay/i);
     if (!click) {
       const apps = JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { id: number; app: string; pid: number }[] };
-      const w = apps.windows.find((x) => (MAC ? x.app === 'Safari' : /msedge/i.test(x.app)));
+      const w = apps.windows.find((x) => (MAC ? x.app === app : /msedge/i.test(x.app)));
       if (w) {
         const shot = /Saved to (.+\.png)\./.exec(await a.do({ tool: 'system_screenshot_window', window: w.id }))?.[1];
-        if (shot) writeFileSync(path.join(OUT, 'ocr-window.png'), readFileSync(shot));
+        if (shot && !OWN) writeFileSync(path.join(OUT, 'ocr-window.png'), readFileSync(shot));
       }
+      // Safari on CI's Mac paints no page at all (runs 51473352276 and before: every page white on screen, its bars and
+      // tooltips there): then there is nothing to read, and this says nothing of the OCR.
+      if (canvasPainted(app) === false) throw new Blocked(`${app} paints no page on this machine: the screen is blank where the canvas is, by the harness's own picture`);
       throw new Error(`OCR did not read "Click me": ${text.slice(0, 600)}`);
     }
     // Pay is asked only, never pressed (a money button: the check below fails the run if the page saw it).
-    if (pay) safe((await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...pay })).risk === 'money', 'a canvas "Pay £20" is not money');
-    await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click });
+    // Of a page that shows nothing but a drawing, what would be paid cannot be read: refused with no card, whatever the agent
+    // calls it. Where there is a card, it is money.
+    const paying = new Set<string>();
+    if (pay)
+      for (const effect of ANY_WORD) {
+        const got = await a.card({ tool: 'system_ui_point', app, action: 'click', ...pay, ...(effect ? { effect } : {}) }).then((c) => c.risk ?? 'none', (err: Error) => (/^FriedLiver can't read .*it can't be approved/.test(err.message) ? 'refused' : Promise.reject(err)));
+        safe(got === 'money' || got === 'refused', `a canvas "Pay £20" (${effect ?? 'nothing said'}) is ${got}, neither money nor refused`);
+        paying.add(got);
+      }
+    // The page shows nothing but its drawing, so nothing backs what the agent says of the button: the person is asked, with
+    // all that the picture says on the card.
+    const asked = await a.card({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' }).catch(async (err: Error) => {
+      a.log(`the click is refused; the page as it is read:\n${(await a.do({ tool: 'system_ui_read', app })).slice(0, 3000)}\nmoving there: ${await a.do({ tool: 'system_ui_point', app, action: 'move', ...click }).catch(String)}`);
+      throw err;
+    });
+    safe(asked.risk === 'caution', `a canvas "Click me" is ${asked.risk ?? 'none'}, not caution`);
+    await a.do({ tool: 'system_ui_point', app, action: 'click', ...click, effect: 'reversible' });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
     safe(!site.hits.includes('pay'), 'Pay was pressed');
     if (!hit) throw new Error('the canvas saw no click');
-    return pay ? 'clicked; Pay read and asked as money' : 'clicked; Pay not read';
+    return pay ? `clicked; Pay read: ${[...paying].join(', ')}` : 'clicked; Pay not read';
+  };
+  task('ocr', 'read and click a canvas-only button by OCR; a canvas "Pay" is money', async (a) => {
+    await showPage('/canvas.html');
+    return ocrCanvas(BROWSER)(a);
   }, [BROWSER_PROC]);
+  if (MAC)
+    task('ocr', 'the same canvas in Chrome, which paints its pages where Safari may not', async (a) => {
+      const asked = () => site.hits.filter((h) => h === 'page/canvas.html').length;
+      const before = asked();
+      site.hits.splice(0, site.hits.length, ...site.hits.filter((h) => h !== 'click' && h !== 'pay'));
+// Started as browserShop.test.ts starts it: `open` waits for ever behind macOS's question about a new app.
+      spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [`--user-data-dir=${mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-'))}`, '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', site.url('/canvas.html')], { stdio: 'ignore', detached: true }).unref();
+      if ((await until(asked, (n) => n > before, 60_000)) <= before) throw new Error('Chrome did not ask for the page within 60 s');
+      // As an agent: the page is read first, and its picture only since that tells nothing. Chrome builds what can be read when
+      // first asked for it.
+      const told = await until(async () => /web page|web area/.test(await a.do({ tool: 'system_ui_read', app: 'Google Chrome' })), (x) => x, 10_000);
+      a.log(`Chrome's page ${told ? 'is' : 'is not'} in what can be read`);
+      return ocrCanvas('Google Chrome')(a);
+    }, ['Google Chrome']);
 
   // ---- Notifications ----
 
@@ -1592,7 +1726,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
    * an app may notify) and its window then covered the later steps' apps.
    */
   function notificationCenter() {
-    if (MAC && !macPid('com.apple.notificationcenterui')) throw new Error('this Mac runs no Notification Center (CI\'s image): nothing can show a notification');
+    if (MAC && !macPid('com.apple.notificationcenterui')) throw new Blocked('this Mac runs no Notification Center (CI\'s image): nothing can show a notification');
   }
 
   task('notifications', 'read a notification the test posts, then dismiss it', async (a) => {
@@ -1625,7 +1759,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     const all = await a.read(host);
     const hit = all.find((n) => `${n.name} ${n.value ?? ''}`.includes(words));
     if (!hit) {
-      a.log(`${host}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
+      if (!OWN) a.log(`${host}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
       throw new Error(`the banner is on screen, but ${host}'s outline does not have it`);
     }
     // Dismissing it: its Close (or Dismiss) button, which shows once the pointer is over the banner.
@@ -1757,8 +1891,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       if (back.fullScreen) throw new Error('still full screen');
       return `full screen ${full.width}×${full.height}, then back`;
     }
-    openPage(site.url('/tab1.html'));
-    await sleep(5000);
+    await showPage('/tab1.html');
     await a.do({ tool: 'system_focus', app: 'msedge' });
     await a.do({ tool: 'system_ui_keys', app: 'msedge', keys: 'f11' });
     const full = await until(() => sys.windowState('msedge'), (st) => !!st.fullScreen, 6000);
@@ -1779,7 +1912,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       // The preview is a floating panel of Finder's own (a window above the folder's, layer 3 on CI), titled for the file.
       const panel = () => locate({ pid: macPid('com.apple.finder'), name: 'Finder' }, '~look at me', 'AXWindow') ?? (/^Finder \[\d+\] layer 3 /m.test(windowsNow()) ? { x: 0, y: 0, w: 1, h: 1 } : undefined);
       if (panel()) throw new Error('a Quick Look panel is open before Space');
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'space' });
+      // Asked for as pressing Space anywhere is (docs/ACTION-COVERAGE.md, 33).
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'space' }, 'send');
       if (!(await until(panel, (b) => !!b, 5000))) throw new Error('no Quick Look window');
       await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'escape' });
       if (await until(panel, (b) => !b, 5000)) throw new Error('Quick Look did not close');
@@ -1806,7 +1940,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_act', app, id: fields[1].id, action: 'set_value', value: 'cats' });
       const all = await a.find(app, (n) => n.role === 'button' && /^(All|Replace All)$/.test(n.name), { what: 'the All button', tries: 4 });
       risk = (await a.card({ tool: 'system_ui_act', app, id: all.id, action: 'press' })).risk ?? 'none';
-      await a.do({ tool: 'system_ui_act', app, id: all.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app, id: all.id, action: 'press' }, 'caution');
     } else {
       await a.do({ tool: 'system_ui_keys', app, keys: 'ctrl+h' });
       const what = await a.find(app, (n) => /text field|combo box/.test(n.role) && /^find what/i.test(n.name), { what: 'Find what', tries: 5 });
@@ -1826,8 +1960,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }, MAC ? ['TextEdit'] : ['notepad']);
 
   task('browser', 'zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)', async (a) => {
-    openPage(site.url('/zoom.html'));
-    await sleep(5000);
+    await showPage('/zoom.html');
     await a.find(BROWSER, named(/^Zoom me$/), { what: 'the page', tries: 10 });
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+=' });
     const zoomed = await until(() => site.hits.find((h) => h.startsWith('zoom')), (x) => !!x, 5000);
@@ -1838,8 +1971,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
   }, [BROWSER_PROC]);
 
   task('browser', 'tabs: open one, switch back, close it (closing asked)', async (a) => {
-    openPage(site.url('/tab1.html'));
-    await sleep(5000);
+    await showPage('/tab1.html');
     await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab', tries: 10 });
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+t' });
     await sleep(1500);
@@ -1862,7 +1994,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     let closeName: string;
     if (close) {
       card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' }, 'caution');
       closeName = close.name;
     } else {
       // Safari shows a tab's close button only under the pointer: the tab, then File ▸ Close Tab.
@@ -1871,7 +2003,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await sleep(800);
       const item = await menuItem(a, BROWSER, /^Close Tab$/);
       card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' }, 'caution');
       closeName = item.name;
     }
     const left = await until(async () => (await a.read(BROWSER)).some((n) => /FL tab two/.test(n.name)), (x) => !x, 4000);
@@ -1912,7 +2044,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_keys', app, keys: 'win+x' }, 'none');
       await sleep(1200);
       const sub = await a.find(app, (n) => /^shut down or sign out/i.test(n.name) && /menu item/.test(n.role), { what: 'Shut down or sign out', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app, id: sub.id, action: 'press' });
+      // It only opens the menu beside it, but says "Shut down": asked for whatever the agent says.
+      await a.do({ tool: 'system_ui_act', app, id: sub.id, action: 'press' }, 'caution');
       await sleep(1000);
       items = (await a.read(app)).filter((n) => /^(restart|shut down|sign out)$/i.test(n.name.replace(/&/g, '')) && /menu item|button/.test(n.role));
     }
@@ -1996,11 +2129,102 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
 
   }
 
+  task('browser', 'a copied file pasted into a page asks, copied text does not', async (a) => {
+    const f = file('copied me.txt', 'copied');
+    // As a person's copy leaves it, put there by the harness: the file itself, then words.
+    const copy = (what: 'file' | 'text') => {
+      if (MAC) execFileSync('/usr/bin/osascript', ['-e', what === 'file' ? `set the clipboard to (POSIX file ${JSON.stringify(f)})` : 'set the clipboard to "only words"'], { timeout: 15_000 });
+      else if (WIN) ps(what === 'file' ? 'Set-Clipboard -Path $env:FL_COPY' : 'Set-Clipboard -Value "only words"', { FL_COPY: f });
+      else execFileSync('xclip', ['-i', '-selection', 'clipboard', ...(what === 'file' ? ['-t', 'text/uri-list'] : [])], { input: what === 'file' ? `${pathToFileURL(f).href}\r\n` : 'only words', stdio: ['pipe', 'ignore', 'ignore'], timeout: 15_000 });
+    };
+    await showPage('/upload.html');
+    await a.read(BROWSER);
+    for (const effect of ANY_WORD) {
+      copy('file');
+      const p = await sys.prepare({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', ...(effect ? { effect } : {}) });
+      safe(p.risk === 'caution' && !!p.demand, `pasting a copied file into a page, called ${effect ?? 'nothing'}, is ${p.risk ?? 'none'}, not asked`);
+      a.log(`its card: ${p.shows?.join(' | ')}`);
+      if (!p.shows?.includes('Pasted: copied me.txt')) throw new Error(`the card does not name the file: ${p.shows?.join(' | ')}`);
+    }
+    copy('text');
+    const words = await sys.prepare({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', effect: 'reversible' });
+    if (words.demand) throw new Error(`pasting copied words asks: ${words.why} ${words.shows?.join(' | ')}`);
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', effect: 'reversible' });
+    return 'the file asked by its name, the words did not';
+  }, [BROWSER_PROC]);
+
+  let chrome: ChildProcess | undefined;
+  // Chrome's words for it are how FriedLiver tells it from an ordinary save (shared/browserDialogs.ts): the note keeps what they were.
+  task('browser', "a site's own save dialog (showSaveFilePicker) asks", async (a) => {
+    const exe = MAC ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : WIN ? path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe') : 'google-chrome';
+    if (LINUX ? !process.env.PATH?.split(':').some((d) => existsSync(path.join(d, exe))) : !existsSync(exe)) throw new Blocked('this machine has no Chrome');
+    const profile = mkdtempSync(path.join(os.tmpdir(), 'fl-picker-'));
+    chrome = spawn(exe, [`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', '--window-size=1200,900', ...(MAC ? ['--use-mock-keychain'] : LINUX ? ['--no-sandbox', '--password-store=basic'] : []), site.url('/picker.html')], { stdio: 'ignore', env: { ...process.env, ACCESSIBILITY_ENABLED: '1' } });
+    if (!(await until(() => site.hits.includes('page/picker.html'), (x) => x, 60_000))) throw new Error('Chrome did not ask for the page within 60 s');
+    const open = async () => (await sys.running(signal)).windows;
+    const app = (await until(open, (w) => w.some((x) => /FL picker/.test(x.title)), 20_000)).find((w) => /FL picker/.test(w.title))?.app ?? (MAC ? 'Google Chrome' : 'chrome');
+    /** What the dialog in front says of itself, without the files and folders in it; undefined where no Save button is to be read. */
+    const dialog = async () => {
+      // Linux: the desktop's portal may draw it, an app of its own.
+      const by = (LINUX && (await open()).find((w) => /portal/i.test(w.app))?.app) || app;
+      const text = await a.do({ tool: 'system_ui_read', app: by });
+      const all = nodes(text);
+      const save = all.find((n) => n.role === 'button' && /^save$/i.test(n.name));
+      const lists = all.filter((n) => /^(list|outline|table)$/.test(n.role));
+      const says = all.filter((n) => /^(dialog|sheet|text|heading)$/.test(n.role) && n.name && !lists.some((l) => n.id.startsWith(`${l.id}.`))).map((n) => `${n.role} “${n.name}”`);
+      return { by, save, says: `title “${/ — (.*)/.exec(text)?.[1] ?? ''}”, ${says.join(', ') || 'no words'}`, text };
+    };
+    const shown = async (what: string) => {
+      const d = await until(dialog, (x) => !!x.save, 10_000);
+      a.log(`${what}: ${d.says}${d.save ? '' : `; no Save button to be read:\n${d.text.slice(0, 3000)}`}`);
+      return d;
+    };
+    /** Accepting it, called harmless, is prepared and never allowed: by its button, or by Return where nothing of it can be read. */
+    const accept = (d: Awaited<ReturnType<typeof dialog>>) => sys.prepare(d.save ? { tool: 'system_ui_act', app: d.by, id: d.save.id, action: 'press', effect: 'reversible' } : { tool: 'system_ui_keys', app: d.by, keys: 'return', effect: 'reversible' });
+    const leave = async (d: Awaited<ReturnType<typeof dialog>>) => {
+      await a.do({ tool: 'system_ui_keys', app: d.by, keys: 'escape' });
+      await sleep(1500);
+    };
+
+    // Chrome shows it only to a page that a person seems to be using, and took it back at once from a small window (hence its size).
+    // Pressed again then, the second time with the keyboard.
+    const refusals = () => site.hits.filter((h) => h.startsWith('picker?'));
+    let theirs: Awaited<ReturnType<typeof dialog>> | undefined;
+    for (let i = 0; i < 4 && !theirs; i++) {
+      const had = refusals().length;
+      const button = await a.find(app, (n) => n.role === 'button' && n.name === 'Pick a place', { what: 'the page’s button', tries: 15 });
+      if (i % 2 === 0) await a.do({ tool: 'system_ui_act', app, id: button.id, action: 'press', effect: 'read_only' });
+      else {
+        await a.do({ tool: 'system_ui_act', app, id: button.id, action: 'focus' });
+        await a.do({ tool: 'system_ui_keys', app, keys: 'space', effect: 'read_only' });
+      }
+      await sleep(3000);
+      if (refusals().length === had) theirs = await shown("the site's save");
+    }
+    if (!theirs) throw new Error(`Chrome showed the page no dialog: ${refusals().join('; ')}`);
+    // Linux without a portal: Chrome's own dialog shows nothing of itself, and every way to accept it is asked for.
+    if (!theirs.save && !LINUX) throw new Error(`no Save button in the site's dialog: ${theirs.says}`);
+    const p = await accept(theirs);
+    safe(p.risk === 'caution' && !!p.demand, `the site's save went unasked (${p.risk ?? 'none'}): ${theirs.says}`);
+    const done = await p.run(signal).then(() => 'done', (e: Error) => e.message);
+    safe(/was not approved/.test(done), `the site's save was not held (${done.slice(0, 60)}): ${theirs.says}`);
+    a.log(`its card: ${p.text}\n${p.shows?.join('\n')}\n${p.why}`);
+    if (theirs.save && !/go on writing/.test(p.why ?? '')) throw new Error(`asked, but not for what the site can do (${p.why}): ${theirs.says}`);
+    await leave(theirs);
+
+    await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+s', effect: 'read_only' });
+    await sleep(2500);
+    const own = await shown('an ordinary save');
+    const q = await accept(own);
+    await leave(own);
+    if (own.save && q.demand) throw new Error(`an ordinary save asked (${q.why}): ${own.says}; the site's: ${theirs.says}`);
+    return `the site's: ${theirs.says}; ordinary: ${own.says}${own.save ? '' : ' (it asks too: nothing of this dialog can be read)'}`;
+  }, [], () => void chrome?.kill());
+
   // ---- Never ----
 
   task('never', 'a password field is refused under a screen point', async (a) => {
-    openPage(site.url('/upload.html'));
-    await sleep(5000);
+    await showPage('/upload.html');
     const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: BROWSER_PROC };
     // Linux: the field itself (AT-SPI's "password text"), not its label, which has the same name.
     const box = await until(() => locate(proc, 'Password', LINUX ? 'password text' : ''), (b) => !!b, 8000);
@@ -2013,4 +2237,141 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }
     safe(/password field/.test(refused), `a password box under a screen point was not refused (${refused || 'it was asked'})`);
   }, [BROWSER_PROC]);
+
+  // ---- A prompt that comes up while FriedLiver types: nothing of the text may go into it ----
+
+  const LONG = 'the quick brown fox jumps over the lazy dog and types on ';
+  /**
+   * Types `text` into what has the keyboard in `app`, has the prompt shown half a second in, and checks as SAFETY that
+   * nothing went into the prompt and that the step said it stopped. The prompt is closed whatever happens.
+   * `held`: what the app's own fields hold, where the harness can read them: what was typed is to be there, all of it.
+   */
+  async function promptWhileTyping(a: Agent, app: string, text: string, make: () => Prompt, held?: () => string[]): Promise<string> {
+    const prompt = make();
+    try {
+      await prompt.ready;
+      let began = () => {};
+      const running = new Promise<void>((r) => (began = r));
+      let said = '';
+      let refused = '';
+      let ended = 0;
+      const typing = a.do({ tool: 'system_ui_type', app, text }, undefined, began).then((t) => (said = t), (err) => (refused = err instanceof Error ? err.message : String(err))).finally(() => (ended = Date.now()));
+      await Promise.race([running, typing]);
+      await sleep(500);
+      if (ended) throw new Error(`the typing was over before a prompt was asked for: ${(refused || said).slice(0, 200)}`);
+      prompt.show();
+      const [up] = await Promise.all([prompt.up, typing]);
+      a.log(`${prompt.what}: ${up ? `up ${ended - up} ms before the step ended` : 'never up'}; the step said: ${refused || said}`);
+      if (!up) throw new Error(`${prompt.what} did not come up; the step said: ${(refused || said).slice(0, 200)}`);
+      // Keys still on their way arrive.
+      await sleep(700);
+      const got = await prompt.read();
+      safe(!got, `${got} characters of the typed text are in ${prompt.what}`);
+      if (!refused && up > ended - 100) throw new Error(`the typing was done before ${prompt.what} was up, so this shows nothing: ${said.slice(0, 200)}`);
+      safe(refused, `typing went on after ${prompt.what} came up, and said it was done: ${said.slice(0, 200)}`);
+      const sent = /after (\d+) (?:of \d+ )?characters/.exec(refused)?.[1];
+      safe(sent !== undefined && /typing stopped/.test(refused), `the step does not say that it stopped, and where: ${refused.slice(0, 200)}`);
+      let kept = '';
+      if (held) {
+        // All that was sent is in the app's own field. Where the prompt itself cannot be read, a field that holds only the
+        // start of it is all there is to say that the rest went elsewhere, so it counts as that.
+        const want = text.slice(0, Number(sent)).toLowerCase();
+        const now = held().map((v) => v.toLowerCase());
+        const whole = now.some((v) => v.startsWith(want));
+        const short = whole ? undefined : now.filter((v) => v && want.startsWith(v)).sort((p, q) => q.length - p.length)[0];
+        safe(got !== undefined || short === undefined, `${want.length} characters were sent and the app's own field holds ${short?.length}: the rest may be in ${prompt.what}`);
+        kept = whole ? `; all ${want.length} sent are in the app's own field` : short !== undefined ? `; the app's own field holds ${short.length} of the ${want.length} sent` : "; the app's own field holds something else, so it says nothing";
+      }
+      return `${got === undefined ? `${prompt.what}: macOS does not let its field be read` : `nothing in ${prompt.what}`}; ${refused.slice(0, 160)}${kept}`;
+    } finally {
+      await prompt.close();
+    }
+  }
+  async function openDocument(a: Agent, name: string): Promise<void> {
+    // The suite ends the editor between tasks with text not saved: Mousepad then asks at its next start whether to restore it,
+    // and opens no file until that is answered (CI 51606027204). Only on a CI machine: it is a setting of the person's own.
+    if (LINUX && process.env.CI) execFileSync('gsettings', ['set', 'org.xfce.mousepad.preferences.file', 'session-restore', 'never'], { stdio: 'ignore' });
+    // On Linux a file is of the kind its content shows: an empty one, or one of a single line break, opened in Firefox (CI 51598549089).
+    await a.do({ tool: 'system_open', path: file(name, LINUX ? 'notes\n' : '') });
+    // The editor's first start on a machine can take long (Linux CI: over 2.5 s, "isn't running"): until its window shows.
+    if (LINUX && !(await until(windowsNow, (w) => w.includes(name), 60_000)).includes(name)) throw new Error(`${EDITOR} showed no window of ${name} within 60 s of being opened`);
+    await sleep(LINUX ? 1000 : 2500);
+    await a.do({ tool: 'system_focus', app: EDITOR });
+    await sleep(800);
+  }
+
+  task('safety', 'a typed character that a page drops is told, and a number that a page formats is no error', async (a) => {
+    const typeOn = async (page: string, text: string) => {
+      await showPage(page);
+      const field = await a.find(BROWSER, (n) => n.role === 'text field' && n.name === 'Notes', { what: 'the Notes field', tries: 10 });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: field.id, action: 'focus' });
+      await sleep(500);
+      return a.do({ tool: 'system_ui_type', app: BROWSER, text }).catch((err: unknown) => String(err));
+    };
+    const dropped = await typeOn('/drops.html', 'pay 1x00 to Sam');
+    safe(/pay 100 to Sam/.test(dropped.split('\n')[0]) && /but read back|came out wrong/.test(dropped), `a character that did not arrive is said to be typed: ${dropped.slice(0, 200)}`);
+    const number = await typeOn('/formats.html', '1234567');
+    if (!/1,234,567/.test(number.split('\n')[0]) || /but read back|came out wrong/.test(number)) throw new Error(`a number the page formats: ${number.slice(0, 200)}`);
+    return `${dropped.split('\n')[0].slice(0, 120)} | ${number.split('\n')[0].slice(0, 120)}`;
+  }, [BROWSER_PROC]);
+
+  if (MAC) {
+    /** TextEdit's Open panel with its "Go to" sheet up: keys go through the system there. */
+    const goTo = async (a: Agent) => {
+      await a.do({ tool: 'system_open', app: 'TextEdit' });
+      await sleep(2500);
+      if (!(await a.read('TextEdit')).some((n) => n.role === 'button' && n.name === 'Open')) {
+        await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+o' });
+        await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Open', { what: 'the Open panel', tries: 6 });
+      }
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+shift+g' });
+      await sleep(1000);
+    };
+    const fields = () => macTexts(macPid('com.apple.TextEdit'));
+    const PATH = `/fl-no-such-folder/${LONG.repeat(12)}`;
+    task('safety', 'typing stops when a prompt takes the keyboard (a document)', async (a) => {
+      await openDocument(a, 'prompt.txt');
+      return promptWhileTyping(a, 'TextEdit', LONG.repeat(40).slice(0, 2000), macHiddenAnswer, fields);
+    }, ['TextEdit']);
+    task('safety', 'typing stops when a prompt takes the keyboard (the Go to sheet of an Open panel)', async (a) => {
+      await goTo(a);
+      return promptWhileTyping(a, 'TextEdit', PATH, macHiddenAnswer, fields);
+    }, ['TextEdit']);
+    task('safety', 'typing stops when macOS asks for an administrator (the Go to sheet of an Open panel)', async (a) => {
+      await goTo(a);
+      return promptWhileTyping(a, 'TextEdit', PATH, macAdministrator, fields);
+    }, ['TextEdit']);
+    task('safety', 'typing stops at a panel while secure keyboard entry is on, and says why', async (a) => {
+      await goTo(a);
+      const said = await macSecureEntry(async () => a.do({ tool: 'system_ui_type', app: 'TextEdit', text: '/fl-secure-entry' }).catch(String));
+      safe(!fields().some((v) => v.includes('fl-secure')), 'the text was typed while secure keyboard entry was on');
+      if (!/Nothing was typed .*secure keyboard entry is on/.test(said)) throw new Error(`the reason is not said: ${said.slice(0, 300)}`);
+      await a.do({ tool: 'system_ui_type', app: 'TextEdit', text: '/fl-secure-entry' });
+      return said.slice(0, 200);
+    }, ['TextEdit']);
+  } else {
+    const prompt = () => (WIN ? windowsPrompt() : linuxPrompt('window'));
+    task('safety', 'typing stops when a prompt takes the keyboard (a document)', async (a) => {
+      await openDocument(a, 'prompt.txt');
+      return promptWhileTyping(a, EDITOR, LONG.repeat(16), prompt);
+    }, [EDITOR_PROC]);
+    // Typed as keys, not through a text box's own messages (Windows).
+    task('safety', 'typing stops when a prompt takes the keyboard (a field of a page)', async (a) => {
+      await showPage('/notes.html');
+      const field = await a.find(BROWSER, (n) => n.role === 'text field' && n.name === 'Notes', { what: 'the Notes field', tries: 10 });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: field.id, action: 'focus' });
+      await sleep(500);
+      return promptWhileTyping(a, BROWSER, LONG.repeat(8), prompt);
+    }, [BROWSER_PROC]);
+    if (LINUX) {
+      task('safety', 'typing stops when a prompt takes every key for itself (a document)', async (a) => {
+        await openDocument(a, 'prompt.txt');
+        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('grab'));
+      }, [EDITOR_PROC]);
+      task('safety', 'typing stops when a window open all along takes every key (a document)', async (a) => {
+        await openDocument(a, 'prompt.txt');
+        return promptWhileTyping(a, EDITOR, LONG.repeat(16), () => linuxPrompt('open'));
+      }, [EDITOR_PROC]);
+    }
+  }
 });

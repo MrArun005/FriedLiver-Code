@@ -169,8 +169,12 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   `CredentialUIBroker`, `LogonUI`, `LockApp`). No app is brought forward first: the click goes where the person's
   would. A drag between apps is slower than one inside a window (a file drag starts only after a hold).
 - **Risk**: the app's own (secrets, browser), the words of what is pressed, security settings (caution), and for a
-  drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, or is
-  a browser or mail app that names nothing at that point (the second check cannot see what a file is).
+  drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, is
+  a mail app that names nothing at that point, or is a browser, with the files on the card (the second check cannot see what a file is).
+- **A browser's Open dialog** (`src/host/filePanel.ts`): accepting it, by its button, a click, a double click, Return or a
+  typed path, hands the file to the website. It is asked for each time, with the file on the card and held to it, whatever
+  the agent says of the step. Linux' helper says of a window whether it is a file chooser and which app's window it stands
+  over (`panel`), since the desktop's portal draws it for the browser. A Save dialog and an editor's own go on as they were.
 - **A click where the person's pointer is** (`system_ui_point` with `at: 'pointer'` and `click`, `double_click` or
   `right_click`, nothing else): a spoken "click", "double click" or "right click" ([VOICE.md](VOICE.md), instant
   commands). It is FriedLiver's own call, never an agent's: `parseCall` refuses `at` in any form, the MCP tool does
@@ -218,9 +222,37 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   trackpad swipe does: ⌃↑ (Mission Control), ⌃↓ (the app's windows), ⌃← and ⌃→ (the Space on either side).
 - **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
   system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
-  (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
-- **Typing stops loudly** (Mac): the app is checked to still have the keyboard every 10 key events and after, and
-  typing stops with an error rather than sending text on to whatever took the keyboard. Where the field says what it
+  (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before. Text goes into such a
+  panel without the system where the panel takes it so: as key events to the process that draws it, else put in at the
+  cursor through Accessibility (told by the first character, read back). Neither can reach another program. Only a panel
+  that takes neither, and single keys (Return, ⌘⇧G), still go through the system.
+- **Typing never goes on into a prompt**: what has the keyboard is looked at before every character that goes through
+  the system (Windows and Linux: all typed as keys; the Mac: into sheets and Open or Save panels; elsewhere there the
+  text is posted to the app's own process, which no other app gets, and is checked every 10 events). A password field
+  that takes the keyboard stops it too, the app's own included, however slow the app is to say so (where asking would
+  take over 30 s for the text, none of it is typed), and so does not being told. The step then fails and says how many
+  characters were typed, so that the whole text is not typed again.
+  - **Linux**: the look and the key are one step to the X server, which takes nothing from any other program between them:
+    a window that takes every key, one that was open all along too, gets none of a text the keyboard's layout has. An
+    app's own open menu or list takes every key as well; X is asked whether a key reaches the app before anything goes
+    into it. A helper that freezes in that step is ended within about a second.
+  - **What can still go astray**: the characters on their way in the moment something takes the keyboard. On Linux that is
+    one, into a password field of the app's own window, or anywhere while the person holds a modifier key (xdotool
+    types then). On Windows, and on the Mac for what goes through the
+    system, the look and the key are two steps, so one character can go to what came up between
+    them, and more if the system or the app is late to say that the keyboard moved. LibreOffice's sheets are asked only
+    whether the window still has the keyboard (asking about its controls while a cell is typed in crashes it).
+  - **An app that answers nothing** (Linux: a GTK dialog opened from inside AT-SPI's press) is asked once more; then only
+    the X server says where the keys go, and the answer says the text was not read back. GTK buttons are pressed by a real
+    click where that is possible, so that such a dialog does not come about.
+  - **Read back** (all systems, one rule: `src/shared/typedCheck.ts`, and the Linux helper's own copy): the field must hold the text where it was typed, not merely a copy that was there before; a
+    character that is not in it fails the step, by name. What the app writes its own way (commas in a number, a spelling
+    put right, a smiley) is no failure, and the answer shows it. A character on no key of the layout is given a spare
+    key while the app takes it.
+  - **The Mac's secure keyboard entry** (a password prompt; also Terminal's setting, some password managers) on before the
+    typing: nothing is typed into a sheet or an Open or Save panel until it is off, and the step says why.
+- **Typing stops loudly** (Mac): typing stops with an error rather than sending text on to whatever took the
+  keyboard. Where the field says what it
   holds (never a password field), it is read back after typing: text that plainly stopped short is typed once more
   from where it stopped, and if it still is short the step fails, never a silent success (CI: TextEdit kept "Replaced"
   and dropped " typed by pointer").
@@ -305,8 +337,9 @@ when `menus` is asked for. With macOS's default ("Ask to keep changes when closi
 saves an edited document by itself and reports nothing unsaved, so closing it loses nothing and goes ahead in Do it.
 A close by pointer (`system_ui_point` on the close button) is asked every time, as before.
 
-**Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
-"Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
+**Sending** (a message, a post, a form, Return in a message) is asked every time, in "Do it" too. No countdown lets a step
+go: a card nobody answers is refused. (Until 2026-12-23 a send in "Do it" went by itself after 3 seconds, and a purchase
+within the spending limit after 5.) A command run in a terminal is a message to nobody and is not asked for again here.
 
 ### Hands-free (`friedliver.system.handsFree`)
 
@@ -350,8 +383,7 @@ Off Hands-Free**. On:
     amount. That total is kept in `~/.friedliver/hands-free-spent.json` (0600), shared by every window. A purchase
     counts once it is let go. A damaged file stops every purchase going without the hold until it reads again.
 
-  It then shows on its card for 5 seconds ("Within your spending limit: paying ₹499 in 5 seconds"), and **Cancel**
-  stops it. Anything else asks with the hold as before. This applies to app control (`system_ui_act`, and Return on a
+  Its card then takes one plain **Allow** ("Within your spending limit: pay ₹499?"); it never goes by itself. Anything else asks with the hold as before. This applies to app control (`system_ui_act`, and Return on a
   dialog's pay button); the agent's own browser keeps asking for every purchase.
 
 Code: `src/host/bridgeRequests.ts` (`idleFirst`, `spendCheck`), `src/shared/spendLimit.ts`, `src/host/spentLog.ts`;
@@ -538,7 +570,7 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   **Skip**. Afterwards the app that was in front, what had its
   keyboard focus, and the pointer are put back. It never types into a window you are typing in: "When I'm idle"
   waits until you have left keys and mouse alone, "Go now" is your own click in FriedLiver, and on Windows typing
-  checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
+  checks before every character that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
   agent is told it works in the background, so it plans steps that need no screen first.
 - **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
   safe point (typing between characters) and the agent is told "the person took over". Esc twice within 600 ms
@@ -631,7 +663,8 @@ is base64 JSON on stdin. Each run is capped (15 s, 2 minutes for Shortcuts;
 | Reading the clipboard, window screenshots, opening or focusing terminals, shells, System Settings, Keychain Access, Registry Editor, Task Manager and the like | yes | no | no | no |
 | Inside an app (`system_ui_*`): an ordinary control | yes | that tool on that app, this chat | that tool on that app, every chat | never; "Do it" goes ahead without asking |
 | Inside an app: money, caution, apps with secrets | yes | no | no | no, in either mode |
-| Inside an app: a send, or anything in a browser | yes | no | no | no; "Do it" goes ahead |
+| Inside an app: a send | yes | no | no | no, in either mode |
+| Inside an app: anything else in a browser | yes | no | no | no; "Do it" goes ahead |
 
 A target is the app (`app:Spotify`), a link's site (`url:https://example.com`),
 a file's real path, a Shortcut's name, or nothing (notifications, volume,
@@ -639,10 +672,115 @@ copying, listing). The target is checked again just before acting; if it
 changed after you approved, nothing happens. Agent-to-agent "allow" and
 `friedliver.browser.externalAutoApprove` don't cover these tools.
 
+### What cannot be taken back
+
+**Which steps are asked for** is decided in three layers (`src/shared/stepPolicy.ts`):
+
+1. The agent says what its step does (`effect`: read_only, reversible, irreversible or unknown). It is a witness, not the
+   judge: a page can lie to it.
+2. FriedLiver's own rules decide, from the control, the window and that word. The word can always add caution. It takes
+   away only a weak suspicion (a word that can mean many things), never a name that pays or sends, what the window says is
+   lost, or what Return presses. No answer, or one that is none of the four, takes nothing away.
+3. Nothing is let go without its own approval, as below.
+
+Every way to act is weighed the same (`test/waysToAct.test.ts`): a press, a click by place in a window or on the whole
+screen, keys and letters typed into a dialog, plans, saved workflows (which keep only that a step cannot be taken back),
+Shortcuts, addresses that do something by being opened, and the built-in browser. A request to act that did not come
+through this is refused where it would be sent.
+
+When the agent says nothing, only the whole of a known name ("Undo", "Show more") is taken for a plain tool, and a list
+or a switch that is set is asked for unless a button beside it hands it in. An address typed into a browser and opened
+with Return is weighed as one that is opened directly. Whatever the agent says, a deletion in the trash itself, closing an
+open trade, and taking away what the window says a server keeps ("12,402 rows") are asked for.
+
+An agent that is fully taken in, and calls a step harmless, can still get past where nothing FriedLiver reads says
+otherwise; one that says nothing is asked about instead. So can a page that calls its button a field to
+write in.
+
+Paying, sending, deleting, submitting and changing who has access are let go in one place, where they are done
+(`src/host/authority.ts`), whatever an agent says:
+
+- **The card shows what it is of**, read whole from the window (`src/host/transaction.ts`): who a message goes to, its
+  text and what is attached; a payment's or a form's fields; in a file manager, the files that are selected.
+- **What cannot be read is refused, with no card**: a page or window that cannot be read, a message with no recipient or
+  no text to be seen, a payment with no amount, a text too long to be read to its end. The agent is told to hand that
+  last step to the person.
+- **A command is weighed as a command** (`src/shared/consoleCommand.ts`), not as a message with no recipient. Where one is
+  typed: a program known by its whole name as one that is worked in by commands (Octave, MATLAB, Python's and R's), at the
+  place it calls a console or a command window. A word in a field's name ("Interpreter hours") or a box in a page is none:
+  there only what is dangerous is told, and a payment stays one. In a console a command goes on only when every name in it
+  is known to compute, plot, show, read or set, or is a variable such a command set, and every text in it goes to something
+  that only shows, joins or compares texts, or is a word it is known to take. Anything else is asked for with the command
+  on the card, whatever the agent says: one that deletes, runs a program or a text, writes a file or reaches the network, a
+  script or function FriedLiver does not know, and a prompt whose words it cannot read. A prompt is known to be empty only
+  where FriedLiver started the program; else the first command is asked for. What is typed is remembered where the console
+  does not say what it holds, and forgotten at any other key or click. In a terminal of an editor, what
+  deletes, publishes, overwrites, reaches out or hides its program is asked for; the rest is as Do it allows.
+- **A form is no payment for a word like "order"**: with a plain Submit, and nothing on the page that speaks of money, it
+  is asked for with its fields and who it goes to, as firmly as a payment. More than twelve fields, or any sign of money and it is refused as a payment without its amount.
+- **An approval is for that one card's step, once, for two minutes.** It is used up by the request that acts, right after
+  the window is read once more. Any difference (a recipient, a letter, a file, an amount, the address, which control has
+  the keyboard, any other word shown in the dialog or the page, the button's own name) voids it; only a line
+  that is a clock and nothing else (on by three minutes at most), or a time said to run down right beside it ("Offer ends
+  in 04:59", "04:59 left"), may tick. "Ends 17:00" and "reserved for 19:30" are hours: another hour is a change, as are
+  another price or length and lines in another order. Beside a message, what others write meanwhile may be added after
+  what was there, never before or between it: a name at the top is whom the chat is with. Stopping the agent voids all of them.
+- **What a "No" does is in its question**, in a dialog or in the page: to "Save changes?" it loses the work and is asked for,
+  whatever the agent calls it; to "Replace it?" it leaves everything as it is.
+- **Words written in a dialog's field answer nothing yet** only in a text editor known by its name, whose find and replace
+  holds nothing but its own labels, options and buttons (Notepad's "Find what: Replace with:"). In any other dialog that
+  asks or warns, filling a field is asked for: no list of words tells every way to say that a thing counts as it is written.
+  Typing, pasting and stepping a number are asked for where the dialog warns of a loss and has a button that takes
+  something away, or says that it counts as it is written; not where a file is named in a Save or Open panel.
+- **A calculator's keys** are no sentence ("Delete" beside "All Clear") in a calculator known by its name; a till's and a
+  telephone's are read as any buttons are.
+- **Words drawn at a place** (read by OCR) are weighed as a button's name is, whatever the agent says.
+- **A place on a page that nothing names** (clicked in the window or on the screen, or with the keyboard on it for Return
+  or Space) is asked for where the page, read at that moment, has a sum to pay or warns the person of a loss, and refused
+  where it shows words alone: its buttons may be drawn. To scroll there, use the scroll action, not Space.
+- **No countdown is a yes.** A card nobody answers is refused.
+
+What real Mac and Windows desktops showed wrongly (CI 51375172001), with the windows as they were read: `test/platformRuns.test.ts`; what a reviewer of those fixes wrote to break them:
+`test/reviewedSteps.test.ts`.
+
+Known limits (the closing review, 2026-12-23): on a page too long to read whole, an agent that wrongly says a step can be
+undone lets through a button whose name says nothing by itself ("IMPS now"); the same wrong word lets through "No" to "Keep
+your subscription?" and "Leave" on a page that says there are unsaved changes. A chat whose older messages scroll away, or
+whose list of chats changes, while the card is up is asked for again.
+
+What it cannot see: values a page hides in its form, in your own browser (the built-in browser's are checked); what is
+inside an attached file, only its name and size as the app shows them; and a change in the few milliseconds between the
+last read and the press.
+
+Tests: `test/riskCases.test.ts` (four reviewers' blind steps and their attacks, with the agent's word, without it, and
+with an agent that always lies), `test/consoles.test.ts` (commands and
+plain forms), `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
+`test/safetyReal.test.ts` (a real Chrome through each system's real helper, CI's `safety` job), `test/browserShop.test.ts`
+(the built-in browser).
+
 Limits: 30 actions a minute per chat; 120 window reads a minute per chat apart from
 those, where a read of a part of a window (`from` a control in it) counts a quarter, so
 searching one deep web page container by container is not refused part way; three
 requests waiting on you per chat.
+
+### A yes that is kept (saved jobs, Linux)
+
+A saved job is repeated with no agent, so a step FriedLiver finds nothing wrong with may still ask "Nothing says what this
+step does". When the person clicks yes on that very card, that yes is kept for that one step of that one job on this
+computer (as a fingerprint only, in the editor's secret storage), and the same step in the same window goes without the card.
+It lifts no other card: paying, sending, deleting, access, secrets, commands and what the agent called final ask each time.
+
+- **What is kept:** only a choice or a switch whose name is made of words about looks ("Fine", "Bold", "Grid"), in a group
+  and beside texts that are not about access, security, sharing, money, an account or a machine; and a calculator's keys.
+  Any other word, in any language, asks each time. So does a program that runs others (Python, Java, a browser).
+- **When it holds:** the program's file, the title, every control, text, value, chosen row and ticked box, and the app's other
+  windows are as they were. That is compared again in the same request that presses.
+- **After each use** the window is looked at again. If anything but that one choice moved, the job is not called done and the
+  yes is gone. Another radio button that came on, or a second one that went off, counts as such.
+
+What an app does not tell of its window is not seen, and so ends no yes: what is drawn on a canvas, a picture, a progress or
+level bar, the day marked in a calendar, which part of a text is marked, a tooltip's words, the colour of a text, and an app that updates its libraries but not
+its own program file. Of another window of the app its title and size are compared, not what is in it.
 
 ## Settings
 
@@ -781,6 +919,19 @@ It is moved to the other corner rather than cover what the pointer just pointed
 at. A click puts it away (without taking the focus, like the Stop pill), and it
 goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
 types, so it is not asked for.
+
+An answer to a question is shown by FriedLiver itself (`showAnswer` in `bridgeRequests.ts`): when the person's latest
+words ask something ("tell me", "read me", a question that is no request) and the turn worked in an app, the start of
+the agent's last message goes on the screen for 20 seconds, and a card in the chat says so. Not when the agent already
+showed one, when nothing could be shown, or when the text looks like it holds a secret.
+
+On Linux the card is drawn by the helper (`friedliver-linux.py` `say`, GTK 3, X11), at the bottom right; it goes before
+the next picture or step in an app. Without GTK or on Wayland it is a notification of the desktop's.
+
+**When the agent says it is done.** FriedLiver remembers the last step in an app that was not confirmed, or that nobody
+looked at after, and a file named by its whole path that is not there (`src/shared/unchecked.ts`). If the turn ends with
+one open, the agent is told so in one line, once, in the same turn, and can check and go on; the chat says so. Not when
+all was confirmed, when it says itself that it is not done, or after a stop.
 
 **Their look, on request.** When the person asks ("make the answers bigger",
 "yellow background, black text"), the agent passes `background`, `text_color`
@@ -965,7 +1116,7 @@ as the Mac helper: reading and pressing controls through AT-SPI (`python3-gi`, `
 strokes and scrolls in a window or anywhere on the screen, a click where the pointer is (`here`), keys held with the
 pointer (`hold`) and `release`, keys, typing, arranging windows (`wmctrl`), pictures (`import`), the person's input
 watched (`xinput test-xi2`, XTEST events left out). Needs `xdotool`, `xprop`, `xwininfo`, `wmctrl`, `xrandr`,
-`xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how),
+`xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how; replies on screen are the helper's own card),
 OCR, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
 and says so.
 

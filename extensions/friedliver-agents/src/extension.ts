@@ -1,3 +1,4 @@
+import { JobProofs } from './host/jobProofs';
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
@@ -32,6 +33,7 @@ import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, reme
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
 import { cardAsk } from './shared/companionFeed';
+import type { SavedJob } from './shared/savedJobs';
 import { toastButtons } from './shared/toastButtons';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
@@ -429,6 +431,7 @@ export class Controller {
       folders: () => this.folders(),
       noFolderCwd,
       permissions: this.permissions,
+      jobProofs: new JobProofs({ get: () => context.secrets.get(JOB_PROOFS), store: (text) => context.secrets.store(JOB_PROOFS, text) }),
       clientVersion: String(context.extension.packageJSON.version ?? '0.0.0'),
       demoAgentScript: context.asAbsolutePath(path.join('dist', 'demo-agent.js')),
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
@@ -463,6 +466,13 @@ export class Controller {
           return system.prepare(call);
         },
         record: (e) => void this.actionHistory.add(e),
+        controlSince: (app, id, since) => system.controlSince(app, id, since),
+        controlsNow: (app) => system.controlsNow(app),
+        showsNow: (app) => system.showsNow(app),
+        provingStep: (step, run) => system.provingStep(step, run),
+        sameShape: (app, action, at, was) => system.sameShape(app, action, at, was),
+        runs: (app) => system.runs(app),
+        named: (call) => system.named(call),
         paused: () => system.paused(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
@@ -1442,7 +1452,7 @@ export class Controller {
           return;
         }
         case 'bridge':
-          this.core.answerBridge(m.requestId, m.answer);
+          this.core.answerBridge(m.requestId, m.answer, true);
           return;
         case 'archive':
           this.core.archive(m.chatId, m.archived);
@@ -2122,7 +2132,7 @@ export class Controller {
       ...(ask.careful
         ? []
         : [
-            { title: 'Allow', run: () => this.core.answerBridge(ask.requestId, 'allow') },
+            { title: 'Allow', run: () => this.core.answerBridge(ask.requestId, 'allow', true) },
             ...(item?.once ? [] : [{ title: 'Allow for this chat', run: () => this.core.answerBridge(ask.requestId, 'allowChat') }]),
             ...(always ? [{ title: 'Always allow', run: () => this.core.answerBridge(ask.requestId, 'allowAlways') }] : []),
           ]),
@@ -2768,6 +2778,11 @@ export class Controller {
       likeAPerson: () => this.voiceLikeAPerson(),
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
+      // Saved jobs ("save that as morning setup"): on this computer only, in the editor's own state.
+      jobs: {
+        all: () => this.context.globalState.get<SavedJob[]>(SAVED_JOBS, []),
+        set: async (jobs) => this.context.globalState.update(SAVED_JOBS, jobs),
+      },
       // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
       separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', false) === true,
       // A card a voice chat waits on: a spoken "yes" is told where to click (it never approves), and the card comes forward.
@@ -3053,6 +3068,10 @@ export class Controller {
   }
 }
 
+/** The person's saved jobs (globalState; shared/savedJobs.ts). */
+/** Which steps of saved jobs the person said yes to: in the editor's secret storage, on this computer and out of every file (jobProofs.ts). */
+const JOB_PROOFS = 'friedliver.jobProofs';
+const SAVED_JOBS = 'friedliver.savedJobs';
 /** Where a task typed with no folder open waits for the folder (globalState). */
 const PENDING_TASK = 'friedliver.pendingTask';
 

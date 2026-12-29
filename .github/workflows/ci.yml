@@ -16,7 +16,7 @@ on:
       # While a branch's app-control work is being made to work: only the coverage suite on macOS and Windows (a
       # regex picks tasks by "group task", "1" runs them all). Left empty (the default), the whole run, as on main.
       coverage_only:
-        description: Only the action coverage suite ("1", or a regex of its tasks)
+        description: Only the action coverage suite ("1", or a regex of its tasks; " x5" at its end runs each five times)
         required: false
         default: ''
       # The everyday commands alone (test/everydayReal.test.ts), on real desktops, in minutes instead of an hour. In a
@@ -133,6 +133,13 @@ jobs:
       - name: A screen recorder for the app-control tasks (macOS)
         if: runner.os == 'macOS'
         run: command -v ffmpeg || brew install ffmpeg
+      # On a Mac that somebody has logged in to, Spotlight runs; on a slow fresh runner it had not started after a minute
+      # (run 51546265010). Waited for, so the task that opens an app with it has it; the task itself asks for what it did.
+      - name: Spotlight has started (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for i in $(seq 90); do pgrep -x Spotlight >/dev/null && { echo "after $i s"; exit 0; }; [ $i = 5 ] && { launchctl kickstart "gui/$(id -u)/com.apple.Spotlight" || true; }; sleep 1; done
+          echo "::warning title=Spotlight::it did not start within 90 s"
       - name: System control tests
         if: '!inputs.coverage_only'
         timeout-minutes: 40
@@ -352,13 +359,17 @@ jobs:
           [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
           for app in Antigravity "Visual Studio Code" "Google Chrome"; do
             [ -d "/Applications/$app.app" ] || continue
-            xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
+            # The mark of a download, or macOS asks "Are you sure you want to open it?" over the whole scenario (run 51556240391).
+            xattr -dr com.apple.quarantine "/Applications/$app.app" || sudo xattr -dr com.apple.quarantine "/Applications/$app.app" || true
+            if xattr -p com.apple.quarantine "/Applications/$app.app" 2>/dev/null; then echo "::warning title=$app::still marked as downloaded: macOS will ask before it opens"; fi
             open -a "$app" && sleep 12
             osascript -e "quit app \"$app\"" || true
             sleep 3
             pkill -x "$app" 2>/dev/null || true
             echo "launched once: $app"
           done
+          # A question of macOS's own that was left open here would lie over the scenario's windows: closed, unanswered.
+          pkill -x CoreServicesUIAgent && echo "closed a question macOS had left open" || true
       - name: Apps for the owner's scenario (Windows)
         if: always() && runner.os == 'Windows' && !inputs.coverage_only
         continue-on-error: true
@@ -566,6 +577,40 @@ jobs:
           npm run typecheck
           npm test
 
+  # What cannot be taken back (docs/SYSTEM-CONTROL.md, "Approvals"), on a real Mac and a real Windows: the made-up
+  # desktops first (irreversible.test.ts), then a real Chrome through the real helper (safetyReal.test.ts). Linux has
+  # the same in app-control-linux.
+  safety:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two kinds of Mac: GitHub's Apple silicon ones are at times all taken, and the job is then given up.
+        os: [macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: extensions/friedliver-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - run: npx vitest run test/irreversible.test.ts test/system*.test.ts test/appControlVerify.test.ts test/appMatch.test.ts test/checkAgain.test.ts test/dialogFirst.test.ts test/doItRules.test.ts test/heldKeys.test.ts test/linux*.test.ts test/openAndRead.test.ts test/openLikeAPerson.test.ts test/pointerHere.test.ts test/psHost.test.ts test/readWholeValue.test.ts test/realRunFixes.test.ts test/screen.test.ts test/skydiveGaps.test.ts test/storeApps.test.ts test/typedCheck.test.ts test/waitingAway.test.ts test/window*.test.ts test/workingSign.test.ts test/riskRouting.test.ts test/browserShop.test.ts
+      - name: In a real Chrome
+        if: always()
+        env:
+          FRIEDLIVER_SAFETY_REAL: '1'
+        run: npx vitest run test/safetyReal.test.ts
+
   # App control on Linux (native/linux/friedliver-linux.py) on a real X11 desktop: Xvfb, openbox, the AT-SPI bus, the
   # helper installed by native/linux/install.sh, Mousepad (the .txt default) and the runner's own Firefox, with
   # accessibility on. The coverage suite (appControlCoverage.test.ts) runs the tasks that have a Linux counterpart and
@@ -601,9 +646,10 @@ jobs:
           logs="$RUNNER_TEMP/app-control-coverage"
           mkdir -p "$logs"
           # Mousepad opens .txt files (system_open of a file), as Notepad and TextEdit do on the other runners.
-          editor=$(grep -l '^Exec=.*mousepad' /usr/share/applications/*.desktop | head -n 1)
-          xdg-mime default "$(basename "$editor")" text/plain
-          xdg-mime query default text/plain
+          # By its own name: its package also has a "-settings" entry, which sorts first and opens its Preferences.
+          test -f /usr/share/applications/org.xfce.mousepad.desktop
+          xdg-mime default org.xfce.mousepad.desktop text/plain
+          [ "$(xdg-mime query default text/plain)" = org.xfce.mousepad.desktop ]
           Xvfb "$DISPLAY" -screen 0 1920x1080x24 -nolisten tcp > "$logs/xvfb.log" 2>&1 &
           for _ in $(seq 50); do xdpyinfo > /dev/null 2>&1 && break; sleep 0.2; done
           xdpyinfo | grep dimensions
@@ -622,7 +668,16 @@ jobs:
       - run: npm ci
       - name: The Linux helper, installed
         run: sh extensions/friedliver-agents/native/linux/install.sh
+      - name: What cannot be taken back, in a real Chrome (Linux)
+        timeout-minutes: 20
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SAFETY_REAL: '1'
+        run: |
+          npm ci
+          npx vitest run test/safetyReal.test.ts
       - name: Action coverage suite (Linux)
+        if: always()
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
         env:

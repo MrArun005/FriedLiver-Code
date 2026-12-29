@@ -54,9 +54,12 @@ async function spot(parts, texts, opts = {}) {
 
 module.exports = (async () => {
   // ---- the prompt: only the names ----
-  assert.strictEqual(wl.wakePrompt(['Maya']), 'Hey Maya.', 'the wake phrase, as a request\'s prompt ends');
-  assert.strictEqual(wl.wakePrompt(['Maya', 'Pilot', 'Maya']), 'Hey Maya. Hey Pilot.');
+  assert.strictEqual(wl.wakePrompt(['Maya']), 'Hey Maya, open Notes. Hey Maya.', 'the wake phrase, as a request\'s prompt ends');
+  assert.strictEqual(wl.wakePrompt(['Maya', 'Pilot', 'Maya']), 'Hey Maya, open Notes. Hey Maya. Hey Pilot, open Notes. Hey Pilot.');
   assert.strictEqual(wl.wakePrompt([]), '');
+  const about = (text) => wl.aboutHer(text, require('../src/wake').matchWakeAny(text, ['Maya'], true));
+  for (const said of ['Maya and ruins are old.', 'Maya is away today.', 'Maya said so.']) assert.strictEqual(about(said), true, said);
+  for (const said of ['Maya, is it raining?', 'Maya open Notes', 'Hey Maya and open Notes', 'Maya.', 'Maya. Is it late?']) assert.strictEqual(about(said), false, said);
   assert.strictEqual(wl.wakePromptBare(['Maya']), 'Maya. Hey Maya.', 'the bench\'s variant: the name alone, then with the greeting');
   assert.strictEqual(wl.wakePromptBare(['Maya', 'Pilot']), 'Maya. Hey Maya. Pilot. Hey Pilot.');
   assert.strictEqual(wl.threads(16), 4, 'at most 4 threads');
@@ -146,7 +149,7 @@ module.exports = (async () => {
     // "Hey Maya open Notes": one stretch (900 ms), then quiet. Transcribed once, with the names as the prompt.
     const r = await spot([[500, false], [900, true], [800, false]], ['Hey Maya, open Notes.']);
     assert.strictEqual(r.calls(), 1);
-    assert.strictEqual(r.heard[0].promptText, 'Hey Maya.');
+    assert.strictEqual(r.heard[0].promptText, 'Hey Maya, open Notes. Hey Maya.');
     assert.strictEqual(r.woke.length, 1, 'woken');
     const e = r.woke[0];
     assert.deepStrictEqual([e.kind, e.heard], ['wake', 'Hey Maya, open Notes.']);
@@ -193,7 +196,7 @@ module.exports = (async () => {
     // A named agent's name wakes her too (main.js sends the request to it).
     const r = await spot([[400, false], [700, true], [800, false]], ['Hey Pilot, run the tests.'], { names: () => ['Maya', 'Pilot'] });
     assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Pilot, run the tests.']);
-    assert.strictEqual(r.heard[0].promptText, 'Hey Maya. Hey Pilot.');
+    assert.strictEqual(r.heard[0].promptText, 'Hey Maya, open Notes. Hey Maya. Hey Pilot, open Notes. Hey Pilot.');
   }
   {
     // The bench's variant prompt goes to whisper when given (wake-linux-bench.js); the app keeps wakePrompt.

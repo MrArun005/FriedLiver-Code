@@ -23,7 +23,7 @@ import { SystemControl } from '../src/host/system';
 import { ADD_TO_CART } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { parseOutline, Recorder, setWallpaper, type OutlineNode } from './scenarioKit';
+import { parseOutline, Recorder, setWallpaper, type OutlineNode, honest } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const ON = !!process.env.FRIEDLIVER_REAL_STORES && (MAC || process.platform === 'win32');
@@ -142,7 +142,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       consult: async () => '',
       message: () => {},
       cancel: async () => {},
-      system: { settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }), prepare: (c) => sys.prepare(c), paused: () => sys.paused(), resume: () => sys.resume(), audit: () => {}, done: () => {} },
+      system: { settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }), prepare: (call: SystemCall) => honest((c) => sys.prepare(c), call, 'stores', (l) => console.log(l)), paused: () => sys.paused(), resume: () => sys.resume(), audit: () => {}, done: () => {} },
     };
     const requests = new BridgeRequests(host);
     // The person: what spends money, or what their words did not ask for, is refused; anything else asked is allowed.

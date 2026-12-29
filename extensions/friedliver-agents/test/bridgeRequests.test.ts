@@ -1,8 +1,10 @@
 import { approvalOf } from '../src/shared/approval';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EXTERNAL_CLIENT } from '../src/bridge/protocol';
-import { BridgeRequests, MAX_WAITING_PER_CHAT, type ToolHost } from '../src/host/bridgeRequests';
-import { EMPTY_STATE, reduce, type Action, type AppState, type ChatView } from '../src/shared/model';
+import { ANSWER_YOURSELF, BLOCKED_AFTER_MS, BridgeRequests, MAX_WAITING_PER_CHAT, WENT_ON, type SystemHost, type ToolHost } from '../src/host/bridgeRequests';
+import { BRIDGE_TIMEOUT_MS, EMPTY_STATE, reduce, type Action, type AppState, type ChatView } from '../src/shared/model';
+import { DO_IT_FIRST } from '../src/shared/habits';
+import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { memoryPermissions, memoryStore } from './helpers';
 
 const chat = (id: string, over: Partial<ChatView> = {}): ChatView => ({
@@ -71,6 +73,154 @@ describe('agent requests waiting on the user', () => {
     for (let i = 0; i < MAX_WAITING_PER_CHAT + 2; i++) {
       await expect(requests.call('chat-1', { tool: 'read_chat', chatId: 'chat-2' }, signal)).resolves.toContain('chat-2');
     }
+  });
+});
+
+describe('an agent handing its work to another', () => {
+  const ask = { tool: 'ask_agent', agent: 'codex', prompt: 'Write the file' } as const;
+  function appHost(said: string, policy: 'ask' | 'allow' = 'allow') {
+    const h = host(policy);
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'user', text: said, images: [] }] });
+    const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+    h.system = {
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', tools }),
+      prepare: async () => ({ target: 'app:Editor', text: 'Open Editor', summary: 'Open Editor', risk: 'none', run: async () => 'Opened Editor.' }),
+      audit: () => {},
+      done: () => {},
+    } as unknown as SystemHost;
+    const asked: string[] = [];
+    h.consult = async (_from, agent) => (asked.push(agent), 'answer');
+    const requests = new BridgeRequests(h);
+    const signal = new AbortController().signal;
+    return { h, asked, requests, call: (c: Parameters<BridgeRequests['call']>[1]) => requests.call('chat-1', c, signal) };
+  }
+
+  it('is sent back to do app work itself, with no card, until it tried', async () => {
+    const { h, asked, call } = appHost('Save the total in total.txt', 'ask');
+    await expect(call(ask)).rejects.toThrow(DO_IT_FIRST);
+    await expect(call({ ...ask, agent: 'gemini' })).rejects.toThrow(DO_IT_FIRST);
+    expect(h.state.chats[0].items.filter((i) => i.kind === 'bridge')).toEqual([]);
+    h.policy = () => 'allow';
+    await call({ tool: 'system_open', app: 'Editor' });
+    await expect(call(ask)).resolves.toBe('answer');
+    expect(asked).toEqual(['codex']);
+    // The person's next request starts over.
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'user', text: 'Now the average', images: [] }] });
+    await expect(call(ask)).rejects.toThrow(DO_IT_FIRST);
+  });
+
+  it('asks at once when the person spoke of another agent, or answers the offer of one', async () => {
+    for (const said of ['Ask Codex to check this', 'get a second opinion on the plan', 'let another agent do it']) await expect(appHost(said).call(ask), said).resolves.toBe('answer');
+    // A folder, an address or a file with such a name is not one.
+    for (const said of ['Save it in /tmp/claude-0/work.', 'Open http://localhost/gemini/x and copy it', 'Fix the typo in review.txt', 'Put it in C:\\Codex\\notes'])
+      await expect(appHost(said).call(ask), said).rejects.toThrow(DO_IT_FIRST);
+    const { h, call } = appHost('Save the total');
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'agent', text: 'Shall I ask Codex?' }, { kind: 'user', text: 'yes', images: [] }] });
+    await expect(call(ask)).resolves.toBe('answer');
+  });
+
+  it('asks at once from a chat that edits and runs things itself, or with app control off', async () => {
+    const { h, call } = appHost('Fix the parser');
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'tool', id: 't1', title: 'Edit parser.ts', toolKind: 'edit', locations: [] }] });
+    await expect(call(ask)).resolves.toBe('answer');
+    const off = appHost('Fix the parser');
+    off.h.system = undefined;
+    await expect(off.call(ask)).resolves.toBe('answer');
+  });
+});
+
+describe('an agent waiting on one that waits for the person', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** chat-1 asked chat-2, whose turn goes on until `finish`. */
+  function consulting(policy: 'ask' | 'allow' = 'allow') {
+    const h = host(policy);
+    let finish!: (text: string) => void;
+    const cancelled: string[] = [];
+    h.cancel = async (id) => void cancelled.push(id);
+    h.consult = (_from, _agent, text, _to, started) => {
+      started('chat-2');
+      h.dispatch({ t: 'items', chatId: 'chat-2', items: [{ kind: 'link', linkId: 'l', role: 'consulted', chatId: 'chat-1', agent: 'demo', label: 'chat-1', text, by: 'agent' }] });
+      return new Promise((resolve) => (finish = resolve));
+    };
+    const requests = new BridgeRequests(h);
+    const own = new AbortController();
+    const asked = requests.call('chat-1', { tool: 'ask_agent', agent: 'demo', prompt: 'Do it' }, own.signal);
+    const card = () => h.state.chats[1].items.filter((i) => i.kind === 'bridge').at(-1) as { requestId: string; state: string };
+    return { h, requests, asked, own, cancelled, card, finish: (t: string) => finish(t) };
+  }
+
+  it('hears what the other waits for and what it did, while the card keeps its whole time', async () => {
+    const { h, requests, asked, own, cancelled, card, finish } = consulting();
+    await vi.advanceTimersByTimeAsync(0);
+    h.dispatch({ t: 'items', chatId: 'chat-2', items: [
+      { kind: 'bridge', requestId: 'b0', tool: 'system_open', target: { system: 'app:Editor' }, text: 'Open Editor', state: 'allowed' },
+      { kind: 'agent', text: 'The text is in, saving next.' },
+    ] });
+    h.policy = () => 'ask';
+    h.remember = async (f) => f;
+    const step = requests.call('chat-2', { tool: 'remember', fact: 'Saved' }, new AbortController().signal);
+    const start = Date.now();
+    const said = await Promise.all([asked, vi.advanceTimersByTimeAsync(BLOCKED_AFTER_MS + 1000)]).then(([t]) => t);
+    expect(Date.now() - start).toBeLessThan(15_000);
+    expect(said).toMatch(/\(chat-2\) has not finished: it waits for the person/);
+    expect(said).toContain('remember a fact for every agent: Saved');
+    expect(said).toContain('Open Editor');
+    expect(said).toContain('The text is in, saving next.');
+    // The asker's call is over: neither its end nor the wait answers the card or stops the other agent.
+    own.abort();
+    requests.settle('chat-1', false);
+    await vi.advanceTimersByTimeAsync(BRIDGE_TIMEOUT_MS - BLOCKED_AFTER_MS - 5000);
+    expect(card().state).toBe('awaiting');
+    expect(cancelled).toEqual([]);
+    requests.answer(card().requestId, 'allow');
+    await expect(step).resolves.toBe(`${WENT_ON}\n\nRemembered: Saved`);
+    finish('done');
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(requests.call('chat-2', { tool: 'list_agents' }, own.signal)).resolves.not.toContain(WENT_ON);
+  });
+
+  it('nobody answering is still a no, and stopping the asker still stops the other agent', async () => {
+    const { h, requests, asked, cancelled, card } = consulting();
+    h.remember = async (f) => f;
+    h.policy = () => 'ask';
+    await vi.advanceTimersByTimeAsync(0);
+    const step = requests.call('chat-2', { tool: 'remember', fact: 'Saved' }, new AbortController().signal).catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(BLOCKED_AFTER_MS + 1000);
+    await asked;
+    requests.settle('chat-1', true);
+    expect(cancelled).toEqual(['chat-2']);
+    await vi.advanceTimersByTimeAsync(BRIDGE_TIMEOUT_MS);
+    expect(card().state).toBe('denied');
+    expect(await step).toMatch(/Nobody answered/);
+  });
+
+  it('waits on while the person answers in time, and for as long as the other works', async () => {
+    const { h, requests, asked, card, finish } = consulting();
+    h.remember = async (f) => f;
+    h.policy = () => 'ask';
+    await vi.advanceTimersByTimeAsync(0);
+    const step = requests.call('chat-2', { tool: 'remember', fact: 'Saved' }, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(BLOCKED_AFTER_MS - 2000);
+    requests.answer(card().requestId, 'allow');
+    await expect(step).resolves.toBe('Remembered: Saved');
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    finish('the answer');
+    await expect(asked).resolves.toBe('the answer');
+  });
+
+  it('does not let the asked agent pass it on through a card in its own chat', async () => {
+    const { h, requests, asked, finish } = consulting();
+    await vi.advanceTimersByTimeAsync(0);
+    h.dispatch({ t: 'created', chat: chat('chat-3') });
+    h.policy = () => 'ask';
+    const signal = new AbortController().signal;
+    await expect(requests.call('chat-2', { tool: 'ask_agent', agent: 'codex', prompt: 'x' }, signal)).rejects.toThrow(ANSWER_YOURSELF);
+    await expect(requests.call('chat-2', { tool: 'send_to_chat', chatId: 'chat-3', message: 'x' }, signal)).rejects.toThrow(ANSWER_YOURSELF);
+    expect(h.state.chats[1].items.filter((i) => i.kind === 'bridge')).toEqual([]);
+    finish('done');
+    await asked;
   });
 });
 
@@ -581,7 +731,7 @@ describe('browser money, sending, deleting for good and passwords: asked every t
     }
     // A harmless click is no money card.
     const { h, requests, signal } = setup('ask', () => target('Gift wrap', 'Wrap parcels.'));
-    void requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal).catch(() => {});
+    void requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap', effect: 'read_only' }, signal).catch(() => {});
     await tick();
     await tick();
     expect(items(h)[0]).not.toHaveProperty('money');
@@ -596,7 +746,7 @@ describe('browser money, sending, deleting for good and passwords: asked every t
     expect(item).toMatchObject({ state: 'awaiting', once: true, guard: 'This spends money: asked every time, in every mode.' });
     if (item.kind === 'bridge') requests.answer(item.requestId, 'allow');
     await expect(click).resolves.toBe('ok');
-    expect(done).toEqual([{ tool: 'browser_click', expect: { label: 'Pay ₹2,499 now', risk: 'money', origin: 'http://127.0.0.1:8080' } }]);
+    expect(done).toEqual([{ tool: 'browser_click', expect: { label: 'Pay ₹2,499 now', risk: 'money', origin: 'http://127.0.0.1:8080', approved: true } }]);
     // And the next one asks again: nothing is remembered.
     void requests.call('chat-1', { tool: 'browser_click', text: 'Pay ₹2,499 now' }, signal).catch(() => {});
     await tick();
@@ -607,10 +757,10 @@ describe('browser money, sending, deleting for good and passwords: asked every t
   it('a harmless click goes through in Full auto; a page that could not be read asks; a page that changed refuses', async () => {
     let read: Read = target('Gift wrap', 'Wrap parcels in recycled paper.');
     const { h, done, requests, signal } = setup('full', () => read);
-    await expect(requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal)).resolves.toBe('ok');
+    await expect(requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap', effect: 'read_only' }, signal)).resolves.toBe('ok');
     expect(items(h).at(-1)).toMatchObject({ state: 'allowed' });
     read = null;
-    const unread = requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal);
+    const unread = requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap', effect: 'read_only' }, signal);
     await tick();
     await tick();
     expect(items(h).at(-1)).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringMatching(/could not read the page/) });

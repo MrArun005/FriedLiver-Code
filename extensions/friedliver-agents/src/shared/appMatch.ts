@@ -58,7 +58,8 @@ const SAME_APP: readonly (readonly string[])[] = [
   ['fileexplorer', 'explorer', 'windowsexplorer'],
   ['vlc', 'vlcmediaplayer'],
   ['sublimetext', 'sublime', 'sublimetext3', 'sublimetext4'],
-  ['firefox', 'firefoxbrowser'],
+  // "Firefox Web Browser" is its menu entry on Debian and Ubuntu.
+  ['firefox', 'firefoxbrowser', 'firefoxwebbrowser'],
   ['intellijidea', 'idea64', 'intellij'],
   ['androidstudio', 'studio64'],
   ['photoshop', 'adobephotoshop'],
@@ -152,6 +153,38 @@ export function matchApp<T extends { name: string }>(asked: string, apps: readon
   return { kind: 'several', apps: found };
 }
 
+// ---- Heard, not typed: a name by its sound ----
+
+/**
+ * How a word sounds, roughly: its consonants, with the ones speech recognition swaps taken as one (b and p, d and t,
+ * g, k, c and q, s and z, f and v, m and n apart), vowels and doubles left out. "mouse bed" and "Mousepad" are both
+ * MSPT; "openly bracead" and "open LibreCAD" both PNLPRKT.
+ */
+export function soundOf(text: string): string {
+  const t = text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return t
+    .replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/x/g, 'ks').replace(/[sc]h/g, 's').replace(/th/g, 't').replace(/c(?=[eiy])/g, 's')
+    .replace(/[bp]/g, 'P').replace(/[dt]/g, 'T').replace(/[gkcqj]/g, 'K').replace(/[sz]/g, 'S').replace(/[fvw]/g, 'F').replace(/[aeiouyh]/g, '')
+    .toUpperCase()
+    .replace(/(.)\1+/g, '$1');
+}
+
+/**
+ * The one app a spoken "open …" most likely named, when its words match none as written: the whole sentence sounds like
+ * "open" and that app's name. Only a name with enough sound to tell (4 consonants), of about the same length, and only
+ * when no other app sounds the same: else nothing, and the agent takes the words.
+ */
+export function openedBySound(heard: string, apps: readonly string[]): string | undefined {
+  const said = heard.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sound = soundOf(heard.replace(/c(?=ead\b)/gi, 'k'));
+  const hits = [...new Set(apps)].filter((name) => {
+    const own = soundOf(name);
+    const whole = `open${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+    return own.length >= 4 && soundOf(`open${name}`) === sound && Math.abs(whole.length - said.length) <= 3;
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 // ---- Not installed: what is installed of the same kind ----
 
 /** Kinds of app a person asks for by name, with the names (as appCore words, compact) of well-known ones. */
@@ -193,6 +226,13 @@ export const APP_KINDS: Record<string, { words: string; names: readonly string[]
     names: ['terminal', 'iterm', 'iterm2', 'warp', 'ghostty', 'alacritty', 'kitty', 'wezterm', 'hyper', 'tabby', 'windowsterminal', 'commandprompt', 'powershell', 'gitbash'],
   },
 };
+
+/** Whether two names are of one and the same program, by the names it is known to have ("Firefox Web Browser" is Firefox). Never a guess. */
+export function sameProgram(a: string, b: string): boolean {
+  const of = (n: string) => SAME.get(compact(appCore(n))) ?? SAME.get(compact(appWords(n)));
+  const one = of(a);
+  return one !== undefined && one === of(b);
+}
 
 /** The kind of app a name is, when FriedLiver knows it ("Sublime Text" is a text and code editor). */
 export function appKind(name: string): keyof typeof APP_KINDS | undefined {
@@ -294,5 +334,5 @@ export function savedNote(asked: string, folder: string, real: string | undefine
   return `FriedLiver could not find ${q(asked)} in ${folder} yet: read the window (a question may be open), and check before telling the person it is saved.`;
 }
 
-/** A Save dialog's file name field: "File name:" on Windows, "Save As:" in a Mac save panel. */
-export const isSaveNameField = (role: string, name: string): boolean => /^(text field|combo box|text area|edit)$/.test(role) && /^(file ?name|save as)\b/i.test(name.trim());
+/** A Save dialog's file name field: "File name:" on Windows, "Save As:" in a Mac save panel ("Save as note" and "Save as type:" are others). */
+export const isSaveNameField = (role: string, name: string): boolean => /^(text field|combo box|text area|edit)$/.test(role) && /^(file ?name\b|save as\s*[:：]?$)/i.test(name.trim());

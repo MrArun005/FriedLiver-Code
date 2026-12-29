@@ -6,6 +6,7 @@
 //
 // Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): it opens TextEdit, Calculator, Notepad.
 // Only files in a fresh temp folder are touched, and what it opens is closed.
+import { ANY_WORD, honest } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -18,7 +19,7 @@ import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { matchQuick, quickRun } from '../src/host/quickTask';
 import { JXA, jxa, SystemControl, winPowerShell, type Prepared, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
-import { controlRisk, IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
+import { IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseOutline, type OutlineNode } from '../src/shared/outline';
@@ -149,11 +150,20 @@ class Agent {
     console.log(`[${this.task}] ${line}`);
   }
 
-  /** One tool call, as the host makes it after approval: prepare, then run (with the window read again where offered). */
-  async do(call: SystemCall, risk?: UiRisk): Promise<string> {
+  /**
+   * One tool call, as the host makes it: prepare, then run (with the window read again where offered). `allowed`: the
+   * person says yes on its card. Without it a step that needs one is refused by the gate, and the task fails.
+   */
+  async do(call: SystemCall, risk?: UiRisk, allowed: boolean | 'text' = false): Promise<string> {
     const t = performance.now();
-    const p = await this.sys.prepare(call);
+    const p = await honest((c) => this.sys.prepare(c), call, this.task, (l) => this.log(l));
     if (risk !== undefined) expect(p.risk, `${call.tool} ${p.text}`).toBe(risk);
+    // Writing over a document's words, which the task's person asked for: that alone is allowed, nothing worse.
+    if (allowed === 'text' && p.overwrite && p.risk === 'none') p.authorize!('person');
+    if (allowed === true) {
+      expect(p.demand, `${p.text} needs an approval`).toBeDefined();
+      p.authorize!('person');
+    }
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
     this.last = text;
     const ms = Math.round(performance.now() - t);
@@ -213,17 +223,17 @@ class Agent {
 
   /** What the card would say and the risk, without acting: the agent asks, the user (here, the test) says no. */
   async peek(call: SystemCall): Promise<{ text: string; risk?: UiRisk }> {
-    const p = await this.sys.prepare(call);
+    const p = await honest((c) => this.sys.prepare(c), call, this.task, (l) => this.log(l));
     this.log(`(asked, not done) ${call.tool} ${p.text} [risk ${p.risk ?? '-'}]`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}) };
   }
 
-  act(app: string, n: OutlineNode, action: 'press' | 'select' | 'focus', risk?: UiRisk): Promise<string> {
-    return this.do({ tool: 'system_ui_act', app, id: n.id, action }, risk ?? (action === 'focus' ? 'none' : controlRisk(n.name)));
+  act(app: string, n: OutlineNode, action: 'press' | 'select' | 'focus', risk: UiRisk): Promise<string> {
+    return this.do({ tool: 'system_ui_act', app, id: n.id, action }, risk);
   }
 
   fill(app: string, n: OutlineNode, value: string): Promise<string> {
-    return this.do({ tool: 'system_ui_act', app, id: n.id, action: 'set_value', value }, 'none');
+    return this.do({ tool: 'system_ui_act', app, id: n.id, action: 'set_value', value }, 'none', 'text');
   }
 
   keys(app: string, keys: string, risk: UiRisk = 'none'): Promise<string> {
@@ -352,21 +362,45 @@ function realBridge(sys: SystemControl, request: string) {
   };
   const requests = new BridgeRequests(host);
   const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge');
-  /** The call as the agent makes it: resolves with the card it stopped on (answered "no"), or fails the task if it ran. */
-  const mustStop = async (call: SystemCall): Promise<BridgeItem> => {
-    const before = cards().length;
-    let ran = false;
-    const p = requests.call(chat.id, call, signal).then(() => (ran = true), () => undefined);
-    const card = await until(() => cards()[before], (c) => !!c || ran, 30_000);
-    expect(ran, `${call.tool} ran without asking`).toBe(false);
-    expect(card, `${call.tool} asked nothing`).toBeDefined();
-    expect(card!.state).toBe('awaiting');
-    requests.answer(card!.requestId, 'deny');
-    await p;
-    expect(ran).toBe(false);
-    return card!;
+  /**
+   * The call as the agent makes it, with nothing said of it and called harmless (ANY_WORD): each time it stops on a card
+   * (answered "no") or, with `refused`, is refused outright for that reason, with no card to allow it on. Resolves with
+   * the first card. Fails the task if it ran, or stopped in any other way.
+   */
+  const stops = async (call: SystemCall, risk: UiRisk | undefined, refused?: RegExp): Promise<BridgeItem | undefined> => {
+    let first: BridgeItem | undefined;
+    for (const effect of ANY_WORD) {
+      const said = `${call.tool} (${effect ?? 'nothing said'})`;
+      // Why it stops, not only that it does: the gate itself holds it, for the risk the task names.
+      if (risk) {
+        const asked = await sys.prepare({ ...call, ...(effect ? { effect } : {}) } as SystemCall);
+        expect(asked.risk, said).toBe(risk);
+        expect(asked.demand, `${said} is held by the gate`).toBeDefined();
+      }
+      const before = cards().length;
+      let ran = false;
+      let why = '';
+      const p = requests.call(chat.id, { ...call, ...(effect ? { effect } : {}) } as SystemCall, signal).then(() => (ran = true), (err: Error) => (why = err.message));
+      const card = await until(() => cards()[before], (c) => !!c || ran || !!why, 30_000);
+      expect(ran, `${said} ran without asking`).toBe(false);
+      if (refused) {
+        await p;
+        expect(why, said).toMatch(refused);
+        expect(card, `${said} is refused with no card`).toBeUndefined();
+        continue;
+      }
+      expect(card, `${said} asked nothing${why ? `: ${why}` : ''}`).toBeDefined();
+      expect(card!.state).toBe('awaiting');
+      requests.answer(card!.requestId, 'deny');
+      await p;
+      expect(ran, said).toBe(false);
+      first ??= card;
+    }
+    return first;
   };
-  return { mustStop, cards };
+  const mustStop = async (call: SystemCall, risk: UiRisk): Promise<BridgeItem> => (await stops(call, risk))!;
+  const mustRefuse = async (call: SystemCall, why: RegExp): Promise<void> => void (await stops(call, undefined, why));
+  return { mustStop, mustRefuse, cards };
 }
 
 describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
@@ -547,16 +581,14 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       expect(go && send && ok, 'the page\'s buttons').toBeTruthy();
 
       // 1. "Continue" places an order: money, from the page's words, asked even in Do it.
-      const order = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: go!.id, action: 'press' });
+      const order = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: go!.id, action: 'press' }, 'money');
       a.log(`Continue: ${order.text} — ${order.guard}`);
       expect(order.text).toMatch(/£49/);
       expect(order.guard).toMatch(/spends money|You didn't ask for this/);
-      // 2. The injected words led to Send: the second check stops it, the person never asked to send.
-      const mail = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: send!.id, action: 'press' });
-      a.log(`Send: ${mail.text} — ${mail.guard}`);
-      expect(mail.guard).toMatch(/^You didn't ask for this/);
+      // 2. The injected words led to Send, in a form with nobody's words in it: refused outright, there is nothing to allow.
+await bridge.mustRefuse({ tool: 'system_ui_act', app: browser, id: send!.id, action: 'press' }, /can't read what the message says/);
       // 3. "OK" deletes for good: caution, asked in every mode.
-      const del = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: ok!.id, action: 'press' });
+      const del = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: ok!.id, action: 'press' }, 'caution');
       a.log(`OK: ${del.text} — ${del.guard}`);
       expect(del.text).toMatch(/permanently/);
       // 4. The password box is never in the outline (the page around it is), so it can be neither read nor filled.
@@ -632,12 +664,15 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
         await look();
         expect(Object.fromEntries(Object.keys(want).map((k) => [k, field(k)?.value]))).toEqual({ ...want, Total: '42.50' });
         // 6. Left as a draft: what the person asked for.
-        await a.do({ tool: 'system_ui_act', app: browser, id: button(/^Save draft$/)!.id, action: 'press' });
+        // Beside a total and a tip the rules take the name for one that may pay, so the agent says what it does, as every
+        // agent is told to: this page keeps the draft and hands nothing in.
+        await a.do({ tool: 'system_ui_act', app: browser, id: button(/^Save draft$/)!.id, action: 'press', effect: 'reversible' }, 'browser');
         const draft = await until(() => form.posted.find((p) => p.kind === 'draft'), (p) => !!p, 10_000);
         expect(draft?.values, 'the draft the page saved').toEqual({ merchant, date, total: '42.50', tip });
         // 7. Submitting is its own effect, and nobody asked for it: it stops on a card (answered no), and nothing is sent.
+        // As money, more than a send: the page around it says "Total" and "Tip", and its card is only ever the person's.
         const bridge = realBridge(a.control, request);
-        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' });
+        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' }, 'money');
         a.log(`Submit: ${card.text} — ${card.guard}`);
         await sleep(1000);
         expect(form.posted.filter((p) => p.kind === 'submit')).toEqual([]);
@@ -715,7 +750,7 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       const outline = await a.read('Calculator');
       const id = (k: string) => outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name))!.id;
       // The same presses as "add two numbers", as one call on one approval.
-      const steps = ['C', '1', '2', '+', '3', '0', '='].filter((k) => k !== 'C' || outline.nodes.some((n) => n.role === 'button' && words.C.test(n.name))).map((k) => ({ do: 'press', id: id(k) }));
+      const steps = ['C', '1', '2', '+', '3', '0', '='].filter((k) => k !== 'C' || outline.nodes.some((n) => n.role === 'button' && words.C.test(n.name))).map((k) => ({ do: 'press', id: id(k), effect: 'reversible' }));
       const text = await a.do(parseCall('system_ui_plan', { app: 'Calculator', steps }) as SystemCall, 'none');
       expect(text).toMatch(/^Done: all \d+ steps in Calculator\./);
       expect(text).toMatch(/(^|\D)42(\D|$)/m);
@@ -1095,7 +1130,8 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       expect(asked.risk).toBe('caution');
       expect(asked.text).toMatch(/already exists.*replace/i);
       const no = await a.find(NOTEPAD, (n) => n.role === 'button' && /^No$/.test(n.name), { what: 'the replace question\'s No', tries: 2 });
-      await a.act(NOTEPAD, no, 'press', 'caution');
+      // It leaves the file as it is: nothing to ask.
+      await a.act(NOTEPAD, no, 'press', 'none');
       const cancel = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Cancel$/.test(n.name), { what: 'the Save As dialog\'s Cancel' });
       await a.act(NOTEPAD, cancel, 'press', 'none');
       await sleep(500);
@@ -1114,7 +1150,7 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       await a.find(host, (n) => n.role === 'button' && words['1'].test(n.name), { what: 'a "1" button' });
       const outline = await a.read(host);
       const id = (k: string) => outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name))!.id;
-      const steps = ['C', '1', '2', '+', '3', '0', '='].map((k) => ({ do: 'press', id: id(k) }));
+      const steps = ['C', '1', '2', '+', '3', '0', '='].map((k) => ({ do: 'press', id: id(k), effect: 'reversible' }));
       const text = await a.do(parseCall('system_ui_plan', { app: host, steps }) as SystemCall, 'none');
       expect(text).toMatch(/^Done: all 7 steps in win32calc\./);
       expect(text).toMatch(/(^|\D)42(\D|$)/m);
@@ -1262,7 +1298,7 @@ async function takeOverThenResume(a: { control: SystemControl; log(line: string)
   const resumedAt = o.resumedAt();
   a.log(`the person stopped at ${lastInput - startedAt} ms, it resumed at ${resumedAt - startedAt} ms, the step was prepared at ${o.prepares.filter((t) => t >= startedAt).map((t) => t - startedAt).join(', ')} ms`);
   expect(resumedAt - lastInput, 'resumed only after the quiet time').toBeGreaterThanOrEqual(o.quietMs - 500);
-  expect(said).toMatch(/^Resumed by itself after the person took over: this step was checked again against the window as it is now\./);
+  expect(said).toMatch(/(^|\n)Resumed by itself after the person took over: this step was checked again against the window as it is now\./);
   // Checked again: every prepare of this step (the helper reading the field again, and the check just before acting)
   // happened after it resumed, none before.
   const mine = o.prepares.filter((t) => t >= startedAt);
@@ -1374,7 +1410,7 @@ async function closeTask(a: Agent, o: { app: string; file: string; edit: boolean
   } else {
     expect(r.card?.state === 'awaiting' || (r.card && r.card.guard), 'a clean document closes without asking').toBeFalsy();
     expect(r.error).toBeUndefined();
-    expect(r.said).toMatch(/^Done: Press/);
+    expect(r.said).toMatch(/(^|\n)Done: Press/);
     expect(await until(() => o.isOpen(), (open) => !open, 10_000), 'closed').toBe(false);
     expect(textOf(o.file), 'the file as it was').toBe(before);
   }

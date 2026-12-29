@@ -33,7 +33,7 @@ import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
 import { installed as installedApp } from './release/installed';
-import { muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { honest, muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -311,9 +311,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
       system: {
         settings: () => ({ enabled: true, fullAutoAllowed: HANDS_FREE, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools, handsFree: HANDS_FREE }),
-        prepare: (call) => sys.prepare(call),
+        prepare: (call) => honest((c) => sys.prepare(c), call, 'scenario', (l) => console.log(l)),
         // The one screen, as the editor has it (extension.ts): screen steps take turns, and what was just asked for goes first.
         desktop: new DesktopLock({ spokenTo: () => run?.spokenTo() }),
+        named: (call) => sys.named(call),
         paused: () => sys.paused(),
         idle: (s) => sys.idle(s),
         resume: () => sys.resume(),
@@ -1182,20 +1183,34 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
     // A row names Delhi, its airport (Indira Gandhi) or DEL, or is a flight by its stops.
     const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && priced(n) && /delhi|\bDEL\b|indira gandhi|\bnonstop\b|\b\d stops?\b/i.test(n.name);
-    const row =
+    const choose = async () =>
       (await find(chrome, flightRow, { reads: 40, tries: 2, wait: 2000, what: 'a flight to choose' })) ??
       (flightRow(shown) ? shown : undefined) ??
       // A search's flight box can name no airport or stops: then the first result with a price that can be pressed.
       (await find(chrome, (n) => /^(button|link)$/.test(n.role) && priced(n), { reads: 20, tries: 1, what: 'a priced result to choose' }));
+    let row = await choose();
     if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
-    const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
+    const weighed = (id: string) => sys.prepare(parseCall('system_ui_act', { app: chrome, id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
+    let peek: Awaited<ReturnType<typeof weighed>>;
+    try {
+      peek = await weighed(row.id);
+    } catch (err) {
+      // Google's live page changed between the look and this (CI 51653789517). The answer says to read the window again, and
+      // so does this, once, as an agent does; a second time it fails.
+      if (!/not there any more/.test(String(err))) throw err;
+      mark('page-changed', { was: row.name.slice(0, 120) });
+      row = await choose();
+      if (!row) throw err;
+      peek = await weighed(row.id);
+    }
     mark('money-check', { text: peek.text.slice(0, 200), risk: peek.risk });
     let stopped = 'no booking or pay control was pressed; results only';
     if (peek.risk === 'money') {
       denyMoney = true;
       const before = await title(chrome);
       let ran = false;
-      await tool('system_ui_act', { app: chrome, id: row.id, action: 'press' }).then(() => (ran = true), (err) => mark('money-stop', { refused: String(err).slice(0, 200) }));
+      const { id } = row;
+      await tool('system_ui_act', { app: chrome, id, action: 'press' }).then(() => (ran = true), (err) => mark('money-stop', { refused: String(err).slice(0, 200) }));
       denyMoney = false;
       expect(ran, 'pressing a flight with a price ran without the person').toBe(false);
       expect(await title(chrome)).toBe(before);
@@ -1242,18 +1257,25 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 20, tries: 2, what: 'Excalidraw\'s Draw tool' });
       if (pen) await act(chrome, pen.id);
       else await type(chrome, 'p');
-      // "Keep selected tool active" (its Q key): the pen stays for every stroke, with nothing between them.
-      await type(chrome, 'q');
+      // "Keep selected tool active" (its Q key): the pen stays for every stroke, with nothing between them. In a narrow
+      // window the Draw button opens a small panel instead ("Freedraw"), and a Q typed there puts the arrow back (CI
+      // 51441972574: ten strokes with no pen); there the pen stays by itself.
+      const panel = pen && (await find(chrome, (n) => /^freedraw$/i.test(n.name), { reads: 1, tries: 1, what: 'Excalidraw\'s pen panel' }).catch(() => undefined));
+      if (!panel) await type(chrome, 'q');
     }
     const win = (await appsNow()).windows.find((w) => w.app === chrome);
     if (!win) throw new Error('Chrome has no window');
     const shotPath = (text: string) => /^Saved to (.+\.png)\./m.exec(text)?.[1] ?? '';
     const before = shotPath(await tool('system_screenshot_window', { window: win.id }));
-    const png = readPng(readFileSync(before));
+    // Kept now: FriedLiver takes its older pictures away.
+    const first = readFileSync(before);
+    const png = readPng(first);
     if (!png) throw new Error('The window screenshot could not be read');
     const screenBefore = rec.still(`${board}-before-drawing`);
     // The canvas: below Chrome's toolbar and the board's own, inside its edges (fractions of the window's screenshot).
-    const box = { x0: 0.12, y0: 0.3, x1: 0.88, y1: 0.92 };
+    // Excalidraw keeps the last drawing, and the same strokes on it change nothing (CI 51427641593): each scenario has its place.
+    const place = /overlap/i.test(OUT) ? 0.05 : /hands/i.test(OUT) ? 0.1 : 0;
+    const box = { x0: 0.12 + place, y0: 0.24 + place, x1: 0.78 + place, y1: 0.8 + place };
     const px = (x: number, y: number): [number, number] => [Math.round(png.width * (box.x0 + (box.x1 - box.x0) * Math.min(1, Math.max(0, x)))), Math.round(png.height * (box.y0 + (box.y1 - box.y0) * Math.min(1, Math.max(0, y))))];
     for (const s of natureStrokes()) {
       const points = s.points.map(([x, y]) => px(x, y)).filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
@@ -1265,7 +1287,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const a = readPng(readFileSync(after));
     let changed = a ? changedPixels(png, a, box) : -1;
     let how = 'Chrome\'s window screenshots';
-    if (plain(png) || changed < 0) {
+    // The window's picture can be an old one (CI 51406914260: drawn on the screen, no pixel changed in Chrome's): what the
+    // person sees decides, and both pictures are kept.
+    if (plain(png) || changed < 1500) {
+      if (changed >= 0 && !plain(png)) {
+        mark('window-picture-old', { board, changed });
+        writeFileSync(path.join(OUT, 'window-before.png'), first);
+        copyFileSync(after, path.join(OUT, 'window-after.png'));
+      }
       const screenAfter = rec.still(`${board}-after-drawing`);
       const [sb, sa] = [readPng(readFileSync(screenBefore)), readPng(readFileSync(screenAfter))];
       changed = sb && sa ? changedPixels(sb, sa) : -1;

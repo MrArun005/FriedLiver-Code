@@ -1,6 +1,6 @@
 // The coverage suite's rows (coverageRows.ts): a task that only checked an approval card is never reported as "works".
 import { describe, expect, it } from 'vitest';
-import { askedOnly, callKey, coverageSummary, looksOnly, pointIn, rowResult } from './coverageRows';
+import { askedOnly, callKey, coverageSummary, looksOnly, pickOf, pointIn, rowResult } from './coverageRows';
 
 describe('callKey', () => {
   it('is the same whatever order the fields were written in', () => {
@@ -9,6 +9,18 @@ describe('callKey', () => {
   it('differs when a value differs', () => {
     expect(callKey({ tool: 'system_ui_point', at: 'pointer', action: 'click' })).not.toBe(callKey({ tool: 'system_ui_point', at: 'pointer', action: 'double_click' }));
     expect(callKey({ x: 1, y: 2 })).not.toBe(callKey({ x: 2, y: 1 }));
+  });
+});
+
+describe('pickOf', () => {
+  it('reads the tasks, and how many times each is run', () => {
+    expect(pickOf('')).toEqual({ times: 1 });
+    expect(pickOf('1')).toEqual({ times: 1 });
+    expect(pickOf('typing stops')).toEqual({ pick: /typing stops/i, times: 1 });
+    expect(pickOf('the Go to sheet x8')).toEqual({ pick: /the Go to sheet/i, times: 8 });
+    expect(pickOf('1 x3')).toEqual({ times: 3 });
+    expect(pickOf('Go to x500').times).toBe(20);
+    expect(pickOf('max5')).toEqual({ pick: /max5/i, times: 1 });
   });
 });
 
@@ -31,6 +43,10 @@ describe('rowResult', () => {
   it('fails when the task threw, whatever else', () => {
     expect(rowResult({ failed: true, cards: 0, acts: 3 })).toBe('fails');
     expect(rowResult({ failed: true, cardOnly: 'it would lock the runner', cards: 1, acts: 0 })).toBe('fails');
+  });
+  it('is blocked, never passed and never counted as a pass, when the machine cannot do it', () => {
+    expect(rowResult({ failed: true, blocked: true, cards: 1, acts: 3 })).toBe('blocked');
+    expect(coverageSummary([{ result: 'works' }, { result: 'blocked' }])).toBe('1 of 2 work, 0 card only (asked, not done), 0 fail, 1 blocked by this machine (not passed)');
   });
   it('is card only when the task says so, even after other steps', () => {
     expect(rowResult({ failed: false, cardOnly: 'it would shut the runner down', cards: 3, acts: 2 })).toBe('card only');

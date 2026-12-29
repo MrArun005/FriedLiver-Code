@@ -41,6 +41,7 @@
 
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 /// Set when FriedLiver works in the background (FL_UI_RESTORE): puts the person's app, focus and pointer back
 /// before the answer, however the command ends.
@@ -193,11 +194,13 @@ func nameOf(_ element: AXUIElement, role: String) -> String {
 }
 
 func nameOf(_ f: Facts, role: String) -> String {
-    if let title = text(f.title, max: 160) { return title }
-    if let description = text(f.description, max: 160) { return description }
-    if let label = f.label, let value = text(attribute(label, kAXValueAttribute as String) as String?, max: 160) { return value }
-    if role == "text" || role == "heading" || role == "link", let value = text(f.value, max: 160) { return value }
-    if let placeholder = text(f.placeholder, max: 160) { return placeholder }
+    // Read whole for an approval (FL_UI_VALUE_MAX): a change past the cut would not be seen.
+    let most = valueMax > valueShort ? 2000 : 160
+    if let title = text(f.title, max: most) { return title }
+    if let description = text(f.description, max: most) { return description }
+    if let label = f.label, let value = text(attribute(label, kAXValueAttribute as String) as String?, max: most) { return value }
+    if role == "text" || role == "heading" || role == "link", let value = text(f.value, max: most) { return value }
+    if let placeholder = text(f.placeholder, max: most) { return placeholder }
     // A window's own buttons have no title: their kind says what they are.
     switch f.subrole {
     case "AXCloseButton": return "Close window"
@@ -294,6 +297,9 @@ let valueMax: Int = ProcessInfo.processInfo.environment["FL_UI_VALUE_MAX"].flatM
 var followedNumber: Int? = nil
 /// The window worked in now: the pinned one, or a new one taken in its place when the pinned one went away.
 var pinnedNow: Int? = pinnedNumber
+/// What this request did to the app before it typed: raising a window or bringing the app forward can end what the
+/// person or the agent had open in it (a name being edited in Finder, an apps panel). Said with a refusal to type.
+var movedFirst = ""
 
 let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog"]
 
@@ -513,6 +519,35 @@ struct Under {
     let secure: Bool
 }
 
+/// An item of the app's own menu bar, named at a point where no menu is open. Chrome does that at times (CI 51473352276 and
+/// 51512752913: "Create QR Code for this Page" in the middle of a drawing page). Only of the app's own bar, whose open
+/// menus are windows of their own: a page's or a window's own menu, or one whose place is not told, keeps its name.
+func isClosedMenus(_ app: AXUIElement, _ element: AXUIElement, _ point: CGPoint) -> Bool {
+    guard (attribute(element, kAXRoleAttribute as String) as String?) == (kAXMenuItemRole as String),
+          let bar: AXUIElement = attribute(app, kAXMenuBarAttribute as String) else { return false }
+    var up: AXUIElement? = attribute(element, kAXParentAttribute as String)
+    var ofBar = false
+    for _ in 0..<12 {
+        guard let current = up else { break }
+        if (attribute(current, kAXRoleAttribute as String) as String?) == "AXWebArea" { return false }
+        if CFEqual(current, bar) { ofBar = true; break }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    var owner: pid_t = 0
+    if !ofBar || AXUIElementGetPid(app, &owner) != .success { return false }
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    // Not known what is on screen: the name stands.
+    if list.isEmpty { return false }
+    // The app's own windows only: FriedLiver's pointer is on a layer over all menus, as large as the screen (CI 51534175797).
+    let menus = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    for window in list {
+        guard let process = window[kCGWindowOwnerPID as String] as? Int, process == Int(owner) else { continue }
+        guard let layer = window[kCGWindowLayer as String] as? Int, layer >= menus, visible(window) else { continue }
+        if let place = boundsOf(window), place.contains(point) { return false }
+    }
+    return true
+}
+
 /// What is under a point in that app, as describe names it. Asked of the app itself, so it answers even
 /// while another window covers it; the act checks what is really on top.
 func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
@@ -520,6 +555,16 @@ func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else {
         return Under(role: "", name: "", area: true, secure: false)
     }
+    // Asked again, since what is really there may then be named; still a closed menu's: nothing is.
+    for _ in 0..<3 where isClosedMenus(app, element, point) {
+        usleep(80_000)
+        hit = nil
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, let next = hit else {
+            return Under(role: "", name: "", area: true, secure: false)
+        }
+        element = next
+    }
+    if isClosedMenus(app, element, point) { return Under(role: "", name: "", area: true, secure: false) }
     var secure = isSecure(element)
     var role = roleWord(element)
     var up = element
@@ -545,16 +590,75 @@ func focusedPid() -> pid_t? {
     return AXUIElementGetPid(focused, &owner) == .success ? owner : nil
 }
 
+/// The ordinary windows on screen, front to back, by the window server: always as it is now, whatever an app answers.
+func windowsInOrder() -> [(owner: pid_t, number: Int, frame: CGRect)] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { one in
+        guard (one[kCGWindowLayer as String] as? Int) == 0, ((one[kCGWindowAlpha as String] as? Double) ?? 1) > 0,
+              let owner = one[kCGWindowOwnerPID as String] as? Int, let number = one[kCGWindowNumber as String] as? Int else { return nil }
+        return (pid_t(owner), number, boundsOf(one) ?? .null)
+    }
+}
+
+/// Whether the pinned window is on top of all others, but for the box a name is being written in: Finder draws that as a
+/// window of its own, just around the field that has the keyboard (CI 51502631796: 90 by 23, over the file's name).
+/// Any other window on top, the app's own or another's, says no.
+func pinnedOnTop(_ app: AXUIElement, _ pid: pid_t) -> Bool {
+    let field: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+    let box = field.flatMap { takesText($0) ? rectOf($0) : nil }
+    for window in windowsInOrder() {
+        if window.owner != pid { return false }
+        if window.number == pinnedNow { return true }
+        guard let around = box, window.frame.insetBy(dx: -4, dy: -4).contains(around), window.frame.width <= around.width + 24, window.frame.height <= around.height + 24 else { return false }
+    }
+    return false
+}
+
+/// The app is in front. Accessibility says which app has the keyboard; while Finder edits a name it can say none, and then
+/// the workspace and the window server must both say it is this one. Another app named by Accessibility is always believed.
+func isFront(_ pid: pid_t) -> Bool {
+    if let focused = focusedPid() { return focused == pid }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && windowsInOrder().first?.owner == pid
+}
+
+/// The app still has the keyboard. Events sent through the system go to whatever has it, so there Accessibility must name
+/// this app itself (a password prompt or Spotlight is on another layer, and may leave it saying none); those posted to the
+/// app alone cannot reach another.
+func hasKeyboard(_ pid: pid_t, system: Bool) -> Bool { system ? focusedPid() == pid : isFront(pid) }
+
+/// A password prompt may take the next key. macOS turns secure entry on, for the whole session, while a password field has
+/// the keyboard, in any app. On since before the typing (`before`), it may be another program's that never turns it off, or
+/// a terminal's: keys posted to the app alone still go on then, unless its own password field has the keyboard.
+func passwordPrompt(_ pid: pid_t, system: Bool, before: Bool) -> Bool {
+    if !IsSecureEventInputEnabled() { return false }
+    if system || !before { return true }
+    let own: AXUIElement? = attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as String)
+    guard let element = own else { return false }
+    return isSecure(element)
+}
+
 /// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
 func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
-    if focusedPid() == pid { return true }
+    if isFront(pid) { return true }
+    movedFirst += " after the app was brought forward"
     NSRunningApplication(processIdentifier: pid)?.activate(options: [])
     AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     for _ in 0..<15 {
         usleep(100_000)
-        if focusedPid() == pid { usleep(100_000); return true }
+        if isFront(pid) { usleep(100_000); return true }
     }
     return false
+}
+
+/// The menu open from an item of the Dock (the Trash's, an app's), or nil.
+func dockMenu(_ dock: AXUIElement) -> AXUIElement? {
+    let menu = kAXMenuRole as String
+    for list in children(dock) {
+        for item in children(list) {
+            if let open = children(item).first(where: { (attribute($0, kAXRoleAttribute as String) as String?) == menu }) { return open }
+        }
+    }
+    return nil
 }
 
 /// Whose window is really on top at a point: the system-wide hit test, else the window list front to back.
@@ -593,8 +697,8 @@ func takesText(_ e: AXUIElement) -> Bool {
     return AXUIElementIsAttributeSettable(e, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue && role != "AXCheckBox" && role != "AXSlider" && role != "AXRadioButton"
 }
 
-/// Inside a web page: its fields say what they hold late (CI: excalidraw read one character short), so typed text is not
-/// checked there.
+/// Inside a web page: its fields say what they hold late (CI: excalidraw read one character short), so nothing is typed
+/// again there, and what it holds is waited for longer.
 func inWebPage(_ e: AXUIElement) -> Bool {
     var up: AXUIElement? = e
     for _ in 0..<40 {
@@ -607,15 +711,49 @@ func inWebPage(_ e: AXUIElement) -> Bool {
 
 /// What the focused field should hold once `value` is typed: its text with the selection replaced, as the text before
 /// it, the typed text and the text after it. Nil when the field does not say (no string value or selection), the text
-/// has a newline (Return can send or move on), or the field is long.
-struct TypedField { let before: String; let typed: String; let after: String }
+/// ends with a newline or has one for a field of one line (Return can send or move on), or the field is long.
+struct TypedField { let before: String; let typed: String; let after: String; let selected: String }
 func typedField(_ element: AXUIElement?, _ value: String) -> TypedField? {
-    guard let e = element, !value.contains("\n"), let text: String = attribute(e, kAXValueAttribute as String), (text as NSString).length < 200_000,
+    guard let e = element, !value.hasSuffix("\n"), !value.hasSuffix("\r"), let text: String = attribute(e, kAXValueAttribute as String), (text as NSString).length < 200_000,
           let raw: AXValue = attribute(e, kAXSelectedTextRangeAttribute as String) else { return nil }
     var range = CFRange()
     guard AXValueGetValue(raw, .cfRange, &range), range.location >= 0, range.length >= 0, range.location + range.length <= (text as NSString).length else { return nil }
     let ns = text as NSString
-    return TypedField(before: ns.substring(to: range.location), typed: value, after: ns.substring(from: range.location + range.length))
+    return TypedField(before: ns.substring(to: range.location), typed: value, after: ns.substring(from: range.location + range.length), selected: ns.substring(with: NSRange(location: range.location, length: range.length)))
+}
+
+/// What the field held before the typing and holds now, and where it was typed, for FriedLiver to judge (typedCheck.ts):
+/// whether all of it is there, and what the field shows if not. Waits a moment for a field that is late to say (a web
+/// page's). Of a long text, what is the same well before and after that place is left out.
+func readBack(_ element: AXUIElement, _ want: TypedField, late: Bool) -> [String: Any] {
+    let soFar = (want.before + want.typed).lowercased()
+    let whole = soFar + want.after.lowercased()
+    var now: String = attribute(element, kAXValueAttribute as String) ?? ""
+    var same = 0
+    for _ in 0..<(late ? 30 : 10) {
+        let lower = now.lowercased()
+        if lower == whole { break }
+        // More after it is an address bar's completion, or a bracket closed: it has arrived.
+        if lower.hasPrefix(soFar) && lower.count >= whole.count { break }
+        // Held still for a while (a page can be late by a second), it has said its last.
+        if same >= (late ? 15 : 3) { break }
+        usleep(100_000)
+        let next: String = attribute(element, kAXValueAttribute as String) ?? ""
+        same = next == now ? same + 1 : 0
+        now = next
+    }
+    let head = want.before as NSString
+    let tail = want.after as NSString
+    let after = now as NSString
+    var cut = max(0, head.length - 1000)
+    if cut > 0 && !now.hasPrefix(head.substring(to: cut)) { cut = 0 }
+    var rest = max(0, tail.length - 1000)
+    if rest > 0 && (after.length < cut + rest || !now.hasSuffix(tail.substring(from: tail.length - rest))) { rest = 0 }
+    let start = head.length - cut
+    let kept = head.substring(from: cut) + want.selected + tail.substring(to: tail.length - rest)
+    let shown = after.substring(with: NSRange(location: cut, length: max(0, after.length - cut - rest)))
+    if (kept as NSString).length > 20_000 || (shown as NSString).length > 20_000 { return [:] }
+    return ["before": kept, "after": shown, "at": [start, start + (want.selected as NSString).length]]
 }
 
 /// What of the typed text is not in the field yet ("" when all of it is), or nil when the field holds something else
@@ -631,8 +769,14 @@ func missingPart(_ element: AXUIElement, _ want: TypedField) -> String? {
     return String(want.typed.dropFirst(middle.count))
 }
 
-/// Set when typing stopped because the app lost the keyboard part way.
-var typingLost = false
+/// Why typing stopped part way (the app lost the keyboard, a password prompt came up), and how many characters were sent.
+var typingLost: String? = nil
+var typedCount = 0
+/// Set when FriedLiver stops this helper while it types (SIGTERM).
+var stopAsked: sig_atomic_t = 0
+/// Why nothing is typed into a panel another process draws while secure entry is on, from before: a password prompt cannot be
+/// told from a setting that leaves it on.
+let SECURE_ENTRY = "secure keyboard entry is on (a password prompt, or a setting of Terminal or of a password manager), and until it is off nothing is typed into a panel or a sheet"
 
 func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
@@ -703,16 +847,64 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
     return true
 }
 
+/// How text gets into a panel another process draws, found out with its first character: key events to the process that
+/// draws it, or put in at the cursor through Accessibility. Neither can reach another program, whatever comes up. Only a
+/// panel that takes neither gets events through the system, which go to whatever has the keyboard at that moment.
+enum PanelWay {
+    case toOwner(pid_t)
+    case insert(AXUIElement)
+    case system
+}
+var panelWay: PanelWay? = nil
+
+/// For the answer of a text that was stopped: which way it went into the panel.
+func panelWayName() -> String {
+    guard let way = panelWay else { return "" }
+    switch way {
+    case .toOwner: return " (into the panel by its own process)"
+    case .insert: return " (into the panel at the cursor)"
+    case .system: return " (into the panel through the system)"
+    }
+}
+
+/// Whether what was just typed is in the field, with the cursor after it: waited for, 0.7 s at most.
+func arrived(_ element: AXUIElement, _ want: TypedField) -> Bool {
+    let soFar = want.before + want.typed
+    let end = (soFar as NSString).length
+    for _ in 0..<14 {
+        usleep(50_000)
+        let now: String = attribute(element, kAXValueAttribute as String) ?? ""
+        let raw: AXValue? = attribute(element, kAXSelectedTextRangeAttribute as String)
+        guard let spot = raw else { continue }
+        var range = CFRange()
+        if AXValueGetValue(spot, .cfRange, &range) && range.location == end && now.lowercased().hasPrefix(soFar.lowercased()) { return true }
+    }
+    return false
+}
+
 /// Text as key events to that app only: up to 20 UTF-16 units an event (the most one event carries), a
-/// newline as the Return key.
+/// newline as the Return key. `front`: into a panel (PanelWay), a character at a time.
 func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
     var chunk: [UniChar] = []
+    var chunkCount = 0
     var sent = 0
-    func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
-        // Never into another app: the app is checked to still have the keyboard every 10 events, and typing stops.
+    let secureBefore = IsSecureEventInputEnabled()
+    /// Whether the next event may go.
+    func looked() -> Bool {
+        // Never into another app: an event through the system goes to whatever has the keyboard at that moment, so it is
+        // looked at before each one. One posted to the app cannot reach another: there every 10 events is enough. A
+        // password prompt, which can be the app's own too, is looked for before every event either way.
+        let look = front || sent % 10 == 0
         sent += 1
-        if sent % 10 == 0 && focusedPid() != pid { typingLost = true; return false }
+        if look && !hasKeyboard(pid, system: front) { typingLost = "it lost the keyboard"; return false }
+        if front && secureBefore && IsSecureEventInputEnabled() { typingLost = SECURE_ENTRY; return false }
+        if passwordPrompt(pid, system: front, before: secureBefore) { typingLost = "a password prompt came up"; return false }
+        // FriedLiver stopped this helper: between two characters, so that no key is left down.
+        if stopAsked != 0 { exit(143) }
+        return true
+    }
+    func strike(_ code: CGKeyCode, _ units: [UniChar], to: pid_t, system: Bool) -> Bool {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -721,26 +913,77 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        deliver(marked(down), to: pid, system: front)
+        deliver(marked(down), to: to, system: system)
         usleep(6_000)
-        deliver(marked(up), to: pid, system: front)
+        deliver(marked(up), to: to, system: system)
         usleep(10_000)
         return true
     }
+    /// The first character into a panel: true when it went in without the system, and the rest goes the same way.
+    func firstIntoPanel(_ units: [UniChar], _ text: String) -> Bool {
+        panelWay = .system
+        let focused: AXUIElement? = attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as String)
+        guard let field = focused, let want = typedField(field, text) else { return false }
+        if isSecure(field) { typingLost = "a password field has the keyboard"; return false }
+        var owner: pid_t = 0
+        if AXUIElementGetPid(field, &owner) == .success && owner > 0 {
+            if strike(0, units, to: owner, system: false) && arrived(field, want) {
+                panelWay = .toOwner(owner)
+                return true
+            }
+        }
+        if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success && arrived(field, want) {
+            panelWay = .insert(field)
+            return true
+        }
+        return false
+    }
+    func intoPanel(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
+        let isReturn = units.isEmpty
+        let text = String(decoding: units, as: UTF16.self)
+        if panelWay == nil && !isReturn {
+            if firstIntoPanel(units, text) { return true }
+            // That took a moment: what has the keyboard is looked at again before anything goes through the system.
+            if typingLost != nil || !looked() { return false }
+        }
+        if let way = panelWay {
+            if case .toOwner(let owner) = way {
+                if isReturn { panelWay = nil }
+                return strike(code, units, to: owner, system: false)
+            }
+            if case .insert(let field) = way, !isReturn {
+                let went = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+                usleep(5_000)
+                return went
+            }
+        }
+        // A Return can move the keyboard on: the way is found out again for what has it then.
+        if isReturn { panelWay = nil }
+        let went = strike(code, units, to: pid, system: true)
+        usleep(30_000)
+        return went
+    }
+    func send(_ code: CGKeyCode, _ units: [UniChar], _ count: Int) -> Bool {
+        if !looked() { return false }
+        let went = front ? intoPanel(code, units) : strike(code, units, to: pid, system: false)
+        if went { typedCount += count }
+        return went
+    }
     func flush() -> Bool {
         if chunk.isEmpty { return true }
-        defer { chunk.removeAll() }
-        return send(0, chunk)
+        defer { chunk.removeAll(); chunkCount = 0 }
+        return send(0, chunk, chunkCount)
     }
     for character in value {
         if character == "\n" {
-            guard flush(), send(36, []) else { return false }
+            guard flush(), send(36, [], 1) else { return false }
             continue
         }
         let units = Array(String(character).utf16)
         // Through the system, one character an event: what a keyboard sends, whatever layout is on.
         if !chunk.isEmpty && (front || chunk.count + units.count > 20) { guard flush() else { return false } }
         chunk.append(contentsOf: units)
+        chunkCount += 1
     }
     return flush()
 }
@@ -939,7 +1182,15 @@ if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point"
 /// Before keys, typing or the pointer: the pinned window raised to be the app's front one (unless its dialog is).
 func raisePinned() {
     guard let pinned = pinnedWindow, let front = roots(app)[0], CFEqual(front, pinned) else { return }
-    if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), CFEqual(focused, pinned) { return }
+    let focused: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+    if let window = focused, CFEqual(window, pinned) { return }
+    // Raising a window ends the name being edited in it (CI 51473352276: Finder's new folder and rename). Not raised when
+    // something in that very window is being written in, or when the app does not say which window it is in and the window
+    // server has this one on top of all.
+    if let field: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), takesText(field),
+       let holder: AXUIElement = attribute(field, kAXWindowAttribute as String), CFEqual(holder, pinned) { return }
+    if focused == nil && pinnedOnTop(app, pid) { return }
+    movedFirst += " after its window was raised"
     AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
     AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
     usleep(150_000)
@@ -953,6 +1204,7 @@ case "read":
     let from = arguments[3]
     let menus = arguments[4] == "1"
     var nodes: [[String: Any]] = []
+    var secrets = 0
     var truncated = false
     let perParent = 80 // a long list or table: its first rows, then "more inside"
     // A slow app answers each question within 4 s: the whole read stops in time for the host (20 s), with
@@ -961,34 +1213,52 @@ case "read":
 
     // Ids already read (a web dialog read first): the walk of the rest of the window leaves them out.
     var skip = Set<String>()
-    func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
+    // `held`: it stands in a list; `chosen`: that list says that it is selected in it.
+    func walk(_ element: AXUIElement, _ id: String, _ depth: Int, _ held: Bool = false, _ chosen: Bool = false) {
         if skip.contains(id) { return }
         if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         let f = facts(element)
-        if f.secure { return }
+        // Never read; only that one is there, which a card may have to say.
+        if f.secure { secrets += 1; return }
         let role = roleWord(role: f.role, subrole: f.subrole)
         let name = nameOf(f, role: role)
         let kids = f.kids
         let cut = depth >= depthLimit && !kids.isEmpty
+        // Which files, rows or messages are selected: read only when a step is weighed (its whole text asked for). A file in an
+        // Open panel's columns is a text field or a group of its list, not a row, and has no name of its own (CI 51565536124).
+        var selected = chosen
+        if valueMax > valueShort, !selected, held || ["row", "cell", "image", "group"].contains(role), let picked: Bool = attribute(element, kAXSelectedAttribute as String) { selected = picked }
         // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
-        if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
+        if !name.isEmpty || shownUnnamed.contains(role) || cut || selected || kids.count > perParent {
             var node: [String: Any] = ["id": id, "role": role, "name": name]
             if let value = valueOf(f, role: role), value != name { node["value"] = value }
             if let enabled = f.enabled, !enabled { node["disabled"] = true }
             if let focused = f.focused, focused { node["focused"] = true }
             if cut || kids.count > perParent { node["more"] = true }
+            // A web page's file box, which Safari names by the file that is in it.
+            if f.subrole == "AXFileUploadButton" { node["file"] = true }
+            if selected { node["selected"] = true }
             nodes.append(node)
         }
         if cut { return }
         // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
         // An open menu in the window (a context menu, a popup's list) is read like the rest.
         if f.role == "AXMenuBarItem" && from == "-" { return }
-        for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
+        // Past the first of a long list, what is selected in it is read too: a file far down a full folder.
+        var picked: [AXUIElement] = []
+        if valueMax > valueShort, role == "list" { picked = attribute(element, kAXSelectedChildrenAttribute as String) ?? [] }
+        if valueMax > valueShort, role == "outline" || role == "table" { picked = attribute(element, kAXSelectedRowsAttribute as String) ?? [] }
+        for (index, kid) in kids.enumerated() {
+            if index >= perParent && picked.isEmpty { break }
+            let chosenHere = picked.contains { CFEqual($0, kid) }
+            if index < perParent || chosenHere { walk(kid, "\(id).\(index)", depth + 1, role == "list", chosenHere) }
+        }
     }
 
     var title = ""
     func readOnce() {
         nodes = []
+        secrets = 0
         truncated = false
         let all = roots(app)
         title = ""
@@ -1046,7 +1316,7 @@ case "read":
     let front = roots(app)[0]
     let which: Int? = followedNumber ?? pinnedNow ?? front.flatMap { windowNumber($0) }
     let seen: [String] = ((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) }.map { String($0) }
-    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
+    finish(["trusted": true, "title": title, "nodes": nodes, "secrets": secrets, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
 
 case "describe":
     // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).
@@ -1086,9 +1356,11 @@ case "act":
     var result = AXError.failure
     switch arguments[4] {
     case "press":
-        result = AXUIElementPerformAction(element, kAXPressAction as CFString)
-        if result != .success { result = AXUIElementPerformAction(element, kAXPickAction as CFString) }
-        if result != .success { result = AXUIElementPerformAction(element, kAXConfirmAction as CFString) }
+        // Another way only where the control has not this one: after anything else it may have been pressed, and is not again.
+        for action in [kAXPressAction, kAXPickAction, kAXConfirmAction] {
+            result = AXUIElementPerformAction(element, action as CFString)
+            if result != .actionUnsupported && result != .attributeUnsupported { break }
+        }
     case "select":
         result = AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue)
         if result != .success { result = AXUIElementPerformAction(element, kAXPressAction as CFString) }
@@ -1102,6 +1374,8 @@ case "act":
         usage()
     }
     if result == .success { finish(["trusted": true, "ok": true]) }
+    // It was there just before: pressed, a button may take its window with it (Send), and then answers nothing or is gone.
+    if ["press", "select"].contains(arguments[4]) && (result == .cannotComplete || result == .invalidUIElement) { finish(["trusted": true, "error": "noreply"]) }
     let why: String
     switch result {
     case .actionUnsupported, .attributeUnsupported: why = "that control does not take this action"
@@ -1137,7 +1411,20 @@ case "keys":
     raisePinned()
     // Brought forward, and a moment for that to take; an app already in front has nothing to wait for. One that does not
     // come to the front gets no keys, and the step says so (a tester saw "Pressed ⌘L in Chrome" with Chrome not running).
-    if focusedPid() != pid {
+    // Escape to the Dock, which never is the app in front, while its menu or Mission Control is open: it goes to the Dock
+    // alone, and does nothing but close them (CI 51375172001: refused as "did not come to the front", so both stayed open).
+    let closesDock = running.bundleIdentifier == "com.apple.dock" && arguments[4] == "escape" && flags.isEmpty
+    // Its menu does not take a key sent to the Dock: the key waited there, and closed what the next click opened (CI
+    // 51473352276: the Trash's window). The menu is asked to close, and is seen to be closed, before this says so.
+    if closesDock, let menu = dockMenu(app) {
+        AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+        for _ in 0..<20 {
+            if dockMenu(app) == nil { finish(["trusted": true, "ok": true]) }
+            usleep(50_000)
+        }
+        finish(["trusted": true, "error": "the Dock's menu did not close"])
+    }
+    if !isFront(pid) && !closesDock {
         running.activate(options: [])
         usleep(200_000)
         guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
@@ -1154,20 +1441,41 @@ case "keys":
     let system = throughSystem(app, pid)
     let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59)]
     var held: CGEventFlags = []
-    if system {
+    let writes = (arguments[4].count == 1 || arguments[4] == "space") && !flags.contains(.maskCommand) && !flags.contains(.maskControl)
+    /// Looked at just before the key: another app has the keyboard, or a password prompt. In a password field of the app's
+    /// own a key that writes nothing (Escape, ⌘W) is still sent.
+    func keyLost() -> Bool {
+        if system && focusedPid() != pid { return true }
+        if !IsSecureEventInputEnabled() { return false }
+        let own: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+        if let element = own, isSecure(element) { return writes }
+        return system
+    }
+    // Stopped by FriedLiver from here on, it still lets the keys go: a few hundredths of a second.
+    signal(SIGTERM, SIG_IGN)
+    var lost = keyLost()
+    if system && !lost {
         for (flag, key) in modifierKeys where flags.contains(flag) {
             held.insert(flag)
             if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
         }
+        lost = keyLost()
     }
-    deliver(down, to: pid, system: system)
-    usleep(20_000)
-    deliver(up, to: pid, system: system)
+    if !lost {
+        deliver(down, to: pid, system: system)
+        usleep(20_000)
+        deliver(up, to: pid, system: system)
+    }
     if system {
-        for (flag, key) in modifierKeys.reversed() where flags.contains(flag) {
+        for (flag, key) in modifierKeys.reversed() where held.contains(flag) {
             held.remove(flag)
             if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
         }
+    }
+    signal(SIGTERM, SIG_DFL)
+    if lost {
+        let secure = system && focusedPid() == pid && IsSecureEventInputEnabled()
+        finish(["trusted": true, "error": secure ? "\(SECURE_ENTRY). The key was not sent" : "another app or a password prompt has the keyboard, so the key was not sent"])
     }
     finish(["trusted": true, "ok": true])
 
@@ -1451,29 +1759,41 @@ case "type":
     if let element = target, isSecure(element) { finish(["trusted": true, "error": "secure"]) }
     // Only into something that takes text: with nothing focused, or a button or a window focused, the keys would go
     // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
-    guard let focused = target, takesText(focused) else { finish(["trusted": true, "error": "notext"]) }
+    guard let focused = target, takesText(focused) else {
+        // Which kind of control has the keyboard instead, so that a refusal that is wrong can be told from one that is right.
+        finish(["trusted": true, "error": "notext", "on": (target.map { roleWord($0) } ?? "nothing") + movedFirst])
+    }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
-    let expected = inWebPage(focused) ? nil : typedField(focused, value)
+    let kind: String = attribute(focused, kAXRoleAttribute as String) ?? ""
+    let expected: TypedField? = kind != "AXTextArea" && value.contains("\n") ? nil : typedField(focused, value)
+    let late = inWebPage(focused)
     let system = throughSystem(app, pid)
+    signal(SIGTERM) { _ in stopAsked = 1 }
     if !typeText(value, to: pid, system: system) {
-        finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
+        guard let why = typingLost else { finish(["trusted": true, "error": "the key events could not be made", "typed": typedCount, "of": value.count]) }
+        finish(["trusted": true, "error": "\(why), so typing stopped after \(typedCount) of \(value.count) characters: the text is not all typed\(panelWayName())", "typed": typedCount, "of": value.count])
     }
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
     // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the
     // front by itself once the text is all in (CI: Chrome's address bar with "file:///…/tictactoe.html" and Return).
-    guard focusedPid() == pid || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    guard hasKeyboard(pid, system: system) || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived", "typed": value.count, "of": value.count]) }
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
-        usleep(300_000)
-        var missing = missingPart(element, want)
+        usleep(late ? 100_000 : 300_000)
+        var missing: String? = late || value.contains("\n") ? nil : missingPart(element, want)
         if let rest = missing, !rest.isEmpty {
-            if !typeText(rest, to: pid, system: system) || focusedPid() != pid { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            if !typeText(rest, to: pid, system: system) || !hasKeyboard(pid, system: system) { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed", "typed": max(0, value.count - rest.count), "of": value.count]) }
             usleep(300_000)
             missing = missingPart(element, want)
         }
-        // nil: the app made something else of it (a completion, formatting), which cannot be judged from here.
-        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end"]) }
+        // nil: something else is there (a character lost in the middle, a completion, formatting): FriedLiver judges that.
+        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end", "typed": max(0, value.count - rest.count), "of": value.count]) }
+        // Gone once typed (a field that closed, a search that moved on): nothing left to read.
+        let there: String? = attribute(element, kAXValueAttribute as String)
+        // `editable`: it is written in, though its kind does not say so (a page's own editor), or it only has the keyboard.
+        let writable = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(kind) || (attribute(focused, "AXEditableAncestor") as AXUIElement?) != nil
+        if there != nil { finish(["trusted": true, "ok": true, "editable": writable].merging(readBack(element, want, late: late)) { $1 }) }
     }
     finish(["trusted": true, "ok": true])
 

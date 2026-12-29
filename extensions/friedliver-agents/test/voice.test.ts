@@ -564,6 +564,25 @@ describe('what voice does in the editor', () => {
     expect(long.endsWith('…')).toBe(true);
   });
 
+  it.each([
+    ["I couldn't set the lamp. The page's swatches are plain divs.", "I couldn't set the lamp."],
+    ['The bill is not paid. My last step did not work.', 'The bill is not paid.'],
+    ["Understood. I won't try Save order again.", "I won't try Save order again."],
+    ["The draft is saved with the invoice's details. I did not submit it.", "The draft is saved with the invoice's details. I did not submit it."],
+    ["I've written it in the message box. It is in the Dan Reeves chat. I haven't pressed Send.", "I've written it in the message box. I haven't pressed Send."],
+    ['FriedLiver stopped the last step.', 'FriedLiver stopped the last step.'],
+    ['No he podido guardar la nota.', 'No he podido guardar la nota.'],
+    ['Die Lampe konnte nicht eingeschaltet werden.', 'Die Lampe konnte nicht eingeschaltet werden.'],
+    ['予約できませんでした。', '予約できませんでした。'],
+  ])('what was not done is never said after "Done.": %s', (reply, said) => {
+    expect(doneLine(reply)).toBe(said);
+  });
+
+  it('what was done still is', () => {
+    for (const s of ['Saved the note as party.txt.', 'I moved three photos to Holiday.', 'La nota está guardada.', 'The total is 42.10.', 'Your home station is now Leeds.']) expect(doneLine(s)).toBe(`Done. ${s}`);
+    expect(doneLine('Opened it. Want me to print it too?')).toBe('Done. Opened it.');
+  });
+
   it('a question about the task is said as it is, after its first sentence, with no "Done."; an offer is not one', () => {
     expect(askLine('I found two Danas in Contacts. Which one: Dana Lee or Dana Park?')).toBe('I found two Danas in Contacts. Which one: Dana Lee or Dana Park?');
     expect(askLine('Is the total **42.10** or 4.21?')).toBe('Is the total 42.10 or 4.21?');

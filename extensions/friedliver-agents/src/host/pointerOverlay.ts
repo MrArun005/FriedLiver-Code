@@ -995,6 +995,15 @@ export class PointerOverlay {
     }
   }
 
+  /** Whether the person wants what FriedLiver draws on the screen, whoever draws it (Linux's card is the helper's). */
+  wanted(): boolean {
+    try {
+      return this.deps.settings().show;
+    } catch {
+      return true;
+    }
+  }
+
   enabled(): boolean {
     return !!this.settings();
   }

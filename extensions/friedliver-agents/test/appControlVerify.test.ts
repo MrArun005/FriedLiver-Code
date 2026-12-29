@@ -4,6 +4,7 @@
 // does or does not react; the real desktops run the same code in the coverage suite on CI's Mac and Windows.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { letGo } from './letGo';
 import { JXA, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 
 const signal = new AbortController().signal;
@@ -43,7 +44,7 @@ const NOTES: Node[] = [
   { id: '0.3', role: 'button', name: 'Bold' },
 ];
 const read = async (sys: SystemControl) => (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
-const press = async (sys: SystemControl, id: string) => (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id, action: 'press' })).run(signal);
+const press = async (sys: SystemControl, id: string) => (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id, action: 'press', effect: 'reversible' })).run(signal);
 const fill = async (sys: SystemControl, id: string, value: string) => (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id, action: 'set_value', value })).run(signal);
 
 describe('a press or keys that changed nothing is not reported as done', () => {
@@ -72,7 +73,7 @@ describe('a press or keys that changed nothing is not reported as done', () => {
     it('with the window read back to the agent, the same: "Not confirmed" before what it shows', async () => {
     const { sys } = app(NOTES);
     await read(sys);
-    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press', effect: 'reversible' });
     expect(await p.thenRead!.run(signal)).toMatch(/^Not confirmed: Press button “Bold” in Notes, but nothing[\s\S]*Nothing changed\.$/);
   });
 });
@@ -83,7 +84,7 @@ describe('typing into an empty document is read back', () => {
     { id: '0.0', role: 'text area', name: 'Text editor', value: '' },
   ];
   const typing = (shows: (typed: string) => string) => app(NOTE, (e, nodes) => nodes.map((x) => (x.id === '0.0' ? { ...x, value: shows(e.input ?? '') } : x)));
-  const type = async (sys: SystemControl, text: string) => (await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
+  const type = async (sys: SystemControl, text: string) => letGo(await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
   const TIPS = '1. Arrive a little early and get settled.\n2. Introduce yourself.';
 
   it('holds what was typed (line breaks and spacing aside): typed, no warning', async () => {
@@ -163,6 +164,13 @@ describe('a filled field is read back', () => {
     await expect(fill(refuses.sys, '0.1', 'milk')).rejects.toThrow(/^Filled text field “Title” in Notes, but read back it holds “tea”, not what was filled: the app did not take it/);
   });
 
+  it('a paragraph that gives its words as its name (LibreOffice Impress) is read there: done, or what it reads now', async () => {
+    const slide = [{ id: '0', role: 'window', name: 'Impress' }, { id: '0.1', role: 'text', name: 'Paragraph: 0 Click to add Title' }];
+    const named = (say: (e: Exec) => string) => app(slide, (e, n) => (e.args[3] === 'set' ? n.map((x) => (x.id === '0.1' ? { ...x, name: say(e) } : x)) : n));
+    expect(await fill(named((e) => `Paragraph: 0 ${e.input}`).sys, '0.1', 'Next steps')).toMatch(/^Done: /);
+    expect(await fill(named(() => 'Paragraph: 0 Nxet').sys, '0.1', 'Next steps')).toMatch(/^Not confirmed \(.* now reads “Paragraph: 0 Nxet”\)/);
+  });
+
   it('a field that formats what it is given (a phone number) or cuts it short (…) still holds it', async () => {
     const phone = app(NOTES, (e, n) => (e.args[3] === 'set' ? n.map((x) => (x.id === '0.1' ? { ...x, value: '(555) 123-4567' } : x)) : n));
     expect(await fill(phone.sys, '0.1', '5551234567')).toMatch(/^Done: /);
@@ -177,10 +185,10 @@ describe('the window changed during a step: the next one checks its id first', (
     const { sys } = app(NOTES, (e, n) => (e.args[2] === '0.2' && e.args[0] === 'act' ? [n[0], n[1], n[2], { id: '0.3', role: 'row', name: 'milk' }, { id: '0.4', role: 'button', name: 'Bold' }] : n));
     await read(sys);
     expect(await press(sys, '0.2')).toMatch(/^Done: /);
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' })).rejects.toThrow(/^Notes's window changed after the last step: #0\.3 is now row “milk”, not the button “Bold” you read\. Nothing was done\. Read the window again/);
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press', effect: 'reversible' })).rejects.toThrow(/^Notes's window changed after the last step: #0\.3 is now row “milk”, not the button “Bold” you read\. Nothing was done\. Read the window again/);
     // Add is still Add.
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' })).resolves.toBeDefined();
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press', effect: 'reversible' })).resolves.toBeDefined();
     await read(sys);
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).resolves.toBeDefined();
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press', effect: 'reversible' })).resolves.toBeDefined();
   });
 });

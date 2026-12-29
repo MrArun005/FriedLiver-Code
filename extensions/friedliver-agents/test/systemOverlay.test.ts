@@ -203,7 +203,7 @@ describe('the pointer around an action', () => {
   it('off (friedliver.system.showPointer): nothing is started or sent, and the action does not wait', async () => {
     const { o, fake } = overlay({ show: false, speed: 'slow' });
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Go', frame: [1, 1, 1, 1] } : { ok: true }), o);
-    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press', effect: 'read_only' });
     const t = Date.now();
     await p.run(signal);
     expect(Date.now() - t).toBeLessThan(POINTER_SPEEDS.slow.leadMs);
@@ -214,13 +214,13 @@ describe('the pointer around an action', () => {
     for (const opts of [{ fail: 'throw' as const }, { fail: 'exit' as const }, { ready: false }]) {
       const { o, fake, logs } = overlay({}, opts);
       const { sys, runs } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Go', frame: [1, 1, 5, 5] } : { ok: true }), o);
-      const p = await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' });
+      const p = await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press', effect: 'read_only' });
       expect(await p.run(signal), JSON.stringify(opts)).toMatch(/^Done: Press button “Go” in Mail\./);
       expect(runs.filter((r) => r.args[0] === 'act')).toHaveLength(1);
       if (opts.fail) {
         expect(logs.join('\n')).toMatch(/FriedLiver pointer .*actions go on without it/);
         // Not tried again for a while: one start for two actions.
-        await (await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' })).run(signal);
+        await (await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press', effect: 'read_only' })).run(signal);
         expect(fake.spawned).toHaveLength(1);
       }
     }
@@ -235,9 +235,9 @@ describe('the pointer around an action', () => {
   it('starts while the user is asked (at prepare), once, and is reused', async () => {
     const { o, fake } = overlay();
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Go', frame: [1, 1, 5, 5] } : { ok: true }), o);
-    await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' });
+    await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press', effect: 'read_only' });
     expect(fake.spawned).toEqual([{ file: POINTER, args: ['60000'] }]);
-    for (let i = 0; i < 3; i++) await (await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' })).run(signal);
+    for (let i = 0; i < 3; i++) await (await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press', effect: 'read_only' })).run(signal);
     expect(fake.spawned).toHaveLength(1);
     expect(fake.lines().filter((l) => l.op === 'show').map((l) => l.id)).toEqual([1, 2, 3]);
   });
@@ -497,7 +497,7 @@ describe('teach mode ("Show me how")', () => {
     await expect(sys.prepare({ tool: 'system_ui_read', app: 'Mail' })).resolves.toMatchObject({ tool: 'system_ui_read' });
     await expect(sys.prepare({ tool: 'system_ui_annotate', app: 'Mail', shape: 'circle', at: { id: '0.1' } })).resolves.toMatchObject({ risk: 'none' });
     teach = false;
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' })).resolves.toMatchObject({ tool: 'system_ui_act' });
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press', effect: 'read_only' })).resolves.toMatchObject({ tool: 'system_ui_act' });
   });
 
   it('a step: the cursor glides to the control, a numbered note, then it waits for the person and says what changed', async () => {

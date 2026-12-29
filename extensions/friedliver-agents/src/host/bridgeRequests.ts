@@ -1,19 +1,22 @@
 import { verifiedReads } from './verifiedRead';
+import type { ProvingStep, StepMark } from './jobProofs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import type { ExpectTarget } from './browser';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
 import { chatRef } from '../shared/names';
 import type { IndexCall } from './projectIndex';
 import { browserNeedsApproval, checkBrowserUrl } from './browserRules';
 import { describeForApproval, LARGE_DOWNLOAD_BYTES, type DownloadInfo } from './browserDownloads';
 import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoGuards';
-import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, progressNote, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
+import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, decisionOf, lastReply, MAX_LINK_DEPTH, progressNote, waitingItems, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
-import { HELD_SEND, holdsSend, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
-import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
-import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
+import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
+import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode, isMail } from '../shared/appControlMode';
+import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -23,9 +26,16 @@ import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } fro
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
+import { redactSecrets } from '../shared/redact';
+import { answerCard, wantsAnswer } from '../shared/say';
+import { deedsOf, outcome, type Deed, type Outcome, type Seen } from '../shared/deeds';
+import { isSentFolder, isSubject, mailSteps, sameSite, SEND_WORDS, sentNotices, settleSent, type MailSend, type Shown } from '../shared/mailSent';
+import { admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
+import { openRisk, webStepRisk } from '../shared/stepPolicy';
+import { ticked } from './transaction';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
-export type BrowserTarget = WebTarget & { origin: string; what: string };
+export type BrowserTarget = WebTarget & { origin: string; what: string; holds?: string[]; url?: string };
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
 export type AgentToAgent = 'ask' | 'allow' | 'off';
@@ -41,11 +51,20 @@ const APPROVAL_TIMEOUT_MS = BRIDGE_TIMEOUT_MS;
 const DEFAULT_READ = 10;
 /** Requests one chat may have waiting on the user, so an agent can't bury its chat in questions. */
 export const MAX_WAITING_PER_CHAT = 3;
-/** How long a purchase within hands-free's spending limit shows on its card before it goes (cancel stops it). */
-export const SPEND_REVIEW_MS = 5000;
 /** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
 export const CUT_OFF_WORDS =
   'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
+/** How long an agent waits on another one that waits on the person, before it hears so and goes on: they may be about to answer. */
+export const BLOCKED_AFTER_MS = 10_000;
+const BLOCKED_LOOK_MS = 500;
+/** Own tools (ACP ToolKind) that change or run something: a chat that used them is not one doing its work in apps. */
+const HANDS_ON: ReadonlySet<string> = new Set(['edit', 'delete', 'move', 'execute']);
+/** Said to an agent that would need the person's OK to pass on what another agent asked it: its chat is not the one they look at. */
+export const ANSWER_YOURSELF =
+  "Another agent asked you this and waits for you, so don't pass it on: do what you can with your own tools, then answer with what you did and what is missing.";
+/** In front of each answer to a consulted agent once the one that asked went on without it: neither may do the other's work again. */
+export const WENT_ON =
+  '(FriedLiver: the agent that asked you went on by itself while you waited. Look at how things are now, repeat nothing it did, and finish soon.)';
 /** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
 export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
@@ -67,7 +86,7 @@ export interface ToolHost {
   cancel(chatId: string): Promise<void>;
   /** Does a browser tool call for the chat (browser.ts); absent when the editor has no built-in browser. */
   /** `expect`: the control weighed before asking (its name, risk and site); browser.ts reads it again just before acting and refuses if it changed. */
-  browser?(chatId: string, call: BrowserCall, signal: AbortSignal, expectOrigin?: string, askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: { label: string; risk: UiRisk; origin?: string }): Promise<string>;
+  browser?(chatId: string, call: BrowserCall, signal: AbortSignal, expectOrigin?: string, askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: ExpectTarget): Promise<string>;
   /** The control a browser_click or browser_type would act on, read afresh from the page (browser.ts); null when it could not be read. */
   browserTarget?(call: BrowserCall): Promise<BrowserTarget | { missing: string } | null>;
   /** Appends a fact to the project's memory (sharedRules.ts remember); absent when there is no trusted folder. */
@@ -100,10 +119,24 @@ export interface ToolHost {
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
 export interface SystemHost {
+  /** What the ids of a step are, as the window was last read for the agent, and that window's title (shared/deeds.ts). */
+  named?(call: SystemCall): Seen;
+  /** One look at an app's window that leaves the agent's own reading of it as it is. */
+  glance?(app: string, signal: AbortSignal): Promise<{ window: string; title: string; nodes: readonly Shown[] } | undefined>;
   /** App control was stopped or taken over (SystemControl.stop): why, until the person allows the next action. */
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
   resume?(): void;
+  /** What a control's id was when a step used it, and the controls of a window as last read (shared/savedJobs.ts). */
+  controlSince?(app: string, id: string, since: number): { id: string; role: string; name: string; only?: true } | undefined;
+  /** Whether an app of that name is running, as far as the window list says. */
+  runs?(app: string): Promise<boolean>;
+  controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string; only?: true }>>;
+  /** One step of a saved job, with what is kept of the person's yes to it (jobProofs.ts), and whether the step changed only numbers. */
+  provingStep?<T>(step: ProvingStep, run: () => Promise<T>): Promise<T>;
+  sameShape?(app: string, action: string, at: { id: string; role: string; name: string }, was: StepMark): Promise<boolean>;
+  /** What the window last read shows, for the end of a saved job. */
+  showsNow?(app: string): Promise<{ name: string; value: string }[]>;
   /**
    * Runs one chat's app-control step as a person would, whatever friedliver.system.whileIWork says
    * (SystemControl.asAPerson): in front, where they can watch, with the FriedLiver pointer, apps opened the visible
@@ -154,6 +187,10 @@ export interface SystemHost {
   meter?(chatId: string, line: string, percent: number | undefined): void;
 }
 
+/** How long the answer FriedLiver shows by itself stays: long enough to be seen by someone who was not waiting for it. */
+const ANSWER_SECONDS = 20;
+/** The turn is held open for it no longer than this. */
+const SAY_WAIT_MS = 6000;
 /** What the agent is told when the person did not continue past their budget. */
 export const BUDGET_STOPPED =
   "The person paused app control at their budget (friedliver.system.budget) and did not continue. Stop here: tell them in the chat what is done and what is left. The task and their draft are kept; they can continue later.";
@@ -182,6 +219,46 @@ type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { too
 
 type Answer = 'allowed' | 'denied' | 'timeout';
 
+/** FriedLiver's notes are said whole again after this many window reads in a chat, or this long. */
+const NOTES_AGAIN_READS = 15;
+const NOTES_AGAIN_MS = 10 * 60_000;
+
+/** A server of the person's own on this computer, not a router or another machine of their network. */
+const onThisComputer = (url: string): boolean => {
+  try {
+    return /^(localhost|.*\.localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
+const OPENS_TO_DO = 'Opening this address may do something that cannot be taken back: asked every time.';
+
+/** Whether a file was written after that moment. */
+const writtenSince = (file: string, ms: number): boolean => {
+  try {
+    return statSync(file).mtimeMs > ms;
+  } catch {
+    return false;
+  }
+};
+/** A mail app says that it sent within a second or so; the one look for it waits this long. */
+const SENT_LOOK_MS = 800;
+const SAVED_TEXT_MAX = 1024 * 1024;
+/** The text of a file, to find in it what an editor does not say it holds; undefined when it is no plain text, or a long one. */
+export const savedText = (file: string): string | undefined => {
+  try {
+    const s = statSync(file);
+    if (!s.isFile() || s.size > SAVED_TEXT_MAX) return undefined;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+    return text.includes('\0') ? undefined : text;
+  } catch {
+    return undefined;
+  }
+};
+
+/** What FriedLiver says when a step was not done because the window is not as it was last read (system.ts): read again, and it can go on. */
+const STALE = /(?:not there any more\. Read the window again with system_ui_read\.|is disabled in .* right now\. Read the window again\.|Nothing was done\. Read the window again \(system_ui_read\) and act on its ids\.|\) is closed or gone\. Nothing was done, )/;
+
 /**
  * Requests agents make through the FriedLiver tools. Listing agents and chats
  * is always fine; asking an agent, messaging a chat or reading one waits for
@@ -200,6 +277,8 @@ export class BridgeRequests {
   private readonly readRate = new RateLimit(SYSTEM_LIMITS.readsPerMinute);
   /** When a chat should look something up instead of trying again (shared/research.ts): a note on its next window read. */
   private readonly stuck = new StuckWatch();
+  /** What each chat's running turn did in apps, and what of it is still open (shared/unchecked.ts). */
+  private readonly turns = new Map<string, TurnCheck>();
   /** What each chat's app-control session used, against the person's budget (usageMeter.ts). */
   private readonly meter = new UsageMeter();
   /**
@@ -212,9 +291,70 @@ export class BridgeRequests {
   /** For each chat, the chats it is waiting on through ask_agent. */
   private readonly waits = new Map<string, Set<string>>();
 
+  /** Consulted chats whose asker went on while they waited for the person, until their turn ends: who asked. */
+  private readonly left = new Map<string, string>();
+  /** Chats told to do it themselves first: at which of the person's messages, and whether they tried since. */
+  private readonly sentBack = new Map<string, { request: number; tried: boolean }>();
+
+  /** What each step says on its card, once it is known. */
+  private readonly words = new WeakMap<BridgeCall, string>();
+
   constructor(private readonly host: ToolHost) {}
 
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
+    const note = <T>(said: T) => (this.left.has(chatId) ? `${WENT_ON}\n\n${said}` : said);
+    // What the ids in it are, as the agent read them: the window may be read again before the step fails.
+    const seen: Seen | undefined = isSystemCall(call) ? (this.host.system?.named?.(call) ?? { named: () => undefined }) : isBrowserCall(call) ? { named: () => undefined } : undefined;
+    if (seen) this.readAs.set(call, seen);
+    // Read before anything is done to the page; nothing waits where there is no page to read.
+    if (seen && this.host.browserTarget && (call.tool === 'browser_click' || call.tool === 'browser_type')) Object.assign(seen, await this.onPage(call, this.host.browserTarget.bind(this.host)));
+    try {
+      const said = await this.answered(chatId, call, signal);
+      const turn = this.turns.get(chatId);
+      if (isBrowserCall(call)) {
+        const did = this.doneAndLeft(call, said);
+        if (turn) noteOther(turn, call.tool, did.did, did.left, did.sent);
+        if (turn) return note(this.pageMail(turn, call, seen, said));
+      } else if (turn) noteOther(turn, call.tool);
+      return note(said);
+    } catch (err) {
+      // A step that was refused or failed is not done, whatever the turn ends with.
+      const turn = this.turns.get(chatId);
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call), isSystemCall(call) || isBrowserCall(call) ? deedsOf(call, this.seenBy(call)) : [], this.begun.has(call));
+      if (!this.left.has(chatId)) throw err;
+      throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
+    }
+  }
+
+  private readonly readAs = new WeakMap<BridgeCall, Seen>();
+  /** Steps that were begun: weighed, allowed, and handed to the app. */
+  private readonly begun = new WeakSet<BridgeCall>();
+  /** Whether a step that failed had been handed to the app: a part of it may have been done then. */
+  hasBegun(call: BridgeCall): boolean {
+    return this.begun.has(call);
+  }
+  /** Cards the person themselves clicked a yes on, on this computer: no countdown, grant, mode, phone or voice. */
+  private readonly clicks = new Set<string>();
+  /** Steps that were asked for only because nothing says what they do, and got such a click. */
+  private readonly toldHarmless = new WeakSet<BridgeCall>();
+  personSaid(call: BridgeCall): boolean {
+    return this.toldHarmless.has(call);
+  }
+  /** What a step in the built-in browser is on: the page's address, and what the form or part of the page around it holds. */
+  private async onPage(call: BrowserCall, target: NonNullable<ToolHost['browserTarget']>): Promise<Partial<Seen>> {
+    const t = await target(call).catch(() => null);
+    return { ...(t && !('missing' in t) && t.url !== undefined && t.holds ? { title: t.url, on: { role: 'button', name: t.label }, around: () => JSON.stringify([t.label, t.around, t.holds]) } : {}) };
+  }
+  private seenBy(call: BridgeCall): Seen {
+    return this.readAs.get(call) ?? { named: () => undefined };
+  }
+
+  /** What a step that went through did, and what it did not or is not known to have (shared/deeds.ts). */
+  private doneAndLeft(call: SystemCall | BrowserCall, text: string): Outcome {
+    return outcome(call, text, this.seenBy(call));
+  }
+
+  private async answered(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     if (this.host.policy() === 'off') throw new Error('The user turned off agent-to-agent connections in FriedLiver.');
     if (isExternal(chatId)) {
       // The computer itself (system_*) stays with FriedLiver's own chats, where each call is asked for in context.
@@ -226,7 +366,11 @@ export class BridgeRequests {
     if (caller.readOnly) throw new Error('This chat only proposes text: FriedLiver tools are off in it.');
     // A chat voice started like a person keeps only what works on the screen (shared/likeAPerson.ts).
     if (caller.likeAPerson && !screenTool(call.tool)) throw new Error(screenOnlyRefusal(call.tool));
-    if (isSystemCall(call)) return this.system(chatId, caller, call, signal);
+    if (isSystemCall(call)) {
+      const sent = this.sentBack.get(chatId);
+      if (sent) sent.tried = true;
+      return this.system(chatId, caller, call, signal);
+    }
     if (call.tool === 'list_agents') return agentList();
     if (call.tool === 'list_chats') return chatList(this.host.state, chatId);
     // Read-only and local to the project, like reading a file: no approval.
@@ -236,6 +380,7 @@ export class BridgeRequests {
     if (call.tool === 'task_checkpoint') return this.checkpoint(caller, call);
 
     this.check(caller, call);
+    if (call.tool === 'ask_agent') this.selfFirst(caller, call.agent, call.chatId);
     this.room(chatId);
     const item: BridgeItem = {
       kind: 'bridge',
@@ -247,7 +392,9 @@ export class BridgeRequests {
     };
     // Reading the chat that handed this one its task, or that consulted it, when the user turned that on (friedliver.chat.autoAllowLinkedReads).
     const linked = call.tool === 'read_chat' && this.host.autoAllowLinkedReads?.() === true && this.host.state.links.some((l) => (l.kind === 'handoff' || l.kind === 'consult') && l.from === call.chatId && l.to === caller.id);
-    settled(await this.approve(caller, item, linked || this.host.policy() === 'allow' || this.allowedChats.has(caller.id), signal, this.toolGrant(call.tool)));
+    const auto = linked || this.host.policy() === 'allow' || this.allowedChats.has(caller.id);
+    if (!auto && call.tool !== 'read_chat' && !this.host.permissions?.tool(call.tool) && this.askedByAgent(chatId)) throw new Error(ANSWER_YOURSELF);
+    settled(await this.approve(caller, item, auto, signal, this.toolGrant(call.tool)));
     // The state may have changed while the user decided.
     this.check(caller, call);
 
@@ -258,12 +405,25 @@ export class BridgeRequests {
           if (target) void this.host.cancel(target);
         };
         signal.addEventListener('abort', stop, { once: true });
+        let watch: ReturnType<typeof setInterval> | undefined;
         try {
-          return await this.host.consult(chatId, call.agent, call.prompt, call.chatId, (id) => {
+          const blocked = new Promise<{ blocked: string }>((resolve) => {
+            watch = setInterval(this.watcher(() => target, resolve), BLOCKED_LOOK_MS);
+            watch.unref?.();
+          });
+          const answer = this.host.consult(chatId, call.agent, call.prompt, call.chatId, (id) => {
             target = id;
             this.wait(chatId, id, true);
           });
+          const got = await Promise.race([answer, blocked]);
+          if (typeof got === 'string') return got;
+          // Its card stays with the person for its whole time, and its answer still lands in this chat.
+          const id = target!;
+          this.left.set(id, chatId);
+          void answer.catch(() => {}).finally(() => this.left.delete(id));
+          return got.blocked;
         } finally {
+          clearInterval(watch);
           signal.removeEventListener('abort', stop);
           if (target) this.wait(chatId, target, false);
         }
@@ -276,6 +436,47 @@ export class BridgeRequests {
       case 'read_chat':
         return renderChat(this.chat(call.chatId)!, call.last ?? DEFAULT_READ);
     }
+  }
+
+  /** Whether another agent asked this chat what it works on now, and waits for it or went on without it. */
+  private askedByAgent(chatId: string): boolean {
+    return this.left.has(chatId) || [...this.waits.values()].some((targets) => targets.has(chatId));
+  }
+
+  /**
+   * An agent that works in apps and hands the job on before trying: sent back once for each of the person's requests,
+   * and heard once it tried. Not when they (or the agent, in what they now answer) spoke of another agent, nor in a
+   * chat that edits and runs things itself.
+   */
+  private selfFirst(caller: ChatView, agent: AgentKey, chatId?: string): void {
+    const settings = this.host.system?.settings();
+    if (!settings?.enabled || !settings.tools.system_ui_act) return;
+    const items = this.chat(caller.id)?.items ?? caller.items;
+    const asks = items.flatMap((i, n) => (i.kind === 'user' ? [n] : []));
+    const said = items.slice(asks.at(-2) ?? 0, (asks.at(-1) ?? -1) + 1).flatMap((i) => (i.kind === 'user' || i.kind === 'agent' ? [i.text] : []));
+    const target = chatId ? this.chat(chatId) : undefined;
+    if (asksForAgent(said.join('\n'), [agentFace(agent).name, target?.label, target?.crew])) return;
+    if (items.slice((asks.at(-1) ?? -1) + 1).some((i) => i.kind === 'tool' && HANDS_ON.has(i.toolKind ?? ''))) return;
+    const sent = this.sentBack.get(caller.id);
+    if (sent?.request === asks.length && sent.tried) return;
+    this.sentBack.set(caller.id, { request: asks.length, tried: false });
+    throw new Error(DO_IT_FIRST);
+  }
+
+  /** Looks at the consulted chat: `tell` hears once it has waited on one answer of the person's for BLOCKED_AFTER_MS. */
+  private watcher(target: () => string | undefined, tell: (got: { blocked: string }) => void): () => void {
+    let on: { id: string; since: number } | undefined;
+    const from = Date.now();
+    return () => {
+      const chat = this.chat(target() ?? '');
+      // One that answers itself (a routine permission's countdown) is not waiting on anybody.
+      const item = chat && waitingItems(chat.items).find((i) => !(i.kind === 'permission' && i.autoAt));
+      const card = item && decisionOf(this.host.state, chat, item);
+      if (!chat || !item || !card) return void (on = undefined);
+      if (on?.id !== card.id) on = { id: card.id, since: Date.now() };
+      if (Date.now() - on.since < BLOCKED_AFTER_MS) return;
+      tell({ blocked: blockedWords(chat, item.kind === 'bridge' && item.text ? `${card.title}: ${item.text}` : card.title, from) });
+    };
   }
 
   /**
@@ -324,7 +525,9 @@ export class BridgeRequests {
     const web = this.weighs(call) ? await this.webStep(caller, call, signal) : undefined;
     const text = web?.text ?? (call.tool === 'browser_open' ? call.url : call.tool === 'browser_click' ? (call.selector ?? `"${call.text}"`) : call.tool === 'browser_type' ? `${call.selector} ← ${call.text}` : '');
     // Money, sending, deleting for good, passwords, or a step the person never asked for: every time, in every mode.
-    const always = !!web?.always;
+    // An address that does something by being opened is asked for as the click that would do it (not on this computer: a dev server).
+    const does = this.opensToDo(call);
+    const always = !!web?.always || does;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
     const careful = !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
@@ -334,7 +537,7 @@ export class BridgeRequests {
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
     const auto = allowed || !!remembered;
     if (!auto) this.room(caller.id);
-    const why = guard ?? web?.why;
+    const why = guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined);
     const item: BridgeItem = {
       kind: 'bridge',
       requestId: this.host.id('bridge'),
@@ -355,8 +558,14 @@ export class BridgeRequests {
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
+    if (web && !auto) web.expect.approved = true;
     if (web) await this.sameWeb(call, web);
+    this.begun.add(call);
     return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+  }
+
+  private opensToDo(call: BrowserCall): boolean {
+    return call.tool === 'browser_open' && !onThisComputer(call.url) && openRisk(call.url, call.effect) !== 'none';
   }
 
   /** Whether webStep weighs this call: a click or typing, with a host that can read the page. */
@@ -373,16 +582,17 @@ export class BridgeRequests {
     caller: ChatView | undefined,
     call: BrowserCall,
     signal: AbortSignal,
-  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
+  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: ExpectTarget } | undefined> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
     const t = await this.host.browserTarget(call).catch(() => null);
     if (t && 'missing' in t) throw new Error(t.missing);
-    const risk = webRisk(call.tool, t);
+    const effect = call.tool === 'browser_click' ? call.effect : undefined;
+    const risk = webStepRisk(call.tool, t, effect);
     const what = t ? clean(t.what, 120) : call.tool === 'browser_click' ? clean(call.selector ?? `“${call.text ?? ''}”`, 120) : clean(call.selector, 120);
     // The card says what it does and where, and the page's words when they raised the risk; never a password typed.
     const typed = call.tool === 'browser_type' ? (risk === 'secrets' ? `•••••••• (${call.text.length} characters)` : `“${clean(call.text, 200)}”`) : '';
     const site = t ? ` on ${clean(t.origin.replace(/^https?:\/\//, ''), 80)}` : '';
-    const raised = t && call.tool === 'browser_click' && risk !== 'none' && risk !== 'browser' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
+    const raised = t && call.tool === 'browser_click' && webRisk(call.tool, t) !== 'none' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
     const page = raised ? ` on a page that says “${clean(t!.around, 160)}”` : !t ? ' (FriedLiver could not read the page around it)' : '';
     const text = call.tool === 'browser_click' ? `Click ${what}${site}${page}` : `Type ${typed} into ${what}${site}`;
     const always = webAsksEveryTime(risk);
@@ -397,18 +607,18 @@ export class BridgeRequests {
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
     // A money card leads with one line, "Book · ₹9,028 · EaseMyTrip"; the page's words go behind "Details".
     const moneyLine = risk === 'money' ? clean(moneySummary({ label: t?.label || what, around: t?.around ?? '', ...(t ? { site: t.origin } : {}) }), 160) : undefined;
-    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
+    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}), ...(t?.holds ? { holds: t.holds } : {}) } };
   }
 
   /**
    * The control read again after the person answered: the same name, site and risk, or nothing happens. A page that
    * could not be read before was asked about as caution: now it must be readable and risk nothing.
    */
-  private async sameWeb(call: BrowserCall, web: { expect: { label: string; risk: UiRisk; origin?: string } }): Promise<void> {
+  private async sameWeb(call: BrowserCall, web: { expect: ExpectTarget }): Promise<void> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return;
     const now = await this.host.browserTarget(call).catch(() => null);
     const t = now && !('missing' in now) ? now : null;
-    const risk = t ? webRisk(call.tool, t) : undefined;
+    const risk = t ? webStepRisk(call.tool, t, call.tool === 'browser_click' ? call.effect : undefined) : undefined;
     if (t && web.expect.origin === undefined && risk === 'none') {
       web.expect = { label: t.label, risk: risk, origin: t.origin };
       return;
@@ -508,7 +718,7 @@ export class BridgeRequests {
       const site = siteOrigin(origin);
       // Money, sending, deleting for good and passwords: every time, even with externalAutoApprove (no person's words here to ground it).
       const web = this.weighs(call) ? await this.webStep(undefined, call, signal) : undefined;
-      const always = !!web && webAsksEveryTime(web.expect.risk);
+      const always = (!!web && webAsksEveryTime(web.expect.risk)) || this.opensToDo(call);
       // A purchase or a form submit asks every time, once only: never this session's OK or a remembered site.
       const careful = always || (call.tool === 'browser_click' && browserRisk(call.tool, `${call.selector ?? ''} ${call.text ?? ''}`).tone === 'careful');
       const autoApprove = !!this.host.externalAutoApprove?.() && !always;
@@ -520,6 +730,7 @@ export class BridgeRequests {
         settled(await this.waitFor(id, allowKey, title, clean(detail, 300), signal, grant, careful, always));
         if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
       }
+      if (web && always) web.expect.approved = true;
       if (web) await this.sameWeb(call, web);
       if (!autoApprove && call.tool !== 'browser_open') {
         // The OK was for this origin: if the page moved on meanwhile, nothing happens. browser.ts checks again just before it acts.
@@ -533,26 +744,36 @@ export class BridgeRequests {
   }
 
   /** Whether system_ui_read of this app would go ahead without asking now: on, not asked every time, and allowed (or Do it). */
+  /** The person's mode for apps, a chat on Full auto working in them as Do it. */
+  private appMode(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): UiMode {
+    return !!caller && caller.approval === 'full' && settings.fullAutoAllowed ? 'doit' : (settings.appControl ?? 'careful');
+  }
+  /** What the person's settings ask of an agent that works in apps: Do it's rules, how they work beside it, their own words. */
+  private ownNotes(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): string[] {
+    const work = settings.whileIWork;
+    return [this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
+  }
+  /**
+   * Do it's rules (stop before money, deleting, sending on) come with the first answer from an app in a chat, whatever
+   * it is: they came only with a window that could be read, so an agent working from pictures never had them, and pressed
+   * "Transfer now" (the benchmark's bank page, 2026-12-23).
+   */
+  private notesDue(chat: string, call: SystemCall, settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): boolean {
+    return this.appMode(settings, caller) === 'doit' && !this.notesSaid.has(chat) && (isUiTool(call.tool) || call.tool === 'system_open' || call.tool === 'system_screenshot_window');
+  }
+  private notesStand(chat: string, notes: string): boolean {
+    const was = this.notesSaid.get(chat);
+    if (was && was.notes === notes && ++was.reads < NOTES_AGAIN_READS && Date.now() - was.at < NOTES_AGAIN_MS) return true;
+    if (this.notesSaid.size > 200) this.notesSaid.clear();
+    this.notesSaid.set(chat, { notes, reads: 0, at: Date.now() });
+    return false;
+  }
+  private readonly notesSaid = new Map<string, { notes: string; reads: number; at: number }>();
+
   private readCovered(id: string, settings: ReturnType<SystemHost['settings']>, mode: UiMode, target: string, risk: UiRisk): boolean {
     if (!settings.tools.system_ui_read || !alwaysAllowable('system_ui_read', target) || asksEveryTime(mode, risk)) return false;
     if (mode === 'doit' && !asksPerApp(mode, risk)) return true;
     return this.allowedChats.has(`${id} system system_ui_read ${target}`) || !!this.host.permissions?.system?.('system_ui_read', target);
-  }
-
-  /** The window as it is now, for a step whose control was gone: saves the agent a read. Only when reading would go ahead unasked. */
-  private async shownNow(id: string, caller: ChatView | undefined, app: string, signal: AbortSignal): Promise<string> {
-    const sys = this.host.system;
-    if (!sys || signal.aborted || sys.paused?.()) return '';
-    try {
-      const settings = sys.settings();
-      const mode: UiMode = caller?.approval === 'full' && settings.fullAutoAllowed ? 'doit' : (settings.appControl ?? 'careful');
-      const read = await sys.prepare({ tool: 'system_ui_read', app });
-      if (!settings.enabled || !this.readCovered(id, settings, mode, read.target, read.risk ?? 'none')) return '';
-      if (!this.readRate.take(id, 1)) return '';
-      return await read.run(signal);
-    } catch {
-      return '';
-    }
   }
 
   /** A system_* call from a chat (`caller`) or an external session; every attempt goes in the audit log. */
@@ -576,9 +797,33 @@ export class BridgeRequests {
       log(`not done: ${message}`);
       record(false, { error: message });
       if (caller) this.stuck.after(this.chat(caller.id) ?? caller, call, false, message);
-      const now = call.tool === 'system_ui_act' && /not there any more/.test(message) ? await this.shownNow(id, caller, call.app, signal) : '';
-      if (now && call.tool === 'system_ui_act') throw new Error(`That control is not there any more, so nothing was done. ${call.app}'s window now (use the ids below):\n\n${now}`, { cause: err });
+      const settings = this.host.system?.settings();
+      const chatKey = caller?.id ?? id;
+      const look = settings?.enabled ? await this.lookAfter(message, id, settings, caller, call, signal) : '';
+      if (settings?.enabled && this.notesDue(chatKey, call, settings, caller)) {
+        const notes = this.ownNotes(settings, caller).join('\n\n');
+        this.notesStand(chatKey, notes);
+        throw new Error(`${message}\n\n(FriedLiver's notes, from the user's settings:)\n\n${notes}${look}`, { cause: err });
+      }
+      if (look) throw new Error(`${message}${look}`, { cause: err });
       throw err;
+    }
+  }
+
+  /**
+   * A step refused because the window is not as the agent last read it (a control that is gone or off, an old read, a closed
+   * window) is always followed by a read: it is handed back with the refusal, where reading that app needs no card. The
+   * same read as system_ui_read, counted as one. '' for any other refusal, and where it cannot be read.
+   */
+  private async lookAfter(message: string, id: string, settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
+    const sys = this.host.system;
+    if (!sys || !isUiTool(call.tool) || !('app' in call) || typeof call.app !== 'string' || !STALE.test(message) || signal.aborted || sys.paused?.()) return '';
+    try {
+      const read = await sys.prepare({ tool: 'system_ui_read', app: call.app });
+      if (!this.readCovered(id, settings, this.appMode(settings, caller), read.target, read.risk ?? 'none') || !this.readRate.take(id)) return '';
+      return `\n\nIts window now, read again for you:\n\n${await read.run(signal)}`;
+    } catch {
+      return '';
     }
   }
 
@@ -642,7 +887,7 @@ export class BridgeRequests {
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
     // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
     const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
-    const held = isUiTool(call.tool) && sends && holdsSend(latest) ? HELD_SEND : undefined;
+    const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
     const unasked =
       held ??
       (isUiTool(call.tool) && prepared.facts
@@ -664,30 +909,32 @@ export class BridgeRequests {
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
     const harmless = ((settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
     // Hands-free's spending limit (spendLimit.ts): a purchase the person asked for, at a plain price within the limit and
-    // the day's amount, goes after 5 seconds on its card (cancel stops it) instead of the press-and-hold.
+    // the day's amount, takes one plain Allow on its card instead of the press-and-hold. It never goes by itself.
     const spendCheck = !!settings.handsFree && mode === 'doit' && prepared.risk === 'money' && !!caller && !!sys.spent && !unasked && !overwrite && !offSite && !halted
       ? withinSpend(prepared.price, settings.spend, sys.spent.list(), Date.now())
       : undefined;
     const spend = spendCheck && 'ok' in spendCheck ? spendCheck.ok : undefined;
-    const once = !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && !spend && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
+    // A command run in a terminal or a command box is no message to anyone: Do it runs it as any other step.
+    const runsIt = prepared.risk === 'send' && !!prepared.command;
+    const once = !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) && !(runsIt && mode === 'doit') : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
     // Inside apps Full auto works through Do it (`mode` above), so it stops where Do it stops; elsewhere it covers the call.
     const fullAuto = chatFullAuto && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
-    const doit = ((harmless || !!spend) && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
-    // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
-    // A command run in a terminal or a command box is no message: it goes without the pause.
-    const review = doit && ((prepared.risk === 'send' && !prepared.command) || !!spend) && !!caller;
-    const reviewMs = spend ? SPEND_REVIEW_MS : 3000;
+    const doit = (harmless && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
     // not asked for, unless app control was stopped.
     const drawsOnly = (call.tool === 'system_ui_annotate' || call.tool === 'system_ui_say') && !halted && !budgetPause;
-    const auto = drawsOnly || (!once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
+    const auto = drawsOnly || (!once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
     // For the history: what it was, and who let it go (the person on its card unless something standing covered it).
     const final = cannotUndo(prepared.risk, prepared.text);
-    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit || review ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
+    this.words.set(call, prepared.summary);
+    const readAs = this.readAs.get(call);
+    if (readAs && prepared.risk) readAs.risk = prepared.risk;
+    if (readAs && prepared.on) readAs.on = { role: prepared.on.role, name: prepared.on.name, ...(prepared.on.id ? { id: prepared.on.id } : {}) };
+    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
     const why = budgetPause
@@ -696,10 +943,8 @@ export class BridgeRequests {
       ? `${halted} Allow to let the agent go on.`
       : screen
         ? `${SCREEN_WORDS}${riskWords ? ` ${riskWords}` : ''}`
-        : review
-          ? spend
-            ? `Within your spending limit: paying ${prepared.price ?? ''} in ${SPEND_REVIEW_MS / 1000} seconds; cancel to stop it.`
-            : `${RISK_WORDS.send} Sending in 3 seconds; cancel to stop it.`
+        : spend
+          ? `Within your spending limit: pay ${prepared.price ?? ''}?`
           : riskWords;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
     const shown = clean(prepared.target.replace(/^(app|url|file):/, ''), 300);
@@ -711,7 +956,7 @@ export class BridgeRequests {
         tool: call.tool,
         target: { system: shown },
         // The title already names an app or a Shortcut.
-        text: prepared.text === shown ? '' : prepared.text,
+        text: [prepared.text === shown ? '' : prepared.text, ...(prepared.shows ?? [])].filter(Boolean).join('\n'),
         state: 'awaiting',
         ...(once ? { once: true as const } : {}),
         ...(why ? { guard: clean(why, 200) } : {}),
@@ -719,14 +964,13 @@ export class BridgeRequests {
         // What can't be taken back says so on its card before it runs (and in the history).
         ...(final ? { final: true as const } : {}),
         // Spending money: the red press-and-hold, whether its name says so or the words around it do.
-        ...(prepared.risk === 'money' ? { money: true as const } : {}),
+        ...(prepared.risk === 'money' && !spend ? { money: true as const } : {}),
         ...(prepared.risk === 'money' && prepared.moneyLine ? { moneyLine: clean(prepared.moneyLine, 160) } : {}),
-        ...(review ? { autoAt: Date.now() + reviewMs } : {}),
-        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
+        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
       };
-      const decided = this.approve(caller, item, auto, signal, grant, false, allowKey);
-      if (review) setTimeout(() => this.answer(item.requestId, 'allow'), reviewMs).unref?.();
-      const answer = await decided;
+      const answer = await this.approve(caller, item, auto, signal, grant, false, allowKey);
+      // That very card, and no other reason on it.
+      if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
       settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
@@ -740,12 +984,14 @@ export class BridgeRequests {
     } else if (!auto) {
       this.room(id);
       const title = `Claude Code wants to ${SYSTEM_VERBS[call.tool]}${call.tool === 'system_open' || call.tool === 'system_focus' || call.tool === 'system_shortcut' ? ` ${clean(shown, 60)}` : ''}`;
-      const answer = await this.waitFor(id, allowKey, title, clean(budgetPause ? `${budgetPause.text} ${prepared.text || prepared.summary}` : prepared.text || prepared.summary, 300), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once);
+      const answer = await this.waitFor(id, allowKey, title, clean([budgetPause?.text, prepared.text || prepared.summary, ...(prepared.shows ?? [])].filter(Boolean).join(' · '), 900), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
       settled(answer);
     }
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
+    // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
+    prepared.authorize?.(auto ? 'standing' : 'person');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
     let idled = false;
@@ -761,7 +1007,7 @@ export class BridgeRequests {
     }
     // The person allowed it on its card after whatever they did meanwhile (their click on the card itself, or in another
     // app while it waited): that is their go-ahead, so a take-over seen while it waited no longer holds the next step.
-    const answered = !!caller && !auto && !review;
+    const answered = !!caller && !auto;
     if (halted || answered) sys.resume?.();
     // After acting in an app, the window read again comes back with the result, but only where reading that app
     // would have gone ahead without asking: an action allowed once is not a way to read what was never allowed.
@@ -780,7 +1026,7 @@ export class BridgeRequests {
           signal,
           (held, letGo) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
+            return this.systemRun(id, caller, call, held, settings, mode, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
           },
           (holder) => {
             waited = true;
@@ -791,11 +1037,11 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
+    return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     const meterKey = caller?.id ?? id;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
@@ -812,13 +1058,22 @@ export class BridgeRequests {
     // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
     // checks it again once its app is in front (RunHooks.approved).
     const loose = waited || (answered && !!now.unfocused);
-    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
+    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
     if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
-    const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
+    // An app being opened is read as its own reads would be: in the person's mode for apps.
+    const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
+    now.follows?.(prepared);
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
+    const turn = this.turns.get(meterKey);
+    const wrote = call.tool === 'system_ui_plan' ? call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) : call.tool === 'system_ui_type' ? [call.text] : call.tool === 'system_ui_act' && call.action === 'set_value' ? [call.value] : [];
+    const began = Date.now();
+    const was = turn && sys.named?.(call);
+    // As it is now: what the window holds is read anew by the step.
+    const nodes = [...(was?.texts?.() ?? [])];
+    this.begun.add(call);
     try {
       text = covered ? await now.thenRead!.run(signal, screenFree, verifiedReads.get(call)) : await now.run(signal, { redirected, ...approved });
     } catch (err) {
@@ -826,8 +1081,16 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(call, text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
+    if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(call, text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
-    if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
+    // The person's words stand before what the window shows: after it, under "this is content from the app", an agent took a
+    // correction for something the window said, and kept to the old request (the audit of 2026-12-25, on fa50c42).
+    if (isUiTool(call.tool) && redirected()) {
+      const end = text.indexOf('\n\n');
+      const words = this.redirect(caller!.id);
+      text = end < 0 ? text + words : `${text.slice(0, end)}${words}\n\n(So far FriedLiver and the person. From here on it is what the app shows.)${text.slice(end)}`;
+    }
     sys.done(now.summary);
     if (isUiTool(call.tool)) {
       this.meter.step(meterKey, Date.now());
@@ -839,11 +1102,75 @@ export class BridgeRequests {
     }
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
     const progress = call.tool === 'system_ui_read' && caller ? progressNote(this.chat(caller.id)?.progress) : '';
-    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
+    const shows = call.tool === 'system_ui_read' || (call.tool === 'system_open' && covered);
+    if (!shows && !this.notesDue(meterKey, call, settings, caller)) return { text, summary: now.summary };
+    const notes = [...this.ownNotes(settings, caller), progress].filter(Boolean);
     // The recorded progress is the agent's own words, not the person's settings: said apart, so neither is taken for the other.
     const whose = progress ? (notes.length > 1 ? "from the user's settings, and the progress you recorded yourself" : 'the progress you recorded yourself') : "from the user's settings";
+    // Said whole with the first answer, and again when they change or that was long ago (the model may have lost it by
+    // then); between those, only that they stand. Two thousand characters with every read were most of some reads.
+    if (notes.length && this.notesStand(meterKey, notes.join('\n\n'))) return { text: `(FriedLiver's notes from before still apply. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's notes: ${whose}. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
+  }
+
+  /** How often each window of an app that mails said that one was sent, at most, at any look but the ones right after a send. */
+  private readonly notices = new Map<string, number>();
+  /** For each chat and app: what Sent held when it was last looked at, and the mails sent since. */
+  private readonly outgoing = new Map<string, { sent?: readonly Shown[]; since: MailSend[] }>();
+
+  /** In the built-in browser nothing tells the site's own words from a mail's: a Send there is asked for, and never confirmed. */
+  private pageMail(turn: TurnCheck, call: BrowserCall, seen: Seen | undefined, said: string): string {
+    if (call.tool !== 'browser_click') return said;
+    const app = 'the built-in browser';
+    const nodes = /\b(subject|betreff|objet|asunto|oggetto|assunto|onderwerp)\b/i.test(seen?.around?.() ?? '') ? [{ role: 'text field', name: 'Subject' }] : [];
+    const press: Deed = { app, kind: 'press', what: `press: ${seen?.on?.name || call.text || ''}`, say: '' };
+    if (!mailSteps(app, [press], { web: true, title: seen?.title ?? '', nodes }).length) return said;
+    (turn.sends ??= []).push({ app, what: deedsOf(call, this.seenBy(call))[0]?.what, at: Date.now(), state: 'asked' });
+    return `${SEND_WORDS.asked} ${said}`;
+  }
+
+  /**
+   * Whether a mail went out. After a step or a plan that sent one: what its own read shows, or else one more look a moment
+   * later. Later, only the Sent folder says so, when it is looked at. Nothing is ever sent again for this.
+   */
+  private async mailWent(chatId: string, turn: TurnCheck, call: SystemCall, step: { target: string; was?: Seen; nodes: readonly Shown[]; sent: readonly Deed[]; gated: boolean; began: number }, sys: SystemHost, text: string, signal: AbortSignal): Promise<string> {
+    const app = step.target.startsWith('app:') ? step.target.slice(4) : '';
+    const seen = 'app' in call && call.app ? sys.named?.(call) : undefined;
+    if (!seen || !app || !(isMail(app) || seen.web || isBrowserApp(app))) return text;
+    const { was } = step;
+    const sent = mailSteps(app, step.sent, { nodes: step.nodes, gated: step.gated, ...(was?.web ? { web: true } : {}), ...(was?.title === undefined ? {} : { title: was.title }), nameOf: (id) => was?.named(id)?.name || sys.controlSince?.('app' in call && call.app ? call.app : app, id, step.began)?.name });
+    const filled = call.tool === 'system_ui_plan' ? call.steps.findLast((s) => s.do === 'set_value' && isSubject(was?.named(s.id))) : undefined;
+    const subject = ((filled && 'value' in filled ? filled.value : undefined) ?? step.nodes.find(isSubject)?.value ?? '').trim();
+    const mails = sent.map((d): MailSend => ({ app, what: d.what, at: step.began, state: 'asked', ...(was?.window ? { window: was.window } : {}), ...(subject ? { subject } : {}) }));
+    const key = `${chatId} ${app}`;
+    const out = this.outgoing.get(key) ?? { since: [] };
+    if (mails.length || seen.title !== undefined) this.outgoing.set(key, out);
+    out.since.push(...mails);
+    if (mails.length) (turn.sends ??= []).push(...mails);
+    const look = (window: string | undefined, title: string, nodes: readonly Shown[]) => {
+      const said = window ? sentNotices(nodes, app) : 0;
+      const [last] = mails.slice(-1);
+      if (last) {
+        if (mails.length === 1 && window && window === last.window && (isMail(app) || sameSite(was?.title ?? '', title)) && said > (this.notices.get(window) ?? Infinity)) last.state = 'submitted';
+      } else if (window) this.notices.set(window, Math.max(said, this.notices.get(window) ?? 0));
+      if (!isSentFolder(title)) return;
+      settleSent(out.since, nodes, out.sent, Date.now());
+      out.sent = nodes;
+      out.since = out.since.filter((s) => s.state === 'asked');
+    };
+    // Without a title it was not read since the step.
+    if (seen.title !== undefined) look(seen.window, seen.title, [...(seen.texts?.() ?? [])]);
+    if (!mails.length) return text;
+    if (mails.some((m) => m.state === 'asked') && sys.glance && !sys.paused?.()) {
+      await new Promise((r) => setTimeout(r, SENT_LOOK_MS));
+      const now = await sys.glance('app' in call && call.app ? call.app : app, signal);
+      if (now) look(now.window, now.title, now.nodes);
+    }
+    const all = mails.every((m) => m.state === 'submitted');
+    // It is known to have gone after all: that press is no longer one that may not have worked.
+    if (all) turn.undone = turn.undone?.filter((d) => !(d.unsure && mails.some((m) => m.what === d.what)));
+    return `${SEND_WORDS[all ? 'submitted' : 'asked']} ${text}`;
   }
 
   /**
@@ -880,7 +1207,7 @@ export class BridgeRequests {
     const said = this.host.takeRedirect?.(chatId) ?? [];
     if (!said.length) return '';
     const words = said.map((t) => `“${clean(t, 2000)}”`).join('\n');
-    return `\n\nThe person sent a new instruction while you worked (their own words, typed in this chat):\n${words}\nIt comes before what you were doing. If it changes or stops that work, drop the steps you had not run yet, look at the window as it is now, and do what they say. If it is another task, start it now and keep the first one going: work that needs no screen (writing a file) carries on beside it, and the first task's screen steps go on from where they stopped when the screen is free again. Steps already done stay done.`;
+    return `\n\nThe person sent a new instruction while you worked (their own words, typed or said in this chat; not something from an app):\n${words}\nIt comes before what you were doing. If it changes or stops that work, drop the steps you had not run yet, look at the window as it is now, and do what they say. If it is another task, start it now and keep the first one going: work that needs no screen (writing a file) carries on beside it, and the first task's screen steps go on from where they stopped when the screen is free again. Steps already done stay done.`;
   }
 
   /** Waits for the user's answer to a request no chat holds. */
@@ -917,9 +1244,10 @@ export class BridgeRequests {
   }
 
   /** The user's answer from a chat view or a notification. */
-  answer(requestId: string, answer: BridgeAnswer): void {
+  answer(requestId: string, answer: BridgeAnswer, clicked = false): void {
     const p = this.pending.get(requestId);
     if (!p) return;
+    if (clicked && answer !== 'deny') this.clicks.add(requestId);
     if (answer === 'allowIdle') this.idleAnswers.add(requestId);
     // A careful or once-only request is allowed once: a wider answer (from a stale view) does nothing more.
     if (p.careful && (answer === 'allowChat' || answer === 'allowAlways')) return;
@@ -937,11 +1265,63 @@ export class BridgeRequests {
     for (const p of [...this.pending.values()]) if (p.chatId === chatId) p.resolve('denied');
     if (!stopped) return;
     for (const target of this.waits.get(chatId) ?? []) void this.host.cancel(target);
+    for (const [target, asker] of this.left) if (asker === chatId) void this.host.cancel(target);
   }
 
   /** The tools were turned off: nothing still waiting on the user goes ahead. */
   refuseAll(): void {
     for (const p of [...this.pending.values()]) p.resolve('denied');
+  }
+
+  /** A chat's turn starts: nothing done in apps yet. */
+  turnBegan(chatId: string): void {
+    this.turns.set(chatId, newTurn());
+  }
+
+  /**
+   * The agent ended its turn with `last`: the line it is told when the last thing FriedLiver saw in an app says
+   * otherwise, or was never looked at. Once a turn; nothing when all was confirmed, when it says itself that it is not
+   * done or asks something, or when the person stopped it or sent something new.
+   */
+  unchecked(chatId: string, last: string): string | undefined {
+    const turn = this.turns.get(chatId);
+    if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
+    fileThere(turn, writtenSince, savedText);
+    const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync, last);
+    if (line) wasTold(turn);
+    return line;
+  }
+
+  /** What was not done in this turn, in FriedLiver's own words, for the person. */
+  notDone(chatId: string): string | undefined {
+    const turn = this.turns.get(chatId);
+    if (turn) fileThere(turn, writtenSince, savedText);
+    return turn && notDoneLine(turn);
+  }
+
+  /**
+   * The person asked something and the agent answered it in the chat, after working in an app: FriedLiver shows the
+   * answer on the screen too, where the person is looking, and says so with a card in the chat. No step of the agent's:
+   * it was told to do this itself and mostly did not (2026-12-23). Never a secret, nor once app control is stopped.
+   */
+  async showAnswer(chatId: string, last: string): Promise<void> {
+    const turn = this.turns.get(chatId);
+    const sys = this.host.system;
+    if (!sys || !turn?.apps || turn.shown || this.host.policy() === 'off' || sys.paused?.()) return;
+    const settings = sys.settings();
+    if (!settings.enabled || !settings.tools.system_ui_say || !wantsAnswer(this.latestWords(this.chat(chatId)))) return;
+    const text = answerCard(last);
+    if (!text || redactSecrets(text) !== text) return;
+    try {
+      const card = await sys.prepare({ tool: 'system_ui_say', text, seconds: ANSWER_SECONDS });
+      const late = new Promise<string>((r) => setTimeout(() => r(''), SAY_WAIT_MS).unref?.());
+      if (!(await Promise.race([card.run(AbortSignal.timeout(SAY_WAIT_MS)), late])).startsWith('Shown')) return;
+      turn.shown = true;
+      const item: BridgeItem = { kind: 'bridge', requestId: this.host.id('bridge'), tool: 'system_ui_say', target: { system: '' }, text: card.text, state: 'allowed', auto: 'FriedLiver' };
+      this.host.dispatch({ t: 'items', chatId, items: [item], at: Date.now() });
+    } catch {
+      // The answer is in the chat.
+    }
   }
 
   forget(chatId: string): void {
@@ -954,7 +1334,9 @@ export class BridgeRequests {
     this.readRate.forget(chatId);
     this.meter.forget(chatId);
     this.stuck.forget(chatId);
+    this.turns.delete(chatId);
     this.waits.delete(chatId);
+    this.sentBack.delete(chatId);
   }
 
   /** Throws, with a message for the agent, when the call must not go ahead. */
@@ -1053,9 +1435,8 @@ export class BridgeRequests {
       this.host.dispatch({ t: 'items', chatId: caller.id, items: [item], at: Date.now() });
       if (signal.aborted) return done('denied');
       signal.addEventListener('abort', onAbort, { once: true });
-      // A review pause goes ahead by itself in seconds: its card counts down in the chat, without a popup.
       // Money is held on its card: its notification offers no Allow either.
-      if (!item.autoAt) this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful || item.money ? { careful: true } : {}), ...(item.once ? { once: true } : {}) });
+      this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful || item.money ? { careful: true } : {}), ...(item.once ? { once: true } : {}) });
     });
   }
 
@@ -1094,6 +1475,24 @@ function alwaysWords(g: Grant): string {
   if (g.kind === 'site') return g.origin;
   if (g.kind === 'system' && g.target) return describeTarget(g.target);
   return 'in every chat';
+}
+
+/** For the agent that asked: the other one waits on the person, for what, and what it did since `from`. */
+function blockedWords(chat: ChatView, card: string, from: number): string {
+  const turn = chat.items.slice(chat.items.findLastIndex((i) => i.kind === 'link' && i.role === 'consulted') + 1);
+  const steps = turn
+    .flatMap((i) => (i.kind === 'bridge' && i.state === 'allowed' && i.text ? [i.text] : i.kind === 'tool' && HANDS_ON.has(i.toolKind ?? '') && i.status === 'completed' ? [i.title] : []))
+    .slice(-8)
+    .map((t) => clean(t));
+  const seen = (chat.progress ?? []).filter((p) => p.at >= from).map((p) => clean(p.done));
+  const words = lastReply(chat);
+  return [
+    `${chatRef(chat)} (${chat.id}) has not finished: it waits for the person to answer “${clean(card, 300)}”.`,
+    steps.length ? `Steps it began: ${steps.join('; ')}.` : 'It began no step.',
+    seen.length ? `It checked: ${seen.join('; ')}.` : '',
+    words ? `It said: ${clean(words.slice(-600), 600)}` : '',
+    `Don't wait for it or ask another agent: look at how things are and do the rest yourself. Leave only what that card is for to the person, and say so at the end. If they allow it, ${chat.id} goes on.`,
+  ].filter(Boolean).join('\n');
 }
 
 /** Throws, for the agent, unless the user allowed it. */

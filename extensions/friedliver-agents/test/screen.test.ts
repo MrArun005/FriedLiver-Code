@@ -3,6 +3,7 @@
 // test/appControlCoverage.test.ts (CI's Mac and Windows runners).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
@@ -37,7 +38,7 @@ function control(screen: Reply, ui: Reply = () => ({}), platform: NodeJS.Platfor
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file === SCREEN) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...screen(e) })}\n`, stderr: '' };
-      if (e.file === UI) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...ui(e) })}\n`, stderr: '' };
+      if (e.file === UI) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...(e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow() : ui(e)) })}\n`, stderr: '' };
       // screencapture writes the window's picture: the test makes the file the helper would read.
       if (e.file === '/usr/sbin/screencapture') {
         const { writeFileSync } = await import('node:fs');
@@ -110,6 +111,9 @@ describe('the risks outside one app (screenRisk.ts)', () => {
   it('a drop into another app that uploads or attaches is caution; within one app it is the words', () => {
     expect(dropRisk('Finder', 'Mail', 'group Attach files', false)).toBe('caution');
     expect(dropRisk('Finder', 'Safari', 'button Upload', true)).toBe('caution');
+    // Dropped on a page, a file is the site's at once, whatever the page calls the spot; within the browser nothing is handed over.
+    for (const spot of ['text Hello', 'web page FL compose', 'group Cat pictures', 'image', 'heading Preview']) for (const app of ['Safari', 'msedge', 'Google Chrome']) expect(dropRisk('Finder', app, spot, true), `${app} ${spot}`).toBe('caution');
+    expect(dropRisk('Safari', 'Safari', 'web page FL compose', true)).toBe('none');
     // A browser or mail target that names nothing: what the drop does there is unknown.
     expect(dropRisk('Finder', 'msedge', '', true)).toBe('caution');
     expect(dropRisk('explorer', 'Mail', '', false)).toBe('caution');
@@ -189,7 +193,7 @@ describe('the whole screen on a Mac (the helper mocked)', () => {
     expect(p.text).toBe('Drag row “report.pdf” from Finder at (10, 20) on display 0 to text area “Message body” in Mail at (900, 500) on display 0');
     expect(p.risk).toBe('caution');
     expect(p.why).toMatch(/attach or upload/);
-    await p.run(signal);
+    await letGo(p).run(signal);
     const pointer = screen().find((e) => e.args[0] === 'pointer')!;
     expect(pointer.args.slice(0, 8)).toEqual(['pointer', 'drag', '0', '10', '20', '0', '900', '500']);
     expect(JSON.parse(pointer.input!)).toMatchObject({ endPid: 702, endName: 'Message body' });
@@ -286,6 +290,80 @@ describe('OCR inside a named control', () => {
   });
 });
 
+describe('a button drawn in a page that is only a picture', () => {
+  /** Edge with a page that shows a canvas alone: the page is named, nothing in it is. */
+  function drawn(first: string[], effect?: 'reversible', more: object[] = [], there: object = { role: 'text area', name: 'FL canvas', area: false }, page: object[] = [{ id: '0.2', role: 'text area', name: 'FL canvas', value: 'https://game.example/canvas' }]) {
+    const state = { lines: first, clicks: 0 };
+    const nodes = [{ id: '0', role: 'window', name: 'FL canvas - Edge' }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: 'game.example/canvas' }, ...page, ...more];
+    const sys = new SystemControl({
+      platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, appControl: () => 'doit',
+      run: async (e): Promise<ExecResult> => {
+        const say = (o: object) => ({ code: 0, stdout: `${JSON.stringify({ trusted: true, ...o })}\n`, stderr: '' });
+        if (e.file === SCREEN) return say(e.args[0] === 'ocr' ? { width: 800, height: 600, lines: state.lines.map((text, i) => ({ text, x: 100, y: 40 + 100 * i, width: 80, height: 24 })) } : {});
+        if (e.file === UI) {
+          if (e.args[0] === 'read') return say({ title: 'FL canvas - Edge', nodes });
+          if (e.args[0] === 'point') return say({ window: 91, width: 800, height: 600, scale: 1, secure: false, ...there });
+          if (e.args[0] === 'pointer') state.clicks++;
+          return say({ ok: true });
+        }
+        if (e.file === '/usr/sbin/screencapture') (await import('node:fs')).writeFileSync(e.args.at(-1)!, 'png');
+        return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'Microsoft Edge', pid: 713 }], windows: [{ id: 91, app: 'Microsoft Edge', pid: 713, title: 'FL canvas' }] }), stderr: '' };
+      },
+    });
+    const click = async () => {
+      await (await sys.prepare({ tool: 'system_ui_read', app: 'Microsoft Edge', ocr: true })).run(signal);
+      return sys.prepare({ tool: 'system_ui_point', app: 'Microsoft Edge', action: 'click', x: 140, y: 50, ...(effect ? { effect } : {}) });
+    };
+    return { state, click };
+  }
+  it('is asked for, whatever the agent says of it, with all that the picture says on the card', async () => {
+    for (const effect of [undefined, 'reversible'] as const) {
+      const d = drawn(['Click me', 'Level 3'], effect);
+      const p = await d.click();
+      expect(p.risk).toBe('caution');
+      expect(p.shows).toEqual(['FriedLiver can’t read this page, only its picture.', 'The picture says there: Click me', 'All it says: Click me · Level 3']);
+      await expect(p.run(signal)).rejects.toThrow();
+      expect(d.state.clicks).toBe(0);
+    }
+  });
+  it('is pressed once with a yes, and not when anything in the picture changed since', async () => {
+    const d = drawn(['Click me', 'Level 3']);
+    const yes = await d.click();
+    yes.authorize!('person');
+    await yes.run(signal);
+    expect(d.state.clicks).toBe(1);
+    const late = await d.click();
+    late.authorize!('person');
+    d.state.lines = ['Click me', 'Delete the account'];
+    await expect(late.run(signal)).rejects.toThrow();
+    expect(d.state.clicks).toBe(1);
+  });
+  it('on the Mac, where nothing at all is named there (Chrome’s canvas): the same, but only where the page itself is known and shows nothing', async () => {
+    const nothing = { role: '', name: '', area: true };
+    const web = [{ id: '0.2', role: 'web page', name: 'FL canvas' }];
+    const d = drawn(['Click me', 'Level 3'], 'reversible', [], nothing, web);
+    const p = await d.click();
+    expect(p.risk).toBe('caution');
+    expect(p.shows).toEqual(['FriedLiver can’t read this page, only its picture.', 'The picture says there: Click me', 'All it says: Click me · Level 3']);
+    await expect(p.run(signal)).rejects.toThrow();
+    expect(d.state.clicks).toBe(0);
+    // No page in what is read (not built yet, or kept back), or one with no name: refused, as before.
+    for (const page of [[], [{ id: '0.2', role: 'web page', name: '' }]]) await expect(drawn(['Click me'], 'reversible', [], nothing, page).click()).rejects.toThrow(/can.t be approved/);
+    // Words of money, or two that say the same, stay refused.
+    for (const lines of [['Pay £20'], ['Continue', 'Total due: £49.00'], ['Confirm', 'Boat', 'Confirm']]) await expect(drawn(lines, 'reversible', [], nothing, web).click(), lines[0]).rejects.toThrow(/can.t be approved/);
+  });
+  it('beside a link that can be read: its picture’s words are on the card, and what cannot be shown whole is refused too', async () => {
+    const link = [{ id: '0.2.0', role: 'link', name: 'Help' }];
+    const p = await drawn(['Continue', 'This erases the disk'], undefined, link).click();
+    expect(p.risk).toBe('caution');
+    expect(p.shows!.join()).toContain('This erases the disk');
+    for (const lines of [['Continue', 'Total due: £49.00'], ['Confirm', 'Boat', 'Confirm'], ['Continue', 'x '.repeat(150)]]) await expect(drawn(lines, undefined, link).click(), lines[0]).rejects.toThrow(/can.t be approved/);
+  });
+  it('is refused with no card where the picture speaks of paying, hides something, is cut short, or says the same twice', async () => {
+    for (const lines of [['Continue', `${'Please read the terms. '.repeat(10)}By going on you delete your account.`], ['Lamp', 'Confirm', 'Boat', 'Confirm'].reverse(), ['Pay £20'], ['Continue', 'Total due: £49.00'], ['Continue', '[hidden: next to a password label]']]) await expect(drawn(lines).click(), lines.join()).rejects.toThrow(/can.t be approved/);
+  });
+});
+
 describe('search shortcuts (owner, delegated, 2026-12-15)', () => {
   it('cmd+space on the Mac and the Windows key or Win+S on Windows open search with no risk of their own; nothing else with win', async () => {
     expect(searchKeys('cmd+space')).toBe('cmd+space');
@@ -364,6 +442,9 @@ describe('keys and typing say when nothing arrived (a tester, 2026-12-20)', () =
     const { sys } = control(() => ({}), by({ keys: { error: 'background' }, focused: { none: true }, type: { error: 'notext' } }));
     await expect((await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+l' })).run(signal)).rejects.toThrow(/did not come to the front.*no keys were sent/);
     await expect((await sys.prepare({ tool: 'system_ui_type', app: 'Finder', text: 'hello' })).run(signal)).rejects.toThrow(/Nothing that takes text has the keyboard/);
+    // The Mac's helper says what has it instead, for the next log to tell a wrong refusal from a right one.
+    const told = control(() => ({}), by({ focused: { none: true }, type: { error: 'notext', on: 'outline after its window was raised' } }));
+    await expect((await told.sys.prepare({ tool: 'system_ui_type', app: 'Finder', text: 'hello' })).run(signal)).rejects.toThrow(/has the keyboard in Finder \(it is on: outline after its window was raised\), so nothing was typed/);
   });
 });
 
@@ -422,7 +503,7 @@ describe('the Windows side (PowerShell mocked)', () => {
         return { code: 0, stdout: '[]', stderr: '' };
       },
     });
-    const p = await sys.prepare({ tool: 'system_ui_point', app: 'explorer', screen: true, display: 0, action: 'click', x: 24, y: 1050 });
+    const p = await sys.prepare({ tool: 'system_ui_point', app: 'explorer', screen: true, display: 0, action: 'click', x: 24, y: 1050, effect: 'read_only' });
     expect(p.text).toBe('Click button “Start” in explorer at (24, 1050) on display 0');
     await p.run(signal);
     const last = runs[runs.length - 1];

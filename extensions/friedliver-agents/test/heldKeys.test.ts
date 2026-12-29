@@ -4,8 +4,9 @@
 // The helpers are mocked here; the Mac helper's Swift is built and checked on CI's Mac.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
-import { PS, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { lookAgainMs, PS, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { PLAN_WAIT_MAX_MS, type SystemTool } from '../src/shared/system';
 
 const HELPER = '/app/bin/friedliver-ui';
@@ -26,7 +27,7 @@ function mac(reply: (e: Exec) => object = () => AREA) {
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      const r = reply(e) as object | string;
+      const r = (e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow(reply({ ...e, args: ['point', e.args[1], '0', '0'] })) : reply(e)) as object | string;
       // A helper stopped part way (killed on a timeout or a Stop): no answer, no exit code.
       if (r === 'killed') return { code: null, stdout: '', stderr: '' };
       return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...(r as object) })}\n`, stderr: '' };
@@ -54,7 +55,7 @@ describe('system_ui_point with keys held', () => {
     const { sys, helper } = mac((e) => (e.args[0] === 'pointer' ? { ok: true, window: 77 } : AREA));
     const p = await sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['cmd', 'shift'] });
     expect(p.text).toBe('Click cell “report.pdf” at (10, 20) holding ⌘+Shift');
-    await p.run(signal);
+    await letGo(p).run(signal);
     const pointer = helper().find((e) => e.args[0] === 'pointer')!;
     expect(JSON.parse(pointer.input!)).toEqual({ window: 77, role: 'cell', name: 'report.pdf', hold: ['cmd', 'shift'] });
     // It went: no release was needed.
@@ -64,18 +65,24 @@ describe('system_ui_point with keys held', () => {
   it('a held step whose helper was cut off (no answer) is followed by a release of only what that step held', async () => {
     const { sys, helper } = mac((e) => (e.args[0] === 'pointer' ? 'killed' : e.args[0] === 'release' ? { ok: true } : AREA) as object);
     const p = await sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] });
-    await expect(p.run(signal)).rejects.toThrow(/did not answer|failed/);
+    await expect(letGo(p).run(signal)).rejects.toThrow(/did not answer|failed/);
     // Its key, and the left button after its drag: never every key and button that happens to be down.
     expect(helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'alt', '1']);
     const click = mac((e) => (e.args[0] === 'pointer' ? 'killed' : e.args[0] === 'release' ? { ok: true } : AREA) as object);
-    await expect((await click.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['shift', 'cmd'] })).run(signal)).rejects.toThrow();
+    await expect(letGo(await click.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['shift', 'cmd'] })).run(signal)).rejects.toThrow();
     expect(click.helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'shift,cmd', '0']);
+  });
+
+  it('a key that was cut off is followed by a release of what it may have left down', async () => {
+    const key = mac((e) => (e.args[0] === 'keys' ? 'killed' : e.args[0] === 'release' ? { ok: true } : { ...AREA, role: 'text area' }) as object);
+    await expect(letGo(await key.sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+shift+n' })).run(signal)).rejects.toThrow(/did not answer|failed/);
+    expect(key.helper().filter((e) => e.args[0] === 'release').map((e) => e.args)).toEqual([['release', '501', 'cmd,shift', '0']]);
   });
 
   it('a clean refusal (pressed nothing, or let go itself) is not followed by a release; nor is a step that held nothing', async () => {
     for (const error of ['changed', 'covered', 'outside', 'the mouse event could not be made']) {
       const c = mac((e) => (e.args[0] === 'pointer' ? { error } : AREA));
-      await expect((await c.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] })).run(signal), error).rejects.toThrow();
+      await expect(letGo(await c.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] })).run(signal), error).rejects.toThrow();
       expect(c.helper().some((e) => e.args[0] === 'release'), error).toBe(false);
     }
     const plain = mac((e) => (e.args[0] === 'pointer' ? 'killed' : AREA) as object);
@@ -113,6 +120,27 @@ describe('system_ui_plan: a bounded wait', () => {
     const t0 = Date.now();
     expect(await p.run(signal)).toMatch(/^Done: all 1 steps in Notes\./);
     expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  it('a step\'s check, and a wait, are looked at again soon, then less often, and for no longer than before', async () => {
+    expect([0, 1, 2, 3, 9].map(lookAgainMs)).toEqual([40, 80, 160, 250, 250]);
+    const run = async (saved: number, step: object) => {
+      const from = Date.now();
+      let looks = 0;
+      const { sys } = mac((e) => (e.args[0] === 'read' ? (looks++, window(Date.now() - from >= saved ? 'Saved' : 'Saving…')) : { ok: true }));
+      const said = await (await sys.prepare(parseCall('system_ui_plan', { app: 'Notes', steps: [step] }) as never)).run(signal);
+      return { said, ms: Date.now() - from, looks };
+    };
+    const keys = { do: 'keys', keys: 'cmd+s', expect: { title: 'Saved' } };
+    const soon = await run(100, keys);
+    expect(soon.said).toMatch(/^Done: all 1 steps/);
+    expect(soon.ms).toBeLessThan(290);
+    expect((await run(100, { do: 'wait', ms: 5000, expect: { title: 'Saved' } })).ms).toBeLessThan(240);
+    // One that never comes is still waited for as long, looked at as often, and said to be wrong.
+    const never = await run(1e9, keys);
+    expect(never.said).toMatch(/^Stopped at step 1 of 1: .*not one with “Saved”/);
+    expect(never.ms).toBeGreaterThanOrEqual(900);
+    expect(never.looks).toBeGreaterThanOrEqual(4);
   });
 
   it('stops the plan when it does not come in time, saying what the window shows', async () => {

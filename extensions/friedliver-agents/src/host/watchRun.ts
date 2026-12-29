@@ -19,6 +19,16 @@ const LOOK_MS = 300;
 const PLAYING_MS = 4000;
 
 /**
+ * The browser a page was opened in, from system_open's answer. Where the page was read with it (Linux), the answer ends with
+ * the window's own words, which must not choose the app: there it is only what FriedLiver says before them.
+ */
+export function openedIn(said: string): string | undefined {
+  if (!/ Its window now \(up to date/.test(said)) return [...said.matchAll(/system_ui_read, app “([^”]+)”/g)].at(-1)?.[1];
+  const name = /^Opened \S+ in ([^:,“”\n]+)(?:: its|, whose) window shows /.exec(said)?.[1];
+  return name === 'the system browser' ? undefined : name;
+}
+
+/**
  * Plays a film or show named exactly on a site named exactly, with no model: its search page, the result, its play
  * button. Every step goes through `invoke`, so through the same permissions and checks as an agent's.
  */
@@ -36,7 +46,7 @@ export async function watchRun(watch: Watch, invoke: (call: SystemCall) => Promi
     const opened = await step({ tool: 'system_open', url: site.search(title) });
     done = `${site.name}'s search for “${title}” is already open`;
     // FriedLiver's own words come after the page's title in that answer: the last match is ours.
-    const app = [...opened.matchAll(/system_ui_read, app “([^”]+)”/g)].at(-1)?.[1];
+    const app = openedIn(opened);
     if (!app) return { agent: `${done}.` };
     done += ` in ${app}`;
 

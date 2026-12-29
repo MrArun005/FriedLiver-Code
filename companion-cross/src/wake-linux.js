@@ -37,10 +37,12 @@ const WORD = /[\p{L}\p{N}']+/gu;
  * (whisper.prompt), so it spells hers as written. Not the bare name: on CI's spoken clips (Piper's ljspeech voice) whisper
  * base.en heard "Hey Meyer, open notes", "Myr. Scroll down" and "I told Meyer" with "Maya." before them, and "Hey Maya",
  * "Maya, Maya, scroll down" and "I told Maya" with "Hey Maya." (whisper-cli v1.9.6, each stretch as WakeSpotter cuts it).
+ * With a request in it, then the phrase alone: on 30 spoken "Hey Maya" clips (5 requests, 6 speeds, one Piper voice,
+ * 2026-12-22) it woke her 24 times against 17 with "Hey Maya." only, and as often on the 27 others (sentences, noise).
  */
 function wakePrompt(names) {
   const kept = [...new Set((names || []).map(wake.cleanName))].filter((n) => /^[\p{L}\p{N} .'-]{1,24}$/u.test(n)).slice(0, 3);
-  return kept.map((n) => `Hey ${n}.`).join(' ');
+  return kept.map((n) => `Hey ${n}, open Notes. Hey ${n}.`).join(' ');
 }
 
 /**
@@ -95,6 +97,18 @@ function wakeConfidence(words, text, rest, names) {
   for (let i = before.length - 1; i >= 0 && known.has(fold(before[i])); i--) ps.push(words[i].p);
   if (!ps.length || ps.some((p) => typeof p !== 'number' || !Number.isFinite(p))) return undefined;
   return ps.reduce((a, b) => a + b, 0) / ps.length;
+}
+
+/**
+ * The name alone, run on into a word that tells about her or goes on a list, is not said to her: "Maya and ruins" (what
+ * whisper made of "Mayan ruins", as sure as 0.9), "Maya is away", "Maya said so". After a mark ("Maya, is it raining?")
+ * it is.
+ */
+const ABOUT_HER = /^(?:and|or|is|was|has|had|said|says|who|which|told|went|'s)\b/i;
+function aboutHer(text, m) {
+  if (!m || !m.bare || !ABOUT_HER.test(m.rest)) return false;
+  const heard = String(text);
+  return /[\p{L}\p{N}]\s+$/u.test(heard.slice(0, heard.length - m.rest.length));
 }
 
 /**
@@ -186,7 +200,7 @@ class WakeSpotter {
         const mended = mendGreeting(r || {}, names);
         const text = mended ? mended.text : said;
         const m = wake.matchWakeAny(text, names, !!this.bare());
-        if (!m) { this.stats.notWake++; return; }
+        if (!m || aboutHer(text, m)) { this.stats.notWake++; return; }
         if (!this.allowed()) { this.stats.held++; return; }
         // Words after the name: the request is heard from the start of the stretch (the name is taken off its front);
         // the name alone: from where it ended, so the quiet after it is not taken for the end of a request.
@@ -200,4 +214,4 @@ class WakeSpotter {
   }
 }
 
-module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakeConfidence, WakeSpotter };
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakeConfidence, aboutHer, WakeSpotter };

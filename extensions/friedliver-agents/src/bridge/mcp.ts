@@ -5,8 +5,9 @@
 // long as the session lives, so fifteen chats are fifteen of these processes.
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
+import { readFileSync } from 'node:fs';
 import { AGENT_KEYS } from '../shared/model';
-import { PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
@@ -14,11 +15,15 @@ import { TABLE_ACTIONS, TABLE_OPS } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
+import { EFFECTS, EFFECT_WORDS } from '../shared/stepPolicy';
 import { screenTool } from '../shared/likeAPerson';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import { BRIDGE_LIMITS, HELD_KEYS, parseCall, type BridgeCall } from './protocol';
+
+/** A step's effect, in the tools after system_ui_act, whose own schema says it whole. */
+const EFFECT = { type: 'string', enum: [...EFFECTS], description: 'What this step does, as system_ui_act\'s `effect`.' };
 
 /** The look of the answer cards and the notes' text, when the person asks for another (shared/cardStyle.ts). */
 const STYLE_WORDS =
@@ -34,11 +39,14 @@ export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '202
 
 const INSTRUCTIONS = {
   head:
-    'Tools from FriedLiver, the editor you run in. They reach the other coding agents and chats open there. ' +
+    'Tools from FriedLiver, the editor you run in. ' +
     'The user may be asked to allow each call, and may say no; carry on without it if so.',
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for. " +
-    "Use exactly the app the person named, and save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
+    'When the person names an app ("KCalc"), use exactly that one; when they name a kind ("the calculator", "a spreadsheet"), pick an installed one of that kind and go on, without asking which. ' +
+    'With no file tool, write files in an editor app, and copy, move or rename them in the file manager as a person does: open the folder with system_open, whose answer shows its window, copy there, open the other folder, paste. ' +
+    'Having no tool of your own for something is no reason to hand the task back: an app here can often do it. That is about what you lack, never about what was refused. ' +
+    "Save files with exactly the name and extension they gave; don't substitute another app or extension without asking.",
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
   // The flow should be: open a whiteboard and start drawing."
@@ -54,6 +62,16 @@ const INSTRUCTIONS = {
     '(an app that draws its own interface: a canvas, a game, a remote desktop), read it again with ocr: true, which reads the text on ' +
     'this computer and still gives you text. Take a window\'s screenshot only to see what words cannot say (a drawing, a picture, ' +
     'colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  asks: 'The user is asked to allow a system_* step first, where their settings do not already. On Linux these tools need FriedLiver\'s Linux helper, and in a Wayland session only listing apps and reading and pressing their controls work.',
+  // Where text cannot be read from a picture (Linux): not offered, so not tried and refused (15 times in 100 tasks).
+  seeNoOcr:
+    'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
+    '(an app that draws its own interface: a canvas, a game, a remote desktop), take a screenshot of its window; else only to see what words cannot say ' +
+    '(a drawing, a picture, colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  // Half of 100 tasks began by listing the apps, and then opened the one the person had named.
+  start:
+    'When the person names the app, begin with system_open and that name (a file for it in `path`, the app then in `in`): the answer shows its window, or says that there is no such app. ' +
+    'When they name none, list the apps first (system_apps) and choose the one best made for that work.',
   // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
   page:
     'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
@@ -71,11 +89,12 @@ export const LIVE_ENV = 'FRIEDLIVER_LIVE_WRITING';
  * The server's instructions, naming only the kinds of tools this session was offered; the Live panel only for the
  * editor's own chats with it on (an outside client's writes never pass through FriedLiver).
  */
-export function instructionsFor(tools: readonly { name: string }[], livePanel = false): string {
+export function instructionsFor(tools: readonly { name: string }[], livePanel = false, omit: readonly string[] = []): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
-  const see = tools.some((t) => t.name === 'system_ui_read');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_ui_') && APP_HABITS, see && INSTRUCTIONS.see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
+  const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -103,9 +122,9 @@ export const TOOLS = [
     name: 'ask_agent',
     title: 'Ask another agent',
     description:
-      'Asks another coding agent a question and waits for its answer, which can take minutes. ' +
-      'It works in the same folder and gets a short summary of this chat, so make the question self-contained. ' +
-      'Good for a second opinion, a review, or a part of the task another agent is better at. ' +
+      'Asks another coding agent a question and waits for its answer. ' +
+      'For when the user wants another agent, a review or a second opinion; do app work yourself, it has the same apps. ' +
+      'It works in the same folder and gets a short summary of this chat: make the question self-contained. ' +
       'Asking the same agent again continues the same consultation; pass chat_id to ask a specific chat instead. ' +
       'The user is asked to allow it first unless they already did.',
     inputSchema: {
@@ -290,6 +309,7 @@ function browserTools() {
   return [
     tool('browser_open', 'Open a page', 'Opens an http or https URL in FriedLiver\'s browser (opening the browser if needed) and waits for it to load. localhost:3000 works too.' + ASKS + DOWNLOADS, {
       url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'http://, https://, or a bare localhost:<port> address.' },
+      effect: EFFECT,
     }, ['url']),
     tool(
       'browser_snapshot',
@@ -307,7 +327,8 @@ function browserTools() {
     tool('browser_click', 'Click', 'Clicks an element on the open page, found by CSS selector or by its visible text (give one of the two).' + ASKS + DOWNLOADS, {
       selector: SELECTOR,
       text: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'Visible text of a link, button or label.' },
-    }),
+      effect: { type: 'string', enum: [...EFFECTS], description: EFFECT_WORDS },
+    }, ['effect']),
     tool('browser_type', 'Type', 'Focuses a field on the open page and types text into it, replacing what it held.' + ASKS, {
       selector: SELECTOR,
       text: { type: 'string', maxLength: BRIDGE_LIMITS.text, description: 'What to type.' },
@@ -339,8 +360,24 @@ function withPlainIds(raw: unknown): unknown {
   );
 }
 
+/**
+ * What can only mean one thing, taken as that instead of sent back for its form (an answer of the model each time): an app
+ * to open given as `in`, and window 0, which there is none of, beside an app. It is weighed as what it is taken for. `app`
+ * beside a file is still sent back, with the words for it: which of the two is meant is the agent's to say.
+ */
+function asMeant(tool: string, args: unknown): unknown {
+  if (!isObj(args)) return args;
+  if (tool === 'system_open' && args.path === undefined && args.url === undefined && args.app === undefined && args.in !== undefined) {
+    const { in: app, ...rest } = args;
+    return { ...rest, app };
+  }
+  if (tool === 'system_screenshot_window' && args.window === 0 && args.app !== undefined) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'window'));
+  return args;
+}
+
 function systemTools() {
-  const ASKS = ' The user is asked to allow it first. On Linux it needs FriedLiver\'s Linux helper; in a Wayland session only listing apps and reading and pressing their controls work.';
+  // Said once, in the instructions (INSTRUCTIONS.asks): in fifteen descriptions it was sent again with every model step.
+  const ASKS = '';
   const NAME = { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name };
   const WINDOW = { type: 'integer', minimum: 1, maximum: 0x7fffffff, description: 'A window id from system_apps.' };
   // No top-level oneOf (Claude's API refuses it): "exactly one of" is in the words and checked by parseCall.
@@ -378,7 +415,7 @@ function systemTools() {
       name: 'system_shortcut',
       title: 'Run an Apple Shortcut',
       description: 'macOS only: runs one of the user\'s Shortcuts by its exact name.' + ASKS,
-      inputSchema: schema({ name: { ...NAME, description: 'The Shortcut\'s exact name.' } }, ['name']),
+      inputSchema: schema({ name: { ...NAME, description: 'The Shortcut\'s exact name.' }, effect: EFFECT }, ['name', 'effect']),
     },
     {
       name: 'system_clipboard_read',
@@ -415,11 +452,12 @@ function systemTools() {
       name: 'system_screenshot_window',
       title: 'Screenshot a window',
       description:
-        'Saves a PNG of one window (an id from system_apps) to a private file and returns its path; read that file to see it. ' +
+        'Shows a picture of one window: `app` (its front window, no id needed) or `window` (an id from system_apps). The picture comes with the answer; it is also in a private file for a client that shows no pictures. For what words cannot tell (a drawing, a page, a colour): a step\'s answer already says what the window shows after it, so it needs no picture to check it. ' +
         'When a label or an icon is too small to make out, ask for a closer look: `crop` a part of it (pixels of the whole screenshot) and `zoom` (2 by default, up to 4) enlarges it; the answer says how its points map back. Asked for every time.' +
         ASKS,
       inputSchema: schema(
         {
+          app: NAME,
           window: WINDOW,
           crop: {
             type: 'object',
@@ -429,7 +467,7 @@ function systemTools() {
           },
           zoom: { type: 'integer', minimum: 1, maximum: 4, description: 'With crop: each pixel shown this many times larger.' },
         },
-        ['window'],
+        [],
       ),
       annotations: { readOnlyHint: true },
     },
@@ -463,17 +501,18 @@ function systemTools() {
       name: 'system_ui_act',
       title: 'Use a control in an app',
       description:
-        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. Read the window again after acting: ids change when the window does. macOS and Windows.' +
+        'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`, or picks the choice of a drop-down called that: no need to open it), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. When the answer shows the window as it is afterwards, go on from that without reading it again; when it does not, read it first: ids change when the window does. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
         {
           app: NAME,
           id: { type: 'string', pattern: UI_ID.source, description: 'The control\'s id from system_ui_read.' },
           action: { type: 'string', enum: [...UI_ACTIONS] },
+          effect: { type: 'string', enum: [...EFFECTS], description: EFFECT_WORDS },
           value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue, description: 'For "set_value" only.' },
           observation: { type: 'string', pattern: '^o\\d{1,9}$', description: 'The read the id is from ("o12": system_ui_read names it in its first line, "observation o12"). With it, nothing is done if that read is out of date: the window changed, the person clicked or typed, or app control was stopped since.' },
         },
-        ['app', 'id', 'action'],
+        ['app', 'id', 'action', 'effect'],
       ),
     },
     {
@@ -482,7 +521,7 @@ function systemTools() {
       description:
         'Sends one key combination to a running app: modifiers (cmd, ctrl, alt, shift) then one key, like "cmd+s", "shift+tab", "return", "escape", "down". Not for typing text (use system_ui_act set_value), and not for quitting, closing or switching apps. Return, Delete and Space are asked for every time. macOS and Windows; on Windows cmd is Ctrl. To open search: "cmd+space" (Spotlight) on a Mac, "win" or "win+s" (Start) on Windows, sent to the system; then type with system_ui_type in Spotlight or SearchHost.' +
         ASKS,
-      inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 } }, ['app', 'keys']),
+      inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 }, effect: EFFECT }, ['app', 'keys', 'effect']),
     },
     ...pointerTools(NAME, ASKS, schema),
     annotateTool(NAME, schema),
@@ -554,10 +593,10 @@ function sayTool(schema: (properties: Record<string, object>, required?: string[
     name: 'system_ui_say',
     title: 'Show a short reply on the screen',
     description:
-      `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: answer a question where they are looking (while teaching, say what to look for). At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
+      `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: progress, or what to look for while teaching. FriedLiver shows your final answer itself. At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
       `It goes when they click it or after \`seconds\` (default ${SAY_LIMITS.defaultSeconds}). It never clicks or types, so it does not ask. Not for secrets or long answers: those go in the chat. ` +
       STYLE_WORDS +
-      ' macOS and Windows; the user turns this on in Agents & Accounts.',
+      ' The user turns this on in Agents & Accounts.',
     inputSchema: schema(
       {
         text: { type: 'string', minLength: 1, maxLength: SAY_LIMITS.text },
@@ -609,7 +648,7 @@ function annotateTool(NAME: object, schema: (properties: Record<string, object>,
 }
 
 export interface ToolResult {
-  content: { type: 'text'; text: string }[];
+  content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[];
   isError?: true;
 }
 
@@ -625,6 +664,25 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isId = (v: unknown): v is string | number => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const result = (id: string | number, value: object) => ({ jsonrpc: '2.0', id, result: value });
 const error = (id: string | number, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
+/** A picture larger than this stays in its file only. */
+const PICTURE_MAX = 4 * 1024 * 1024;
+/**
+ * A tool's answer. A window's screenshot carries the picture itself, so the model sees it at once instead of reading the
+ * file in another step. Only the file FriedLiver's own answer names on its own line, and only a PNG.
+ */
+export function toolAnswer(tool: string, text: string, read: (file: string) => Buffer = readFileSync): ToolResult {
+  const file = tool === 'system_screenshot_window' ? /^Saved to (.+?\.png)\. Read that file to see it now: /m.exec(text)?.[1] : undefined;
+  if (file) {
+    try {
+      const png = read(file);
+      if (png.length <= PICTURE_MAX && png.subarray(1, 4).toString('latin1') === 'PNG')
+        return { content: [{ type: 'text', text: text.replace('Read that file to see it now: ', 'The picture is with this answer, so there is no need to read the file: ') }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }] };
+    } catch {
+      // Gone, or not readable from here: the answer says where it is.
+    }
+  }
+  return { content: [{ type: 'text', text }] };
+}
 export const toolError = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
 
 /**
@@ -635,6 +693,8 @@ export const EXTERNAL_TOOLS = TOOLS.filter((t) => t.name.startsWith('browser_'))
 
 /** Tools left out of a session (`omit`, names): system_* this platform lacks or the user turned off, index_* with the index off. */
 export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
+/** In the same list: system_ui_read without its `ocr`, where this platform has none. No tool has this name. */
+export const NO_OCR = 'system_ui_read.ocr';
 
 /**
  * The tools a session is not offered, so tools/list (sent with every session, and counted against the
@@ -646,6 +706,7 @@ export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; s
   const off = new Set<string>(!o.system?.enabled ? SYSTEM_TOOLS : [...unsupportedOn(o.platform), ...SYSTEM_TOOLS.filter((t) => !o.system!.tools[t])]);
   // Checkpoints are for work in apps: with no tool that works in one, there is nothing for them to keep.
   if (!SYSTEM_TOOLS.some((t) => t.startsWith('system_ui_') && !off.has(t))) off.add('task_checkpoint');
+  if (o.platform === 'linux' && !off.has('system_ui_read')) off.add(NO_OCR);
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];
 }
@@ -659,6 +720,11 @@ export function offScreenTools(): string[] {
   return TOOLS.map((t) => t.name).filter((name) => !screenTool(name));
 }
 
+function withoutOcr(t: (typeof TOOLS)[number]): (typeof TOOLS)[number] {
+  const properties = Object.fromEntries(Object.entries((t.inputSchema as { properties: Record<string, object> }).properties).filter(([k]) => k !== 'ocr'));
+  return { ...t, inputSchema: { ...t.inputSchema, properties } as typeof t.inputSchema };
+}
+
 const listed = new Map<string, (typeof TOOLS)[number][]>();
 /** The tools a session is offered: `omit` taken out of TOOLS (or EXTERNAL_TOOLS). The same list object for the same ask. */
 export function toolsFor(omit: readonly string[] = [], external = false): (typeof TOOLS)[number][] {
@@ -669,13 +735,13 @@ export function toolsFor(omit: readonly string[] = [], external = false): (typeo
   if (!tools) {
     const out = new Set(omit);
     tools = base.filter((t) => !out.has(t.name));
+    if (out.has(NO_OCR)) tools = tools.map((t) => (t.name === 'system_ui_read' ? withoutOcr(t) : t));
     if (listed.size > 64) listed.clear();
     listed.set(key, tools);
   }
   return tools;
 }
 
-/** One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools. */
 interface JsonSchema {
   properties?: Record<string, { type?: string; enum?: readonly unknown[]; pattern?: string; minimum?: number; maximum?: number; maxLength?: number }>;
   required?: readonly string[];
@@ -706,7 +772,27 @@ export function schemaProblems(schema: JsonSchema, args: Record<string, unknown>
   return out.slice(0, 4);
 }
 
-export function handle(raw: unknown, external = false, omit: readonly string[] = []): Handled {
+/** What a tools server is told in its environment when its session gets the app tools at once (withAppTools). */
+export const APP_TOOLS_ENV = 'FRIEDLIVER_APP_TOOLS_FIRST';
+/** The tools nearly every task in an app begins and goes on with. */
+const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
+const loaded = new WeakMap<object, (typeof TOOLS)[number][]>();
+/**
+ * Claude keeps an MCP server's tools out of its prompt and searches for them first (an answer of the model, about a second,
+ * before anything happens). In a chat that works in apps the main ones are marked to be there from the start; the
+ * mark is Claude's own, and other clients leave it alone.
+ */
+export function withAppTools(tools: (typeof TOOLS)[number][]): (typeof TOOLS)[number][] {
+  let out = loaded.get(tools);
+  if (!out) loaded.set(tools, (out = tools.map((t) => (APP_TOOLS.has(t.name) ? { ...t, _meta: { 'anthropic/alwaysLoad': true } } : t))));
+  return out;
+}
+
+/**
+ * One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools,
+ * `appTools`: the session works in apps (withAppTools).
+ */
+export function handle(raw: unknown, external = false, omit: readonly string[] = [], appTools = false): Handled {
   const tools = toolsFor(omit, external);
   if (!isObj(raw)) return null;
   const m = raw as Message;
@@ -722,32 +808,57 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           protocolVersion: typeof asked === 'string' && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'friedliver', version: '1.0.0' },
-          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1'),
+          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1', omit),
         }),
       };
     }
     case 'ping':
       return { reply: result(id, {}) };
     case 'tools/list':
-      return { reply: result(id, { tools }) };
+      return { reply: result(id, { tools: appTools && !external ? withAppTools(tools) : tools }) };
     case 'tools/call': {
       const name = params.name;
       const tool = tools.find((t) => t.name === name);
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
       const raw = params.arguments === undefined ? {} : params.arguments;
       // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
-      const args = withPlainIds(raw);
+      let args = asMeant(tool.name, withPlainIds(raw));
+      let run = tool.name;
+      const tabbed = tool.name === 'system_ui_type' && tools.some((t) => t.name === 'system_ui_plan') ? asPlan(args) : undefined;
+      if (tabbed) [run, args] = ['system_ui_plan', tabbed];
       // The editor checks every call again; this is so the agent hears what is wrong at once.
-      if (!isObj(args) || !parseCall(tool.name, args)) {
+      if (!isObj(args) || !parseCall(run, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
+        // Refused for what they do, not their form: said, or a model tries the same again.
+        if (isObj(args) && !why.length) {
+          if (tool.name === 'system_open' && args.app !== undefined && (args.path !== undefined || args.url !== undefined)) why.push('to open a file or a link in an app, give `path` or `url`, and the app as `in` instead of `app`');
+          const asked = tool.name === 'system_ui_keys' ? [args.keys] : tool.name === 'system_ui_plan' && Array.isArray(args.steps) ? (args.steps as unknown[]).map((s) => (isObj(s) && s.do === 'keys' ? s.keys : undefined)) : [];
+          const bad = asked.find((k): k is string => typeof k === 'string' && !!keysRefusal(k));
+          if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
+          if (tool.name === 'system_ui_type' && typeof args.text === 'string' && args.text.includes('\t')) why.push('a tab is not typed as text: type up to it, press it with system_ui_keys "tab", then type the rest');
+        }
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};
-      return { call: tool.name as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };
+      return { call: run as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };
     }
     default:
       return { reply: error(id, -32601, 'Method not found') };
   }
+}
+
+/**
+ * Text with tabs in it (cells of a table), which is not typed as such, as the plan the agent was told to make of it: each
+ * piece typed, the Tab key between. Every step of a plan is weighed as if it were asked for alone. Undefined where that is
+ * no plan (too many steps, nothing but tabs, a piece that begins with a space, which on a button would press it), and then it is refused with the reason, as before.
+ */
+export function asPlan(args: unknown): Record<string, unknown> | undefined {
+  if (!isObj(args) || typeof args.text !== 'string' || !args.text.includes('\t') || Object.keys(args).some((k) => !['app', 'text', 'effect'].includes(k))) return undefined;
+  const effect = args.effect === undefined ? {} : { effect: args.effect };
+  if (args.text.split('\t').slice(1).some((t) => /^\s/.test(t))) return undefined;
+  const steps = args.text.split('\t').flatMap((text, i) => [...(i ? [{ do: 'keys', keys: 'tab', ...effect }] : []), ...(text ? [{ do: 'type', text, ...effect }] : [])]);
+  const plan = { app: args.app, steps };
+  return steps.some((s) => s.do === 'type') && parseCall('system_ui_plan', plan) ? plan : undefined;
 }
 
 /** The answer to a tool call. */
@@ -779,6 +890,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         ASKS,
       inputSchema: schema(
         {
+          effect: EFFECT,
           app: { ...NAME, description: 'The app whose window the point is in. With screen: true, the app you expect under the point (Dock, Finder, explorer, …): anything else there is refused.' },
           screen: { type: 'boolean', description: 'A point anywhere on the desktop: x and y in pixels of a system_screen PNG.' },
           display: { type: 'integer', minimum: 0, maximum: 15, description: 'With screen: true: which display (system_screen numbers them; 0 is the main one).' },
@@ -800,7 +912,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
             description: 'Modifier keys held down for this one action and let go right after it (shift-click to select a range, cmd- or ctrl-click to add to a selection, option- or alt-drag to copy). Not for move, not with screen: true. On Windows cmd is Ctrl. macOS and Windows.',
           },
         },
-        ['app', 'x', 'y', 'action'],
+        ['app', 'x', 'y', 'action', 'effect'],
       ),
     },
     {
@@ -810,14 +922,15 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         'Types text as keystrokes into whatever has the keyboard focus in a running app (click there first with system_ui_point), for apps with no field system_ui_act can fill. ' +
         `Prefer system_ui_act set_value for a text field. Up to ${POINTER_LIMITS.text.toLocaleString('en-US')} characters; a newline presses Return and is asked for every time. Password fields are refused. Take a new screenshot afterwards. macOS and Windows.` +
         ASKS,
-      inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text } }, ['app', 'text']),
+      inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text }, effect: EFFECT }, ['app', 'text', 'effect']),
     },
     {
       name: 'system_ui_plan',
       title: 'Run several steps in an app',
       description:
-        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys), \`type\` (as system_ui_type) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s: with \`expect\`, until the window shows it, for a slow window, menu or dialog; it fails when that does not come), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
-        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. Ids for controls that appear only after an earlier step (a dialog) are named and checked when reached. Returns what was done and the window as it is now. macOS, Windows and Linux.' +
+        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look: ` +
+        '[{do:"press", id:"0.4", effect:"read_only"}, {do:"set_value", name:"Width", value:"40", effect:"reversible"}, {do:"press", name:"OK", dialog:true, effect:"reversible"}]. ' +
+        'It must be the only one so called by then. The plan stops, and shows the window, at the first check that fails (`expect`: a control, its value, or words in the title) and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that one on its own. When the answer shows the window as it is afterwards, go on from that without reading it again. macOS, Windows and Linux.' +
         ASKS,
       inputSchema: schema(
         {
@@ -829,12 +942,17 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
             items: {
               type: 'object',
               properties: {
-                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait'] },
+                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait', 'save_as'] },
+                path: { type: 'string', maxLength: 1000, description: 'For "save_as".' },
                 ms: { type: 'integer', minimum: 100, maximum: PLAN_WAIT_MAX_MS, description: 'For "wait": how long at most (with expect: until it holds).' },
                 id: { type: 'string', pattern: UI_ID.source },
+                name: { type: 'string', maxLength: 200, description: 'Instead of id: the exact name of a control that an earlier step brings.' },
+                role: { type: 'string', maxLength: 60, description: 'With name: button, text field, menu item, …' },
+                dialog: { type: 'boolean', description: 'With name: only in a dialog.' },
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
                 keys: { type: 'string', maxLength: 40 },
                 text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text },
+                effect: EFFECT,
                 expect: {
                   type: 'object',
                   properties: { id: { type: 'string', pattern: UI_ID.source }, role: { type: 'string' }, name: { type: 'string' }, value: { type: 'string' }, title: { type: 'string' } },
@@ -847,6 +965,23 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
           },
         },
         ['app', 'steps'],
+      ),
+    },
+    {
+      name: 'system_ui_save',
+      title: 'Save a document as a file',
+      description:
+        'Saves or exports the document open in an app as a new file, in one call instead of cmd+s, a dialog, a name and a button: it does all of these and looks that the file is there. ' +
+        'It never overwrites (a document that has its file already: cmd+s). If the app asks anything else, it stops and shows the window.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          app: NAME,
+          path: { type: 'string', minLength: 1, maxLength: 1000, description: 'The whole path: /home/kim/notes.txt' },
+          keys: { type: 'string', maxLength: 40, description: 'Only where the app has other keys for it than Save As (an export): a letter with cmd, ctrl or alt.' },
+          effect: EFFECT,
+        },
+        ['app', 'path', 'effect'],
       ),
     },
   ];

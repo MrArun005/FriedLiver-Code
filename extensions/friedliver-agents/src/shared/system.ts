@@ -3,6 +3,7 @@
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 import { isSettingsApp } from './screenRisk';
+import type { Effect } from './stepPolicy';
 import { BACK_TO, LOOKING_UP } from './likeAPerson';
 import { DEFAULT_RESEARCH, likeAPersonOwnTools, NO_RESEARCH, researchSteps, type ResearchMode, type ResearchSettings } from './research';
 
@@ -23,6 +24,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_point',
   'system_ui_type',
   'system_ui_plan',
+  'system_ui_save',
   'system_ui_annotate',
   'system_window',
   'system_ui_say',
@@ -54,6 +56,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_point: 'Click, drag and scroll in an app',
   system_ui_type: 'Type text in an app',
   system_ui_plan: 'Run several steps in an app at once',
+  system_ui_save: 'Save a document under a new name',
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
   system_window: "Arrange an app's window (tile, full screen, maximize)",
   system_ui_say: 'Show short replies on the screen',
@@ -80,6 +83,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_point: 'use the pointer in',
   system_ui_type: 'type in',
   system_ui_plan: 'run these steps in',
+  system_ui_save: 'save a document in',
   system_ui_annotate: 'draw on the screen over',
   system_window: 'arrange the window of',
   system_ui_say: 'show a reply on the screen',
@@ -344,7 +348,7 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window', 'system_screen'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_save', 'system_ui_annotate', 'system_ui_say', 'system_window', 'system_screen'] as const satisfies readonly SystemTool[];
 
 /**
  * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),
@@ -382,13 +386,24 @@ export interface PlanCheck {
   /** Words the window's title must contain. */
   title?: string;
 }
-export type PlanStep =
-  | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
-  | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
+/** A control named by what it is, as it is not there yet when the plan is made (namedSteps.ts). */
+export interface ControlName {
+  name: string;
+  role?: string;
+  /** Only one that stands in a dialog. */
+  dialog?: true;
+}
+export type PlanStep = { effect?: Effect } & (
+  /** `id` is empty for a step on a named control until the plan gets there, and then that control's (system.ts). */
+  | { do: 'press' | 'select' | 'focus'; id: string; on?: ControlName; expect?: PlanCheck }
+  | { do: 'set_value'; id: string; on?: ControlName; value: string; expect?: PlanCheck }
   | { do: 'keys'; keys: string; expect?: PlanCheck }
+  /** The document saved under this name, in the app's own dialog (saveSteps.ts): becomes its keys, name and button as they are done. */
+  | { do: 'save_as'; path: string; keys?: string; expect?: undefined }
   | { do: 'type'; text: string; expect?: PlanCheck }
   /** A bounded wait: until `expect` holds (a window, a field, a value), or `ms` with nothing to wait for. */
-  | { do: 'wait'; ms: number; expect?: PlanCheck };
+  | { do: 'wait'; ms: number; expect?: PlanCheck }
+);
 /** A plan's wait step lasts at most this long. */
 export const PLAN_WAIT_MAX_MS = 10_000;
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
@@ -403,7 +418,6 @@ export const DEFAULT_OFF: ReadonlySet<SystemTool> = new Set<SystemTool>();
 /** A control's id in an outline: its path from the window, child by child ("0.3.1"). */
 export const UI_ID = /^\d{1,3}(\.\d{1,3}){0,23}$/;
 export const UI_ACTIONS = ['press', 'set_value', 'select', 'focus'] as const;
-export type UiAction = (typeof UI_ACTIONS)[number];
 
 /**
  * Browsers show any site, so "always allow Safari" would be "always allow every site": each use in
@@ -411,8 +425,25 @@ export type UiAction = (typeof UI_ACTIONS)[number];
  */
 const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview',
   // Windows process names (system_apps there).
-  'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium']);
-export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.(app|exe)$/i, '').trim().toLowerCase());
+  'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium',
+  // Linux: packages and window classes, and others.
+  'edge', 'opera gx', 'duckduckgo privacy', 'mozilla firefox', 'internet explorer', 'ungoogled chromium', 'epiphany', 'gnome web', 'falkon', 'konqueror', 'mullvad', 'comet', 'chatgpt atlas', 'dia', 'seamonkey', 'palemoon', 'pale moon', 'midori', 'yandex', 'whale', 'naver whale', 'samsung internet', 'sidekick', 'helium', 'ladybird', 'min', 'qutebrowser']);
+/**
+ * By any name it goes by: "Chromium-browser", "brave-browser-beta", "Google Chrome Canary", "firefox_firefox", "firefox-esr",
+ * "org.mozilla.firefox". One that is missed has its pages treated as an ordinary app's, and a click there that pays is
+ * then not asked for (found by the real-Chrome suite, 2026-12-23).
+ */
+export function isBrowserApp(name: string, on?: NodeJS.Platform): boolean {
+  const raw = name.replace(/\.(app|exe|desktop)$/i, '').trim().toLowerCase();
+  // On Linux, Dia is the diagram editor (GNOME's); the browser of that name is for the Mac and Windows only.
+  if (on === 'linux' && raw === 'dia') return false;
+  if (BROWSERS.has(raw)) return true;
+  const last = /^(org|com|net|io|app|dev)\.[\w.-]+$/.test(raw) ? raw.split('.').at(-1)! : raw;
+  const core = last.replace(/[-_]+/g, ' ').replace(/\s*\([^)]*\)$/, '');
+  // The channel and the kind come last, in any order; a snap's name comes twice.
+  const bare = core.replace(/( (web|browser|stable|beta|dev|developer|edition|canary|nightly|unstable|snapshot|esr|bin|preview|technology))+$/, '');
+  return [core, bare, bare.replace(/^(\w+) \1$/, '$1')].some((n) => BROWSERS.has(n) || BROWSERS.has(`${n} browser`));
+}
 
 /**
  * A control whose name says it sends, deletes or pays: pressing it is asked for every time in careful
@@ -422,6 +453,9 @@ export const isRiskyControl = (name: string): boolean => controlRisk(name) !== '
 
 /** The keys system_ui_keys sends, besides modifiers. */
 export const KEY_NAMES: ReadonlySet<string> = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
+/** What other keyboards and tools call them. "delete" is the key that rubs out to the left, as on a Mac. */
+const KEY_ALIASES: Readonly<Record<string, string>> = { backspace: 'delete', del: 'forwarddelete', esc: 'escape', prior: 'pageup', pgup: 'pageup', page_up: 'pageup', next: 'pagedown', pgdn: 'pagedown', page_down: 'pagedown', spacebar: 'space' };
+const keyNamed = (key: string): string => (Object.hasOwn(KEY_ALIASES, key) ? KEY_ALIASES[key] : key);
 const MODIFIERS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
 export interface KeyCombo {
   mods: (typeof MODIFIERS)[number][];
@@ -435,7 +469,7 @@ export interface KeyCombo {
  */
 export function parseKeys(text: string): KeyCombo | undefined {
   const parts = text.toLowerCase().replace(/\s+/g, '').replace(/command|⌘/g, 'cmd').replace(/control|⌃/g, 'ctrl').replace(/option|opt|⌥/g, 'alt').replace(/⇧/g, 'shift').replace(/\+\+$/, '+plus').split('+');
-  const key = parts.pop() ?? '';
+  const key = keyNamed(parts.pop() ?? '');
   const mods = [...new Set(parts)];
   if (!KEY_NAMES.has(key) || !mods.every((m): m is KeyCombo['mods'][number] => (MODIFIERS as readonly string[]).includes(m))) return undefined;
   const ordered = MODIFIERS.filter((m) => mods.includes(m));
@@ -449,6 +483,17 @@ export function parseKeys(text: string): KeyCombo | undefined {
   const alt = ordered.includes('alt');
   if ((key === 'f4' && (ctrl || alt)) || ((key === 'w' || key === 'q') && ctrl) || (key === 'tab' && alt) || (key === 'escape' && (ctrl || alt)) || (key === 'space' && alt) || (ctrl && alt && (key === 'delete' || key === 'forwarddelete'))) return undefined;
   return { mods: ordered, key: key === 'enter' ? 'return' : key };
+}
+
+/** Why system_ui_keys does not send this, in words an agent can act on; '' when it does. */
+export function keysRefusal(text: string): string {
+  if (parseKeys(text)) return '';
+  const parts = text.toLowerCase().replace(/\s+/g, '').split('+');
+  const key = keyNamed(parts.at(-1) ?? '');
+  const held = parts.slice(0, -1).some((m) => m !== 'shift');
+  if (key.length === 1 && !held) return 'a letter or digit on its own is typed with system_ui_type, not pressed';
+  if (!KEY_NAMES.has(key)) return `"${key.slice(0, 20)}" is not a key it knows (return, tab, escape, delete, up, down, home, end, pageup, pagedown, f1 to f12, a letter with ctrl, alt or cmd)`;
+  return 'it closes, quits or switches windows, which this tool never does: to close a document or a dialog, press its button or its menu item with system_ui_act';
 }
 
 const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
@@ -469,10 +514,19 @@ export interface UiNode {
   role: string;
   name: string;
   value?: string;
+  /** The value is shown on one line but has this many: retyping it as shown would join them. */
+  lines?: number;
+  /** Such a value with its line breaks written as \n, for the outline: read as spaces, an agent read it again to see them. */
+  shown?: string;
   disabled?: boolean;
   focused?: boolean;
   /** Children were left out (depth or size): read again with `from` set to this id. */
   more?: boolean;
+  /** A sheet: what its cells on the screen hold, a line a row. */
+  cells?: string[];
+  /** A drop-down in a page: what there is to choose, also while it is closed, and what is chosen now. */
+  choices?: { id: string; name: string }[];
+  chosen?: string;
 }
 
 /** How deep a read inside a container goes: to the deepest id there is (24 parts), at least as deep as a whole read. */
@@ -485,7 +539,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
   let cut = truncated;
   for (const n of nodes) {
     const depth = n.id.split('.').length - 1;
-    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}`;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.shown ?? n.value}"` : ''}${n.choices ? ` (${n.chosen ? `now "${n.chosen}"; ` : ''}choices: ${n.choices.map((c) => `"${c.name}"`).join(', ')})` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > SYSTEM_LIMITS.uiBytes) {
       cut = true;
@@ -498,9 +552,6 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
 }
 
 // ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): system_ui_point, system_ui_type ----
-
-/** The tools that act at a point of a window's screenshot, and type there (macOS and Windows). */
-export const POINTER_TOOLS = ['system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
 
 export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'path'] as const;
 export type PointerAction = (typeof POINTER_ACTIONS)[number];

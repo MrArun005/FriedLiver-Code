@@ -3,8 +3,9 @@
 // turned into words. The helper (on Windows, PowerShell) is mocked here; native/ui-check.sh drives a real TextEdit
 // window on CI's Mac, and the smoke block at the end a real WinForms window on CI's Windows.
 import os from 'node:os';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseCall } from '../src/bridge/protocol';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { letGo, plainWindow, weighs } from './letGo';
+import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, calculatorKeys, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
 import { powershell, PS, PS_LOADER, spawnRunner, winPowerShell } from '../src/host/system';
@@ -29,6 +30,7 @@ const AREA = { window: 77, width: 2880, height: 1800, scale: 2, role: 'group', n
 
 function control(reply: (e: Exec) => object | undefined = () => ({ ...AREA }), over: { platform?: NodeJS.Platform; helper?: string | null; code?: number } = {}) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: over.platform ?? 'darwin',
     home: '/nonexistent-home',
@@ -38,7 +40,9 @@ function control(reply: (e: Exec) => object | undefined = () => ({ ...AREA }), o
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      return { code: over.code ?? 0, stdout: JSON.stringify({ trusted: true, ...reply(e) }) + '\n', stderr: '' };
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow({ ...(reply({ ...e, args: ['describe', e.args[1], last] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object, ...shown }) : reply(e);
+      if (e.args[0] === 'describe') last = e.args[2];
+      return { code: over.code ?? 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
   });
   return { sys, runs, helper: () => runs.filter((r) => r.file === HELPER) };
@@ -49,6 +53,10 @@ const by = (answers: Record<string, object | ((e: Exec) => object)>) => (e: Exec
   const a = answers[e.args[0]];
   return typeof a === 'function' ? a(e) : a;
 };
+
+/** What the page says where a step is weighed: a checkout unless a test says otherwise. */
+const shown: { words?: string } = {};
+afterEach(() => delete shown.words);
 
 describe('system_ui_point arguments (parseCall)', () => {
   it('takes an app, a pixel and one action', () => {
@@ -127,8 +135,8 @@ describe('the two tools in the lists', () => {
     const type = TOOLS.find((t) => t.name === 'system_ui_type')!;
     expect(point.description).toMatch(/pixels of that PNG at its full size/);
     expect(point.description).toMatch(/do not halve/);
-    expect(point.inputSchema).toMatchObject({ required: ['app', 'x', 'y', 'action'], additionalProperties: false });
-    expect(type.inputSchema).toMatchObject({ required: ['app', 'text'], properties: { text: { maxLength: POINTER_LIMITS.text } } });
+    expect(point.inputSchema).toMatchObject({ required: ['app', 'x', 'y', 'action', 'effect'], additionalProperties: false });
+    expect(type.inputSchema).toMatchObject({ required: ['app', 'text', 'effect'], properties: { text: { maxLength: POINTER_LIMITS.text } } });
   });
 
   it('logs typed text as its length only', () => {
@@ -149,8 +157,9 @@ describe('SystemControl: the pointer', () => {
     expect(p).toMatchObject({ target: 'app:Final Cut Pro', text: 'Click button “Export” at (412, 88)', summary: 'Click button “Export” at (412, 88) in Final Cut Pro', once: false });
     expect(helper()[0]).toMatchObject({ file: HELPER, args: ['point', '601', '412', '88'] });
     const text = await p.run(signal);
-    expect(helper()[1].args).toEqual(['pointer', '601', 'click', '412', '88', '0', '0']);
-    expect(JSON.parse(helper()[1].input!)).toEqual({ window: 77, role: 'button', name: 'Export' });
+    const acted = helper().find((e) => e.args[0] === 'pointer')!;
+    expect(acted.args).toEqual(['pointer', '601', 'click', '412', '88', '0', '0']);
+    expect(JSON.parse(acted.input!)).toEqual({ window: 77, role: 'button', name: 'Export' });
     expect(text).toMatch(/^Done: Click button “Export” at \(412, 88\) in Final Cut Pro\. Take a new screenshot \(system_screenshot_window, window 77\) before the next step/);
   });
 
@@ -203,10 +212,13 @@ describe('SystemControl: the pointer', () => {
 
   it('in a browser, a spot the page does not name is the browser\'s risk only (owner, 2026-12-15): money still stops', async () => {
     const unnamed = control(by({ point: AREA }));
+    // Beside a total it may be the button that pays, drawn or left out of what can be read (review of 2026-12-23).
+    for (const action of ['click', 'double_click', 'right_click'] as const) expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1, effect: 'read_only' }), action).toMatchObject({ risk: 'money', once: true });
+    shown.words = 'Desk lamp £12.00';
     for (const action of ['click', 'double_click', 'right_click', 'move'] as const) {
-      expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1 }), action).toMatchObject({ risk: 'browser', once: true });
+      expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1, effect: 'read_only' }), action).toMatchObject({ risk: 'browser', once: true });
     }
-    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
+    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1, effect: 'read_only' })).toMatchObject({ risk: 'caution' }); // vague, and the page around it cannot be read
     expect(await control(by({ point: { ...AREA, role: 'button', name: 'Buy now', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money', once: true });
     expect(await control(by({ point: { ...AREA, role: 'button', name: 'Pay $12.00', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money' });
   });
@@ -325,10 +337,12 @@ describe('SystemControl: typing', () => {
     const p = await sys.prepare({ tool: 'system_ui_type', app: 'Final Cut Pro', text: nasty });
     expect(p).toMatchObject({ target: 'app:Final Cut Pro', text: `Type “${nasty}” in text area “Title”`, summary: `Type ${nasty.length} characters in Final Cut Pro`, once: false });
     expect(helper()[0].args).toEqual(['focused', '601']);
-    expect(await p.run(signal)).toMatch(/^Typed \d+ characters in Final Cut Pro\. Take a new screenshot/);
-    expect(helper()[1].args).toEqual(['type', '601']);
-    expect(helper()[1].input).toBe(nasty);
-    expect(helper()[1].args.join(' ')).not.toContain('rm -rf');
+    expect(await p.run(signal)).toMatch(/^Typed \d+ characters in Final Cut Pro, not read back: the field does not say what it holds[^.]*\. Take a new screenshot/);
+    // The dialog around the field, if any, is asked for: only Windows says with what has the keyboard that there is one.
+    expect(helper()[1].args).toEqual(['describe', '601', '-']);
+    expect(helper()[2].args).toEqual(['type', '601']);
+    expect(helper()[2].input).toBe(nasty);
+    for (const h of helper()) expect(h.args.join(' ')).not.toContain('rm -rf');
   });
 
   it('says where the focus is when nothing has a name', async () => {
@@ -361,13 +375,13 @@ describe('SystemControl: an id is used in the window it was read in', () => {
     const token = '0123456789abcdef';
     const { sys, helper } = control(by({ describe: { role: 'button', name: 'Export', window: token }, act: { ok: true } }));
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
-    expect(helper()[1].args).toEqual(['act', '601', '0.3', 'press', token]);
+    const acts = () => helper().filter((e) => e.args[0] === 'act');
+    expect(acts()[0].args).toEqual(['act', '601', '0.3', 'press', token]);
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.4', action: 'set_value', value: 'v' })).run(signal);
-    // [2] reads the window after the press, to check it did something; [4] reads the field's value first, for Undo.
-    expect(helper()[5]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
+    expect(acts()[1]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
     const odd = control(by({ describe: { role: 'button', name: 'Export', window: '--evil' }, act: { ok: true } }));
     await (await odd.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
-    expect(odd.helper()[1].args).toEqual(['act', '601', '0.3', 'press']);
+    expect(odd.helper().find((e) => e.args[0] === 'act')!.args).toEqual(['act', '601', '0.3', 'press']);
     const gone = control(by({ describe: { role: 'button', name: 'Export', window: token }, act: { error: 'gone' } }));
     await expect((await gone.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal)).rejects.toThrow(/not there any more/);
   });
@@ -395,6 +409,7 @@ function decodePs(e: Exec): { command: string; script: string; data: Record<stri
 /** A Windows SystemControl: the process list from PS.running, each [FlUi]:: call answered by `reply`. */
 function winControl(reply: (call: string, data: Record<string, unknown>) => object | undefined = () => ({ ...WIN_AREA })) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: 'win32',
     home: 'C:\\Users\\me',
@@ -406,7 +421,10 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       const { script, data } = decodePs(e);
       if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
-      return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: '' };
+      const seen = () => (reply('Describe', { ...data, id: last }) ?? reply('PtPoint', data)) as object;
+      const answer = call === 'Read' && weighs(data.depth) ? plainWindow({ ...seen(), ...shown }) : reply(call, data);
+      if (call === 'Describe') last = String(data.id);
+      return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: '' };
     },
   });
   const ui = () => runs.map((e) => ({ e, ...decodePs(e) })).filter((r) => r.script.includes('[FlUi]::'));
@@ -454,7 +472,7 @@ describe('SystemControl: the pointer on Windows', () => {
     const p = await sys.prepare({ tool: 'system_ui_type', app: 'mspaint', text: nasty });
     expect(p).toMatchObject({ text: `Type “${nasty}” in text field “Title”`, risk: 'send', once: true });
     expect(ui()[0]).toMatchObject({ script: PS.uiFocused, data: { pid: 701 } });
-    expect(await p.run(signal)).toMatch(/^Typed \d+ characters in mspaint\. Take a new screenshot/);
+    expect(await letGo(p).run(signal)).toMatch(/^Typed \d+ characters in mspaint, not read back: the field does not say what it holds[^.]*\. Take a new screenshot/);
     // The typing (the window is read after it, to check it did something).
     const typed = ui().filter((c) => c.script === PS.uiType).at(-1)!;
     expect(typed.script).toBe(PS.uiType);
@@ -493,7 +511,9 @@ describe('SystemControl: the pointer on Windows', () => {
 
   it('names the same risks: an unnamed thing clicked in a browser is the browser\'s risk only (owner, 2026-12-15)', async () => {
     const { sys } = winControl(winBy({ PtPoint: WIN_AREA }));
-    const p = await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1 });
+    expect(await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1, effect: 'read_only' })).toMatchObject({ risk: 'money' });
+    shown.words = 'Desk lamp £12.00';
+    const p = await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1, effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'browser', once: true });
     expect(await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'move', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
     const pay = winControl(winBy({ PtPoint: { ...WIN_AREA, role: 'button', name: 'Pay now', area: false } }));
@@ -748,4 +768,31 @@ ConvertTo-Json -Compress -InputObject @{ ok = $true }`, { x: go.x + Math.floor(g
     for (let i = 0; i < 20 && after !== first + 1; i++, await sleep(250)) after = await count();
     expect(after).toBe(first + 1);
   }, 300_000);
+});
+
+describe('a browser page that cannot be read (Linux: no accessibility tree)', () => {
+  const page = (o: { app?: string; blind?: boolean } = {}) =>
+    new SystemControl({
+      platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/app/bin/friedliver-ui', uiSettleMs: 0,
+      run: async (e) => ({
+        code: 0, stderr: '',
+        stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps: [{ name: o.app ?? 'Google Chrome', pid: 701, path: '/usr/bin/x' }], windows: [] } : { trusted: true, ok: true, role: '', name: '', area: true, none: true, ...(o.blind === false ? plainWindow(shown) : { blind: true }), window: 1, width: 900, height: 900 })}\n`,
+      }),
+    });
+  const click = (app = 'Google Chrome'): SystemCall => ({ tool: 'system_ui_point', app, action: 'click', x: 101, y: 507 });
+
+  it('any click or typed Return in it is refused, and cannot be approved: it may be "Transfer now"', async () => {
+    await expect(page().prepare(click())).rejects.toThrow(/can't read what this presses.*it can't be approved/);
+    await expect(page().prepare({ tool: 'system_ui_type', app: 'Google Chrome', text: '5000\n' })).rejects.toThrow(/can't read what this presses/);
+  });
+
+  it('looking, scrolling and typing without Return are as before; so is an unnamed spot on a page that can be read, and another app', async () => {
+    for (const call of [{ ...click(), action: 'move' }, { tool: 'system_ui_point', app: 'Google Chrome', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 }, { tool: 'system_ui_type', app: 'Google Chrome', text: '5000', effect: 'read_only' }] as SystemCall[]) expect((await page().prepare(call)).risk, JSON.stringify(call)).toBe('browser');
+    expect((await page({ blind: false }).prepare({ ...click(), effect: 'read_only' } as SystemCall)).risk).toBe('money');
+    shown.words = 'Desk lamp £12.00';
+    expect((await page({ blind: false }).prepare({ ...click(), effect: 'read_only' } as SystemCall)).risk).toBe('browser');
+    // Said nothing of: an unnamed spot of a page may be anything.
+    expect((await page({ blind: false }).prepare(click())).risk).toBe('caution');
+    expect((await page({ app: 'GIMP' }).prepare(click('GIMP'))).risk).toBe('none');
+  });
 });

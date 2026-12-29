@@ -4,6 +4,7 @@
 // (bridgeRequests.ts). The helper and PowerShell are mocked here: the real click is CI's (appControlCoverage.test.ts).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { plainWindow, weighs } from './letGo';
 import { parseCall, pointerHere, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
@@ -31,7 +32,7 @@ function mac(answers: Record<string, object | ((e: Exec) => object)>) {
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       const a = e.file === SCREEN ? answers[e.args[0]] : undefined;
-      const said = typeof a === 'function' ? a(e) : a;
+      const said = e.file === UI && e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow() : typeof a === 'function' ? a(e) : a;
       if (e.file === SCREEN || e.file === UI) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...said })}\n`, stderr: '' };
       return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'Mail', pid: 702 }], windows: [] }), stderr: '' };
     },
@@ -209,7 +210,7 @@ describe('preparing it (screen.ts): the app under the pointer decides', () => {
         const d = data(e);
         const script = Buffer.from((e.input ?? '').split('\n')[0] ?? '', 'base64').toString('utf8');
         if (/\[FlScreen\]::Cursor\(\)/.test(script)) return { code: 0, stdout: JSON.stringify({ display: 1, x: 30, y: 40 }), stderr: '' };
-        if ('display' in d && !('action' in d)) return { code: 0, stdout: JSON.stringify({ pid: 4000, app: 'notepad', role: 'button', name: 'Save', area: false, secure: false }), stderr: '' };
+        if ('display' in d && !('action' in d)) return { code: 0, stdout: JSON.stringify({ pid: 4_999_999, app: 'notepad', role: 'button', name: 'Save', area: false, secure: false }), stderr: '' };
         if ('action' in d) return { code: 0, stdout: JSON.stringify({ ok: true }), stderr: '' };
         return { code: 0, stdout: '[]', stderr: '' };
       },
@@ -218,7 +219,7 @@ describe('preparing it (screen.ts): the app under the pointer decides', () => {
     expect(p.text).toBe('Right-click button “Save” in notepad under the pointer at (30, 40) on display 1');
     expect(p.target).toBe('app:notepad');
     await p.run(signal);
-    expect(data(runs.at(-1)!)).toMatchObject({ action: 'right_click', display: 1, x: 30, y: 40, expected: { pid: 4000, role: 'button', name: 'Save' } });
+    expect(data(runs.at(-1)!)).toMatchObject({ action: 'right_click', display: 1, x: 30, y: 40, expected: { pid: 4_999_999, role: 'button', name: 'Save' } });
   });
 });
 
@@ -276,7 +277,7 @@ describe('the approvals for a click at the pointer (bridgeRequests.ts)', () => {
   it('an ordinary app goes ahead in Do it as any click there would', async () => {
     const m = mac({ here: { display: 0, x: 3, y: 4 }, point: MAIL, pointer: { ok: true } });
     const a = approvals(m.sys, 'doit');
-    await expect(a.requests.call('chat-1', click(), signal)).resolves.toMatch(/^Done: Click button “Archive” in Mail under the pointer/);
+    await expect(a.requests.call('chat-1', click(), signal)).resolves.toMatch(/(?:^|\n\n)Done: Click button “Archive” in Mail under the pointer/);
     expect(a.cards().at(-1)).toMatchObject({ state: 'allowed', auto: 'Do it' });
   });
 

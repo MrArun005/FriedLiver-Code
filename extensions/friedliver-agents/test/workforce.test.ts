@@ -3,7 +3,7 @@
 // a sentence goes to the agent it names and to no other, similar names included; "Hey Pilot, stop" stops only Pilot;
 // and on the Demo agent two named agents work at the same time, each in its own folder, and both finish.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -643,5 +643,54 @@ describe('the desktop lock across FriedLiver windows (a lock file)', () => {
     await expect(first).rejects.toThrow('Stopped by the person.');
     await expect(second).resolves.toBe('Forge went');
     await other.exited;
+  });
+
+  it('on Windows, a lock that is just being taken away is waited for; a folder that never lets one be made is an error', async () => {
+    const refuse = (code: string) => Object.assign(new Error(`${code}: operation not permitted`), { code });
+    const file = lockFile();
+    let refusals = 3;
+    const create = async (f: string, words: string) => {
+      if (refusals-- > 0) throw refuse('EPERM');
+      writeFileSync(f, words, { flag: 'wx' });
+    };
+    let kept = 2;
+    const remove = async (f: string) => {
+      if (kept-- > 0) throw refuse('EBUSY');
+      rmSync(f);
+    };
+    const go = await new MachineLock({ file, pollMs: 5, platform: 'win32', create, remove }).acquire('Pilot', never);
+    expect(refusals).toBe(-1);
+    await go();
+    expect(existsSync(file)).toBe(false);
+    const never_ = async () => Promise.reject(refuse('EPERM'));
+    await expect(new MachineLock({ file, pollMs: 5, staleMs: 60, platform: 'win32', create: never_ }).acquire('Pilot', never)).rejects.toThrow('EPERM');
+    // Elsewhere the same words mean what they say.
+    await expect(new MachineLock({ file, pollMs: 5, platform: 'linux', create: never_ }).acquire('Pilot', never)).rejects.toThrow('EPERM');
+  });
+
+  it('a heartbeat on its way when the lock is let go of never writes over the next holder; a lock left blank is taken away', async () => {
+    const file = lockFile();
+    const at = { file, pollMs: 1, beatMs: 1, staleMs: 400, alive: () => true };
+    let inside = 0;
+    let most = 0;
+    let wrong = 0;
+    await Promise.all(
+      [1, 2, 3].map(async (pid) => {
+        const lock = new MachineLock({ ...at, pid });
+        for (let n = 0; n < 40; n++) {
+          const go = await lock.acquire(`w${pid}`, never);
+          most = Math.max(most, ++inside);
+          await new Promise((r) => setTimeout(r, 3));
+          const says = await lock.read();
+          if (says && says.pid !== pid) wrong++;
+          inside--;
+          await go();
+        }
+      }),
+    );
+    expect({ most, wrong }).toEqual({ most: 1, wrong: 0 });
+    writeFileSync(file, '');
+    await (await new MachineLock({ file, pollMs: 5, staleMs: 60 }).acquire('Pilot', never))();
+    expect(existsSync(file)).toBe(false);
   });
 });

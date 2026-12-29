@@ -7,6 +7,7 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
+import { effectOf, type Effect } from '../shared/stepPolicy';
 import { SETTING_NAMES, type SettingName, SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
@@ -47,8 +48,8 @@ export type BridgeCall =
   /** Verified progress of the chat's task (model.ts Checkpoint), or `clear` for a new goal. Kept here; never asks. */
   | { tool: 'task_checkpoint'; done: string; evidence: string }
   | { tool: 'task_checkpoint'; clear: true }
-  | { tool: 'browser_open'; url: string }
-  | { tool: 'browser_click'; selector?: string; text?: string }
+  | { tool: 'browser_open'; url: string; effect?: Effect }
+  | { tool: 'browser_click'; selector?: string; text?: string; effect?: Effect }
   | { tool: 'browser_type'; selector: string; text: string }
   | { tool: 'browser_snapshot'; elements?: boolean; budget?: number; full?: boolean }
   | { tool: 'browser_screenshot'; selector?: string; maxWidth?: number }
@@ -61,23 +62,23 @@ export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string; in?: string }
   /** `search`: typed into that page's own search box. FriedLiver's own (host/quickTask.ts): parseCall never passes it on. */
-  | { tool: 'system_open'; url: string; in?: string; search?: string }
+  | { tool: 'system_open'; url: string; in?: string; search?: string; effect?: Effect }
   | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
-  | { tool: 'system_shortcut'; name: string }
+  | { tool: 'system_shortcut'; name: string; effect?: Effect }
   | { tool: 'system_clipboard_write'; text: string }
   | { tool: 'system_notify'; title: string; body: string }
   | { tool: 'system_volume'; action: 'get' | 'up' | 'down' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
   /** `crop`: a closer look at a part of the window (pixels of its whole screenshot), each pixel `zoom` × `zoom` (1–4, 2 by default). */
-  | { tool: 'system_screenshot_window'; window: number; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
+  | { tool: 'system_screenshot_window'; window?: number; app?: string; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
   /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
   | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean; ocr?: boolean }
   /** `observation`: the read (system.ts observationLine) the id is from; refused when that read is out of date. */
-  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus'; observation?: string }
-  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string; observation?: string }
-  | { tool: 'system_ui_keys'; app: string; keys: string }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus'; observation?: string; effect?: Effect }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string; observation?: string; effect?: Effect }
+  | { tool: 'system_ui_keys'; app: string; keys: string; effect?: Effect }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | { tool: 'system_window'; app: string; action: WindowAction }
   | FilesCall
@@ -166,9 +167,22 @@ function openArgs(a: Obj): Obj {
   return o;
 }
 
+/** The tools that act in an app: each says what its step does (shared/stepPolicy.ts). */
+const ACTS = new Set<unknown>(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_open', 'system_shortcut', 'browser_open', 'browser_click']);
+
 export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
   const a = args === undefined ? {} : args;
   if (!isObj(a)) return null;
+  if (ACTS.has(tool) && a.effect !== undefined) {
+    // Never a reason to refuse the call: a word that is none of them is unknown, which takes no suspicion away.
+    const { effect, ...rest } = a;
+    const call = parseCall(tool, rest);
+    return call && ({ ...call, effect: effectOf(effect) } as BridgeCall);
+  }
+  // No window has the id 0: beside an app's name it says that none is meant.
+  if (tool === 'system_screenshot_window' && a.window === 0 && a.app !== undefined) {
+    return parseCall(tool, Object.fromEntries(Object.entries(a).filter(([k]) => k !== 'window')));
+  }
   switch (tool) {
     case 'list_agents':
     case 'list_chats':
@@ -269,13 +283,15 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       if (a.action === 'set') return Number.isInteger(a.level) && (a.level as number) >= 0 && (a.level as number) <= 100 ? { tool, action: 'set', level: a.level as number } : null;
       return (a.action === 'get' || a.action === 'up' || a.action === 'down' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
     case 'system_screenshot_window': {
-      if (!windowId(a.window)) return null;
+      // A window by its id, or an app's front one by the app's name: exactly one of them.
+      if (a.window === undefined ? !name(a.app) : a.app !== undefined || !windowId(a.window)) return null;
+      const which = a.window === undefined ? { app: a.app as string } : { window: a.window as number };
       if (a.zoom !== undefined && (a.crop === undefined || !int(a.zoom, 1, 4))) return null;
-      if (a.crop === undefined) return { tool, window: a.window };
+      if (a.crop === undefined) return { tool, ...which };
       const c = a.crop;
       const px = (v: unknown, min: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= 20_000;
       if (!isObj(c) || !only(c, ['x', 'y', 'width', 'height']) || !px(c.x, 0) || !px(c.y, 0) || !px(c.width, 1) || !px(c.height, 1)) return null;
-      return { tool, window: a.window, crop: { x: c.x as number, y: c.y as number, width: c.width as number, height: c.height as number }, ...(a.zoom !== undefined ? { zoom: a.zoom as number } : {}) };
+      return { tool, ...which, crop: { x: c.x as number, y: c.y as number, width: c.width as number, height: c.height as number }, ...(a.zoom !== undefined ? { zoom: a.zoom as number } : {}) };
     }
     case 'system_ui_read':
       if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean') || (a.ocr !== undefined && typeof a.ocr !== 'boolean')) return null;
@@ -311,6 +327,11 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       if (!name(a.app) || !only(a, ['app', 'steps']) || !Array.isArray(a.steps) || a.steps.length < 1 || a.steps.length > PLAN_MAX) return null;
       const steps = a.steps.map(planStep);
       return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
+    }
+    // A plan of one step: weighed, shown and done as that.
+    case 'system_ui_save': {
+      const step = name(a.app) && only(a, ['app', 'path', 'keys', 'effect']) ? planStep({ do: 'save_as', path: a.path, ...(a.keys === undefined ? {} : { keys: a.keys }), effect: a.effect }) : null;
+      return step ? { tool: 'system_ui_plan', app: a.app as string, steps: [step] } : null;
     }
     case 'system_ui_annotate':
       return parseAnnotate(a, name);
@@ -355,22 +376,24 @@ export function encodeRequest(id: number, token: string, tool: BridgeCall['tool'
  * The pointer in an app's front window, at a pixel of its screenshot (top-left origin), and text typed as
  * keys there. `to` for a drag; `dx`/`dy` lines for a scroll (positive is right and down).
  */
-export type PointerCall =
+export type PointerCall = { effect?: Effect } & (
   | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number; hold?: HeldKey[] }
   /** A drawn stroke: down at the first point, through each (smoothed), up at the last; `x`, `y` are the first. */
   | { tool: 'system_ui_point'; app: string; action: 'path'; x: number; y: number; points: [number, number][]; hold?: HeldKey[] }
   | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number; hold?: HeldKey[] }
   | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number; hold?: HeldKey[] }
-  | { tool: 'system_ui_type'; app: string; text: string };
+  | { tool: 'system_ui_type'; app: string; text: string }
+);
 
 /**
  * The pointer anywhere on the desktop (docs/ACTION-COVERAGE.md): a pixel of one display's system_screen PNG. For the
  * Dock and the taskbar, menu bar extras and the tray, notifications, and a drag from one app into another.
  */
-export type ScreenPointerCall =
+export type ScreenPointerCall = { effect?: Effect } & (
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'drag'; x: number; y: number; toDisplay: number; toX: number; toY: number }
-  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number };
+  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number }
+);
 
 /** The clicks that may be done where the person's pointer is: never a move, a drag, a scroll, a stroke or held keys. */
 export const POINTER_HERE_ACTIONS = ['click', 'double_click', 'right_click'] as const;
@@ -428,8 +451,19 @@ const fieldText = (v: unknown, max: number): v is string => typeof v === 'string
 const plainText = (v: unknown, max = 200): v is string => fieldText(v, max) && !/[\n\r\t]/.test(v);
 
 /** One step of system_ui_plan, checked as the single tools check theirs; null for anything else. */
+/** Keys that may open a dialog to save: a letter held with a command key. Never Return, Delete or a letter alone, which do something by themselves. */
+const savesByKeys = (keys: string): boolean => {
+  const k = parseKeys(keys);
+  return !!k && /^[a-z]$/i.test(k.key) && k.mods.some((m) => m === 'cmd' || m === 'ctrl' || m === 'alt');
+};
+
 function planStep(raw: unknown): PlanStep | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  if ('effect' in raw && raw.effect !== undefined) {
+    const { effect, ...rest } = raw;
+    const step = planStep(rest);
+    return step && { ...step, effect: effectOf(effect) };
+  }
   const s = raw as Obj;
   let check: PlanCheck | undefined;
   if (s.expect !== undefined) {
@@ -441,9 +475,17 @@ function planStep(raw: unknown): PlanStep | null {
     if (!Object.keys(check).length) return null;
   }
   const withCheck = <T extends object>(step: T) => ({ ...step, ...(check ? { expect: check } : {}) });
+  // A control that is not there yet, by what it is instead of an id: found when the plan gets there.
+  if (/^(press|select|focus|set_value)$/.test(String(s.do)) && s.id === undefined && s.name !== undefined) {
+    if (!only(s, ['do', 'name', 'role', 'dialog', 'value', 'expect']) || !plainText(s.name) || !s.name.trim() || (s.role !== undefined && !plainText(s.role, 60)) || (s.dialog !== undefined && typeof s.dialog !== 'boolean')) return null;
+    const on = { name: s.name, ...(s.role ? { role: s.role } : {}), ...(s.dialog ? { dialog: true as const } : {}) };
+    if (s.do === 'set_value') return fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: '', on, value: s.value }) : null;
+    return s.value === undefined ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: '', on }) : null;
+  }
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && savesByKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
   if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;
   if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
   return null;
