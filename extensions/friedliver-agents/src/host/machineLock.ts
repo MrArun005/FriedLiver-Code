@@ -89,6 +89,7 @@ export class MachineLock {
   async acquire(name: string, signal: AbortSignal, onWait?: (holder: string) => void): Promise<() => Promise<void>> {
     const token = randomBytes(12).toString('hex');
     let told = '';
+    let refusedAt: number | undefined;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped while waiting for the screen.');
       const mine: MachineLockFile = { pid: this.pid, token, name, since: this.now(), beat: this.now() };
@@ -101,7 +102,12 @@ export class MachineLock {
         }
         return this.held(mine);
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        const code = (err as NodeJS.ErrnoException).code;
+        // Windows refuses the name for a moment while the file another window just let go of is still being deleted (CI
+        // 52521780656). For longer than that, it is a folder this window may not write to.
+        const going = (code === 'EPERM' || code === 'EACCES') && Date.now() - (refusedAt ??= Date.now()) < 2000;
+        if (code !== 'EEXIST' && !going) throw err;
+        if (code === 'EEXIST') refusedAt = undefined;
       }
       const other = await this.read();
       if (other && this.stale(other)) await this.takeStale(other);
