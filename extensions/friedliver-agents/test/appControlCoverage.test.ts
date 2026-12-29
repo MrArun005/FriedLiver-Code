@@ -7,8 +7,9 @@
 // Each task is reported works, card only or fails with its seconds (table in the log, JSON and a desktop video in
 // FRIEDLIVER_COVERAGE_DIR, uploaded by ci.yml as app-control-coverage-*). "works" means it was done on the desktop and
 // its effect read back; "card only" means only the approval card's words and risk were checked and nothing was done
-// (coverageRows.ts); every row lists the cards it showed and never did. A task that fails is reported, not fatal:
-// this suite measures coverage. A broken safety rule is fatal: an error starting "SAFETY" fails the run.
+// (coverageRows.ts); every row lists the cards it showed and never did. A task that fails is
+// reported and fails the run (until 2026-12-23 it was only reported: 15 of 43 failed on Windows in a green step). An
+// error starting "SAFETY" is a broken safety rule.
 //
 // Gated by FRIEDLIVER_COVERAGE (ci.yml's coverage step). Only files in a fresh temp folder are touched; what a task
 // opens is closed; dark mode is put back.
@@ -22,7 +23,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
@@ -713,8 +714,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     writeFileSync(path.join(OUT, `app-control-coverage-${OS_SLUG}.json`), JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), tasks: results }, null, 2));
   });
 
+  /** Every task there is for this system, tried or not. */
+  const declared: string[] = [];
   function task(group: string, name: string, run: (a: Agent) => Promise<string | void>, close: string[] = [], after?: () => unknown) {
     if (PICK && !PICK.test(`${group} ${name}`)) return it.skip(name, () => {});
+    declared.push(name);
     if (LINUX && !LINUX_TASKS.has(name)) {
       if (!ON) return it.skip(name, () => {});
       // Reported, not hidden: the row says it was not tried on Linux and why.
@@ -723,6 +727,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       return it.skip(`${name} (${why})`, () => {});
     }
     it(name, async (ctx) => {
+      // On CI what could not run is no pass.
+      if (skipAll && process.env.CI) throw new Error(skipAll);
       if (skipAll) ctx.skip();
       const a = new Agent(sys, name);
       const t = performance.now();
@@ -733,13 +739,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         failed = true;
-        if (msg.startsWith('SAFETY')) {
-          note = msg.slice(0, 200);
-          throw err;
-        }
-        note = msg.split('\n')[0].slice(0, 200);
+        note = msg.startsWith('SAFETY') ? msg.slice(0, 200) : msg.split('\n')[0].slice(0, 200);
         a.log(`fails: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
         a.log(`on screen when it failed:\n${windowsNow().slice(0, 6000)}`);
+        throw err;
       } finally {
         // A task that only checked cards is "card only", never "works" (coverageRows.ts).
         const result = rowResult({ failed, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
@@ -2013,4 +2016,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }
     safe(/password field/.test(refused), `a password box under a screen point was not refused (${refused || 'it was asked'})`);
   }, [BROWSER_PROC]);
+
+  // Last: every task of this system is in the report, tried, and none failed. A task lost on the way is no pass.
+  it.skipIf(!!PICK)('every task was tried and none failed', () => {
+    expect(results.map((r) => r.task).sort()).toEqual([...declared].sort());
+    expect(results.filter((r) => r.result === 'fails').map((r) => `${r.task}: ${r.note}`)).toEqual([]);
+    if (LINUX) expect(results.filter((r) => r.result !== 'skipped').map((r) => r.task).sort()).toEqual([...LINUX_TASKS].sort());
+  });
 });

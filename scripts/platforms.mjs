@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 // Which platforms a build or a release covers, for .github/workflows/build.yml and release.yml.
-// Each platform (Windows, Linux, Mac) can be released on its own, as soon as its own CI is green.
+// A release may hold only some platforms; what must have passed first is release-gate.mjs's.
 //
 //   PLATFORMS=mac,linux node scripts/platforms.mjs plan    # build.yml: the build matrix and the per-OS jobs
-//   PLATFORMS=mac,linux SHA=<main commit> node scripts/platforms.mjs gate
-//                                                           # release.yml: CI's jobs for those platforms passed on it
 //   TAG=v1.142.0-28 RUNNERS='["windows-latest","macos-latest"]' node scripts/platforms.mjs release-check
 //                                                           # release-check.yml: the runners with files in that release
 //
@@ -17,8 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { ROOT_DIR, fail } from './lib.mjs';
 
 /**
- * Every platform FriedLiver ships, in build order. `build`: build.yml's matrix entry. `ci`: the jobs of ci.yml's run
- * on main that test this platform. `assets`: the release files of this platform (the updaters and release-check.yml
+ * Every platform FriedLiver ships, in build order. `build`: build.yml's matrix entry.  `assets`: the release files of this platform (the updaters and release-check.yml
  * look for these names too).
  */
 export const PLATFORMS = {
@@ -26,14 +23,12 @@ export const PLATFORMS = {
 		label: 'Windows',
 		build: { os: 'windows-latest', target: 'win32-x64', artifact: 'friedliver-fork-windows-x64' },
 		probe: 'windows-latest',
-		ci: ['test (windows-latest)', 'extensions-windows'],
 		assets: [/^FriedLiverUserSetup-x64-.+\.exe$/, /^friedliver-fork-windows-x64\.zip$/],
 	},
 	mac: {
 		label: 'Mac',
 		build: { os: 'macos-latest', target: 'darwin-arm64', artifact: 'friedliver-fork-macos-arm64' },
 		probe: 'macos-latest',
-		ci: ['test (macos-latest)'],
 		assets: [/^FriedLiver-darwin-arm64-.+\.dmg$/, /^friedliver-fork-macos-arm64\.zip$/],
 	},
 	linux: {
@@ -42,13 +37,9 @@ export const PLATFORMS = {
 		// ("Can't use an undefined value as a HASH reference at Dpkg/Shlibs/SymbolFile.pm"). Lift when upstream's copy works there.
 		build: { os: 'ubuntu-24.04', target: 'linux-x64', artifact: 'friedliver-fork-linux-x64' },
 		probe: null,
-		ci: ['test (ubuntu-latest)'],
 		assets: [/^friedliver_.+_amd64\.deb$/, /^friedliver-fork-linux-x64\.tar\.gz$/],
 	},
 };
-
-/** CI jobs every platform needs: the Agents extension's typecheck, tests and VSIX, on Linux. */
-export const SHARED_CI_JOBS = ['extensions'];
 
 export const ALL = Object.keys(PLATFORMS);
 
@@ -77,29 +68,6 @@ export function buildPlan(platforms) {
 		all: ALL.every((p) => platforms.includes(p)),
 		...Object.fromEntries(ALL.map((p) => [p, platforms.includes(p)])),
 	};
-}
-
-/** The CI jobs that must have passed on the commit for these platforms. */
-export function requiredCiJobs(platforms) {
-	return [...platforms.flatMap((p) => PLATFORMS[p].ci), ...SHARED_CI_JOBS];
-}
-
-/**
- * Whether CI passed for these platforms: some run of the commit (newest first, as `gh run list` gives them) has
- * every required job concluded "success". Other jobs may still run or have failed. `detail` says, for the newest run,
- * where each required job stands.
- */
-export function ciVerdict(runs, required) {
-	const state = (run, name) => {
-		const job = (run.jobs ?? []).find((j) => j.name === name);
-		return job ? job.conclusion || job.status || 'unknown' : 'missing';
-	};
-	const passed = runs.find((run) => required.every((name) => state(run, name) === 'success'));
-	if (passed) {
-		return { ok: true, run: passed.databaseId, detail: required.map((n) => `${n}: success`).join(', ') };
-	}
-	const newest = runs[0];
-	return { ok: false, run: newest?.databaseId ?? null, detail: newest ? required.map((n) => `${n}: ${state(newest, n)}`).join(', ') : 'no CI run' };
 }
 
 /** "Mac and Linux", "Windows, Mac and Linux". */
@@ -167,10 +135,10 @@ function gh(args) {
 	return r.stdout.trim();
 }
 
-/** PLATFORMS; build.yml's callers without one (a pushed tag, a manual run) build all. Release must name them. */
-function chosen({ required = false } = {}) {
+/** PLATFORMS; without one (a pushed tag, a manual run) all are built. */
+function chosen() {
 	try {
-		return parsePlatforms(required ? process.env.PLATFORMS : process.env.PLATFORMS || ALL.join(','));
+		return parsePlatforms(process.env.PLATFORMS || ALL.join(','));
 	} catch (err) {
 		console.log(`::error::${err.message}`);
 		return process.exit(1);
@@ -181,33 +149,6 @@ function chosen({ required = false } = {}) {
 function plan() {
 	const p = buildPlan(chosen());
 	output({ ...p, include: JSON.stringify(p.include), probe: JSON.stringify(p.probe) });
-}
-
-/** release.yml: refuses unless CI's jobs for the chosen platforms passed on SHA on main (or the owner overrode it). */
-function gate() {
-	const platforms = chosen({ required: true });
-	const sha = process.env.SHA || '';
-	if (!/^[0-9a-f]{40}$/.test(sha)) {
-		fail(`not a commit: ${JSON.stringify(sha)}`);
-	}
-	const required = requiredCiJobs(platforms);
-	// Any CI run of this commit on main counts, the push one or one started by hand: a run started by hand cancels the
-	// push run (one CI per ref at a time), and its jobs' green is as real.
-	const runs = JSON.parse(gh(['run', 'list', '--workflow', 'ci.yml', '--commit', sha, '--branch', 'main', '--limit', '20', '--json', 'databaseId,status,conclusion']));
-	for (const run of runs) {
-		run.jobs = JSON.parse(gh(['run', 'view', String(run.databaseId), '--json', 'jobs'])).jobs;
-	}
-	const verdict = ciVerdict(runs, required);
-	console.log(`CI on ${sha} for ${platforms.join(', ')} (run ${verdict.run ?? 'none'}): ${verdict.detail}`);
-	if (!verdict.ok) {
-		const override = (process.env.CI_OVERRIDE || '').trim();
-		if (!override) {
-			console.log(`::error::CI on main (${sha}) is not green for ${platforms.join(', ')}: ${verdict.detail}. Wait for it or fix main, then run Release again.`);
-			process.exit(1);
-		}
-		console.log(`::warning::CI on main (${sha}) is not green for ${platforms.join(', ')}; releasing anyway on the owner's word: ${override}`);
-	}
-	output({ platforms: platforms.join(','), ...Object.fromEntries(ALL.map((p) => [p, platforms.includes(p)])) });
 }
 
 /** release-check.yml's plan job: the runners (RUNNERS, a JSON list) that have something to test in TAG. */
@@ -247,11 +188,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 	const command = process.argv[2];
 	if (command === 'plan') {
 		plan();
-	} else if (command === 'gate') {
-		gate();
 	} else if (command === 'release-check') {
 		releaseCheck();
 	} else {
-		fail('usage: node scripts/platforms.mjs plan|gate|release-check');
+		fail('usage: node scripts/platforms.mjs plan|release-check');
 	}
 }

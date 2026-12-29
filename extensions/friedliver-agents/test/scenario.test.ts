@@ -1918,7 +1918,8 @@ export default function App() {
     // The end states, step by step.
     const failed = results.filter((r) => r.result === 'failed');
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
-    for (const r of results.filter((x) => x.result === 'blocked')) console.log(`::warning title=Scenario step blocked by the network::${r.step}: ${r.note}`);
+    // A step the network kept from being done was not tested: no pass.
+    expect(results.filter((x) => x.result === 'blocked').map((r) => `${r.step}: ${r.note}`), 'steps blocked by the network').toEqual([]);
   }, 50 * 60_000);
 
   it.runIf(LIVE)('a live model plans every step: it hears each request, acts through FriedLiver, and the person refuses paying', async () => {
