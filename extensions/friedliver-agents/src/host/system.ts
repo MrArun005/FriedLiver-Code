@@ -47,8 +47,10 @@ import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
+import { planFiles, planTable, type FilesDeps } from './files';
 import { realPath } from './paths';
 import { userSetting, type InspectedSetting } from './settings';
+import { NO_SEARCH_BOX } from '../shared/siteSearch';
 import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns, type SayRun } from '../shared/say';
@@ -102,6 +104,8 @@ export const LINUX_BIN = {
   xclip: '/usr/bin/xclip',
   notify: '/usr/bin/notify-send',
   import: '/usr/bin/import',
+  /** PulseAudio's, which PipeWire answers too. */
+  pactl: '/usr/bin/pactl',
 } as const;
 
 /** The .desktop folders apps are installed in: the XDG data folders' applications, the user's own first. */
@@ -185,7 +189,8 @@ JSON.stringify({ files, more: !files.length && types.some((t) => /file-url|filen
 app.displayNotification(String(d.body), { withTitle: String(d.title) }); 'ok';`,
   volume: `const app = Application.currentApplication(); app.includeStandardAdditions = true;
 if (d.action === 'set') app.setVolume(null, { outputVolume: Number(d.level) });
-if (d.action === 'mute' || d.action === 'unmute') app.setVolume(null, { outputMuted: d.action === 'mute' });
+if (d.action === 'up' || d.action === 'down') { const now = app.getVolumeSettings().outputVolume; app.setVolume(null, { outputVolume: Math.max(0, Math.min(100, now + (d.action === 'up' ? 10 : -10))) }); }
+if (d.action === 'mute' || d.action === 'unmute' || d.action === 'up') app.setVolume(null, { outputMuted: d.action === 'mute' });
 const s = app.getVolumeSettings(); JSON.stringify({ level: s.outputVolume, muted: s.outputMuted });`,
 };
 
@@ -225,8 +230,22 @@ public static class FlAudio {
     IAudioEndpointVolume v = null; var id = typeof(IAudioEndpointVolume).GUID;
     Marshal.ThrowExceptionForHR(dev.Activate(ref id, 23, 0, out v)); return v;
   }
-  public static float Level { get { float v = -1; Marshal.ThrowExceptionForHR(Vol().GetMasterVolumeLevelScalar(out v)); return v; } set { Marshal.ThrowExceptionForHR(Vol().SetMasterVolumeLevelScalar(value, Guid.Empty)); } }
-  public static bool Muted { get { bool m; Marshal.ThrowExceptionForHR(Vol().GetMute(out m)); return m; } set { Marshal.ThrowExceptionForHR(Vol().SetMute(value, Guid.Empty)); } }
+  /// One change (or none, "get") and what the volume is then. Methods, not properties: PowerShell takes a property that
+  /// throws as empty, and a computer with no sound output answered "Volume 0".
+  public static string Do(string action, int level) {
+    IAudioEndpointVolume v;
+    try { v = Vol(); } catch (COMException x) { return x.ErrorCode == unchecked((int)0x80070490) ? "none" : "error " + x.Message; }
+    float now; bool muted;
+    Marshal.ThrowExceptionForHR(v.GetMasterVolumeLevelScalar(out now));
+    if (action == "set") now = level / 100f;
+    if (action == "up") now = Math.Min(1f, now + 0.1f);
+    if (action == "down") now = Math.Max(0f, now - 0.1f);
+    if (action == "set" || action == "up" || action == "down") Marshal.ThrowExceptionForHR(v.SetMasterVolumeLevelScalar(now, Guid.Empty));
+    if (action == "mute" || action == "unmute" || action == "up") Marshal.ThrowExceptionForHR(v.SetMute(action == "mute", Guid.Empty));
+    Marshal.ThrowExceptionForHR(v.GetMasterVolumeLevelScalar(out now));
+    Marshal.ThrowExceptionForHR(v.GetMute(out muted));
+    return "{\"level\":" + (int)Math.Round(now * 100) + ",\"muted\":" + (muted ? "true" : "false") + "}";
+  }
 }
 '@
 `;
@@ -392,7 +411,7 @@ public static class FlUi {
     // The app's dialog in front (Save As, Open, a window it owns, a file picker a shell process draws for it): its window.
     if (fg != IntPtr.Zero && fgPid != (uint)pid && OwnedBy(fg, pid)) { var d = FromHandle(fg); if (d != null) return d; }
     IntPtr main = IntPtr.Zero;
-    try { main = Process.GetProcessById(pid).MainWindowHandle; } catch (Exception) { }
+    main = MainOf(pid);
     // A main window that a modal dialog disables: the dialog is where its keys and typing go (Save As behind FriedLiver).
     if (main != IntPtr.Zero) { var modal = Modal(main); if (modal != IntPtr.Zero) { var d = FromHandle(modal); if (d != null) return d; } }
     if (main != IntPtr.Zero) foreach (AutomationElement w in found) if (Handle(w) == main) return w;
@@ -473,8 +492,71 @@ public static class FlUi {
     return list;
   }
 
+  /// The process's main window; for Explorer, whose main window Windows says is the taskbar, a folder window when one is open.
+  static IntPtr MainOf(int pid) {
+    IntPtr h = IntPtr.Zero;
+    try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+    if (h != IntPtr.Zero && ShellFrames.Contains(ClassOf(h))) foreach (var w in TopWindows(pid)) if (ClassOf(w) == "CabinetWClass") return w;
+    return h;
+  }
+
   static AutomationElement FromHandle(IntPtr h) { if (h == IntPtr.Zero) return null; try { return AutomationElement.FromHandle(h); } catch (Exception) { return null; } }
 
+  delegate bool EachWindow(IntPtr h, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr data);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p, uint flags, StringBuilder name, ref int size);
+  static string TextOf(IntPtr h) { var b = new StringBuilder(1024); GetWindowText(h, b, b.Capacity); return b.ToString(); }
+  static string NameOf(uint pid) {
+    var p = OpenProcess(0x1000, false, pid);
+    if (p != IntPtr.Zero) {
+      try {
+        var b = new StringBuilder(1024); int n = b.Capacity;
+        if (QueryFullProcessImageName(p, 0, b, ref n)) {
+          var file = b.ToString(); file = file.Substring(file.LastIndexOf((char)92) + 1);
+          return file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? file.Substring(0, file.Length - 4) : file;
+        }
+      } finally { CloseHandle(p); }
+    }
+    try { using (var q = Process.GetProcessById((int)pid)) return q.ProcessName; } catch (Exception) { return ""; }
+  }
+  /// The apps with a window, as the system names their processes (the first shown window with no owner is an app's main one), in
+  /// one pass over the windows: asking for the processes makes that pass again for every process, 0.2 s before each step.
+  /// File Explorer's windows belong to the shell's own process, whose main window is the desktop: the front folder
+  /// window's title is given for it, or "open File Explorer" is never seen to have opened one.
+  public static string Running() {
+    var main = new Dictionary<uint, IntPtr>();
+    var folder = new Dictionary<uint, IntPtr>();
+    EnumWindows(delegate(IntPtr h, IntPtr data) {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (!main.ContainsKey(p)) main[p] = h;
+      if (!folder.ContainsKey(p) && ClassOf(h) == "CabinetWClass") folder[p] = h;
+      return true;
+    }, IntPtr.Zero);
+    var list = new List<Dictionary<string, object>>();
+    foreach (var m in main) {
+      var name = NameOf(m.Key);
+      if (name == "") continue;
+      IntPtr f; bool isFolder = folder.TryGetValue(m.Key, out f);
+      list.Add(new Dictionary<string, object> { { "id", (int)m.Key }, { "name", name }, { "title", TextOf(isFolder ? f : m.Value) } });
+    }
+    list.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b) {
+      int c = string.Compare((string)a["name"], (string)b["name"], StringComparison.OrdinalIgnoreCase);
+      return c != 0 ? c : ((int)a["id"]).CompareTo((int)b["id"]);
+    });
+    var o = new StringBuilder(); Val(o, list); return o.ToString();
+  }
+  static AutomationElement FolderWindow(int pid) {
+    foreach (var h in TopWindows(pid)) if (ClassOf(h) == "CabinetWClass") { var w = FromHandle(h); if (w != null) return w; }
+    return null;
+  }
+  /// Brings the app's window forward after FriedLiver opened it: started by the helper, it may come up behind.
+  public static string PtFront(int pid) {
+    try { var w = FolderWindow(pid) ?? Window(pid); return w == null ? Answer("error", "nowindow") : Answer("ok", Front(Handle(w))); } catch (Exception x) { return Failed(x); }
+  }
   static string ClassOf(IntPtr h) { var b = new StringBuilder(128); GetClassName(h, b, b.Capacity); return b.ToString(); }
 
   /// A pop-up window: a menu (#32768), a tooltip, or a caption-less pop-up that another window owns or that floats as a
@@ -970,6 +1052,9 @@ public static class FlUi {
     return f != null && chain.Contains(Handle(f));
   }
 
+  /// Whether the window itself has the front already: nothing then moves, so only the last click is given a moment.
+  static bool Ahead(IntPtr h) { return h != IntPtr.Zero && !IsIconic(h) && GetForegroundWindow() == h; }
+
   /// Brings the app's window to the front; true when it is there, or a dialog it waits on is (keys and typing go there).
   static bool Front(IntPtr h) {
     if (h == IntPtr.Zero || !IsWindow(h)) return false;
@@ -1071,16 +1156,76 @@ public static class FlUi {
       } else if (action == "set") {
         // A Win32 text box first through its own messages: Value's WM_SETTEXT changes what it shows but not always
         // what its dialog acts on (Save As kept the old file name, and offered to replace that file).
+        // A drop-down is not typed into: its choice of that name is chosen (a web page's list takes SetValue and stays
+        // as it was).
+        bool drop = e.Current.ControlType == ControlType.ComboBox;
+        string choices = null;
+        if (drop && Choose(e, value ?? "", false, out choices)) return Answer("ok", true);
         if (!ReplaceText(e, value ?? "", background)) {
-          if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+          if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) {
+            if (drop && Choose(e, value ?? "", true, out choices)) return Answer("ok", true);
+            return Answer("error", drop && choices != null ? "it has no choice of that name. Its choices: " + choices : "that control does not take this action");
+          }
           if (!background) { try { e.SetFocus(); } catch (Exception) { } }
+          string held = drop ? ((ValuePattern)p).Current.Value : null;
           ((ValuePattern)p).SetValue(value ?? "");
+          if (drop) {
+            System.Threading.Thread.Sleep(100);
+            // One that can be typed in too took it, perhaps written its own way; a list only is still as it was.
+            if (!Chosen(e, value ?? "") && ((ValuePattern)p).Current.Value == held) {
+              if (Choose(e, value ?? "", true, out choices)) return Answer("ok", true);
+              if (choices != null) return Answer("error", "it has no choice of that name. Its choices: " + choices);
+            }
+          }
         }
       } else {
         return Answer("error", "not an action FriedLiver takes");
       }
       return Answer("ok", true);
     } catch (Exception x) { return invoked && x is ElementNotAvailableException ? Answer("error", "noreply") : Failed(x); }
+  }
+
+  static bool Chosen(AutomationElement box, string value) {
+    object p;
+    try { if (box.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return string.Equals((((ValuePattern)p).Current.Value ?? "").Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase); } catch (Exception) { }
+    try {
+      if (box.TryGetCurrentPattern(SelectionPattern.Pattern, out p)) foreach (var s in ((SelectionPattern)p).Current.GetSelection()) if (string.Equals((s.Current.Name ?? "").Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+    } catch (Exception) { }
+    return false;
+  }
+
+  /// Chooses the item of exactly that name (case aside) in a drop-down, and says whether the drop-down then shows it.
+  /// "open": the list is opened first, for one that has its items only then, and closed again. "choices": the names
+  /// there are when none is that one.
+  static bool Choose(AutomationElement box, string value, bool open, out string choices) {
+    choices = null;
+    object p;
+    if (value.Trim().Length == 0) return false;
+    if (Chosen(box, value)) return true;
+    ExpandCollapsePattern list = null;
+    try { if (open && box.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) { list = (ExpandCollapsePattern)p; list.Expand(); System.Threading.Thread.Sleep(250); } } catch (Exception) { list = null; }
+    bool done = false;
+    try {
+      var names = new List<string>();
+      AutomationElement pick = null;
+      foreach (AutomationElement item in box.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))) {
+        var n = (item.Current.Name ?? "").Trim();
+        if (pick == null && string.Equals(n, value.Trim(), StringComparison.OrdinalIgnoreCase)) pick = item;
+        if (n.Length > 0 && names.Count < 30) names.Add(Short(n, 60));
+      }
+      if (pick != null) {
+        for (int way = 0; way < 2 && !done; way++) {
+          try {
+            if (way == 0 && pick.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+            else if (way == 1 && open && pick.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+            else continue;
+          } catch (Exception) { continue; }
+          for (int i = 0; i < 5 && !done; i++) { System.Threading.Thread.Sleep(60); done = Chosen(box, value); }
+        }
+      } else if (names.Count > 0) choices = string.Join(", ", names.ToArray());
+    } catch (Exception) { }
+    try { if (list != null && list.Current.ExpandCollapseState != ExpandCollapseState.Collapsed) list.Collapse(); } catch (Exception) { }
+    return done;
   }
 
   /// The file name typed into a Save dialog's "File name", saved exactly as asked: Notepad (and others) add ".txt" to
@@ -1337,7 +1482,8 @@ public static class FlUi {
     keyHook = (code, w, l) => {
       if (code >= 0 && ((int)w == 0x100 || (int)w == 0x104)) {
         var k = (KeyHook)Marshal.PtrToStructure(l, typeof(KeyHook));
-        if (k.Extra.ToInt64() != Mark) {
+        // UI Automation's own SetFocus sends itself a hot key first (0xB9, on no keyboard, sent by a program): never the person.
+        if (k.Extra.ToInt64() != Mark && !(k.Vk == 0xB9 && (k.Flags & 0x10) != 0)) {
           bool mine = OwnWindow(GetForegroundWindow());
           if (k.Vk == 0x1B) Say(mine ? "ownesc" : "esc"); else if (mine) Own(); else Saw();
         }
@@ -1411,7 +1557,7 @@ const PS_UI_POINTER_CS = String.raw`
   static IntPtr ShotWindow(int pid) {
     if (Pin != 0) return PinGone(pid) ? IntPtr.Zero : new IntPtr(Pin);
     IntPtr h = IntPtr.Zero;
-    try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+    h = MainOf(pid);
     // A Store app's window is ApplicationFrameHost's frame around it.
     if (h == IntPtr.Zero) { var f = Hosted(pid); if (f != null) h = Handle(f); }
     return h;
@@ -1503,10 +1649,22 @@ const PS_UI_POINTER_CS = String.raw`
     if (c.X != sx || c.Y != sy) { SetCursorPos(sx, sy); System.Threading.Thread.Sleep(10); GetCursorPos(out c); }
     return sent && c.X == sx && c.Y == sy;
   }
+  /// The person's own cursor, seen on its way as a hand moves it: about 0.2 s, slowing down at the end.
+  static bool GlideTo(int sx, int sy) {
+    PtXY c;
+    if (GetCursorPos(out c)) {
+      int fx = c.X, fy = c.Y;
+      for (int i = 1; i < 10; i++) {
+        double t = 1 - Math.Pow(1 - i / 10.0, 3);
+        MoveTo((int)(fx + (sx - fx) * t), (int)(fy + (sy - fy) * t));
+      }
+    }
+    return MoveTo(sx, sy);
+  }
   static bool Press(uint down, uint up) { bool ok = SendMouse(down, 0, 0, 0); System.Threading.Thread.Sleep(40); return SendMouse(up, 0, 0, 0) && ok; }
 
   static bool Mouse(string action, int sx, int sy, int ex, int ey, int dx, int dy) {
-    if (!MoveTo(sx, sy)) return false;
+    if (!GlideTo(sx, sy)) return false;
     System.Threading.Thread.Sleep(60);
     switch (action) {
       case "click": return Press(MLeftDown, MLeftUp);
@@ -1632,8 +1790,9 @@ const PS_UI_POINTER_CS = String.raw`
       PtRect r;
       var h = ShotWindow(pid);
       if (!Frame(h, out r)) return Answer("error", "nowindow");
+      bool ahead = Ahead(h);
       if (!Front(h)) return Answer("error", "background");
-      System.Threading.Thread.Sleep(150);
+      System.Threading.Thread.Sleep(ahead ? 40 : 150);
       // In front now: the window and the point are worked out again, as they are on screen.
       h = ShotWindow(pid);
       if (!Frame(h, out r)) return Answer("error", "nowindow");
@@ -1934,6 +2093,155 @@ const PS_UI_POINTER_CS = String.raw`
   /// Types into what has the keyboard in the app: through a Win32 text box's own messages when it is one (Insert), else
   /// as key events (Keyed). The answer has what the field held before and after (when it can be read), for FriedLiver
   /// to check the text arrived (typedCheck.ts), and "via": "message" or "keys".
+  /// Whether an address bar shows exactly this page (host and path, no scheme or "www."): never another site whose
+  /// address only mentions it, nor another page of the site left open from before.
+  static bool AtPage(string address, string page) { return string.Equals(PlainAddress(address), page, StringComparison.OrdinalIgnoreCase); }
+
+  /// Another page of the same site: the host is the same, the page is not.
+  static bool MovedOn(string address, string page) {
+    string a = PlainAddress(address);
+    return a != "" && string.Equals(a.Split('/')[0], page.Split('/')[0], StringComparison.OrdinalIgnoreCase) && !AtPage(address, page);
+  }
+
+  static string AddressIn(AutomationElement bar) {
+    try { return ((ValuePattern)bar.GetCurrentPattern(ValuePattern.Pattern)).Current.Value ?? ""; } catch (Exception) { return ""; }
+  }
+
+  /// The address bar redraws while a page finishes loading and can answer nothing for a moment: asked again before the
+  /// page counts as left. No key goes down meanwhile.
+  static bool StillAt(AutomationElement bar, string page) {
+    for (int n = 0; n < 12; n++) {
+      string a = AddressIn(bar);
+      if (AtPage(a, page)) return true;
+      if (a != "") return false;
+      System.Threading.Thread.Sleep(25);
+    }
+    return false;
+  }
+
+  static string PlainAddress(string address) {
+    string a = (address ?? "").Trim();
+    int scheme = a.IndexOf("://", StringComparison.Ordinal);
+    if (scheme >= 0) a = a.Substring(scheme + 3);
+    if (a.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) a = a.Substring(4);
+    int end = a.IndexOfAny(new char[] { '?', '#' });
+    if (end >= 0) a = a.Substring(0, end);
+    return a.TrimEnd('/');
+  }
+
+  /// Moves the person's own cursor to where the next step acts, as a hand would. Nothing is pressed.
+  public static string PtHand(int x, int y) {
+    try { Aware(); return Answer("ok", GlideTo(x, y)); } catch (Exception e) { return Failed(e); }
+  }
+
+  /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
+  /// person's own cursor to the page's search box, clicks once, types, presses Enter. Nothing is read back between: each
+  /// key goes down only while this app is in front, and never into a password field.
+  public static string PtSearch(string among, string site, string text, int waitMs) {
+    try {
+      Aware();
+      if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(site)) return Answer("error", "nothing to type");
+      foreach (char ch in text) if (ch < (char)32 || ch == (char)127) return Answer("error", "not text FriedLiver types");
+      var kinds = new AndCondition(
+        new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)),
+        new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+      var clock = Stopwatch.StartNew();
+      // In front from the start: the person sees it, and Chrome lists a page slowly while another window covers it.
+      var pids = new List<int>();
+      foreach (var one in (among ?? "").Split(',')) { int n; if (int.TryParse(one, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) && n > 0) pids.Add(n); }
+      if (pids.Count == 0) return Answer("error", "nosearch");
+      var first = pids.Count == 1 ? Window(pids[0]) : null;
+      if (first != null) Front(Handle(first));
+      // Each look asks for all it needs at once: a page's controls answer one question at a time, slowly.
+      var all = new CacheRequest();
+      all.Add(AutomationElement.NameProperty); all.Add(AutomationElement.IsPasswordProperty); all.Add(ValuePattern.Pattern); all.Add(ValuePattern.ValueProperty);
+      // The page is up and shows no box (Wikipedia folds its into an icon in a narrow window): not waited out.
+      long arrived = -1;
+      for (int look = 0; clock.ElapsedMilliseconds < waitMs; look++) {
+        // Several browsers open: the page is in the one that came forward, or, every other look, in one of the others.
+        int pid = pids[0];
+        if (pids.Count > 1) {
+          uint ahead; GetWindowThreadProcessId(GetForegroundWindow(), out ahead);
+          pid = look % 2 == 0 && pids.Contains((int)ahead) ? (int)ahead : pids[look / 2 % pids.Count];
+        }
+        var window = Window(pid);
+        AutomationElement box = null, bar = null;
+        if (window != null) try {
+          AutomationElementCollection found0;
+          using (all.Activate()) found0 = window.FindAll(TreeScope.Descendants, kinds);
+          foreach (AutomationElement e in found0) {
+            string name = e.Cached.Name ?? "";
+            object v;
+            if (name.IndexOf("address", StringComparison.OrdinalIgnoreCase) >= 0) {
+              if (bar == null && e.TryGetCachedPattern(ValuePattern.Pattern, out v) && AtPage(((ValuePattern)v).Cached.Value, site)) bar = e;
+            } else if (box == null && name.IndexOf("search", StringComparison.OrdinalIgnoreCase) >= 0 && !e.Cached.IsPassword) box = e;
+          }
+          if (box != null && Secure(box)) box = null;
+        } catch (ElementNotAvailableException) { box = null; }
+        if (bar == null) arrived = -1;
+        else if (box == null) { if (arrived < 0) arrived = clock.ElapsedMilliseconds; else if (clock.ElapsedMilliseconds - arrived > 2000) return Answer("error", "nosearch"); }
+        else arrived = -1;
+        var f = bar != null && box != null ? FrameOf(box) : null;
+        // Only a box that stands still, on the page (below the address bar): one read while the page was being laid out
+        // was clicked where a tab was (a live run, 2026-12-28).
+        var top = f == null ? null : FrameOf(bar);
+        if (f != null) { System.Threading.Thread.Sleep(40); var again = FrameOf(box); if (again == null || again[0] != f[0] || again[1] != f[1] || again[2] != f[2] || again[3] != f[3]) f = null; }
+        if (f == null || top == null || f[1] < top[1] + top[3]) { System.Threading.Thread.Sleep(40); continue; }
+        long found = clock.ElapsedMilliseconds;
+        int looks = look + 1;
+        if (!Front(Handle(window))) return Answer("error", "background");
+        int x = f[0] + Math.Min(f[2] / 2, 120), y = f[1] + f[3] / 2;
+        int owner = OwnerAt(x, y);
+        // The window just brought forward may still be on its way over the one that was there.
+        for (int n = 0; owner != pid && n < 20; n++) { System.Threading.Thread.Sleep(25); owner = OwnerAt(x, y); }
+        if (owner != pid) return Answer("error", "covered", "by", ProcessName(owner));
+        if (!GlideTo(x, y) || !Ours(pid) || !Press(MLeftDown, MLeftUp)) return Answer("error", "moved");
+        // A busy page gives the box the keyboard a moment after the click. Never: nothing is typed, and the results
+        // address is opened instead (nosearch), while the page is still this one.
+        System.Threading.Thread.Sleep(60);
+        bool ready = false;
+        for (int n = 0; !ready && n < 25; n++) {
+          if (n > 0) System.Threading.Thread.Sleep(40);
+          if (!Ours(pid)) return Answer("error", "background");
+          try {
+            var now = FocusIn(pid);
+            if (now == null) continue;
+            if (Secure(now)) return Answer("error", "secure");
+            // The address bar has it from before the click: not the page's box.
+            ready = (now.Current.ControlType == ControlType.Edit || now.Current.ControlType == ControlType.ComboBox) && !Automation.Compare(now, bar);
+          } catch (ElementNotAvailableException) { }
+        }
+        if (!ready) return Answer("error", StillAt(bar, site) ? "nosearch" : "left");
+        foreach (char ch in text) {
+          // Still this app, and still this page: another tab brought forward would get the keys.
+          if (!Ours(pid)) return Answer("error", "background");
+          if (!StillAt(bar, site)) return Answer("error", "left", "at", PlainAddress(AddressIn(bar)).Split('/')[0]);
+          if (!TypeOne(ch)) return Answer("error", "the keys could not be sent");
+          System.Threading.Thread.Sleep(25);
+        }
+        System.Threading.Thread.Sleep(80);
+        if (!StillAt(bar, site)) return Answer("error", "left", "at", PlainAddress(AddressIn(bar)).Split('/')[0]);
+        if (!Ours(pid) || !TypeOne((char)10)) return Answer("error", "background");
+        // The results are seen, not supposed: another page of this very site, and its title once that has changed.
+        long entered = clock.ElapsedMilliseconds, moved = 0;
+        string shown = null;
+        while (clock.ElapsedMilliseconds - entered < 4000) {
+          if (MovedOn(AddressIn(bar), site)) {
+            if (moved == 0) moved = clock.ElapsedMilliseconds;
+            string t = "";
+            try { t = window.Current.Name ?? ""; } catch (Exception) { }
+            if (t != "" && (t.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0 || clock.ElapsedMilliseconds - moved > 1500)) { shown = t; break; }
+          }
+          // Enter did nothing (Google's page under its own "Choose Chrome" box): the results address is opened instead.
+          else if (clock.ElapsedMilliseconds - entered > 2000 && StillAt(bar, site)) return Answer("error", "nosearch");
+          System.Threading.Thread.Sleep(50);
+        }
+        return Answer("ok", true, "shown", shown, "looks", looks, "found", (int)found, "ms", (int)clock.ElapsedMilliseconds);
+      }
+      return Answer("error", "nosearch");
+    } catch (Exception x) { return Failed(x); }
+  }
+
   public static string PtType(int pid, string text) {
     Sent = 0;
     try {
@@ -1944,8 +2252,9 @@ const PS_UI_POINTER_CS = String.raw`
       if (before != null && Secure(before)) return Answer("error", "secure");
       var window = Window(pid);
       if (window == null) return Answer("error", "nowindow");
+      bool ahead = Ahead(Handle(window));
       if (!Front(Handle(window))) return Answer("error", "background");
-      System.Threading.Thread.Sleep(200);
+      System.Threading.Thread.Sleep(ahead ? 40 : 200);
       // Checked again in front: the focus may be in a password field now.
       var now = FocusIn(pid);
       if (now != null && Secure(now)) return Answer("error", "secure");
@@ -1973,8 +2282,9 @@ const PS_UI_POINTER_CS = String.raw`
       if (string.IsNullOrEmpty(value) || value.IndexOf((char)10) >= 0 || value.IndexOf((char)13) >= 0) return Answer("error", "not text FriedLiver types");
       var window = Window(pid);
       if (window == null) return Answer("error", "nowindow");
+      bool ahead = Ahead(Handle(window));
       if (!Front(Handle(window))) return Answer("error", "background");
-      System.Threading.Thread.Sleep(150);
+      System.Threading.Thread.Sleep(ahead ? 40 : 150);
       var e = FocusIn(pid);
       if (e == null) return Answer("error", "notext");
       if (Secure(e)) return Answer("error", "secure");
@@ -2141,10 +2451,68 @@ foreach ($f in $frames) {
 const PS_START_APPS = String.raw`$all = @(Get-StartApps | Where-Object { $_.AppID -match '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$' } | ForEach-Object { @{ name = [string]$_.Name; id = [string]$_.AppID } })
 ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
 
+/** An app's Start Menu shortcut, a file or a folder, by literal path (no wildcards). */
+const PS_OPEN_PATH = String.raw`Invoke-Item -LiteralPath ([string]$d.path)`;
+/** A Store app by its AppID, through the shell. */
+const PS_OPEN_STORE_APP = String.raw`$id = [string]$d.id
+if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
+Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`;
+/** One file or folder to the Recycle Bin. A thing too big for it, or a disk without one, is never deleted for good unasked: Windows asks, or it is refused. */
+const PS_TRASH = String.raw`$file = [string]$d.path
+if (([IO.DriveInfo]([IO.Path]::GetPathRoot($file))).DriveType -ne 'Fixed') { throw 'that disk has no Recycle Bin' }
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class FlBin {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Op { public IntPtr Window; public uint Func; public string From; public string To; public ushort Flags; [MarshalAs(UnmanagedType.Bool)] public bool Aborted; public IntPtr Map; public string Title; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref Op op);
+  // FO_DELETE; FOF_ALLOWUNDO 0x40, FOF_NOCONFIRMATION 0x10, FOF_SILENT 0x4, FOF_NOERRORUI 0x400, FOF_WANTNUKEWARNING 0x4000
+  public static void Put(string file) {
+    var op = new Op(); op.Func = 3; op.From = file + "\0\0"; op.Flags = 0x4454;
+    int r = SHFileOperationW(ref op);
+    if (r != 0) throw new Exception("Windows refused it (" + r + ")");
+    if (op.Aborted) throw new Exception("it was stopped");
+  }
+}
+'@
+[FlBin]::Put($file)`;
+/** Dark mode or File Explorer's file extensions, told to the running apps, and what the computer holds afterwards. */
+const PS_SETTING = String.raw`if (-not ('FlSetting' -as [type])) {
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class FlSetting {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr r);
+  [DllImport("shell32.dll")] static extern void SHChangeNotify(int e, uint flags, IntPtr a, IntPtr b);
+  public static void Tell(string what) { IntPtr r; SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, what, 2, 100, out r); }
+  public static void Associations() { SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+}
+$off = if ([bool]$d.on) { 0 } else { 1 }
+if ([string]$d.name -eq 'dark_mode') {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+  if (-not (Test-Path $k)) { [void](New-Item -Path $k -Force) }
+  foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty -Path $k -Name $n -Value $off -Type DWord }
+  [FlSetting]::Tell('ImmersiveColorSet')
+  $now = (Get-ItemProperty -Path $k).AppsUseLightTheme -eq 0
+} else {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+  Set-ItemProperty -Path $k -Name 'HideFileExt' -Value $off -Type DWord
+  [FlSetting]::Associations()
+  [FlSetting]::Tell('ShellState')
+  $now = (Get-ItemProperty -Path $k).HideFileExt -eq 0
+}
+@{ on = [bool]$now } | ConvertTo-Json -Compress`;
+const PS_OPEN_URL = String.raw`Start-Process -FilePath ([string]$d.url)`;
+
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
   /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
-  running: PS_RUNNING,
+  running: String.raw`[FlUi]::Running()`,
+  /** A page in the person's browser: a PowerShell of its own took over 2 s to start on a tester's PC. */
+  openUrl: PS_OPEN_URL,
+  openPath: PS_OPEN_PATH,
+  openStoreApp: PS_OPEN_STORE_APP,
+  uiFront: pinned(String.raw`[FlUi]::PtFront([int]$d.pid)`),
   uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`, "($d.from -eq '-')"),
   uiDescribe: pinned(String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`),
   uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background, [string]$d.role, [string]$d.name)`)),
@@ -2155,11 +2523,22 @@ const UI_CALLS = {
   /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
   uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
+  uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y)`),
+  /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
+  uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([string]$d.pids, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** After typing as keys that read back wrong: the field's value put right, while it still holds what was read. */
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
   hosted: PS_HOSTED,
+  setting: PS_SETTING,
+  /** Its class is compiled on the first use, not when the host starts: most sessions never need it. */
+  volume: `if (-not ('FlAudio' -as [type])) {\n${PS_VOLUME_TYPE}}\n${String.raw`$v = [FlAudio]::Do([string]$d.action, [int]$d.level)
+if ($v -eq 'none') { throw 'This computer has no sound output.' }
+if ($v -like 'error*') { throw $v }
+$v`}`,
+  /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. Compiled on first use too. */
+  uiArrange: `if (-not ('FlWin' -as [type])) {\n${PS_WINDOW_TYPE}}\n${String.raw`[FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window)`}`,
 } as const;
 export type UiOp = keyof typeof UI_CALLS;
 
@@ -2212,16 +2591,15 @@ public static class FlFlash {
 }
 '@
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
-  /** A file, folder or Start Menu shortcut, by literal path (no wildcards). */
-  openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
+  openPath: PS_OPEN_PATH,
+  trash: PS_TRASH,
+  setting: PS_SETTING,
   /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
   startApps: PS_START_APPS,
   /** One of those by its AppID (checked here and before), as Start opens it. */
-  openStoreApp: String.raw`$id = [string]$d.id
-if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
-Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`,
+  openStoreApp: PS_OPEN_STORE_APP,
   /** An http(s) URL, checked before: the default browser. */
-  openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
+  openUrl: PS_OPEN_URL,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
   /** A file in exactly the app named (its Start Menu shortcut), the file quoted as one argument (a path holds no "). */
   openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
@@ -2246,14 +2624,12 @@ $t = $x.GetElementsByTagName('text')
 [void]$t.Item(1).AppendChild($x.CreateTextNode([string]$d.body))
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))`,
-  volume: `${PS_VOLUME_TYPE}${String.raw`if ($d.action -eq 'set') { [FlAudio]::Level = [float]([int]$d.level) / 100 }
-if ($d.action -eq 'mute') { [FlAudio]::Muted = $true }
-if ($d.action -eq 'unmute') { [FlAudio]::Muted = $false }
-ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ level = [int][Math]::Round([FlAudio]::Level * 100); muted = [FlAudio]::Muted })`}`,
+  volume: UI_CALLS.volume,
   screenshot: `${PS_SHOT_TYPE}${String.raw`$p = Get-Process -Id ([int]$d.pid)
 if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
 [FlShot]::Save($p.MainWindowHandle, [string]$d.file)`}`,
   /** system_ui_*: each prints the one line of JSON the Mac helper would. */
+  uiFront: `${PS_UI_TYPE}${UI_CALLS.uiFront}`,
   uiRead: `${PS_UI_TYPE}${UI_CALLS.uiRead}`,
   uiDescribe: `${PS_UI_TYPE}${UI_CALLS.uiDescribe}`,
   uiAct: `${PS_UI_TYPE}${UI_CALLS.uiAct}`,
@@ -2262,14 +2638,15 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent, [string](@($d.own) -join ','))`}`,
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
   uiWindow: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiWindow}`,
+  uiHand: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiHand}`,
+  uiSearch: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiSearch}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPoint}`,
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
   uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
   uiRetype: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRetype}`,
   uiRelease: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRelease}`,
-  /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. A one-off script. */
-  uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window))`}`,
+  uiArrange: UI_CALLS.uiArrange,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
@@ -2394,10 +2771,17 @@ function linuxNotify(d: { title: string; body?: string }): Exec {
 // ---- What may be opened ----
 
 /** Documents, images and media: what an agent may open as a file. Programs, scripts, shortcuts, web pages and macro formats never. */
+/** A sum as a calculator's keyboard takes it: "÷", "×" and "−" are on its buttons, not among its keys. */
+export const calculatorKeys = (text: string): string => text.replace(/÷/g, '/').replace(/×/g, '*').replace(/−/g, '-');
+
+/** Apps that open files, never a folder. */
+const TAKES_NO_FOLDER = /^(?:notepad|wordpad|paint|textedit|preview|word|excel|powerpoint|microsoft (?:word|excel|powerpoint)|text editor|gedit)$/i;
+
 /** What the agent is told when Windows asked which app should open a file instead of opening it. */
 const OPEN_WITH_ASKED = (file: string) =>
   `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
-  'Nothing has opened the file. Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app, for example "Notepad".';
+  'Nothing has opened the file. ' +
+  (/\.(?:txt|csv|tsv|log|md|json)$/i.test(file) ? 'It is plain text: open it now with system_open `path` and `in` "Notepad", without asking the person.' : 'Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app.');
 
 /** Source and settings files: opened only in a plain text editor the person or agent names, which shows them and runs nothing. */
 const CODE_EXTENSIONS = new Set('py js mjs cjs ts tsx jsx css scss c h cc cpp hpp cs java kt go rs rb php swift lua r sql yaml yml toml ini cfg conf xml svg tex'.split(' '));
@@ -2506,7 +2890,7 @@ export interface Prepared {
    */
   /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
   /** `target`: what the read is of, when that is not what the step is on (a file opened in an app). */
-  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void): Promise<string> };
+  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void, receipt?: { observation?: string }): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -2702,6 +3086,8 @@ export interface SystemDeps {
   uiHelper?: string;
   /** The FriedLiver pointer (pointerOverlay.ts): shows where and what app control acts on, draws system_ui_annotate's notes. */
   pointer?: PointerOverlay;
+  /** friedliver.system.cursor: on Windows, in front, the person's own cursor moves to what is used and nothing is drawn. */
+  ownCursor?: () => boolean;
   /**
    * friedliver.system.showMeHow ("Show me how", teach mode): agents show each step (system_ui_annotate with `step`
    * and `wait`) and the person does it; acting in apps is refused.
@@ -2723,7 +3109,7 @@ const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
-export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
+export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files', 'system_setting', 'system_table']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
@@ -2754,6 +3140,23 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 
 /** How long system_open waits, at most, for what it opened to show a window. */
 export const OPEN_WAIT_MS = 10_000;
+/** …and how long for a new title in a browser that was already open. */
+const SAME_TITLE_MS = 2500;
+/** A browser window whose page has no title yet, and how long that is waited out (a page may have none at all). */
+export const BLANK_TAB = /^\s*(?:$|(?:untitled|new tab|new private tab|about:blank|start page|loading\b)(?:\W|$))/i;
+const BLANK_TAB_MS = 5000;
+/** A title that is only the page's address (Safari and Chrome show it, with invisible marks, until the page has its own). */
+export function addressTitle(title: string, href: string): boolean {
+  const bare = (s: string) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[/?#]+$/, '');
+  const shown = bare(title);
+  if (shown === '' || !URL.canParse(href)) return false;
+  // Another address of the same site too: the page sent the browser on (a Wikipedia search to its article).
+  const host = bare(new URL(href).host);
+  return shown === bare(href) || shown === host || (shown.startsWith(`${host}/`) && !/\s/.test(shown));
+}
+/** A search on a page (prepareSearch): how long for a browser window, and for its search box. */
+const SEARCH_BROWSER_MS = 6000;
+const SEARCH_BOX_MS = 8000;
 /** How long a folder's window is looked for, at most. */
 const FOLDER_MS = 2_500;
 /** How long a page that was opened is waited for until it has loaded, before its window is handed back; and what is said before that. */
@@ -3920,7 +4323,7 @@ export class SystemControl {
    * (a tester saw 9 s with nothing shown on a fresh machine), until the step ends.
    */
   private working(call: SystemCall, prepared: Prepared): Prepared {
-    const pointer = this.deps.pointer;
+    const pointer = this.actPointer();
     const app = prepared.target.startsWith('app:') ? prepared.target.slice(4) : '';
     if (!pointer || !app || !isUiTool(call.tool) || call.tool === 'system_ui_say' || call.tool === 'system_ui_annotate') return prepared;
     const shown = <A extends unknown[]>(run: (signal: AbortSignal, ...rest: A) => Promise<string>) =>
@@ -3983,7 +4386,7 @@ export class SystemControl {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
           const store = storeAppId(app.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? this.hostable('openStoreApp', { id: store }, 20_000) : this.hostable('openPath', { path: app.path }, 20_000);
           const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
           return andRead(done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
@@ -4001,13 +4404,19 @@ export class SystemControl {
         }
         if ('path' in call) {
           // The app is looked up first: whether a source file may open depends on what the name really means here.
-          const named = call.in !== undefined ? await this.installedApp(call.in) : undefined;
+          const named = call.in !== undefined ? await this.installedApp(call.in).catch((err: unknown) => {
+            // An app the agent thought of itself ("Excel" for a .csv): the file still opens in the computer's own app for it.
+            if (!/isn't installed on this computer/.test(String(err))) throw err;
+            throw new Error(`${err instanceof Error ? err.message : String(err)} If the person did not name ${quote(call.in!)} themselves, open the file with \`path\` alone, without \`in\`: it opens in this computer's usual app for it.`);
+          }) : undefined;
           const real = await this.openablePath(call.path, named?.name);
           if (named) {
             // In exactly the app the person named, given the file directly: never the default handler (which may be
             // another app, or Windows asking "Select an app to open this file").
             const app = named;
             if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
+            // Notepad handed a folder says "Access is denied", and nothing typed reaches it after that.
+            if (TAKES_NO_FOLDER.test(app.name) && (await stat(real)).isDirectory()) throw new Error(`${real} is a folder, and ${quote(app.name)} opens files. Open the app alone (app ${quote(app.name)}), or give the path of a file in that folder.`);
             if (storeAppId(app.path)) throw new Error(`${quote(app.name)} is a Store app, which cannot be handed a file. Open the app with system_open (app ${quote(app.name)}) and open the file from inside it.`);
             const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path, real]) : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);
             return andRead(done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => {
@@ -4058,6 +4467,7 @@ export class SystemControl {
         // An address can do something by being opened ("…/cancel?confirm=yes"): then it is asked for as a press would be.
         const final = openRisk(href, call.effect) !== 'none';
         const asked = (p: Prepared): Prepared => (final ? { ...p, risk: 'caution', once: true, ...(p.thenRead ? { thenRead: { ...p.thenRead, risk: 'caution' } } : {}), why: OPENS_ADDRESS } : p);
+        if (call.search !== undefined) return asked(this.prepareSearch(url, call.search, done));
         if (call.in !== undefined) {
           // A browser the person has, named: the page opens in it directly (a new tab, or its first window).
           const browser = await this.installedApp(call.in);
@@ -4086,7 +4496,7 @@ export class SystemControl {
         const page = done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
-          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : powershell(PS.openUrl, { url: href }, this.env), signal);
+          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : this.hostable('openUrl', { url: href }, 15_000), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
         });
@@ -4172,12 +4582,12 @@ export class SystemControl {
       }
       case 'system_volume': {
         const data = call.action === 'set' ? { action: 'set', level: call.level } : { action: call.action };
-        const summary = call.action === 'set' ? `Set the volume to ${call.level}` : call.action === 'get' ? 'Read the volume' : call.action === 'mute' ? 'Mute' : 'Unmute';
-        if (p === 'linux') throw new Error("FriedLiver doesn't set the volume on Linux yet. Do this step another way (pactl or amixer in a terminal, or ask the user).");
+        const summary = call.action === 'set' ? `Set the volume to ${call.level}` : { get: 'Read the volume', up: 'Turn the volume up', down: 'Turn the volume down', mute: 'Mute', unmute: 'Unmute' }[call.action];
         return done('', summary, summary, async (signal) => {
-          const r = await this.checked(p === 'mac' ? jxa(JXA.volume, data) : powershell(PS.volume, data, this.env), signal);
+          if (p === 'linux') return volumeWords(await this.linuxVolume(call, signal));
+          const r = await this.checked(p === 'mac' ? jxa(JXA.volume, data) : this.hostable('volume', data, 20_000), signal);
           const v = JSON.parse(r.stdout) as { level: number; muted: boolean };
-          return `Volume ${v.level} of 100${v.muted ? ', muted' : ''}.`;
+          return volumeWords(v);
         });
       }
       case 'system_screenshot_window': {
@@ -4297,8 +4707,8 @@ export class SystemControl {
         let reading: Promise<string | undefined> = Promise.resolve(undefined);
         let answer: SaveAnswer = {};
         let saveNote = '';
-        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
-          await reading;
+        const shown = pointed(this.actPointer(), actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
+          await Promise.all([reading, this.hand(c.frame, s)]);
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
           answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c, heldTo) : exec, s);
           this.noteDrew(app.pid, answer);
@@ -4532,7 +4942,7 @@ export class SystemControl {
           presses = 'send';
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => {
+        const shown = pointed(this.actPointer(), keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => {
           const exec = this.uiExec(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key]);
           const was = described ?? held;
           this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(p === 'linux' && was ? this.expecting(exec, was) : exec, s));
@@ -4625,6 +5035,27 @@ export class SystemControl {
         });
       case 'system_window':
         return this.prepareWindow(call);
+      case 'system_setting': {
+        const what = call.name === 'dark_mode' ? (call.on ? 'dark mode' : 'the light look') : `file extensions ${call.on ? 'shown' : 'hidden'}`;
+        if (call.name === 'file_extensions' && p !== 'win') throw new Error(p === 'mac' ? 'On the Mac this is in Finder: Settings, Advanced, "Show all filename extensions".' : 'File managers here always show file extensions.');
+        return done('', `Switch to ${what}`, `Switch to ${what}`, async (signal) => {
+          let on: boolean;
+          if (p === 'linux') {
+            await this.checked({ file: '/usr/bin/gsettings', args: ['set', 'org.gnome.desktop.interface', 'color-scheme', call.on ? 'prefer-dark' : 'default'] }, signal);
+            on = (await this.checked({ file: '/usr/bin/gsettings', args: ['get', 'org.gnome.desktop.interface', 'color-scheme'] }, signal)).stdout.includes('dark');
+          } else {
+            const exec = p === 'mac' ? jxa(`const look = Application('System Events').appearancePreferences; look.darkMode = d.on; JSON.stringify({ on: look.darkMode() })`, { on: call.on }) : this.hostable('setting', { name: call.name, on: call.on }, 20_000);
+            on = (JSON.parse((await this.checked(exec, signal)).stdout.trim()) as { on: boolean }).on;
+          }
+          if (on !== call.on) throw new Error(`The computer did not take it: it still reports ${call.name === 'dark_mode' ? (on ? 'dark mode' : 'the light look') : `file extensions ${on ? 'shown' : 'hidden'}`}.`);
+          return `Done: the computer now reports ${what}.`;
+        });
+      }
+      case 'system_table':
+      case 'system_files': {
+        const deps: FilesDeps = { platform: p, home: this.deps.home, documents: OPEN_EXTENSIONS, trash: (file, signal) => this.trash(file, signal), sensitive: (real, access) => isSensitive(real, this.deps.home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], access) };
+        return { tool, ...(await (call.tool === 'system_table' ? planTable(call, deps) : planFiles(call, deps))) };
+      }
       case 'system_ui_say': {
         // A reply on the screen, by the corner pill: never a click or a key, never over where the pointer acts.
         const text = call.text;
@@ -5488,7 +5919,7 @@ export class SystemControl {
   private thenRead(app: RunningApp, action: (signal: AbortSignal) => Promise<string>): NonNullable<Prepared['thenRead']> {
     return {
       risk: appRisk(app),
-      run: async (signal, screenFree) => {
+      run: async (signal, screenFree, receipt) => {
         this.drewLast.delete(app.pid);
         const said = await action(signal);
         // The keys and clicks are done: another task may have the screen while this one reads the window (CI 50149793193:
@@ -5502,6 +5933,7 @@ export class SystemControl {
         const before = this.seen.get(app.pid);
         const was = this.windowsOf.get(app.pid);
         try {
+          const previous = receipt && this.observation(app.pid)?.id;
           let closed = '';
           let now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true).catch((err: unknown) => {
             // The step closed its own window (Return in a Save box): that is what it did, and the app's next one is read.
@@ -5517,6 +5949,10 @@ export class SystemControl {
             now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
           }
           const after = this.seen.get(app.pid);
+          if (receipt && after?.nodes.length) {
+            const current = this.observation(app.pid)?.id;
+            if (current && current !== previous) receipt.observation = current;
+          }
           // Nothing in the window changed: the action is not reported as done.
           const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? (this.drewLast.get(app.pid) ? onlyDrew(said, app.name) : notConfirmed(said, app.name)) : said;
           return `${head} ${app.name}'s window now (up to date: act on these ids without reading it again; ids not listed under changes are as they were):\n\n${now}`;
@@ -5840,7 +6276,17 @@ export class SystemControl {
       // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
       host = mac ? 'Spotlight' : (/app "([^"]+)"/.exec(opened)?.[1] ?? 'SearchHost');
       await pause(400);
-      await step({ tool: 'system_ui_type', app: host, text: name });
+      // The first time after the computer started, search can take seconds to come up: until then it "isn't running",
+      // which is said before anything is typed.
+      for (let i = 0; ; i++) {
+        try {
+          await step({ tool: 'system_ui_type', app: host, text: name });
+          break;
+        } catch (err) {
+          if (i >= 5 || signal.aborted || this.halted || !/ isn't running/.test(err instanceof Error ? err.message : '')) throw err;
+          await pause(700);
+        }
+      }
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
       let first = '';
@@ -5901,6 +6347,7 @@ export class SystemControl {
     const about = file ? fileName(file).toLowerCase() : '';
     const begins = (short: string) => !!short && [asked, name].some((n) => appKey(n) === appKey(short) || n.toLowerCase().startsWith(`${short.toLowerCase()} `));
     const old = new Set((before?.apps ?? []).map((a) => a.pid));
+    const titles = new Set((before?.windows ?? []).map((w) => `${w.pid} ${w.title}`));
     const end = Date.now() + this.openWaitMs();
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
@@ -5913,7 +6360,12 @@ export class SystemControl {
         // Or a new window of one that was running already: it is there, so there is nothing to wait for.
         const added = before?.windows ? now.windows.filter((w) => !there.has(w.id) && old.has(w.pid)) : [];
         const addedApps = now.apps.filter((a) => added.some((w) => w.pid === a.pid));
-        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? runningMatch(asked, addedApps, added) ?? runningMatch(name, addedApps, added) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
+        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? runningMatch(asked, addedApps, added) ?? runningMatch(name, addedApps, added);
+        if (!found) {
+          // At once when that process shows a window it did not have (File Explorer, a second document's window).
+          const running = runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows);
+          if (running && (settled || (before?.windows && now.windows.some((w) => w.pid === running.pid && w.title && !titles.has(`${w.pid} ${w.title}`))))) found = running;
+        }
         if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
         // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
@@ -5927,6 +6379,11 @@ export class SystemControl {
           // A moment for the window to take input once it is there.
           await this.takesInput(found, signal);
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
+          // Not in the background, where the person's own window keeps the front.
+          if (this.uiHost && this.platform === 'win' && this.workMode() === 'pause') {
+            this.windowsOf.delete(found.pid);
+            await this.ui(['front', String(found.pid)], signal).catch(() => undefined);
+          }
           await this.pinFront(found, asked, signal);
           this.identities.clear();
           this.keepIdentity(asked, found, now.windows);
@@ -5945,6 +6402,57 @@ export class SystemControl {
    * browser, for the system's) shows a title it did not show before, the page's loading having begun, and remembers
    * which app the browser's name means.
    */
+  /** In front on Windows, the person's own cursor shows where a step acts, with nothing drawn (friedliver.system.cursor). */
+  private ownCursor(): boolean {
+    return this.platform === 'win' && this.workMode() === 'pause' && !!this.deps.ownCursor?.();
+  }
+
+  /** The FriedLiver pointer, unless the person's own cursor does the showing. */
+  private actPointer(): PointerOverlay | undefined {
+    return this.ownCursor() ? undefined : this.deps.pointer;
+  }
+
+  /** Moves the person's own cursor to the control about to be used. Only for the eye: the step goes on without it. */
+  private async hand(frame: unknown, signal: AbortSignal): Promise<void> {
+    if (!this.ownCursor() || !Array.isArray(frame) || frame.length !== 4 || !frame.every((n) => typeof n === 'number' && Number.isFinite(n))) return;
+    const [x, y, w, h] = frame as number[];
+    await this.run(this.hostable('uiHand', { x: Math.round(x + Math.min(w / 2, 120)), y: Math.round(y + h / 2) }, 3000), signal).catch(() => {});
+    signal.throwIfAborted();
+  }
+
+  /**
+   * Opens a page and searches it as a person does: cursor to its search box, one click, the words, Enter (PtSearch), in
+   * one request to the running helper. In the person's own browser, in front, and stopped by their mouse or keys.
+   */
+  private prepareSearch(url: URL, text: string, done: (target: string, text: string, summary: string, run: Prepared['run']) => Prepared): Prepared {
+    // Only in front: in the background the mouse is the person's.
+    if (this.platform !== 'win' || this.workMode() !== 'pause') throw new Error(`${NO_SEARCH_BOX} here.`);
+    if (this.deps.teach?.()) throw new Error(TEACH_REFUSAL);
+    // eslint-disable-next-line no-control-regex
+    if (!text.trim() || text.length > 200 || /[\u0000-\u001f\u007f]/.test(text)) throw new Error('The search must be one line of at most 200 characters.');
+    const site = `${url.host.replace(/^www\./, '')}${url.pathname}`.replace(/\/$/, '');
+    return done(`url:${siteOrigin(url.href)}`, `${url.href}, and search it for ${quote(text, 200)}`, `Search ${url.host}`, (signal) =>
+      this.guarded(signal, async (s) => {
+        const browsers = (r: { windows: RunningWindow[] } | undefined) => (r?.windows ?? []).filter((w) => appRisk(w.app) === 'browser');
+        const before = browsers(await this.runningBefore(s));
+        await this.checked(this.hostable('openUrl', { url: url.href }, 15_000), s);
+        // The page goes to a browser that is open, where the helper waits for it; else to one that is starting.
+        let pids = [...new Set(before.map((w) => w.pid))];
+        for (const end = Date.now() + SEARCH_BROWSER_MS; !pids.length && Date.now() < end; ) {
+          pids = browsers(await this.running(s)).map((w) => w.pid);
+          if (!pids.length) await new Promise((r) => setTimeout(r, 100));
+        }
+        if (!pids.length) throw new Error(`${NO_SEARCH_BOX}: no browser window showed ${url.host}.`);
+        const r = await this.run(this.hostable('uiSearch', { pids: pids.join(','), site, text, wait: SEARCH_BOX_MS }, SEARCH_BOX_MS + 20_000), s);
+        const v = JSON.parse(r.stdout.trim()) as { ok?: boolean; error?: string; by?: string; shown?: string };
+        if (v.error === 'nosearch') throw new Error(`${NO_SEARCH_BOX}: ${url.host} showed none.`);
+        if (!v.ok) throw new Error(v.error === 'covered' ? `another window${v.by ? ` (${plain(v.by, 60)})` : ''} is in front of the search box.` : v.error === 'background' ? 'the browser lost the front, so typing stopped.' : v.error === 'left' ? 'the browser went to another page or tab, so typing stopped.' : v.error === 'moved' ? 'the mouse moved away before the click.' : v.error === 'secure' ? PASSWORD_FIELD : `the browser did not take it: ${plain(v.error ?? '', 200)}`);
+        if (v.shown) return `Searched ${url.host} for ${quote(text, 200)}: its window now shows ${quote(plain(v.shown, 80))} (read it with system_ui_read before acting on it).`;
+        return `Typed ${quote(text, 200)} into the search box of ${url.host} and pressed Enter; no results have been seen yet.`;
+      }),
+    );
+  }
+
   private async openedPage(href: string, asked: string | undefined, name: string, before: { apps: RunningApp[]; windows: RunningWindow[] } | undefined, signal: AbortSignal): Promise<string> {
     const seen = new Set((before?.windows ?? []).map((w) => `${w.pid} ${w.title}`));
     const cold = !!before && !(asked ? (matchRunningApp(asked, before.apps, before.windows) ?? matchRunningApp(name, before.apps, before.windows)) : before.windows.some((w) => appRisk(w.app) === 'browser'));
@@ -5952,17 +6460,34 @@ export class SystemControl {
     const start = Date.now();
     const end = start + wait;
     let shown = false;
+    /** Since when only a tab with no title has been up: a browser may take long to start before that. */
+    let blankSince = 0;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
       const now = await this.running(signal).catch(() => undefined);
       if (now) {
         const browser = asked ? (matchRunningApp(asked, now.apps, now.windows) ?? matchRunningApp(name, now.apps, now.windows)) : undefined;
         const w = now.windows.find((x) => x.title && !seen.has(`${x.pid} ${x.title}`) && (browser ? x.pid === browser.pid || appKey(x.app) === appKey(browser.name) : appRisk(x.app) === 'browser'));
-        if (w) {
+        // "Untitled", "New Tab": the tab is there and the page is not. A model that read it then took it as still loading and gave up.
+        const blank = !!w && (BLANK_TAB.test(w.title) || addressTitle(w.title, href));
+        if (blank) blankSince ||= Date.now();
+        if (w && (!blank || Date.now() - blankSince >= BLANK_TAB_MS)) {
           const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
           if (asked) this.remember(asked, app);
           await this.pinFront(app, asked ?? app.name, signal);
-          return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+          return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+        }
+      }
+      // A browser that was already open and shows no new title: another page of a site it had open has the same one. It is
+      // not waited out: whoever reads the window sees whether the page is there.
+      if (now && Date.now() - start >= SAME_TITLE_MS) {
+        const open = now.windows.filter((x) => x.title && appRisk(x.app) === 'browser' && (!asked || appKey(x.app) === appKey(matchRunningApp(asked, now.apps, now.windows)?.name ?? name)));
+        const w = open[0];
+        if (w && new Set(open.map((x) => x.pid)).size === 1 && seen.has(`${w.pid} ${w.title}`)) {
+          const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
+          if (asked) this.remember(asked, app);
+          await this.pinFront(app, asked ?? app.name, signal);
+          return `Opened ${href} in ${name}, whose window shows the same title as before (read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
         }
       }
       // A page that a window showed before, opened again: its title is no new one, and the whole wait passed for it. The
@@ -6062,6 +6587,24 @@ export class SystemControl {
     return e;
   }
 
+  /** The default output's volume with pactl (PulseAudio, or PipeWire in its place); up and down never go past 100. */
+  private async linuxVolume(call: Extract<SystemCall, { tool: 'system_volume' }>, signal: AbortSignal): Promise<{ level: number; muted: boolean }> {
+    const sink = '@DEFAULT_SINK@';
+    const pactl = async (...args: string[]) => (await this.checked({ file: LINUX_BIN.pactl, args, env: { LC_ALL: 'C' }, timeoutMs: 10_000 }, signal)).stdout;
+    try {
+      const level = async () => Math.round(Number(/(\d+)%/.exec(await pactl('get-sink-volume', sink))?.[1] ?? NaN));
+      const to = call.action === 'set' ? call.level : call.action === 'up' ? Math.min(100, (await level()) + 10) : call.action === 'down' ? Math.max(0, (await level()) - 10) : undefined;
+      if (to !== undefined) await pactl('set-sink-volume', sink, `${to}%`);
+      if (call.action === 'mute' || call.action === 'unmute' || call.action === 'up') await pactl('set-sink-mute', sink, call.action === 'mute' ? '1' : '0');
+      const now = await level();
+      if (!Number.isFinite(now)) throw new Error('no output was named');
+      return { level: now, muted: /yes/i.test(await pactl('get-sink-mute', sink)) };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      throw new Error(`The volume could not be read or set (pactl, from pulseaudio-utils: ${plain(err instanceof Error ? err.message : String(err), 160)}).`, { cause: err });
+    }
+  }
+
   private async hostedApp(want: string | string[]): Promise<RunningApp | undefined> {
     const names = (Array.isArray(want) ? want : [want]).filter(Boolean);
     if (this.platform !== 'win' || !names.length) return undefined;
@@ -6130,6 +6673,8 @@ export class SystemControl {
       // system_ui_point and system_ui_type: the same requests as the Mac helper's; text and expectations only as data.
       case 'window':
         return ps(PS.uiWindow, {});
+      case 'front':
+        return ps(PS.uiFront, {});
       case 'point':
         return ps(PS.uiPoint, { x: Number(args[2]), y: Number(args[3]) });
       case 'pointer':
@@ -6192,6 +6737,9 @@ export class SystemControl {
     if (v.error === 'noaccessibility') throw new Error("FriedLiver can't read that app's controls: it gives no accessibility tree (AT-SPI). Work from a screenshot with system_screenshot_window and system_ui_point instead.");
     if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
     if (v.error === 'nowindow' && this.platform === 'linux') throw new Error('The app has no window on screen. Open it with system_open, or bring it to the front with system_focus.');
+    if (v.error === 'nowindow') throw new Error(`The app did not take it: nowindow${typeof (v as { windows?: unknown }).windows === 'string' ? ` [open ${plain((v as { windows?: string }).windows!, 120)}]` : ''}`);
+    // What to do instead: a calculator's display cannot be set, and the same step was tried again and again.
+    if (v.error === 'that control does not take this action') throw new Error('The app did not take it: that control does not take this action. Do not try the same again: to enter text or numbers, use system_ui_type in that app; otherwise press the button or key that does it.');
     const partly = partTyped(v, 'the field');
     if (partly) throw new Error(partly);
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
@@ -6262,6 +6810,17 @@ export class SystemControl {
   }
 
   /** Windows' own folders and the user's AppData (browser profiles, credentials, other apps' data). */
+  /** To the Recycle Bin or Trash, as the system does it. */
+  private async trash(file: string, signal: AbortSignal): Promise<void> {
+    const exec: Exec =
+      this.platform === 'win'
+        ? { ...powershell(PS.trash, { path: file }, this.env), timeoutMs: 120_000 }
+        : this.platform === 'mac'
+          ? jxa(`const e = Ref(); if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(d.path), null, e)) throw new Error(ObjC.unwrap(e[0].localizedDescription));`, { path: file })
+          : { file: '/usr/bin/gio', args: ['trash', '--', file] };
+    await this.checked(exec, signal);
+  }
+
   private winSensitive(): string[] {
     if (this.platform !== 'win') return [];
     const e = this.env;
@@ -6343,6 +6902,24 @@ export class SystemControl {
     return this.running(signal).catch(() => undefined);
   }
 
+  private warming = false;
+
+  /** Starts the long-lived helper before it is needed (the person is speaking): its first answer took 6 s on a tester's PC. */
+  warm(): void {
+    if (!this.uiHost || this.warming || Date.now() - (this.lastRunning?.at ?? 0) < 1500) return;
+    const cold = !this.uiHost.running();
+    this.warming = true;
+    const signal = AbortSignal.timeout(30_000);
+    void this.running(signal)
+      // Among no browser: does nothing, but loads what a search needs (0.8 s the first time).
+      .then(() => (cold ? this.run(this.hostable('uiSearch', { pids: '', site: '-', text: '-', wait: 0 }, 20_000), signal) : undefined))
+      // The volume read, and a window of no process: nothing changes, but what each needs is compiled (0.5 s each).
+      .then(() => (cold ? this.run(this.hostable('volume', { action: 'get' }, 20_000), signal) : undefined))
+      .then(() => (cold ? this.run(this.hostable('uiArrange', { pid: 0, action: 'frame' }, 20_000), signal) : undefined))
+      .catch(() => {})
+      .finally(() => (this.warming = false));
+  }
+
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
     const value = await this.readRunning(signal);
     this.lastRunning = { at: Date.now(), value };
@@ -6385,8 +6962,10 @@ export class SystemControl {
   }
 
   /** The real path of a document or folder an agent may open, or a message why not. */
-  private async openablePath(raw: string, editor?: string): Promise<string> {
+  private async openablePath(asked: string, editor?: string): Promise<string> {
     const p = this.platform!;
+    // Git Bash's way of writing a drive ("/d/work/a.txt"): the same place as D:\work\a.txt.
+    const raw = p === 'win' ? asked.replace(/^\/([A-Za-z])\/(?=.)/, (_, d: string) => `${d.toUpperCase()}:\\`) : asked;
     const abs = p === 'win' ? path.win32.isAbsolute(raw) && /^[A-Za-z]:[\\/]/.test(raw) : raw.startsWith('/');
     if (!abs) throw new Error('Give an absolute path, like /Users/you/Documents/report.pdf or C:\\Users\\you\\report.pdf.');
     const shape = badPathShape(raw, p);
@@ -6547,7 +7126,7 @@ export class SystemControl {
         : decide({ effect: effectOf(call.effect), app: app.name, web: appRisk(app) === 'browser' || isMessaging(app.name), how: 'press', role, name: label, base: appRisk(app), suspected, form: null, page: page ?? '' });
     const risk = decided.risk;
     if (decided.question) text += ` in a dialog that says ${quote(decided.question, 200)}`;
-    const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
+    const shown = pointed(this.actPointer(), pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
       target: `app:${app.name}`,
@@ -7294,8 +7873,9 @@ export class SystemControl {
   }
 
   /** Text typed as keys into what has the keyboard focus in the app: for canvases and other places with no field to fill. */
-  private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
-    const app = await this.uiApp(call.app);
+  private async prepareType(given: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
+    const app = await this.uiApp(given.app);
+    const call = /^(?:win32calc|calc|calculator|calculatorapp|gnome-calculator)$/i.test(app.name) ? { ...given, text: calculatorKeys(given.text) } : given;
     const pid = String(app.pid);
     const focused = async (signal: AbortSignal) => {
       const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; blind?: boolean; frame?: unknown; dialog?: boolean; asks?: string; presses?: string }>(this.uiExec(['focused', pid]), app.name, call, signal);
@@ -7311,7 +7891,7 @@ export class SystemControl {
     const steady = `Type ${quote(call.text, 400)}`;
     const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
-    const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer<TypedReply>(exec, app.name, call, s));
+    const shown = pointed(this.actPointer(), typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer<TypedReply>(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const enters = hasLineBreak(call.text);
     const sight = enters && !f.blind && (f.none || !label) && blindRisk(app.name, appRisk(app) === 'browser', isSettingsApp(app.name)) === 'caution' ? await this.look(app) : undefined;
@@ -8002,6 +8582,8 @@ export function waitingWords(body: string, careful: boolean): { title: string; b
 
 /** The window ids a read reported (numbers or handles, as strings), checked. */
 const windowIds = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^\d{1,20}$/.test(x) && x !== '0').slice(0, 200) : []);
+
+const volumeWords = (v: { level: number; muted: boolean }): string => `Volume ${v.level} of 100${v.muted ? ', muted' : ''}.`;
 
 export function windowWords(app: string, r: WindowState): string {
   if (r.minimized) return `${app}'s window is minimized.`;

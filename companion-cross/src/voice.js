@@ -30,6 +30,8 @@ const wire = {
   final: (utterance, seq, text, to, front) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}), ...(frontApp(front) ? { front } : {}) }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
   /** `id` (optional): the editor answers `got` with it once it took the words (VoiceLink waits for that, ackId). */
+  assistant: (text, id, front) => line({ type: 'assistant', text: clean(text), ...(ackId(id) ? { id } : {}), ...(frontApp(front) ? { front } : {}) }),
+  project: ({ action, target }, id) => line({ type: 'project', action, target, id }),
   typed: (text, id) => line({ type: 'typed', text: clean(text), ...(ackId(id) ? { id } : {}) }),
   /** The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does. */
   stop: () => line({ type: 'stop' }),
@@ -100,7 +102,7 @@ function spokenReply(r) {
  * The editor window to talk to, from the link files (~/.friedliver/companion/voice-<pid>.json): of the live
  * ones, the one most recently in front. `alive(pid)` says whether a process runs.
  */
-function pickLink(texts, alive) {
+function pickLink(texts, alive, target = '') {
   let best = null;
   for (const text of texts.slice(0, 20)) {
     let o;
@@ -113,6 +115,8 @@ function pickLink(texts, alive) {
     // The window's named agents, whose names wake the Companion too ("Hey Pilot").
     const agents = Array.isArray(o.agents) ? o.agents.filter((n) => typeof n === 'string' && /^[\p{L}\p{N}' -]{2,30}$/u.test(n)).slice(0, 12) : [];
     const link = { pid: o.pid, address: o.address, token: o.token, focusedAt: Number(o.focusedAt) || 0, workspace: cut(clean(o.workspace), 40), agents };
+    if (target && link.workspace.toLowerCase() !== target.toLowerCase()) continue;
+    if (target && best) return null; // A name alone cannot distinguish two open copies.
     if (!best || link.focusedAt > best.focusedAt || (link.focusedAt === best.focusedAt && link.pid > best.pid)) best = link;
   }
   return best;

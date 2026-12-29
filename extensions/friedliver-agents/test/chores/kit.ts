@@ -80,8 +80,8 @@ export interface Chore {
   allow?: RegExp;
   /** Not about one app (files and folders): it may be done in a terminal, as a person's assistant would. */
   terminal?: boolean;
-  /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent. */
-  group?: 'everyday';
+  /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent, "long" takes many steps. */
+  group?: 'everyday' | 'long';
 }
 
 // ---- Files ----

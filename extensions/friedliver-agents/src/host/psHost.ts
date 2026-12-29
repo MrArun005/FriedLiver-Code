@@ -1,6 +1,6 @@
 // One PowerShell kept running for app control on Windows (system.ts PS_UI_HOST): started on the first request, FlUi
 // compiled once, then a request a line. Restarted after a crash, a timeout or a cancelled request (which kills it, so
-// typing stops at once); stopped after a minute with nothing to do and when FriedLiver closes. It only ever sends the
+// typing stops at once); stopped after ten minutes with nothing to do and when FriedLiver closes. It only ever sends the
 // fixed ops PS_UI_HOST knows, with their data: no script text goes over the line.
 
 import { perfMark, perfOn } from '@friedliver/main/perf';
@@ -23,8 +23,11 @@ export interface PsChild {
 
 /** How long the first answer ("ready", after FlUi compiles) may take. */
 export const PS_HOST_START_MS = 60_000;
-/** A host with nothing to do for this long is stopped. */
-export const PS_HOST_IDLE_MS = 60_000;
+/**
+ * A host with nothing to do for this long is stopped. It was a minute: then the next thing said waited 4 to 5 s for a new
+ * one to start. At rest it only waits on its stdin.
+ */
+export const PS_HOST_IDLE_MS = 10 * 60_000;
 
 /** After a request is cancelled, how long its host may take to say it ended before the whole host is stopped. */
 export const PS_HOST_CANCEL_MS = 3000;

@@ -175,7 +175,7 @@ describe('app names that stick, and system_open that waits (Windows)', () => {
       { openWaitMs: 3000, appDirs: [dir] },
     );
     const said = await (await sys.prepare({ tool: 'system_open', url: 'http://127.0.0.1:9/weather', in: 'Google Chrome' })).run(signal);
-    expect(said).toMatch(/its window shows “Weather in Pune - Google Chrome” \(the page has started loading/);
+    expect(said).toMatch(/its window shows “Weather in Pune - Google Chrome” \(read it with system_ui_read/);
     expect((await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).target).toBe('app:chrome');
     expect((await sys.prepare({ tool: 'system_ui_read', app: 'Chrome' })).target).toBe('app:chrome');
   });

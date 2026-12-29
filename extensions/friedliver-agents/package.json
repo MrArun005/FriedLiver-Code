@@ -1372,6 +1372,23 @@
             "friedliver:mac-windows-only"
           ]
         },
+        "friedliver.system.cursor": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "friedliver"
+          ],
+          "enumDescriptions": [
+            "Your own cursor moves to what is used. Nothing is drawn and there are no labels.",
+            "FriedLiver's own cursor, with a label of what it is about to do."
+          ],
+          "default": "mine",
+          "scope": "machine",
+          "markdownDescription": "**Windows only.** Which cursor shows what is being used when FriedLiver works in front of you (Maya, or `#friedliver.system.whileIWork#` set to `pause`). In the background, and for notes drawn on the screen, FriedLiver's own is always used. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
         "friedliver.system.showPointer": {
           "type": "boolean",
           "default": true,
@@ -1748,6 +1765,21 @@
               "type": "boolean",
               "default": true,
               "description": "Arrange an app's window: tile left or right, maximize, full screen, restore, minimize (macOS and Windows; never FriedLiver's own; while you use the computer, only when you asked for it)"
+            },
+            "system_files": {
+              "type": "boolean",
+              "default": true,
+              "description": "Organise files and folders directly: list, create folders, move, copy, rename, zip, unzip and bin (asked first; the Recycle Bin or Trash every time; never replaces or deletes for good)"
+            },
+            "system_setting": {
+              "type": "boolean",
+              "default": true,
+              "description": "Switch dark mode and, on Windows, file extensions on or off in one step"
+            },
+            "system_table": {
+              "type": "boolean",
+              "default": true,
+              "description": "Sort, total and add up .csv and .tsv files directly (asked first; the file as it was goes to the Recycle Bin or Trash)"
             }
           },
           "additionalProperties": false,
@@ -1771,7 +1803,10 @@
             "system_ui_save": true,
             "system_ui_annotate": true,
             "system_window": true,
-            "system_ui_say": true
+            "system_ui_say": true,
+            "system_files": true,
+            "system_setting": true,
+            "system_table": true
           },
           "tags": [
             "friedliver:mac-windows-only"

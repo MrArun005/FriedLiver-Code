@@ -347,8 +347,11 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
   it('takes `in` with a path (the app to open it in), never with an app', async () => {
     const { parseCall } = await import('../src/bridge/protocol');
     expect(parseCall('system_open', { path: '/tmp/a.txt', in: 'Notepad' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt', in: 'Notepad' });
-    expect(parseCall('system_open', { path: '/tmp/a.txt', in: '' })).toBeNull();
-    expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toBeNull();
+    expect(parseCall('system_open', { path: '/tmp/a.txt', in: '' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt' });
+    expect(parseCall('system_open', { app: 'Notepad', in: 'Paint' })).toBeNull();
+    // One app said twice, as small models do.
+    expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toEqual({ tool: 'system_open', app: 'Notepad' });
+    expect(parseCall('system_open', { app: 'Explorer', in: 'Windows Explorer' })).toEqual({ tool: 'system_open', app: 'Explorer' });
   });
 
   // A Mac path is not a whole path on a Windows host (the file must exist there): Mac and Linux hosts only.
@@ -377,10 +380,13 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     expect(p.summary).toBe('Open my notes.txt in Notepad++');
     await p.run(signal);
     expect(ps().at(-1)).toEqual({ script: expect.stringContaining(PS.openFileIn), data: { path: path.join(dir, 'Sub', 'Notepad++.lnk'), file: expect.stringMatching(/my notes\.txt$/) } });
+    // A folder is not a file Notepad opens; Git Bash's way of writing the path is the same file.
+    await expect(sys.prepare({ tool: 'system_open', path: path.dirname(file), in: 'Notepad' })).rejects.toThrow(/is a folder, and “Notepad” opens files/);
+    expect((await sys.prepare({ tool: 'system_open', path: file.replace(/^([A-Za-z]):/, '/$1').replace(/\\/g, '/'), in: 'Notepad' })).summary).toBe('Open my notes.txt in Notepad');
     // By its default app: the call returns at once; when Windows asks instead, the agent's next step there is told.
     expect(await (await sys.prepare({ tool: 'system_open', path: file })).run(signal)).toMatch(/^Opened .*my notes\.txt\.$/);
     running.push({ id: 77, name: 'OpenWith', title: 'Select an app' });
-    await expect(sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).rejects.toThrow(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*Ask the person which app to use \(or let them answer the dialog\), then open it with system_open `path` and `in`/);
+    await expect(sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).rejects.toThrow(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*It is plain text: open it now with system_open `path` and `in` "Notepad"/);
     running.length = 0;
     await expect(sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).rejects.toThrow(/^“notepad” isn't running/);
   });

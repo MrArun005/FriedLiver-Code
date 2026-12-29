@@ -448,6 +448,10 @@ assert.strictEqual(vo.sayReply({ type: 'started', agent: 'Claude', text: 'open n
 assert.strictEqual(vo.sayReply({ type: 'sent', text: 'x', into: 'turn' }), 'Added to the running request');
 assert.strictEqual(vo.sayReply({ type: 'error', message: 'Open a folder first.' }), 'Open a folder first.');
 const linkText = (pid, focusedAt, over = {}) => JSON.stringify({ version: 1, pid, address: `\\\\.\\pipe\\friedliver-voice-${pid}-ab12`, token: 'cd'.repeat(24), focusedAt, workspace: 'shop', ...over });
+const projectLinks = [linkText(10, 5, { workspace: 'Nightfall' }), linkText(11, 9)];
+assert.equal(vo.pickLink(projectLinks, () => true, 'nightfall').pid, 10);
+assert.equal(vo.pickLink(projectLinks, () => true, 'missing'), null);
+assert.equal(vo.pickLink([...projectLinks, linkText(12, 8)], () => true, 'shop'), null);
 const picked = vo.pickLink([linkText(10, 5), linkText(11, 9), linkText(12, 99), 'junk', linkText(13, 50, { token: 'short' }), linkText(14, 70, { address: 'C:\\anything.exe' }), linkText(15, 80, { address: '/home/me/.friedliver/companion/voice-15.sock' })], (pid) => pid !== 12);
 assert.strictEqual(picked.pid, 15, 'the live window most recently in front, a Linux socket too');
 assert.strictEqual(vo.pickLink([linkText(10, 5), linkText(11, 9)], () => true).pid, 11);
@@ -1463,3 +1467,7 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   // The page itself (island.html): hover, focus, Escape, drafts, waiting requests, duplicate sends.
   require('./island-renderer.js');
 }
+require('./quick-replies.js');
+require('./maya-stream.js').catch((err) => { console.error(err); process.exitCode = 1; });
+require('./codex-chat.js');
+require('./test-tasks.js');

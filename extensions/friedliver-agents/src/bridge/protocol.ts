@@ -8,10 +8,12 @@ import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
 import { effectOf, type Effect } from '../shared/stepPolicy';
-import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
+import { SETTING_NAMES, type SettingName, SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
 import { parseSay, type SayCall } from '../shared/say';
+import { parseFiles, type FilesCall } from '../shared/filesCall';
+import { parseTable, type TableCall } from '../shared/tableCall';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -59,14 +61,15 @@ export type BridgeCall =
 export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string; in?: string }
-  | { tool: 'system_open'; url: string; in?: string; effect?: Effect }
+  /** `search`: typed into that page's own search box. FriedLiver's own (host/quickTask.ts): parseCall never passes it on. */
+  | { tool: 'system_open'; url: string; in?: string; search?: string; effect?: Effect }
   | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
   | { tool: 'system_shortcut'; name: string; effect?: Effect }
   | { tool: 'system_clipboard_write'; text: string }
   | { tool: 'system_notify'; title: string; body: string }
-  | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
+  | { tool: 'system_volume'; action: 'get' | 'up' | 'down' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
   /** `crop`: a closer look at a part of the window (pixels of its whole screenshot), each pixel `zoom` × `zoom` (1–4, 2 by default). */
   | { tool: 'system_screenshot_window'; window?: number; app?: string; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
@@ -78,6 +81,9 @@ export type SystemCall =
   | { tool: 'system_ui_keys'; app: string; keys: string; effect?: Effect }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | { tool: 'system_window'; app: string; action: WindowAction }
+  | FilesCall
+  | TableCall
+  | { tool: 'system_setting'; name: SettingName; on: boolean }
   | PointerCall
   | ScreenPointerCall
   | PointerHereCall
@@ -139,6 +145,28 @@ const int = (v: unknown, min: number, max: number) => v === undefined || (Number
 const relPath = (v: unknown): v is string => query(v) && !/^([/\\]|[A-Za-z]:)/.test(v) && !v.split(/[/\\]/).includes('..');
 
 /** The tool call in a request, or null when anything about it is off. */
+/** "In the default browser": the app the system uses anyway, which is what leaving `in` out means; never an app of that name. */
+const USUAL_APP = /^\s*(?:(?:the |my )?(?:system(?:'s)? )?default(?: (?:web )?(?:browser|app|application|program))?|(?:the |my |a )?(?:system |web )?browser)\s*$/i;
+
+/** The file manager, named with a folder: a folder opens in it anyway. */
+const FILE_MANAGER = /^\s*(?:(?:windows |file )?explorer|finder|files|file manager)\s*$/i;
+
+/**
+ * system_open as models write it: "app: Excel, path: order.csv" is that file in that app, and an argument left empty is
+ * one left out. The smaller models gave up after three such calls were refused.
+ */
+function openArgs(a: Obj): Obj {
+  const given = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== '' && v !== null && v !== undefined));
+  const both = given.app !== undefined && given.in === undefined && (given.path === undefined) !== (given.url === undefined);
+  const { app, ...rest } = given;
+  const o: Obj = both ? { ...rest, in: app } : given;
+  if (typeof o.in === 'string' && (USUAL_APP.test(o.in) || (o.path !== undefined && FILE_MANAGER.test(o.in)))) delete o.in;
+  // "Explorer in File Explorer", "Notepad in Notepad": one app said twice.
+  const same = (x: unknown, y: unknown) => typeof x === 'string' && typeof y === 'string' && (x.trim().toLowerCase() === y.trim().toLowerCase() || (FILE_MANAGER.test(x) && FILE_MANAGER.test(y)));
+  if (o.path === undefined && o.url === undefined && same(o.app, o.in)) delete o.in;
+  return o;
+}
+
 /** The tools that act in an app: each says what its step does (shared/stepPolicy.ts). */
 const ACTS = new Set<unknown>(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_open', 'system_shortcut', 'browser_open', 'browser_click']);
 
@@ -224,6 +252,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_screen':
       return { tool };
     case 'system_open': {
+      const a = openArgs(args as Obj);
       const key = oneOf(a, ['app', 'path', 'url']);
       // `in`: a link in a browser the person has, or a file in exactly the app the person named.
       if (a.in !== undefined && (key === 'app' || !name(a.in))) return null;
@@ -252,7 +281,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
         : null;
     case 'system_volume':
       if (a.action === 'set') return Number.isInteger(a.level) && (a.level as number) >= 0 && (a.level as number) <= 100 ? { tool, action: 'set', level: a.level as number } : null;
-      return (a.action === 'get' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
+      return (a.action === 'get' || a.action === 'up' || a.action === 'down' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
     case 'system_screenshot_window': {
       // A window by its id, or an app's front one by the app's name: exactly one of them.
       if (a.window === undefined ? !name(a.app) : a.app !== undefined || !windowId(a.window)) return null;
@@ -310,6 +339,12 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return name(a.app) && (WINDOW_ACTIONS as readonly unknown[]).includes(a.action) && only(a, ['app', 'action']) ? { tool, app: a.app, action: a.action as WindowAction } : null;
     case 'system_ui_say':
       return parseSay(a);
+    case 'system_files':
+      return parseFiles(a, name);
+    case 'system_table':
+      return parseTable(a, name);
+    case 'system_setting':
+      return (SETTING_NAMES as readonly unknown[]).includes(a.name) && typeof a.on === 'boolean' && only(a, ['name', 'on']) ? { tool, name: a.name as SettingName, on: a.on } : null;
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;

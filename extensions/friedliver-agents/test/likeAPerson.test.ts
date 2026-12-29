@@ -31,7 +31,8 @@ describe('the setting and what a like-a-person chat keeps', () => {
     for (const t of ['index_search', 'browser_open', 'ask_agent', 'send_to_chat', 'read_chat', 'remember', 'list_chats']) expect(screenTool(t), t).toBe(false);
     const off = offScreenTools();
     expect(off).toEqual(expect.arrayContaining(['index_search', 'browser_open', 'ask_agent', 'remember']));
-    expect(off.some((t) => t.startsWith('system_') || t === 'task_checkpoint')).toBe(false);
+    expect(off).toEqual(expect.arrayContaining(['system_files', 'system_table']));
+    expect(off.some((t) => (t.startsWith('system_') && t !== 'system_files' && t !== 'system_table') || t === 'task_checkpoint')).toBe(false);
     // However an agent prefixes FriedLiver's tools, they are FriedLiver's; a tool of the same name elsewhere is not.
     expect(friedLiverScreenToolName('mcp__friedliver__system_open')).toBe(true);
     expect(friedLiverScreenToolName('friedliver.system_ui_read')).toBe(true);

@@ -1,6 +1,7 @@
 // Instant voice commands: a few short things said after the wake word that need no model at all, matched before
 // anything goes to an agent: "scroll down", "scroll up a little", "next tab", "previous tab", "zoom in", "press
-// escape", "press control t", "type hello", "open Notepad", "open github.com", "again", "a little more", "click". Each
+// escape", "press control t", "type hello", "open Notepad", "open github.com", "volume 30", "mute", "minimize this
+// window", "new tab", "go back", "refresh", "again", "a little more", "click". Each
 // becomes one system_* call, run through the same approvals as an agent's (host/voiceRun.ts → AgentCore.bridgeCall), in
 // the app that was in front when the person spoke (the Companion says which). Anything else, or a command that cannot
 // be done (no app in front, the app isn't installed, a key combination system_ui_keys refuses), goes to the agent as
@@ -8,7 +9,7 @@
 // (system_ui_point at: 'pointer', host/screen.ts); one that cannot be done is said, never handed to an agent, which
 // cannot see the pointer. ("Stop" is voice.ts's own and stops the agent.)
 import type { PointerHereAction, SystemCall } from '../bridge/protocol';
-import { parseKeys } from './system';
+import { isBrowserApp, parseKeys, type WindowAction } from './system';
 
 /** The modifiers "press …" takes, as system_ui_keys names them (cmd is Ctrl on Windows there). */
 export type PressMod = 'cmd' | 'ctrl' | 'alt' | 'shift';
@@ -23,6 +24,12 @@ export type Instant =
   | { kind: 'open'; app: string }
   /** A web address said as one ("open github.com"): always https unless http:// was said. */
   | { kind: 'site'; url: string }
+  /** The computer's own volume, whatever is in front. */
+  | { kind: 'volume'; to: number | 'up' | 'down' | 'mute' | 'unmute' }
+  /** The front window of the app in front. */
+  | { kind: 'window'; action: WindowAction }
+  /** In a browser only: the same keys do other things elsewhere (F5 writes the time in Notepad and starts a debugger). */
+  | { kind: 'browse'; go: 'back' | 'forward' | 'refresh' | 'new_tab' | 'reopen_tab' }
   | { kind: 'again' }
   | { kind: 'more'; little: boolean }
   /** Where the person's pointer is: the app under it decides, not the app in front. */
@@ -138,6 +145,44 @@ function matchPress(said: string): Instant | null {
   return null;
 }
 
+/** Volumes said as a word: speech recognition writes most as digits. */
+const LEVELS: Readonly<Record<string, number>> = { zero: 0, ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, half: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, 'a hundred': 100, 'one hundred': 100, full: 100, max: 100, maximum: 100 };
+
+/** "volume 30", "turn it up", "mute". "Mute me" (a call's microphone) and "mute the video" (its own sound) are the agent's. */
+function matchVolume(said: string): Instant | null {
+  let m = /^(mute|unmute)(?: (?:the |my )?(?:sound|volume|audio|computer|pc|laptop|mac))?$/.exec(said);
+  if (m) return { kind: 'volume', to: m[1] as 'mute' | 'unmute' };
+  m = /^(?:(?:set|turn|change|put|make) )?(?:the )?(?:volume|sound)(?: (?:up|down))?(?: (?:to|at))? (\d{1,3}|[a-z ]+?)(?: percent)?$/.exec(said);
+  if (m) {
+    const level = /^\d+$/.test(m[1]) ? Number(m[1]) : Object.hasOwn(LEVELS, m[1]) ? LEVELS[m[1]] : NaN;
+    if (level >= 0 && level <= 100) return { kind: 'volume', to: level };
+  }
+  const little = '(?: a (?:little|bit|little bit))?';
+  for (const [to, turn, more, word] of [['up', 'up', 'increase|raise', 'louder'], ['down', 'down', 'decrease|lower|reduce', 'quieter|softer']] as const)
+    if (new RegExp(`^(?:(?:turn )?(?:(?:the )?(?:volume|sound)|it) ${turn}|turn ${turn} (?:the )?(?:volume|sound)|(?:${more}) (?:the )?(?:volume|sound)|(?:make it )?(?:${word}))${little}$`).test(said) && said !== `it ${turn}`) return { kind: 'volume', to };
+  return null;
+}
+
+/** "minimize this window", "maximize it", "move this window to the left". Full screen only of "the window": of a film, it is the player's own. */
+function matchWindow(said: string): Instant | null {
+  const it = '(?:(?:this|the|my) window|this|it|window)';
+  let m = new RegExp(`^(minimi[sz]e|maximi[sz]e)(?: ${it})?$`).exec(said);
+  if (m) return { kind: 'window', action: m[1].startsWith('min') ? 'minimize' : 'maximize' };
+  if (/^restore (?:(?:this|the|my) )?window$/.test(said)) return { kind: 'window', action: 'restore' };
+  if (/^(?:make|put) (?:this|the|my) window (?:in )?full ?screen$|^full ?screen (?:this|the|my) window$/.test(said)) return { kind: 'window', action: 'full_screen' };
+  m = new RegExp(`^(?:(?:snap|tile) (?:${it} )?|(?:move|put) (?:this|the|my) window )(?:to |on )?(?:the )?(left|right)(?: (?:side|half))?$`).exec(said);
+  return m ? { kind: 'window', action: m[1] === 'left' ? 'tile_left' : 'tile_right' } : null;
+}
+
+/** "go back", "refresh the page", "new tab", "reopen the closed tab". */
+function matchBrowse(said: string): Instant | null {
+  const m = /^(?:go |page )(back|forward)(?: (?:a|one) page)?$/.exec(said);
+  if (m) return { kind: 'browse', go: m[1] as 'back' | 'forward' };
+  if (/^(?:refresh|reload)(?: (?:(?:the|this) )?(?:page|tab|site|website))?$/.test(said)) return { kind: 'browse', go: 'refresh' };
+  if (/^(?:open )?(?:a )?new tab$/.test(said)) return { kind: 'browse', go: 'new_tab' };
+  return /^(?:reopen|open) (?:the )?(?:last )?closed tab$|^reopen (?:the |that )?(?:last )?tab$/.test(said) ? { kind: 'browse', go: 'reopen_tab' } : null;
+}
+
 /** The command these words are, or null for anything else. */
 export function matchInstant(text: string): Instant | null {
   // On the words as said: what is typed keeps its case and punctuation, and a web address its dots.
@@ -148,7 +193,10 @@ export function matchInstant(text: string): Instant | null {
   // Two sentences are a request, never one command: "Open Notes. Type hello." opened an app named "Notes Type Hello".
   if (/[.!?…]+\s+\S/.test(text.trim())) return null;
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim();
-  if (!said || said.split(' ').length > 6) return null;
+  if (!said || said.split(' ').length > 8) return null;
+  const own = matchVolume(said) ?? matchWindow(said) ?? matchBrowse(said);
+  if (own) return own;
+  if (said.split(' ').length > 6) return null;
   let m = /^(?:scroll|page|go) (down|up)(?: (?:a (?:little|bit)|a little bit|slightly))?$/.exec(said);
   if (m) return { kind: 'scroll', dir: m[1] as 'up' | 'down', little: / (?:little|bit)$|slightly$/.test(said) };
   m = /^(?:go to |switch to )?(?:the )?(next|previous|prev|last) tab$/.exec(said);
@@ -164,6 +212,8 @@ export function matchInstant(text: string): Instant | null {
   if (m) return { kind: 'click', action: m[1] === 'double' ? 'double_click' : m[1] === 'right' ? 'right_click' : 'click' };
   m = /^(?:(a little|a bit|a little bit|a lot|much|some) )?more$/.exec(said);
   if (m) return { kind: 'more', little: !!m[1] && /little|bit/.test(m[1]) };
+  // Its name starts with a word that otherwise means a request ("open file …").
+  if (/^(?:open|launch|start) (?:the )?(?:file|windows) explorer$/.test(said)) return { kind: 'open', app: 'File Explorer' };
   m = /^(?:open|launch|start) ([\p{L}\p{N}' ]{2,30})$/u.exec(said);
   if (m) {
     const app = m[1].trim();
@@ -171,6 +221,33 @@ export function matchInstant(text: string): Instant | null {
     if (!NOT_APPS.has(first) && app.split(' ').length <= 3 && !/ (?:in|on|with|and|to|for|from) /.test(` ${app} `)) return { kind: 'open', app: (POLITE.exec(app)?.[1] ?? app).replace(/\b\p{L}/gu, (c) => c.toUpperCase()) };
   }
   return null;
+}
+
+/** What a browser takes for each: [Windows and Linux, Mac]. */
+const BROWSE_KEYS = { back: ['alt+left', 'cmd+['], forward: ['alt+right', 'cmd+]'], refresh: ['f5', 'cmd+r'], new_tab: ['ctrl+t', 'cmd+t'], reopen_tab: ['ctrl+shift+t', 'cmd+shift+t'] } as const;
+
+/** What the helper says of a window once it is where it was asked to be (system.ts windowWords), and how that is said aloud. */
+const PLACED: Readonly<Partial<Record<WindowAction, [RegExp, string]>>> = {
+  minimize: [/window is minimized\./, 'Minimized.'],
+  maximize: [/, the whole screen;/, 'Maximized.'],
+  full_screen: [/, full screen;/, 'Full screen.'],
+  tile_left: [/, the left half;/, 'On the left.'],
+  tile_right: [/, the right half;/, 'On the right.'],
+};
+
+/**
+ * What Maya says after a volume or window command: short, and only what the result shows. Undefined for the others,
+ * whose result is only that the keys were sent.
+ */
+export function instantSaid(did: Instant, result: string): string | undefined {
+  if (did.kind === 'volume') {
+    const m = /Volume (\d+) of 100(, muted)?\./.exec(result);
+    return m ? (m[2] ? 'Muted.' : `Volume ${m[1]}.`) : undefined;
+  }
+  if (did.kind !== 'window') return undefined;
+  const placed = PLACED[did.action];
+  if (placed) return placed[0].test(result) ? placed[1] : "I tried, but the window isn't quite where you asked.";
+  return /^Done: /.test(result) ? 'Done.' : undefined;
 }
 
 /**
@@ -183,17 +260,21 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   if (cmd.kind === 'again') return last && last.kind !== 'again' && last.kind !== 'more' ? instantCall(last, front, undefined, mac) : undefined;
   if (cmd.kind === 'more') {
     if (last?.kind === 'scroll') return instantCall({ ...last, little: cmd.little }, front, undefined, mac);
+    if (last?.kind === 'volume' && (last.to === 'up' || last.to === 'down')) return instantCall(last, front, undefined, mac);
     // "Zoom in", "more": one more step the same way.
     return last?.kind === 'zoom' && last.dir !== 'reset' ? instantCall(last, front, undefined, mac) : undefined;
   }
   if (cmd.kind === 'open') return { call: { tool: 'system_open', app: cmd.app }, did: cmd };
   if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url }, did: cmd };
+  if (cmd.kind === 'volume') return { call: typeof cmd.to === 'number' ? { tool: 'system_volume', action: 'set', level: cmd.to } : { tool: 'system_volume', action: cmd.to }, did: cmd };
   // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).
   if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };
   if (!front) return undefined;
   if (cmd.kind === 'scroll') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.little ? cmd.dir : cmd.dir === 'down' ? 'pagedown' : 'pageup' }, did: cmd };
   if (cmd.kind === 'tab') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.dir === 'next' ? 'ctrl+tab' : 'ctrl+shift+tab' }, did: cmd };
   if (cmd.kind === 'zoom') return { call: { tool: 'system_ui_keys', app: front, keys: `${mac ? 'cmd' : 'ctrl'}+${cmd.dir === 'in' ? '=' : cmd.dir === 'out' ? '-' : '0'}` }, did: cmd };
+  if (cmd.kind === 'window') return { call: { tool: 'system_window', app: front, action: cmd.action }, did: cmd };
+  if (cmd.kind === 'browse') return isBrowserApp(front) ? { call: { tool: 'system_ui_keys', app: front, keys: BROWSE_KEYS[cmd.go][mac ? 1 : 0] }, did: cmd } : undefined;
   if (cmd.kind === 'type') return { call: { tool: 'system_ui_type', app: front, text: cmd.text }, did: cmd };
   // system_ui_keys' "delete" is Backspace (the Mac's Delete key), "forwarddelete" is Windows' Delete.
   const key = cmd.key === 'backspace' ? 'delete' : cmd.key === 'delete' ? (mac ? 'delete' : 'forwarddelete') : cmd.key;

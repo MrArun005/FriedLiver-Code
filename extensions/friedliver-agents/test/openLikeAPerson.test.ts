@@ -26,6 +26,8 @@ interface Over {
   /** The same, by how many times it has been read (1 first). */
   hitsAt?: (read: number) => string[];
   failType?: boolean;
+  /** Asked for this many times before Spotlight is up (a Mac just started). */
+  slowSpotlight?: number;
   stopWhileTyping?: boolean;
   openWaitMs?: number;
 }
@@ -34,10 +36,11 @@ function control(o: Over) {
   const apps = mkdtempSync(path.join(os.tmpdir(), 'fl-apps-'));
   mkdirSync(path.join(apps, 'Notes.app'));
   const runs: Exec[] = [];
+  let slow = o.slowSpotlight ?? 0;
   let reads = 0;
   let enteredOn = '';
   const running = JSON.stringify({
-    apps: [{ name: 'Finder', pid: 701 }, { name: 'Spotlight', pid: 660 }, { name: 'Dock', pid: 650 }, ...(o.notesRunning ? [{ name: 'Notes', pid: 702 }] : [])],
+    apps: [{ name: 'Finder', pid: 701 }, ...(o.slowSpotlight ? [] : [{ name: 'Spotlight', pid: 660 }]), { name: 'Dock', pid: 650 }, ...(o.notesRunning ? [{ name: 'Notes', pid: 702 }] : [])],
     windows: o.notesRunning ? [{ id: 91, app: 'Notes', pid: 702, title: 'Notes' }] : [],
   });
   const sys: SystemControl = new SystemControl({
@@ -79,6 +82,7 @@ function control(o: Over) {
       }
       if (e.file === '/usr/bin/osascript' && /runningApplicationsWithBundleIdentifier/.test(e.args.join(' '))) {
         const want = JSON.parse(e.env?.FL_DATA ?? '{}') as { bundle: string };
+        if (want.bundle === 'com.apple.Spotlight' && slow-- > 0) return { code: 0, stdout: 'null', stderr: '' };
         return { code: 0, stdout: BUNDLES[want.bundle] ? JSON.stringify(BUNDLES[want.bundle]) : 'null', stderr: '' };
       }
       if (e.file === OPEN) return { code: 0, stdout: '', stderr: '' };
@@ -106,6 +110,15 @@ describe('opening an app as a person does', () => {
     expect(readAt).toBeGreaterThan(-1);
     expect(returnAt).toBeGreaterThan(readAt);
     expect(c.opened()).toEqual([]);
+  });
+
+  it('Spotlight slow to come up: waited for, typed into once; never up: opened directly', async () => {
+    const c = control({ notesRunning: false, byHand: true, slowSpotlight: 3 });
+    expect(await open(c)).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
+    expect(c.ui().filter((x) => x === 'type')).toHaveLength(1);
+    const never = control({ notesRunning: false, byHand: true, slowSpotlight: 1000 });
+    expect(await open(never)).toMatch(/Opened directly: .*“Spotlight” isn't running/);
+    expect(never.ui()).not.toContain('type');
   });
 
   it('Spotlight does not list it by that name: no Return, search is closed with Escape, and it is opened directly', async () => {

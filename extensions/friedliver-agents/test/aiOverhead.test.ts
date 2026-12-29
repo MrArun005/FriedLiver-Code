@@ -33,8 +33,8 @@ describe('opening', () => {
     expect(instructionsFor([{ name: 'system_open' }])).not.toMatch(/system_apps/);
   });
 
-  it('a file and an app given as two things to open is refused with what to give instead', () => {
-    const r = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_open', arguments: { app: 'Notes App', path: '/d/a.csv' } } });
+  it('a file, and two apps for it, is refused with what to give instead', () => {
+    const r = handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_open', arguments: { app: 'Notes App', in: 'Kate', path: '/d/a.csv' } } });
     expect(JSON.stringify(r)).toMatch(/give `path` or `url`, and the app as `in` instead of `app`/);
   });
 });

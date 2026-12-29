@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, instructionsFor, omittedTools, toolsFor } from '../src/bridge/mcp';
-import { BRIDGE_LIMITS, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
+import { BRIDGE_LIMITS, parseCall, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
 import { AGENT_KEYS } from '../src/shared/model';
 import { SYSTEM_TOOLS, UI_TOOLS, type SystemTool } from '../src/shared/system';
 import { buildBridge } from './helpers';
@@ -256,10 +256,13 @@ describe('a call that can only mean one thing', () => {
     expect(taken('system_open', { in: 'Kate' })).toMatchObject({ args: { app: 'Kate' } });
     expect(taken('system_screenshot_window', { app: 'Kate', window: 0 })).toMatchObject({ args: { app: 'Kate' } });
   });
+  it('a file with the app it is for: that file in that app', () => {
+    expect(parseCall('system_open', taken('system_open', { app: 'Kate', path: '/a/b.txt' })!.args)).toEqual({ tool: 'system_open', path: '/a/b.txt', in: 'Kate' });
+  });
   it('is as it was where it is right, and sent back where it could mean two', () => {
     expect(taken('system_open', { in: 'Kate', path: '/a/b.txt' })).toMatchObject({ args: { in: 'Kate', path: '/a/b.txt' } });
     expect(taken('system_open', { app: 'Kate' })).toMatchObject({ args: { app: 'Kate' } });
-    for (const args of [{ app: 'Kate', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit' }, { path: '/a', url: 'https://example.com/', app: 'Kate' }, {}]) expect(taken('system_open', args), JSON.stringify(args)).toBeUndefined();
+    for (const args of [{ app: 'Kate', in: 'Gedit', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit' }, { path: '/a', url: 'https://example.com/', app: 'Kate' }, {}]) expect(taken('system_open', args), JSON.stringify(args)).toBeUndefined();
     expect(taken('system_screenshot_window', { window: 0 })).toBeUndefined();
   });
 });

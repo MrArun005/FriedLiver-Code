@@ -7,9 +7,11 @@
 // runtime itself; written out here, it holds next to nothing.
 import { readFileSync } from 'node:fs';
 import { AGENT_KEYS } from '../shared/model';
-import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
+import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
+import { TABLE_ACTIONS, TABLE_OPS } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
@@ -442,7 +444,7 @@ function systemTools() {
       title: 'Volume',
       description: 'Reads the output volume, sets it (0–100), mutes or unmutes it.' + ASKS,
       inputSchema: schema(
-        { action: { type: 'string', enum: ['get', 'set', 'mute', 'unmute'] }, level: { type: 'integer', minimum: 0, maximum: 100, description: 'For "set" only.' } },
+        { action: { type: 'string', enum: ['get', 'set', 'up', 'down', 'mute', 'unmute'] }, level: { type: 'integer', minimum: 0, maximum: 100, description: 'For "set" only.' } },
         ['action'],
       ),
     },
@@ -535,6 +537,53 @@ function systemTools() {
       inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),
     },
     sayTool(schema),
+    {
+      name: 'system_files',
+      title: 'Files and folders',
+      description:
+        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
+        '`zip` files or a folder (`to`: the zip to make; beside them by default), `unzip` one (`to`: the folder), `trash` to the Recycle Bin or Trash (asked every time). ' +
+        `Several files at once in \`paths\`, up to ${FILES_MAX}; move, copy and zip also take D:/work/*.pdf. It never replaces a file that is there, never deletes for good, and does not touch system folders, settings or keys.` +
+        ASKS,
+      inputSchema: schema(
+        {
+          action: { type: 'string', enum: [...FILE_ACTIONS] },
+          path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file or folder: an absolute path.' },
+          paths: { type: 'array', items: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name }, maxItems: FILES_MAX, description: 'Several, instead of `path`.' },
+          to: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'move, copy, unzip: the folder. rename: the new name. zip: the zip file.' },
+        },
+        ['action'],
+      ),
+    },
+    {
+      name: 'system_setting',
+      title: 'Change a setting',
+      description:
+        "Switches one of the computer's settings on or off in one step, without opening the Settings app: `dark_mode` (off is the light look), or `file_extensions` (Windows: whether File Explorer shows endings like .pdf). The answer says what the computer reports afterwards. For any other setting use the Settings app." +
+        ASKS,
+      inputSchema: schema({ name: { type: 'string', enum: [...SETTING_NAMES] }, on: { type: 'boolean' } }, ['name', 'on']),
+    },
+    {
+      name: 'system_table',
+      title: 'Spreadsheet files',
+      description:
+        "Works on a spreadsheet file (.csv or .tsv) directly and does the sums exactly: never add numbers up yourself. `sort` the rows by `column` (`order` up: A to Z, smallest or oldest first; down: the other way), `total` adds a Total row at the bottom (`column`: which to add up), `add_column` adds the column `column` worked out as `left` `op` `right` (two columns; times, plus or minus), `sums` only tells the sum of `column`, for each value of the column `by` when given, with the highest. " +
+        'The first row holds the column names and stays on top; a Total row stays at the bottom, so sort and add columns first, then total. The file as it was goes to the Recycle Bin or Trash.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          action: { type: 'string', enum: [...TABLE_ACTIONS] },
+          path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file: an absolute path.' },
+          column: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: "A column's name, as in the first row. add_column: the new name." },
+          order: { type: 'string', enum: ['up', 'down'] },
+          by: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'sums: one sum for each value of this column.' },
+          left: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'add_column: the first column.' },
+          op: { type: 'string', enum: [...TABLE_OPS] },
+          right: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'add_column: the second column.' },
+        },
+        ['action', 'path'],
+      ),
+    },
   ];
 }
 
@@ -788,7 +837,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
           if (tool.name === 'system_ui_type' && typeof args.text === 'string' && args.text.includes('\t')) why.push('a tab is not typed as text: type up to it, press it with system_ui_keys "tab", then type the rest');
         }
-        return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
+        return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};
       return { call: run as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };

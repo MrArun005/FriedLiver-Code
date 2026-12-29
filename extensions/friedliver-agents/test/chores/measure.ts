@@ -8,7 +8,7 @@ import path from 'node:path';
 export const LIST = process.env.FRIEDLIVER_CHORES_LIST || undefined;
 
 /** The benchmark's definition: what is asked, how it is set up and judged. A change here makes another benchmark. */
-export const DEFINITION = ['catalog.ts', 'kit.ts', 'linuxApps.ts'];
+export const DEFINITION = ['catalog.ts', 'kit.ts', 'linuxApps.ts', 'long.ts'];
 
 /** The definition's own fingerprint: the same files give the same one on every system (line endings aside). */
 export function fingerprint(dir = LIST ?? import.meta.dirname, files = LIST && dir === LIST ? ['chores.ts'] : DEFINITION): string {

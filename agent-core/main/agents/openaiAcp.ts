@@ -17,14 +17,17 @@
 //   FRIEDLIVER_OPENAI_CONTEXT_CHARS  the conversation sent with each request, in characters (about 4 a token), default
 //                                40000: keep it under the model's context (Ollama's OLLAMA_CONTEXT_LENGTH)
 //   FRIEDLIVER_OPENAI_CHECKS     when the model stops after using tools, ask it this many times whether everything asked is
-//                                done (small models often say what they will do next and stop), default 1; 0 turns it off
+//                                done (small models often say what they will do next and stop), default 1; 0 turns it off. While
+//                                it is on, a step said and not done ("I will open Excel") is asked for up to 3 times in a row
 //   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
 //   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { readdir, realpath } from 'node:fs/promises';
 import * as acp from '@agentclientprotocol/sdk';
+import { belongs, foldersNamed, meant, notMeant, unmade } from './openaiPaths';
 
 export interface OpenAiAgentOptions {
   baseUrl: string;
@@ -144,23 +147,123 @@ export function callInText(content: string): { name: string; arguments: object }
   }
 }
 
-/** The history that fits in `budget` characters: the system prompt and tools, then the newest messages, from a person's. */
-function fitted(messages: Message[], budget: number): Message[] {
-  const [system, ...rest] = messages;
-  let size = 0;
-  let from = rest.length;
-  while (from > 0) {
-    const m = rest[from - 1];
-    size += JSON.stringify(m).length;
-    if (size > budget && from < rest.length) break;
-    from--;
+/** The most names one listing gives, and how deep it looks. */
+const LIST_MOST = 200;
+const LIST_DEEP = 4;
+
+/** The files under a folder of the project (names only, a folder ends in "/"). Never outside it, by a link either. */
+export async function listFiles(cwd: string, asked: string): Promise<string> {
+  const root = await realpath(cwd);
+  const start = await realpath(path.resolve(cwd, asked)).catch(() => undefined);
+  if (start === undefined) throw new Error(`There is no folder at ${path.resolve(cwd, asked)}.`);
+  const from = path.relative(root, start);
+  if (from === '..' || from.startsWith(`..${path.sep}`) || path.isAbsolute(from)) throw new Error('That folder is outside the project folder, so it was not listed.');
+  const names: string[] = [];
+  const look = async (dir: string, rel: string, deep: number): Promise<void> => {
+    const entries = (await readdir(dir, { withFileTypes: true })).filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules').sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (names.length >= LIST_MOST) return;
+      names.push(rel + e.name + (e.isDirectory() ? '/' : ''));
+      // (A link to a folder is not a directory here: it is named, not followed.)
+      if (e.isDirectory() && deep > 1) await look(path.join(dir, e.name), `${rel}${e.name}/`, deep - 1).catch(() => {});
+    }
+  };
+  await look(start, '', LIST_DEEP);
+  return names.length ? `In ${start}:\n${names.join('\n')}${names.length >= LIST_MOST ? `\n… (only the first ${LIST_MOST})` : ''}` : `${start} is empty.`;
+}
+
+/** What is left of an old tool result once there is no room for it. */
+const OLD_RESULT = 200;
+const LEFT_OUT = '… (older result shortened; ask again if you need it)';
+
+/**
+ * The history made to fit in `budget` characters, in place. What the person last asked is never dropped: without it a
+ * model only has its tools, and wanders. Old tool results are shortened first (a window read before the last step says
+ * little), then the oldest steps go, then the newest result is cut. It makes room for several more steps at once: each
+ * change to what was already sent makes a local model read it all again.
+ */
+export function fitHistory(messages: Message[], budget: number): void {
+  const sizeOf = (m: Message) => JSON.stringify(m).length;
+  let size = messages.slice(1).reduce((n, m) => n + sizeOf(m), 0);
+  if (size <= budget) return;
+  const goal = budget * 0.7;
+  const own = (m: Message) => m.role === 'user' && !m.content.startsWith('[FriedLiver] ');
+  const change = (m: { content: string } & Message, content: string) => {
+    size -= sizeOf(m);
+    m.content = content;
+    size += sizeOf(m);
+  };
+  // The results of the last step stay whole: the next one is decided on them.
+  let last = messages.length;
+  while (last > 1 && messages[last - 1].role !== 'assistant') last--;
+  for (let i = 1; i < last - 1 && size > goal; i++) {
+    const m = messages[i];
+    if (m.role === 'tool' && m.content.length > OLD_RESULT + LEFT_OUT.length) change(m, m.content.slice(0, OLD_RESULT) + LEFT_OUT);
   }
-  while (from < rest.length && rest[from].role !== 'user') from++;
-  return [system, ...rest.slice(from)];
+  // Whole steps, a call with its results (an API refuses one without the other); of the person's messages all but the last.
+  while (size > budget) {
+    let task = messages.length - 1;
+    while (task > 0 && !own(messages[task])) task--;
+    let from = 1;
+    if (from === task) from++;
+    let to = from + 1;
+    while (to < messages.length && messages[to].role === 'tool') to++;
+    if (from >= messages.length || to >= messages.length || messages.slice(from).every((m) => m.role !== 'assistant') || messages.findLastIndex((m) => m.role === 'assistant') <= from) break;
+    for (const m of messages.splice(from, to - from)) size -= sizeOf(m);
+  }
+  for (let i = messages.length - 1; i > 0 && size > budget; i--) {
+    const m = messages[i];
+    if (m.role === 'tool' && m.content.length > 1000) change(m, `${m.content.slice(0, Math.max(1000, m.content.length - (size - budget) - 60))}\n… (the rest did not fit)`);
+  }
 }
 
 /** Asked when the model stops after using tools: is everything done, or was that a plan it did not carry out? */
 const CHECK = '[FriedLiver] Before you finish: is everything the user asked in this conversation done? If something is left, call the tool for the next step now. If all of it is done, or cannot be done, reply with one short summary and no tool call.';
+
+/** Asked when the model says what it will do next and calls nothing: small models announce a step and stop there. */
+const PROMISED = '[FriedLiver] You said what you will do next, but you called no tool, so nothing has happened. Call the tool for that step now. If you cannot go on, say plainly what is not done.';
+/** How many times in a row that is asked, before the answer is taken as it is. */
+const PROMISES = 3;
+
+/** Tools that only look: asked the same again with the same answer, nothing has been learnt. (Keys may well be pressed again.) */
+const LOOKS = new Set(['system_apps', 'system_ui_read', 'read_file', 'list_files']);
+/** The answer to the same look a third time in a row: small models went on asking until their steps ran out. */
+const AGAIN = '[FriedLiver] You have asked this before and the answer is the same: nothing has changed. The answer is above. Do not ask it again: do the next step of the task with another tool, or say plainly what is not done.';
+/** After this many in a row it is not even run, until another tool has been used; at the last the turn ends. (The tool
+ * stays on the list: a changed list makes a local model read its whole prompt again, minutes on a slow computer.) */
+const AGAIN_REFUSED = 4;
+const AGAIN_STOP = 8;
+
+/** Whether an answer without a tool call only announces a step ("I will open Excel…", "Reading it with system_ui_read"). */
+export function promises(content: string, tools: readonly string[] = []): boolean {
+  if (tools.some((t) => t.includes('_') && content.includes(t))) return true;
+  return /\b(?:I(?:'|’)ll|I will|I(?:'|’)m going to|I am going to|let(?:'|’)s|let me|we need to|I need to)\b(?!\s+(?:know|not\b))/i.test(content);
+}
+
+/** A path that is not there: a small model writes the drive its own way ("/c/D/work") and goes on guessing, so the folder is said as it is. */
+export const withFolder = (said: string, cwd: string): string => (/There is no file or folder at|Give an absolute path/.test(said) ? `${said} The project folder is exactly ${cwd}` : said);
+
+/** Tools that change nothing of the person's: after only these, nothing was saved, sent or moved. */
+const CHANGES_NOTHING = /^(?:system_files:list|system_table:sums|system_(?:apps|open|focus|window|ui_read|ui_annotate|ui_say|notify|volume|screen\w*|clipboard_read)|read_file|list_files|read_\w+|list_\w+)$/;
+/** Tools that can save a file: writing it, or a key or a button in the app that has it. */
+const CAN_SAVE = /^(?:write_file|system_files|system_table|system_ui_(?:keys|act|point|plan)|system_shortcut|(?!system_|read_|list_).*)$/;
+
+/**
+ * What an answer says was done though no tool that ran could have done it ("The file has been saved" after only reading a
+ * window), or undefined. `ran`: the tools that went through in this conversation, with a set_value told apart (it fills, it does not save).
+ */
+export function unfounded(content: string, ran: readonly string[]): string | undefined {
+  const plain = content.replace(/[^.!?\n]*\b(?:not|n't|n’t|never|cannot|unable|could|would|will|please|before|once|if)\b[^.!?\n]*/gi, ' ');
+  const done = /\b(?:has|have|had) (?:now |all |successfully |already )*been (?:\w+ly )?(saved|created|copied|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|selected|sorted|organi[sz]ed|downloaded)\b/i.exec(plain) ?? /\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*(saved|created|copied|wrote|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain);
+  const saved = /\b(?:has|have) (?:now |also |successfully )*been saved\b|\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*saved\b|\b(?:and|is|was) (?:now )?saved\b/i.test(plain);
+  if (done && !ran.some((t) => !CHANGES_NOTHING.test(t))) return done[1].toLowerCase();
+  // A box said to be unticked after only looking at it; a file said to be moved when only its new folder was made.
+  const ticked = /\b(?:was|were|is|been) (?:now )?(unchecked|unticked|ticked)\b/i.exec(plain);
+  if (ticked && !ran.some((t) => !CHANGES_NOTHING.test(t))) return ticked[1].toLowerCase();
+  if (/\bmoved (?:it|them|the)\b|\bbeen moved\b/i.test(plain) && ran.includes('system_files:create_folder') && ran.every((t) => CHANGES_NOTHING.test(t) || t === 'system_files:create_folder')) return 'moved';
+  return saved && !ran.some((t) => CAN_SAVE.test(t)) ? 'saved' : undefined;
+}
+const UNFOUNDED = (what: string) => `[FriedLiver] You said something was ${what}, but no tool that ran in this conversation did that, so it has not happened. Do it now with a tool, or say plainly that it is not done.`;
 
 /** General habits for working in the user's apps with the system_* tools (nothing about any one app or site). */
 const COMPUTER = [
@@ -170,12 +273,21 @@ const COMPUTER = [
   '3. Read a window (system_ui_read) before acting in it, and act only on what it shows.',
   '4. After each step, check that it did what you meant (read again) before the next one, and say plainly what did not work.',
   '5. Before you answer that you are done, go over every request the user made in this conversation, including ones that arrived while you worked, and do what is left.',
+  '6. Files and folders (find, move, copy, rename, zip, bin): use system_files, and list the folder first; do not click in a file manager for that. Dark or light look and file extensions: system_setting. Sorting or adding up a .csv file: system_table, never sums of your own.',
+  '7. Do not describe the next step: call its tool. In a form, fill every field you already know in one answer, one call for each field.',
 ].join(' ');
 
 interface Session {
   cwd: string;
   mcp?: Mcp;
   tools: FunctionTool[];
+  /** The tools that went through so far. */
+  ran?: string[];
+  /** Everything the person said, and the folder listed last: where a name without its folder is looked for. */
+  words?: string;
+  listed?: string;
+  /** The files read or written here: only these are written over. */
+  seen?: Set<string>;
   instructions: string;
   messages: Message[];
   abort?: AbortController;
@@ -212,10 +324,11 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
   }
 
   async function complete(s: Session, signal: AbortSignal): Promise<{ message: { content?: string | null; tool_calls?: ToolCall[] }; usage?: { prompt_tokens?: number; completion_tokens?: number } }> {
+    fitHistory(s.messages, Math.max(4000, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length));
     for (let attempt = 0; ; attempt++) {
       await paced(signal);
       requests++;
-      const res = await post(`${opts.baseUrl}/chat/completions`, { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) }, JSON.stringify({ model: opts.model, messages: fitted(s.messages, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }), signal);
+      const res = await post(`${opts.baseUrl}/chat/completions`, { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) }, JSON.stringify({ model: opts.model, messages: s.messages, ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }), signal);
       if ((res.status === 429 || res.status >= 500) && attempt < 3) {
         const wait = Math.min(120, Number(res.retryAfter) || 10 * (attempt + 1));
         log({ kind: 'retry', status: res.status, waitSeconds: wait });
@@ -261,6 +374,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         }
       }
       if (fs.read && offered('read_file', opts.tools)) tools.push({ type: 'function', function: { name: 'read_file', description: 'Read a text file in the project folder.', parameters: { type: 'object', properties: { path: { type: 'string', description: 'Path, relative to the project folder or absolute.' } }, required: ['path'] } } });
+      if (fs.read && offered('list_files', opts.tools)) tools.push({ type: 'function', function: { name: 'list_files', description: 'List the files in a folder of the project folder, and in the folders inside it. Use it to find a file.', parameters: { type: 'object', properties: { path: { type: 'string', description: 'The folder: relative to the project folder, or absolute. Left out: the project folder.' } } } } });
       if (fs.write && offered('write_file', opts.tools)) tools.push({ type: 'function', function: { name: 'write_file', description: 'Create or replace a text file in the project folder with the whole content. The user reviews the change.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } });
       const meta = (params._meta as { systemPrompt?: { append?: unknown } } | undefined)?.systemPrompt?.append;
       const system = [
@@ -269,6 +383,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         'The user may be asked to approve a call and may refuse it: then do not try the same thing another way; carry on with the rest, or stop and say so.',
         'Never pay, buy, sign in or enter personal details. When everything asked is done (or cannot be done), answer in one or two short sentences.',
         tools.some((t) => t.function.name.startsWith('system_')) ? COMPUTER : '',
+        tools.some((t) => t.function.name === 'write_file') ? 'For a plain text or CSV file in the project folder, read_file and write_file are quicker and surer than an app, unless the user names the app. list_files finds a file.' : '',
         instructions,
         typeof meta === 'string' ? meta : '',
         opts.system ?? '',
@@ -298,24 +413,59 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         for (const c of m.tool_calls ?? []) if (!answered.has(c.id)) s.messages.push({ role: 'tool', tool_call_id: c.id, content: 'Stopped: the user cancelled the turn.' });
       }
       s.messages.push({ role: 'user', content: text });
+      s.words = `${s.words ?? ''}\n${text}`.slice(-20_000);
       const turnStarted = Date.now();
       let tokensIn = 0;
       let tokensOut = 0;
       let used = 0;
       let checks = opts.checks;
+      let promised = 0;
+      // What went through in this conversation, by tool: what an answer says was done is held against it.
+      const ran = (s.ran ??= []);
+      // Said again when it is asked to go on: after long windows a small model no longer goes by what was asked.
+      const asked = `\nThe user asked: ${text.length > 800 ? `…${text.slice(-800)}` : text}`;
+      // The same look again and again: which one, what it answered, and how many times in a row.
+      let look = { key: '', text: '', times: 0 };
       // The turn's tokens, as ACP's usage (FriedLiver keeps them in the chat's usage log).
       const turnUsage = () => ({ inputTokens: tokensIn, outputTokens: tokensOut, totalTokens: tokensIn + tokensOut });
 
       const callTool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }> => {
         if (!s.tools.some((t) => t.function.name === name)) return { text: `There is no tool named ${name}.`, ok: false };
+        const words = s.words ?? '';
+        const find = (p: unknown): unknown => (typeof p === 'string' ? meant(p, s.cwd, [...foldersNamed(words), ...(s.listed ? [s.listed] : [])]) : p);
+        if (name === 'list_files') {
+          const dir = String(find(args.path ?? '.'));
+          const names = await listFiles(s.cwd, dir);
+          s.listed = path.resolve(s.cwd, dir);
+          return { text: names, ok: true };
+        }
         if (name === 'read_file' || name === 'write_file') {
-          const file = path.resolve(s.cwd, String(args.path ?? ''));
-          if (name === 'read_file') return { text: (await client.request(acp.methods.client.fs.readTextFile, { sessionId: params.sessionId, path: file })).content, ok: true };
+          const seen = (s.seen ??= new Set());
+          const wanted = path.resolve(s.cwd, String(args.path ?? ''));
+          const file = path.resolve(s.cwd, String(find(args.path ?? '')));
+          if (name === 'read_file') {
+            const { content } = await client.request(acp.methods.client.fs.readTextFile, { sessionId: params.sessionId, path: file });
+            seen.add(file);
+            return { text: content, ok: true };
+          }
+          // What is in the file would be gone: it is read first, so the new text can keep it.
+          if (!seen.has(file) && (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0) return { text: `Not written: ${file} is already there, with something in it. Read it with read_file first, then write the whole file again with what must stay in it.`, ok: false };
+          const better = seen.has(file) ? undefined : belongs(file, words, s.cwd);
+          if (better) return { text: `Not written: the person named the folder ${path.dirname(better)}. Write it there: ${better}`, ok: false };
+          if (file !== wanted) return { text: `Not written: the file is ${file}. Use that path.`, ok: false };
+          seen.add(file);
           await client.request(acp.methods.client.fs.writeTextFile, { sessionId: params.sessionId, path: file, content: String(args.content ?? '') });
           return { text: `Saved ${file}.`, ok: true };
         }
+        if (name === 'system_files' || name === 'system_table' || name === 'system_open') {
+          args = { ...args, ...('path' in args ? { path: find(args.path) } : {}), ...(Array.isArray(args.paths) ? { paths: args.paths.map(find) } : {}) };
+          const held = name === 'system_files' ? notMeant(args, words, s.cwd) : undefined;
+          if (held) return { text: held, ok: false };
+        }
         const r = (await s.mcp!.request('tools/call', { name, arguments: args }, abort.signal)) as { content?: { type: string; text?: string }[]; isError?: boolean };
-        return { text: (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') || '(no text)', ok: !r?.isError };
+        if (name === 'system_files' && args.action === 'list' && !r?.isError && typeof args.path === 'string') s.listed = path.resolve(s.cwd, args.path);
+        const said = (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') || '(no text)';
+        return { text: r?.isError ? withFolder(said, s.cwd) : said, ok: !r?.isError };
       };
 
       try {
@@ -334,18 +484,36 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           s.messages.push({ role: 'assistant', content: inText ? '' : content, ...(calls.length ? { tool_calls: calls } : {}) });
           const entry: Record<string, unknown> = { kind: 'request', sessionId: params.sessionId, step, ms: Date.now() - started, promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens, requests, said: inText ? '' : content.slice(0, 500), calls: calls.map((c) => ({ name: c.function.name, args: c.function.arguments.slice(0, 400) })) };
           if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
-          if (!calls.length && used > 0 && checks > 0) {
+          // Only when the person named the folder: saved by an app, it can be anywhere else.
+          const nowhere = calls.length || opts.checks === 0 || !foldersNamed(s.words ?? '').length ? undefined : unmade(content, s.words ?? '', s.cwd, [...foldersNamed(s.words ?? ''), ...(s.listed ? [s.listed] : [])]);
+          const claim = calls.length || opts.checks === 0 ? undefined : (unfounded(content, ran) ?? (nowhere && 'saved'));
+          if (claim && promised < PROMISES) {
+            promised++;
+            s.messages.push({ role: 'user', content: (nowhere ? `[FriedLiver] There is no file ${nowhere} in the project folder or the folder the person named, so it was not saved. Write it now with write_file, with what you found in it, or say plainly that it is not done.` : UNFOUNDED(claim)) + asked });
+            log({ ...entry, end: 'unfounded', check: claim });
+            continue;
+          }
+          if (claim) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `\n\nFriedLiver's note: nothing was ${claim} here. No step that ran could have done it, so the task is not finished.` } });
+          if (!calls.length && !claim && used > 0 && checks > 0) {
             checks--;
-            s.messages.push({ role: 'user', content: CHECK });
+            s.messages.push({ role: 'user', content: CHECK + asked });
             log({ ...entry, end: 'checked', check: CHECK });
+            continue;
+          }
+          // Only while it is asked to check at all (checks: 0 takes every answer as it is).
+          if (!calls.length && !claim && used > 0 && opts.checks > 0 && promised < PROMISES && promises(content, s.tools.map((t) => t.function.name))) {
+            promised++;
+            s.messages.push({ role: 'user', content: PROMISED + asked });
+            log({ ...entry, end: 'promised', check: PROMISED });
             continue;
           }
           if (!calls.length) {
             log({ ...entry, end: 'answered', turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
-            if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+            if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: used > 0 ? 'I stopped here. I cannot say that everything you asked is done.' : 'I have no answer to that.' } });
             return { stopReason: 'end_turn', usage: turnUsage() };
           }
           used += calls.length;
+          promised = 0;
           const results: Record<string, unknown>[] = [];
           for (const c of calls) {
             let args: Record<string, unknown> = {};
@@ -355,11 +523,22 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
               const parsed: unknown = JSON.parse(c.function.arguments || '{}');
               args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
               await notify({ sessionUpdate: 'tool_call', toolCallId: c.id, title: `${c.function.name} ${c.function.arguments.slice(0, 120)}`, kind: c.function.name === 'read_file' ? 'read' : c.function.name === 'write_file' ? 'edit' : 'other', status: 'in_progress', rawInput: args });
-              result = await callTool(c.function.name, args);
+              const key = LOOKS.has(c.function.name) ? `${c.function.name} ${JSON.stringify(args)}` : '';
+              // Only while that answer is still there to look at: one shortened to make room (fitHistory) is given again.
+              const there = s.messages.some((m) => m.role === 'tool' && m.content.startsWith(look.text.slice(0, 1000)));
+              if (key && key === look.key && look.times >= AGAIN_REFUSED && there) {
+                look.times++;
+                result = { text: AGAIN, ok: false };
+              } else {
+                result = await callTool(c.function.name, args);
+                look = key && key === look.key && result.ok && result.text === look.text ? { ...look, times: look.times + 1 } : { key, text: result.text, times: 1 };
+                if (key && look.times > 2 && there) result = { text: AGAIN, ok: true };
+              }
             } catch (err) {
               if (abort.signal.aborted) return { stopReason: 'cancelled' };
               result = { text: err instanceof SyntaxError ? `The arguments were not valid JSON: ${err.message}` : `Error: ${err instanceof Error ? err.message : String(err)}`, ok: false };
             }
+            if (result.ok) ran.push(c.function.name === 'system_ui_act' && args.action === 'set_value' ? 'system_ui_act:set_value' : c.function.name === 'system_files' && (args.action === 'list' || args.action === 'create_folder') ? `system_files:${args.action}` : c.function.name === 'system_table' && args.action === 'sums' ? 'system_table:sums' : c.function.name);
             await notify({ sessionUpdate: 'tool_call_update', toolCallId: c.id, status: result.ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: result.text.slice(0, 2000) } }] });
             const kept = result.text.length > RESULT_CHARS ? `${result.text.slice(0, RESULT_CHARS)}\n… (${result.text.length - RESULT_CHARS} more characters cut)` : result.text;
             s.messages.push({ role: 'tool', tool_call_id: c.id, content: kept });
@@ -367,6 +546,11 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
             results.push({ name: c.function.name, ok: result.ok, ms: Date.now() - t, said: result.text.slice(0, 300), ...(/sent a new instruction while you worked/.test(result.text) ? { newInstruction: true } : {}) });
           }
           log({ ...entry, results });
+          if (look.times >= AGAIN_STOP) {
+            log({ kind: 'limit', sessionId: params.sessionId, repeated: look.key.slice(0, 200), turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
+            await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I stopped: I kept repeating the same step and got no further, so the task is not finished.' } });
+            return { stopReason: 'end_turn', usage: turnUsage() };
+          }
           await notify({ sessionUpdate: 'usage_update', used: s.used, size: 0 } as acp.SessionUpdate);
         }
         log({ kind: 'limit', sessionId: params.sessionId, maxSteps: opts.maxSteps, turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });

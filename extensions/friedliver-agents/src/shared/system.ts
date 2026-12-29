@@ -28,7 +28,13 @@ export const SYSTEM_TOOLS = [
   'system_ui_annotate',
   'system_window',
   'system_ui_say',
+  'system_files',
+  'system_setting',
+  'system_table',
 ] as const;
+/** The computer's settings changed in one step, not by finding them in the Settings app. */
+export const SETTING_NAMES = ['dark_mode', 'file_extensions'] as const;
+export type SettingName = (typeof SETTING_NAMES)[number];
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
 export const isSystemTool = (v: unknown): v is SystemTool => (SYSTEM_TOOLS as readonly unknown[]).includes(v);
@@ -55,6 +61,9 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_window: "Arrange an app's window (tile, full screen, maximize)",
   system_ui_say: 'Show short replies on the screen',
   system_screen: 'Screenshot the whole screen',
+  system_files: 'Organise files and folders (move, copy, rename, zip, bin)',
+  system_setting: 'Switch dark mode and file extensions on or off',
+  system_table: 'Sort and add up spreadsheet files (.csv)',
 };
 
 /** "Wants to …" on an approval card. */
@@ -79,6 +88,9 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_window: 'arrange the window of',
   system_ui_say: 'show a reply on the screen',
   system_screen: 'screenshot your whole screen',
+  system_files: 'change files in',
+  system_setting: 'change a setting of your computer',
+  system_table: 'change a spreadsheet in',
 };
 
 export const SYSTEM_LIMITS = {
@@ -222,9 +234,11 @@ export function alwaysAllowable(tool: SystemTool, target: string): boolean {
 }
 
 /** The steps "Do it" takes without a card: they open, list, bring forward or look; nothing in an app is pressed. */
-export const DOIT_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read']);
+export const DOIT_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_setting', 'system_table']);
 /** Whether "Do it" takes this step without a card: a harmless tool, not on an app that holds secrets or runs commands. */
 export function doitHarmless(tool: SystemTool, target: string): boolean {
+  // Files moved, copied, renamed or zipped replace nothing and can be put back; the bin is always asked.
+  if (tool === 'system_files') return !/^(?:Recycle Bin|Trash): /.test(target);
   if (!DOIT_HARMLESS.has(tool)) return false;
   if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
   return true;
@@ -328,8 +342,8 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  // Linux (X11, with its helper): no Apple Shortcuts, and the volume is not set from here yet.
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : platform === 'linux' ? ['system_shortcut', 'system_volume'] : [...SYSTEM_TOOLS];
+  // Apple Shortcuts are the Mac's own.
+  return platform === 'mac' ? [] : platform === 'win' || platform === 'linux' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----

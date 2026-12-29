@@ -23,7 +23,7 @@ Windows control".
 | `system_shortcut` | Runs an Apple Shortcut by exact name from `shortcuts list` | `/usr/bin/shortcuts run -- <name>` | Not supported (Power Automate may come later) |
 | `system_clipboard_read` / `_write` | Clipboard text, up to 100 KB | `pbpaste` / `pbcopy` (stdin) | `Get-Clipboard -Raw` / `Set-Clipboard` |
 | `system_notify` | A notification (title ≤ 100, body ≤ 1,000 characters) | `displayNotification` (JXA) | A toast through WinRT |
-| `system_volume` | `get`, `set` 0–100, `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
+| `system_volume` | `get`, `set` 0–100, `up` and `down` (by 10), `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
 | `system_screenshot_window` | A PNG of one window for the model, saved to a private folder in the system's temp folder (0700 folder, 0600 file), deleted once used (see "Seeing what happened") | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
 
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
@@ -36,6 +36,9 @@ Windows control".
 | `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 | `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; on by default, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
+| `system_files` | Files and folders directly: `list`, `create_folder`, `move`, `copy`, `rename`, `zip`, `unzip`, `trash` (up to 100 at once). Never replaces a file, never deletes for good, follows no links, stays out of system folders, settings, keys and dot folders. Asked first; in Do it only the bin asks; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
+| `system_setting` | One setting on or off, read back afterwards: `dark_mode`, `file_extensions` (Windows) | System Events' appearance (asks for Automation once) | The user's own registry values, and the running apps told |
+| `system_table` | A `.csv` or `.tsv` file directly: `sort` by a column (numbers, dates or words; the first row stays on top), `total` row, `add_column` from two others, `sums` per group (only tells). Exact decimal sums; other cells stay letter for letter; up to 20 MB. The file as it was goes to the bin first. Asked first, not in Do it; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
 
 No brightness: neither OS has a built-in way without extra programs.
 
@@ -1114,7 +1117,7 @@ strokes and scrolls in a window or anywhere on the screen, a click where the poi
 pointer (`hold`) and `release`, keys, typing, arranging windows (`wmctrl`), pictures (`import`), the person's input
 watched (`xinput test-xi2`, XTEST events left out). Needs `xdotool`, `xprop`, `xwininfo`, `wmctrl`, `xrandr`,
 `xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how; replies on screen are the helper's own card),
-OCR, the volume, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
+OCR, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
 and says so.
 
 **Wayland sessions (`XDG_SESSION_TYPE=wayland`, GNOME, KDE Plasma, Sway and the rest):** Wayland gives no app the

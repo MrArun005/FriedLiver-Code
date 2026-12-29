@@ -111,6 +111,15 @@ describe('the long-lived PowerShell host', () => {
     expect(PS_UI_HOST).toMatch(/throw 'not an app-control request'/);
   });
 
+  it('the volume and windows go through it too: compiled on first use, answered on the pipeline and never on its own line', () => {
+    for (const op of ['volume', 'uiArrange'] as const) {
+      expect(PS_UI_HOST).toContain(PS[op]);
+      expect(PS[op]).toMatch(/^if \(-not \('Fl(?:Audio|Win)' -as \[type\]\)\) \{\n/);
+      // A line written to the console would be read as the host's answer.
+      expect(PS[op]).not.toContain('[Console]::Out');
+    }
+  });
+
   it('is used on Windows only when FriedLiver runs the programs itself', () => {
     expect(new SystemControl({ platform: 'win32', home: 'C:\\Users\\a', shotsBase: 'C:\\tmp', run: async () => ({ code: 0, stdout: '', stderr: '' }) }).uiHostState()).toBeUndefined();
     expect(new SystemControl({ platform: 'win32', home: 'C:\\Users\\a', shotsBase: 'C:\\tmp', uiHost: false }).uiHostState()).toBeUndefined();

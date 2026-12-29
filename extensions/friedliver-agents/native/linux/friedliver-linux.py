@@ -636,7 +636,15 @@ def stacking():
     if WAYLAND:
         return []
     r = x('xprop', '-root', '_NET_CLIENT_LIST_STACKING')
-    return [int(i, 16) for i in reversed(re.findall(r'0x[0-9a-fA-F]+', r.stdout))]
+    order = [int(i, 16) for i in reversed(re.findall(r'0x[0-9a-fA-F]+', r.stdout))]
+    if order:
+        return order
+    # Some window managers publish only the unordered client list on first map.
+    # Never guess stacking order. A single active, listed client is unambiguous.
+    clients = re.findall(r'0x[0-9a-fA-F]+', x('xprop', '-root', '_NET_CLIENT_LIST').stdout)
+    if len(clients) == 1 and int(clients[0], 16) == active_window():
+        return [int(clients[0], 16)]
+    return []
 
 
 def prop(w, name):
@@ -792,7 +800,12 @@ def front_window(pid):
 
 def active_window():
     r = x('xdotool', 'getactivewindow')
-    return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
+    if r.returncode == 0 and r.stdout.strip().isdigit():
+        return int(r.stdout.strip())
+    # Xfwm may expose the 32-bit id followed by zero padding, rejected by xdotool.
+    raw = x('xprop', '-root', '_NET_ACTIVE_WINDOW').stdout
+    ids = [int(v, 16) for v in re.findall(r'0x[0-9a-fA-F]+', raw)]
+    return ids[0] if ids and ids[0] and not any(ids[1:]) else None
 
 
 def focused_pid():

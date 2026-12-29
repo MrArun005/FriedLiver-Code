@@ -352,8 +352,16 @@ async function surfaces(win, { themeKey, W, H, sizeName, label, dirOut, out, fai
 		await cmd('editor.action.triggerSuggest', 1500);
 		await shot('09-suggest');
 		await escape(1);
-		await win.keyboard.press(`${MOD}+Z`);
-		await win.keyboard.press(`${MOD}+Z`);
+		// Undone until the file has no unsaved change: how many undos the typing takes depends on its timing. With two, always,
+		// "cents" was left in it now and then, and 16-welcome's closeAllEditors then waited at "Do you want to save the changes
+		// you made to format.ts?" (release run 50928790736, hung-window.png).
+		const unsaved = win.locator('.tabs-container .tab.dirty', { hasText: 'format.ts' });
+		for (let i = 0; i < 12; i++) {
+			if (!(await unsaved.count())) break;
+			await win.keyboard.press(`${MOD}+Z`);
+			await wait(150);
+		}
+		if (await unsaved.count()) throw new Error('format.ts still has the typed text after 12 undos');
 	});
 	await step('10-find', async () => {
 		await cmd('actions.find', 300);

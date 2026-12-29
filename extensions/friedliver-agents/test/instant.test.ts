@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseCall, pointerHere, type SystemCall } from '../src/bridge/protocol';
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
-import { asksLess, instantCall, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
+import { windowWords } from '../src/host/system';
+import { asksLess, instantCall, instantSaid, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
 import { parseKeys } from '../src/shared/system';
 import { DEFAULT_VOICE_TIMING, parseVoiceMessage, type VoiceOut } from '../src/shared/voice';
 
@@ -20,6 +21,7 @@ describe('the instant grammar', () => {
     expect(matchInstant('do that again')).toEqual({ kind: 'again' });
     expect(matchInstant('A little more.')).toEqual({ kind: 'more', little: true });
     expect(matchInstant('Open Notepad.')).toEqual({ kind: 'open', app: 'Notepad' });
+    expect(matchInstant('Open File Explorer.')).toEqual({ kind: 'open', app: 'File Explorer' });
     expect(matchInstant('okay, open visual studio code')).toEqual({ kind: 'open', app: 'Visual Studio Code' });
   });
 
@@ -52,6 +54,56 @@ describe('the instant grammar', () => {
     for (const k of ['pagedown', 'pageup', 'up', 'down', 'ctrl+tab', 'ctrl+shift+tab']) expect(parseKeys(k), k).toBeDefined();
     expect(refused('The user did not allow this. Carry on without it.')).toBe(true);
     expect(refused('"chrome" isn\'t running.')).toBe(false);
+  });
+
+  it('the volume, as a level or a step, whatever is in front', () => {
+    const to = (t: string) => { const c = matchInstant(t); return c?.kind === 'volume' ? c.to : c; };
+    for (const t of ['Volume 30.', 'volume 30%', 'set the volume to 30 percent', 'Turn the volume down to 30.', 'please set volume at thirty']) expect(to(t), t).toBe(30);
+    for (const t of ['Volume up.', 'turn it up', 'turn up the volume', 'turn the volume up a bit', 'louder', 'increase the volume']) expect(to(t), t).toBe('up');
+    for (const t of ['volume down', 'turn it down a little', 'make it quieter', 'lower the volume']) expect(to(t), t).toBe('down');
+    expect(to('Mute.')).toBe('mute');
+    expect(to('unmute the sound')).toBe('unmute');
+    for (const t of ['mute me', 'mute the video', 'unmute my microphone', 'volume 300', 'volume of a sphere', 'sound good', 'volume 30 in Spotify']) expect(matchInstant(t), t).toBeNull();
+    expect(instantCall({ kind: 'volume', to: 30 }, undefined)?.call).toEqual({ tool: 'system_volume', action: 'set', level: 30 });
+    const up = { kind: 'volume', to: 'up' } as const;
+    expect(instantCall({ kind: 'more', little: false }, undefined, up)?.call).toEqual({ tool: 'system_volume', action: 'up' });
+    expect(instantCall({ kind: 'more', little: false }, undefined, { kind: 'volume', to: 'mute' })).toBeUndefined();
+    expect(instantSaid(up, 'Volume 40 of 100.')).toBe('Volume 40.');
+    expect(instantSaid(up, 'Volume 40 of 100, muted.')).toBe('Muted.');
+  });
+
+  it('the window in front: moved, and said to be there only when it is', () => {
+    const act = (t: string) => { const c = matchInstant(t); return c?.kind === 'window' ? c.action : c; };
+    for (const t of ['Minimise this window.', 'minimize it', 'minimize']) expect(act(t), t).toBe('minimize');
+    expect(act('maximise the window')).toBe('maximize');
+    expect(act('make this window full screen')).toBe('full_screen');
+    for (const t of ['snap left', 'move this window to the left half', 'put this window on the left']) expect(act(t), t).toBe('tile_left');
+    expect(act('tile it to the right side')).toBe('tile_right');
+    // A film's own full screen, another app's window, and closing are the agent's.
+    for (const t of ['full screen', 'minimize Spotify and open Notes', 'close this window', 'move it to the left', 'minimize the risk']) expect(matchInstant(t), t).toBeNull();
+    const min = { kind: 'window', action: 'minimize' } as const;
+    expect(instantCall(min, 'chrome')?.call).toEqual({ tool: 'system_window', app: 'chrome', action: 'minimize' });
+    expect(instantCall(min, undefined)).toBeUndefined();
+    const at = (x: number, width: number) => `Done: moved. ${windowWords('chrome', { x, y: 0, width, height: 1040, screen: { x: 0, y: 0, width: 1920, height: 1040 } } as never)}`;
+    expect(instantSaid({ kind: 'window', action: 'maximize' }, at(0, 1920))).toBe('Maximized.');
+    expect(instantSaid({ kind: 'window', action: 'tile_left' }, at(0, 960))).toBe('On the left.');
+    expect(instantSaid({ kind: 'window', action: 'tile_left' }, at(300, 960))).toMatch(/isn't quite/);
+    expect(instantSaid(min, "Done: x. chrome's window is minimized.")).toBe('Minimized.');
+  });
+
+  it('back, forward, refresh and tabs: in a browser only', () => {
+    const keys = (t: string, front: string, mac = false) => { const c = instantCall(matchInstant(t)!, front, undefined, mac)?.call; return c?.tool === 'system_ui_keys' ? c.keys : undefined; };
+    expect(keys('Go back.', 'chrome')).toBe('alt+left');
+    expect(keys('go forward', 'msedge')).toBe('alt+right');
+    expect(keys('refresh the page', 'firefox')).toBe('f5');
+    expect(keys('open a new tab', 'chrome')).toBe('ctrl+t');
+    expect(keys('reopen the closed tab', 'chrome')).toBe('ctrl+shift+t');
+    expect(keys('go back', 'Safari', true)).toBe('cmd+[');
+    expect(keys('reload', 'Google Chrome', true)).toBe('cmd+r');
+    // F5 writes the time in Notepad and starts debugging in an editor.
+    for (const app of ['notepad', 'Code']) expect(keys('refresh', app), app).toBeUndefined();
+    for (const t of ['go back to the first page', 'close the tab', 'refresh my memory']) expect(matchInstant(t), t).toBeNull();
+    for (const k of ['alt+left', 'alt+right', 'f5', 'ctrl+t', 'ctrl+shift+t', 'cmd+[', 'cmd+]', 'cmd+r', 'cmd+t', 'cmd+shift+t']) expect(parseKeys(k), k).toBeDefined();
   });
 
   it('"click", "left click", "double click" and "right click" are clicks where the pointer is', () => {

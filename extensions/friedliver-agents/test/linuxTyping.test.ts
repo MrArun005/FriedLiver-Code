@@ -160,6 +160,23 @@ describe.skipIf(!python)('typing on Linux: lines and Return', () => {
   });
 });
 
+it.skipIf(!python)('falls back to the sole active X11 client only when it is unambiguous', () => {
+  expect(py([
+    'from types import SimpleNamespace',
+    'h.WAYLAND = False',
+    'props = {"_NET_CLIENT_LIST_STACKING": "", "_NET_CLIENT_LIST": "0x12", "_NET_ACTIVE_WINDOW": "0x12, 0x0"}',
+    'h.x = lambda *args: SimpleNamespace(returncode=1, stdout=props.get(args[-1], ""))',
+    'cases = [h.stacking()]',
+    'props["_NET_ACTIVE_WINDOW"] = "0x14"',
+    'cases.append(h.stacking())',
+    'props["_NET_CLIENT_LIST"] = "0x12, 0x14"',
+    'cases.append(h.stacking())',
+    'props["_NET_CLIENT_LIST_STACKING"] = "0x12, 0x14"',
+    'cases.append(h.stacking())',
+    'print(json.dumps(cases))',
+  ].join('\n'))).toEqual([[18], [], [], [20, 18]]);
+});
+
 describe.skipIf(!python)('a short text for something that is no text field', () => {
   it('never has the same key twice in one piece: KCalc takes no key whose button is still going down', () => {
     expect(py('print(json.dumps([h.unhurried(t) for t in ["48879", "100200", "555", "12", ""]]))')).toEqual([['48', '879'], ['10', '02', '0', '0'], ['5', '5', '5'], ['12'], []]);

@@ -1614,15 +1614,29 @@ case "arrange":
     let op = arguments[3]
     guard ["tile_left", "tile_right", "tile_top_left", "tile_top_right", "tile_bottom_left", "tile_bottom_right", "full_screen", "maximize", "restore", "minimize", "frame"].contains(op) else { usage() }
     AXUIElementSetMessagingTimeout(app, 3)
-    let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
-    // The main window, else the focused one, else the first standard window (a minimized one has no main).
-    let standard = all.first { el -> Bool in
-        let sub: String? = attribute(el, kAXSubroleAttribute as String)
-        return sub == (kAXStandardWindowSubrole as String)
+    /// The main window, else the focused one, else the first standard window (a minimized one has no main), else one in
+    /// the Dock whatever kind it says it is.
+    func target() -> AXUIElement? {
+        if let main: AXUIElement = attribute(app, kAXMainWindowAttribute as String) { return main }
+        if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) { return focused }
+        let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
+        let standard = all.first { el -> Bool in
+            let sub: String? = attribute(el, kAXSubroleAttribute as String)
+            return sub == (kAXStandardWindowSubrole as String)
+        }
+        return standard ?? all.first { el -> Bool in
+            let docked: Bool? = attribute(el, kAXMinimizedAttribute as String)
+            return docked ?? false
+        }
     }
-    let main: AXUIElement? = attribute(app, kAXMainWindowAttribute as String)
-    let focusedWindow: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
-    guard let win = main ?? focusedWindow ?? standard else { finish(["trusted": true, "error": "nowindow"]) }
+    // An app just hidden or minimized may list no window for a moment.
+    var found = target()
+    for _ in 0..<10 where found == nil { usleep(100_000); found = target() }
+    guard let win = found else {
+        let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
+        let kinds = all.map { el -> String in (attribute(el, kAXSubroleAttribute as String) as String?) ?? "?" }
+        finish(["trusted": true, "error": "nowindow", "windows": "\(all.count) \(kinds.joined(separator: ","))"])
+    }
     func flag(_ name: String) -> Bool {
         let on: Bool? = attribute(win, name)
         return on ?? false

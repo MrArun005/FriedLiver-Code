@@ -587,6 +587,24 @@ describe('app control: careful and Do it', () => {
     expect(await p).not.toContain(DOIT_INSTRUCTIONS);
   });
 
+  it('files: asked in careful; in Do it moving goes on and the bin still asks', async () => {
+    const files = (action: 'move' | 'trash') => ({ tool: 'system_files' as const, action, paths: ['/x/a.txt'], ...(action === 'move' ? { to: '/x/b' } : {}) });
+    const bin = (call: { tool: string; action?: string }) => (call.action === 'trash' ? { target: 'Trash: /x', once: true } : { target: 'file:/x → /x/b' });
+    const s = setup();
+    s.setPrepared(bin as never);
+    const careful = s.requests.call('chat-1', files('move'), s.signal);
+    await s.flush();
+    s.requests.answer(s.last().requestId, 'allow');
+    expect(await careful).toBe('done');
+    s.settings.appControl = 'doit';
+    expect(await s.requests.call('chat-1', files('move'), s.signal)).toBe('done');
+    const trash = s.requests.call('chat-1', files('trash'), s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ tool: 'system_files', state: 'awaiting', once: true });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(trash).rejects.toThrow(/did not allow/);
+  });
+
   describe('the window after acting', () => {
     const withRead = (s: ReturnType<typeof setup>, risk: UiRisk = 'none', readRisk: UiRisk = risk) =>
       s.setPrepared((call) => (call.tool === 'system_ui_act' ? { risk, once: risk !== 'none', thenRead: { risk: readRisk, run: async () => (s.ran.push('act+read'), 'done, and the window') } } : {}));
@@ -610,6 +628,21 @@ describe('app control: careful and Do it', () => {
       await s.flush();
       s.requests.answer(s.last().requestId, 'allow');
       expect(await p).toBe('done, and the window');
+    });
+
+    it('a control that is gone comes back with the window as it is now, only where reading would not have asked', async () => {
+      const gone = (s: ReturnType<typeof setup>) =>
+        s.setPrepared((call) => {
+          if (call.tool === 'system_ui_act') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
+          return { risk: 'none', run: async () => 'the fresh window' };
+        });
+      const s = setup();
+      gone(s);
+      await expect(s.requests.call('chat-1', press, s.signal)).rejects.toThrow(/^That control is not there any more\. Read the window again with system_ui_read\.$/);
+      const d = setup();
+      d.settings.appControl = 'doit';
+      gone(d);
+      await expect(d.requests.call('chat-1', press, d.signal)).rejects.toThrow(/^That control is not there any more\.[\s\S]*Its window now, read again for you:\n\nthe fresh window$/);
     });
 
     it('remembered reading counts; Do it counts; a browser (asked every time in careful) or the read tool off does not', async () => {

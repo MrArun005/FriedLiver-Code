@@ -682,11 +682,33 @@ it on a Mac):
 | "type hello world" (short text, see below) | `system_ui_type` that text where the keyboard focus is |
 | "open Notepad" (an app's name, up to three words) | `system_open` that app |
 | "open github.com", "go to example.com/path" | `system_open` that page (https) |
+| "play Dangal on JioHotstar" (a film or show by its exact name) | its search page, the result with exactly that name, its play button: see below |
+| "volume 30", "volume up" / "turn it down", "mute" / "unmute" | `system_volume` (a step is 10) |
+| "minimize" / "maximize this window", "make this window full screen", "move this window to the left" / "right" | `system_window` on the front window of the app in front |
+| "go back", "go forward", "refresh", "new tab", "reopen the closed tab" (in a browser only; elsewhere the agent gets it) | `system_ui_keys` Alt+← / Alt+→ / F5 / Ctrl+T / Ctrl+Shift+T (Cmd+[ / Cmd+] / Cmd+R / Cmd+T / Cmd+Shift+T on a Mac) |
 | "again", "do that again" | the last instant command |
 | "a little more", "more" | the last scroll or zoom, again (a scroll a little: arrow keys) |
 | "click", "left click" (… "here") | `system_ui_point` `at: 'pointer'`, `click`, where your pointer is |
 | "double click" / "right click" (… "here") | the same, `double_click` / `right_click` |
 
+- **A search on a site** (`shared/siteSearch.ts`, `host/quickTask.ts`): "go to Wikipedia and search Taj Mahal", "search
+  lo-fi on YouTube", "search Google for …". No model. On Windows, in front, one request to the running helper
+  (`PtSearch`) waits for the page, moves the person's own cursor to its search box, clicks once, types and presses Enter;
+  the person's mouse or keys stop it. Elsewhere, in the background, or when no search box shows, the site's results
+  address is opened. "Here's …" is said only when a window was seen to show the results. Wikipedia, YouTube and Google;
+  words with a later step ("and open the first one") go to the agent.
+- **Exact words into a new document** (`shared/openAndType.ts`): "open Notepad and type hello" (TextEdit on a Mac). No
+  model: opens it, checks the document is empty, types, reads it back. A document that already holds text, something to
+  compose ("a letter to …") or a later step goes to the agent.
+- **Whose cursor** (`friedliver.system.cursor`, Windows): `mine` (the default) moves the person's own cursor to what is
+  used while working in front and draws nothing; `friedliver` draws FriedLiver's cursor with its label.
+- **A film by its name** (`shared/watch.ts`, `host/watchRun.ts`): opens the site's search for the title, presses the
+  result whose name is exactly that title (never a trailer or a longer name), then its play button. No model is used,
+  and each step has the usual approvals. A subscription is never pressed: she says it is needed. No exact result, two
+  films of that name, or no play button goes to the agent, told what is already open. JioHotstar only, for now: a
+  site is added once its search address has been seen to work. "Who is watching?" is answered with the profile named as
+  the browser's own, else she asks and waits. Tried signed in, in Chrome on Windows (2026-12-28): play pressed 15 s
+  after the request, most of it the site loading.
 - **Press**: Enter (Return), Escape, Tab, Space, Backspace, Delete, the arrows, Page Up, Page Down, Home, End and
   F1 to F12, alone or after Control, Command, Shift or Alt (Option); a letter or digit only with Control, Command or
   Alt ("press control t"). "Press the button", "press submit" or any key not on the list go to the agent, and so does a

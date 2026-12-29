@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
-import { SystemControl, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
+import { SystemControl, calculatorKeys, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
 import { powershell, PS, PS_LOADER, spawnRunner, winPowerShell } from '../src/host/system';
 import { ScreenControl } from '../src/host/screen';
 import { alwaysAllowable, isUiTool, POINTER_LIMITS, SYSTEM_TOOLS, unsupportedOn, UI_TOOLS } from '../src/shared/system';
@@ -501,6 +501,7 @@ describe('SystemControl: the pointer on Windows', () => {
       await expect((await sys.prepare({ tool: 'system_ui_point', app: 'mspaint', action: 'click', x: 1, y: 1 })).run(signal)).rejects.toThrow(words);
     }
     await expect(winControl(winBy({ PtPoint: { ...WIN_AREA, secure: true } })).sys.prepare({ tool: 'system_ui_point', app: 'mspaint', action: 'click', x: 1, y: 1 })).rejects.toThrow(/password field/);
+    expect(calculatorKeys('247.35 ÷ 3 × 2 − 1=')).toBe('247.35 / 3 * 2 - 1=');
     await expect(winControl(winBy({ PtFocused: { secure: true } })).sys.prepare({ tool: 'system_ui_type', app: 'mspaint', text: 'x' })).rejects.toThrow(/password field/);
     const late = winControl(winBy({ PtFocused: { none: true }, PtType: { error: 'secure' } }));
     const typing = await late.sys.prepare({ tool: 'system_ui_type', app: 'mspaint', text: 'x' });

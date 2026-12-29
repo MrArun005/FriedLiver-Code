@@ -19,6 +19,12 @@ on:
         description: Only the action coverage suite ("1", or a regex of its tasks; " x5" at its end runs each five times)
         required: false
         default: ''
+      # The everyday commands alone (test/everydayReal.test.ts), on real desktops, in minutes instead of an hour. In a
+      # group of its own, so it never stops a whole run on the same branch.
+      everyday:
+        description: Only the everyday commands ("1")
+        required: false
+        default: ''
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -26,11 +32,64 @@ permissions:
 
 # A new push cancels the older run on the same branch or pull request.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ inputs.everyday && '-everyday' || '' }}
   cancel-in-progress: true
 
 jobs:
+  # What is said to Maya all day, with no model, on real desktops and timed: the volume, windows, apps, pages, a search.
+  everyday:
+    if: github.event_name != 'pull_request' && !inputs.coverage_only
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: A sound output (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=everyday
+          pactl set-default-sink everyday
+      # A person's Edge has been through its first run: without this it covers the first page.
+      - name: Edge past its first run (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name HideFirstRunExperience -Value 1 -Type DWord
+      - run: npm ci
+      - name: Everyday commands
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_EVERYDAY: '1'
+          FRIEDLIVER_EVERYDAY_DIR: ${{ runner.temp }}/everyday
+        run: |
+          npm ci
+          npx vitest run test/everydayReal.test.ts
+      - name: Everyday commands, timed
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: everyday-${{ runner.os }}
+          path: ${{ runner.temp }}/everyday
+          if-no-files-found: warn
+
   test:
+    if: '!inputs.everyday'
     strategy:
       fail-fast: false
       matrix:
@@ -461,7 +520,7 @@ jobs:
   # Not after `test`: one OS's failure there would skip it, and release.yml needs it green to release the other
   # platforms on their own (scripts/platforms.mjs).
   extensions:
-    if: '!inputs.coverage_only'
+    if: '!inputs.coverage_only && !inputs.everyday'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -494,7 +553,7 @@ jobs:
   # on a push to main and a manual run; pull requests stay Linux-only. Packaging stays in the job above.
   extensions-windows:
     # Not after `test`: a flake there would skip it, and these results stand on their own.
-    if: github.event_name != 'pull_request' && !inputs.coverage_only
+    if: github.event_name != 'pull_request' && !inputs.coverage_only && !inputs.everyday
     runs-on: windows-latest
     defaults:
       run:
@@ -559,7 +618,7 @@ jobs:
   # jobs scripts/platforms.mjs names are), and continue-on-error while it settles: the report it uploads is its result,
   # and a broken safety rule still shows as this job failing.
   app-control-linux:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.everyday
     runs-on: ubuntu-24.04
     continue-on-error: true
     timeout-minutes: 60

@@ -214,6 +214,8 @@ describe('SystemControl: inside an app', () => {
     expect(secure.helper()).toHaveLength(1);
     const disabled = control(() => ({ role: 'button', name: 'Save', disabled: true }));
     await expect(disabled.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/disabled/);
+    const refuses = control(() => ({ error: 'that control does not take this action' }));
+    await expect(refuses.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/does not take this action\. Do not try the same again: to enter text or numbers, use system_ui_type/);
     const gone = control(() => ({ error: 'gone' }));
     await expect(gone.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/not there any more/);
     // A field the app reports secure only when acting (a name like "PIN" itself is refused up front: riskWords.ts).

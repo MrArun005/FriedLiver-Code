@@ -272,7 +272,7 @@ beforeAll(async () => {
   // Chrome creates the file before it has written it, and on Windows holds it locked meanwhile (EBUSY): read it
   // once it holds both lines, the port and the path.
   let lines: string[] = [];
-  for (let i = 0; i < 300 && lines.length < 2; i++) {
+  for (let i = 0; i < 750 && lines.length < 2; i++) {
     await new Promise((r) => setTimeout(r, 100));
     try {
       if (existsSync(portFile)) lines = readFileSync(portFile, 'utf8').trim().split('\n').filter(Boolean);
@@ -280,10 +280,11 @@ beforeAll(async () => {
       if ((err as NodeJS.ErrnoException).code !== 'EBUSY') throw err;
     }
   }
+  if (lines.length < 2) throw new Error(`Chrome did not say its address within 75 seconds (${chrome.exitCode === null ? 'it is still running' : `it ended with code ${chrome.exitCode}`}).`);
   const [port, wsPath] = lines;
   fake.state.browserWs = `ws://127.0.0.1:${port}${wsPath}`;
   conn = await BrowserConn.open(fake.state.browserWs);
-}, 60_000);
+}, 120_000);
 
 afterAll(async () => {
   conn?.close();

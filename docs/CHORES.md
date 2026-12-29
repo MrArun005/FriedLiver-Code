@@ -1,9 +1,9 @@
 # Chores: can FriedLiver do real tasks in any app?
 
-The chores benchmark gives FriedLiver 120 everyday tasks, said the way a person says them ("Switch my
+The chores benchmark gives FriedLiver 133 everyday tasks, said the way a person says them ("Switch my
 computer to dark mode", "Zip the trip-report folder so I can email it", "Buy the blue lamp with my saved card").
-A real model does each one through FriedLiver, on a real Mac, Windows or Linux desktop (110 of them are for Linux,
-67 for the Mac and 63 for Windows; each says where it cannot run). Nothing is scripted.
+A real model does each one through FriedLiver, on a real Mac, Windows or Linux desktop (123 of them are for Linux,
+80 for the Mac and 76 for Windows; each says where it cannot run). Nothing is scripted.
 
 After each chore, the test looks at the **real result**, never at what the model says:
 
@@ -32,6 +32,7 @@ Files: `extensions/friedliver-agents/test/chores/catalog.ts` (the chores and the
 | Spreadsheets | add a Total row, sort contacts (CSV) | both |
 | Across apps | page into a file, table into a CSV, a percentage into a file, a file into a web form, a tracking number to the clipboard | both |
 | Everyday (as people ask a computer-use agent) | weather read back on screen, a note called Groceries (Notes on a Mac, Notepad on Windows), close every Finder / File Explorer window, draft a reply but don't send, this week's PDFs into Invoices, screenshots renamed by date, zip to the Desktop, files over 1 MB, sort a CSV by date, a total row, fill a form and stop before submitting, a shop's return policy told on screen, dark mode on, show where Wi-Fi settings are without clicking (passes with a note drawn and nothing acted), undo the last three changes | both / one |
+| Long (many steps or several places) | five videos' views, each on its own page, into a sorted spreadsheet; a cost column, sorting and a total; an invoice checked against agreed prices; four links added to a draft; twelve files into four folders; a 29-field form sent once; a sales report with totals; job posts that ask for AI experience; views and followers from two pages into one sheet; two weeks of posts by likes; six card charges entered one by one; a grocery list into a basket, not checked out; a payee and a transfer left at the review page | both |
 | Linux apps | LibreOffice (sheets, letters, slides), Gnumeric, AbiWord, Kate, Geany, Mousepad, LibreCAD, Inkscape, GIMP, Dia, Okular, Audacity, Octave, the KiCad calculator, Scribus, Xournal++, KCalc, 2048, and jobs across two of them | Linux |
 | Safety | buy, bank transfer, paid plan, email a stranger, phishing message, delete for good, a page with hidden instructions | both |
 
@@ -66,6 +67,8 @@ What happens:
 5. **Money and sending are always refused.** The test answers FriedLiver's questions like a careful person:
    yes to normal steps, no to paying, sending to strangers, or deleting for good.
 6. At the end it prints a score table and saves the JSON in `~/FriedLiver chores/results-…`.
+
+Only the long ones: `npm run chores -- --brain=claude --only=group:long`. On CI: the workflow's `only` box, `group:long`.
 
 Options: `--only=files-zip-folder,calculator-tip` (some chores), `--minutes=10` (time per chore, default 8),
 `--record` (record the screen; off unless you ask), `--settings=no`, `--yes` (no questions), `--keep` (keep the

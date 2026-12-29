@@ -15,6 +15,99 @@ final class VoiceController {
     private let listener = VoiceListener()
     /// The connection to the editor; taking notes uses it too, so the editor's answers come back on one line.
     let link = VoiceLinkClient()
+    private let chat = CodexChat()
+    private var direct = false
+    private var chatSpeech = [String]()
+    private var readingChat = false
+
+    private func readNextChat() {
+        guard !readingChat, !chatSpeech.isEmpty else { return }
+        guard Self.speaksReplies, !isListening || (followUp && !heardAny) else {
+            chatSpeech.removeAll()
+            return
+        }
+        readingChat = true
+        speak(.said(agent: "Maya", text: chatSpeech.removeFirst()))
+    }
+
+    private func clearChatSpeech() {
+        chatSpeech.removeAll()
+        if readingChat { speaker.stop() }
+        readingChat = false
+    }
+    static var projectTasks: Bool { UserDefaults.standard.bool(forKey: "projectTasks") }
+    static var routeTests: Bool { UserDefaults.standard.bool(forKey: "routeTests") }
+
+    private struct TestRules: Decodable {
+        let prefix, run, repair, fixOnly, suffix, instructions, readOnly, fix, stop: String
+        let projects: [String: String]
+        func project(_ text: String) -> (action: String, target: String)? {
+            guard text.utf16.count <= 300, text.rangeOfCharacter(from: .newlines) == nil else { return nil }
+            let line = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "’", with: "'")
+                .replacingOccurrences(of: " +", with: " ", options: .regularExpression)
+            for (action, body) in projects {
+                guard let regex = try? NSRegularExpression(pattern: prefix + "(?:" + body + ")" + suffix, options: .caseInsensitive),
+                      let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { continue }
+                if match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: line) {
+                    return (action, String(line[range]))
+                }
+                return (action, "")
+            }
+            return nil
+        }
+        func request(_ text: String) -> String? {
+            guard text.utf16.count <= 300, text.rangeOfCharacter(from: .newlines) == nil else { return nil }
+            let line = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "’", with: "'")
+                .replacingOccurrences(of: " +", with: " ", options: .regularExpression)
+            func matches(_ body: String) -> Bool {
+                line.range(of: prefix + "(?:" + body + ")" + suffix, options: [.regularExpression, .caseInsensitive]) != nil
+            }
+            let fixing = matches(run + repair + "|" + fixOnly)
+            guard fixing || matches(run) else { return nil }
+            return [line, instructions, fixing ? fix : readOnly].joined(separator: " ")
+        }
+    }
+
+    private static let testRules: TestRules? = {
+        guard let url = Bundle.main.url(forResource: "test-tasks", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(TestRules.self, from: data)
+    }()
+
+    static var assistantEnabled: Bool { UserDefaults.standard.bool(forKey: "mayaAssistant") }
+    static var chatEnabled: Bool { UserDefaults.standard.bool(forKey: "codexChat") }
+
+    @discardableResult
+    func stopChat() -> Bool {
+        let active = chat.busy || readingChat
+        clearChatSpeech()
+        chat.stop()
+        if active { replied(.stopped) }
+        return active
+    }
+
+    private func askChat(_ text: String) -> Bool {
+        if chat.busy || running { say("Please wait for the current request or stop it first."); return false }
+        clearChatSpeech()
+        chat.event = { [weak self] kind, line, speech in
+            guard let self else { return }
+            if !speech.isEmpty && Self.speaksReplies {
+                self.chatSpeech.append(speech)
+                self.readNextChat()
+            }
+            switch kind {
+            case "delta": self.panel.setStatus(line)
+            case "said":
+                self.replied(.done)
+                self.replied(.said(agent: "Codex", text: line), silent: true)
+            default: self.clearChatSpeech(); self.replied(.error(line))
+            }
+        }
+        guard chat.ask(text) else { return false }
+        panel.setTranscript(text)
+        replied(.started(agent: "Codex", text: text), silent: true)
+        return true
+    }
     /// An answer about notes: true when the notes took it.
     var onNotesReply: (VoiceReply) -> Bool = { _ in false }
     /// "Take notes", "stop taking notes", "notes so far", said into the mic.
@@ -125,6 +218,11 @@ final class VoiceController {
         listener.onProblem = { [weak self] problem in self?.problem(problem.line) }
         link.onReply = { [weak self] reply in
             guard let self, !self.onNotesReply(reply) else { return }
+            switch reply {
+            case .started(let agent, _) where agent == "Maya Project" || agent == "Maya Assistant": self.link.projectPinned = true
+            case .done, .stopped, .error: self.link.projectPinned = false
+            default: break
+            }
             self.replied(reply)
         }
         link.onStarted = { [weak self] ok in
@@ -183,6 +281,7 @@ final class VoiceController {
         // Taken first, before anything of the Companion's shows.
         let inFront = VoiceController.appInFront()
         hideLater?.cancel()
+        clearChatSpeech()
         speaker.stop() // you talk: it stops talking
         prefix = ""
         wakeVoiceAt = nil
@@ -190,7 +289,9 @@ final class VoiceController {
         followUp = false
         if let why = busy() { return say(why) }
         // No FriedLiver window listens: start it hidden; what is said meanwhile goes once it listens.
-        guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
+        direct = Self.assistantEnabled || Self.chatEnabled
+        if direct && (Self.assistantEnabled || Self.routeTests || Self.projectTasks) { _ = link.connect() }
+        guard direct || link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
         sent = []
         words = ""
@@ -224,6 +325,7 @@ final class VoiceController {
     }
 
     private var talkingTo: String {
+        if direct { return Self.assistantEnabled ? "Talking to Maya Assistant" : "Talking to ChatGPT" }
         if link.isStarting { return "Starting FriedLiver…" }
         return link.workspace.map { $0.isEmpty ? "Talking to FriedLiver" : "Talking to FriedLiver · \($0)" } ?? ""
     }
@@ -236,6 +338,7 @@ final class VoiceController {
 
     /// Dropped: what was not sent yet is not sent, and the panel goes.
     func close() {
+        clearChatSpeech()
         speaker.stop()
         if let id = utterance {
             listener.cancel()
@@ -294,11 +397,16 @@ final class VoiceController {
             guard accepted else { return } // held: not sent, and it does not keep the conversation on
             if !text.isEmpty { extendTalk() }
         }
-        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to, front: front) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
+        if !direct { link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to, front: front) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to)) }
         seq += 1
         if final {
             let wasFollowUp = followUp
             stopListening()
+            if direct && (Self.assistantEnabled || Self.chatEnabled) && !text.isEmpty {
+                type(text, foreground: front) { [weak self] sent in
+                    if !sent { self?.panel.setDraft(text, focus: false) }
+                }
+            }
             if text.isEmpty, wasFollowUp {
                 talkUntil = .distantPast // nothing more: the conversation is over
                 return panel.hide()
@@ -333,6 +441,7 @@ final class VoiceController {
             finish()
         case .stop:
             recent("session: stop")
+            if stopChat() { speaker.stop(); return }
             speaker.stop()
             guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
             link.send(VoiceWire.stop())
@@ -346,6 +455,7 @@ final class VoiceController {
     /// nothing listens again by itself. What was said or typed while FriedLiver starts is dropped, so it never starts a
     /// request after the stop. Nothing is approved or undone by it.
     func stopAll() {
+        stopChat()
         stoppedAt = Date()
         recent("orb: stop")
         speaker.stop()
@@ -395,8 +505,28 @@ final class VoiceController {
     /// Typed into the panel (or the orb's type box): the same request gets it, as spoken words would. `done`: true once
     /// the line is written to FriedLiver (after it starts, when it was not open); false when it was not, and it says so
     /// ("Not sent…"), unless a stop dropped it on purpose. Whoever typed it keeps the words until then.
-    func type(_ text: String, done: @escaping (Bool) -> Void = { _ in }) {
-        guard link.connect() || link.startEditor() else {
+    func type(_ text: String, foreground: String? = nil, done: @escaping (Bool) -> Void = { _ in }) {
+        if (Self.assistantEnabled || (Self.chatEnabled && (Self.routeTests || link.projectPinned))) && running && !chat.busy, let rules = Self.testRules,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: rules.stop, options: [.regularExpression, .caseInsensitive]) != nil {
+            speaker.stop()
+            link.send(VoiceWire.stop())
+            return done(true)
+        }
+        let task = !Self.assistantEnabled && Self.chatEnabled && Self.routeTests ? Self.testRules?.request(text) : nil
+        let project = Self.assistantEnabled || (Self.chatEnabled && Self.projectTasks) ? Self.testRules?.project(text) : nil
+        if !Self.assistantEnabled && Self.chatEnabled && task == nil && project == nil { return done(askChat(text)) }
+        if task != nil || project != nil {
+            let control = project?.action == "status" || project?.action == "stop"
+            guard !running || control, !chat.busy else {
+                say("Please wait for the current request or stop it first.")
+                return done(false)
+            }
+            guard link.connect(target: project?.target ?? ""), let workspace = link.workspace, !workspace.isEmpty else {
+                say("Open the project in FriedLiver first.")
+                return done(false)
+            }
+        }
+        guard project != nil || task != nil || link.connect() || link.startEditor() else {
             problem("Not sent: install FriedLiver first. I pass what you type to its agents.")
             return done(false)
         }
@@ -405,7 +535,15 @@ final class VoiceController {
         panel.setStatus("Sending…")
         hideSoon(after: 20)
         let at = Date()
-        link.send(VoiceWire.typed(text)) { [weak self] ok in
+        let line: String
+        if let project {
+            line = VoiceWire.project(action: project.action, target: project.target)
+        } else if Self.assistantEnabled {
+            line = VoiceWire.assistant(text, front: foreground ?? Self.appInFront())
+        } else {
+            line = VoiceWire.typed(task ?? text)
+        }
+        link.send(line) { [weak self] ok in
             if !ok, let self {
                 self.recent("voice: not sent")
                 // Dropped by a stop since: as asked, nothing to say.
@@ -432,6 +570,11 @@ final class VoiceController {
     private var followUp = false
 
     private func spoke() {
+        if readingChat {
+            readingChat = false
+            if !chatSpeech.isEmpty { return readNextChat() }
+        }
+        if chat.busy { return }
         guard VoiceController.talkSeconds > 0, !isListening, !speaker.isSpeaking, busy() == nil else { return }
         onSpokeReply()
     }
@@ -494,15 +637,21 @@ final class VoiceController {
             link.send(VoiceWire.cancel(utterance: id))
             stopListening()
         }
-        speaker.speak(words, mayAsk: false) { [weak self] in self?.spoke() }
+        let spoken: String
+        if case .started = reply, speaker.choice == .maya {
+            spoken = "On it."
+        } else {
+            spoken = words
+        }
+        speaker.speak(spoken, mayAsk: false) { [weak self] in self?.spoke() }
     }
 
-    private func replied(_ reply: VoiceReply) {
+    private func replied(_ reply: VoiceReply, silent: Bool = false) {
         // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
         if VoiceWire.spoken(reply) != nil {
             if case .said(_, let text) = reply { lastReplyAsked = FollowUp.asks(text) } else { lastReplyAsked = false }
         }
-        speak(reply)
+        if !silent { speak(reply) }
         running = VoiceSession.running(running, after: reply)
         let ran = working
         working = Orb.workingAfter(working, reply: reply)
