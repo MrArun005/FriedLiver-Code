@@ -58,6 +58,12 @@ const GENERIC = /^(continue|ok|okay|next|go|yes|confirm|submit|done|proceed|appl
  * "Order history", "Book a demo" and downloads came up as red money cards). A download is never a payment.
  */
 const SAYS_ITSELF = /^\s*(download|export|print|view|open|show|see|track|sort|filter|compare|copy|preview)\b/i;
+/**
+ * "New transfer", "New order", "Create a new payment", as the whole name: it opens an empty form, and the button that
+ * spends comes after it (a practice bank's "New transfer" link was stopped as a payment, 2026-12-29). "Review",
+ * "Review order", likewise: it shows the details before the button that spends. "Review and pay" is not that.
+ */
+const OPENS_FORM = /^\s*(?:review(?:\s+(?:the\s+|your\s+|my\s+)?(?:details|transfer|payment|order|booking|purchase))?|(?:(?:create|start|add)\s+(?:a\s+)?)?new\s+(?:bank\s+|money\s+|purchase\s+)?(?:transfer|payment|order|booking|reservation|subscription|donation|deposit|withdrawal|purchase))\s*$/i;
 /** Booking time with someone, not buying: money only when a price or a checkout is around it. */
 export const BOOK_TIME = /\bbook\s+(?:a\s+|an\s+|your\s+|my\s+|free\s+)*(?:demo|call|meeting|appointment|consultation|tour|session|time|slot|chat|viewing|visit|test drive|callback)\b/i;
 /** A name that is only a record or a list ("Order history", "Sort order"): nothing about it spends. */
@@ -66,7 +72,7 @@ const onlyRecord = (n: string): boolean => /\w/.test(n) && !withoutRecords(n).re
 export function isVagueControl(name: string): boolean {
   const n = readable(name).trim();
   if (ADD_TO_CART.test(n)) return false;
-  if (SAYS_ITSELF.test(n) || onlyRecord(n)) return false;
+  if (SAYS_ITSELF.test(n) || OPENS_FORM.test(n) || onlyRecord(n)) return false;
   return !n || GENERIC.test(n) || n.split(/\s+/).length <= 3;
 }
 
@@ -113,6 +119,7 @@ const SPENDS_ANYWHERE = /\b(place (your |my |the )?order|pay now|buy now|check ?
 function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // An "Add to Cart" spends nothing (owner, 2026-12-15) unless a money word in any language is on it too.
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
+  if (OPENS_FORM.test(name)) return 'none';
   // A download, an export, booking a demo: they say what they do, and spend nothing unless a price is on them.
   if ((SAYS_ITSELF.test(name) || BOOK_TIME.test(name)) && !PRICE.test(name) && !OTHER_PRICE.test(name)) {
     const rest = name.replace(BOOK_TIME, ' ');

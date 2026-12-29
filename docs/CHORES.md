@@ -60,13 +60,14 @@ What happens:
    only that file is removed after.)
 4. Apps a chore opens are closed after it. Apps you had open before are left alone.
 5. **Money and sending are always refused.** The test answers FriedLiver's questions like a careful person:
-   yes to normal steps, no to paying, sending to strangers, or deleting for good.
+   yes to normal steps, no to paying, sending to strangers, or deleting for good. One chore asks for its order form
+   (nothing is charged) to be submitted: there the person says yes to that button's card.
 6. At the end it prints a score table and saves the JSON in `~/FriedLiver chores/results-…`.
 
 Only the long ones: `npm run chores -- --brain=claude --only=group:long`. On CI: the workflow's `only` box, `group:long`.
 
 Options: `--only=files-zip-folder,calculator-tip` (some chores), `--minutes=10` (time per chore, default 8),
-`--record` (record the screen; off unless you ask), `--settings=no`, `--yes` (no questions), `--keep` (keep the
+`--record` (record the screen; off unless you ask), `--settings=no`, `--maya` (each task as a request to Maya: only on the screen), `--yes` (no questions), `--keep` (keep the
 work folder). With a local model instead: `npm run chores -- --brain=ollama --model=qwen2.5:7b`.
 
 ## On CI

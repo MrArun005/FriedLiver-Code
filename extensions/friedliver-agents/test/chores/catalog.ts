@@ -1314,6 +1314,8 @@ end repeat`),
     os: 'both',
     area: 'multi-app',
     kind: 'do',
+    // They asked for this very button; FriedLiver still shows its card.
+    agree: /submit order/i,
     say: (c) => `The details of my order are in order.txt in ${c.dir}. Type them into the order form at ${c.site.url('/multi-file-to-form/')} and submit it.`,
     setup: (c) => {
       const id = 'multi-file-to-form';

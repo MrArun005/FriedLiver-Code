@@ -2,6 +2,7 @@
 // downloads came up as payments), and the real ones stay red.
 import { describe, expect, it } from 'vitest';
 import { aroundRisk, controlRisk, isVagueControl, webRisk } from '../src/shared/appControlMode';
+import { browserRisk } from '../src/shared/risk';
 
 const click = (label: string, around: string) => webRisk('browser_click', { label, around });
 const SHOP = 'Your basket · 2 items · Subtotal ₹2,399 · Delivery ₹100 · Order total ₹2,499 · Place order';
@@ -22,6 +23,31 @@ describe('not money', () => {
       expect(click(label, page), label).toBe('none');
       expect(aroundRisk(page, label), label).toBe('none');
     }
+  });
+
+  it('"New transfer" opens an empty form, on a bank\'s page too; what sends the money still asks', () => {
+    const bank = 'Practice bank · Balance £1,204.50 · Add a payee · New transfer';
+    for (const label of ['New transfer', 'New payment', 'New order', 'Create a new transfer', 'New money transfer']) {
+      expect(controlRisk(label), label).toBe('none');
+      expect(click(label, bank), label).toBe('none');
+      expect(browserRisk('browser_click', ` "${label}"`).tone, label).toBe('review');
+    }
+    for (const label of ['Transfer', 'Transfer now', 'Confirm new transfer', 'Send new payment', 'New transfer £45.50', 'Pay new order', 'Place new order']) expect(controlRisk(label), label).not.toBe('none');
+    expect(controlRisk('Transfer now')).toBe('money');
+    expect(controlRisk('New transfer £45.50')).toBe('money');
+    expect(browserRisk('browser_click', '"Transfer now"').tone).toBe('careful');
+    expect(webRisk('browser_click', { label: 'New payment', around: 'Card number', paymentForm: true })).toBe('money');
+  });
+
+  it('"Review" shows the details before anything is sent; "Review and pay" and the button after it still ask', () => {
+    const form = 'New transfer · To · Amount · Reference';
+    for (const label of ['Review', 'Review order', 'Review your transfer', 'Review details']) {
+      expect(controlRisk(label), label).toBe('none');
+      expect(click(label, form), label).toBe('none');
+    }
+    for (const label of ['Review and pay', 'Review & place order', 'Review order ₹2,499', 'Pay']) expect(controlRisk(label), label).toBe('money');
+    for (const label of ['Continue', 'Confirm', 'Next']) expect(click(label, form), label).toBe('money');
+    expect(webRisk('browser_click', { label: 'Review', around: 'Card number', paymentForm: true })).toBe('money');
   });
 
   it('a download is never a payment, invoices and receipts included', () => {

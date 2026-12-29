@@ -362,7 +362,7 @@ describe('opening files and folders (on this machine\'s own disk and platform)',
     await p.run(signal);
     const real = await import('node:fs/promises').then((fs) => fs.realpath(path.join(h, 'Docs', 'report.pdf')));
     expect(p.target).toBe(`file:${real}`);
-    if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openPath), data: { path: real } });
+    if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openFile), data: { path: real, plain: false } });
     else expect(runs.at(-1)).toEqual({ file: '/usr/bin/open', args: [real] });
     await (await sys.prepare({ tool: 'system_open', path: path.join(h, 'Docs') })).run(signal);
   });

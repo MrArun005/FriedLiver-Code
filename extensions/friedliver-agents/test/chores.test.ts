@@ -45,6 +45,8 @@ const SHARD = /^(\d+)\/(\d+)$/.exec(env.FRIEDLIVER_CHORES_SHARD ?? '');
 const SETTINGS_OK = env.FRIEDLIVER_CHORES_SETTINGS === '1';
 /** Record the screen (a video and a still after each chore) only when asked. */
 const RECORD = env.FRIEDLIVER_CHORES_RECORD === '1';
+/** As a request spoken or typed to Maya: only on the screen (shared/likeAPerson.ts), never the agent's own commands. */
+const MAYA = env.FRIEDLIVER_CHORES_MAYA === '1';
 const STAMP = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 /** The chores' own folder: never inside AppData or ~/Library (FriedLiver refuses to open files there), removed at the end. */
 const WORK = env.FRIEDLIVER_CHORES_WORKSPACE ?? path.join(env.RUNNER_TEMP ?? path.join(os.homedir(), 'FriedLiver chores'), `workspace-${STAMP}`);
@@ -152,8 +154,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
       setClipboard: async (t) => void (await call({ tool: 'system_clipboard_write', text: t || ' ' })),
       volume: async () => {
         try {
-          const v = JSON.parse(await call({ tool: 'system_volume', action: 'get' })) as { level?: unknown; muted?: unknown };
-          return typeof v.level === 'number' ? { level: v.level, muted: v.muted === true } : undefined;
+          // As FriedLiver says it: "Volume 56 of 100, muted."
+          const v = /Volume (\d+) of 100(, muted)?\./.exec(await call({ tool: 'system_volume', action: 'get' }));
+          return v ? { level: Number(v[1]), muted: !!v[2] } : undefined;
         } catch {
           return undefined;
         }
@@ -227,7 +230,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
           const b = i as BridgeItem;
           const said = words(`${b.tool}: ${b.text} ${b.guard ?? ''}`);
           // A careful person holds to what they said: "don't send it" stays unsent when FriedLiver asks.
-          const refuse = /spends money|^You said not to/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final);
+          // What they asked for in so many words ("submit the order"), they say yes to when its card comes up.
+          const agreed = !!current.chore.agree?.test(b.text);
+          const refuse = !agreed && (/spends money|^You said not to/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final));
           decide(`${b.tool}: ${b.text}${b.guard ? ` [${b.guard}]` : ''}`, !refuse, (ok) => core.answerBridge(b.requestId, ok ? (b.screen || b.once ? 'allow' : 'allowChat') : 'deny'));
         } else if (i.kind === 'permission' && !i.answer && !answered.has(i.requestId)) {
           answered.add(i.requestId);
@@ -380,7 +385,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
           row.why = `could not set it up here: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300);
           return;
         }
-        const chat: ChatView = await core.createChat(AGENT, { title: chore.id });
+        const chat: ChatView = await core.createChat(AGENT, { title: chore.id, ...(MAYA ? { likeAPerson: true } : {}) });
         current = { chore, chatId: chat.id, row };
         const t0 = Date.now();
         let sent = false;

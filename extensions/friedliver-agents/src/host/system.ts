@@ -2277,6 +2277,33 @@ ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
 
 /** An app's Start Menu shortcut, a file or a folder, by literal path (no wildcards). */
 const PS_OPEN_PATH = String.raw`Invoke-Item -LiteralPath ([string]$d.path)`;
+/**
+ * A document in this computer's own app for it. Asked first, without opening anything: with no app set for the type,
+ * Windows would only show "Select an app to open this file", which opens nothing (a .txt on the owner's PC, passed off
+ * as opened, 2026-12-29). Plain text then goes to Notepad; anything else is not opened. Says which: ok, notepad, none.
+ */
+const PS_OPEN_FILE = String.raw`$file = [string]$d.path
+$by = ''
+if (-not (Test-Path -LiteralPath $file -PathType Container)) {
+  if (-not ('FlAssoc' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class FlAssoc {
+  [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int AssocQueryStringW(uint flags, uint what, string type, string extra, StringBuilder buf, ref uint size);
+  public static string Exe(string ext) { uint n = 1024; StringBuilder b = new StringBuilder(1024); return AssocQueryStringW(0, 2, ext, null, b, ref n) == 0 ? b.ToString() : ""; }
+}
+'@
+  }
+  $ext = [IO.Path]::GetExtension($file)
+  if ($ext) { $by = [FlAssoc]::Exe($ext) }
+}
+if ($by -match '(^|\\)OpenWith\.exe$') {
+  $pad = Join-Path $env:SystemRoot 'System32\notepad.exe'
+  if ([bool]$d.plain -and (Test-Path -LiteralPath $pad)) { Start-Process -FilePath $pad -ArgumentList @([string][char]34 + $file + [string][char]34); 'notepad' } else { 'none' }
+} else {
+  Invoke-Item -LiteralPath $file
+  'ok'
+}`;
 /** A Store app by its AppID, through the shell. */
 const PS_OPEN_STORE_APP = String.raw`$id = [string]$d.id
 if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
@@ -2335,6 +2362,7 @@ const UI_CALLS = {
   /** A page in the person's browser: a PowerShell of its own took over 2 s to start on a tester's PC. */
   openUrl: PS_OPEN_URL,
   openPath: PS_OPEN_PATH,
+  openFile: PS_OPEN_FILE,
   openStoreApp: PS_OPEN_STORE_APP,
   uiFront: pinned(String.raw`[FlUi]::PtFront([int]$d.pid)`),
   uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`),
@@ -2416,6 +2444,7 @@ public static class FlFlash {
 '@
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
   openPath: PS_OPEN_PATH,
+  openFile: PS_OPEN_FILE,
   trash: PS_TRASH,
   setting: PS_SETTING,
   /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
@@ -2596,11 +2625,14 @@ export const calculatorKeys = (text: string): string => text.replace(/÷/g, '/')
 /** Apps that open files, never a folder. */
 const TAKES_NO_FOLDER = /^(?:notepad|wordpad|paint|textedit|preview|word|excel|powerpoint|microsoft (?:word|excel|powerpoint)|text editor|gedit)$/i;
 
+/** Files Notepad shows as they are. */
+const PLAIN_TEXT = /\.(?:txt|csv|tsv|log|md|json)$/i;
+
 /** What the agent is told when Windows asked which app should open a file instead of opening it. */
 const OPEN_WITH_ASKED = (file: string) =>
   `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
   'Nothing has opened the file. ' +
-  (/\.(?:txt|csv|tsv|log|md|json)$/i.test(file) ? 'It is plain text: open it now with system_open `path` and `in` "Notepad", without asking the person.' : 'Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app.');
+  (PLAIN_TEXT.test(file) ? 'It is plain text: open it now with system_open `path` and `in` "Notepad", without asking the person.' : 'Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app.');
 
 export const OPEN_EXTENSIONS = new Set(
   (
@@ -3554,8 +3586,11 @@ export class SystemControl {
           // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
           // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
           return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
-            await this.checked(powershell(PS.openPath, { path: real }, this.env), signal);
+            const how = (await this.checked(this.hostable('openFile', { path: real, plain: PLAIN_TEXT.test(real) }, 20_000), signal)).stdout.trim();
+            const ext = path.extname(real);
+            if (how === 'none') throw new Error(`${real} was not opened: this computer has no app set for ${ext} files. Ask the person which app to use, then open it with system_open \`path\` and \`in\` set to that app.`);
             this.opened = { file: real, at: Date.now() };
+            if (how === 'notepad') return `Opened ${real} in Notepad: this computer has no app set for ${ext} files.`;
             return `Opened ${real}.`;
           });
         }

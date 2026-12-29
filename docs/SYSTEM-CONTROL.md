@@ -401,7 +401,8 @@ of the text in the button's own container (its form, group or dialog, never the 
 "Place order £49" is money and "OK" under "Delete … permanently?" is caution, with those words on the card. This is
 consistent with the owner's "option B" (2026-12-15) and their own rule, "ask me to pay at the final step": a vaguely
 named button still goes ahead in Do it unless what the page says around it is about money or caution (coordinator,
-2026-12-15).
+2026-12-15). "New transfer" or "New order", as the whole name, only opens an empty form: it is not money, and the
+button that sends it is.
 
 **FriedLiver's own browser uses the same rules** (`browser_click`, `browser_type`; finding FL-39, 2026-12-16). The
 same words (`appControlMode.ts` `webRisk`, `aroundRisk`) judge the control's name and, for a vaguely named one, the
@@ -596,8 +597,9 @@ The owner's rule (2026-12-16): "it's all about what the user wants".
   never changed.
 - **A file in exactly the app named.** `system_open` with `path` and `in` ("open notes.txt in Notepad") gives the
   file to that app (`open -a <app> <file>`; on Windows its Start Menu shortcut with the file as its argument), never
-  to the default handler; terminals and the other always-asked apps are refused. Opened by its default app on
-  Windows, when Windows asks "Select an app to open this file" (OpenWith.exe) instead, the agent's next step in an
+  to the default handler; terminals and the other always-asked apps are refused. On Windows
+  the app set for that type is looked up first: with none, plain text opens in Notepad (and the reply says so), and
+  anything else is not opened and the agent asks which app to use. When Windows still asks "Select an app to open this file" (OpenWith.exe) instead, the agent's next step in an
   app that isn't running says so (never a silent "isn't running"), and the agent asks the person which app to use.
   The open itself returns at once: an open that waited for the window held the screen and cost another agent's step
   the front (the desktop-lock check).

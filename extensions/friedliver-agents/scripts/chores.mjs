@@ -9,6 +9,7 @@
 //   --minutes=<n>           minutes each chore may take (default 8)
 //   --record                record the screen (a video, and a picture after each chore)
 //   --settings=yes|no       allow the chores that change settings (asked when not given)
+//   --maya                  each task as a request to Maya: only on the screen
 //   --yes                   do not ask before starting
 //   --keep                  keep the chores' work folder afterwards (it is removed by default)
 import { spawn, spawnSync } from 'node:child_process';
@@ -121,6 +122,7 @@ const env = {
   FRIEDLIVER_CHORES_RESTORE: restore,
   FRIEDLIVER_CHORES_SETTINGS: /^y/i.test(settings) ? '1' : '0',
   FRIEDLIVER_CHORES_RECORD: args.record ? '1' : '0',
+  FRIEDLIVER_CHORES_MAYA: args.maya ? '1' : '0',
   FRIEDLIVER_POINTER_CAPTURABLE: args.record ? '1' : '',
   ...(args.model ? { FRIEDLIVER_CHORES_MODEL: args.model } : {}),
   ...(args.only ? { FRIEDLIVER_CHORES_ONLY: args.only } : {}),
