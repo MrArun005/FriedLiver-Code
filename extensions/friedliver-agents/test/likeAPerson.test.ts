@@ -90,7 +90,7 @@ describe('a chat voice started like a person, against the Demo agent', () => {
     expect(lastReply(core.chat(voice.id)!)).toContain('Maya, who uses this computer the way the person does');
     await core.send(voice.id, 'session');
     const meta = lastReply(core.chat(voice.id)!);
-    expect(meta).toContain('"disallowedTools":["Bash","Read","Edit","MultiEdit","Write","NotebookEdit","Glob","Grep","WebFetch","WebSearch","Agent","Task"]');
+    expect(meta).toContain('"disallowedTools":["Bash","Read","Edit","MultiEdit","Write","NotebookEdit","Glob","Grep","WebFetch","WebSearch","Agent","Task","mcp__friedliver-browser"]');
     expect(meta).not.toContain('"tools":[]');
 
     const typed = await core.createChat('claude');
@@ -98,7 +98,7 @@ describe('a chat voice started like a person, against the Demo agent', () => {
     await core.send(typed.id, 'hello');
     expect(lastReply(core.chat(typed.id)!)).not.toContain('Maya');
     await core.send(typed.id, 'session');
-    expect(lastReply(core.chat(typed.id)!)).not.toContain('disallowedTools');
+    expect(lastReply(core.chat(typed.id)!)).toContain('"disallowedTools":["mcp__friedliver-browser"]');
   });
 
   it('another agent gets the brief and no Claude options', async () => {

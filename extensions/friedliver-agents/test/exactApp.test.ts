@@ -295,7 +295,8 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
         await sleep(3000);
         const asked = processes('OpenWith').filter((p) => !before.has(p));
         log(`opened by its default app: Windows ${asked.length ? 'asked which app ("Select an app", OpenWith)' : 'did not ask'}; notepad windows: ${titles('notepad').join(' | ') || 'none'}`);
-        expect(said).toBe(`Opened ${file}.`);
+        // With no app set for .txt it is opened in Notepad, and said so; never "Opened" over a question left standing.
+        expect([`Opened ${file}.`, `Opened ${file} in Notepad: this computer has no app set for .txt files.`]).toContain(said);
         if (asked.length) {
           // The agent's next step, in the app it expected the file in, is told Windows is asking: never a silent failure.
           const next = await run({ tool: 'system_ui_read', app: 'notepad' }).then((t) => t, (e: Error) => e.message);

@@ -1137,15 +1137,17 @@ export class PointerOverlay {
   /**
    * Shows `show`, waits the lead time (friedliver.system.pointerSpeed), runs the action, then lets the overlay fade.
    * The action runs whatever happens here; only what the person sees, and that short wait, depend on the overlay.
+   * `follows`: the next of several steps approved together: the person is already watching, so the pointer goes at its
+   * quickest (nine Calculator keys waited 3 s for it, 2026-12-29).
    */
-  async around<T>(show: PointerShow | undefined, act: () => Promise<T>): Promise<T> {
+  async around<T>(show: PointerShow | undefined, act: () => Promise<T>, follows = false): Promise<T> {
     let id = 0;
     const s = show && this.settings();
     if (show && s) {
       try {
         const ready = this.start();
         id = this.next++;
-        const speed = POINTER_SPEEDS[s.speed];
+        const speed = POINTER_SPEEDS[follows && s.speed === 'normal' ? 'fast' : s.speed];
         this.send({ op: 'show', id, ...show, ...speed, color: s.color, ink: s.ink, mode: s.mode });
         const up = await Promise.race([ready, sleep(this.timing.readyMs).then(() => false)]);
         if (up) await sleep(speed.leadMs);
@@ -1244,8 +1246,8 @@ export class PointerOverlay {
 }
 
 /** An action wrapped so the pointer shows it; unchanged without an overlay or anything to show. */
-export function pointed<T>(overlay: PointerOverlay | undefined, show: PointerShow | undefined, act: (signal: AbortSignal) => Promise<T>): (signal: AbortSignal) => Promise<T> {
+export function pointed<T>(overlay: PointerOverlay | undefined, show: PointerShow | undefined, act: (signal: AbortSignal) => Promise<T>, follows?: () => boolean): (signal: AbortSignal) => Promise<T> {
   if (!overlay || !show) return act;
   overlay.warm();
-  return (signal) => overlay.around(show, () => act(signal));
+  return (signal) => overlay.around(show, () => act(signal), follows?.());
 }

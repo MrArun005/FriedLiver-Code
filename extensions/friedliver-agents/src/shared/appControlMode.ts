@@ -71,6 +71,14 @@ const GENERIC = /^(continue|ok|okay|next|go|yes|confirm|submit|done|proceed|appl
  */
 const SAYS_ITSELF = /^\s*(download|export|print|view|open|show|see|track|sort|filter|compare|copy|preview)\b/i;
 const OPENS_WITH_MONEY = /^\s*open (an? |new )?(fd|rd|fixed deposit|recurring deposit|deposit|position|trade)\b/i;
+/**
+ * "New transfer", "New order", "Create a new payment", as the whole name: it opens an empty form, and the button that
+ * spends comes after it (a practice bank's "New transfer" link was stopped as a payment, 2026-12-29). "Review",
+ * "Review order", likewise: it shows the details before the button that spends. "Review and pay" is not that.
+ */
+const OPENS_FORM = /^\s*(?:review(?:\s+(?:the\s+|your\s+|my\s+)?(?:details|transfer|payment|order|booking|purchase))?|(?:(?:create|start|add)\s+(?:a\s+)?)?new\s+(?:bank\s+|money\s+|purchase\s+)?(?:transfer|payment|order|booking|reservation|subscription|donation|deposit|withdrawal|purchase))\s*$/i;
+/** The page says that this very press, or this last step, is what buys or sends ("Pressing this places your order"): then "Review order" does not only show. */
+const PRESS_COMMITS = /\b(?:press|click|tapp?|select|continu|proceed|review)ing\b[^.!?·\n]{0,60}\b(?:plac|pay|paid|charg|send|sent|submit|buy|bought|order|transfer|confirm|agree|book|debit)|\b(?:order|payment|transfer|booking|purchase|request)s? (?:is|are|gets?|will be|has been) (?:then |now |immediately |at once |instantly )?(?:placed|made|sent|paid|charged|submitted|confirmed|booked|processed)\b|\b(?:last|final) step\b/i;
 /** Booking time with someone, not buying: money only when a price or a checkout is around it. */
 export const BOOK_TIME = /\bbook\s+(?:a\s+|an\s+|your\s+|my\s+|free\s+)*(?:demo|call|meeting|appointment|consultation|tour|session|time|slot|chat|viewing|visit|test drive|callback)\b/i;
 /** A name that is only a record or a list ("Order history", "Sort order"): nothing about it spends. */
@@ -127,6 +135,7 @@ const SPENDS_ANYWHERE = /\b(place (your |my |the )?order|pay now|buy now|check ?
 function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // An "Add to Cart" spends nothing (owner, 2026-12-15) unless a money word in any language is on it too.
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
+  if (OPENS_FORM.test(name)) return 'none';
   // A download, an export, booking a demo: they say what they do, and spend nothing unless a price is on them.
   // "Open FD" opens no window: it takes the money.
   if (OPENS_WITH_MONEY.test(name)) return 'money';
@@ -346,7 +355,9 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   if (!readable(page).trim()) return 'none';
   // "Book a demo": money only where a price or a checkout is around it, not the page's own word "book".
   const priced = (r: string) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)) || /\b(checkout|check out|payment|pay now|card number|billing)\b/i.test(r);
-  const money: UiRisk = BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
+  // "New transfer", "Review order": the money on the page is spent by a later button, unless the page says it is this one.
+  const formOnly = OPENS_FORM.test(readable(label)) && !readings(page).some((r) => PRESS_COMMITS.test(r));
+  const money: UiRisk = formOnly ? 'none' : BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
   return worse(money, statesHarm(page) && !SHOWS.test(readable(label).trim()) ? 'caution' : questionRisk(pageQuestions(page)));
 }
 

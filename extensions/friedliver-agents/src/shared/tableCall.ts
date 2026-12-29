@@ -31,6 +31,18 @@ export function parseTable(a: Record<string, unknown>, isName: (v: unknown) => v
   return { tool: 'system_table', action, path: a.path, ...Object.fromEntries(given.map((k) => [k, a[k]])) } as TableCall;
 }
 
+/** Why parseTable refused a call whose arguments are each fine: what that action takes instead. */
+export function tableProblem(a: Record<string, unknown>): string | undefined {
+  if (a.action === 'total' && a.by != null) return 'total adds one Total row to the file and takes no `by`; for one sum for each value of a column use action "sums" with `column` and `by` (it only tells them, the file stays as it is)';
+  const action = TABLE_ACTIONS.find((x) => x === a.action);
+  if (!action) return undefined;
+  const extra = Object.keys(a).filter((k) => a[k] != null && k !== 'action' && k !== 'path' && !KEYS[action].includes(k));
+  const needs = action === 'add_column' ? KEYS[action] : action === 'total' ? [] : ['column'];
+  const missing = needs.filter((k) => a[k] == null);
+  if (!extra.length && !missing.length) return undefined;
+  return `${action} takes ${KEYS[action].join(', ')}${extra.length ? `, not ${extra.join(', ')}` : ''}${missing.length ? `; ${missing.join(', ')} missing` : ''}`;
+}
+
 interface Row {
   /** The row as it is written in the file: kept letter for letter when rows only change places. */
   raw: string;

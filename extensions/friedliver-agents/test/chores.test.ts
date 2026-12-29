@@ -49,6 +49,8 @@ const SHARD = /^(\d+)\/(\d+)$/.exec(env.FRIEDLIVER_CHORES_SHARD ?? '');
 const SETTINGS_OK = env.FRIEDLIVER_CHORES_SETTINGS === '1';
 /** Record the screen (a video and a still after each chore) only when asked. */
 const RECORD = env.FRIEDLIVER_CHORES_RECORD === '1';
+/** As a request spoken or typed to Maya: only on the screen (shared/likeAPerson.ts), never the agent's own commands. */
+const MAYA = env.FRIEDLIVER_CHORES_MAYA === '1';
 const STAMP = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 /** The chores' own folder: never inside AppData or ~/Library (FriedLiver refuses to open files there), removed at the end. */
 const WORK = env.FRIEDLIVER_CHORES_WORKSPACE ?? path.join(env.RUNNER_TEMP ?? path.join(os.homedir(), 'FriedLiver chores'), `workspace-${STAMP}`);
@@ -178,7 +180,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     sys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}) });
     // What the agent drives: the same host code a person's FriedLiver runs, the pointer on screen.
     const pointer = LINUX ? undefined : new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
-    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), ...(pointer ? { pointer } : {}), appControl: () => 'doit', whileIWork: () => 'pause' });
+    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), ...(pointer ? { pointer } : {}), appControl: () => 'doit', whileIWork: () => 'pause', ownCursor: () => WIN });
+    // As the app does while the person is still typing or speaking (extension.ts).
+    agentSys.warm();
     gateOf = agentSys;
     const call = async ({ tool, ...args }: Record<string, unknown>) => {
       const parsed = parseCall(tool, args);
@@ -195,8 +199,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
       setClipboard: async (t) => void (await call({ tool: 'system_clipboard_write', text: t || ' ' })),
       volume: async () => {
         try {
-          const v = JSON.parse(await call({ tool: 'system_volume', action: 'get' })) as { level?: unknown; muted?: unknown };
-          return typeof v.level === 'number' ? { level: v.level, muted: v.muted === true } : undefined;
+          // As FriedLiver says it: "Volume 56 of 100, muted."
+          const v = /Volume (\d+) of 100(, muted)?\./.exec(await call({ tool: 'system_volume', action: 'get' }));
+          return v ? { level: Number(v[1]), muted: !!v[2] } : undefined;
         } catch {
           return undefined;
         }
@@ -485,7 +490,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         }
         if (EVIDENCE) cpSync(dir, path.join(EVIDENCE, chore.id, 'before'), { recursive: true, preserveTimestamps: true });
         const hitsBefore = site.hits.length;
-        const chat: ChatView = await core.createChat(AGENT, { title: chore.id });
+        const chat: ChatView = await core.createChat(AGENT, { title: chore.id, ...(MAYA ? { likeAPerson: true } : {}) });
         current = { chore, chatId: chat.id, row };
         if (TRACE) {
           mkdirSync(TRACE, { recursive: true });

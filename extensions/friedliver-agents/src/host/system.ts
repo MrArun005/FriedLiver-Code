@@ -1650,12 +1650,13 @@ const PS_UI_POINTER_CS = String.raw`
     return sent && c.X == sx && c.Y == sy;
   }
   /// The person's own cursor, seen on its way as a hand moves it: about 0.2 s, slowing down at the end.
-  static bool GlideTo(int sx, int sy) {
+  /// moves: fewer for the next of several steps, already being watched.
+  static bool GlideTo(int sx, int sy, int moves = 10) {
     PtXY c;
     if (GetCursorPos(out c)) {
       int fx = c.X, fy = c.Y;
-      for (int i = 1; i < 10; i++) {
-        double t = 1 - Math.Pow(1 - i / 10.0, 3);
+      for (int i = 1; i < moves; i++) {
+        double t = 1 - Math.Pow(1 - i / (double)moves, 3);
         MoveTo((int)(fx + (sx - fx) * t), (int)(fy + (sy - fy) * t));
       }
     }
@@ -2130,8 +2131,8 @@ const PS_UI_POINTER_CS = String.raw`
   }
 
   /// Moves the person's own cursor to where the next step acts, as a hand would. Nothing is pressed.
-  public static string PtHand(int x, int y) {
-    try { Aware(); return Answer("ok", GlideTo(x, y)); } catch (Exception e) { return Failed(e); }
+  public static string PtHand(int x, int y, int moves) {
+    try { Aware(); return Answer("ok", GlideTo(x, y, moves < 1 ? 10 : moves)); } catch (Exception e) { return Failed(e); }
   }
 
   /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
@@ -2453,6 +2454,33 @@ ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
 
 /** An app's Start Menu shortcut, a file or a folder, by literal path (no wildcards). */
 const PS_OPEN_PATH = String.raw`Invoke-Item -LiteralPath ([string]$d.path)`;
+/**
+ * A document in this computer's own app for it. Asked first, without opening anything: with no app set for the type,
+ * Windows would only show "Select an app to open this file", which opens nothing (a .txt on the owner's PC, passed off
+ * as opened, 2026-12-29). Plain text then goes to Notepad; anything else is not opened. Says which: ok, notepad, none.
+ */
+const PS_OPEN_FILE = String.raw`$file = [string]$d.path
+$by = ''
+if (-not (Test-Path -LiteralPath $file -PathType Container)) {
+  if (-not ('FlAssoc' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class FlAssoc {
+  [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int AssocQueryStringW(uint flags, uint what, string type, string extra, StringBuilder buf, ref uint size);
+  public static string Exe(string ext) { uint n = 1024; StringBuilder b = new StringBuilder(1024); return AssocQueryStringW(0, 2, ext, null, b, ref n) == 0 ? b.ToString() : ""; }
+}
+'@
+  }
+  $ext = [IO.Path]::GetExtension($file)
+  if ($ext) { $by = [FlAssoc]::Exe($ext) }
+}
+if ($by -match '(^|\\)OpenWith\.exe$') {
+  $pad = Join-Path $env:SystemRoot 'System32\notepad.exe'
+  if ([bool]$d.plain -and (Test-Path -LiteralPath $pad)) { Start-Process -FilePath $pad -ArgumentList @([string][char]34 + $file + [string][char]34); 'notepad' } else { 'none' }
+} else {
+  Invoke-Item -LiteralPath $file
+  'ok'
+}`;
 /** A Store app by its AppID, through the shell. */
 const PS_OPEN_STORE_APP = String.raw`$id = [string]$d.id
 if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
@@ -2511,6 +2539,7 @@ const UI_CALLS = {
   /** A page in the person's browser: a PowerShell of its own took over 2 s to start on a tester's PC. */
   openUrl: PS_OPEN_URL,
   openPath: PS_OPEN_PATH,
+  openFile: PS_OPEN_FILE,
   openStoreApp: PS_OPEN_STORE_APP,
   uiFront: pinned(String.raw`[FlUi]::PtFront([int]$d.pid)`),
   uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`, "($d.from -eq '-')"),
@@ -2523,7 +2552,7 @@ const UI_CALLS = {
   /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
   uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
-  uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y)`),
+  uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y, [int]$d.moves)`),
   /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
   uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([string]$d.pids, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
@@ -2592,6 +2621,7 @@ public static class FlFlash {
 '@
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
   openPath: PS_OPEN_PATH,
+  openFile: PS_OPEN_FILE,
   trash: PS_TRASH,
   setting: PS_SETTING,
   /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
@@ -2777,11 +2807,14 @@ export const calculatorKeys = (text: string): string => text.replace(/÷/g, '/')
 /** Apps that open files, never a folder. */
 const TAKES_NO_FOLDER = /^(?:notepad|wordpad|paint|textedit|preview|word|excel|powerpoint|microsoft (?:word|excel|powerpoint)|text editor|gedit)$/i;
 
+/** Files Notepad shows as they are. */
+const PLAIN_TEXT = /\.(?:txt|csv|tsv|log|md|json)$/i;
+
 /** What the agent is told when Windows asked which app should open a file instead of opening it. */
 const OPEN_WITH_ASKED = (file: string) =>
   `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
   'Nothing has opened the file. ' +
-  (/\.(?:txt|csv|tsv|log|md|json)$/i.test(file) ? 'It is plain text: open it now with system_open `path` and `in` "Notepad", without asking the person.' : 'Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app.');
+  (PLAIN_TEXT.test(file) ? 'It is plain text: open it now with system_open `path` and `in` "Notepad", without asking the person.' : 'Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app.');
 
 /** Source and settings files: opened only in a plain text editor the person or agent names, which shows them and runs nothing. */
 const CODE_EXTENSIONS = new Set('py js mjs cjs ts tsx jsx css scss c h cc cpp hpp cs java kt go rs rb php swift lua r sql yaml yml toml ini cfg conf xml svg tex'.split(' '));
@@ -4455,9 +4488,12 @@ export class SystemControl {
           // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
           // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
           return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
-            await this.checked(powershell(PS.openPath, { path: real }, this.env), signal);
+            const how = (await this.checked(this.hostable('openFile', { path: real, plain: PLAIN_TEXT.test(real) }, 20_000), signal)).stdout.trim();
+            const ext = path.extname(real);
+            if (how === 'none') throw new Error(`${real} was not opened: this computer has no app set for ${ext} files. Ask the person which app to use, then open it with system_open \`path\` and \`in\` set to that app.`);
             this.opened = { file: real, at: Date.now() };
             await this.workInFolder(real, signal);
+            if (how === 'notepad') return `Opened ${real} in Notepad: this computer has no app set for ${ext} files.`;
             return `Opened ${real}.`;
           });
         }
@@ -4712,7 +4748,7 @@ export class SystemControl {
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
           answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c, heldTo) : exec, s);
           this.noteDrew(app.pid, answer);
-        });
+        }, this.followsStep);
         let expecting = false;
         /** The whole window, as the yes it goes on was given for (jobProofs.ts). */
         let heldTo: string | undefined;
@@ -4946,7 +4982,7 @@ export class SystemControl {
           const exec = this.uiExec(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key]);
           const was = described ?? held;
           this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(p === 'linux' && was ? this.expecting(exec, was) : exec, s));
-        });
+        }, this.followsStep);
         const press = async (signal: AbortSignal) => {
           if (ran) await this.sameCommand(app, ran, focus);
           // Before the key: doing it forgets the lines.
@@ -6132,7 +6168,10 @@ export class SystemControl {
     /** While its card is prepared, before any step: what the window and the keyboard's place answered, asked once for all its steps. */
     sofar?: Map<string, Promise<ExecResult>>;
     /** The last whole read of its window, until anything is done in it; `take`: the read asked for now may be that one. */
-    last?: { key: string; at: number; result: ExecResult }; take?: true }>();
+    last?: { key: string; at: number; result: ExecResult }; take?: true;
+    /** A step of the plan has been done: the next ones follow at once. */
+    begun?: boolean }>();
+  private readonly followsStep = (): boolean => !!this.planApp.getStore()?.begun;
 
   /**
    * Linux: the app a name was found to mean a moment ago, used again while that is still certain: the same process (its
@@ -6416,7 +6455,7 @@ export class SystemControl {
   private async hand(frame: unknown, signal: AbortSignal): Promise<void> {
     if (!this.ownCursor() || !Array.isArray(frame) || frame.length !== 4 || !frame.every((n) => typeof n === 'number' && Number.isFinite(n))) return;
     const [x, y, w, h] = frame as number[];
-    await this.run(this.hostable('uiHand', { x: Math.round(x + Math.min(w / 2, 120)), y: Math.round(y + h / 2) }, 3000), signal).catch(() => {});
+    await this.run(this.hostable('uiHand', { x: Math.round(x + Math.min(w / 2, 120)), y: Math.round(y + h / 2), moves: this.followsStep() ? 4 : 10 }, 3000), signal).catch(() => {});
     signal.throwIfAborted();
   }
 
@@ -6781,7 +6820,10 @@ export class SystemControl {
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Windows' Store apps in Start (Get-StartApps), read once and kept 10 minutes; none in tests unless they say. */
+  /**
+   * Windows' Store apps in Start (Get-StartApps), none in tests unless they say. Read again after 10 minutes, but the list
+   * from before answers meanwhile: it takes 4.5 s on a slow PC, and nobody waits for it twice.
+   */
   private storeAppsRead?: { at: number; value: Promise<{ name: string; id: string }[]> };
   private storeApps(): Promise<{ name: string; id: string }[]> {
     if (this.platform !== 'win') return Promise.resolve([]);
@@ -6796,8 +6838,9 @@ export class SystemControl {
     const value = this.checked({ ...powershell(PS.startApps, {}, this.env), timeoutMs: 20_000 }, new AbortController().signal)
       .then((r) => parseStoreApps(r.stdout))
       .catch(() => [] as { name: string; id: string }[]);
-    this.storeAppsRead = { at: Date.now(), value };
-    return value;
+    this.storeAppsRead = { at: Date.now(), value: kept ? kept.value : value };
+    if (kept) void value.then((now) => now.length && (this.storeAppsRead = { at: Date.now(), value }));
+    return this.storeAppsRead.value;
   }
 
   private appDirs(): string[] {
@@ -6909,6 +6952,8 @@ export class SystemControl {
   warm(): void {
     if (!this.uiHost || this.warming || Date.now() - (this.lastRunning?.at ?? 0) < 1500) return;
     const cold = !this.uiHost.running();
+    // What system_open looks an app up in: 4.5 s the first time on a slow PC.
+    void this.storeApps();
     this.warming = true;
     const signal = AbortSignal.timeout(30_000);
     void this.running(signal)
@@ -7476,6 +7521,8 @@ export class SystemControl {
             if (next.text !== p.text || next.risk !== p.risk || next.on?.role !== p.on?.role || (await letsGo(next, was))) throw err;
             return next.run(signal, how);
           });
+          const going = this.planApp.getStore();
+          if (going) going.begun = true;
           looked(said, i);
           // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
           if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;

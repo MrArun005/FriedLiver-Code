@@ -136,6 +136,25 @@ describe('tools/list carries only what a session can use', () => {
     expect(toolsFor(linux)).toBe(toolsFor([...linux].reverse()));
   });
 
+  it('says what a table action takes, and a move is not refused for asking for the folder it makes itself', () => {
+    const said = (args: object) => JSON.stringify(handle(request(3, 'tools/call', { name: 'system_table', arguments: { path: 'C:/a/sales.csv', ...args } })));
+    expect(said({ action: 'total', column: 'Amount', by: 'State' })).toContain('use action \\"sums\\"');
+    expect(said({ action: 'add_column', column: 'Pay', left: 'Hours' })).toContain('op, right missing');
+    expect(said({ action: 'sort', column: 'State', by: 'x' })).toContain('not by');
+    const paths = ['C:/a/x.jpg'];
+    expect(handle(request(4, 'tools/call', { name: 'system_files', arguments: { action: 'move', paths, to: 'C:/a/Photos', create_folder: true } }))).toEqual({ call: 'system_files', args: { action: 'move', paths, to: 'C:/a/Photos' }, id: 4 });
+    expect(handle(request(5, 'tools/call', { name: 'system_files', arguments: { action: 'trash', paths, create_folder: true } }))).toMatchObject({ reply: { result: { isError: true } } });
+  });
+
+  it('an argument given as null is one left out; a file action says what it takes', () => {
+    expect(handle(request(6, 'tools/call', { name: 'system_ui_read', arguments: { app: 'msedge', from: null, menus: false } }))).toEqual({ call: 'system_ui_read', args: { app: 'msedge', menus: false }, id: 6 });
+    expect(JSON.stringify(handle(request(7, 'tools/call', { name: 'system_ui_read', arguments: { app: null } })))).toContain('app is required');
+    const said = (args: object) => JSON.stringify(handle(request(8, 'tools/call', { name: 'system_files', arguments: args })));
+    expect(said({ action: 'move', paths: ['C:/a/*tax*', 'C:/Taxes'] })).toContain('move needs `to`, the folder they go in');
+    expect(said({ action: 'create_folder', path: 'C:/a/Food', to: 'C:/a' })).toContain('create_folder takes no `to`');
+    expect(said({ action: 'rename', paths: ['C:/a/1.png', 'C:/a/2.png'], to: 'x.png' })).toContain('one call for each file');
+  });
+
   it('answers tools/list, tools/call and the instructions to match', () => {
     const omit = omittedTools({ platform: 'other', index: false });
     const list = handle(request(1, 'tools/list'), false, omit) as { reply: { result: { tools: { name: string }[] } } };

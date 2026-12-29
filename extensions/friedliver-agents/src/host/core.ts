@@ -44,7 +44,7 @@ import {
   type OptionChoice,
   type SessionOption,
   readOnlyChoice,
-  claudeMetaFor,
+  claudeOptionsFor,
   CLAUDE_READ_ONLY_META,
   FULL_AUTO_BROWSER,
   FULL_AUTO_CONFIRM,
@@ -541,7 +541,7 @@ export class AgentCore {
       sessionMetaFor: (chatId, agentId) => {
         if (agentId !== 'claude') return undefined;
         if (this.readOnlyChat(chatId)) return CLAUDE_READ_ONLY_META;
-        return claudeMetaFor(this.likeAPerson(chatId), researchOf(this.chat(chatId)));
+        return claudeOptionsFor(this.likeAPerson(chatId), researchOf(this.chat(chatId)));
       },
       // Per turn, not only per mode: an adapter that can hold itself read only (Antigravity's talk only) does for this turn.
       promptMetaFor: (chatId) => (this.mustStayReadOnly(chatId) ? READ_ONLY_PROMPT_META : undefined),

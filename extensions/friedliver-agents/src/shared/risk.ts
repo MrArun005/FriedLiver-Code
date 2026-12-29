@@ -354,6 +354,8 @@ export function filesRisk(files: string[], access: 'read' | 'write', cwd?: strin
 // ---- The browser ----
 
 const BUY = /\b(place[-_\s]?order|buy|purchase|pay|checkout|check[-_\s]?out|subscribe|donate|transfer|send[-_\s]?money|confirm[-_\s]?(order|payment))\b/i;
+/** "New transfer" opens an empty form; "Transfer now", "Confirm transfer" are still what they say (appControlMode.ts OPENS_FORM). */
+const NEW_FORM = /\bnew[-_\s]+(?:(?:bank|money)[-_\s]+)?(?:transfer|purchase)\b/gi;
 const SUBMIT = /\b(submit|send|delete|remove|confirm|sign[-_\s]?up|register|publish|post|apply)\b|type=["']?submit/i;
 
 /** How careful to be with a browser action: `text` is the element (selector or its words) or what it types. */
@@ -361,7 +363,7 @@ export function browserRisk(tool: string, text: string, origin?: string): Risk {
   const where = origin ? ` on ${origin.replace(/^https?:\/\//, '')}` : '';
   if (tool === 'browser_download') return { tone: 'review', label: 'Saves a file', consequences: ['Saved in your downloads folder, never over another file; nothing is opened or run'] };
   if (tool === 'browser_open' || tool === 'browser_back' || tool === 'browser_reload') return { tone: 'review', label: tool === 'browser_open' ? 'Opens a page' : 'Navigates', consequences: [] };
-  if (tool === 'browser_click' && BUY.test(text)) {
+  if (tool === 'browser_click' && BUY.test(text.replace(NEW_FORM, ' '))) {
     return { tone: 'careful', label: 'Places an order or pays', consequences: [`Can place a real order or payment${where}`, 'Money spent or orders sent can’t be taken back from here'], lock: CAREFUL_LOCK };
   }
   if (tool === 'browser_click' && SUBMIT.test(text)) {

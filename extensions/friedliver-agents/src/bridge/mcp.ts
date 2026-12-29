@@ -10,8 +10,8 @@ import { AGENT_KEYS } from '../shared/model';
 import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
-import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
-import { TABLE_ACTIONS, TABLE_OPS } from '../shared/tableCall';
+import { FILE_ACTIONS, FILES_MAX, filesProblem } from '../shared/filesCall';
+import { TABLE_ACTIONS, TABLE_OPS, tableProblem } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
@@ -373,6 +373,17 @@ function asMeant(tool: string, args: unknown): unknown {
   }
   if (tool === 'system_screenshot_window' && args.window === 0 && args.app !== undefined) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'window'));
   return args;
+}
+
+/** An argument given as null is one left out (a small model fills in every optional one: `from: null`). */
+function withoutNulls(args: unknown): unknown {
+  return isObj(args) && Object.values(args).includes(null) ? Object.fromEntries(Object.entries(args).filter(([, v]) => v !== null)) : args;
+}
+
+/** Moving and copying make the folder `to` when it is not there: a `create_folder: true` beside them asks for nothing more. */
+function withoutFolderFlag(tool: string, args: unknown): unknown {
+  if (tool !== 'system_files' || !isObj(args) || args.create_folder !== true || (args.action !== 'move' && args.action !== 'copy')) return args;
+  return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'create_folder'));
 }
 
 function systemTools() {
@@ -822,7 +833,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
       const raw = params.arguments === undefined ? {} : params.arguments;
       // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
-      let args = asMeant(tool.name, withPlainIds(raw));
+      let args = asMeant(tool.name, withoutFolderFlag(tool.name, withPlainIds(withoutNulls(raw))));
       let run = tool.name;
       const tabbed = tool.name === 'system_ui_type' && tools.some((t) => t.name === 'system_ui_plan') ? asPlan(args) : undefined;
       if (tabbed) [run, args] = ['system_ui_plan', tabbed];
@@ -837,6 +848,10 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
           if (tool.name === 'system_ui_type' && typeof args.text === 'string' && args.text.includes('\t')) why.push('a tab is not typed as text: type up to it, press it with system_ui_keys "tab", then type the rest');
         }
+        const table = tool.name === 'system_table' && isObj(args) && !why.length ? tableProblem(args) : undefined;
+        if (table) why.push(table);
+        const files = tool.name === 'system_files' && isObj(args) && !why.length ? filesProblem(args) : undefined;
+        if (files) why.push(files);
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};

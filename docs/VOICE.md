@@ -263,7 +263,7 @@ Codex keeps its default), so clicks and keys come quickly; `default` keeps the a
 "fix the login bug", "refactor the API") starts on the agent's own model instead: quick hands for opening, clicking,
 searching and drawing, the bigger brain for building. Chats a voice chat hands work to, such as named agents, keep their own models. It starts a chat of its
 own, shown in the editor. More speech goes to that chat while it works (into the running turn where the agent takes
-that, else queued; during an app-control step, at that step's redirect), and for five minutes after; after that,
+that, else queued; during an app-control step, at that step's redirect), and for an hour after; after that,
 a new request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
 raises it, and nothing on this channel can approve an edit or a command. The one exception is **hands-free**
 (`friedliver.system.handsFree`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md#hands-free-friedliversystemhandsfree)): turned on
@@ -833,7 +833,7 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
   instead") says "Done" when it is done (it was taken for stopped too, since it began in the same millisecond), and
   the app-control halt the spoken stop left ends before the next request's first step (below), so that step does not
   wait on a card nobody is in front of.
-- **One chat.** Everything said goes into the one voice chat while it goes on (working, used in the last 5 minutes,
+- **One chat.** Everything said goes into the one voice chat while it goes on (working, used in the last hour,
   or waiting for the answer to its question), and after that into a new one: never back into an older chat because
   the words look alike. (Separate tasks, below, are the opt-in exception.)
 - **A card waiting for your click** (an approval in a voice chat): spoken words never approve anything. "Yes",
@@ -853,7 +853,7 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
   Dana, an amount it cannot read) it does what is clear and ends with one short question. That is said aloud as
   it is, after its first sentence and without "Done." (`voice.ts` `askLine`); "Anything else?" and other offers
   are not questions. What you say next, for up to 10 minutes, goes to that task as its answer (unless it is a new job of its own, like "open mail"), even with
-  separate tasks on and even past the usual five minutes (`voiceRun.ts` `ANSWER_WAIT_MS`); "stop" drops it. A
+  separate tasks on (`voiceRun.ts` `ANSWER_WAIT_MS`); "stop" drops it. A
   question is never for permission: that stays on screen or in your own words.
 
 ### A pause in the middle of a request
@@ -997,7 +997,7 @@ page count, cites pages), and whether a real agent's web search arrives as a per
 ## Separate tasks: the brain in front of the agents
 
 With `friedliver.voice.separateTasks` on (it is off by default: then everything said goes into one voice chat, as its
-next turn, until it has been quiet for 5 minutes, `VOICE_CONTINUE_MS` in `src/host/voiceRun.ts`), each new spoken request that names no agent is a task of its
+next turn, until it has been quiet for an hour, `VOICE_CONTINUE_MS` in `src/host/voiceRun.ts`), each new spoken request that names no agent is a task of its
 own, in a chat of its own, and the tasks work at once. A later request about one of them goes back to its chat
 (`src/shared/dispatch.ts`, wired in `src/host/voiceRun.ts`):
 
