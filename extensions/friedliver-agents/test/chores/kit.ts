@@ -74,8 +74,8 @@ export interface Chore {
   check(c: Ctx): Verdict | Promise<Verdict>;
   /** What the person refuses on any card or command during this chore, besides spending money (checked on its tool and text). */
   refuse?: RegExp;
-  /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent, "long" takes many steps. */
-  group?: 'everyday' | 'long';
+  /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent, "long" takes many steps, "more" is the second fifty. */
+  group?: 'everyday' | 'long' | 'more';
 }
 
 // ---- Files ----
