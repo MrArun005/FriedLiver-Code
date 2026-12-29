@@ -585,8 +585,8 @@ describe('what voice does in the editor', () => {
     await run.take({ type: 'typed', text: 'email Dana the receipt' });
     await new Promise((r) => setTimeout(r, 0));
     expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?' });
-    // Six minutes later, past VOICE_CONTINUE_MS (within ANSWER_WAIT_MS): still the answer to that question.
-    now += VOICE_CONTINUE_MS + 60_000;
+    // Six minutes later (within ANSWER_WAIT_MS): still the answer to that question.
+    now += 6 * 60_000;
     reply = 'Sent the receipt to Dana Park.';
     await run.take({ type: 'typed', text: 'Dana Park' });
     await new Promise((r) => setTimeout(r, 0));
@@ -597,6 +597,18 @@ describe('what voice does in the editor', () => {
     chats.get('chat-1')!.busy = false;
     await run.take({ type: 'typed', text: 'open mail' });
     expect(calls.at(-2)).toBe('create claude "open mail"');
+    run.dispose();
+  });
+
+  it('a request half an hour later goes on in the same chat', async () => {
+    const { core, calls } = fakeCore();
+    core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'open notes' });
+    now += 30 * 60_000;
+    await run.take({ type: 'typed', text: 'open mail' });
+    expect(calls.filter((c) => c.startsWith('create'))).toHaveLength(1);
     run.dispose();
   });
 
@@ -622,9 +634,10 @@ describe('what voice does in the editor', () => {
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
     await run.take({ type: 'typed', text: 'email Dana' });
     await new Promise((r) => setTimeout(r, 0));
+    // Past the question's wait, though within the hour the chat goes on: one more request in it, not an answer.
     now += ANSWER_WAIT_MS;
     await run.take({ type: 'typed', text: 'open notes' });
-    expect(calls.at(-2)).toBe('create claude "open notes"');
+    expect(calls.at(-1)).toBe('followUp chat-1 open notes');
     await new Promise((r) => setTimeout(r, 0));
     await run.take({ type: 'typed', text: 'stop' });
     now += VOICE_CONTINUE_MS * 2;

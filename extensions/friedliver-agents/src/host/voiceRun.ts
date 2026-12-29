@@ -108,8 +108,11 @@ export interface VoiceRunDeps {
   showWaiting?(chatId: string): void;
 }
 
-/** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
-export const VOICE_CONTINUE_MS = 5 * 60_000;
+/**
+ * An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. An hour: the
+ * first answer of a new chat took 6.3 s where a chat already going took 1.9 s (Claude, 27 tasks, 2026-12-29).
+ */
+export const VOICE_CONTINUE_MS = 60 * 60_000;
 /** A task that asked the person a question waits this long for the answer: what they say next goes to it. */
 export const ANSWER_WAIT_MS = 10 * 60_000;
 
