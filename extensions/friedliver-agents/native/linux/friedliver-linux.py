@@ -839,7 +839,7 @@ def click_button(e, w, front, ident):
         if WAYLAND or not w or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_name(e) != 'push button' or not has(e, 'SHOWING') or not has(e, 'ENABLED'):
             return False
         box = extents(e)
-        return bool(box) and under(front, int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)).get('id') == ident and click_centre(e, w, reveal=False)
+        return bool(box) and under(front, int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)).get('id') == ident and click_centre(e, w, reveal=False, watched=True)
     except Exception:  # noqa: BLE001
         return False
 
@@ -868,11 +868,12 @@ def chosen(item):
     return None if mine is None else mine and not others
 
 
-def click_centre(e, w, reveal=True):
+def click_centre(e, w, reveal=True, watched=False):
     """A real left click on the middle of a control in window w, only when that point is on the control and w is on
     top there. In the background (FL_UI_BACKGROUND) the person's window and pointer are put back afterwards. `reveal`:
     a control off the shown part is first brought into view by its first action (never for a text field, whose first
-    action can be "activate", which sends what it holds)."""
+    action can be "activate", which sends what it holds). `watched`: the caller looks for what the click did itself
+    (changed), so no fixed pause comes first; in the background it stays, before the person's pointer goes back."""
     c = e.get_component_iface()
     if not c:
         return False
@@ -912,7 +913,8 @@ def click_centre(e, w, reveal=True):
         if x('xdotool', 'mousemove', str(cx), str(cy), timeout=4).returncode != 0 or not wait_until(lambda: (there().get('x'), there().get('y')) == (str(cx), str(cy)), 0.4):
             return False
         x('xdotool', 'click', '1', timeout=4)
-        time.sleep(SETTLE_S)
+        if back or not watched:
+            time.sleep(SETTLE_S)
         return True
     finally:
         if back:
@@ -2260,9 +2262,22 @@ def mouse_to(sx, sy):
     return x('xdotool', 'mousemove', str(sx), str(sy)).returncode == 0
 
 
-def pointer_act(action, start, end, a, b, stroke):
+CLICKS = ('click', 'double_click', 'right_click')
+
+
+def pointer_at(sx, sy):
+    at = dict(re.findall(r'(\w+):(-?\d+)', x('xdotool', 'getmouselocation').stdout))
+    return (at.get('x'), at.get('y')) == (str(sx), str(sy))
+
+
+def pointer_act(action, start, end, a, b, stroke, watched=False):
+    """One pointer action. A plain click waits for the pointer to be there, not a fixed time; `watched`: the caller looks for
+    what it did itself, so nothing is waited for after it. A drag, a stroke and a scroll keep their pauses: an app follows those."""
     ok = mouse_to(*start)
-    time.sleep(0.06)
+    if action in CLICKS:
+        ok = ok and wait_until(lambda: pointer_at(*start), 0.4)
+    else:
+        time.sleep(0.06)
     if action == 'click':
         ok = ok and x('xdotool', 'click', '1').returncode == 0
     elif action == 'double_click':
@@ -2290,7 +2305,8 @@ def pointer_act(action, start, end, a, b, stroke):
             ok = ok and mouse_to(*p)
         time.sleep(0.06)
         ok = (x('xdotool', 'mouseup', '1').returncode == 0) and ok
-    time.sleep(0.06)
+    if not (watched and action in CLICKS):
+        time.sleep(0.06)
     return ok
 
 
@@ -2322,7 +2338,7 @@ def held_names(names):
     return out
 
 
-def held_pointer_act(names, action, start, end, a, b, stroke):
+def held_pointer_act(names, action, start, end, a, b, stroke, watched=False):
     """pointer_act with the keys held around it. Checked before anything is pressed; let go even when the action failed."""
     keys = held_names(names)
     if keys is None:
@@ -2334,7 +2350,8 @@ def held_pointer_act(names, action, start, end, a, b, stroke):
                 return False
             down.append(k)
             time.sleep(0.01)
-        return pointer_act(action, start, end, a, b, stroke)
+        # Keys held with it are let go only after a pause, as before.
+        return pointer_act(action, start, end, a, b, stroke, watched=watched and not keys)
     finally:
         for k in reversed(down):
             x('xdotool', 'keyup', HELD_SYMS[k][0])
@@ -3249,7 +3266,7 @@ def ui_main():
         # clicked by position are canvases, whose controls say nothing. Moving the pointer is meant to do nothing.
         looked = picture(w2) if action != 'move' else None
         shown = stacking() if looked else []
-        if not held_pointer_act((expected or {}).get('hold'), action, start, end, a, b, stroke):
+        if not held_pointer_act((expected or {}).get('hold'), action, start, end, a, b, stroke, watched=looked is not None):
             fail('the mouse event could not be made')
         said = {}
         if looked:
@@ -3260,7 +3277,7 @@ def ui_main():
                 shows = True if set(stacking()) != set(shown) else drew(looked, picture(w2))
                 return shows is not False
 
-            wait_until(drawn, DRAW_WAIT_S, 0.05)
+            wait_until(drawn, DRAW_WAIT_S, 0.02)
             if shows is not None:
                 said = {'drew': shows}
         finish({**size_of(g), 'trusted': True, 'ok': True, **said})
