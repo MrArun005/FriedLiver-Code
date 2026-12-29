@@ -1097,16 +1097,76 @@ public static class FlUi {
       } else if (action == "set") {
         // A Win32 text box first through its own messages: Value's WM_SETTEXT changes what it shows but not always
         // what its dialog acts on (Save As kept the old file name, and offered to replace that file).
+        // A drop-down is not typed into: its choice of that name is chosen (a web page's list takes SetValue and stays
+        // as it was).
+        bool drop = e.Current.ControlType == ControlType.ComboBox;
+        string choices = null;
+        if (drop && Choose(e, value ?? "", false, out choices)) return Answer("ok", true);
         if (!ReplaceText(e, value ?? "", background)) {
-          if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+          if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) {
+            if (drop && Choose(e, value ?? "", true, out choices)) return Answer("ok", true);
+            return Answer("error", drop && choices != null ? "it has no choice of that name. Its choices: " + choices : "that control does not take this action");
+          }
           if (!background) { try { e.SetFocus(); } catch (Exception) { } }
+          string held = drop ? ((ValuePattern)p).Current.Value : null;
           ((ValuePattern)p).SetValue(value ?? "");
+          if (drop) {
+            System.Threading.Thread.Sleep(100);
+            // One that can be typed in too took it, perhaps written its own way; a list only is still as it was.
+            if (!Chosen(e, value ?? "") && ((ValuePattern)p).Current.Value == held) {
+              if (Choose(e, value ?? "", true, out choices)) return Answer("ok", true);
+              if (choices != null) return Answer("error", "it has no choice of that name. Its choices: " + choices);
+            }
+          }
         }
       } else {
         return Answer("error", "not an action FriedLiver takes");
       }
       return Answer("ok", true);
     } catch (Exception x) { return Failed(x); }
+  }
+
+  static bool Chosen(AutomationElement box, string value) {
+    object p;
+    try { if (box.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return string.Equals((((ValuePattern)p).Current.Value ?? "").Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase); } catch (Exception) { }
+    try {
+      if (box.TryGetCurrentPattern(SelectionPattern.Pattern, out p)) foreach (var s in ((SelectionPattern)p).Current.GetSelection()) if (string.Equals((s.Current.Name ?? "").Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+    } catch (Exception) { }
+    return false;
+  }
+
+  /// Chooses the item of exactly that name (case aside) in a drop-down, and says whether the drop-down then shows it.
+  /// "open": the list is opened first, for one that has its items only then, and closed again. "choices": the names
+  /// there are when none is that one.
+  static bool Choose(AutomationElement box, string value, bool open, out string choices) {
+    choices = null;
+    object p;
+    if (value.Trim().Length == 0) return false;
+    if (Chosen(box, value)) return true;
+    ExpandCollapsePattern list = null;
+    try { if (open && box.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) { list = (ExpandCollapsePattern)p; list.Expand(); System.Threading.Thread.Sleep(250); } } catch (Exception) { list = null; }
+    bool done = false;
+    try {
+      var names = new List<string>();
+      AutomationElement pick = null;
+      foreach (AutomationElement item in box.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))) {
+        var n = (item.Current.Name ?? "").Trim();
+        if (pick == null && string.Equals(n, value.Trim(), StringComparison.OrdinalIgnoreCase)) pick = item;
+        if (n.Length > 0 && names.Count < 30) names.Add(Short(n, 60));
+      }
+      if (pick != null) {
+        for (int way = 0; way < 2 && !done; way++) {
+          try {
+            if (way == 0 && pick.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+            else if (way == 1 && open && pick.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+            else continue;
+          } catch (Exception) { continue; }
+          for (int i = 0; i < 5 && !done; i++) { System.Threading.Thread.Sleep(60); done = Chosen(box, value); }
+        }
+      } else if (names.Count > 0) choices = string.Join(", ", names.ToArray());
+    } catch (Exception) { }
+    try { if (list != null && list.Current.ExpandCollapseState != ExpandCollapseState.Collapsed) list.Collapse(); } catch (Exception) { }
+    return done;
   }
 
   /// The file name typed into a Save dialog's "File name", saved exactly as asked: Notepad (and others) add ".txt" to

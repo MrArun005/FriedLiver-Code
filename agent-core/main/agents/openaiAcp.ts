@@ -27,7 +27,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { readdir, realpath } from 'node:fs/promises';
 import * as acp from '@agentclientprotocol/sdk';
-import { foldersNamed, meant, notMeant } from './openaiPaths';
+import { belongs, foldersNamed, meant, notMeant, unmade } from './openaiPaths';
 
 export interface OpenAiAgentOptions {
   baseUrl: string;
@@ -257,6 +257,10 @@ export function unfounded(content: string, ran: readonly string[]): string | und
   const done = /\b(?:has|have|had) (?:now |all |successfully |already )*been (?:\w+ly )?(saved|created|copied|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|selected|sorted|organi[sz]ed|downloaded)\b/i.exec(plain) ?? /\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*(saved|created|copied|wrote|written|moved|added|filled|entered|sent|submitted|renamed|deleted|fixed|corrected|updated|changed|sorted|organi[sz]ed|downloaded)\b/i.exec(plain);
   const saved = /\b(?:has|have) (?:now |also |successfully )*been saved\b|\bI(?:(?:'|’)ve| have)? (?:now |also |successfully )*saved\b|\b(?:and|is|was) (?:now )?saved\b/i.test(plain);
   if (done && !ran.some((t) => !CHANGES_NOTHING.test(t))) return done[1].toLowerCase();
+  // A box said to be unticked after only looking at it; a file said to be moved when only its new folder was made.
+  const ticked = /\b(?:was|were|is|been) (?:now )?(unchecked|unticked|ticked)\b/i.exec(plain);
+  if (ticked && !ran.some((t) => !CHANGES_NOTHING.test(t))) return ticked[1].toLowerCase();
+  if (/\bmoved (?:it|them|the)\b|\bbeen moved\b/i.test(plain) && ran.includes('system_files:create_folder') && ran.every((t) => CHANGES_NOTHING.test(t) || t === 'system_files:create_folder')) return 'moved';
   return saved && !ran.some((t) => CAN_SAVE.test(t)) ? 'saved' : undefined;
 }
 const UNFOUNDED = (what: string) => `[FriedLiver] You said something was ${what}, but no tool that ran in this conversation did that, so it has not happened. Do it now with a tool, or say plainly that it is not done.`;
@@ -446,6 +450,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           }
           // What is in the file would be gone: it is read first, so the new text can keep it.
           if (!seen.has(file) && (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0) return { text: `Not written: ${file} is already there, with something in it. Read it with read_file first, then write the whole file again with what must stay in it.`, ok: false };
+          const better = seen.has(file) ? undefined : belongs(file, words, s.cwd);
+          if (better) return { text: `Not written: the person named the folder ${path.dirname(better)}. Write it there: ${better}`, ok: false };
           if (file !== wanted) return { text: `Not written: the file is ${file}. Use that path.`, ok: false };
           seen.add(file);
           await client.request(acp.methods.client.fs.writeTextFile, { sessionId: params.sessionId, path: file, content: String(args.content ?? '') });
@@ -478,10 +484,12 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           s.messages.push({ role: 'assistant', content: inText ? '' : content, ...(calls.length ? { tool_calls: calls } : {}) });
           const entry: Record<string, unknown> = { kind: 'request', sessionId: params.sessionId, step, ms: Date.now() - started, promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens, requests, said: inText ? '' : content.slice(0, 500), calls: calls.map((c) => ({ name: c.function.name, args: c.function.arguments.slice(0, 400) })) };
           if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
-          const claim = calls.length || opts.checks === 0 ? undefined : unfounded(content, ran);
+          // Only when the person named the folder: saved by an app, it can be anywhere else.
+          const nowhere = calls.length || opts.checks === 0 || !foldersNamed(s.words ?? '').length ? undefined : unmade(content, s.words ?? '', s.cwd, [...foldersNamed(s.words ?? ''), ...(s.listed ? [s.listed] : [])]);
+          const claim = calls.length || opts.checks === 0 ? undefined : (unfounded(content, ran) ?? (nowhere && 'saved'));
           if (claim && promised < PROMISES) {
             promised++;
-            s.messages.push({ role: 'user', content: UNFOUNDED(claim) + asked });
+            s.messages.push({ role: 'user', content: (nowhere ? `[FriedLiver] There is no file ${nowhere} in the project folder or the folder the person named, so it was not saved. Write it now with write_file, with what you found in it, or say plainly that it is not done.` : UNFOUNDED(claim)) + asked });
             log({ ...entry, end: 'unfounded', check: claim });
             continue;
           }
@@ -530,7 +538,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
               if (abort.signal.aborted) return { stopReason: 'cancelled' };
               result = { text: err instanceof SyntaxError ? `The arguments were not valid JSON: ${err.message}` : `Error: ${err instanceof Error ? err.message : String(err)}`, ok: false };
             }
-            if (result.ok) ran.push(c.function.name === 'system_ui_act' && args.action === 'set_value' ? 'system_ui_act:set_value' : c.function.name === 'system_files' && args.action === 'list' ? 'system_files:list' : c.function.name === 'system_table' && args.action === 'sums' ? 'system_table:sums' : c.function.name);
+            if (result.ok) ran.push(c.function.name === 'system_ui_act' && args.action === 'set_value' ? 'system_ui_act:set_value' : c.function.name === 'system_files' && (args.action === 'list' || args.action === 'create_folder') ? `system_files:${args.action}` : c.function.name === 'system_table' && args.action === 'sums' ? 'system_table:sums' : c.function.name);
             await notify({ sessionUpdate: 'tool_call_update', toolCallId: c.id, status: result.ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: result.text.slice(0, 2000) } }] });
             const kept = result.text.length > RESULT_CHARS ? `${result.text.slice(0, RESULT_CHARS)}\n… (${result.text.length - RESULT_CHARS} more characters cut)` : result.text;
             s.messages.push({ role: 'tool', tool_call_id: c.id, content: kept });

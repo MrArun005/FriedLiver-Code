@@ -3,7 +3,7 @@
 import { constants } from 'node:fs';
 import { copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { FilesCall } from '../shared/filesCall';
+import { FILES_MAX, type FilesCall } from '../shared/filesCall';
 import { tableDone, type TableCall } from '../shared/tableCall';
 import { unzipped, ZIP_LIMITS, zipOf, type ZipItem } from './zip';
 
@@ -141,6 +141,23 @@ async function gather(real: string, deps: FilesDeps): Promise<ZipItem[]> {
 
 const names = (list: readonly string[]): string => list.slice(0, NAMES_SHOWN).map((f) => path.basename(f)).join(', ') + (list.length > NAMES_SHOWN ? ` and ${list.length - NAMES_SHOWN} more` : '');
 
+/** "D:/work/*.pdf": the files it stands for, each named on the card. Never for the bin, and one new name fits one file. */
+async function matching(asked: string, action: FilesCall['action'], deps: FilesDeps): Promise<string[]> {
+  const p = whole(asked, deps);
+  const [dir, last] = [path.dirname(p), path.basename(p)];
+  if (!/[*?]/.test(last) || (await there(p))) return [asked];
+  const real = await source(dir, deps, 'read');
+  const all = (await readdir(real)).filter((n) => !n.startsWith('.')).sort();
+  const holds = `${real} holds: ${all.slice(0, 30).join(', ') || 'nothing'}${all.length > 30 ? ` and ${all.length - 30} more` : ''}.`;
+  if (action === 'trash' || action === 'rename' || action === 'unzip') throw new Error(`Name each file by its whole path for this: * is not taken. ${holds}`);
+  const like = new RegExp(`^${last.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+  // Files only: "*" does not take the folders beside them, such as the one they go to.
+  const hits: string[] = [];
+  for (const n of all) if (like.test(n) && (await lstat(path.join(real, n))).isFile()) hits.push(path.join(real, n));
+  if (!hits.length) throw new Error(`No file there is like ${last}. ${holds}`);
+  return hits;
+}
+
 /** The call checked against what is on disk now; nothing changes until `run`. */
 export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<FilesPlan> {
   const { action } = call;
@@ -162,7 +179,9 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
     };
   }
   const changes = action === 'move' || action === 'rename' || action === 'trash';
-  const from = await Promise.all(call.paths.map((p) => source(p, deps, changes ? 'write' : 'read', changes)));
+  const asked = (await Promise.all(call.paths.map((p) => matching(p, action, deps)))).flat();
+  if (asked.length > FILES_MAX) throw new Error(`That is ${asked.length} files: at most ${FILES_MAX} at once.`);
+  const from = await Promise.all([...new Set(asked)].map((p) => source(p, deps, changes ? 'write' : 'read', changes)));
   if (new Set(from).size !== from.length || from.some((a) => from.some((b) => a !== b && within(a, b)))) throw new Error('One of those is inside another: name each file or folder once.');
   const where = path.dirname(from[0]);
 
@@ -307,6 +326,10 @@ export async function planTable(call: TableCall, deps: FilesDeps): Promise<Files
   const looks = call.action === 'sums';
   const file = await source(call.path, deps, looks ? 'read' : 'write');
   const name = path.basename(file);
+  if ((await stat(file)).isDirectory()) {
+    const tables = (await readdir(file)).filter((n) => /\.(?:csv|tsv)$/i.test(n));
+    throw new Error(`${file} is a folder. ${tables.length ? `The spreadsheet files in it: ${tables.slice(0, 20).map((n) => path.join(file, n)).join(', ')}. Use one of those paths.` : 'It has no .csv or .tsv file in it.'}`);
+  }
   if (!(await stat(file)).isFile() || !/\.(?:csv|tsv)$/i.test(file)) throw new Error('This works on .csv and .tsv files only. For another kind of spreadsheet, use its app.');
   const before = await tableText(file);
   const { text, said } = tableDone(call, before.text);

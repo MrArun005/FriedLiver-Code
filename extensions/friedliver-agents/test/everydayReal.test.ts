@@ -102,7 +102,8 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
       // "slow": the page's title comes late, as a real page's does.
       setTimeout(() => {
         rs.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-        rs.end(`<!doctype html><title>Everyday ${page}</title><h1>${page}</h1>`);
+        const body = page === 'order' ? `<label>Item <select id=i onchange="fetch('/chose-'+this.value)"><option value="">Choose…</option><option value=scarf>Wool scarf</option><option value=jacket>Rain jacket</option></select></label>` : `<h1>${page}</h1>`;
+        rs.end(`<!doctype html><meta charset=utf-8><title>Everyday ${page}</title>${body}`);
       }, page === 'slow' ? 1500 : 0);
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -126,6 +127,22 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
     writeFileSync(path.join(OUT, `everyday-${process.platform}.json`), JSON.stringify({ os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), rows, idle }, null, 1));
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n\n`);
   });
+
+  // Windows: a web page's drop-down took what was filled in and stayed on "Choose…".
+  it.runIf(WIN)('a drop-down on a web page is chosen from, and says what it has', async () => {
+    await act({ tool: 'system_open', url: `${base}/order`, in: 'Microsoft Edge' });
+    expect((await showing('Everyday order')).join('\n')).toContain('Everyday order');
+    const find = async () => /#([\d.]+) (?:combo box|popup) "Item/.exec(await act({ tool: 'system_ui_read', app: BROWSER }))?.[1];
+    const id = await until(find, (x) => !!x, 15_000);
+    expect(id, 'the drop-down is in the outline').toBeTruthy();
+    const t = performance.now();
+    const said = await act({ tool: 'system_ui_act', app: BROWSER, id: id!, action: 'set_value', value: 'Rain jacket' });
+    rows.push({ said: '(choose in a drop-down)', ms: Math.round(performance.now() - t), result: said.split('\n')[0].slice(0, 110) });
+    expect(said).toMatch(/^Done/);
+    // The page itself was told: its own change event, not only what the box shows.
+    expect(await until(() => hits['chose-jacket'] ?? 0, (n) => n > 0)).toBeGreaterThan(0);
+    await expect(act({ tool: 'system_ui_act', app: BROWSER, id: (await find())!, action: 'set_value', value: 'Umbrella' })).rejects.toThrow(/no choice of that name.*Wool scarf, Rain jacket/);
+  }, 120_000);
 
   it('the volume', async (ctx) => {
     let was: string;

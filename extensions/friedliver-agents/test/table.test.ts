@@ -94,6 +94,7 @@ describe('on the disk', () => {
     const p = await planTable(sort, deps);
     file('n,x\n5,mine\n1,b\n');
     await expect(p.run(signal)).rejects.toThrow(/changed meanwhile/);
+    await expect(planTable({ ...sort, path: home }, deps)).rejects.toThrow(/is a folder\. The spreadsheet files in it: .*a\.csv/);
     await expect(planTable({ ...sort, path: file('PK', 'a.xlsx') }, deps)).rejects.toThrow(/\.csv and \.tsv files only/);
   });
 });

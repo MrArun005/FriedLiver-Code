@@ -8,7 +8,7 @@ import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fitHistory, listFiles, openAiAgent, promises, unfounded, withFolder } from '@friedliver/main/agents/openaiAcp';
-import { foldersNamed, meant, notMeant } from '@friedliver/main/agents/openaiPaths';
+import { belongs, foldersNamed, meant, notMeant, unmade } from '@friedliver/main/agents/openaiPaths';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -197,6 +197,23 @@ describe('which file is meant', () => {
     for (const asked of ['todo.txt', path.join(cwd, 'todo.txt')]) expect(meant(asked, cwd, [work])).toBe(path.join(work, 'todo.txt'));
     expect(meant('other.txt', cwd, [work])).toBe('other.txt');
     expect(meant('work/todo.txt', cwd, [])).toBe(path.join(work, 'todo.txt'));
+  });
+
+  it('a file said to be saved and nowhere there is named; a new one goes in the folder the person named', () => {
+    const words = `Save the hours in hours.txt in ${work}, like todo.txt.`;
+    expect(unmade(`The hours have been saved to ${path.join(work, 'hours.txt')}.`, words, cwd, [work])).toBe('hours.txt');
+    expect(unmade('The titles are written to hours.txt in the folder.', words, cwd, [work])).toBe('hours.txt');
+    expect(unmade('I saved todo.txt. hours.txt could not be saved.', words, cwd, [work])).toBeUndefined();
+    expect(unmade('I saved other.txt.', words, cwd, [work])).toBeUndefined();
+    expect(belongs(path.join(cwd, 'hours.txt'), words, cwd)).toBe(path.join(work, 'hours.txt'));
+    expect(belongs(path.join(work, 'hours.txt'), words, cwd)).toBeUndefined();
+    expect(belongs(path.join(cwd, 'notes.txt'), words, cwd)).toBeUndefined();
+  });
+
+  it('what was only looked at was not unticked; a folder made is not a file moved', () => {
+    expect(unfounded('The marketing preference was unchecked.', ['system_ui_read'])).toBe('unchecked');
+    expect(unfounded('I found the file and moved it into big.', ['list_files', 'system_files:create_folder'])).toBe('moved');
+    expect(unfounded('I found the file and moved it into big.', ['system_files:create_folder', 'system_files'])).toBeUndefined();
   });
 
   it('the folder to look in is not itself binned, moved or zipped; what nobody wanted gone is not binned', () => {

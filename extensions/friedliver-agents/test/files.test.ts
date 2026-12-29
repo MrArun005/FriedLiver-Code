@@ -61,6 +61,16 @@ describe('files and folders changed directly', () => {
     expect((await plan({ action: 'zip', paths: [a], to: path.join(home, 'Users', 'sam', 'Desktop', 'a.zip') })).text).toContain('a.zip');
   });
 
+  it('*.pdf stands for the files there, never for the bin, and says what the folder holds', async () => {
+    for (const f of ['a.pdf', 'B.PDF', 'notes.txt', 'x(1).pdf']) put(f);
+    mkdirSync(at('Invoices'));
+    expect((await plan({ action: 'move', paths: [at('*.pdf')], to: at('Invoices') })).text.split('\n')).toHaveLength(3);
+    expect(await run({ action: 'move', paths: [at('*.pdf')], to: at('Invoices') })).toContain('B.PDF, a.pdf, x(1).pdf');
+    await expect(plan({ action: 'move', paths: [at('*.pdf')], to: at('Invoices') })).rejects.toThrow(/No file there is like \*\.pdf.*holds: Invoices, notes\.txt/);
+    await expect(plan({ action: 'trash', paths: [at('*')] })).rejects.toThrow(/Name each file.*notes\.txt/);
+    expect((await plan({ action: 'copy', paths: [at('*')], to: at('Copy') })).text).not.toContain('Invoices');
+  });
+
   it('never replaces what is there, now or by the time it runs', async () => {
     const a = put('a.txt', 'new');
     put('to/a.txt', 'old');

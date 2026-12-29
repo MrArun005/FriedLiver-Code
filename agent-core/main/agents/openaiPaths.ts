@@ -31,6 +31,32 @@ export function meant(asked: string, cwd: string, folders: readonly string[]): s
   return hits.length === 1 ? hits[0] : asked;
 }
 
+const FILE_NAMES = /(?<![\w.@/-])[\w][\w-]*(?:\.[\w-]+)*\.(?:txt|csv|tsv|md|json|html?|js|ts|py|pdf|docx|xlsx|zip)\b/gi;
+const MADE = /\b(?:saved|written|wrote|created|made|added|exported|copied)\b/i;
+
+/**
+ * A file the answer says was saved or written, that the person asked for by name and that is nowhere it could be:
+ * not in the project folder, a folder the person named, or the one listed last. Undefined when there is none.
+ */
+export function unmade(answer: string, words: string, cwd: string, folders: readonly string[]): string | undefined {
+  const wanted = new Set([...words.matchAll(FILE_NAMES)].map((m) => m[0].toLowerCase()));
+  for (const line of answer.split(/(?<=[.!?])\s+|\n/)) {
+    if (!MADE.test(line) || /\b(?:not|n't|n’t|never|cannot|unable|could|would|will|if)\b/i.test(line)) continue;
+    for (const [name] of line.replace(/[^\s"'“”‘’\x60]*[\\/]/g, ' ').matchAll(FILE_NAMES)) {
+      if (wanted.has(name.toLowerCase()) && ![cwd, ...folders].some((f) => existsSync(path.join(f, name)))) return name;
+    }
+  }
+  return undefined;
+}
+
+/** Where a new file belongs when the person named one folder and the model writes beside it: that path, or undefined. */
+export function belongs(file: string, words: string, cwd: string): string | undefined {
+  const name = path.basename(file);
+  const [dir, more] = foldersNamed(words);
+  if (!dir || more || same(dir, cwd) || !same(path.dirname(file), cwd) || !words.toLowerCase().includes(name.toLowerCase())) return undefined;
+  return path.join(dir, name);
+}
+
 /** Taking a thing away or packing it: the thing is what counts, not the folder it is in. */
 const ON_THE_THING = new Set(['trash', 'move', 'rename', 'zip']);
 const ASKED_AWAY = /\b(?:delet|remov|trash|bin(?:s|ned)?\b|recycl|eras|discard|throw|get rid|clean|clear|tidy|purg|wip|don['’]?t need|do not need)/i;
