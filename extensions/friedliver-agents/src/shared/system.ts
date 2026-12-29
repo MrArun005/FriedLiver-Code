@@ -26,6 +26,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_annotate',
   'system_window',
   'system_ui_say',
+  'system_files',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -52,6 +53,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_window: "Arrange an app's window (tile, full screen, maximize)",
   system_ui_say: 'Show short replies on the screen',
   system_screen: 'Screenshot the whole screen',
+  system_files: 'Organise files and folders (move, copy, rename, zip, bin)',
 };
 
 /** "Wants to …" on an approval card. */
@@ -75,6 +77,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_window: 'arrange the window of',
   system_ui_say: 'show a reply on the screen',
   system_screen: 'screenshot your whole screen',
+  system_files: 'change files in',
 };
 
 export const SYSTEM_LIMITS = {
@@ -221,6 +224,8 @@ export function alwaysAllowable(tool: SystemTool, target: string): boolean {
 export const DOIT_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read']);
 /** Whether "Do it" takes this step without a card: a harmless tool, not on an app that holds secrets or runs commands. */
 export function doitHarmless(tool: SystemTool, target: string): boolean {
+  // Files moved, copied, renamed or zipped replace nothing and can be put back; the bin is always asked.
+  if (tool === 'system_files') return !/^(?:Recycle Bin|Trash): /.test(target);
   if (!DOIT_HARMLESS.has(tool)) return false;
   if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
   return true;

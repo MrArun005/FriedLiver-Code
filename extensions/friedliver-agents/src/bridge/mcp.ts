@@ -9,6 +9,7 @@ import { AGENT_KEYS } from '../shared/model';
 import { PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
+import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
@@ -496,6 +497,24 @@ function systemTools() {
       inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),
     },
     sayTool(schema),
+    {
+      name: 'system_files',
+      title: 'Files and folders',
+      description:
+        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `move` or `copy` files into the folder `to` (made when it is not there), `rename` one to the name `to`, " +
+        '`zip` files or a folder (`to`: the zip to make; beside them by default), `unzip` one (`to`: the folder), `trash` to the Recycle Bin or Trash (asked every time). ' +
+        `Several files at once in \`paths\`, up to ${FILES_MAX}. It never replaces a file that is there, never deletes for good, and does not touch system folders, settings or keys.` +
+        ASKS,
+      inputSchema: schema(
+        {
+          action: { type: 'string', enum: [...FILE_ACTIONS] },
+          path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file or folder: an absolute path.' },
+          paths: { type: 'array', items: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name }, maxItems: FILES_MAX, description: 'Several, instead of `path`.' },
+          to: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'move, copy, unzip: the folder. rename: the new name. zip: the zip file.' },
+        },
+        ['action'],
+      ),
+    },
   ];
 }
 

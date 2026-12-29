@@ -583,6 +583,24 @@ describe('app control: careful and Do it', () => {
     expect(await p).not.toContain(DOIT_INSTRUCTIONS);
   });
 
+  it('files: asked in careful; in Do it moving goes on and the bin still asks', async () => {
+    const files = (action: 'move' | 'trash') => ({ tool: 'system_files' as const, action, paths: ['/x/a.txt'], ...(action === 'move' ? { to: '/x/b' } : {}) });
+    const bin = (call: { tool: string; action?: string }) => (call.action === 'trash' ? { target: 'Trash: /x', once: true } : { target: 'file:/x → /x/b' });
+    const s = setup();
+    s.setPrepared(bin as never);
+    const careful = s.requests.call('chat-1', files('move'), s.signal);
+    await s.flush();
+    s.requests.answer(s.last().requestId, 'allow');
+    expect(await careful).toBe('done');
+    s.settings.appControl = 'doit';
+    expect(await s.requests.call('chat-1', files('move'), s.signal)).toBe('done');
+    const trash = s.requests.call('chat-1', files('trash'), s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ tool: 'system_files', state: 'awaiting', once: true });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(trash).rejects.toThrow(/did not allow/);
+  });
+
   describe('the window after acting', () => {
     const withRead = (s: ReturnType<typeof setup>, risk: UiRisk = 'none', readRisk: UiRisk = risk) =>
       s.setPrepared((call) => (call.tool === 'system_ui_act' ? { risk, once: risk !== 'none', thenRead: { risk: readRisk, run: async () => (s.ran.push('act+read'), 'done, and the window') } } : {}));

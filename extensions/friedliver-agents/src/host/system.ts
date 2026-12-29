@@ -32,6 +32,7 @@ import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
+import { planFiles } from './files';
 import { userSetting, type InspectedSetting } from './settings';
 import { NO_SEARCH_BOX } from '../shared/siteSearch';
 import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
@@ -2219,6 +2220,24 @@ const PS_OPEN_PATH = String.raw`Invoke-Item -LiteralPath ([string]$d.path)`;
 const PS_OPEN_STORE_APP = String.raw`$id = [string]$d.id
 if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
 Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`;
+/** One file or folder to the Recycle Bin. A thing too big for it, or a disk without one, is never deleted for good unasked: Windows asks, or it is refused. */
+const PS_TRASH = String.raw`$file = [string]$d.path
+if (([IO.DriveInfo]([IO.Path]::GetPathRoot($file))).DriveType -ne 'Fixed') { throw 'that disk has no Recycle Bin' }
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class FlBin {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Op { public IntPtr Window; public uint Func; public string From; public string To; public ushort Flags; [MarshalAs(UnmanagedType.Bool)] public bool Aborted; public IntPtr Map; public string Title; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref Op op);
+  // FO_DELETE; FOF_ALLOWUNDO 0x40, FOF_NOCONFIRMATION 0x10, FOF_SILENT 0x4, FOF_NOERRORUI 0x400, FOF_WANTNUKEWARNING 0x4000
+  public static void Put(string file) {
+    var op = new Op(); op.Func = 3; op.From = file + "\0\0"; op.Flags = 0x4454;
+    int r = SHFileOperationW(ref op);
+    if (r != 0) throw new Exception("Windows refused it (" + r + ")");
+    if (op.Aborted) throw new Exception("it was stopped");
+  }
+}
+'@
+[FlBin]::Put($file)`;
 const PS_OPEN_URL = String.raw`Start-Process -FilePath ([string]$d.url)`;
 
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
@@ -2308,6 +2327,7 @@ public static class FlFlash {
 '@
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
   openPath: PS_OPEN_PATH,
+  trash: PS_TRASH,
   /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
   startApps: PS_START_APPS,
   /** One of those by its AppID (checked here and before), as Start opens it. */
@@ -2705,7 +2725,7 @@ const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
-export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
+export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
@@ -3823,6 +3843,8 @@ export class SystemControl {
         });
       case 'system_window':
         return this.prepareWindow(call);
+      case 'system_files':
+        return { tool, ...(await planFiles(call, { platform: p, home: this.deps.home, documents: OPEN_EXTENSIONS, trash: (file, signal) => this.trash(file, signal), sensitive: (real, access) => isSensitive(real, this.deps.home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], access) })) };
       case 'system_ui_say': {
         // A reply on the screen, by the corner pill: never a click or a key, never over where the pointer acts.
         const text = call.text;
@@ -4923,6 +4945,17 @@ export class SystemControl {
   }
 
   /** Windows' own folders and the user's AppData (browser profiles, credentials, other apps' data). */
+  /** To the Recycle Bin or Trash, as the system does it. */
+  private async trash(file: string, signal: AbortSignal): Promise<void> {
+    const exec: Exec =
+      this.platform === 'win'
+        ? { ...powershell(PS.trash, { path: file }, this.env), timeoutMs: 120_000 }
+        : this.platform === 'mac'
+          ? jxa(`const e = Ref(); if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(d.path), null, e)) throw new Error(ObjC.unwrap(e[0].localizedDescription));`, { path: file })
+          : { file: '/usr/bin/gio', args: ['trash', '--', file] };
+    await this.checked(exec, signal);
+  }
+
   private winSensitive(): string[] {
     if (this.platform !== 'win') return [];
     const e = this.env;

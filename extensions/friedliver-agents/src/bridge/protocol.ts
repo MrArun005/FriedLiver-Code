@@ -11,6 +11,7 @@ import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, t
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
 import { parseSay, type SayCall } from '../shared/say';
+import { parseFiles, type FilesCall } from '../shared/filesCall';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -78,6 +79,7 @@ export type SystemCall =
   | { tool: 'system_ui_keys'; app: string; keys: string }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | { tool: 'system_window'; app: string; action: WindowAction }
+  | FilesCall
   | PointerCall
   | ScreenPointerCall
   | PointerHereCall
@@ -313,6 +315,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return name(a.app) && (WINDOW_ACTIONS as readonly unknown[]).includes(a.action) && only(a, ['app', 'action']) ? { tool, app: a.app, action: a.action as WindowAction } : null;
     case 'system_ui_say':
       return parseSay(a);
+    case 'system_files':
+      return parseFiles(a, name);
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;

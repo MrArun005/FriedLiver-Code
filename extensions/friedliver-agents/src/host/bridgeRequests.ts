@@ -629,7 +629,7 @@ export class BridgeRequests {
     const chatFullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed;
     const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
-    const halted = (searches || isUiTool(call.tool)) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
+    const halted = (searches || isUiTool(call.tool) || call.tool === 'system_files') && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
     const needsScreen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);

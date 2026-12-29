@@ -243,9 +243,9 @@ export function promises(content: string, tools: readonly string[] = []): boolea
 export const withFolder = (said: string, cwd: string): string => (/There is no file or folder at|Give an absolute path/.test(said) ? `${said} The project folder is exactly ${cwd}` : said);
 
 /** Tools that change nothing of the person's: after only these, nothing was saved, sent or moved. */
-const CHANGES_NOTHING = /^(?:system_(?:apps|open|focus|window|ui_read|ui_annotate|ui_say|notify|volume|screen\w*|clipboard_read)|read_file|list_files|read_\w+|list_\w+)$/;
+const CHANGES_NOTHING = /^(?:system_files:list|system_(?:apps|open|focus|window|ui_read|ui_annotate|ui_say|notify|volume|screen\w*|clipboard_read)|read_file|list_files|read_\w+|list_\w+)$/;
 /** Tools that can save a file: writing it, or a key or a button in the app that has it. */
-const CAN_SAVE = /^(?:write_file|system_ui_(?:keys|act|point|plan)|system_shortcut|(?!system_|read_|list_).*)$/;
+const CAN_SAVE = /^(?:write_file|system_files|system_ui_(?:keys|act|point|plan)|system_shortcut|(?!system_|read_|list_).*)$/;
 
 /**
  * What an answer says was done though no tool that ran could have done it ("The file has been saved" after only reading a
@@ -268,7 +268,8 @@ const COMPUTER = [
   '3. Read a window (system_ui_read) before acting in it, and act only on what it shows.',
   '4. After each step, check that it did what you meant (read again) before the next one, and say plainly what did not work.',
   '5. Before you answer that you are done, go over every request the user made in this conversation, including ones that arrived while you worked, and do what is left.',
-  '6. Do not describe the next step: call its tool. In a form, fill every field you already know in one answer, one call for each field.',
+  '6. Files and folders (find, move, copy, rename, zip, bin): use system_files, and list the folder first; do not click in a file manager for that.',
+  '7. Do not describe the next step: call its tool. In a form, fill every field you already know in one answer, one call for each field.',
 ].join(' ');
 
 interface Session {
@@ -499,7 +500,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
               if (abort.signal.aborted) return { stopReason: 'cancelled' };
               result = { text: err instanceof SyntaxError ? `The arguments were not valid JSON: ${err.message}` : `Error: ${err instanceof Error ? err.message : String(err)}`, ok: false };
             }
-            if (result.ok) ran.push(c.function.name === 'system_ui_act' && args.action === 'set_value' ? 'system_ui_act:set_value' : c.function.name);
+            if (result.ok) ran.push(c.function.name === 'system_ui_act' && args.action === 'set_value' ? 'system_ui_act:set_value' : c.function.name === 'system_files' && args.action === 'list' ? 'system_files:list' : c.function.name);
             await notify({ sessionUpdate: 'tool_call_update', toolCallId: c.id, status: result.ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: result.text.slice(0, 2000) } }] });
             const kept = result.text.length > RESULT_CHARS ? `${result.text.slice(0, RESULT_CHARS)}\n… (${result.text.length - RESULT_CHARS} more characters cut)` : result.text;
             s.messages.push({ role: 'tool', tool_call_id: c.id, content: kept });

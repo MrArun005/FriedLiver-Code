@@ -23,7 +23,8 @@ export function voiceModeOf(v: unknown): VoiceMode {
 
 /** The FriedLiver tools a like-a-person chat keeps: the ones that work on the screen, and its progress notes. */
 export function screenTool(tool: string): boolean {
-  return tool.startsWith('system_') || tool === 'task_checkpoint';
+  // Not system_files: it changes files without showing how, and this mode is watched.
+  return (tool.startsWith('system_') && tool !== 'system_files') || tool === 'task_checkpoint';
 }
 
 /** Said to the agent for a FriedLiver tool that does not work on the screen (the index, the built-in browser, other chats, memory). */
