@@ -2323,7 +2323,8 @@ const PS_UI_POINTER_CS = String.raw`
       if (kind != 0 && text.IndexOf((char)10) >= 0 && (GetWindowLong(box, -16) & 0x4) == 0) kind = 0; // ES_MULTILINE
       string error = kind != 0 ? Insert(pid, box, kind, text) : KeyedLine(pid, taker, text, now, had);
       if (error != null) return Sent == 0 ? Answer("error", error) : Answer("error", error, "typed", Sent, "of", text.Length);
-      string has = had == null ? null : SettledText(now, had);
+      // Return has run the line in a terminal: what its field shows then is no longer the line, however long it is looked at.
+      string has = had == null || (KeyFirst && text.EndsWith("\n", StringComparison.Ordinal)) ? null : SettledText(now, had);
       return Answer("ok", true, "via", kind != 0 ? "message" : "keys", "before", had, "after", has, "at", spot, "settable", settable);
     } catch (Exception x) { return Sent == 0 ? Failed(x) : Answer("error", "typing failed (" + x.GetType().Name + ")", "typed", Sent, "of", text.Length); }
   }
