@@ -27,7 +27,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { readdir, realpath } from 'node:fs/promises';
 import * as acp from '@agentclientprotocol/sdk';
-import { belongs, foldersNamed, meant, notMeant, unmade } from './openaiPaths';
+import { belongs, foldersNamed, meant, notContent, notMeant, unmade } from './openaiPaths';
 
 export interface OpenAiAgentOptions {
   baseUrl: string;
@@ -448,6 +448,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
             seen.add(file);
             return { text: content, ok: true };
           }
+          const hollow = notContent(file, String(args.content ?? ''), words);
+          if (hollow) return { text: hollow, ok: false };
           // What is in the file would be gone: it is read first, so the new text can keep it.
           if (!seen.has(file) && (statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 0) return { text: `Not written: ${file} is already there, with something in it. Read it with read_file first, then write the whole file again with what must stay in it.`, ok: false };
           const better = seen.has(file) ? undefined : belongs(file, words, s.cwd);

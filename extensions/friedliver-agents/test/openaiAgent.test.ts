@@ -8,7 +8,7 @@ import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fitHistory, listFiles, openAiAgent, promises, unfounded, withFolder } from '@friedliver/main/agents/openaiAcp';
-import { belongs, foldersNamed, meant, notMeant, unmade } from '@friedliver/main/agents/openaiPaths';
+import { belongs, foldersNamed, meant, notContent, notMeant, unmade } from '@friedliver/main/agents/openaiPaths';
 
 type Answer = { content?: string; call?: { name: string; args: object } };
 const closing: (() => void)[] = [];
@@ -175,6 +175,16 @@ describe('a model that says what it will do and calls nothing', () => {
     expect(promises('Reading it with system_ui_read, app “notepad++.exe”.', ['system_ui_read'])).toBe(true);
     for (const t of ['The file is saved. Let me know if you want more.', 'I will not pay for it: the order waits at the last button.', 'Done: 12 files are in four folders.']) expect(promises(t, ['system_ui_read']), t).toBe(false);
   });
+});
+
+it('an empty file is no copy, and a command is not written as text', () => {
+  expect(notContent('/a/budget-backup.csv', '', 'Make a backup copy of budget.csv first')).toMatch(/system_files/);
+  expect(notContent('/a/new.txt', '', 'Make an empty copy of the form')).toBeUndefined();
+  expect(notContent('/a/new.txt', '', 'Make new.txt')).toBeUndefined();
+  expect(notContent('/a/budget-backup.csv', 'a,b\n', 'Make a backup copy of budget.csv')).toBeUndefined();
+  expect(notContent('/a/all.txt', '$(cat a.txt b.txt)', 'Join them')).toMatch(/not run here/);
+  expect(notContent('/a/run.sh', 'x=$(cat a.txt)', 'Write a script')).toBeUndefined();
+  expect(notContent('/a/bill.txt', 'Total: $(12.50)', 'Write it')).toBeUndefined();
 });
 
 it('a file that is there is read before it is written over', async () => {

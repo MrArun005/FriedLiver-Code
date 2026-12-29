@@ -10,7 +10,7 @@ import { PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS,
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { FILE_ACTIONS, FILES_MAX } from '../shared/filesCall';
-import { TABLE_ACTIONS, TABLE_OPS } from '../shared/tableCall';
+import { TABLE_ACTIONS, TABLE_OPS, tableProblem } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
@@ -337,6 +337,12 @@ function withPlainIds(raw: unknown): unknown {
   return Object.fromEntries(
     Object.entries(raw).map(([k, v]) => [k, (k === 'id' || k === 'from') && typeof v === 'string' && /^#\d/.test(v) ? v.slice(1) : k === 'steps' || k === 'expect' ? withPlainIds(v) : v]),
   );
+}
+
+/** Moving and copying make the folder `to` when it is not there: a `create_folder: true` beside them asks for nothing more. */
+function withoutFolderFlag(tool: string, args: unknown): unknown {
+  if (tool !== 'system_files' || !isObj(args) || args.create_folder !== true || (args.action !== 'move' && args.action !== 'copy')) return args;
+  return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'create_folder'));
 }
 
 function systemTools() {
@@ -736,10 +742,12 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
       const raw = params.arguments === undefined ? {} : params.arguments;
       // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
-      const args = withPlainIds(raw);
+      const args = withoutFolderFlag(tool.name, withPlainIds(raw));
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(tool.name, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
+        const table = tool.name === 'system_table' && isObj(args) && !why.length ? tableProblem(args) : undefined;
+        if (table) why.push(table);
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};

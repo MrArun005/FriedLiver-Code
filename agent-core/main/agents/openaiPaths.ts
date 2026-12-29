@@ -57,6 +57,16 @@ export function belongs(file: string, words: string, cwd: string): string | unde
   return path.join(dir, name);
 }
 
+/**
+ * Why a new file's text is not what the person asked for, or undefined: an empty file for a copy, or a command that
+ * nobody runs ("$(cat a.txt)") written as the text of a plain file.
+ */
+export function notContent(file: string, content: string, words: string): string | undefined {
+  if (!content.trim() && /\b(?:cop(?:y|ies)|back(?:ed|ing)?[ -]?up|duplicate)\b/i.test(words) && !/\b(?:empty|blank)\b/i.test(words)) return `Not written: an empty ${path.basename(file)} is not a copy. Copy the file itself with system_files (action copy, path: the file, to: the whole path of the copy).`;
+  if (/\.(?:txt|csv|tsv)$/i.test(file) && /\$\((?:cat|type|head|tail|grep|awk|sed|wc|sort|ls|date|echo|Get-\w+)\b[^)]*\)/i.test(content)) return 'Not written: a command such as $(cat …) is not run here, it would be in the file as those letters. Read the files first (read_file, list_files, system_table), then write the finished text.';
+  return undefined;
+}
+
 /** Taking a thing away or packing it: the thing is what counts, not the folder it is in. */
 const ON_THE_THING = new Set(['trash', 'move', 'rename', 'zip']);
 const ASKED_AWAY = /\b(?:delet|remov|trash|bin(?:s|ned)?\b|recycl|eras|discard|throw|get rid|clean|clear|tidy|purg|wip|don['’]?t need|do not need)/i;

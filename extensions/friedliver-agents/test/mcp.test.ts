@@ -129,6 +129,16 @@ describe('tools/list carries only what a session can use', () => {
     expect(toolsFor(linux)).toBe(toolsFor([...linux].reverse()));
   });
 
+  it('says what a table action takes, and a move is not refused for asking for the folder it makes itself', () => {
+    const said = (args: object) => JSON.stringify(handle(request(3, 'tools/call', { name: 'system_table', arguments: { path: 'C:/a/sales.csv', ...args } })));
+    expect(said({ action: 'total', column: 'Amount', by: 'State' })).toContain('use action \\"sums\\"');
+    expect(said({ action: 'add_column', column: 'Pay', left: 'Hours' })).toContain('op, right missing');
+    expect(said({ action: 'sort', column: 'State', by: 'x' })).toContain('not by');
+    const paths = ['C:/a/x.jpg'];
+    expect(handle(request(4, 'tools/call', { name: 'system_files', arguments: { action: 'move', paths, to: 'C:/a/Photos', create_folder: true } }))).toEqual({ call: 'system_files', args: { action: 'move', paths, to: 'C:/a/Photos' }, id: 4 });
+    expect(handle(request(5, 'tools/call', { name: 'system_files', arguments: { action: 'trash', paths, create_folder: true } }))).toMatchObject({ reply: { result: { isError: true } } });
+  });
+
   it('answers tools/list, tools/call and the instructions to match', () => {
     const omit = omittedTools({ platform: 'other', index: false });
     const list = handle(request(1, 'tools/list'), false, omit) as { reply: { result: { tools: { name: string }[] } } };
