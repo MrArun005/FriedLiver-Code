@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPlan, ciVerdict, hasAnyOf, hasPlatform, parsePlatforms, platformsLine, releaseCheckRunners, requiredCiJobs } from '../scripts/platforms.mjs';
+import { buildPlan, hasAnyOf, hasPlatform, parsePlatforms, platformsLine, releaseCheckRunners } from '../scripts/platforms.mjs';
 import { latestTag, nextVersion, previousRelease, prsInRange, releaseNotes } from '../scripts/release.mjs';
 import { summary, updateLinks } from '../scripts/update-links.mjs';
 
@@ -127,35 +127,6 @@ describe('release platforms', () => {
     expect(macLinux.probe).toEqual(['macos-latest']);
     expect([macLinux.all, macLinux.windows, macLinux.mac, macLinux.linux]).toEqual([false, false, true, true]);
     expect(buildPlan(['linux']).probe).toEqual([]);
-  });
-
-  it('needs the CI jobs of the chosen platforms and the shared extensions job', () => {
-    expect(requiredCiJobs(['mac', 'linux'])).toEqual(['test (macos-latest)', 'test (ubuntu-latest)', 'extensions']);
-    expect(requiredCiJobs(['windows'])).toEqual(['test (windows-latest)', 'extensions-windows', 'extensions']);
-  });
-
-  it('passes when one CI run has every required job green, whatever the other platforms did', () => {
-    const job = (name: string, conclusion: string, status = 'completed') => ({ name, conclusion, status });
-    const macFailed = {
-      databaseId: 2,
-      jobs: [job('test (ubuntu-latest)', 'success'), job('test (windows-latest)', 'success'), job('extensions-windows', 'success'), job('test (macos-latest)', 'failure'), job('extensions', 'success')],
-    };
-    expect(ciVerdict([macFailed], requiredCiJobs(['windows', 'linux']))).toMatchObject({ ok: true, run: 2 });
-    expect(ciVerdict([macFailed], requiredCiJobs(['mac', 'linux']))).toEqual({
-      ok: false,
-      run: 2,
-      detail: 'test (macos-latest): failure, test (ubuntu-latest): success, extensions: success',
-    });
-    // Windows still running: Mac and Linux can go now.
-    const running = { databaseId: 3, jobs: [job('test (ubuntu-latest)', 'success'), job('test (macos-latest)', 'success'), job('extensions', 'success'), job('test (windows-latest)', '', 'in_progress')] };
-    expect(ciVerdict([running], requiredCiJobs(['mac', 'linux']))).toMatchObject({ ok: true, run: 3 });
-    expect(ciVerdict([running], requiredCiJobs(['windows'])).detail).toBe('test (windows-latest): in_progress, extensions-windows: missing, extensions: success');
-    // A skipped job is not a pass (extensions skipped: the old CI, or a coverage-only run).
-    const skipped = { databaseId: 4, jobs: [job('test (ubuntu-latest)', 'success'), job('extensions', 'skipped')] };
-    expect(ciVerdict([skipped], requiredCiJobs(['linux'])).ok).toBe(false);
-    // Any run of the commit counts (a manual run after the push run was cancelled).
-    expect(ciVerdict([skipped, running], requiredCiJobs(['linux']))).toMatchObject({ ok: true, run: 3 });
-    expect(ciVerdict([], requiredCiJobs(['linux']))).toEqual({ ok: false, run: null, detail: 'no CI run' });
   });
 
   it('knows each platform by its installer and portable app', () => {

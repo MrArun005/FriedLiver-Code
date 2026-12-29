@@ -1,20 +1,17 @@
 name: Release
 
 # One button: Actions > Release > Run workflow (on main). Takes main's head commit and the platforms to release
-# (any of windows, linux, mac: each is released on its own as soon as its own CI is green), refuses unless CI's jobs
-# for those platforms passed on it (scripts/platforms.mjs), picks the next version (v1.142.0-N+1, see
+# (any of windows, linux, mac), and refuses unless every mandatory test passed on it on every platform, the measured
+# results meet the owner's targets and the "release" environment waits for the owner (scripts/release-gate.mjs; no
+# override, AGENTS.md). It then picks the next version (v1.142.0-N+1, see
 # scripts/release.mjs), writes notes that say which platforms it holds and list the pull requests merged since the
-# last release that had them, then build.yml builds those platforms and publishes the release (which creates the tag
+# last release that had them, then build.yml builds those platforms, checks the packages, waits for the
+# owner to approve this version at this commit, and publishes the release (which creates the tag
 # on that commit; "latest" only when it has every platform). Last, with the Mac in it, a Mac downloads the published
 # DMG and zip and checks their SHA-256 and signature. docs/RELEASING.md.
 on:
   workflow_dispatch:
     inputs:
-      ci_override:
-        description: 'Only when CI on main is not green and the owner still wants this release: why (it goes at the top of the release notes). Empty: CI must be green.'
-        type: string
-        required: false
-        default: ''
       platforms:
         description: 'Platforms to build and release, comma separated: any of windows, linux, mac. A platform left out stays on its last release and comes in a later one.'
         type: string
@@ -40,8 +37,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       notes: ${{ steps.version.outputs.notes }}
-      platforms: ${{ steps.gate.outputs.platforms }}
-      mac: ${{ steps.gate.outputs.mac }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+      mac: ${{ steps.plan.outputs.mac }}
     steps:
       - name: Main only
         env:
@@ -52,38 +49,43 @@ jobs:
             exit 1
           fi
       # All history and tags: the version comes from the tags, the notes from the commits since the last one.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ !cancelled() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: ${{ !cancelled() }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      # The platforms checked (windows, linux, mac; at least one), then a CI run of this commit on main whose jobs for
-      # them all passed: the platform's own test job (Windows also extensions-windows) and extensions. Other platforms'
-      # jobs may still be running or have failed. Not green: it stops unless the owner gave a reason (ci_override),
-      # which then heads the notes.
-      - name: Only when CI passed on it for these platforms
-        id: gate
+      # (Run also after a refusal above, so that a run says every reason at once; the job has failed all the same.)
+      # Every mandatory test on this commit, the measured results, and an environment that waits for the owner. Run again
+      # by build.yml right before publishing.
+      - name: Only when every check holds (no override)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PRODUCT: editor
           SHA: ${{ github.sha }}
+        run: node scripts/release-gate.mjs
+      - name: The platforms to release
+        id: plan
+        env:
           PLATFORMS: ${{ inputs.platforms }}
-          CI_OVERRIDE: ${{ inputs.ci_override }}
-        run: node scripts/platforms.mjs gate
+        run: node scripts/platforms.mjs plan
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          PLATFORMS: ${{ steps.gate.outputs.platforms }}
-          CI_OVERRIDE: ${{ inputs.ci_override }}
+          PLATFORMS: ${{ steps.plan.outputs.platforms }}
         run: node scripts/release.mjs
 
   build:
     needs: prepare
-    # build.yml's release job publishes, so it may write releases (and only that job asks to).
+    # build.yml's release job publishes, so it may write releases (and only that job asks to); it reads CI's results again.
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/build.yml
     secrets: inherit
     with:
