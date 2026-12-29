@@ -82,6 +82,21 @@ Updates install from inside the app after that.
 - **Compared with Skydive:** background work, any agent, and no screen video sent anywhere.
   [The comparison](docs/APP-CONTROL-PLAN.md#skydive-parity-2026-12-15).
 
+## How fast it is
+
+App control on Linux, one test window, no AI model, middle time ([how it was measured, and what got slower](docs/SPEED.md)):
+
+| Step | Before | Now |
+|---|---|---|
+| A plan of four steps with a paragraph | 1.27 s | **0.38 s** |
+| Type a long text | 1.35 s | **0.17 s** |
+| Fill a field | 0.45 s | **0.17 s** |
+| An app that answers after 0.25 s or more | its change was missed | **seen every time** |
+
+A press that shows nothing takes longer than before (0.90 s, was 0.38 s): FriedLiver looks again before it says so.
+Windows, the Mac and whole tasks with a model were not measured this way. [183 everyday chores](docs/CHORES.md) are the
+benchmark for whole tasks.
+
 ## FriedLiver, NOCA and Skydive
 
 [NOCA](https://github.com/NVIDIA/NOCA) is NVIDIA's open-source research toolkit for computer-use agents (Apache 2.0).
@@ -99,7 +114,7 @@ All three let an AI use a computer, for different people:
 
 **Pick NOCA** to study agents in isolation, with a sandbox and recorded evidence. **Pick FriedLiver** to get things done in
 your own apps by voice. Nobody has run all three on the same tasks yet, so this says how they differ, not which is best.
-Read from both projects' code and docs on 2026-12-29 (NOCA v0.0.2); neither was run for this table.
+Read from both projects' code and docs on 2026-12-29 (NOCA v0.0.2); neither was run for this table. (Single steps of FriedLiver and NOCA side by side: `bench/speed`.)
 
 ### Known limits
 

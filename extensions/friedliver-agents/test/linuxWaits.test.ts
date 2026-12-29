@@ -149,28 +149,38 @@ print(json.dumps(n['n']))
   });
 });
 
-/** `held_still` where a read takes `slow` seconds and the window's picture is `drawn` (Python, of the seconds since the start). */
+/**
+ * `held_still` where a read takes `slow` seconds and the window's picture is `drawn` (Python, of the seconds since the start).
+ * On a clock of its own, which only sleeping and looking move on: a busy machine drew at another moment of the read (CI 52598369961).
+ */
 function pictured(drawn: string, slow = 0.3, most = 1.5): { reads: number; got: number; s: number } {
   return py(`
-import time as T
-began = T.time()
+class Clock:
+    now = 0.0
+    def time(s): return s.now
+    monotonic = perf_counter = time
+    def sleep(s, d): s.now += d
+T = h.time = Clock()
 n = [0]
 def read():
     n[0] += 1
-    was = T.time() - began
+    was = T.time()
     T.sleep(${slow})
     return [round(was, 2)], False
 def look():
-    t = T.time() - began
+    T.sleep(0.005)
+    t = T.time()
     return ${drawn}
 h.drew = lambda a, b: None if not a or not b else a != b
 nodes, cut = h.held_still(read, ${most}, T.time() + 12, look)
-print(json.dumps({"reads": n[0], "got": nodes[0], "s": T.time() - began}))`) as never;
+print(json.dumps({"reads": n[0], "got": nodes[0], "s": T.time()}))`) as never;
 }
 
 describe.runIf(python)('a big window is read once when its picture shows that nothing moved', () => {
   it('still before, through and after the read: that read counts', () => {
-    expect(pictured('(1,)')).toMatchObject({ reads: 1, got: 0 });
+    const r = pictured('(1,)');
+    expect(r.reads).toBe(1);
+    expect(r.got).toBeLessThan(0.05);
   });
   it('drawn during the read: it is read again, once it holds still', () => {
     const r = pictured('(1,) if t < 0.1 else (2,)');

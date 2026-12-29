@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any, prefer-const, no-empty -- a bench script, not shipped */
+/* eslint-disable @typescript-eslint/no-explicit-any -- a bench script, not shipped */
 import { SystemControl } from 'FRIEDLIVER_SRC/host/system';
 import https from 'node:https'; import fs from 'node:fs'; import { execFileSync } from 'node:child_process';
 const E=process.env, W=process.env.WORK!, APP='Fixture.py';
@@ -8,7 +8,7 @@ const sig=()=>new AbortController().signal, sleep=(m:number)=>new Promise(r=>set
 // Without NOCA (run.sh steps), FriedLiver alone does the same steps.
 const WITH=!!E.NOCA_SERVICE_TLS_CA_FILE, WHO=WITH?['FriedLiver','NOCA']:['FriedLiver'];
 const agent=WITH?new https.Agent({keepAlive:true,ca:fs.readFileSync(E.NOCA_SERVICE_TLS_CA_FILE!)}):undefined, tok=WITH?fs.readFileSync(E.NOCA_SERVICE_AUTH_TOKEN_FILE!,'utf8').trim():'';
-const http=(p:string,b?:any)=>new Promise<any>((ok,no)=>{const d=b&&JSON.stringify(b);const r=https.request(process.env.NOCA_URL!+p,{agent,method:b?'POST':'GET',headers:{Authorization:'Bearer '+tok,...(d?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(d)}:{})}},x=>{const c:Buffer[]=[];x.on('data',y=>c.push(y));x.on('end',()=>{const buf=Buffer.concat(c);if(x.headers['content-type']?.startsWith('image/'))return ok(buf);const j=JSON.parse(buf.toString());j.ok?ok(j.data):no(new Error(j.error?.code+': '+j.error?.message));});});r.on('error',no);r.end(d);});
+const http=(p:string,b?:any)=>new Promise<any>((ok,no)=>{const d=b&&JSON.stringify(b);const r=https.request(process.env.NOCA_URL!+p,{agent,method:b?'POST':'GET',headers:{Authorization:'Bearer '+tok,...(d?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(d)}:{})}},x=>{const c:Buffer[]=[];x.on('data',y=>c.push(y));x.on('end',()=>{const buf=Buffer.concat(c);if(x.headers['content-type']?.startsWith('image/'))return ok(buf);const j=JSON.parse(buf.toString());if(j.ok)ok(j.data);else no(new Error(j.error?.code+': '+j.error?.message));});});r.on('error',no);r.end(d);});
 let guard=false; let gen=Date.now(); const st=()=>JSON.parse(fs.readFileSync(W+'/state.json','utf8'));
 async function cmd(c:any){gen++;fs.writeFileSync(W+'/c.tmp',JSON.stringify({...c,gen}));fs.renameSync(W+'/c.tmp',W+'/cmd.json');for(let i=0;i<200;i++){if(st().gen===gen)return;await sleep(15);}throw new Error('fixture');}
 const eye=(png:string)=>JSON.parse(execFileSync(process.env.NOCA_PYTHON!,['-c',"import sys,json;from PIL import Image;im=Image.open(sys.argv[1]).convert('RGB');w,h=im.size;px=im.load();p=[(x,y) for y in range(0,h,4) for x in range(0,w,4) if px[x,y][0]<30 and 100<px[x,y][1]<150 and px[x,y][2]<30];xs=[a for a,_ in p];ys=[b for _,b in p];print(json.dumps([(min(xs)+max(xs))//2,(min(ys)+max(ys))//2]))",png]).toString());

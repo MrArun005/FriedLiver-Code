@@ -8,9 +8,9 @@ on:
       versions:
         description: Branches or commits to compare with this one
         required: false
-        default: origin/main origin/speed/fewer-trips origin/speed/text-at-once
+        default: origin/main
   push:
-    branches: ['claude/**', 'speed/**']
+    branches: [feature]
     paths: ['bench/speed/**', .github/workflows/speed-bench.yml]
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
     env:
       GI_PYTHON: /usr/bin/python3
       NOCA_PYTHON: /usr/bin/python3
-      VERSIONS: ${{ inputs.versions || 'origin/main origin/speed/fewer-trips origin/speed/text-at-once' }}
+      VERSIONS: ${{ inputs.versions || 'origin/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,0 +1,57 @@
+# How fast app control is, and how to make it faster
+
+Measured on 2026-12-29 on Linux, on two GitHub machines, two rounds each, with one test window and no AI model
+(`bench/speed`, [the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52590400782)). "Now" is commit
+`7c988e08`. Windows, the Mac and whole tasks with a model were **not** measured this way.
+
+## Results (middle time)
+
+| Step | `main` before | Now |
+|---|---|---|
+| A plan of four steps with a paragraph | 1.27 s | **0.38 s** |
+| Type a long text | 1.35 s, 55 of 60 right | **0.17 s**, 60 of 60 right |
+| Type a short text | 0.41 s | **0.16 s** |
+| Fill a field | 0.45 s | **0.17 s** |
+| Press a button that shows its effect at once | 0.33 s | **0.27 s** |
+| Press a button that shows nothing | 0.38 s | 0.90 s (slower) |
+| Click in a picture that does not change | 0.43 s | 0.76 s (slower) |
+
+The two slower rows are on purpose. When nothing has changed, FriedLiver looks again for up to 0.6 s before it says so:
+
+| The button's effect shows after | `main` before | Now |
+|---|---|---|
+| 200 ms | seen 32 of 32 times | seen 32 of 32 times |
+| 250 ms | **never seen** (0 of 32) | seen 32 of 32 times |
+| 600 ms | **never seen** (0 of 32) | seen 32 of 32 times |
+
+A missed effect costs another answer of the model, which takes far longer than 0.6 s.
+
+### Known faults the bench shows
+
+- A button whose name changes from "Save draft" to "Next page" after the read is pressed all the same (20 of 20). One that
+  becomes "Delete everything" is asked about (20 of 20).
+- A picture that changes inside its window after it was looked at is clicked all the same (20 of 20).
+
+## The method
+
+1. Time each call to the helper in a slow step, not only the step.
+2. Work on the largest number only. Its cause is a fixed pause, a question asked twice, work done one piece at a time, or
+   a wait for the model.
+3. Change one thing and measure again, on one machine, both versions.
+4. Measure whether the answer is still right (`slow`, and the SAFE rows of `steps`).
+5. Write a test that fails on the old code.
+
+Do not remove the second check before a press (about 6 ms: it stops wrong clicks), the look for a late effect, or the slow
+path for password fields, terminals and selected text.
+
+## What is next
+
+1. Time a whole task with a model: model, helper and waiting apart. The model is likely the largest part (not measured).
+2. More steps in one plan: a simple step in a plan takes the helper about 10 ms.
+3. Long text at once in Qt apps and browsers; today only GTK apps take it so.
+4. On Linux, the X11 DAMAGE signal in place of repeated looks.
+
+## Run it
+
+`bash bench/speed/run.sh plan`, `slow` or `steps` on Linux (it uses a screen of its own; paths are in
+`bench/speed/config.env`), or Actions ▸ **Speed bench** ▸ Run workflow. Compare versions within one run only.
