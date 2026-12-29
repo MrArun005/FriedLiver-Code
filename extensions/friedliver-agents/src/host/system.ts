@@ -2105,12 +2105,14 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// Whether a line reached the field with some of its letters missing: what came in is the line with letters left out.
   /// Anything else (its own spelling, a suggestion put behind it, nothing to be read) is no sign of that.
-  static bool Lacks(string had, string has, string line) {
+  /// VS Code's terminal gives the first row alone of a line that goes on in the next: its beginning is no sign there either (rows).
+  static bool Lacks(string had, string has, string line, bool rows) {
     int p = 0, q = 0;
     while (p < had.Length && p < has.Length && had[p] == has[p]) p++;
     while (q < had.Length - p && q < has.Length - p && had[had.Length - 1 - q] == has[has.Length - 1 - q]) q++;
     string came = has.Substring(p, has.Length - q - p).Replace((char)160, ' ').Trim(), want = line.Trim();
     if (came.Length == 0 || came.Length >= want.Length || p + q < had.Length) return false;
+    if (rows && want.StartsWith(came, StringComparison.OrdinalIgnoreCase)) return false;
     int j = 0;
     foreach (char ch in want) if (j < came.Length && char.ToLowerInvariant(came[j]) == char.ToLowerInvariant(ch)) j++;
     return j == came.Length;
@@ -2129,7 +2131,7 @@ const PS_UI_POINTER_CS = String.raw`
       bool s;
       string has = FieldText(field, out s);
       if (has == null || (has != had && has.Replace((char)160, ' ').IndexOf(line, StringComparison.OrdinalIgnoreCase) >= 0)) break;
-      bool lacks = Lacks(had, has, line);
+      bool lacks = Lacks(had, has, line, KeyFirst);
       if (clock.ElapsedMilliseconds > (lacks ? 1000 : 300)) {
         if (lacks) return "the line did not all arrive in the field, so Return was not pressed";
         break;

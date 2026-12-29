@@ -63,8 +63,9 @@ describe.runIf(ON)('typing into a real terminal', () => {
     const wrong: string[] = [];
     const held: string[] = [];
     let ms = 0;
+    // Every fourth goes on in the terminal's next rows.
     for (let n = 0; n < LINES; n++) {
-      const line = `${n} ${Array.from({ length: 6 }, (_, i) => words[(n * 7 + i * 3) % words.length]).join(' ')}`;
+      const line = `${n} ${Array.from({ length: n % 4 ? 6 : 36 }, (_, i) => words[(n * 7 + i * 3) % words.length]).join(' ')}`;
       const before = ran().length;
       const t = performance.now();
       const said = await act({ tool: 'system_ui_type', app: 'Code', text: `'${line}' >> out.txt\n` }).catch((err: unknown) => String(err));

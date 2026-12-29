@@ -51,7 +51,7 @@ public static class FlUi {
   static bool TypeOne(char c) { if (Typed.Length != Lost) Typed.Append(c); else Lost = -1; return true; }
   /// The letter that never arrives, and what the field shows of the text: all of it, nothing, or its own way of writing it.
   static int Lost = -1; static string Shows = "";
-  static string FieldText(AutomationElement e, out bool s) { s = false; return Shows == "nothing" ? "" : Shows == "rewritten" ? "PS> 1,234" : "PS> " + Typed; }
+  static string FieldText(AutomationElement e, out bool s) { s = false; return Shows == "nothing" ? "" : Shows == "rewritten" ? "PS> 1,234" : Shows == "row" ? "PS> " + Typed.ToString(0, Math.Min(Typed.Length, 6)) : "PS> " + Typed; }
   static void Caught(IntPtr h) { }
   static bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l) { Sends.Append("post " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); if (m == 0x102 || w.ToInt64() == 0x0D && m == 0x100) Typed.Append((char)w.ToInt64()); return true; }
   static IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r) { r = IntPtr.Zero; if (m == 0x102) Typed.Append((char)w.ToInt64()); Sends.Append("send " + h + " " + m.ToString("x") + " " + w.ToInt64().ToString("x") + ";"); return new IntPtr(1); }
@@ -63,6 +63,8 @@ ${part('  static bool Chromium(', '  [DllImport("user32.dll", CharSet = CharSet.
     Cls = "MozillaWindowClass"; Owner = 1; Gone = 9999;
     return got.Replace("\\r", "<cr>").Replace("\\n", "<lf>").Replace("\\u00e9", "<e9>");
   }
+  /// A line whose field gives its first six characters alone, in a terminal.
+  public static string Rows(string text, int lost) { KeyFirst = true; var got = Line(text, lost, "row"); KeyFirst = false; return got; }
   /// The same in a terminal: which of the two comes first.
   public static string InTerminal() { KeyFirst = Terminal(new AutomationElement()); var got = Way("Chrome_WidgetWin_1", 1, "h\\n", 9999); KeyFirst = false; return got; }
   static int Sent;
@@ -86,7 +88,8 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
     Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
     Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
     Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0),
-    Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, ""), InTerminal()
+    Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, ""), InTerminal(),
+    Line("npm react\\n", -1, "row"), Rows("npm react\\n", -1), Rows("npm react\\n", 4)
   }; }
 }
 `;
@@ -145,6 +148,10 @@ describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
       'a<lf>b<lf>|4|',
       // A terminal drops a character that overtakes its key: there the key goes first, to the same window.
       '|h<cr>|2||send 5 100 e7;send 5 102 68;send 5 101 e7;post 5 100 d;post 5 101 d;',
+      // Only the beginning is there: held in a field, but a terminal gives a long line's first row alone. A letter lost in that is seen.
+      'npm react|9|the line did not all arrive in the field, so Return was not pressed',
+      'npm react<lf>|10|',
+      'npm eact|9|the line did not all arrive in the field, so Return was not pressed',
     ]);
   }, 120_000);
 });
