@@ -637,3 +637,50 @@ describe.skipIf(!python)('a panel that says it has the keyboard for what is in i
     for (const setup of ['inner.broken = True', 'term.mute = 99', 'inner.lost = 99', "inner.kids[:0] = [E('row', 'label')] * 5000"]) expect(intoPanel(0, 'pass', setup), setup).toEqual({ got: {}, said: { trusted: true, error: 'what has the keyboard could not be told' } });
   });
 });
+
+/** `at_once` on a field described by `f`: what it answered, and what it put in and where. */
+const atOnce = (value: string, f: Record<string, unknown> = {}, spot: number | null = 3) =>
+  py(`
+f = {'toolkit': 'gtk', 'role': 'text', 'states': ['FOCUSED', 'EDITABLE', 'MULTI_LINE'], 'secure': False, 'selected': 0, 'text': 'abc', 'caret': 3, 'takes': True, **json.loads(${JSON.stringify(JSON.stringify(f))})}
+put = []
+class Editable:
+    def insert_text(self, at, text, size):
+        if f['takes'] is None: raise RuntimeError('no answer')
+        if f['takes']: put.append([at, text, size])
+        return f['takes']
+class E:
+    def clear_cache_single(self): pass
+    def get_toolkit_name(self): return f['toolkit']
+    def get_editable_text_iface(self): return Editable()
+class Text:
+    get_n_selections = staticmethod(lambda e: f['selected'])
+    get_caret_offset = staticmethod(lambda e: f['caret'])
+class A: pass
+h.Atspi = A; h.Atspi.Text = Text
+h.is_secure = lambda e: f['secure']
+h.has = lambda e, s, st=None: s in f['states']
+h.role_name = lambda e: f['role']
+h.text_of = lambda e: f['text']
+print(json.dumps({'put': h.at_once(E(), json.loads(${JSON.stringify(JSON.stringify(value))}), 'abc', ${spot ?? 'None'}), 'in': put}))
+`) as { put: boolean; in: unknown[] };
+
+describe.skipIf(!python)('a longer text goes into a GTK field in one step', () => {
+  const long = 'नमस्ते, a paragraph that is long enough\nand its second line';
+  it('at the caret, with its size in bytes', () => {
+    expect(atOnce(long)).toEqual({ put: true, in: [[3, long, new TextEncoder().encode(long).length]] });
+  });
+
+  it('is typed instead, and nothing is put in, where that is not surely the same', () => {
+    const typed = { put: false, in: [] };
+    expect(atOnce('short')).toEqual(typed);
+    expect(atOnce(`${long}\tand a tab`)).toEqual(typed);
+    expect(atOnce(long, {}, null)).toEqual(typed);
+    const states = (...s: string[]) => ({ states: s });
+    for (const f of [{ secure: true }, { selected: 1 }, { toolkit: 'Chromium' }, { toolkit: 'Qt' }, { role: 'terminal' }, { text: 'changed' }, { caret: 1 }, { takes: false }, states('EDITABLE', 'MULTI_LINE'), states('FOCUSED', 'MULTI_LINE'), states('FOCUSED', 'EDITABLE')])
+      expect(atOnce(long, f), JSON.stringify(f)).toEqual(typed);
+  });
+
+  it('is not typed after it when the app did not answer and the field reads otherwise: it could be there twice', () => {
+    expect(atOnce(long, { takes: null }).put).toBe(false);
+  });
+});
