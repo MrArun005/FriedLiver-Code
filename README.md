@@ -43,6 +43,26 @@ with no clicks and nothing to allow:
 
 </details>
 
+### Three sentences, one working app
+
+[![FriedLiver making a React counter app in VS Code, pressing its button three times in Chrome and turning the button blue, sped up nine times](docs/media/react-demo.gif)](docs/media/react-demo.mp4)
+
+**▶ [Watch it at real speed, with sound (2½ min)](docs/media/react-demo.mp4).** *"Hey Maya, make me a React counter app."*
+*"Now test it in Chrome."* *"Make the button blue."* It types the commands and the code into VS Code, presses **+** three
+times in Chrome, reads "Count: 3", changes the style and sees the button turn blue.
+
+<details>
+<summary>How this video was made</summary>
+
+- Recorded uncut on a clean GitHub-hosted Windows PC by [`demo.yml`](.github/workflows/demo.yml), which fails if any step
+  does not end as asked. The picture above is the same recording, sped up nine times.
+- The requests are spoken by a synthetic voice (Piper) and heard by the Companion on that PC: "Hey Maya" by Windows, the
+  rest by whisper.cpp ("Accurate Speech"). Windows' own dictation often got these sentences wrong.
+- There is no AI model key there, so the agent's choices and the approvals come from the test. Every key, click and look
+  at the screen is FriedLiver's own.
+
+</details>
+
 ![FriedLiver: say its name, it does the work](docs/brand/social-preview.png)
 
 ## Try it in 2 minutes

@@ -12,6 +12,8 @@ import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl } from '../src/host/system';
 
 const ON = !!process.env.FRIEDLIVER_TERMINAL && process.platform === 'win32';
+/** 'time': how long each step in VS Code takes, and where (docs/SPEED.md), in place of the lines. */
+const TIME = process.env.FRIEDLIVER_TERMINAL === 'time';
 const LINES = 40;
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -25,7 +27,7 @@ describe.runIf(ON)('typing into a real terminal', () => {
   /** The person at this throwaway desktop says yes to what the test itself does: opening the terminal, and its own lines. */
   const act = async (call: SystemCall) => {
     const p = await sys.prepare(call);
-    if (p.demand) p.authorize!('person');
+    if (p.demand) p.authorize?.('person');
     return p.run(signal);
   };
   const ran = () => (existsSync(out) ? readFileSync(out, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean) : []);
@@ -60,7 +62,51 @@ describe.runIf(ON)('typing into a real terminal', () => {
     await sys?.dispose();
   });
 
-  it(`${LINES} lines: the shell runs each as it was typed`, async () => {
+  it.runIf(TIME)('how long the steps of the React demo take', async () => {
+    // Each question to the helper, by its own time: the rest of a step is FriedLiver's.
+    const parts: string[] = [];
+    const own = sys as unknown as { ui(what: unknown, s: AbortSignal): Promise<unknown>; uiOps: Map<unknown, { op: string; data: { settle?: number } }> };
+    const ui = own.ui.bind(sys);
+    own.ui = async (what, s) => {
+      const t = performance.now();
+      const op = Array.isArray(what) ? `${what[0]}${what[6] ? '~' : ''}` : ((o) => (o ? `${o.op}${o.data.settle ? '~' : ''}` : '?'))(own.uiOps.get(what));
+      try {
+        return await ui(what, s);
+      } finally {
+        parts.push(`${op} ${Math.round(performance.now() - t)}`);
+      }
+    };
+    const keys = (k: string): SystemCall => ({ tool: 'system_ui_keys', app: 'Code', keys: k });
+    const type = (text: string): SystemCall => ({ tool: 'system_ui_type', app: 'Code', text });
+    const steps: [string, SystemCall][] = [
+      ['terminal: short line', type('cd .\n')],
+      ['terminal: long line', type(`echo ${'letters arrive '.repeat(5)}\n`)],
+      ['open file box', keys('ctrl+o')],
+      ['select all', keys('ctrl+a')],
+      ['type a path', type(path.join(work, 'none.txt'))],
+      ['escape', keys('escape')],
+      ['to the terminal', keys('ctrl+`')],
+      ['terminal hidden', keys('ctrl+`')],
+      ['terminal shown', keys('ctrl+`')],
+    ];
+    const took = new Map<string, { ms: number; parts: string }[]>();
+    for (let round = 0; round < 6; round++) {
+      for (const [name, call] of steps) {
+        parts.length = 0;
+        const t = performance.now();
+        const said = await act(call).then(() => '', (err: unknown) => ` FAILED ${String(err).slice(0, 160)}`);
+        const ms = Math.round(performance.now() - t);
+        took.set(name, [...(took.get(name) ?? []), { ms, parts: parts.join(', ') + said }]);
+        await sleep(700);
+      }
+    }
+    for (const [name, all] of took) {
+      const mid = [...all].sort((a, b) => a.ms - b.ms)[all.length >> 1];
+      console.log(`TIME ${name}: ${mid.ms} ms (${all.map((x) => x.ms).join(' ')}): ${mid.parts}`);
+    }
+  }, 600_000);
+
+  it.skipIf(TIME)(`${LINES} lines: the shell runs each as it was typed`, async () => {
     const words = ['template', 'react', 'counter', 'install', 'letters', 'arrive', 'better', 'command', 'interactive', 'latest'];
     const wrong: string[] = [];
     const held: string[] = [];

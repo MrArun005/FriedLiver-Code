@@ -90,6 +90,23 @@ jobs:
         run: |
           npm ci
           npx vitest run test/terminalTypingReal.test.ts
+      # The same steps timed with main's code and with this one, in turn on this machine.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          path: main
+      - name: Steps in VS Code, timed
+        shell: bash
+        env:
+          FRIEDLIVER_TERMINAL: time
+        run: |
+          cp extensions/friedliver-agents/test/terminalTypingReal.test.ts main/extensions/friedliver-agents/test/
+          (cd main/extensions/friedliver-agents && npm ci)
+          for code in main . main .; do
+            echo "CODE $code"
+            (cd $code/extensions/friedliver-agents && npx vitest run test/terminalTypingReal.test.ts)
+          done
 
   react-windows:
     needs: voices
