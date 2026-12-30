@@ -507,6 +507,28 @@ deleted at the end (82 MB + 190 MB downloaded each run); without `--bin` it look
 (`COMPANION_WHISPER_BIN`, or `vendor/whisper` after `scripts/build-whisper.sh`). Run it once in the quiet and
 once with the usual noise around you, and pick the choice with the lowest error rate at a speed you can live with.
 
+### TinyASR, measured beside whisper (not in the app)
+
+Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0, about 32 MB a language pack, 75 languages) heard the same
+clips as whisper.cpp in `.github/workflows/tinyasr-bench.yml` (`companion-cross/test/tinyasr-bench.js`), CPU only: the voice
+bench's requests without "Hey Maya", spoken by Piper, and 60 clips each of real people reading English and Hindi (Google's
+FLEURS test set). Share of all words wrong; Linux and Mac in run 52740005182, Windows in run 52744516926:
+
+| Clips | whisper base.en (the app's) | whisper base | whisper small (190 MB) | TinyASR |
+|---|---|---|---|---|
+| 16 requests, hint words: Linux / Mac / Windows | **1.4 / 1.4 / 4.2%** | 9.7 / 9.7 / 11.1% | 5.6 / 5.6 / 5.6% | 13.9 / 13.9 / 6.9% |
+| Real people, English | 10.8 / 10.8 / 11.1% | 20.1 / 19.8 / 19.6% | **9.9 / 9.9 / 9.9%** | 12.4 / 12.0 / 12.3% |
+| Real people, Hindi | English only | over 100% | 68.5 / 75.4 / 68.7% | **13.6 / 13.7 / 12.7%** |
+| Work for a request, median | 404 / 276 / 455 ms | 415 / 308 / 457 ms | 1969 / 1587 / 2137 ms | **39 / 35 / 45 ms** |
+
+Heard live, TinyASR showed its first word about 0.6 s after speech began and gave its final about 0.55 s after a request ended
+(about 2 s after a Hindi sentence). whisper base writes much Hindi in Latin letters, and all of that counts as wrong.
+whisper's time includes starting it for each clip, as the app does; TinyASR was loaded once (about 0.2 s).
+
+Read with care: the requests are eight sentences in one synthetic voice, said twice, and spoken anew for each run, so Windows'
+differ a little from the others'; FLEURS is read sentences. No Hindi requests, no Hindi mixed with English, no laptop
+microphone and no room noise were measured.
+
 ### On the Mac: an option
 
 The same bench on CI's Mac (Apple M1, virtual, 3 CPUs; whole clips, "Hey Fox" taken off the text) measured the Mac
