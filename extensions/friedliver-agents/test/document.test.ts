@@ -11,6 +11,7 @@ import { documentProblem, parseDocument, type DocumentCall, type DocumentStep } 
 
 const isName = (v: unknown): v is string => typeof v === 'string' && !!v;
 const go = new AbortController().signal;
+const HERE = systemPlatform(process.platform) ?? 'linux';
 let dir: string;
 beforeEach(() => void (dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'fl-document-')))));
 afterEach(() => rm(dir, { recursive: true, force: true }));
@@ -42,7 +43,7 @@ describe('the file itself', () => {
   let jobs: OfficeJob[];
   let during: () => void;
   const deps = (): FilesDeps => ({
-    platform: 'linux', home: dir, documents: new Set(), sensitive: (f) => f.includes('.ssh'),
+    platform: HERE, home: dir, documents: new Set(), sensitive: (f) => f.includes('.ssh'),
     trash: async (f) => { binned.push(path.basename(f)); await rm(f); },
     office: async (job) => { jobs.push(job); during(); return { holds: 'cells', notes: [], ...(job.as ? { bytes: Buffer.from(`new ${job.as}`) } : {}) }; },
   });
@@ -55,7 +56,7 @@ describe('the file itself', () => {
     writeFileSync(at('a.ods'), 'old');
     const p = await plan({ path: at('a.ods'), steps });
     expect(p.text).toContain('cells: at A1, rows [["x"]]');
-    expect(p.text).toContain('goes to the Trash');
+    expect(p.text).toMatch(/goes to the (?:Trash|Recycle Bin)/);
     expect(readFileSync(at('a.ods'), 'utf8')).toBe('old');
     expect(await p.run(go)).toMatch(/Done: all 1 steps.*“a \(before\)\.ods”/);
     expect(readFileSync(at('a.ods'), 'utf8')).toBe('new ods');
@@ -96,7 +97,6 @@ describe('the file itself', () => {
   });
 });
 
-const HERE = systemPlatform(process.platform) ?? 'linux';
 const at = officePrograms(HERE);
 // Everywhere with LibreOffice (on Linux with python3-uno too); CI's documents job says it must be there.
 const has = existsSync(at.soffice) && existsSync(at.python) && (HERE !== 'linux' || existsSync('/usr/lib/python3/dist-packages/uno.py'));
@@ -150,6 +150,9 @@ describe.skipIf(!has)('LibreOffice itself', () => {
     writeFileSync(f, 'Code;Sum;When;Dec\n007;80.00;1/2/2026;\n012;390.10;11/30/2026;\n');
     await run({ path: f, steps: [{ do: 'cells', at: 'D2', rows: [[129.95], ['=B3+1']] }, { do: 'sort', by: 'Sum', descending: true }] });
     expect(readFileSync(f, 'utf8')).toBe('Code;Sum;When;Dec\n012;390.10;11/30/2026;391.1\n007;80.00;1/2/2026;129.95\n');
+    writeFileSync(f, '\uFEFFA,B\r\n1,"two\nlines"\r\n');
+    await run({ path: f, steps: [{ do: 'cells', at: 'A3', rows: [[2, 'x']] }] });
+    expect(readFileSync(f, 'utf8')).toBe('\uFEFFA,B\r\n1,"two\nlines"\r\n2,x\r\n');
     await expect(run({ path: f, steps: [{ do: 'freeze', rows: 1 }] })).rejects.toThrow(/would be lost/);
   }, 90_000);
   it('writes no formula that reaches out, and then changes nothing', async () => {

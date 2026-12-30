@@ -613,7 +613,7 @@ jobs:
 
   # system_document (src/host/office.ts): real documents by a real LibreOffice with no window, on each system.
   documents:
-    if: github.event_name != 'pull_request' && !inputs.everyday
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

@@ -107,6 +107,23 @@ def save(doc, path, kind, was=None):
         doc.storeToURL(uno.systemPathToFileUrl(path), tuple(args))
     except Exception:
         raise Told('LibreOffice could not write this kind of document as .%s.' % e)
+    if e == 'csv':
+        lines_as(path, was if was and ext(was) == 'csv' else None)
+
+def lines_as(path, was):
+    # LibreOffice ends lines as the system it runs on does: they end as in the file before (a break inside quotes is no end).
+    old = b''
+    if was:
+        with open(was, 'rb') as f:
+            old = f.read()
+    with open(path, 'rb') as f:
+        new = f.read().replace(b'\r\n', b'\n')
+    if b'\r\n' in old:
+        new = re.sub(rb'"[^"]*"|\n', lambda m: b'\r\n' if m[0] == b'\n' else m[0], new)
+    if old.startswith(b'\xef\xbb\xbf') and not new.startswith(b'\xef\xbb\xbf'):
+        new = b'\xef\xbb\xbf' + new
+    with open(path, 'wb') as f:
+        f.write(new)
 
 def color(c):
     names = {'black': '000000', 'white': 'ffffff', 'red': 'ff0000', 'green': '00a000', 'blue': '0000ff', 'yellow': 'ffff00', 'orange': 'ff8000', 'purple': '800080', 'gray': '808080', 'grey': '808080',
@@ -324,7 +341,15 @@ def do_format(doc, step, notes):
 def do_freeze(doc, step, notes):
     ctl = doc.CurrentController
     ctl.setActiveSheet(sheet_of(doc, step))
-    ctl.freezeAtPosition(int(step.get('columns', 0)), int(step.get('rows', 0)))
+    columns, rows = int(step.get('columns', 0)), int(step.get('rows', 0))
+    try:
+        # Room for what is frozen: it is measured in the window, which has hardly any on a Mac without a screen for it.
+        ctl.Frame.ContainerWindow.setPosSize(0, 0, 1600, 1200, 15)
+    except Exception:
+        pass
+    ctl.freezeAtPosition(columns, rows)
+    if (columns or rows) and not ctl.hasFrozenPanes():
+        raise Told('LibreOffice did not freeze them.')
 
 def do_highlight(doc, step, notes):
     sh = sheet_of(doc, step)
@@ -663,6 +688,10 @@ def look_at(doc, name):
 def tell_sheet(doc, room):
     out = []
     ctl = doc.CurrentController
+    try:
+        ctl.Frame.ContainerWindow.setPosSize(0, 0, 1600, 1200, 15)
+    except Exception:
+        pass
     for i in range(min(doc.Sheets.Count, 20)):
         sh = doc.Sheets.getByIndex(i)
         u = used(sh)
@@ -677,8 +706,8 @@ def tell_sheet(doc, room):
             if ctl.hasFrozenPanes():
                 v = ctl.getByIndex(0).VisibleRange
                 facts.append('frozen: %d rows, %d columns' % (v.EndRow + 1 if ctl.SplitRow else 0, v.EndColumn + 1 if ctl.SplitColumn else 0))
-        except Exception:
-            pass
+        except Exception as err:
+            facts.append('frozen rows not known (%s)' % str(err)[:80])
         try:
             for f in sh.ConditionalFormats.getConditionalFormats():
                 rs = f.Range.RangeAddressesAsString if hasattr(f, 'Range') else ''
