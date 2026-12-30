@@ -38,7 +38,7 @@ describe('what the host tells from the person\'s words', () => {
 describe('a step that only fills', () => {
   it('is text put in a field with no Return; a press, a key or a plan with one is not', () => {
     const plan = (...steps: { do: string; text?: string }[]) => ({ tool: 'system_ui_plan', steps });
-    for (const c of [{ tool: 'system_ui_act', action: 'set_value' }, { tool: 'system_ui_type', text: 'hi' }, plan({ do: 'focus' }, { do: 'type', text: 'hi' }, { do: 'set_value' }, { do: 'wait' })]) expect(onlyFills(c), JSON.stringify(c)).toBe(true);
+    for (const c of [{ tool: 'system_ui_act', action: 'set_value' }, { tool: 'system_ui_act', action: 'focus' }, { tool: 'system_ui_type', text: 'hi' }, plan({ do: 'focus' }, { do: 'type', text: 'hi' }, { do: 'set_value' }, { do: 'wait' })]) expect(onlyFills(c), JSON.stringify(c)).toBe(true);
     for (const c of [{ tool: 'system_ui_act', action: 'press' }, { tool: 'system_ui_type', text: 'hi\n' }, { tool: 'system_ui_keys' }, { tool: 'system_ui_point' }, plan(), plan({ do: 'set_value' }, { do: 'press' }), plan({ do: 'keys' }), plan({ do: 'type', text: 'hi\n' })]) expect(onlyFills(c), JSON.stringify(c)).toBe(false);
   });
 });

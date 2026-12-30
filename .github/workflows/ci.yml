@@ -611,6 +611,41 @@ jobs:
           FRIEDLIVER_SAFETY_REAL: '1'
         run: npx vitest run test/safetyReal.test.ts
 
+  # system_document (src/host/office.ts): real documents by a real LibreOffice with no window, on each system.
+  documents:
+    if: github.event_name != 'pull_request' && !inputs.everyday
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: extensions/friedliver-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: LibreOffice
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libreoffice-calc libreoffice-writer libreoffice-impress python3-uno ;;
+            macOS) brew install --cask libreoffice ;;
+            Windows) choco install libreoffice-fresh -y --no-progress ;;
+          esac
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - run: npx vitest run test/document.test.ts
+        env:
+          FRIEDLIVER_OFFICE: '1'
+
   # App control on Linux (native/linux/friedliver-linux.py) on a real X11 desktop: Xvfb, openbox, the AT-SPI bus, the
   # helper installed by native/linux/install.sh, Mousepad (the .txt default) and the runner's own Firefox, with
   # accessibility on. The coverage suite (appControlCoverage.test.ts) runs the tasks that have a Linux counterpart and

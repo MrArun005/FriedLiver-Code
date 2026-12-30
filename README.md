@@ -306,8 +306,8 @@ Edits, Manage Permissions, Get Another Agent Extension…, Move Agents to
 the Center (Cmd+Shift+A; Ctrl+Shift+A outside the editor on Linux and Windows,
 where it stays Toggle Block Comment), Agents & Accounts, Set API Key…, Stop All Agents, and the editor
 commands below. `friedliver.connections.agentToAgent` (ask, allow or off) and
-`friedliver.approvals.default` (ask or edits) are read from your user settings
-only. `friedliver.notify.decisions` and `.finished` choose the notifications.
+`friedliver.approvals.default` (ask, edits or full) are read from your user
+settings only. `friedliver.notify.decisions` and `.finished` choose the notifications.
 
 ### Instructions while the agent works
 
@@ -345,8 +345,15 @@ taking the agent's default:
 |---|---|---|---|
 | Edits | Claude writes the file. In Ask, its request shows the diff first (**Open diff** shows the whole file) | Codex writes the file. In Ask (Read-only), its request shows the diff first | Through FriedLiver: in Ask each write opens as a diff you accept or change |
 | Commands | Claude runs them. In Ask and Auto-accept edits its request shows the command and folder | Codex runs them in its sandbox; Read-only asks before anything that writes, Workspace access runs workspace commands without asking | Gemini runs them after its own request, shown with the command |
-| Ask / Auto-accept edits / Full auto | Manual / Accept edits / Bypass permissions (Auto when Bypass isn't offered) | Read-only / Workspace access / Full access | Auto Edit (FriedLiver reviews each write) / Auto Edit / YOLO |
+| Manual / Edit automatically / Full auto | Manual / Accept edits / Bypass permissions (Auto when Bypass isn't offered) | Read-only / Workspace access / Full access | Auto Edit (FriedLiver reviews each write) / Auto Edit / YOLO |
 | Undo and "Changed N files" | A git snapshot at the start of each turn, for every agent; outside git, from the content FriedLiver saw before each edit | same | same, plus FriedLiver's own record of its writes |
+
+A chat you start works on **Full auto**: it goes ahead and asks only before a
+payment. The first one asks you once whether that is all right, and works on
+Manual until you say yes; Keep Manual there, or `friedliver.approvals.default`
+(`ask` or `edits`), starts them on that instead. Chats that agents start
+themselves begin on Manual. Any chat's level is changed by the chip under its
+message box.
 
 **Antigravity** (Google's `agy` CLI, with the Gemini, Claude and GPT-OSS models
 your Antigravity plan offers) has no ACP mode, so FriedLiver runs it through

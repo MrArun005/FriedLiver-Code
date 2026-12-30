@@ -49,9 +49,9 @@ describe('agents in the editor: contributions', () => {
 });
 
 describe('approvals: contributions', () => {
-  it('lets only the user set the default level, and never to Full auto', () => {
+  it('lets only the user set the default level: Full auto, which the person says yes to once', () => {
     const setting = contributes.configuration.properties['friedliver.approvals.default'];
-    expect(setting).toMatchObject({ scope: 'machine', default: 'ask', enum: ['ask', 'edits'] });
+    expect(setting).toMatchObject({ scope: 'machine', default: 'full', enum: ['ask', 'edits', 'full'] });
   });
 
   it('has the approval, review and other-agent commands', () => {

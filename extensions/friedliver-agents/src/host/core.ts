@@ -21,7 +21,7 @@ import { askedFor, type FullAutoKind } from '../shared/fullAuto';
 import { ASKS_EVERY_TIME, commandGuard, runsDownload, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
-import { APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
+import { IN_FRONT, APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -256,7 +256,7 @@ export interface CoreOptions {
   /** Whether new pages and drawings agents write are played back in the Live panel (friedliver.chat.liveWriting not off): agents are told so. */
   liveWriting?(): boolean;
   /** The level new chats start at, from the user's own settings (never a workspace's). Ask when not given. */
-  approvalDefault?(): Exclude<ApprovalLevel, 'full'>;
+  approvalDefault?(): ApprovalLevel;
   /**
    * friedliver.research from the user's own settings (shared/research.ts), and whether app control works here and is
    * on (research on screen in a typed chat needs it). Read for each new chat; the defaults when not given.
@@ -774,7 +774,10 @@ export class AgentCore {
       lastActivity: Date.now(),
       turns: 0,
     };
-    const level = options.approval ?? this.options.defaults?.get(agent)?.approval ?? this.options.approvalDefault?.() ?? 'ask';
+    // Full auto as the default is for the chats the person starts, and stands over the level the agent was last on; any other chat
+    // starts as before it, so an agent on Manual gets no Full auto chat by starting one.
+    const start = this.options.approvalDefault?.() ?? 'ask';
+    const level = options.approval ?? (start === 'full' && options.byPerson && !options.readOnly ? 'full' : (this.options.defaults?.get(agent)?.approval ?? (start === 'full' ? 'ask' : start)));
     if (level !== 'ask') view.approval = level;
     if (level === 'full') this.confirmedFull.add(chat.id);
     if (options.choices) this.chosen.set(chat.id, { ...options.choices });
@@ -1239,6 +1242,14 @@ export class AgentCore {
     else this.dispatch({ t: 'approval', chatId, level: before });
   }
 
+  /** The person said yes to Full auto's words, asked as this chat started: it goes on in it. */
+  async startFull(chatId: string): Promise<void> {
+    const chat = this.chat(chatId);
+    if (!chat || chat.readOnly || (chat.approval ?? 'ask') !== 'ask') return;
+    this.confirmedFull.add(chatId);
+    await this.setApproval(chatId, 'full');
+  }
+
   /** Plan mode on or off: a Plan entry in the agent's modes, or Codex's collaboration mode. */
   async setPlan(chatId: string, on: boolean): Promise<void> {
     const chat = this.requireChat(chatId);
@@ -1585,7 +1596,7 @@ export class AgentCore {
     agents: AgentKey[],
     prompt: string,
     worktree: boolean,
-    extras: { choices?: Partial<Record<AgentKey, Record<string, string | boolean>>>; approval?: ApprovalLevel } = {},
+    extras: { choices?: Partial<Record<AgentKey, Record<string, string | boolean>>>; approval?: ApprovalLevel; byPerson?: boolean } = {},
   ): Promise<{ group: string; chats: ChatView[]; done: Promise<void> }> {
     const folder = this.options.folders()[0];
     if (!folder) throw new Error('Open a folder first. Agents work inside the folder you open.');
@@ -1599,7 +1610,7 @@ export class AgentCore {
     const chats: ChatView[] = [];
     for (const agent of agents) {
       // The agent's name keeps branch names apart when chats start in the same millisecond.
-      chats.push(await this.createChat(agent, { worktree: separate, title: prompt, worktreeName: `${agent} ${prompt}`, group, choices: extras.choices?.[agent], approval: extras.approval, messageFollows: true }));
+      chats.push(await this.createChat(agent, { worktree: separate, title: prompt, worktreeName: `${agent} ${prompt}`, group, choices: extras.choices?.[agent], approval: extras.approval, byPerson: extras.byPerson, messageFollows: true }));
     }
     if (shared) for (const c of chats) this.items(c.id, [{ kind: 'notice', tone: 'info', text: shared }]);
     const done = Promise.all(chats.map((c) => this.sendMessage(c.id, prompt).catch((err: unknown) => this.items(c.id, [this.failureNotice(c.agent, err, c.id)])))).then(() => {});
@@ -2443,6 +2454,7 @@ export class AgentCore {
     const platform = controlPlatform() ?? 'other';
     const index = !!this.options.index && (this.options.indexEnabled?.() ?? true);
     const off = omittedTools({ platform, system: this.options.system?.settings(), index });
+    if (chatId && !off.includes('system_document') && this.inFront(chatId)) off.push(IN_FRONT);
     return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : off;
   }
 
@@ -2480,6 +2492,12 @@ export class AgentCore {
     } finally {
       clearTimeout(late);
     }
+  }
+
+  /** Whether a chat works in front of the person now (friedliver.system.whileIWork, or its own way when it works like a person). */
+  private inFront(chatId: string): boolean {
+    const sys = this.options.system;
+    return (this.chat(chatId)?.likeAPerson ? (sys?.personMode?.() ?? 'pause') : sys?.settings().whileIWork) === 'pause';
   }
 
   /** Whether a new session gets the FriedLiver tools at all (the project map's index_* advice needs them). */

@@ -11,6 +11,7 @@ import { keysRefusal, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYST
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { FILE_ACTIONS, FILES_MAX, filesProblem, NEW_FILE_MAX } from '../shared/filesCall';
+import { documentProblem, DOCUMENT_DESCRIPTION, DOCUMENT_STEP_SCHEMA, DOCUMENT_STEPS_MAX } from '../shared/documentCall';
 import { TABLE_ACTIONS, TABLE_OPS, tableProblem } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
@@ -72,6 +73,11 @@ const INSTRUCTIONS = {
   start:
     'When the person names the app, begin with system_open and that name (a file for it in `path`, the app then in `in`): the answer shows its window, or says that there is no such app. ' +
     'When they name none, list the apps first (system_apps) and choose the one best made for that work.',
+  document:
+    'A spreadsheet, text document or presentation file (.ods .xlsx .csv .odt .docx .odp .pptx) is read, made, changed and exported with system_document, not by opening its app, also when the person names LibreOffice, which does it there itself, every change in one call (Word, Excel or another program, when they name that one: in its window). ' +
+    'Only when they want to watch, or to have it open in front of them, use the app\'s window.',
+  documentInFront:
+    'The person watches this chat work: a spreadsheet, text document or presentation is opened with system_open and changed in the window of its app. system_document with `steps` or `save_as` is refused here.',
   // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
   page:
     'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
@@ -94,7 +100,7 @@ export function instructionsFor(tools: readonly { name: string }[], livePanel = 
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
   const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
   const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, tools.some((t) => t.name === 'system_document') && (omit.includes(IN_FRONT) ? INSTRUCTIONS.documentInFront : INSTRUCTIONS.document), has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -630,6 +636,19 @@ function systemTools() {
         ['action', 'path'],
       ),
     },
+    {
+      name: 'system_document',
+      title: 'Office documents',
+      description: DOCUMENT_DESCRIPTION + ASKS,
+      inputSchema: schema(
+        {
+          path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file: an absolute path.' },
+          steps: { type: 'array', maxItems: DOCUMENT_STEPS_MAX, items: DOCUMENT_STEP_SCHEMA, description: 'The changes, in order. Left out: only reads.' },
+          save_as: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'Another file to write instead: an absolute path.' },
+        },
+        ['path'],
+      ),
+    },
   ];
 }
 
@@ -742,6 +761,8 @@ export const EXTERNAL_TOOLS = TOOLS.filter((t) => t.name.startsWith('browser_'))
 export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
 /** In the same list: system_ui_read without its `ocr`, where this platform has none. No tool has this name. */
 export const NO_OCR = 'system_ui_read.ocr';
+/** In the same list: this chat works in front of the person, where a document changes in its window. No tool has this name. */
+export const IN_FRONT = 'system_document.steps';
 
 /**
  * The tools a session is not offered, so tools/list (sent with every session, and counted against the
@@ -822,7 +843,7 @@ export function schemaProblems(schema: JsonSchema, args: Record<string, unknown>
 /** What a tools server is told in its environment when its session gets the app tools at once (withAppTools). */
 export const APP_TOOLS_ENV = 'FRIEDLIVER_APP_TOOLS_FIRST';
 /** The tools nearly every task in an app begins and goes on with. */
-const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool | BridgeCall['tool']>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan', 'system_ui_save', 'system_files', 'browser_snapshot', 'browser_click', 'browser_type']);
+const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool | BridgeCall['tool']>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan', 'system_ui_save', 'system_files', 'system_document', 'browser_snapshot', 'browser_click', 'browser_type']);
 const loaded = new WeakMap<object, (typeof TOOLS)[number][]>();
 /**
  * Claude keeps an MCP server's tools out of its prompt and searches for them first (an answer of the model, about a second,
@@ -893,6 +914,8 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
         }
         const table = tool.name === 'system_table' && isObj(args) && !why.length ? tableProblem(args) : undefined;
         if (table) why.push(table);
+        const document = tool.name === 'system_document' && isObj(args) ? documentProblem(args) : undefined;
+        if (document) why.push(document);
         const files = tool.name === 'system_files' && isObj(args) && !why.length ? filesProblem(args) : undefined;
         if (files) why.push(files);
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };

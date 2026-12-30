@@ -79,7 +79,8 @@ update right after installing.
 1. Start a chat with that agent. Before typing, look under the message box:
    the model and effort chips should list the agent's own choices (Claude's
    effort levels, Codex's reasoning effort, Gemini's models), and the approval
-   chip should read **Manual**. The badge next to the chat's name is the mode the
+   chip should read **Full auto** (**Manual** until you said yes to it, which the
+   first chat asks once). Set it to Manual for this test. The badge next to the chat's name is the mode the
    agent reports: Claude **Manual**, Codex **Read-only**, Gemini **Auto Edit**.
 2. Pick another model or effort, then ask for something small, for example
    "add a comment at the top of README explaining what this project does".

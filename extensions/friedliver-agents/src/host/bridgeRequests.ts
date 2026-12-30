@@ -17,6 +17,7 @@ import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
 import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
 import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode, isMail } from '../shared/appControlMode';
+import { DOCUMENT_IN_FRONT } from '../shared/documentCall';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
@@ -1026,6 +1027,8 @@ export class BridgeRequests {
     const said = this.heard.get(call);
     const latest = said ?? this.latestWords(caller);
     if ((searches || TEACH_REFUSES.has(call.tool)) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
+    // In front of the person a document changes where they see it: in its app's window.
+    if (call.tool === 'system_document' && settings.whileIWork === 'pause' && (call.steps || call.save_as)) throw new Error(DOCUMENT_IN_FRONT);
     if (call.tool === 'system_ui_read') {
       // Reading a part of a window (from a control in it) counts a quarter: exploring one deep page is not 120 windows.
       if (!this.readRate.take(id, 'from' in call && call.from ? SYSTEM_LIMITS.partReadWeight : 1)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute (a part of a window counts a quarter). Wait a moment before the next.`);
@@ -1056,7 +1059,7 @@ export class BridgeRequests {
     if (prepared.known === 'code') this.coded.add(call);
     const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
-    const halted = (searches || isUiTool(call.tool) || call.tool === 'system_files' || call.tool === 'system_table') && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
+    const halted = (searches || isUiTool(call.tool) || call.tool === 'system_files' || call.tool === 'system_table' || call.tool === 'system_document') && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
     const needsScreen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);

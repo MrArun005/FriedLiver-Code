@@ -1,7 +1,7 @@
 // What a chat's first request brings along, so that its agent's first answer can be the first step: the main app tools
 // without a search for them (Claude), and the names of the apps, which nearly every task in an app asked for first.
 import { afterEach, describe, expect, it } from 'vitest';
-import { TOOLS, handle } from '../src/bridge/mcp';
+import { handle, IN_FRONT, TOOLS } from '../src/bridge/mcp';
 import { appsNote } from '../src/host/core';
 import type { SystemHost } from '../src/host/bridgeRequests';
 import { lastReply } from '../src/shared/model';
@@ -15,7 +15,7 @@ const listed = (...how: [boolean, string[], boolean?]) => (handle({ jsonrpc: '2.
 describe('the app tools, there from the start', () => {
   it('marks the main ones in a chat that works in apps, and changes nothing else of the list', () => {
     const first = listed(false, [], true).filter((t) => t._meta);
-    expect(first.map((t) => t.name).sort()).toEqual(['browser_click', 'browser_snapshot', 'browser_type', 'system_apps', 'system_files', 'system_focus', 'system_open', 'system_screenshot_window', 'system_ui_act', 'system_ui_keys', 'system_ui_plan', 'system_ui_point', 'system_ui_read', 'system_ui_save', 'system_ui_type']);
+    expect(first.map((t) => t.name).sort()).toEqual(['browser_click', 'browser_snapshot', 'browser_type', 'system_apps', 'system_document', 'system_files', 'system_focus', 'system_open', 'system_screenshot_window', 'system_ui_act', 'system_ui_keys', 'system_ui_plan', 'system_ui_point', 'system_ui_read', 'system_ui_save', 'system_ui_type']);
     for (const t of first) expect(t._meta).toEqual({ 'anthropic/alwaysLoad': true });
     expect(listed(false, [], true).map(({ _meta, ...t }) => t)).toEqual(TOOLS);
   });
@@ -101,5 +101,15 @@ describe('the names of the apps, with the first request', () => {
     expect(await say(chat.id, 'open kate')).not.toContain('Installed:');
     await new Promise((r) => setTimeout(r, 800));
     expect(core.chat(chat.id)!.items.filter((i) => i.kind === 'bridge').map((i) => (i as { state: string }).state)).toEqual(['allowed']);
+  });
+});
+
+describe('office documents, in the words a session starts with', () => {
+  const said = (omit: string[]) => (handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, false, omit, true) as unknown as { reply: { result: { instructions: string } } }).reply.result.instructions;
+  it('are changed directly in the background and in the window in front, and left out without the tool', () => {
+    expect(said([])).toMatch(/changed and exported with system_document/);
+    expect(said([IN_FRONT])).toMatch(/changed in the window of its app/);
+    expect(said([IN_FRONT])).not.toMatch(/changed and exported with system_document/);
+    expect(said(['system_document'])).not.toContain('system_document');
   });
 });

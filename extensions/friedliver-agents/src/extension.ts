@@ -83,7 +83,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, FULL_AUTO_AGREED_KEY, FULL_AUTO_CONFIRM, FULL_AUTO_NEW, FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans, dailyWarning, defaultChoices, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_AGREED_KEY, FULL_AUTO_CONFIRM, FULL_AUTO_NEW, FULL_AUTO_START, FULL_AUTO_WORDING, isApprovalLevel, fullAutoAgreed, fullAutoMeans, dailyWarning, defaultChoices, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -499,7 +499,7 @@ export class Controller {
         // Codicon syntax in an agent's words stays text.
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
       },
-      approvalDefault: () => this.approvalDefault(),
+      approvalDefault: () => this.startLevel(),
       // The user's own settings only: a repository must not choose how agents look things up.
       research: () => ({ settings: researchSettingsOf((key) => userSetting(vscode.workspace.getConfiguration('friedliver.research').inspect<unknown>(key)).value), appControl: this.appControlOn() }),
       whileWorking: () => (vscode.workspace.getConfiguration('friedliver.agents').get<string>('whileWorking') === 'queue' ? 'queue' : 'steer'),
@@ -1199,6 +1199,7 @@ export class Controller {
             selected: surface.selected ?? this.lastSelected,
             now: Date.now(),
             defaults: this.core.agentDefaults(),
+            start: this.startLevel(),
             roster: this.roster(),
             discussLayout: this.discussLayout(),
           });
@@ -1373,7 +1374,8 @@ export class Controller {
           }
           const approval = await this.taskApproval(m.approval, [m.agent]);
           if (approval === null) return;
-          const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent] ?? this.quickChoice(m.agent, m.prompt), approval, messageFollows: true });
+          const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent] ?? this.quickChoice(m.agent, m.prompt), approval, byPerson: true, messageFollows: true });
+          if (!approval) this.offerFullStart(chat.id);
           void this.core.send(chat.id, m.prompt).catch((err: unknown) => this.error(err));
           // From the Welcome page: the new chat opens, so you watch it start.
           if (surface.kind === 'welcome') await this.showChat(chat.id);
@@ -1399,7 +1401,8 @@ export class Controller {
             await this.showChat(existing);
             return;
           }
-          const chat = await this.core.createChat('claude', { title: found.title, resume: { sessionId: found.id, cwd: found.cwd } });
+          const chat = await this.core.createChat('claude', { title: found.title, resume: { sessionId: found.id, cwd: found.cwd }, byPerson: true });
+          this.offerFullStart(chat.id);
           this.refreshClaudeSessions();
           await this.showChat(chat.id);
           return;
@@ -1699,7 +1702,8 @@ export class Controller {
     if (!chosen) return undefined;
     try {
       perfMark('chat:create', { agent: chosen });
-      const chat = await this.core.createChat(chosen, { choices: this.quickChoice(chosen, text) });
+      const chat = await this.core.createChat(chosen, { choices: this.quickChoice(chosen, text), byPerson: true });
+      this.offerFullStart(chat.id);
       if (surface) this.selectOn(surface, chat.id);
       else await this.showChat(chat.id);
       return chat.id;
@@ -1776,7 +1780,8 @@ export class Controller {
     if (!task || !this.core.roots().length) return;
     await this.context.globalState.update(PENDING_TASK, undefined);
     try {
-      const chat = await this.core.createChat(task.agent, { worktree: false, title: task.prompt, messageFollows: true });
+      const chat = await this.core.createChat(task.agent, { worktree: false, title: task.prompt, byPerson: true, messageFollows: true });
+      this.offerFullStart(chat.id);
       void this.core.send(chat.id, task.prompt).catch((err: unknown) => this.error(err));
       await this.showChat(chat.id);
     } catch (err) {
@@ -1922,7 +1927,7 @@ export class Controller {
     try {
       // Resolves once the chats exist; their turns run on, and the board shows them side by side.
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Starting ${agents.length} agents…` }, () =>
-        this.core.fanout(agents.slice(0, LIMITS.fanout), prompt, worktree, { choices, approval }),
+        this.core.fanout(agents.slice(0, LIMITS.fanout), prompt, worktree, { choices, approval, byPerson: true }),
       );
       this.openTasks();
     } catch (err) {
@@ -2295,7 +2300,7 @@ export class Controller {
 
   /** A new task's level: Full auto is confirmed once for all its chats, here. Null: the user said no; undefined: the default. */
   private async taskApproval(level: ApprovalLevel | undefined, agents: AgentKey[]): Promise<ApprovalLevel | null | undefined> {
-    if (level !== 'full') return level;
+    if (level !== 'full' || this.startLevel() === 'full') return level;
     const who = agents.map((a) => agentFace(a).name).join(', ');
     return (await this.confirmFullAuto({ label: agents.length > 1 ? `these ${agents.length} agents (${who})` : who, agent: who })) ? 'full' : null;
   }
@@ -2420,7 +2425,7 @@ export class Controller {
   }
 
   private postDefaults(): void {
-    const message: HostMessage = { type: 'defaults', defaults: this.core.agentDefaults() };
+    const message: HostMessage = { type: 'defaults', defaults: this.core.agentDefaults(), start: this.startLevel() };
     for (const s of this.surfaces) post(s, message);
   }
 
@@ -2492,13 +2497,37 @@ export class Controller {
   }
 
   /** From the user's own settings only: a repository must never make its agents run without asking. */
-  private approvalDefault(): 'ask' | 'edits' {
+  private approvalDefault(): ApprovalLevel {
     const { value, ignored } = userSetting(vscode.workspace.getConfiguration('friedliver.approvals').inspect<unknown>('default'));
     if (ignored && !this.warnedApprovals) {
       this.warnedApprovals = true;
       this.log.warn('Ignored friedliver.approvals.default from the workspace settings; only your user settings decide it.');
     }
-    return value === 'edits' ? 'edits' : 'ask';
+    return isApprovalLevel(value) ? value : 'ask';
+  }
+
+  /** What a chat the person starts begins on: Full auto only once they said yes to its words, Manual until then. */
+  private startLevel(): ApprovalLevel {
+    const level = this.approvalDefault();
+    return level === 'full' && !fullAutoAgreed(this.context.globalState.get(FULL_AUTO_AGREED_KEY)) ? 'ask' : level;
+  }
+
+  /** New chats are to start on Full auto and nobody has said yes to it yet: asked once, while the first chat works on Manual. */
+  private offerFullStart(chatId: string): void {
+    if (this.fullAutoOffered || this.approvalDefault() !== 'full' || this.startLevel() === 'full') return;
+    if (!systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).fullAutoAllowed) return;
+    this.fullAutoOffered = true;
+    void (async () => {
+      const picked = await vscode.window.showWarningMessage(FULL_AUTO_START.title, { modal: true, detail: `This is for every chat you start, and one yes is enough; each chat can be switched back. ${fullAutoMeans(true)}` }, FULL_AUTO_START.button, FULL_AUTO_START.keep);
+      if (picked === FULL_AUTO_START.button) {
+        this.agreeFullAuto();
+        this.postDefaults();
+        await this.core.startFull(chatId);
+      } else if (picked === FULL_AUTO_START.keep) {
+        await vscode.workspace.getConfiguration('friedliver.approvals').update('default', 'ask', vscode.ConfigurationTarget.Global);
+        this.postDefaults();
+      }
+    })().catch((err: unknown) => this.log.warn(`Full auto was not asked about: ${err instanceof Error ? err.message : String(err)}`));
   }
 
   /** friedliver.browser.<key> from the user's own settings only: a repository must not open the browser to outside clients. */

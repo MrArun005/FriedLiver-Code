@@ -13,6 +13,7 @@ import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, ty
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
 import { parseSay, type SayCall } from '../shared/say';
 import { parseFiles, type FilesCall } from '../shared/filesCall';
+import { parseDocument, type DocumentCall } from '../shared/documentCall';
 import { parseTable, type TableCall } from '../shared/tableCall';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
@@ -83,6 +84,7 @@ export type SystemCall =
   | { tool: 'system_window'; app: string; action: WindowAction }
   | FilesCall
   | TableCall
+  | DocumentCall
   | { tool: 'system_setting'; name: SettingName; on: boolean }
   | PointerCall
   | ScreenPointerCall
@@ -343,6 +345,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return parseFiles(a, name);
     case 'system_table':
       return parseTable(a, name);
+    case 'system_document':
+      return parseDocument(a, name);
     case 'system_setting':
       return (SETTING_NAMES as readonly unknown[]).includes(a.name) && typeof a.on === 'boolean' && only(a, ['name', 'on']) ? { tool, name: a.name as SettingName, on: a.on } : null;
     case 'index_changes':

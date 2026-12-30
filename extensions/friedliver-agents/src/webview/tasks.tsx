@@ -268,6 +268,7 @@ function ClaudeRows({ session: s, now }: { session: ClaudeSession; now: number }
 /** The Agent Manager: every chat as a task, by where it stands, in a list, or on a map of how they connect. */
 function Manager() {
   const [defaults, setDefaults] = useState<Partial<Record<AgentKey, AgentDefaults>>>({});
+  const [startLevel, setStartLevel] = useState<ApprovalLevel>('ask');
   const [claude, setClaude] = useState<ClaudeSession[]>([]);
   const [outsideImages, setOutsideImages] = useState<OutsideImages[]>([]);
   const [imageStore, setImageStore] = useState<ImageStoreInfo>();
@@ -276,6 +277,7 @@ function Manager() {
     if (m.type === 'imageStore') setImageStore(m.store);
     if (m.type === 'snapshot' && m.defaults) setDefaults(m.defaults);
     if (m.type === 'defaults') setDefaults(m.defaults);
+    if ((m.type === 'snapshot' || m.type === 'defaults') && m.start) setStartLevel(m.start);
     if (m.type === 'claudeSessions') setClaude(m.sessions);
     if (m.type === 'showInbox') setView('inbox');
   });
@@ -460,7 +462,7 @@ function Manager() {
           </div>
         </header>
 
-        {view !== 'images' && view !== 'inbox' && <NewTask defaults={defaults} />}
+        {view !== 'images' && view !== 'inbox' && <NewTask defaults={defaults} start={startLevel} />}
 
         <div id="view" className="mgr-view" data-view={view} role="tabpanel" aria-label={VIEWS.find((v) => v.id === view)?.title}>
           {view === 'images' && <Gallery state={state} outside={outsideImages} now={now} query={query} store={imageStore} />}
@@ -484,7 +486,7 @@ function Manager() {
   );
 }
 
-function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefaults>> }) {
+function NewTask({ defaults, start: startLevel }: { defaults: Partial<Record<AgentKey, AgentDefaults>>; start: ApprovalLevel }) {
   const roster = useRoster();
   const shown = roster.agents;
   const [saved, setSaved] = usePersisted<AgentKey[]>('agents', ['claude']);
@@ -501,7 +503,8 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
   const [prompt, setPrompt] = useState('');
   // Model and effort per agent, and how much the task may do without asking; Full auto is confirmed by the editor.
   const [choices, setChoices] = useState<TaskChoices>({});
-  const [approval, setApproval] = useState<ApprovalLevel>('ask');
+  const [chosen, setApproval] = useState<ApprovalLevel>();
+  const approval = chosen ?? startLevel;
   const several = agents.length > 1;
   // On by default when several agents take the same task, so they can't clash.
   const own = worktree ?? several;
@@ -513,11 +516,11 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
     const text = prompt.trim();
     if (!text) return;
     const picked = Object.fromEntries(Object.entries(choices).filter(([a]) => agents.includes(a as AgentKey))) as TaskChoices;
-    const extras = { ...(Object.keys(picked).length ? { choices: picked } : {}), ...(approval !== 'ask' ? { approval } : {}) };
+    const extras = { ...(Object.keys(picked).length ? { choices: picked } : {}), ...(chosen ? { approval: chosen } : {}) };
     send(several ? { type: 'fanout', agents, prompt: text, worktree: own, ...extras } : { type: 'createTask', agent: agents[0], prompt: text, worktree: own, ...extras });
     setPrompt('');
     setWorktree(null);
-    setApproval('ask');
+    setApproval(undefined);
   };
   return (
     <section className="new-task" aria-label="New task">

@@ -66,6 +66,8 @@ const CHAIN = env.FRIEDLIVER_CHORES_CHAIN === '1';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The tools the local model is offered: the general ones for using a computer, the same for every chore. */
+/** In front of the person (as the runs before 31 December 2026 were), or in the background, which is what the app does unless told. */
+const WORK_MODE = process.env.FRIEDLIVER_CHORES_WORK === 'background' ? ('background' as const) : ('pause' as const);
 const OPENAI_TOOLS = 'list_files,system_files,system_setting,system_table,system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,system_ui_annotate,system_ui_say,system_volume,system_clipboard_read,system_clipboard_write,read_file,write_file';
 
 /** What the person always refuses on a card: spending money, and what cannot be taken back without their say. */
@@ -185,7 +187,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     sys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}) });
     // What the agent drives: the same host code a person's FriedLiver runs, the pointer on screen.
     const pointer = LINUX ? undefined : new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
-    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), ...(pointer ? { pointer } : {}), appControl: () => 'doit', whileIWork: () => 'pause', ownCursor: () => WIN });
+    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), ...(pointer ? { pointer } : {}), appControl: () => 'doit', whileIWork: () => WORK_MODE, ownCursor: () => WIN });
     // As the app does while the person is still typing or speaking (extension.ts).
     agentSys.warm();
     gateOf = agentSys;
@@ -252,7 +254,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
           : undefined,
       limits: () => ({ maxRunning: 2, idleStopMinutes: 0 }),
       system: {
-        settings: () => ({ enabled: true, fullAutoAllowed: FULL_AUTO, fullAutoConfirmed: FULL_AUTO, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+        settings: () => ({ enabled: true, fullAutoAllowed: FULL_AUTO, fullAutoConfirmed: FULL_AUTO, appControl: 'doit', whileIWork: WORK_MODE, secondCheck: 'rules', tools }),
         prepare: (c, said) => agentSys.prepare(c, said),
         onFullAuto: (run, still) => agentSys.onFullAuto(run, still),
         named: (c) => agentSys.named(c),

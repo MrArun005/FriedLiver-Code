@@ -138,6 +138,29 @@ chores in LibreOffice and GIMP take 38-42 s each, half of all the time, and vary
 numbered newest first, which the agent said itself; so little thinking is not made the default. `2M`'s sentence spoke of every app and made
 LibreOffice slower; it now speaks of forms on a page only.
 
+### Documents changed directly, and forms filled in the background (chain mode; every full run, 2026-12-30, night)
+
+**These runs are not like those above: the chats work in the background (`FRIEDLIVER_CHORES_WORK=background`), which is what the app does
+unless told; all runs above were in front of the person.** Same chores (5.1.0, checkers unchanged), machine and small model. Two changes:
+`system_document` has LibreOffice change a file with no window, in one call; and a page's field that takes only keys is filled in the
+background as it is in front (it was refused, typed another way, and once seen as sending).
+
+| Run | Right | All | Median | Mean | P95 | Clock a chore |
+|---|---|---|---|---|---|---|
+| `2S`, in front, before | 75 of 75 | 1,209 | 9.8 | 16.1 | 54.5 | 18.5 |
+| `3T`, background, documents only | 64 of 67; 8 lost, the disk was full | 1,077 | 8.1 | 16.1 | 49.5 | 18.2 |
+| `3V`, background, both | 73 of 75 | 704 | 7.2 | 9.4 | 21.5 | 11.6 |
+| `3W`, background, both (same build) | 75 of 75 | 759 | 7.3 | 10.1 | 21.2 | 12.4 |
+
+**The first gate, on `3V` and `3W` together (148 of 150, 98.7%):** right at least 95%, met; median at most 8 s, met; mean at most 12 s, met
+(9.8 s; the 8 s stretch goal is not); P95 at most 30 s, met; no false claim, **not met: one**.
+
+The false claim, `3V` `sky-059`: one wrong post among a top five, said to be done. The other miss, `3V` `sky-054`: the three questions were
+right, with a remark in the file that names a fourth. The three misses of `3T` were the fields above. The 14 LibreOffice chores took 83 and 89 s
+together (540 s in `2S`). A chore takes 2.3 and 2.7 calls (3.7) and $0.0027 and $0.0030 (0.0044). These are still the chores the app was fixed on, on one Linux machine:
+no forecast for others, and nothing measured on a Mac or Windows. In front of the person documents are still changed by clicking, slower:
+the same 14, on the final build, 14 of 14 right in 504 s (the unit suites ran beside the last two).
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |

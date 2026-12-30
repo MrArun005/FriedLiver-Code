@@ -45,6 +45,9 @@ export const FULL_AUTO_NEW = {
   button: 'Use the New Full Auto',
 } as const;
 
+/** Asked once, as the first chat starts: new chats start on Full auto (friedliver.approvals.default), and only this yes lets them. */
+export const FULL_AUTO_START = { title: 'Let new chats work on Full auto?', button: 'Use Full Auto', keep: 'Keep Manual' } as const;
+
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {
   return v === 'ask' || v === 'edits' || v === 'full';
 }

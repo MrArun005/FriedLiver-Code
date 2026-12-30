@@ -165,8 +165,8 @@ export type WebviewMessage =
 
 export type HostMessage =
   /** `defaults` (optional): each agent's last known options and the user's last choices. */
-  | { type: 'snapshot'; state: AppState; selected?: string; now: number; defaults?: Partial<Record<AgentKey, AgentDefaults>>; roster?: AgentRoster; discussLayout?: DiscussLayout }
-  | { type: 'defaults'; defaults: Partial<Record<AgentKey, AgentDefaults>> }
+  | { type: 'snapshot'; state: AppState; selected?: string; now: number; defaults?: Partial<Record<AgentKey, AgentDefaults>>; /** The level a new task starts on. */ start?: ApprovalLevel; roster?: AgentRoster; discussLayout?: DiscussLayout }
+  | { type: 'defaults'; defaults: Partial<Record<AgentKey, AgentDefaults>>; start?: ApprovalLevel }
   /** Manage Permissions: every remembered "Always allow". */
   | { type: 'permissions'; rules: Remembered[] }
   | { type: 'action'; action: Action }

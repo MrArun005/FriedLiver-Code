@@ -222,6 +222,38 @@ describe('approval levels and the agent’s own modes', () => {
     expect(seen.confirms).toBe(1);
   });
 
+  it('starts on Full auto what the person starts, and nothing else', async () => {
+    const dir = await gitRepo();
+    const { core: c, seen } = core(dir, { approvalDefault: () => 'full' });
+    const level = async (o: Parameters<typeof c.createChat>[1]) => (await c.createChat('codex', { ...o, deferSession: true })).approval ?? 'ask';
+    expect(await level({ byPerson: true })).toBe('full');
+    expect(seen.confirms).toBe(0);
+    // Made by an agent, a phone or another program, read only, or with a level of its own.
+    expect(await level({})).toBe('ask');
+    expect(await level({ depth: 1 })).toBe('ask');
+    expect(await level({ byPerson: true, readOnly: true })).toBe('ask');
+    expect(await level({ byPerson: true, approval: 'ask' })).toBe('ask');
+    // A chat put back to Manual is that chat's: the next one starts as the setting says.
+    const one = await c.createChat('codex', { byPerson: true });
+    await waitFor(() => c.chat(one.id)?.session?.live === true);
+    await c.setApproval(one.id, 'ask');
+    expect(await level({ byPerson: true })).toBe('full');
+    expect(await level({})).toBe('ask');
+  });
+
+  it('goes on in Full auto the chat that waited for the first yes, and never one put on another level', async () => {
+    const dir = await gitRepo();
+    const { core: c, seen } = core(dir, { approvalDefault: () => 'ask' });
+    const one = await c.createChat('codex', { byPerson: true });
+    await waitFor(() => c.chat(one.id)?.session?.live === true);
+    await c.startFull(one.id);
+    expect(c.chat(one.id)!.approval).toBe('full');
+    const two = await c.createChat('codex', { byPerson: true, approval: 'edits' });
+    await c.startFull(two.id);
+    expect(c.chat(two.id)!.approval).toBe('edits');
+    expect(seen.confirms).toBe(0);
+  });
+
   it('asks before Full auto, and keeps the chat as it was when the user says no', async () => {
     const dir = await gitRepo();
     const { core: c } = core(dir, {}, { confirmFullAuto: async () => false });

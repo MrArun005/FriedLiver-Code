@@ -1216,15 +1216,17 @@
           "type": "string",
           "enum": [
             "ask",
-            "edits"
+            "edits",
+            "full"
           ],
           "enumDescriptions": [
             "Manual: edits and commands wait for you.",
-            "Edit automatically: edits go through without asking (each turn can be undone); commands wait for you."
+            "Edit automatically: edits go through without asking (each turn can be undone); commands wait for you.",
+            "Full auto: it does what you ask and stops only for what Full auto always asks about, such as a payment. You say yes to it once; until then chats start in Manual."
           ],
-          "default": "ask",
+          "default": "full",
           "scope": "machine",
-          "description": "The chat mode new chats start in: Manual or Edit automatically. Chat modes cover a chat's files and commands; Full auto, the third, is chosen per chat, never here. What agents do inside your other apps is App control (friedliver.system.appControl). Read from user settings only, so a repository can't make agents run without asking."
+          "description": "The chat mode the chats you start begin in. Full auto is asked about once. A chat that an agent, a phone or another program starts never begins in Full auto by this. What agents do inside your other apps is App control (friedliver.system.appControl). Read from user settings only, so a repository can't make agents run without asking."
         },
         "friedliver.approvals.autoRoutineSeconds": {
           "type": "number",

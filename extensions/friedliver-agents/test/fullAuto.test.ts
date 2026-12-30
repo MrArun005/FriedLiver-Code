@@ -426,9 +426,10 @@ describe('the new words are confirmed once', () => {
   it('it is a click on the screen everywhere: each dialog that says the words, and nothing else, records it', () => {
     const src = readFileSync('src/extension.ts', 'utf8');
     const calls = [...src.matchAll(/this\.agreeFullAuto\(\)/g)].map((m) => src.slice(Math.max(0, m.index - 260), m.index));
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
     // The hook a phone's request uses: the dialog for it is on this computer's screen.
-    expect(calls.filter((c) => !/(FULL_AUTO_CONFIRM|FULL_AUTO_NEW|HANDS_FREE_CONFIRM)\.button/.test(c)).map((c) => c.trimEnd().split('\n').at(-1)!.trim())).toEqual(['fullAutoAgreed: () =>']);
+    expect(calls.filter((c) => !/(FULL_AUTO_CONFIRM|FULL_AUTO_NEW|FULL_AUTO_START|HANDS_FREE_CONFIRM)\.button/.test(c)).map((c) => c.trimEnd().split('\n').at(-1)!.trim())).toEqual(['fullAutoAgreed: () =>']);
+    expect(src).toMatch(/showWarningMessage\(FULL_AUTO_START\.title, \{ modal: true, detail: `[^`]*\$\{fullAutoMeans\(true\)\}` \}/);
     expect(handsFreeDetail(true)).toContain(fullAutoMeans(true));
     expect(handsFreeDetail(false)).toBe(HANDS_FREE_CONFIRM.detail);
   });

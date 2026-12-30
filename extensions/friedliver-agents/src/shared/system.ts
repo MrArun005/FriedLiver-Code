@@ -32,6 +32,7 @@ export const SYSTEM_TOOLS = [
   'system_files',
   'system_setting',
   'system_table',
+  'system_document',
 ] as const;
 /** The computer's settings changed in one step, not by finding them in the Settings app. */
 export const SETTING_NAMES = ['dark_mode', 'file_extensions'] as const;
@@ -65,6 +66,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_files: 'Organise files and folders (move, copy, rename, zip, bin)',
   system_setting: 'Switch dark mode and file extensions on or off',
   system_table: 'Sort and add up spreadsheet files (.csv)',
+  system_document: 'Read and change office documents without a window',
 };
 
 /** "Wants to …" on an approval card. */
@@ -92,6 +94,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_files: 'change files in',
   system_setting: 'change a setting of your computer',
   system_table: 'change a spreadsheet in',
+  system_document: 'change a document in',
 };
 
 export const SYSTEM_LIMITS = {
@@ -235,7 +238,7 @@ export function alwaysAllowable(tool: SystemTool, target: string): boolean {
 }
 
 /** The steps "Do it" takes without a card: they open, list, bring forward or look; nothing in an app is pressed. */
-export const DOIT_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_setting', 'system_table']);
+export const DOIT_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_setting', 'system_table', 'system_document']);
 /** Whether "Do it" takes this step without a card: a harmless tool, not on an app that holds secrets or runs commands. */
 export function doitHarmless(tool: SystemTool, target: string): boolean {
   // Files moved, copied, renamed or zipped replace nothing and can be put back; the bin is always asked.

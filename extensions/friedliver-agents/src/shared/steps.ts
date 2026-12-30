@@ -299,6 +299,7 @@ const SYSTEM_SAID: Record<string, { verb: string; text(input: Record<string, unk
   ui_keys: { verb: 'Pressed', text: (i) => words(i.keys) },
   ui_type: { verb: 'Typed', text: (i) => (words(i.app) ? `in ${words(i.app)}` : '') },
   ui_point: { verb: 'Clicked', text: (i) => (words(i.app) ? `in ${words(i.app)}` : '') },
+  document: { verb: 'Worked', text: (i) => `on ${file(i.save_as) || file(i.path)}` },
   ui_save: { verb: 'Saved', text: (i) => file(i.path) },
   files: { verb: 'Files:', text: (i) => [words(i.action).replace(/_/g, ' '), file(i.path)].filter(Boolean).join(' ') },
 };

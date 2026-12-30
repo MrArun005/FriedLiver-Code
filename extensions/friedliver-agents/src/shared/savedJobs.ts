@@ -106,7 +106,7 @@ const final = (s: { effect?: string }): { effect?: 'irreversible' } => (s.effect
 /** A whole call without that word, as it is kept and as it is done again: a job's file may hold anything. A plan's steps too. */
 export function unsaidCall(call: SystemCall): SystemCall {
   const bare = <T extends object>(x: T): object => ({ ...Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'effect')), ...final(x as { effect?: string }) });
-  return { ...bare(call), ...('steps' in call ? { steps: call.steps.map(bare) } : {}) } as SystemCall;
+  return { ...bare(call), ...('steps' in call && call.steps ? { steps: call.steps.map(bare) } : {}) } as SystemCall;
 }
 
 /**

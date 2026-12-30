@@ -3488,18 +3488,21 @@ def ui_main():
                     ok = click_centre(e, w, reveal=False)
             elif how == 'set':
                 value = read_stdin()
-                if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') and list_box(e):
+                # What only the keyboard can fill: in the background the window comes to the front for that moment, as for
+                # typing, and finish() gives the person's back.
+                shown = lambda: not ENV.get('FL_UI_BACKGROUND') or bring_to_front(pid, w)  # noqa: E731
+                if w and not WAYLAND and list_box(e) and shown():
                     why = pick_from_list(e, value, pid)
                     if why:
                         fail(why)
                     finish({'trusted': True, 'ok': True, 'chose': True})
-                if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') and toolbar_box(e):
+                if w and not WAYLAND and toolbar_box(e) and shown():
                     why = enter_in_box(e, value, w, front, pid)
                     if why:
                         fail(why)
                     finish({'trusted': True, 'ok': True, 'entered': True})
                 et = e.get_editable_text_iface()
-                stepped = fill_date(e, value) if role_name(e) == 'date editor' and w and from_chromium(e) and not ENV.get('FL_UI_BACKGROUND') else set_number(e, value)
+                stepped = fill_date(e, value) if role_name(e) == 'date editor' and w and from_chromium(e) and shown() else set_number(e, value)
                 if stepped is not None:
                     ok = stepped
                 elif et:
@@ -3507,7 +3510,7 @@ def ui_main():
                     if c and not ENV.get('FL_UI_BACKGROUND'):
                         c.grab_focus()
                     ok = et.set_text_contents(value)
-                elif from_chromium(e) and has(e, 'EDITABLE') and w and not ENV.get('FL_UI_BACKGROUND'):
+                elif from_chromium(e) and has(e, 'EDITABLE') and w and shown():
                     ok = fill_by_keys(e, value)
             else:
                 usage()

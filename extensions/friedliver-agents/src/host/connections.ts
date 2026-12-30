@@ -30,6 +30,8 @@ export interface NewChat {
   choices?: Record<string, string | boolean>;
   /** The chat's approval level; the user's default when not given. Full auto must already be confirmed. */
   approval?: ApprovalLevel;
+  /** The person started it on this computer: only such a chat starts on Full auto by default, never one an agent, a phone or another program starts. */
+  byPerson?: boolean;
   /** Work in this workspace folder rather than the first one; ignored unless it is one of them. */
   cwd?: string;
   /** Continue this agent session (one started outside FriedLiver) in one of the workspace folders. */

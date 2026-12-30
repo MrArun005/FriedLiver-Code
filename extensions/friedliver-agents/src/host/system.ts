@@ -55,7 +55,8 @@ import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
-import { planFiles, planTable, type FilesDeps } from './files';
+import { planFiles, planDocument, planTable, type FilesDeps } from './files';
+import { officeWorker } from './office';
 import { realPath } from './paths';
 import { userSetting, type InspectedSetting } from './settings';
 import { NO_SEARCH_BOX } from '../shared/siteSearch';
@@ -3243,7 +3244,7 @@ const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
-export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files', 'system_setting', 'system_table']);
+export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files', 'system_setting', 'system_table', 'system_document']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
@@ -5636,9 +5637,10 @@ export class SystemControl {
         });
       }
       case 'system_table':
+      case 'system_document':
       case 'system_files': {
         const deps: FilesDeps = { platform: p, home: this.deps.home, documents: OPEN_EXTENSIONS, trash: (file, signal) => this.trash(file, signal), sensitive: (real, access) => isSensitive(real, this.deps.home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], access) };
-        return { tool, ...(await (call.tool === 'system_table' ? planTable(call, deps) : planFiles(call, deps))) };
+        return { tool, ...(await (call.tool === 'system_table' ? planTable(call, deps) : call.tool === 'system_document' ? planDocument(call, { ...deps, office: await officeWorker(this.platform!, this.env, (e, sig) => this.run(e, sig)) }) : planFiles(call, deps))) };
       }
       case 'system_ui_say': {
         // A reply on the screen, by the corner pill: never a click or a key, never over where the pointer acts.
