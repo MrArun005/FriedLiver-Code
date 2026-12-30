@@ -118,6 +118,26 @@ and 1 skipped of its 64 when it was cut short. Small test programs ran beside `F
 between builds: `D` 12 of 12, `G` 8 of 8. The slowest, middle of five: `sky-086` essay 48 s, `sky-042` crop 46 s, `sky-021` pivot 44 s,
 `sky-064` deck 37 s, `sky-023` invoices 37 s.
 
+### Half the looking for each click (chain mode; every full run, 2026-12-30, evening)
+
+Same chores (5.1.0), machine and small model as above. `f` is before; `2A` has one reading of the window where there were four; `2L` is
+the build of `2A` with the model told to think little (`--effort low`); `2M` and `2S` add sentences about filling a form in one plan, `2S`
+also a plan that saves after its OK.
+
+| Run | Right | All | Median | Mean | P95 | Clock a chore |
+|---|---|---|---|---|---|---|
+| `f` | 75 of 75 | 1,200 | 9.5 | 16.0 | 46.1 | 18.3 |
+| `2A` | 75 of 75 | 1,153 | 9.6 | 15.4 | 40.3 | 17.7 |
+| `2L` | 74 of 75 | 1,025 | 9.1 | 13.7 | 39.2 | 16.0 |
+| `2M` | 75 of 75 | 1,225 | 10.1 | 16.3 | 52.5 | 18.7 |
+| `2S` | 75 of 75 | 1,209 | 9.8 | 16.1 | 54.5 | 18.5 |
+
+**The mean did not move beyond chance.** What Maya does herself on web pages (38 chores) went from 4.2 s to 3.3-3.7 s a chore; the 15
+chores in LibreOffice and GIMP take 38-42 s each, half of all the time, and vary more from run to run than anything gained. The mean is
+12 s on web pages and 6.5 s on files. About four fifths of the model's time is what it writes, mostly thinking. The miss in `2L`: 40 photos
+numbered newest first, which the agent said itself; so little thinking is not made the default. `2M`'s sentence spoke of every app and made
+LibreOffice slower; it now speaks of forms on a page only.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |
