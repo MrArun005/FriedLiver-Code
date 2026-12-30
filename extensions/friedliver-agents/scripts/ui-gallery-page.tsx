@@ -1,7 +1,8 @@
 // The living gallery (scripts/ui-gallery.mjs bundles this; it never ships): every component in
 // src/webview/ui × variant × size × state, drawn by the real components and components.css.
 // Hover, active and focus are forced on elements marked data-force by the script (CDP).
-import { render, type ComponentChildren } from 'preact';
+import { type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
 import { Icon } from '../src/webview/common';
 import {
   ChipButton,
@@ -50,11 +51,11 @@ const STATES = ['rest', 'hover', 'active', 'focus', 'pressed', 'disabled', 'load
 type State = (typeof STATES)[number];
 const force = (s: State) => (s === 'hover' || s === 'active' ? { 'data-force': s } : s === 'focus' ? { 'data-force': 'focus-visible' } : {});
 
-function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: ComponentChildren }) {
+function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
   return (
-    <section class="g-section" id={id}>
-      <h2 class="g-h">
-        {title} {note && <span class="g-note">{note}</span>}
+    <section className="g-section" id={id}>
+      <h2 className="g-h">
+        {title} {note && <span className="g-note">{note}</span>}
       </h2>
       {children}
     </section>
@@ -62,21 +63,21 @@ function Section({ id, title, note, children }: { id: string; title: string; not
 }
 
 /** A grid: labelled rows, one column per state. */
-function Matrix({ cols, rows }: { cols: string[]; rows: [string, ComponentChildren[]][] }) {
+function Matrix({ cols, rows }: { cols: string[]; rows: [string, ReactNode[]][] }) {
   return (
-    <div class="g-matrix" style={{ gridTemplateColumns: `140px repeat(${cols.length}, minmax(0, 1fr))` }}>
+    <div className="g-matrix" style={{ gridTemplateColumns: `140px repeat(${cols.length}, minmax(0, 1fr))` }}>
       <span />
       {cols.map((c) => (
-        <span key={c} class="g-col">
+        <span key={c} className="g-col">
           {c}
         </span>
       ))}
       {rows.map(([label, cells]) => [
-        <span key={label} class="g-row">
+        <span key={label} className="g-row">
           {label}
         </span>,
         ...cells.map((c, i) => (
-          <div key={`${label}${i}`} class="g-cell">
+          <div key={`${label}${i}`} className="g-cell">
             {c}
           </div>
         )),
@@ -90,7 +91,7 @@ const SIZES: Size[] = ['sm', 'md', 'lg', 'touch'];
 
 function buttonState(v: Variant, s: State, size: Size = 'md') {
   // Pressed is a toggle's "on": only quiet and secondary buttons toggle.
-  if (s === 'pressed' && v !== 'secondary' && v !== 'quiet') return <span class="g-note">n/a</span>;
+  if (s === 'pressed' && v !== 'secondary' && v !== 'quiet') return <span className="g-note">n/a</span>;
   const label = v === 'danger' || v === 'quiet-danger' ? 'Delete' : v === 'link' ? 'Open diff' : v === 'text' ? 'Fix formatCents' : v === 'brand' ? 'Send' : v === 'primary' ? 'Allow once' : 'Deny';
   return (
     <Button variant={v} size={size} {...force(s)} aria-pressed={s === 'pressed' ? 'true' : undefined} disabled={s === 'disabled'} loading={s === 'loading'}>
@@ -101,10 +102,10 @@ function buttonState(v: Variant, s: State, size: Size = 'md') {
 
 function Gallery() {
   return (
-    <main class="g">
-      <header class="g-top">
+    <main className="g">
+      <header className="g-top">
         <h1>FriedLiver components</h1>
-        <span class="g-note">COMPONENTS.md · tokens.css · components.css · src/webview/ui — theme: {document.body.dataset.themeName}</span>
+        <span className="g-note">COMPONENTS.md · tokens.css · components.css · src/webview/ui — theme: {document.body.dataset.themeName}</span>
       </header>
 
       <Section id="button" title="Button" note="md 26 · r5 · one primary per surface">
@@ -155,7 +156,7 @@ function Gallery() {
                 <HoldButton onConfirm={noop} data-force="hover">
                   Force push
                 </HoldButton>,
-                <button type="button" class="fl-btn fl-btn--danger fl-btn--hold g-mid" data-holding="">
+                <button type="button" className="fl-btn fl-btn--danger fl-btn--hold g-mid" data-holding="">
                   Holding…
                 </button>,
                 <HoldButton onConfirm={noop} disabled>
@@ -236,12 +237,12 @@ function Gallery() {
             ],
           ]}
         />
-        <div class="g-line">
+        <div className="g-line">
           Counts: <Count n={3} /> <Count n={12} /> <Count n="99+" /> <Count n={4} loud label="4 waiting" />
-          <span class="g-note">File refs:</span>
+          <span className="g-note">File refs:</span>
           <FileRef path="src/webview/format.ts" onOpen={noop} />
           <FileRef path="test/format.test.ts" onOpen={noop} />
-          <span class="g-note">Chips with ×:</span>
+          <span className="g-note">Chips with ×:</span>
           <ChipButton icon="pipe" onPress={noop} onRemove={noop} removeLabel="Stop the pipe">
             pipes to Review each search change
           </ChipButton>
@@ -252,7 +253,7 @@ function Gallery() {
       </Section>
 
       <Section id="seg" title="Segmented control · Toggle · Checkbox · Radio row" note="track r6 / segment r4 · toggle 32×18">
-        <div class="g-line">
+        <div className="g-line">
           <Segmented
             label="View"
             value="board"
@@ -341,13 +342,13 @@ function Gallery() {
             ],
           ]}
         />
-        <div class="g-radios">
+        <div className="g-radios">
           <ChoiceRow selected label="Redis" desc="Shared across instances" kbd="1" onPick={noop} />
           <ChoiceRow selected={false} label="SQLite" desc="One file" kbd="2" onPick={noop} />
           <ChoiceRow multi selected label="Lint" kbd="3" onPick={noop} />
           <ChoiceRow multi selected={false} label="Type-check" kbd="4" onPick={noop} />
         </div>
-        <div class="g-radios">
+        <div className="g-radios">
           <RadioRow name="g" checked onChange={noop} label="Redis" desc="Shared across instances" />
           <span data-force="hover" data-force-target=".fl-radio">
             <RadioRow name="g" checked={false} onChange={noop} label="SQLite" desc="One file" />
@@ -376,22 +377,22 @@ function Gallery() {
             [
               'select',
               [
-                <button type="button" class="fl-select">
+                <button type="button" className="fl-select">
                   {selectTrigger('Opus 5.5')}
                 </button>,
-                <button type="button" class="fl-select" data-force="hover">
+                <button type="button" className="fl-select" data-force="hover">
                   {selectTrigger('Opus 5.5')}
                 </button>,
-                <button type="button" class="fl-select" aria-expanded="true">
+                <button type="button" className="fl-select" aria-expanded="true">
                   {selectTrigger('Opus 5.5')}
                 </button>,
-                <button type="button" class="fl-select">
+                <button type="button" className="fl-select">
                   {selectTrigger('')}
                 </button>,
-                <button type="button" class="fl-select" disabled>
+                <button type="button" className="fl-select" disabled>
                   {selectTrigger('High')}
                 </button>,
-                <button type="button" class="fl-select fl-select--sm">
+                <button type="button" className="fl-select fl-select--sm">
                   {selectTrigger('Default')}
                 </button>,
                 <span />,
@@ -399,7 +400,7 @@ function Gallery() {
             ],
           ]}
         />
-        <div class="g-cols3">
+        <div className="g-cols3">
           <Search label="Search" value="" onInput={noop} placeholder="Search tasks, agents, branches" />
           <Search label="Search" value="formatCents" onInput={noop} />
           <Field label="Branch" help="Created from main">
@@ -414,11 +415,11 @@ function Gallery() {
       </Section>
 
       <Section id="menu" title="Menu · Popover · Tooltip" note="glass r8 · elevation 3 · rows inset 4, r4">
-        <div class="g-line g-top-align">
-          <div class="fl-menu g-static" role="menu" aria-label="More">
+        <div className="g-line g-top-align">
+          <div className="fl-menu g-static" role="menu" aria-label="More">
             <MenuItem icon="open" label="Open chat" onSelect={noop} />
             <MenuItem icon="diff" label="View changes" kbd="⌘D" onSelect={noop} />
-            <div data-force="hover" data-force-target=".fl-menu__item" class="g-contents">
+            <div data-force="hover" data-force-target=".fl-menu__item" className="g-contents">
               <MenuItem icon="ask" label="Ask another agent…" onSelect={noop} />
             </div>
             <MenuItem icon="merge" label="Merge" disabled onSelect={noop} />
@@ -428,7 +429,7 @@ function Gallery() {
             <MenuSep />
             <MenuItem icon="trash" label="Delete chat" tone="error" onSelect={noop} />
           </div>
-          <div class="fl-menu g-static" role="menu" aria-label="Scope">
+          <div className="fl-menu g-static" role="menu" aria-label="Scope">
             <MenuTitle end={<Kbd>Tab</Kbd>}>Allow</MenuTitle>
             <MenuItem label="Once" desc="Just this run" checked onSelect={noop} kbd="1" />
             <MenuItem label="For this chat" desc="npm test until the chat ends" checked={false} kbd="2" onSelect={noop} />
@@ -436,33 +437,33 @@ function Gallery() {
             <MenuSep />
             <MenuItem label="Manage permissions…" onSelect={noop} />
           </div>
-          <div class="fl-menu g-static" role="menu" aria-label="Slash">
-            <input class="fl-menu__filter" placeholder="Filter commands…" />
+          <div className="fl-menu g-static" role="menu" aria-label="Slash">
+            <input className="fl-menu__filter" placeholder="Filter commands…" />
             <MenuTitle>Context</MenuTitle>
             <MenuItem icon="attach" label="Attach file" onSelect={noop} />
             <MenuItem icon="model" label="Switch model" end="Opus 5.5" onSelect={noop} />
-            <div class="fl-menu__empty">No other commands</div>
+            <div className="fl-menu__empty">No other commands</div>
           </div>
-          <div class="g-stack">
-            <span class="fl-tip g-static">Copy reply</span>
-            <span class="fl-tip g-static">
+          <div className="g-stack">
+            <span className="fl-tip g-static">Copy reply</span>
+            <span className="fl-tip g-static">
               Send <Kbd>⏎</Kbd>
             </span>
-            <span class="fl-tip g-static">Waiting for you: a command and an edit in Fix formatCents</span>
+            <span className="fl-tip g-static">Waiting for you: a command and an edit in Fix formatCents</span>
           </div>
         </div>
       </Section>
 
       <Section id="toast" title="Toast · Banner" note="toast: glass r8, elevation 3 · banner: inline r8, tone 8%">
-        <div class="g-line g-top-align">
-          <div class="g-stack">
+        <div className="g-line g-top-align">
+          <div className="g-stack">
             <Toast tone="success" title="Merged claude/format-cents" text="2 files into main" onClose={noop} />
             <Toast tone="info" title="Codex finished" text="Add CSV export to the reports page" action={{ label: 'Open', run: noop }} onClose={noop} />
-            <div class="g-paused">
+            <div className="g-paused">
               <Toast tone="error" title="Claude's sign-in expired" text="Sign in again to keep working" action={{ label: 'Sign in', run: noop }} seconds={8} onClose={noop} />
             </div>
           </div>
-          <div class="g-stack g-grow">
+          <div className="g-stack g-grow">
             <Banner>Ultracode is on for this chat.</Banner>
             <Banner tone="info" actions={<Button size="sm">Open map</Button>}>
               3 subagents are running.
@@ -487,7 +488,7 @@ function Gallery() {
       </Section>
 
       <Section id="card" title="Card" note="r8 · 12 padding · inline / flat / raised · focus ring in the decision colour">
-        <div class="g-cols3">
+        <div className="g-cols3">
           {(
             [
               ['inline', {}],
@@ -503,7 +504,7 @@ function Gallery() {
           ).map(([name, p]) => (
             <Card {...p}>
               <CardHead icon="diff" title={`Changed 2 files · ${name}`} meta="3m" />
-              <div class="fl-card__body">
+              <div className="fl-card__body">
                 <Pill icon="file">format.ts</Pill> <Pill icon="file">format.test.ts</Pill>
               </div>
               <CardFoot>
@@ -520,28 +521,28 @@ function Gallery() {
       </Section>
 
       <Section id="dialog" title="Dialog · Sheet" note="glass, elevation 4, over the 75% overlay · sheet r12 top">
-        <div class="g-overlay">
-          <div class="fl-dialog g-static" role="dialog" aria-label="Discard changes">
-            <div class="fl-dialog__head">
+        <div className="g-overlay">
+          <div className="fl-dialog g-static" role="dialog" aria-label="Discard changes">
+            <div className="fl-dialog__head">
               <div>
-                <h2 class="fl-dialog__title">Discard this chat's changes?</h2>
-                <div class="fl-dialog__sub">2 files go back to how they were before the turn.</div>
+                <h2 className="fl-dialog__title">Discard this chat's changes?</h2>
+                <div className="fl-dialog__sub">2 files go back to how they were before the turn.</div>
               </div>
               <IconButton icon="close" label="Close" size="sm" muted />
             </div>
             <div>Your own edits since then stay.</div>
-            <div class="fl-dialog__foot">
+            <div className="fl-dialog__foot">
               <Button variant="quiet" data-force="focus-visible">
                 Cancel
               </Button>
               <Button variant="danger">Discard</Button>
             </div>
           </div>
-          <div class="fl-sheet g-static g-sheet" role="dialog" aria-label="Details">
-            <span class="fl-sheet__handle" />
+          <div className="fl-sheet g-static g-sheet" role="dialog" aria-label="Details">
+            <span className="fl-sheet__handle" />
             <CardHead icon="terminal" title="Run npm test" meta="waiting 7m" />
-            <div class="fl-code">$ npm test</div>
-            <div class="g-line">
+            <div className="fl-code">$ npm test</div>
+            <div className="g-line">
               <Button variant="primary" size="touch" kbd="⏎">
                 Allow once
               </Button>
@@ -554,21 +555,21 @@ function Gallery() {
       </Section>
 
       <Section id="tabs" title="Tabs · List row · Tree row · Table" note="tabs r5 26 · rows r4 26">
-        <div class="fl-tabs" role="tablist" aria-label="Chats">
+        <div className="fl-tabs" role="tablist" aria-label="Chats">
           <Tab selected onSelect={noop} onClose={noop}>
             <AgentMark agent="claude" />
-            <span class="fl-tab__label">Fix formatCents for negative amounts</span>
-            <span class="fl-dot" data-state="needs-you" />
+            <span className="fl-tab__label">Fix formatCents for negative amounts</span>
+            <span className="fl-dot" data-state="needs-you" />
           </Tab>
           <Tab selected={false} onSelect={noop} onClose={noop}>
             <AgentMark agent="codex" />
-            <span class="fl-tab__label">Add CSV export</span>
-            <span class="fl-dot" data-state="working" data-still="" />
+            <span className="fl-tab__label">Add CSV export</span>
+            <span className="fl-dot" data-state="working" data-still="" />
           </Tab>
-          <span data-force="hover" data-force-target=".fl-tab" class="g-contents">
+          <span data-force="hover" data-force-target=".fl-tab" className="g-contents">
             <Tab selected={false} onSelect={noop} onClose={noop}>
               <AgentMark agent="gemini" />
-              <span class="fl-tab__label">Speed up the search query (hover)</span>
+              <span className="fl-tab__label">Speed up the search query (hover)</span>
             </Tab>
           </span>
         </div>
@@ -583,8 +584,8 @@ function Gallery() {
             { value: 'c', label: 'Speed up the search query' },
           ]}
         />
-        <div class="g-cols3">
-          <div class="g-stack">
+        <div className="g-cols3">
+          <div className="g-stack">
             <Row icon="file" meta="4m" onPress={noop}>
               Edit src/format.ts
             </Row>
@@ -602,7 +603,7 @@ function Gallery() {
               </Row>
             </span>
           </div>
-          <div class="g-stack">
+          <div className="g-stack">
             <Row expanded onPress={noop} icon="list" level={1}>
               src
             </Row>
@@ -619,8 +620,8 @@ function Gallery() {
               host
             </Row>
           </div>
-          <div class="fl-table-frame">
-            <table class="fl-table">
+          <div className="fl-table-frame">
+            <table className="fl-table">
               <thead>
                 <tr>
                   <th>Rule</th>
@@ -655,27 +656,27 @@ function Gallery() {
       </Section>
 
       <Section id="code" title="Code block · IN/OUT · Diff" note="code tone, r4, no border · tool body .5px r5">
-        <div class="g-cols3">
-          <pre class="fl-code">
+        <div className="g-cols3">
+          <pre className="fl-code">
             {"export const MODE_NAMES = { ask: 'Manual', plan: 'Plan' };\nconsole.log(MODE_NAMES.ask);"}
-            <div class="fl-code__tools g-show">
+            <div className="fl-code__tools g-show">
               <IconButton icon="copy" label="Copy" size="sm" muted />
             </div>
           </pre>
-          <div class="fl-io">
-            <span class="fl-io__label">IN</span>
-            <span class="fl-io__body">{'python3 - << EOF\nprint("hello")\nEOF'}</span>
-            <span class="fl-io__label">OUT</span>
-            <span class="fl-io__body" data-out="">
+          <div className="fl-io">
+            <span className="fl-io__label">IN</span>
+            <span className="fl-io__body">{'python3 - << EOF\nprint("hello")\nEOF'}</span>
+            <span className="fl-io__label">OUT</span>
+            <span className="fl-io__body" data-out="">
               Tests 5 passed (5)
             </span>
           </div>
           <div>
-            <div class="fl-diff-stat">
+            <div className="fl-diff-stat">
               src/format.ts <span data-kind="add">+3</span>
               <span data-kind="del">−1</span>
             </div>
-            <div class="fl-diff">
+            <div className="fl-diff">
               {(
                 [
                   ['12', ' ', 'export function formatCents(cents: number) {'],
@@ -685,9 +686,9 @@ function Gallery() {
                   ['15', ' ', '}'],
                 ] as const
               ).map(([n, sign, text, kind]) => (
-                <div class="fl-diff__line" data-kind={kind}>
-                  <span class="fl-diff__no">{n}</span>
-                  <span class="fl-diff__sign">{sign}</span>
+                <div className="fl-diff__line" data-kind={kind}>
+                  <span className="fl-diff__no">{n}</span>
+                  <span className="fl-diff__sign">{sign}</span>
                   <span>{text}</span>
                 </div>
               ))}
@@ -697,7 +698,7 @@ function Gallery() {
       </Section>
 
       <Section id="small" title="Avatar · Agent mark · Status dot · Progress · Spinner · Countdown · Kbd · Divider" note="avatar radius = size ÷ 4">
-        <div class="g-line">
+        <div className="g-line">
           {(['claude', 'codex', 'gemini', 'demo'] as const).map((a) => (
             <>
               <Avatar agent={a} size="sm" />
@@ -709,26 +710,26 @@ function Gallery() {
           <AgentMark agent="other" />
           <Divider vertical />
           {['idle', 'working', 'needs-you', 'done', 'error'].map((s) => (
-            <span class="g-chip">
-              <span class="fl-dot" data-state={s} data-still="" /> {s}
+            <span className="g-chip">
+              <span className="fl-dot" data-state={s} data-still="" /> {s}
             </span>
           ))}
-          <span class="g-chip">
-            <span class="fl-dot fl-dot--sm" data-state="working" data-still="" /> sm
+          <span className="g-chip">
+            <span className="fl-dot fl-dot--sm" data-state="working" data-still="" /> sm
           </span>
-          <span class="g-chip">
-            <span class="fl-dot" data-ring="" /> elsewhere
+          <span className="g-chip">
+            <span className="fl-dot" data-ring="" /> elsewhere
           </span>
         </div>
-        <div class="g-cols3">
-          <div class="g-stack">
+        <div className="g-cols3">
+          <div className="g-stack">
             <Progress value={2} max={5} label="Plan" />
             <Progress label="Loading" />
-            <div class="g-paused">
+            <div className="g-paused">
               <Countdown seconds={6} label="Auto-allows in 6s" />
             </div>
           </div>
-          <div class="g-line">
+          <div className="g-line">
             <Spinner size="sm" /> <Spinner /> <Spinner size="lg" />
             <Divider vertical />
             <Kbd>⌘</Kbd>
@@ -748,7 +749,7 @@ function Gallery() {
       </Section>
 
       <Section id="empty" title="Empty state">
-        <div class="g-cols3">
+        <div className="g-cols3">
           <Empty icon="tasks" title="No chats yet" actions={<Button variant="primary">New chat</Button>}>
             Start one per agent, or describe a task above.
           </Empty>
@@ -758,7 +759,7 @@ function Gallery() {
       </Section>
 
       <Section id="composer" title="Composer (frozen reference)" note="owner-approved: the + / icon buttons, pills, mode button, send and mic define the system">
-        <div class="g-cols2">
+        <div className="g-cols2">
           <ComposerReplica />
           <div data-force="focus-within" data-force-target=".composer">
             <ComposerReplica focused />
@@ -771,11 +772,11 @@ function Gallery() {
 
 function SplitDemo({ force: f, open, disabled }: { force?: string; open?: boolean; disabled?: boolean }) {
   return (
-    <span class="fl-split">
-      <button type="button" class="fl-btn fl-btn--primary" data-force={f} disabled={disabled}>
-        Allow once <kbd class="fl-kbd fl-kbd--inline">⏎</kbd>
+    <span className="fl-split">
+      <button type="button" className="fl-btn fl-btn--primary" data-force={f} disabled={disabled}>
+        Allow once <kbd className="fl-kbd fl-kbd--inline">⏎</kbd>
       </button>
-      <button type="button" class="fl-btn fl-btn--primary fl-btn--icon" aria-expanded={open ? 'true' : undefined} disabled={disabled} aria-label="Scope">
+      <button type="button" className="fl-btn fl-btn--primary fl-btn--icon" aria-expanded={open ? 'true' : undefined} disabled={disabled} aria-label="Scope">
         <Icon name="chevronDown" />
       </button>
     </span>
@@ -785,46 +786,46 @@ function SplitDemo({ force: f, open, disabled }: { force?: string; open?: boolea
 /** The composer's markup as chat.tsx draws it (cc-* classes), idle and focused. */
 function ComposerReplica({ focused }: { focused?: boolean }) {
   return (
-    <div class="composer" data-mode="ask">
-      <div class="cc-chips">
+    <div className="composer" data-mode="ask">
+      <div className="cc-chips">
         {['1356×958', '3420×2224'].map((m) => (
-          <span class="cc-chip">
-            <span class="cc-chip-name">image.png</span>
-            <span class="cc-chip-meta">{m}</span>
-            <button type="button" class="cc-chip-remove" aria-label="Remove">
+          <span className="cc-chip">
+            <span className="cc-chip-name">image.png</span>
+            <span className="cc-chip-meta">{m}</span>
+            <button type="button" className="cc-chip-remove" aria-label="Remove">
               <Icon name="close" size={12} />
             </button>
           </span>
         ))}
       </div>
-      <div class="cc-input">
+      <div className="cc-input">
         <textarea rows={1} placeholder="Message…" value={focused ? 'Make the gallery cover every state.' : ''} data-force={focused ? 'focus' : undefined} />
-        <button type="button" class="cc-mic" aria-label="Dictate">
+        <button type="button" className="cc-mic" aria-label="Dictate">
           <Icon name="mic" />
         </button>
       </div>
-      <div class="composer-bar">
-        <button type="button" class="cc-icon-btn" aria-label="Attach">
+      <div className="composer-bar">
+        <button type="button" className="cc-icon-btn" aria-label="Attach">
           <Icon name="plus" size={20} />
         </button>
-        <button type="button" class="cc-icon-btn" aria-label="Commands">
+        <button type="button" className="cc-icon-btn" aria-label="Commands">
           <Icon name="slash" size={20} />
         </button>
-        <button type="button" class="cc-pill cc-agents">
-          <span class="fl-dot" data-state="working" data-still="" /> 14 agents
+        <button type="button" className="cc-pill cc-agents">
+          <span className="fl-dot" data-state="working" data-still="" /> 14 agents
         </button>
-        <button type="button" class="cc-pill cc-model">
-          <span class="cc-pill-text">Opus 5.5</span>
-          <span class="cc-pill-sub">Low</span>
+        <button type="button" className="cc-pill cc-model">
+          <span className="cc-pill-text">Opus 5.5</span>
+          <span className="cc-pill-sub">Low</span>
         </button>
-        <span class="spacer" />
-        <button type="button" class="cc-mode">
-          <span class="cc-icon-box">
+        <span className="spacer" />
+        <button type="button" className="cc-mode">
+          <span className="cc-icon-box">
             <Icon name="hand" />
           </span>
           Manual
         </button>
-        <button type="button" class="primary send-btn" aria-label="Send">
+        <button type="button" className="primary send-btn" aria-label="Send">
           <Icon name="up" size={20} />
         </button>
       </div>
@@ -832,4 +833,4 @@ function ComposerReplica({ focused }: { focused?: boolean }) {
   );
 }
 
-render(<Gallery />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<Gallery />);

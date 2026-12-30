@@ -3,8 +3,8 @@
 // working and what got done today, and your agents and recent folders, are calm white cards (owner, 2026-12-14:
 // "less things, more clean"). First run (no
 // folders, no chats): the Ask box, "Connect an agent" and "Try the demo agent" instead of the lists.
-import { render } from 'preact';
-import { useRef, useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { useRef, useState } from 'react';
 import type { RecentFolder } from '../shared/messages';
 import type { AgentKey, ChatView } from '../shared/model';
 import { agentFace } from '../shared/model';
@@ -68,16 +68,16 @@ function Welcome() {
   const open = (c: ChatView) => send({ type: 'openChat', chatId: c.id });
 
   return (
-    <main class="welcome">
-      <header class="wl-hero">
-        <div class="wl-hello">
+    <main className="welcome">
+      <header className="wl-hero">
+        <div className="wl-hello">
           <Eyebrow>
-            <BrandMark size={16} class="wl-mark" /> FriedLiver
+            <BrandMark size={16} className="wl-mark" /> FriedLiver
           </Eyebrow>
           <Mega>{greeting(new Date(now)).toLowerCase()}</Mega>
           <p>{sum.sentence}</p>
         </div>
-        <span class="wl-grow" />
+        <span className="wl-grow" />
         <Button variant="quiet" icon="folder" onClick={() => send({ type: 'openFolder' })}>
           Open folder
         </Button>
@@ -91,7 +91,7 @@ function Welcome() {
         )}
       </header>
 
-      <div class="wl-ask-row">
+      <div className="wl-ask-row">
         <AskBox hero value={text} onInput={setText} onSubmit={start} label="Describe a task" placeholder={`What do you want to build or change? ${agentFace(agent).name} will start on it.`}>
           <Button variant="primary" kbd="⏎" disabled={!text.trim()} onClick={start}>
             Start
@@ -99,9 +99,9 @@ function Welcome() {
         </AskBox>
       </div>
       {needFolder && (
-        <div class="wl-blocked" role="alert" data-need-folder="">
+        <div className="wl-blocked" role="alert" data-need-folder="">
           <Icon name="folder" />
-          <span class="wl-two">
+          <span className="wl-two">
             <b>Open a folder first</b>
             <span>Agents work inside the folder you open. Your task starts there once it is open.</span>
           </span>
@@ -111,9 +111,9 @@ function Welcome() {
         </div>
       )}
       {blocked && !ready.ok && (
-        <div class="wl-blocked" role="alert" data-blocked="">
+        <div className="wl-blocked" role="alert" data-blocked="">
           <Icon name="info" />
-          <span class="wl-two">
+          <span className="wl-two">
             <b>{ready.title}</b>
             <span>{ready.detail}</span>
           </span>
@@ -127,15 +127,15 @@ function Welcome() {
       )}
 
       {firstRun ? (
-        <div class="wl-blocks wl-first">
+        <div className="wl-blocks wl-first">
           <Block tone="calm" label="Connect an agent" eyebrow="Start here" meta={`${two(roster.agents.filter(isVendor).length)} agents`} title="connect an agent">
-            <div class="wl-agents">
+            <div className="wl-agents">
               {roster.agents.filter(isVendor).map((a) => {
                 const s = connectStatus(roster.signIn[a]);
                 return (
                   <BlockItem key={a}>
                     <Avatar agent={a} size="lg" />
-                    <span class="wl-two">
+                    <span className="wl-two">
                       <b>{agentFace(a).name}</b>
                       <span>{s.words}</span>
                     </span>
@@ -150,23 +150,23 @@ function Welcome() {
                 );
               })}
             </div>
-            <section aria-label="Try the demo agent" class="wl-demo">
+            <section aria-label="Try the demo agent" className="wl-demo">
               <Button variant="quiet" icon="play" onClick={() => send({ type: 'createTask', agent: 'demo', prompt: 'Show me what you can do', worktree: false })}>
                 Try the demo agent
               </Button>
-              <p class="wl-empty">It runs on this machine with no account, so you can see a chat, a request and a review before you sign in.</p>
+              <p className="wl-empty">It runs on this machine with no account, so you can see a chat, a request and a review before you sign in.</p>
             </section>
             <Button variant="link" muted onClick={() => send({ type: 'openAccounts' })}>
               Agents &amp; Accounts
             </Button>
           </Block>
           <Block tone="calm" label="What happens next" eyebrow="How it goes" meta={`${two(NEXT_STEPS.length)} steps`} title="what happens next">
-            <ol class="wl-steps">
+            <ol className="wl-steps">
               {NEXT_STEPS.map((step) => (
                 <li key={step.title}>
                   <BlockItem>
                     <Icon name={step.icon} />
-                    <span class="wl-two">
+                    <span className="wl-two">
                       <b>{step.title}</b>
                       <span>{step.text}</span>
                     </span>
@@ -177,13 +177,13 @@ function Welcome() {
           </Block>
         </div>
       ) : (
-        <div class="wl-blocks">
+        <div className="wl-blocks">
           <Block tone="needs" label="Needs you" eyebrow="Needs you" meta={`${two(sum.needs.length)} waiting`} title="your call">
             {sum.needs.length ? (
               sum.needs.slice(0, 4).map((c) => (
                 <BlockItem key={c.id}>
                   <Avatar agent={c.agent} />
-                  <span class="wl-two">
+                  <span className="wl-two">
                     <b>{c.title}</b>
                     <span>
                       {cardLine(state, c).text} · {ago(c.lastActivity, now)}
@@ -205,11 +205,11 @@ function Welcome() {
                 return (
                   <BlockItem key={c.id} label={c.title} onPress={() => open(c)}>
                     <Avatar agent={c.agent} working />
-                    <span class="wl-two">
+                    <span className="wl-two">
                       <b>{c.title}</b>
                       <span>{p?.currentText ? `${p.currentText} · step ${p.current} of about ${p.steps.length}` : cardLine(state, c).text}</span>
                       {p && (
-                        <span class="wl-bar">
+                        <span className="wl-bar">
                           <Progress value={p.done} max={p.steps.length} label={`${p.done} of ${p.steps.length} steps`} />
                         </span>
                       )}
@@ -226,9 +226,9 @@ function Welcome() {
                 {sum.done.slice(0, 3).map((c) => (
                   <BlockItem key={c.id} slim label={c.title} onPress={() => open(c)}>
                     <Dot state="done" still />
-                    <span class="wl-name">{c.title}</span> <span class="wl-sub">{agentFace(c.agent).name}</span>
-                    <span class="wl-grow" />
-                    <span class="wl-meta">{new Date(c.lastActivity).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                    <span className="wl-name">{c.title}</span> <span className="wl-sub">{agentFace(c.agent).name}</span>
+                    <span className="wl-grow" />
+                    <span className="wl-meta">{new Date(c.lastActivity).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
                   </BlockItem>
                 ))}
                 {sum.done.length > 3 && <BlockNote>and {sum.done.length - 3} more</BlockNote>}
@@ -236,7 +236,7 @@ function Welcome() {
             )}
           </Block>
           <Block tone="calm" label="Agents" eyebrow="Agents" meta={`${two(roster.agents.length)} here`} title="the team">
-            <div class="wl-agents">
+            <div className="wl-agents">
               {roster.agents.map((a) => {
                 const mine = chats.filter((c) => c.agent === a);
                 const working = mine.filter((c) => c.busy).length;
@@ -246,15 +246,15 @@ function Welcome() {
                 return (
                   <BlockItem key={a} label={`${agentFace(a).name}: ${words}${missing ? '. Install' : ''}`} onPress={() => send({ type: 'openAccounts', agent: a })}>
                     <Avatar agent={a} working={working > 0} />
-                    <span class="wl-two">
+                    <span className="wl-two">
                       <b>{agentFace(a).name}</b>
                       <span data-not-installed={missing ? '' : undefined}>{words}</span>
                     </span>
                     {missing && (
                       // The whole row opens Agents & Accounts, where it installs: said as its action.
                       <>
-                        <span class="wl-grow" />
-                        <span class="fl-pill" data-install="">
+                        <span className="wl-grow" />
+                        <span className="fl-pill" data-install="">
                           Install
                         </span>
                       </>
@@ -268,11 +268,11 @@ function Welcome() {
               recent.slice(0, 5).map((r, i) => (
                 <BlockItem key={r.path} slim title={r.path} label={r.name} onPress={() => send({ type: 'openRecent', index: i })}>
                   <Icon name="folder" />
-                  <span class="wl-name">{r.name}</span> <span class="wl-sub">{r.path}</span>
+                  <span className="wl-name">{r.name}</span> <span className="wl-sub">{r.path}</span>
                   {r.current && (
                     <>
-                      <span class="wl-grow" />
-                      <span class="wl-meta">this window</span>
+                      <span className="wl-grow" />
+                      <span className="wl-meta">this window</span>
                     </>
                   )}
                 </BlockItem>
@@ -283,11 +283,11 @@ function Welcome() {
           </Block>
         </div>
       )}
-      <p class="wl-keys">
+      <p className="wl-keys">
         <Keycaps keys="⇧⌘A" /> opens a chat in the editor · <Keycaps keys="⇧⌘P" /> runs any command
       </p>
     </main>
   );
 }
 
-render(<Welcome />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<Welcome />);

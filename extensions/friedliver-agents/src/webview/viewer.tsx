@@ -1,6 +1,6 @@
 // One image viewer for every surface: a chat's step thumbnails and its Images strip, and the Images view.
 // It opens on the image clicked with the whole set around it: arrows, a filmstrip, a counter, zoom and pan.
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SOURCE_LABEL, isOutside, type GalleryImage } from '../shared/gallery';
 import type { AgentKey, AppState } from '../shared/model';
 import { humanTitle } from '../shared/stepImages';
@@ -136,29 +136,29 @@ export function Viewer({ images, start, state, now, chatOf, onClose }: Props) {
   const nat = natural();
   const imgStyle = zoom && nat ? { width: `${nat.w * zoom.s}px`, height: `${nat.h * zoom.s}px`, transform: `translate(calc(-50% + ${zoom.x}px), calc(-50% + ${zoom.y}px))` } : undefined;
   return (
-    <div class="gallery-overlay viewer" onClick={(e) => e.target === e.currentTarget && onClose(img.key)}>
-      <div class="gallery-preview" ref={box} role="dialog" aria-modal="true" aria-label={`${img.title}, ${at + 1} of ${images.length}`} tabIndex={-1}>
-        <header class="preview-head">
-          <span class="viewer-count" aria-live="polite">
+    <div className="gallery-overlay viewer" onClick={(e) => e.target === e.currentTarget && onClose(img.key)}>
+      <div className="gallery-preview" ref={box} role="dialog" aria-modal="true" aria-label={`${img.title}, ${at + 1} of ${images.length}`} tabIndex={-1}>
+        <header className="preview-head">
+          <span className="viewer-count" aria-live="polite">
             {at + 1} / {images.length}
           </span>
-          <div class="preview-text">
-            <h2 class="preview-title">{img.title}</h2>
-            <div class="preview-meta">
+          <div className="preview-text">
+            <h2 className="preview-title">{img.title}</h2>
+            <div className="preview-meta">
               <span>{SOURCE_LABEL[img.source]}</span>
               {chat && (
-                <span class="gallery-chat">
+                <span className="gallery-chat">
                   <Glyph agent={chat.agent} size="sm" />
-                  <span class="gallery-chat-title">{chat.title}</span>
+                  <span className="gallery-chat-title">{chat.title}</span>
                 </span>
               )}
               <span>{ago(img.at, now)}</span>
             </div>
           </div>
-          <div class="preview-actions">
-            <span class="viewer-zoom" role="group" aria-label="Zoom">
+          <div className="preview-actions">
+            <span className="viewer-zoom" role="group" aria-label="Zoom">
               <IconButton icon="minus" label="Zoom out (−)" muted title="Zoom out (−)" disabled={!zoom} onClick={() => zoomBy('out')} />
-              <Button variant="quiet" size="sm" class="viewer-scale" title="Fit, or 100% (0, double-click)" onClick={() => zoomBy('toggle')}>
+              <Button variant="quiet" size="sm" className="viewer-scale" title="Fit, or 100% (0, double-click)" onClick={() => zoomBy('toggle')}>
                 {zoom ? `${Math.round(zoom.s * 100)}%` : 'Fit'}
               </Button>
               <IconButton icon="plus" label="Zoom in (+)" muted title="Zoom in (+)" onClick={() => zoomBy('in')} />
@@ -191,13 +191,13 @@ export function Viewer({ images, start, state, now, chatOf, onClose }: Props) {
             <IconButton icon="close" label="Close (Esc)" muted title="Close (Esc)" onClick={() => onClose(img.key)} />
           </div>
         </header>
-        <div class="preview-stage">
-          <IconButton round variant="secondary" size="lg" icon="back" class="preview-nav" data-dir="prev" label="Previous image (←)" title="Previous (←)" disabled={at === 0} onClick={() => go(at - 1)} />
+        <div className="preview-stage">
+          <IconButton round variant="secondary" size="lg" icon="back" className="preview-nav" data-dir="prev" label="Previous image (←)" title="Previous (←)" disabled={at === 0} onClick={() => go(at - 1)} />
           <div
-            class="viewer-canvas"
+            className="viewer-canvas"
             ref={canvas}
             data-zoomed={zoom ? '' : undefined}
-            onDblClick={() => zoomBy('toggle')}
+            onDoubleClick={() => zoomBy('toggle')}
             onPointerDown={(e) => {
               if (!zoom) return;
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -212,7 +212,7 @@ export function Viewer({ images, start, state, now, chatOf, onClose }: Props) {
           >
             {src ? (
               <img
-                class="preview-img"
+                className="preview-img"
                 src={src}
                 alt={img.title}
                 draggable={false}
@@ -220,13 +220,13 @@ export function Viewer({ images, start, state, now, chatOf, onClose }: Props) {
                 style={imgStyle}
               />
             ) : (
-              <div class="preview-none">{src === null ? `${img.path ? humanTitle(img.path) : img.title} can’t be shown here. Open it in the editor.` : ''}</div>
+              <div className="preview-none">{src === null ? `${img.path ? humanTitle(img.path) : img.title} can’t be shown here. Open it in the editor.` : ''}</div>
             )}
           </div>
-          <IconButton round variant="secondary" size="lg" icon="forward" class="preview-nav" data-dir="next" label="Next image (→)" title="Next (→)" disabled={at === images.length - 1} onClick={() => go(at + 1)} />
+          <IconButton round variant="secondary" size="lg" icon="forward" className="preview-nav" data-dir="next" label="Next image (→)" title="Next (→)" disabled={at === images.length - 1} onClick={() => go(at + 1)} />
         </div>
         {images.length > 1 && (
-          <div class="viewer-strip" ref={strip} role="listbox" aria-label="Images" aria-orientation="horizontal">
+          <div className="viewer-strip" ref={strip} role="listbox" aria-label="Images" aria-orientation="horizontal">
             {images.map((im, i) => (
               <StripThumb key={im.key} img={im} state={state} current={i === at} onPick={() => go(i)} />
             ))}
@@ -245,8 +245,8 @@ function StripThumb({ img, state, current, onPick }: { img: GalleryImage; state:
   const near = useNearScreen(ref);
   const src = useSrc(img, state, 'imageThumb', near || current);
   return (
-    <button ref={ref} type="button" role="option" class="viewer-thumb" aria-selected={current} aria-label={img.title} title={img.title} onClick={onPick}>
-      {src ? <img src={src} alt="" draggable={false} /> : <span class="viewer-thumb-name">{(img.path?.split('.').pop() ?? 'img').toUpperCase()}</span>}
+    <button ref={ref} type="button" role="option" className="viewer-thumb" aria-selected={current} aria-label={img.title} title={img.title} onClick={onPick}>
+      {src ? <img src={src} alt="" draggable={false} /> : <span className="viewer-thumb-name">{(img.path?.split('.').pop() ?? 'img').toUpperCase()}</span>}
     </button>
   );
 }

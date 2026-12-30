@@ -1,12 +1,12 @@
 // The composer's bottom-row menus: Select a model, Modes, the / menu, and the
 // Agent map. Each opens above the composer (the map is a modal); Esc closes.
-import { Fragment, type ComponentChildren } from 'preact';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { memo, Fragment, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Attachment } from '../shared/messages';
 import { agentFace, type ChatView } from '../shared/model';
 import { APPROVAL_HINTS, APPROVAL_NAMES, agentOverride, choiceName, formatCost, formatTokens, modeClass, modeOption, optionGroups, planToggle, planning, savedLines, turnsLeft, usageLines, usagePercent, type ApprovalLevel, type SessionOption } from '../shared/session';
 import { FRIEDLIVER_COMMANDS, agentMissing, commandLabel, sameAgents, sameControls, shortDuration, slashMenu, subagents } from '../shared/view';
-import { Dot, Icon, memo, scrollBehavior, send, useNow, useRoster, type IconName } from './common';
+import { Dot, Icon, scrollBehavior, send, useNow, useRoster, type IconName } from './common';
 import { agentName, chatTip } from '../shared/names';
 import { Button, IconButton, Toggle } from './ui';
 
@@ -64,19 +64,19 @@ export function EffortRow({ chat, icon }: { chat: ChatView; icon?: boolean }) {
     const c = effort.choices[clamp(i)];
     if (c.value !== effort.current) send({ type: 'setOption', chatId: chat.id, optionId: effort.id, value: c.value });
   };
-  const fromPointer = (e: PointerEvent) => {
+  const fromPointer = (e: PointerEvent | React.PointerEvent) => {
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return clamp(Math.round(((e.clientX - box.left - 9) / Math.max(1, box.width - 18)) * (n - 1)));
   };
   const name = choiceName(effort, effort.choices[at].value);
   return (
-    <div class="cc-item cc-effort">
+    <div className="cc-item cc-effort">
       {icon && <Icon name="gauge" size={20} />}
-      <span class="cc-item-name">
-        Effort <span class="cc-item-value">({name})</span>
+      <span className="cc-item-name">
+        Effort <span className="cc-item-value">({name})</span>
       </span>
       <span
-        class="cc-slider"
+        className="cc-slider"
         role="slider"
         tabIndex={0}
         aria-label="Effort"
@@ -106,9 +106,9 @@ export function EffortRow({ chat, icon }: { chat: ChatView; icon?: boolean }) {
         }}
       >
         {effort.choices.map((c, i) => (
-          <span key={c.value} class="cc-notch" style={{ '--i': n > 1 ? i / (n - 1) : 0 }} title={c.name} />
+          <span key={c.value} className="cc-notch" style={{ '--i': n > 1 ? i / (n - 1) : 0 }} title={c.name} />
         ))}
-        <span class="cc-thumb" />
+        <span className="cc-thumb" />
       </span>
     </div>
   );
@@ -119,17 +119,17 @@ const TOGGLE_ICONS: Record<string, IconName> = { ultracode: 'rocket', fast: 'bol
 function ToggleRow({ chat, option, icon }: { chat: ChatView; option: SessionOption; icon?: boolean }) {
   const on = option.current === true;
   return (
-    <div class="cc-item cc-toggle-row">
+    <div className="cc-item cc-toggle-row">
       {icon && <Icon name={TOGGLE_ICONS[option.id] ?? 'model'} size={20} />}
-      <span class="cc-item-name" title={option.description}>
+      <span className="cc-item-name" title={option.description}>
         {option.name}
       </span>
-      <Toggle class="cc-toggle" checked={on} label={option.name} onChange={(value) => send({ type: 'setOption', chatId: chat.id, optionId: option.id, value })} />
+      <Toggle className="cc-toggle" checked={on} label={option.name} onChange={(value) => send({ type: 'setOption', chatId: chat.id, optionId: option.id, value })} />
     </div>
   );
 }
 
-const Divider = () => <div class="cc-divider" role="separator" />;
+const Divider = () => <div className="cc-divider" role="separator" />;
 
 /** Up/Down move through a menu's items; Esc closes. */
 function useMenuKeys(close: () => void) {
@@ -138,7 +138,7 @@ function useMenuKeys(close: () => void) {
   useLayoutEffect(() => {
     panel.current?.querySelector<HTMLElement>('input, [aria-checked="true"], [role^="menuitem"]')?.focus();
   }, []);
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent | React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -164,30 +164,30 @@ export function ModelMenu({ chat, close }: MenuProps) {
   const toggles = [...modelConfig, ...other].filter((o) => o.type === 'boolean');
   const missing = agentMissing(chat, useRoster().signIn[chat.agent]);
   return (
-    <div ref={panel} class="cc-menu cc-model-menu" role="menu" aria-label="Select a model" onKeyDown={onKeyDown}>
-      <div class="cc-menu-title">Select a model</div>
-      <div class="cc-menu-list">
+    <div ref={panel} className="cc-menu cc-model-menu" role="menu" aria-label="Select a model" onKeyDown={onKeyDown}>
+      <div className="cc-menu-title">Select a model</div>
+      <div className="cc-menu-list">
         {pick?.choices.map((c) => (
           <button
             key={c.value}
             role="menuitemradio"
             aria-checked={pick.current === c.value}
-            class="cc-item"
+            className="cc-item"
             onClick={() => {
               send({ type: 'setOption', chatId: chat.id, optionId: pick.id, value: c.value });
               close();
             }}
           >
-            <span class="cc-item-text">
-              <span class="cc-item-name">{c.name}</span>
-              {c.description && <span class="cc-item-desc">{c.description}</span>}
+            <span className="cc-item-text">
+              <span className="cc-item-name">{c.name}</span>
+              {c.description && <span className="cc-item-desc">{c.description}</span>}
             </span>
             {pick.current === c.value && <Icon name="check" size={16} />}
           </button>
         ))}
         {!pick &&
           (missing ? (
-            <div class="cc-empty cc-missing">
+            <div className="cc-empty cc-missing">
               <span>{agentName(chat.agent)}: Not installed</span>
               <Button
                 variant="quiet"
@@ -201,7 +201,7 @@ export function ModelMenu({ chat, close }: MenuProps) {
               </Button>
             </div>
           ) : (
-            <div class="cc-empty">{chat.session?.live ? `${agentName(chat.agent)} offers no model choice` : `${agentName(chat.agent)} is starting…`}</div>
+            <div className="cc-empty">{chat.session?.live ? `${agentName(chat.agent)} offers no model choice` : `${agentName(chat.agent)} is starting…`}</div>
           ))}
       </div>
       <Divider />
@@ -237,24 +237,24 @@ export function ModesMenu({ chat, close }: MenuProps) {
   const { modelConfig, other } = optionGroups(chat.session);
   const toggles = [...modelConfig, ...other].filter((o) => o.type === 'boolean');
   return (
-    <div ref={panel} class="cc-menu cc-modes-menu" role="menu" aria-label="Modes" onKeyDown={onKeyDown}>
-      <div class="cc-menu-title">
+    <div ref={panel} className="cc-menu cc-modes-menu" role="menu" aria-label="Modes" onKeyDown={onKeyDown}>
+      <div className="cc-menu-title">
         Chat mode
-        <span class="cc-keys" aria-label="Shift+Tab to switch">
+        <span className="cc-keys" aria-label="Shift+Tab to switch">
           <kbd>⇧</kbd> + <kbd>tab</kbd> to switch
         </span>
       </div>
       {modes.map((m) => (
-        <button key={m} role="menuitemradio" aria-checked={now === m} class="cc-item" title={m === 'plan' ? undefined : APPROVAL_HINTS[m]} onClick={() => pick(m)}>
+        <button key={m} role="menuitemradio" aria-checked={now === m} className="cc-item" title={m === 'plan' ? undefined : APPROVAL_HINTS[m]} onClick={() => pick(m)}>
           <Icon name={MODE_ICONS[m]} size={20} />
-          <span class="cc-item-text">
-            <span class="cc-item-name">{MODE_NAMES[m]}</span>
-            <span class="cc-item-desc">{modeHint(m, agent)}</span>
+          <span className="cc-item-text">
+            <span className="cc-item-name">{MODE_NAMES[m]}</span>
+            <span className="cc-item-desc">{modeHint(m, agent)}</span>
           </span>
           {now === m && <Icon name="check" size={16} />}
         </button>
       ))}
-      <p class="cc-menu-note hint">For this chat’s files and commands. What agents may do in your other apps (Careful or Do it) is App control, in Agents &amp; Accounts.</p>
+      <p className="cc-menu-note hint">For this chat’s files and commands. What agents may do in your other apps (Careful or Do it) is App control, in Agents &amp; Accounts.</p>
       <Divider />
       <EffortRow chat={chat} icon />
       {toggles.map((o) => (
@@ -263,9 +263,9 @@ export function ModesMenu({ chat, close }: MenuProps) {
       {extra.length > 0 && (
         <>
           <Divider />
-          <button role="menuitem" class="cc-item cc-more-btn" aria-expanded={more} onClick={() => setMore(!more)}>
+          <button role="menuitem" className="cc-item cc-more-btn" aria-expanded={more} onClick={() => setMore(!more)}>
             <Icon name="more" size={20} />
-            <span class="cc-item-name">More modes…</span>
+            <span className="cc-item-name">More modes…</span>
             <Icon name="chevron" size={16} />
           </button>
           {more &&
@@ -274,7 +274,7 @@ export function ModesMenu({ chat, close }: MenuProps) {
                 key={c.value}
                 role="menuitemradio"
                 aria-checked={own?.current === c.value}
-                class="cc-item"
+                className="cc-item"
                 title={c.description}
                 onClick={() => {
                   send({ type: 'setOption', chatId: chat.id, optionId: own!.id, value: c.value });
@@ -282,9 +282,9 @@ export function ModesMenu({ chat, close }: MenuProps) {
                 }}
               >
                 <Icon name={modeClass(c) === 'full' ? 'bolt' : 'shield'} size={20} />
-                <span class="cc-item-text">
-                  <span class="cc-item-name">{c.name}</span>
-                  {c.description && <span class="cc-item-desc">{c.description}</span>}
+                <span className="cc-item-text">
+                  <span className="cc-item-name">{c.name}</span>
+                  {c.description && <span className="cc-item-desc">{c.description}</span>}
                 </span>
                 {own?.current === c.value && <Icon name="check" size={16} />}
               </button>
@@ -318,52 +318,52 @@ export function SlashMenu({ chat, close, mention, command, openModel }: MenuProp
     <button
       key={key}
       role="menuitem"
-      class="cc-item"
+      className="cc-item"
       title={desc}
       onClick={() => {
         close();
         run();
       }}
     >
-      <span class="cc-item-text">
-        <span class="cc-item-name">{label}</span>
-        {desc && <span class="cc-item-hint">{desc}</span>}
+      <span className="cc-item-text">
+        <span className="cc-item-name">{label}</span>
+        {desc && <span className="cc-item-hint">{desc}</span>}
       </span>
-      {right && <span class="cc-item-value">{right}</span>}
+      {right && <span className="cc-item-value">{right}</span>}
     </button>
   );
   const sections = [
     ours.length > 0 && (
-      <div key="ours" class="cc-menu-section">
-        <div class="cc-menu-sub">FriedLiver</div>
+      <div key="ours" className="cc-menu-section">
+        <div className="cc-menu-sub">FriedLiver</div>
         {ours.map((c) => item(`cmd-${c.name}`, commandLabel(c), () => command(c.name), undefined, c.description))}
       </div>
     ),
     context.length > 0 && (
-      <div key="context" class="cc-menu-section">
-        <div class="cc-menu-sub">Context</div>
+      <div key="context" className="cc-menu-section">
+        <div className="cc-menu-sub">Context</div>
         {context.map((i) => item(i.label, i.label, i.run))}
       </div>
     ),
     (switchModel || !q) && (
-      <div key="model" class="cc-menu-section">
-        <div class="cc-menu-sub">Model</div>
+      <div key="model" className="cc-menu-section">
+        <div className="cc-menu-sub">Model</div>
         {switchModel && item('switch-model', 'Switch model…', openModel, modelLabel(model))}
         {!q && <EffortRow chat={chat} />}
         {!q && toggles.map((o) => <ToggleRow key={o.id} chat={chat} option={o} />)}
       </div>
     ),
     own.length > 0 && (
-      <div key="own" class="cc-menu-section">
-        <div class="cc-menu-sub">{agentFace(chat.agent).name}</div>
+      <div key="own" className="cc-menu-section">
+        <div className="cc-menu-sub">{agentFace(chat.agent).name}</div>
         {own.map((c) => item(`cmd-${c.name}`, commandLabel(c), () => command(c.name), undefined, c.description))}
       </div>
     ),
   ].filter(Boolean);
   return (
-    <div ref={panel} class="cc-menu cc-slash-menu" role="menu" aria-label="Commands" onKeyDown={onKeyDown}>
+    <div ref={panel} className="cc-menu cc-slash-menu" role="menu" aria-label="Commands" onKeyDown={onKeyDown}>
       <input
-        class="cc-search"
+        className="cc-search"
         value={query}
         aria-label="Search commands"
         placeholder="Search commands"
@@ -382,14 +382,14 @@ export function SlashMenu({ chat, close, mention, command, openModel }: MenuProp
             {section}
           </Fragment>
         ))}
-        {!sections.length && <div class="cc-empty">No matching commands</div>}
+        {!sections.length && <div className="cc-empty">No matching commands</div>}
       </ScrollList>
     </div>
   );
 }
 
 /** A menu's list that says when more is below: its end fades while it can scroll further. */
-export function ScrollList({ children, class: extra }: { children: ComponentChildren; class?: string }) {
+export function ScrollList({ children, className: extra }: { children: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(false);
   const measure = () => {
@@ -398,7 +398,7 @@ export function ScrollList({ children, class: extra }: { children: ComponentChil
   };
   useLayoutEffect(measure);
   return (
-    <div ref={box} class={`cc-menu-list ${extra ?? ''}`} data-more={more ? '' : undefined} onScroll={measure}>
+    <div ref={box} className={`cc-menu-list ${extra ?? ''}`} data-more={more ? '' : undefined} onScroll={measure}>
       {children}
     </div>
   );
@@ -450,46 +450,46 @@ export function AgentMap({ chat, linked, close }: { chat: ChatView; linked: Chat
     })),
   ];
   return (
-    <div class="cc-overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div ref={dialog} class="cc-map" role="dialog" aria-modal="true" aria-label="Agent map">
-        <div class="cc-map-head">
-          <div class="cc-map-title">Agent map</div>
-          <span class="cc-map-actions">
+    <div className="cc-overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div ref={dialog} className="cc-map" role="dialog" aria-modal="true" aria-label="Agent map">
+        <div className="cc-map-head">
+          <div className="cc-map-title">Agent map</div>
+          <span className="cc-map-actions">
             <IconButton
               icon="tasks"
               label="Open Agent Manager"
               size="sm"
               muted
-              class="cc-map-manager"
+              className="cc-map-manager"
               onClick={() => {
                 close();
                 send({ type: 'openTasks' });
               }}
             />
-            <IconButton icon="close" label="Close" muted size="sm" class="cc-map-close" title="Close (Esc)" onClick={close} />
+            <IconButton icon="close" label="Close" muted size="sm" className="cc-map-close" title="Close (Esc)" onClick={close} />
           </span>
         </div>
-        <div class="cc-map-sub">
+        <div className="cc-map-sub">
           {rows.length} agent{rows.length === 1 ? '' : 's'} · click an agent for details
         </div>
-        <div class="cc-map-body">
-          <div class="cc-map-tree">
-            <div class="cc-map-node cc-map-main">
-              <span class="cc-map-name">
+        <div className="cc-map-body">
+          <div className="cc-map-tree">
+            <div className="cc-map-node cc-map-main">
+              <span className="cc-map-name">
                 <Dot state={chat.busy ? 'working' : 'idle'} still={!chat.busy} />
                 {chat.title}
               </span>
-              <span class="cc-map-meta">{[model, usage ? `${formatTokens(usage.used)} tokens in context` : undefined].filter(Boolean).join(' · ') || agentName(chat.agent)}</span>
+              <span className="cc-map-meta">{[model, usage ? `${formatTokens(usage.used)} tokens in context` : undefined].filter(Boolean).join(' · ') || agentName(chat.agent)}</span>
             </div>
             {rows.length > 0 && (
-              <div class="cc-map-children">
+              <div className="cc-map-children">
                 {rows.map((r) => (
-                  <button key={r.key} type="button" class="cc-map-node" title={r.tip} onClick={r.go}>
-                    <span class="cc-map-name">
+                  <button key={r.key} type="button" className="cc-map-node" title={r.tip} onClick={r.go}>
+                    <span className="cc-map-name">
                       <Dot state={r.state} still={r.state !== 'working'} />
                       {r.title}
                     </span>
-                    <span class="cc-map-meta">{r.meta}</span>
+                    <span className="cc-map-meta">{r.meta}</span>
                   </button>
                 ))}
               </div>
@@ -520,18 +520,18 @@ export const ComposerPills = memo(function ComposerPills({
   const running = subs.filter((s) => s.state === 'working').length + linked.filter((c) => c.busy).length;
   return (
     <>
-      <button type="button" class="cc-icon-btn cc-slash-btn" aria-label="Commands" title="Commands (/)" onClick={() => open('slash')}>
+      <button type="button" className="cc-icon-btn cc-slash-btn" aria-label="Commands" title="Commands (/)" onClick={() => open('slash')}>
         <Icon name="slash" size={20} />
       </button>
       {agents > 0 && (
-        <button type="button" class="cc-pill cc-agents" title={`${running} running · open the agent map`} aria-label={`${agents} agent${agents === 1 ? '' : 's'}, ${running} running: open the agent map`} onClick={() => open('agents')}>
+        <button type="button" className="cc-pill cc-agents" title={`${running} running · open the agent map`} aria-label={`${agents} agent${agents === 1 ? '' : 's'}, ${running} running: open the agent map`} onClick={() => open('agents')}>
           <Dot state={running ? 'working' : 'idle'} still />
           {agents} agent{agents === 1 ? '' : 's'}
         </button>
       )}
-      <button type="button" class="cc-pill cc-model" title={usageTitle(chat, samples)} aria-label={`Model: ${usageTitle(chat, samples)}`} onClick={() => open('model')}>
-        <span class="cc-pill-text">{modelLabel(model) ?? (chat.session?.starting ? 'Starting…' : agentFace(chat.agent).name)}</span>
-        {effort && <span class="cc-pill-sub">{choiceName(effort)}</span>}
+      <button type="button" className="cc-pill cc-model" title={usageTitle(chat, samples)} aria-label={`Model: ${usageTitle(chat, samples)}`} onClick={() => open('model')}>
+        <span className="cc-pill-text">{modelLabel(model) ?? (chat.session?.starting ? 'Starting…' : agentFace(chat.agent).name)}</span>
+        {effort && <span className="cc-pill-sub">{choiceName(effort)}</span>}
       </button>
     </>
   );
@@ -547,8 +547,8 @@ export const ModeButton = memo(function ModeButton({ chat, open }: { chat: ChatV
   const override = agentOverride(chat.approval ?? 'ask', chat.session);
   if (override) {
     return (
-      <button type="button" class="cc-mode" data-warn={override.tone} title={`${agent} is in ${override.name} — it won't ask. Click to change.`} aria-label={`Mode: ${override.name} (${agent}'s own mode, it won't ask)`} onClick={() => open('modes')}>
-        <span class="cc-icon-box">
+      <button type="button" className="cc-mode" data-warn={override.tone} title={`${agent} is in ${override.name} — it won't ask. Click to change.`} aria-label={`Mode: ${override.name} (${agent}'s own mode, it won't ask)`} onClick={() => open('modes')}>
+        <span className="cc-icon-box">
           <Icon name="bolt" size={18} />
         </span>
         {override.name}
@@ -556,8 +556,8 @@ export const ModeButton = memo(function ModeButton({ chat, open }: { chat: ChatV
     );
   }
   return (
-    <button type="button" class="cc-mode" data-mode={m} title={`${MODE_NAMES[m]}: ${modeHint(m, agentFace(chat.agent).name)}. Shift+Tab switches.`} aria-label={`Mode: ${MODE_NAMES[m]}`} onClick={() => open('modes')}>
-      <span class="cc-icon-box">
+    <button type="button" className="cc-mode" data-mode={m} title={`${MODE_NAMES[m]}: ${modeHint(m, agentFace(chat.agent).name)}. Shift+Tab switches.`} aria-label={`Mode: ${MODE_NAMES[m]}`} onClick={() => open('modes')}>
+      <span className="cc-icon-box">
         <Icon name={MODE_ICONS[m]} size={18} />
       </span>
       {m === 'edits' ? 'Edits' : MODE_NAMES[m]}
@@ -574,13 +574,13 @@ export function middleCut(name: string, max = 24): string {
 export function AttachmentChip({ a, onPreview, onRemove }: { a: Attachment; onPreview: () => void; onRemove: () => void }) {
   const [size, setSize] = useState('');
   return (
-    <span class="cc-chip">
-      <button type="button" class="cc-chip-open" title={a.name} aria-label={`Preview ${a.name}${size ? `, ${size}` : ''}`} onClick={onPreview}>
+    <span className="cc-chip">
+      <button type="button" className="cc-chip-open" title={a.name} aria-label={`Preview ${a.name}${size ? `, ${size}` : ''}`} onClick={onPreview}>
         <img src={`data:${a.mimeType};base64,${a.data}`} alt="" onLoad={(e) => setSize(`${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} />
-        <span class="cc-chip-name">{middleCut(a.name)}</span>
-        {size && <span class="cc-chip-meta">{size}</span>}
+        <span className="cc-chip-name">{middleCut(a.name)}</span>
+        {size && <span className="cc-chip-meta">{size}</span>}
       </button>
-      <button type="button" class="cc-chip-remove" aria-label={`Remove ${a.name}`} title={`Remove ${a.name}`} onClick={onRemove}>
+      <button type="button" className="cc-chip-remove" aria-label={`Remove ${a.name}`} title={`Remove ${a.name}`} onClick={onRemove}>
         <Icon name="close" size={12} />
       </button>
     </span>

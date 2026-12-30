@@ -2,7 +2,7 @@
 // keyboard queue in risk lanes (Careful, Review, Routine), the oldest first in each, each row naming
 // its chat; beside it the request's own card and "Or tell … instead".
 // The logic is shared/inbox.ts; every answer is a message the chat's own cards send.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   InboxSelection,
   KEY_GRACE_MS,
@@ -131,16 +131,16 @@ export function Inbox({ state, now, onClose }: { state: AppState; now: number; o
     .map((tone) => ({ tone, rows: [...box.entries, ...leaving].filter((r) => r.risk === tone).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)) }))
     .filter((l) => l.rows.length);
   return (
-    <div class="inbox">
-      <div class="inbox-list" ref={list} role="listbox" aria-label="Waiting for you" aria-activedescendant={selected ? `inbox-${selected.id}` : undefined} tabIndex={0}>
+    <div className="inbox">
+      <div className="inbox-list" ref={list} role="listbox" aria-label="Waiting for you" aria-activedescendant={selected ? `inbox-${selected.id}` : undefined} tabIndex={0}>
         {lanes.map((lane) => {
           const waiting = lane.rows.filter((r) => !leaving.includes(r)).length;
           return (
-            <div key={lane.tone} role="group" aria-label={LANE[lane.tone]} class="inbox-lane" data-tone={lane.tone}>
-              <div class="inbox-lane-head" aria-hidden="true">
-                <span class="inbox-lane-dot" />
+            <div key={lane.tone} role="group" aria-label={LANE[lane.tone]} className="inbox-lane" data-tone={lane.tone}>
+              <div className="inbox-lane-head" aria-hidden="true">
+                <span className="inbox-lane-dot" />
                 {LANE[lane.tone]}
-                {waiting > 0 && <span class="col-count">{waiting}</span>}
+                {waiting > 0 && <span className="col-count">{waiting}</span>}
               </div>
               {lane.rows.map((e) => {
                 const chat = chats.get(e.chatId);
@@ -181,18 +181,18 @@ function Row({ entry: e, chat, now, on, leaving, onPick }: { entry: InboxEntry; 
       data-id={e.id}
       role="option"
       aria-selected={on}
-      class="inbox-row"
+      className="inbox-row"
       data-leaving={leaving ? '' : undefined}
       title={`${e.title}\n${chatTip(chat)}`}
       onMouseDown={(ev) => (ev.preventDefault(), !leaving && onPick())}
     >
       <Glyph agent={chat.agent} size="sm" />
-      <span class="inbox-kind" title={KIND[e.kind].label}>
+      <span className="inbox-kind" title={KIND[e.kind].label}>
         <Icon name={KIND[e.kind].icon} size={14} />
       </span>
-      <span class="inbox-title">{e.title}</span>
-      <span class="inbox-chat">{cardChatTitle(e.item, chat)}</span>
-      {e.at !== undefined && <span class="inbox-age">{age(e.at, now)}</span>}
+      <span className="inbox-title">{e.title}</span>
+      <span className="inbox-chat">{cardChatTitle(e.item, chat)}</span>
+      {e.at !== undefined && <span className="inbox-age">{age(e.at, now)}</span>}
     </div>
   );
 }
@@ -221,49 +221,49 @@ function Detail({ entry: e, chat, state, now, same, confirming, reply, onBatch, 
   const i = e.item;
   const left = timeLeft(e, now);
   return (
-    <section class="inbox-detail" aria-label={`${KIND[e.kind].label}: ${e.title}`} aria-live="polite">
-      <header class="inbox-detail-head">
-        <span class="inbox-kind" data-tone={e.risk}>
+    <section className="inbox-detail" aria-label={`${KIND[e.kind].label}: ${e.title}`} aria-live="polite">
+      <header className="inbox-detail-head">
+        <span className="inbox-kind" data-tone={e.risk}>
           <Icon name={KIND[e.kind].icon} size={16} />
         </span>
-        <h2 class="inbox-detail-title">{e.title}</h2>
-        <span class="spacer" />
-        <Button variant="quiet" iconEnd="open" class="inbox-open" title="See it in its chat (o)" onClick={() => openAt(e)}>
+        <h2 className="inbox-detail-title">{e.title}</h2>
+        <span className="spacer" />
+        <Button variant="quiet" iconEnd="open" className="inbox-open" title="See it in its chat (o)" onClick={() => openAt(e)}>
           Open in chat
         </Button>
       </header>
-      <div class="inbox-meta">
+      <div className="inbox-meta">
         <Glyph agent={chat.agent} size="sm" />
         <span title={chatTip(chat)}>{agentFace(chat.agent).name}</span>
-        <span class="sep">·</span>
-        <span class="inbox-meta-topic" title={cardChatTitle(e.item, chat)}>
+        <span className="sep">·</span>
+        <span className="inbox-meta-topic" title={cardChatTitle(e.item, chat)}>
           {cardChatTitle(e.item, chat)}
         </span>
         {e.at !== undefined && (
           <>
-            <span class="sep">·</span>
+            <span className="sep">·</span>
             <span>waiting {age(e.at, now)}</span>
           </>
         )}
         {left && (
           <>
-            <span class="sep">·</span>
-            <span class="inbox-timeout" title={`Refused on its own after ${formatDuration(e.timeoutAt! - (e.at ?? 0))} without an answer`}>
+            <span className="sep">·</span>
+            <span className="inbox-timeout" title={`Refused on its own after ${formatDuration(e.timeoutAt! - (e.at ?? 0))} without an answer`}>
               {left}
             </span>
           </>
         )}
       </div>
-      <div class="inbox-body">
-        <div class="inbox-main">
+      <div className="inbox-body">
+        <div className="inbox-main">
           {i.kind === 'question' ? <QuestionWhat entry={e} /> : <ApprovalCard item={i} chat={chat} state={state} on />}
           {confirming.length >= 2 ? (
             <Confirm entries={confirming} state={state} now={now} onAnswer={onAnswerAll} onCancel={onCancel} />
           ) : (
             same.length >= 2 && (
-              <div class="apv-batch">
+              <div className="apv-batch">
                 <Icon name="layers" size={14} />
-                <span class="apv-batch-text">
+                <span className="apv-batch-text">
                   <b>
                     {same.length - 1} more routine request{same.length === 2 ? '' : 's'}
                   </b>{' '}
@@ -295,8 +295,8 @@ function Reply({ entry, chat, box }: { entry: InboxEntry; chat: ChatView; box: {
     setText('');
   };
   return (
-    <section class="inbox-reply" aria-label={`Or tell ${agentFace(chat.agent).name} instead`}>
-      <label class="inbox-reply-label" for={`reply-${entry.id}`}>
+    <section className="inbox-reply" aria-label={`Or tell ${agentFace(chat.agent).name} instead`}>
+      <label className="inbox-reply-label" htmlFor={`reply-${entry.id}`}>
         Or tell {agentFace(chat.agent).name} instead
       </label>
       <Textarea
@@ -332,23 +332,23 @@ function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
   const field = oneClickQuestion(i.fields);
   const options = (field?.options ?? []).map((o) => ({ o, ...recommended(o.title) })).sort((a, b) => Number(b.recommended) - Number(a.recommended));
   return (
-    <div class="fl-card apv inbox-question">
-      <div class="q-question">
+    <div className="fl-card apv inbox-question">
+      <div className="q-question">
         <Markdown text={i.message} />
       </div>
       {field ? (
-        <div class="q-options" role="listbox" aria-label={field.title}>
+        <div className="q-options" role="listbox" aria-label={field.title}>
           {options.map(({ o, label, recommended: rec }, n) => (
             <ChoiceRow
               key={o.value}
-              class="q-opt"
+              className="q-opt"
               selected={false}
               onPick={() => send(actions.choices[n].message)}
               label={
                 <>
                   {label}{' '}
                   {rec && (
-                    <Pill tone="info" class="q-rec">
+                    <Pill tone="info" className="q-rec">
                       Recommended
                     </Pill>
                   )}
@@ -360,12 +360,12 @@ function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
           ))}
         </div>
       ) : (
-        <div class="hint">
+        <div className="hint">
           {i.fields.length} question{i.fields.length === 1 ? '' : 's'} to answer in the chat: {i.fields.map((f) => f.title).join(', ')}.
         </div>
       )}
-      <div class="q-foot">
-        <span class="spacer" />
+      <div className="q-foot">
+        <span className="spacer" />
         <Button variant="quiet" kbd="Esc" onClick={() => actions.deny && send(actions.deny)}>
           Skip
         </Button>
@@ -380,25 +380,25 @@ function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
 /** "Allow all N": the requests it answers, by chat, before anything happens. Once each, never remembered. */
 function Confirm({ entries, state, now, onAnswer, onCancel }: { entries: InboxEntry[]; state: AppState; now: number; onAnswer(a: 'allow' | 'deny'): void; onCancel(): void }) {
   return (
-    <div class="inbox-confirm" role="group" aria-label={`Answer ${entries.length} identical requests`}>
-      <div class="inbox-confirm-head">Allow these {entries.length} identical routine requests, once each?</div>
-      <ul class="inbox-confirm-list">
+    <div className="inbox-confirm" role="group" aria-label={`Answer ${entries.length} identical requests`}>
+      <div className="inbox-confirm-head">Allow these {entries.length} identical routine requests, once each?</div>
+      <ul className="inbox-confirm-list">
         {entries.map((e) => {
           const chat = state.chats.find((c) => c.id === e.chatId);
           const where = e.item.kind === 'command' ? e.item.cwd : e.item.kind === 'permission' ? (e.item.detail?.command?.cwd ?? chat?.cwd) : e.item.kind === 'bridge' ? browserOrigin(e.item) : undefined;
           return (
             <li key={e.id}>
               {chat && <Glyph agent={chat.agent} size="sm" />}
-              <span class="inbox-confirm-chat" title={chat ? chatTip(chat) : undefined}>
+              <span className="inbox-confirm-chat" title={chat ? chatTip(chat) : undefined}>
                 {chat ? `${agentFace(chat.agent).name} · ${cardChatTitle(e.item, chat)}` : e.chatId}
               </span>
-              {where && <span class="hint mono inbox-confirm-where">{where}</span>}
-              {e.at !== undefined && <span class="inbox-age">{age(e.at, now)}</span>}
+              {where && <span className="hint mono inbox-confirm-where">{where}</span>}
+              {e.at !== undefined && <span className="inbox-age">{age(e.at, now)}</span>}
             </li>
           );
         })}
       </ul>
-      <div class="inbox-confirm-actions">
+      <div className="inbox-confirm-actions">
         <Button variant="quiet" kbd="Esc" onClick={onCancel}>
           Cancel
         </Button>
@@ -431,9 +431,9 @@ function Keys({ entry, confirming, batch }: { entry: InboxEntry; confirming: boo
         [['O'], 'open in chat'],
       ];
   return (
-    <div class="inbox-keys" aria-hidden="true">
+    <div className="inbox-keys" aria-hidden="true">
       {parts.map(([keys, what], x) => (
-        <span key={x} class="inbox-key">
+        <span key={x} className="inbox-key">
           {keys.map((k) => (
             <kbd key={k}>{k}</kbd>
           ))}{' '}
@@ -446,15 +446,15 @@ function Keys({ entry, confirming, batch }: { entry: InboxEntry; confirming: boo
 
 function Empty({ history, chats, now }: { history: ReturnType<typeof answered>; chats: Map<string, ChatView>; now: number }) {
   return (
-    <div class="inbox-empty">
-      <div class="inbox-empty-head">
+    <div className="inbox-empty">
+      <div className="inbox-empty-head">
         <Icon name="check" size={20} />
         <div>
           <h2>Nothing waits for you</h2>
-          <p class="hint">Commands, edits, browser actions, questions and requests between agents land here, from every chat, oldest first.</p>
+          <p className="hint">Commands, edits, browser actions, questions and requests between agents land here, from every chat, oldest first.</p>
         </div>
       </div>
-      <section class="inbox-history" aria-label="Answered lately">
+      <section className="inbox-history" aria-label="Answered lately">
         <h3>Answered lately</h3>
         {history.length ? (
           <ul>
@@ -462,25 +462,25 @@ function Empty({ history, chats, now }: { history: ReturnType<typeof answered>; 
               const chat = chats.get(h.chatId);
               return (
                 <li key={h.id}>
-                  <button type="button" class="inbox-history-row" title="Show it in its chat" onClick={() => openAt(h)}>
-                    <span class="inbox-outcome" data-allowed={h.allowed ? '' : undefined}>
+                  <button type="button" className="inbox-history-row" title="Show it in its chat" onClick={() => openAt(h)}>
+                    <span className="inbox-outcome" data-allowed={h.allowed ? '' : undefined}>
                       <Icon name={h.allowed ? 'check' : 'close'} size={14} />
                     </span>
                     {chat && <Glyph agent={chat.agent} size="sm" />}
-                    <span class="inbox-kind">
+                    <span className="inbox-kind">
                       <Icon name={KIND[h.kind].icon} size={14} />
                     </span>
-                    <span class="inbox-title">{h.title}</span>
-                    <span class="inbox-history-outcome">{h.outcome}</span>
-                    <span class="inbox-history-topic">{chat?.title}</span>
-                    {h.at !== undefined && <span class="inbox-age">{age(h.at, now)}</span>}
+                    <span className="inbox-title">{h.title}</span>
+                    <span className="inbox-history-outcome">{h.outcome}</span>
+                    <span className="inbox-history-topic">{chat?.title}</span>
+                    {h.at !== undefined && <span className="inbox-age">{age(h.at, now)}</span>}
                   </button>
                 </li>
               );
             })}
           </ul>
         ) : (
-          <p class="hint">Nothing answered yet. Answers can't be undone from here; this is history only.</p>
+          <p className="hint">Nothing answered yet. Answers can't be undone from here; this is history only.</p>
         )}
       </section>
     </div>

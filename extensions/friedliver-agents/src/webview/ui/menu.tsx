@@ -1,7 +1,7 @@
 // Menus and popovers (COMPONENTS.md §2.11): a trigger and a floating glass panel. Escape, Tab or a
 // click outside closes it; Escape returns focus to the trigger; menus move with the arrow keys.
-import type { ComponentChildren } from 'preact';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './icon';
 import { cx } from './controls';
 
@@ -15,7 +15,7 @@ export function Popover({
   kind = 'menu',
   align = 'start',
   buttonClass,
-  class: className,
+  className,
   disabled,
   children,
 }: {
@@ -23,14 +23,14 @@ export function Popover({
   label: string;
   /** Tooltip and accessible name for a button that shows only an icon. */
   title?: string;
-  trigger: ComponentChildren;
+  trigger: ReactNode;
   kind?: 'menu' | 'dialog';
   align?: 'start' | 'end';
   /** The trigger's component classes (fl-btn …, fl-pill, fl-select). */
   buttonClass?: string;
-  class?: string;
+  className?: string;
   disabled?: boolean;
-  children: (close: (refocus?: boolean) => void) => ComponentChildren;
+  children: (close: (refocus?: boolean) => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<{ up: boolean; dx: number; max?: number }>({ up: false, dx: 0 });
@@ -73,7 +73,7 @@ export function Popover({
     return () => document.removeEventListener('mousedown', outside);
   }, [open]);
 
-  const onKeyDown = (e: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent | React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -98,11 +98,11 @@ export function Popover({
   };
 
   return (
-    <span class={cx('pop', className)}>
+    <span className={cx('pop', className)}>
       <button
         ref={button}
         type="button"
-        class={buttonClass}
+        className={buttonClass}
         title={title}
         disabled={disabled}
         aria-label={title}
@@ -123,7 +123,7 @@ export function Popover({
         <div
           ref={panel}
           id={id}
-          class={cx('fl-menu', kind === 'dialog' && 'fl-menu--form')}
+          className={cx('fl-menu', kind === 'dialog' && 'fl-menu--form')}
           role={kind}
           aria-label={label}
           data-up={place.up ? '' : undefined}
@@ -142,7 +142,7 @@ export function Popover({
 export function MenuItem({
   icon,
   lead,
-  class: className,
+  className,
   value,
   label,
   desc,
@@ -156,14 +156,14 @@ export function MenuItem({
 }: {
   icon?: IconName;
   /** In place of the icon: an avatar or another 16px mark. */
-  lead?: ComponentChildren;
+  lead?: ReactNode;
   /** A hook for tests or layout; never for looks. */
-  class?: string;
+  className?: string;
   /** The choice's value, as data-value (pickers). */
   value?: string;
-  label: ComponentChildren;
-  desc?: ComponentChildren;
-  end?: ComponentChildren;
+  label: ReactNode;
+  desc?: ReactNode;
+  end?: ReactNode;
   kbd?: string;
   /** A radio or check row: undefined for a plain action. */
   checked?: boolean;
@@ -176,7 +176,7 @@ export function MenuItem({
     <button
       type="button"
       role={checked === undefined ? 'menuitem' : 'menuitemradio'}
-      class={cx('fl-menu__item', className)}
+      className={cx('fl-menu__item', className)}
       aria-checked={checked}
       data-value={value}
       data-tone={tone}
@@ -187,19 +187,19 @@ export function MenuItem({
       {icon && <Icon name={icon} />}
       {lead}
       {desc ? (
-        <span class="fl-menu__text">
-          <span class="fl-menu__label">{label}</span>
-          <span class="fl-menu__desc">{desc}</span>
+        <span className="fl-menu__text">
+          <span className="fl-menu__label">{label}</span>
+          <span className="fl-menu__desc">{desc}</span>
         </span>
       ) : (
-        <span class="fl-menu__label">{label}</span>
+        <span className="fl-menu__label">{label}</span>
       )}
       {(end || kbd || checked !== undefined) && (
-        <span class="fl-menu__end">
+        <span className="fl-menu__end">
           {end}
-          {kbd && <kbd class="fl-kbd">{kbd}</kbd>}
+          {kbd && <kbd className="fl-kbd">{kbd}</kbd>}
           {checked !== undefined && (
-            <span class="fl-menu__check">
+            <span className="fl-menu__check">
               <Icon name="check" />
             </span>
           )}
@@ -209,11 +209,11 @@ export function MenuItem({
   );
 }
 
-export const MenuSep = () => <div class="fl-menu__sep" role="separator" />;
+export const MenuSep = () => <div className="fl-menu__sep" role="separator" />;
 
-export function MenuTitle({ children, end }: { children: ComponentChildren; end?: ComponentChildren }) {
+export function MenuTitle({ children, end }: { children: ReactNode; end?: ReactNode }) {
   return (
-    <div class="fl-menu__title" aria-hidden="true">
+    <div className="fl-menu__title" aria-hidden="true">
       {end ? <span>{children}</span> : children}
       {end}
     </div>

@@ -2,8 +2,8 @@
 // replies, commands, file names) is only ever rendered as text or as elements
 // from the Markdown parser, never as HTML. The device token lives in this
 // origin's localStorage and goes only in the Authorization header.
-import { render } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { nextAfter, rowShowsWhole, sheetTarget } from './rules';
 import { parseMarkdown, type Block, type Inline, type ListBlock } from '../../shared/markdown';
 import type { AgentKey } from '../../shared/model';
@@ -74,7 +74,7 @@ function Avatar({ agent, small }: { agent: AgentKey; small?: boolean }) {
 }
 
 function Dot({ status }: { status: string }) {
-  return <span class="fl-dot" data-state={status} aria-hidden="true" />;
+  return <span className="fl-dot" data-state={status} aria-hidden="true" />;
 }
 
 // ---- Markdown, as elements ----
@@ -112,7 +112,7 @@ function Inlines({ parts }: { parts: Inline[] }) {
 function List({ list }: { list: ListBlock }) {
   const items = list.items.map((it, i) => (
     <li key={i}>
-      {it.mark ? <span class="md__mark">{it.mark} </span> : null}
+      {it.mark ? <span className="md__mark">{it.mark} </span> : null}
       <Inlines parts={it.inline} />
       {it.lists?.map((l, j) => <List key={j} list={l} />)}
     </li>
@@ -123,7 +123,7 @@ function List({ list }: { list: ListBlock }) {
 function Markdown({ text }: { text: string }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
-    <div class="md">
+    <div className="md">
       {blocks.map((b: Block, i) => {
         switch (b.t) {
           case 'p':
@@ -135,7 +135,7 @@ function Markdown({ text }: { text: string }) {
           case 'h':
           case 'label':
             return (
-              <p key={i} class="md__h">
+              <p key={i} className="md__h">
                 <Inlines parts={b.inline} />
               </p>
             );
@@ -148,7 +148,7 @@ function Markdown({ text }: { text: string }) {
             return <pre key={i}>{b.text}</pre>;
           case 'table':
             return (
-              <div key={i} class="md__table">
+              <div key={i} className="md__table">
                 <table>
                   <thead>
                     <tr>
@@ -192,24 +192,24 @@ type Tone = 'routine' | 'review' | 'careful';
 
 function Diff({ file }: { file: PhoneFile }) {
   return (
-    <div class="preview">
-      <div class="preview__head">
-        <span class="mono preview__path">{file.path}</span>
-        <span class="mono">
-          {file.isNew ? <span class="muted">new </span> : null}
-          <span class="add">+{file.added}</span> <span class="del">−{file.removed}</span>
+    <div className="preview">
+      <div className="preview__head">
+        <span className="mono preview__path">{file.path}</span>
+        <span className="mono">
+          {file.isNew ? <span className="muted">new </span> : null}
+          <span className="add">+{file.added}</span> <span className="del">−{file.removed}</span>
         </span>
       </div>
       {file.lines.length ? (
-        <pre class="preview__body">
+        <pre className="preview__body">
           {file.lines.map((l, i) => (
-            <span key={i} class={`dl${l.op === '+' ? ' dl--add' : l.op === '-' ? ' dl--del' : ''}`}>
-              <span class="dl__op">{l.op === ' ' ? '' : l.op === '-' ? '−' : '+'}</span>
+            <span key={i} className={`dl${l.op === '+' ? ' dl--add' : l.op === '-' ? ' dl--del' : ''}`}>
+              <span className="dl__op">{l.op === ' ' ? '' : l.op === '-' ? '−' : '+'}</span>
               {l.text}
               {'\n'}
             </span>
           ))}
-          {file.more ? <span class="muted">{`… ${file.more} more line${file.more === 1 ? '' : 's'}`}</span> : null}
+          {file.more ? <span className="muted">{`… ${file.more} more line${file.more === 1 ? '' : 's'}`}</span> : null}
         </pre>
       ) : null}
     </div>
@@ -234,9 +234,9 @@ function Glyph({ name }: { name: 'check' | 'x' }) {
 
 function CommandPreview({ line, cwd }: { line: string; cwd?: string }) {
   return (
-    <div class="preview">
-      <pre class="preview__body preview__cmd">{line}</pre>
-      {cwd && cwd !== '.' ? <p class="preview__foot">in {cwd}</p> : null}
+    <div className="preview">
+      <pre className="preview__body preview__cmd">{line}</pre>
+      {cwd && cwd !== '.' ? <p className="preview__foot">in {cwd}</p> : null}
     </div>
   );
 }
@@ -263,7 +263,7 @@ interface Req {
   scopes: Partial<Record<Scope, { rule: string; run(): void }[]>>;
   deny?(): void;
   extra: { label: string; run(): void }[];
-  body?: preact.ComponentChildren;
+  body?: React.ReactNode;
   question?: Extract<PhoneItem, { k: 'question' }>;
   /** How the request read: an open sheet notices when it changes. */
   sig: string;
@@ -312,14 +312,14 @@ function requestShape(item: PhoneItem, agent: AgentKey, act: Act): Omit<Req, 'si
         body: (
           <>
             {item.command ? <CommandPreview line={item.command.line} cwd={item.command.cwd} /> : null}
-            {item.url ? <p class="preview preview__text mono">{item.url}</p> : null}
+            {item.url ? <p className="preview preview__text mono">{item.url}</p> : null}
             {item.files?.map((f) => <Diff key={f.path} file={f} />)}
             {item.plan ? (
-              <div class="preview preview--plan">
+              <div className="preview preview--plan">
                 <Markdown text={item.plan} />
               </div>
             ) : null}
-            {item.text && !item.plan ? <p class="sheet__text">{item.text}</p> : null}
+            {item.text && !item.plan ? <p className="sheet__text">{item.text}</p> : null}
           </>
         ),
       };
@@ -384,7 +384,7 @@ function requestShape(item: PhoneItem, agent: AgentKey, act: Act): Omit<Req, 'si
         },
         deny: () => void act({ type: 'bridge', requestId: item.id, answer: 'deny' }),
         extra: [],
-        body: item.text ? <p class="preview preview__text">{item.text}</p> : undefined,
+        body: item.text ? <p className="preview preview__text">{item.text}</p> : undefined,
       };
     }
     case 'question':
@@ -424,11 +424,11 @@ function PendingRow({ req, open, swiped }: { req: Req; open(): void; swiped(dir:
   const [dx, setDx] = useState(0);
   const drag = useRef<{ x: number; y: number; id: number; moving: boolean; armed: boolean } | undefined>(undefined);
   const LIMIT = 96;
-  const onDown = (e: PointerEvent) => {
+  const onDown = (e: PointerEvent | React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return;
     drag.current = { x: e.clientX, y: e.clientY, id: e.pointerId, moving: false, armed: false };
   };
-  const onMove = (e: PointerEvent) => {
+  const onMove = (e: PointerEvent | React.PointerEvent) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const mx = e.clientX - d.x;
@@ -455,17 +455,17 @@ function PendingRow({ req, open, swiped }: { req: Req; open(): void; swiped(dir:
     setDx(0);
   };
   return (
-    <div class={`req req--${req.tone}`}>
-      <div class="req__under" aria-hidden="true">
-        <span class={`req__hint req__hint--allow${dx >= LIMIT ? ' req__hint--armed' : ''}`}>
+    <div className={`req req--${req.tone}`}>
+      <div className="req__under" aria-hidden="true">
+        <span className={`req__hint req__hint--allow${dx >= LIMIT ? ' req__hint--armed' : ''}`}>
           <Glyph name="check" /> {req.allowWord} once
         </span>
-        <span class={`req__hint req__hint--deny${dx <= -LIMIT ? ' req__hint--armed' : ''}`}>
+        <span className={`req__hint req__hint--deny${dx <= -LIMIT ? ' req__hint--armed' : ''}`}>
           {req.denyWord} <Glyph name="x" />
         </span>
       </div>
       <div
-        class={`req__row${dx ? ' req__row--dragging' : ''}`}
+        className={`req__row${dx ? ' req__row--dragging' : ''}`}
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         role="button"
         tabIndex={0}
@@ -477,19 +477,19 @@ function PendingRow({ req, open, swiped }: { req: Req; open(): void; swiped(dir:
         onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open())}
       >
         <Avatar agent={req.agent} small />
-        <span class="req__text">
-          <span class="req__line">
-            <span class="req__verb">{req.verb}</span>
+        <span className="req__text">
+          <span className="req__line">
+            <span className="req__verb">{req.verb}</span>
             {req.target ? (
-              <span ref={targetRef} class={req.prose ? 'req__prose' : 'mono req__target'}>
+              <span ref={targetRef} className={req.prose ? 'req__prose' : 'mono req__target'}>
                 {req.target}
               </span>
             ) : null}
           </span>
-          <span class="req__meta">
+          <span className="req__meta">
             <Chip tone={req.tone} label={req.chip} />
-            {moreLines ? <span class="meta">+{moreLines} more line{moreLines === 1 ? '' : 's'}</span> : null}
-            {!allow && quickAllowBlocked(req) ? <span class="meta">Tap to review</span> : null}
+            {moreLines ? <span className="meta">+{moreLines} more line{moreLines === 1 ? '' : 's'}</span> : null}
+            {!allow && quickAllowBlocked(req) ? <span className="meta">Tap to review</span> : null}
           </span>
         </span>
         {req.deny ? <IconButton round variant="secondary" icon="close" label={req.denyWord} onClick={req.deny} /> : null}
@@ -523,7 +523,7 @@ function HoldBar({ label, onDone }: { label: string; onDone(): void }) {
     <Button
       variant="danger"
       block
-      class="fl-btn--hold"
+      className="fl-btn--hold"
       data-holding={holding ? '' : undefined}
       aria-label={`${label}: press and hold`}
       onPointerDown={(e) => (e.preventDefault(), start())}
@@ -543,11 +543,11 @@ function QuestionFields({ q, values, set }: { q: Extract<PhoneItem, { k: 'questi
   return (
     <>
       {q.fields.map((f: QuestionField) => (
-        <div class="field" key={f.key}>
-          {q.fields.length > 1 || f.type !== 'choice' ? <p class="field__title">{f.title}</p> : null}
-          {f.description ? <p class="meta">{f.description}</p> : null}
+        <div className="field" key={f.key}>
+          {q.fields.length > 1 || f.type !== 'choice' ? <p className="field__title">{f.title}</p> : null}
+          {f.description ? <p className="meta">{f.description}</p> : null}
           {f.type === 'choice' || f.type === 'multi' ? (
-            <div class="rows" role={f.type === 'choice' ? 'radiogroup' : 'group'}>
+            <div className="rows" role={f.type === 'choice' ? 'radiogroup' : 'group'}>
               {(f.options ?? []).map((o) => {
                 const picked = values[f.key];
                 const on = f.type === 'choice' ? picked === o.value : Array.isArray(picked) && picked.includes(o.value);
@@ -556,7 +556,7 @@ function QuestionFields({ q, values, set }: { q: Extract<PhoneItem, { k: 'questi
                 return (
                   <Checkbox key={o.value} checked={on} onChange={() => set(f.key, on ? list.filter((x) => x !== o.value) : [...list, o.value])}>
                     {o.title}
-                    {o.description ? <span class="meta"> · {o.description}</span> : null}
+                    {o.description ? <span className="meta"> · {o.description}</span> : null}
                   </Checkbox>
                 );
               })}
@@ -599,29 +599,29 @@ function RequestPanel({ req, done }: { req: Req; done(): void }) {
   };
   return (
     <>
-      <div class="sheet__scroll">
-        <header class="sheet__req">
+      <div className="sheet__scroll">
+        <header className="sheet__req">
           <Avatar agent={req.agent} small />
-          <div class="sheet__req-text">
-            <p class="sheet__req-title">
-              {req.verb} {req.target && !req.prose ? <span class="mono">{req.target}</span> : null}
+          <div className="sheet__req-text">
+            <p className="sheet__req-title">
+              {req.verb} {req.target && !req.prose ? <span className="mono">{req.target}</span> : null}
             </p>
-            {req.prose && req.target ? <p class="sheet__text">{req.target}</p> : null}
+            {req.prose && req.target ? <p className="sheet__text">{req.target}</p> : null}
             <Chip tone={req.tone} label={req.chip} />
           </div>
         </header>
         {req.body}
         {q ? <QuestionFields q={q} values={values} set={(k, v) => setValues({ ...values, [k]: v })} /> : null}
         {careful && req.consequences.length ? (
-          <ul class="sheet__why">
+          <ul className="sheet__why">
             {req.consequences.map((c) => (
               <li key={c}>{c}</li>
             ))}
           </ul>
         ) : null}
-        {req.onMac ? <p class="meta meta--warn">{req.onMac}</p> : null}
+        {req.onMac ? <p className="meta meta--warn">{req.onMac}</p> : null}
         {rows.length > 1 && !req.onMac ? (
-          <div class="rows" role="radiogroup" aria-label="How long">
+          <div className="rows" role="radiogroup" aria-label="How long">
             {rows.map((r) => {
               const on = r.scope === choice.scope && r.i === choice.i;
               return (
@@ -642,13 +642,13 @@ function RequestPanel({ req, done }: { req: Req; done(): void }) {
           </div>
         ) : null}
         {careful ? (
-          <p class="meta">
+          <p className="meta">
             <LockIcon /> Allowed once only
           </p>
         ) : null}
         {req.extra.length ? (
-          <div class="sheet__extra">
-            <p class="meta">Other answers from {AGENT_NAMES[req.agent] ?? req.agent.replace(/^custom:/, '')}</p>
+          <div className="sheet__extra">
+            <p className="meta">Other answers from {AGENT_NAMES[req.agent] ?? req.agent.replace(/^custom:/, '')}</p>
             {req.extra.map((x) => (
               <Button key={x.label} variant="quiet" size="sm" onClick={() => (x.run(), done())}>
                 {x.label}
@@ -657,7 +657,7 @@ function RequestPanel({ req, done }: { req: Req; done(): void }) {
           </div>
         ) : null}
       </div>
-      <footer class="sheet__actions">
+      <footer className="sheet__actions">
         {q ? (
           <Button variant="primary" block disabled={!ready} onClick={() => (req.answer?.(values), done())}>
             Answer
@@ -716,11 +716,11 @@ function RequestSheet({ reqs, open, setOpen, close }: { reqs: Req[]; open: Open;
     const nextId = nextAfter(list.map((r) => r.id), open.id);
     setSettled({ next: reqs.find((r) => r.id === nextId) });
   };
-  let content: preact.ComponentChildren;
+  let content: React.ReactNode;
   if (settled) {
     content = (
-      <div class="sheet__state">
-        <p class="sheet__state-title">
+      <div className="sheet__state">
+        <p className="sheet__state-title">
           <Glyph name="check" /> Answered
         </p>
         {settled.next ? (
@@ -732,9 +732,9 @@ function RequestSheet({ reqs, open, setOpen, close }: { reqs: Req[]; open: Open;
     );
   } else if (target.kind === 'gone') {
     content = (
-      <div class="sheet__state">
-        <p class="sheet__state-title">This request is no longer waiting.</p>
-        <p class="meta">It was answered elsewhere, or the agent moved on.</p>
+      <div className="sheet__state">
+        <p className="sheet__state-title">This request is no longer waiting.</p>
+        <p className="meta">It was answered elsewhere, or the agent moved on.</p>
         <Button variant="quiet" onClick={close}>
           Close
         </Button>
@@ -742,8 +742,8 @@ function RequestSheet({ reqs, open, setOpen, close }: { reqs: Req[]; open: Open;
     );
   } else if (target.kind === 'changed') {
     content = (
-      <div class="sheet__state">
-        <p class="sheet__state-title">This request changed. Review it again.</p>
+      <div className="sheet__state">
+        <p className="sheet__state-title">This request changed. Review it again.</p>
         <Button variant="quiet" onClick={() => setOpen({ id: open.id, sig: reqs.find((r) => r.id === open.id)!.sig })}>
           Review again
         </Button>
@@ -753,27 +753,27 @@ function RequestSheet({ reqs, open, setOpen, close }: { reqs: Req[]; open: Open;
     content = <RequestPanel key={`${req!.id}:${req!.sig}`} req={req!} done={answered} />;
   }
   return (
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="Request" onClick={(e) => e.target === e.currentTarget && close()}>
+    <div className="sheet" role="dialog" aria-modal="true" aria-label="Request" onClick={(e) => e.target === e.currentTarget && close()}>
       <div
-        class="sheet__panel sheet__panel--req"
+        className="sheet__panel sheet__panel--req"
         onTouchStart={(e) => (start.current = e.touches[0]?.clientX)}
         onTouchEnd={(e) => {
           const dx = (e.changedTouches[0]?.clientX ?? 0) - (start.current ?? 0);
           if (!settled && req && reqs.length > 1 && Math.abs(dx) > 80 && !(e.target as HTMLElement).closest('pre, .preview, .btn-lg')) step(dx < 0 ? 1 : -1);
         }}
       >
-        <div class="sheet__grab" aria-hidden="true" />
-        <header class="sheet__nav">
+        <div className="sheet__grab" aria-hidden="true" />
+        <header className="sheet__nav">
           {reqs.length > 1 && req && !settled ? (
             <>
               <IconButton round icon="back" label="Previous request" onClick={() => step(-1)} />
-              <span class="meta">
+              <span className="meta">
                 {at + 1} of {reqs.length} waiting
               </span>
               <IconButton round icon="forward" label="Next request" onClick={() => step(1)} />
             </>
           ) : (
-            <span class="meta">Waiting for you</span>
+            <span className="meta">Waiting for you</span>
           )}
           <Button variant="quiet" size="sm" onClick={close}>
             Close
@@ -788,11 +788,11 @@ function RequestSheet({ reqs, open, setOpen, close }: { reqs: Req[]; open: Open;
 /** A decided request: one line in the timeline. */
 function Resolved({ verb, target, outcome, tone = 'done' }: { verb: string; target?: string; outcome: string; tone?: 'done' | 'denied' }) {
   return (
-    <p class={`resolved resolved--${tone}`}>
-      <span class="resolved__what">
-        {verb} {target ? <span class="mono">{target}</span> : null}
+    <p className={`resolved resolved--${tone}`}>
+      <span className="resolved__what">
+        {verb} {target ? <span className="mono">{target}</span> : null}
       </span>
-      <span class="resolved__outcome"> · {outcome}</span>
+      <span className="resolved__outcome"> · {outcome}</span>
     </p>
   );
 }
@@ -801,28 +801,28 @@ function Resolved({ verb, target, outcome, tone = 'done' }: { verb: string; targ
 function ItemView({ item }: { item: PhoneItem }) {
   switch (item.k) {
     case 'user':
-      return <div class="msg msg--you">{item.text}</div>;
+      return <div className="msg msg--you">{item.text}</div>;
     case 'agent':
       return (
-        <div class="msg msg--agent">
+        <div className="msg msg--agent">
           <Markdown text={item.text} />
         </div>
       );
     case 'tool':
       return (
-        <div class={`step step--${item.status === 'failed' ? 'failed' : item.status === 'completed' ? 'done' : 'working'}`}>
-          <span class="step__title">
-            {item.subagent ? <span class="tag">Subagent</span> : null}
+        <div className={`step step--${item.status === 'failed' ? 'failed' : item.status === 'completed' ? 'done' : 'working'}`}>
+          <span className="step__title">
+            {item.subagent ? <span className="tag">Subagent</span> : null}
             {item.title}
           </span>
         </div>
       );
     case 'plan':
       return (
-        <section class="plan">
+        <section className="plan">
           {item.entries.map((e, i) => (
-            <p key={i} class={`plan__row plan__row--${e.status}`}>
-              <span class="plan__mark">{e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '•' : '○'}</span>
+            <p key={i} className={`plan__row plan__row--${e.status}`}>
+              <span className="plan__mark">{e.status === 'completed' ? '✓' : e.status === 'in_progress' ? '•' : '○'}</span>
               {e.content}
             </p>
           ))}
@@ -832,12 +832,12 @@ function ItemView({ item }: { item: PhoneItem }) {
       return <Resolved verb={item.verb} target={item.target} outcome={`${item.answer ?? ''}${item.auto ? ` · ${item.auto}` : ''}`} tone={/^no|deny|reject|cancel/i.test(item.answer ?? '') ? 'denied' : 'done'} />;
     case 'command':
       return (
-        <div class={`step step--${item.state === 'denied' || (item.exitCode ?? 0) !== 0 ? 'failed' : item.state === 'running' ? 'working' : 'done'}`}>
-          <span class="step__title">
-            <span class="tag">Run</span>
-            <span class="mono">{item.line.split('\n')[0]}</span>
+        <div className={`step step--${item.state === 'denied' || (item.exitCode ?? 0) !== 0 ? 'failed' : item.state === 'running' ? 'working' : 'done'}`}>
+          <span className="step__title">
+            <span className="tag">Run</span>
+            <span className="mono">{item.line.split('\n')[0]}</span>
           </span>
-          {item.output ? <pre class="step__out">{item.output}</pre> : null}
+          {item.output ? <pre className="step__out">{item.output}</pre> : null}
         </div>
       );
     case 'question':
@@ -847,13 +847,13 @@ function ItemView({ item }: { item: PhoneItem }) {
     case 'bridge':
       return <Resolved verb={item.title} outcome={item.state === 'expired' ? 'expired — the agent stopped' : item.state} tone={item.state === 'denied' ? 'denied' : 'done'} />;
     case 'notice':
-      return <p class={`notice${item.tone === 'error' ? ' notice--error' : ''}`}>{item.text}</p>;
+      return <p className={`notice${item.tone === 'error' ? ' notice--error' : ''}`}>{item.text}</p>;
     case 'changes':
-      return <p class="notice">{`${item.files} file${item.files === 1 ? '' : 's'} changed${item.undone ? ' · undone' : ''}`}</p>;
+      return <p className="notice">{`${item.files} file${item.files === 1 ? '' : 's'} changed${item.undone ? ' · undone' : ''}`}</p>;
     case 'link':
       return (
-        <div class="msg msg--link">
-          <p class="meta">{item.label}</p>
+        <div className="msg msg--link">
+          <p className="meta">{item.label}</p>
           <Markdown text={item.text} />
         </div>
       );
@@ -864,18 +864,18 @@ function ItemView({ item }: { item: PhoneItem }) {
 
 function ChatRow({ chat, now, open }: { chat: PhoneSummary; now: number; open(): void }) {
   return (
-    <button class="row" onClick={open}>
+    <button className="row" onClick={open}>
       <Avatar agent={chat.agent} />
-      <span class="row__main">
-        <span class="row__title">{chat.title}</span>
-        <span class="row__meta">
+      <span className="row__main">
+        <span className="row__title">{chat.title}</span>
+        <span className="row__meta">
           <Dot status={chat.status} />
           {chat.label} · {chat.folder}
           {chat.subagents ? ` · ${chat.subagents} subagent${chat.subagents === 1 ? '' : 's'}` : ''}
         </span>
       </span>
-      <span class="row__end">
-        {chat.waiting ? <span class="badge">{chat.waiting}</span> : <span class="row__ago">{ago(chat.lastActivity, now)}</span>}
+      <span className="row__end">
+        {chat.waiting ? <span className="badge">{chat.waiting}</span> : <span className="row__ago">{ago(chat.lastActivity, now)}</span>}
       </span>
     </button>
   );
@@ -883,20 +883,20 @@ function ChatRow({ chat, now, open }: { chat: PhoneSummary; now: number; open():
 
 function ListScreen({ list, live, open, newChat, settings }: { list: PhoneList | undefined; live: boolean; open(id: string): void; newChat(): void; settings(): void }) {
   return (
-    <div class="screen">
-      <header class="bar">
-        <h1 class="bar__title">Chats</h1>
-        <span class={`live${live ? ' live--on' : ''}`}>{live ? 'Live' : 'Reconnecting…'}</span>
+    <div className="screen">
+      <header className="bar">
+        <h1 className="bar__title">Chats</h1>
+        <span className={`live${live ? ' live--on' : ''}`}>{live ? 'Live' : 'Reconnecting…'}</span>
         <IconButton icon="more" label="Settings" onClick={settings} />
         <IconButton icon="plus" variant="brand" label="New chat" onClick={newChat} />
       </header>
-      <main class="list">
-        {!list ? <p class="empty">Loading…</p> : null}
-        {list && !list.groups.length ? <p class="empty">No chats yet. Start one with +.</p> : null}
+      <main className="list">
+        {!list ? <p className="empty">Loading…</p> : null}
+        {list && !list.groups.length ? <p className="empty">No chats yet. Start one with +.</p> : null}
         {list?.groups.map((g) => (
-          <section key={g.status} class="group">
-            <h2 class="group__title">
-              {g.title} <span class="group__count">{g.chats.length}</span>
+          <section key={g.status} className="group">
+            <h2 className="group__title">
+              {g.title} <span className="group__count">{g.chats.length}</span>
             </h2>
             {g.chats.map((c) => (
               <ChatRow key={c.id} chat={c} now={list.now} open={() => open(c.id)} />
@@ -921,11 +921,11 @@ function ChatScreen({ chat, act, back }: { chat: PhoneChat | undefined; act: Act
   useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [count, chat?.id]);
   if (!chat) {
     return (
-      <div class="screen">
-        <header class="bar">
+      <div className="screen">
+        <header className="bar">
           <IconButton icon="back" label="Back" onClick={back} />
         </header>
-        <p class="empty">Loading…</p>
+        <p className="empty">Loading…</p>
       </div>
     );
   }
@@ -953,18 +953,18 @@ function ChatScreen({ chat, act, back }: { chat: PhoneChat | undefined; act: Act
     setUndo({ id: r.id, text: `${dir === 'allow' ? `${r.allowWord === 'Run' ? 'Run' : 'Allowed'} once` : ({ Deny: 'Denied', Reject: 'Rejected', Skip: 'Skipped' } as Record<string, string>)[r.denyWord] ?? r.denyWord}: ${r.verb}${r.target && !r.prose ? ` ${r.target}` : ''}`, timer });
   };
   return (
-    <div class="screen screen--chat">
-      <header class="bar bar--chat">
+    <div className="screen screen--chat">
+      <header className="bar bar--chat">
         <IconButton icon="back" label="Back" onClick={back} />
-        <div class="bar__chat">
-          <p class="bar__chat-title">{chat.title}</p>
-          <p class="bar__chat-meta">
+        <div className="bar__chat">
+          <p className="bar__chat-title">{chat.title}</p>
+          <p className="bar__chat-meta">
             <Dot status={chat.status} />
             {chat.label} · {chat.folder}
           </p>
         </div>
       </header>
-      <div class="levels">
+      <div className="levels">
         <Segmented
           label="Approvals"
           block
@@ -974,37 +974,37 @@ function ChatScreen({ chat, act, back }: { chat: PhoneChat | undefined; act: Act
         />
       </div>
       {chat.subagentList.length ? (
-        <div class="subs">
+        <div className="subs">
           <Row expanded={subsOpen} onPress={() => setSubsOpen(!subsOpen)}>
             {chat.subagentList.length} subagent{chat.subagentList.length === 1 ? '' : 's'}
             {live.length ? ` · ${live.length} running` : ''}
           </Row>
           {subsOpen ? (
-            <ul class="subs__list">
+            <ul className="subs__list">
               {chat.subagentList.map((s) => (
-                <li key={s.id} class="subs__row">
+                <li key={s.id} className="subs__row">
                   <Dot status={s.state === 'working' ? 'working' : s.state === 'failed' ? 'error' : 'done'} />
-                  <span class="subs__title">{s.title}</span>
-                  <span class="subs__meta">{s.last ?? `${s.tools} steps`}</span>
+                  <span className="subs__title">{s.title}</span>
+                  <span className="subs__meta">{s.last ?? `${s.tools} steps`}</span>
                 </li>
               ))}
             </ul>
           ) : null}
         </div>
       ) : null}
-      <main class="transcript">
-        {chat.earlier ? <p class="notice">{chat.earlier} earlier items are on your Mac.</p> : null}
+      <main className="transcript">
+        {chat.earlier ? <p className="notice">{chat.earlier} earlier items are on your Mac.</p> : null}
         {chat.items.map((item, i) => {
           const r = requestOf(item, chat.agent, act);
           if (r) return r.id === undo?.id ? null : <PendingRow key={r.id} req={r} open={() => setSheet({ id: r.id, sig: r.sig })} swiped={(dir, run) => swiped(r, dir, run)} />;
           return <ItemView key={`${chat.id}-${i}-${item.k}`} item={item} />;
         })}
-        {chat.busy ? <p class="working">Working…</p> : null}
+        {chat.busy ? <p className="working">Working…</p> : null}
         <div ref={end} />
       </main>
       {undo ? (
-        <div class="undo" role="status">
-          <span class="undo__text">{undo.text}</span>
+        <div className="undo" role="status">
+          <span className="undo__text">{undo.text}</span>
           <Button
             variant="quiet"
             size="sm"
@@ -1018,7 +1018,7 @@ function ChatScreen({ chat, act, back }: { chat: PhoneChat | undefined; act: Act
           </Button>
         </div>
       ) : reqs.length > 1 ? (
-        <div class="waiting">
+        <div className="waiting">
           <Button block onClick={() => setSheet({ id: reqs[0].id, sig: reqs[0].sig })}>
             <Dot status="needs-you" />
             {reqs.length} waiting · Review
@@ -1026,9 +1026,9 @@ function ChatScreen({ chat, act, back }: { chat: PhoneChat | undefined; act: Act
         </div>
       ) : null}
       {sheet ? <RequestSheet reqs={reqs} open={sheet} setOpen={setSheet} close={() => setSheet(undefined)} /> : null}
-      <footer class="composer">
+      <footer className="composer">
         <Textarea
-          class="composer__input"
+          className="composer__input"
           rows={1}
           placeholder="Message…"
           value={text}
@@ -1049,25 +1049,25 @@ function NewChatSheet({ list, act, close }: { list: PhoneList; act(a: RemoteActi
   const [folder, setFolder] = useState(list.folders[0]?.path ?? '');
   const [text, setText] = useState('');
   return (
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="New chat">
-      <div class="sheet__panel">
-        <header class="sheet__head">
+    <div className="sheet" role="dialog" aria-modal="true" aria-label="New chat">
+      <div className="sheet__panel">
+        <header className="sheet__head">
           <h2>New chat</h2>
           <Button variant="link" onClick={() => close()}>
             Cancel
           </Button>
         </header>
-        <p class="field__title">Agent</p>
-        <div class="pills">
+        <p className="field__title">Agent</p>
+        <div className="pills">
           {list.agents.map((a) => (
             <FilterPill key={a.key} size="touch" pressed={agent === a.key} onPress={() => setAgent(a.key)}>
               {a.name}
             </FilterPill>
           ))}
         </div>
-        <p class="field__title">Folder</p>
+        <p className="field__title">Folder</p>
         {list.folders.length ? (
-          <select class="fl-input" value={folder} onChange={(e) => setFolder((e.target as HTMLSelectElement).value)}>
+          <select className="fl-input" value={folder} onChange={(e) => setFolder((e.target as HTMLSelectElement).value)}>
             {list.folders.map((f) => (
               <option key={f.path} value={f.path}>
                 {f.name}
@@ -1075,9 +1075,9 @@ function NewChatSheet({ list, act, close }: { list: PhoneList; act(a: RemoteActi
             ))}
           </select>
         ) : (
-          <p class="hint">Open a folder in FriedLiver on your Mac first.</p>
+          <p className="hint">Open a folder in FriedLiver on your Mac first.</p>
         )}
-        <p class="field__title">First message</p>
+        <p className="field__title">First message</p>
         <Textarea rows={4} value={text} placeholder="What should it do?" onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} />
         <Button
           variant="primary"
@@ -1098,26 +1098,26 @@ function NewChatSheet({ list, act, close }: { list: PhoneList; act(a: RemoteActi
 function Settings({ close, forget }: { close(): void; forget(): void }) {
   const fp = store.get('fingerprint');
   return (
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="This phone">
-      <div class="sheet__panel">
-        <header class="sheet__head">
+    <div className="sheet" role="dialog" aria-modal="true" aria-label="This phone">
+      <div className="sheet__panel">
+        <header className="sheet__head">
           <h2>This phone</h2>
           <Button variant="link" onClick={close}>
             Done
           </Button>
         </header>
-        <p class="field__title">Paired as</p>
+        <p className="field__title">Paired as</p>
         <p>{store.get('name') ?? 'Phone'}</p>
         {fp ? (
           <>
-            <p class="field__title">Mac’s certificate (SHA-256)</p>
-            <p class="fp">{fp}</p>
+            <p className="field__title">Mac’s certificate (SHA-256)</p>
+            <p className="fp">{fp}</p>
           </>
         ) : null}
         <Button variant="danger" block onClick={forget}>
           Forget this phone
         </Button>
-        <p class="hint">Unpairs this phone. Your Mac can also revoke it under FriedLiver: Remote Control.</p>
+        <p className="hint">Unpairs this phone. Your Mac can also revoke it under FriedLiver: Remote Control.</p>
       </div>
     </div>
   );
@@ -1137,32 +1137,32 @@ function Pairing({ code, fp, done }: { code: string | undefined; fp: string | un
   const [busy, setBusy] = useState(false);
   if (!code) {
     return (
-      <div class="screen screen--center">
-        <div class="pair">
+      <div className="screen screen--center">
+        <div className="pair">
           <h1>FriedLiver Remote</h1>
           <p>
             On your Mac, run <strong>FriedLiver: Remote Control…</strong> and scan the QR code with this phone’s camera.
           </p>
-          {error ? <p class="notice notice--error">{error}</p> : null}
+          {error ? <p className="notice notice--error">{error}</p> : null}
         </div>
       </div>
     );
   }
   return (
-    <div class="screen screen--center">
-      <div class="pair">
+    <div className="screen screen--center">
+      <div className="pair">
         <h1>Pair with your Mac</h1>
         <p>This phone will be able to read your chats, answer approvals and send messages to your agents.</p>
         {fp ? (
           <>
-            <p class="field__title">Certificate fingerprint (SHA-256)</p>
-            <p class="fp">{groupedFp(fp)}</p>
-            <p class="hint">It must match your Mac’s pairing panel and the certificate details your browser showed. If your browser warns again after pairing, don’t continue: someone may be in between.</p>
+            <p className="field__title">Certificate fingerprint (SHA-256)</p>
+            <p className="fp">{groupedFp(fp)}</p>
+            <p className="hint">It must match your Mac’s pairing panel and the certificate details your browser showed. If your browser warns again after pairing, don’t continue: someone may be in between.</p>
           </>
         ) : null}
-        <p class="field__title">Name this phone</p>
+        <p className="field__title">Name this phone</p>
         <Input value={name} maxLength={40} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
-        {error ? <p class="notice notice--error">{error}</p> : null}
+        {error ? <p className="notice notice--error">{error}</p> : null}
         <Button
           variant="primary"
           block
@@ -1366,7 +1366,7 @@ function App() {
         />
       ) : null}
       {toast ? (
-        <div class={`toast${toast.tone === 'error' ? ' toast--error' : ''}`} role="status">
+        <div className={`toast${toast.tone === 'error' ? ' toast--error' : ''}`} role="status">
           {toast.text}
         </div>
       ) : null}
@@ -1384,4 +1384,4 @@ document.body.dataset.density = 'touch';
 theme();
 light.addEventListener('change', theme);
 
-render(<App />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<App />);

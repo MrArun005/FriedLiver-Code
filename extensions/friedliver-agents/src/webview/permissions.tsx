@@ -1,5 +1,5 @@
-import { render } from 'preact';
-import { useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
 import { describeGrant, type Remembered } from '../shared/permissions';
 import { send, useHost } from './common';
 import { Button } from './ui';
@@ -22,11 +22,11 @@ function Permissions() {
   useHost((m) => m.type === 'permissions' && setRules(m.rules));
   if (!rules) return null;
   return (
-    <main class="perms">
-      <header class="perms-head">
+    <main className="perms">
+      <header className="perms-head">
         <div>
           <h1>Permissions</h1>
-          <p class="hint">
+          <p className="hint">
             What you chose “Always allow” for. It holds in every chat and after restarts, for Claude, Codex, Gemini and Claude Code outside FriedLiver. Full auto,
             read-only chats and inline edits work as before; keys, credentials and system folders are never always allowed.
           </p>
@@ -35,16 +35,16 @@ function Permissions() {
           Revoke all
         </Button>
       </header>
-      {!rules.length && <div class="empty">Nothing is always allowed. Choose “Always allow” on an approval to stop it asking again.</div>}
+      {!rules.length && <div className="empty">Nothing is always allowed. Choose “Always allow” on an approval to stop it asking again.</div>}
       {GROUPS.map((g) => {
         const list = rules.filter((r) => g.kinds.includes(r.grant.kind));
         if (!list.length) return null;
         return (
-          <section key={g.title} class="perms-group" aria-label={g.title}>
+          <section key={g.title} className="perms-group" aria-label={g.title}>
             <h2>
-              {g.title} <span class="count">{list.length}</span>
+              {g.title} <span className="count">{list.length}</span>
             </h2>
-            <p class="hint">{g.hint}</p>
+            <p className="hint">{g.hint}</p>
             <table>
               <thead>
                 <tr>
@@ -53,7 +53,7 @@ function Permissions() {
                   <th>Since</th>
                   <th>Asked by</th>
                   <th>
-                    <span class="sr">Actions</span>
+                    <span className="sr">Actions</span>
                   </th>
                 </tr>
               </thead>
@@ -63,13 +63,13 @@ function Permissions() {
                   return (
                     <tr key={r.id}>
                       <td>{d.what}</td>
-                      <td class="mono scope" title={d.scope}>
+                      <td className="mono scope" title={d.scope}>
                         {d.scope}
-                        {r.grant.kind === 'folder' && <span class="hint"> and below</span>}
+                        {r.grant.kind === 'folder' && <span className="hint"> and below</span>}
                       </td>
-                      <td class="hint">{when(r.at)}</td>
-                      <td>{r.agent ?? <span class="hint">—</span>}</td>
-                      <td class="act">
+                      <td className="hint">{when(r.at)}</td>
+                      <td>{r.agent ?? <span className="hint">—</span>}</td>
+                      <td className="act">
                         <Button size="sm" onClick={() => send({ type: 'revokePermission', id: r.id })}>
                           Revoke
                         </Button>
@@ -86,4 +86,4 @@ function Permissions() {
   );
 }
 
-render(<Permissions />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<Permissions />);

@@ -1,100 +1,16 @@
-// The /discuss card draws in every layout and state without throwing, on a tiny stand-in DOM (just
-// what Preact touches), and switching friedliver.discuss.layout redraws an open card at once.
-import { createElement as h } from 'preact';
+// The /discuss card draws in every layout and state without throwing, on a page
+// of its own, and switching friedliver.discuss.layout redraws an open card at once.
+import { act, createElement as h } from 'react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { DiscussTurn, DiscussionItem, Speaker } from '../src/shared/discuss';
 import { DISCUSS_LAYOUTS, discussLayouts } from '../src/shared/discussView';
 import type { AgentKey, ChatView } from '../src/shared/model';
+import { mount, openPage } from './dom';
 
-class Node_ {
-  childNodes: Node_[] = [];
-  parentNode: Node_ | null = null;
-  constructor(
-    public nodeType: number,
-    public localName: string,
-    public data = '',
-  ) {}
-  get nodeName() {
-    return this.localName.toUpperCase();
-  }
-  get firstChild() {
-    return this.childNodes[0] ?? null;
-  }
-  get nextSibling(): Node_ | null {
-    const s = this.parentNode?.childNodes;
-    return s ? (s[s.indexOf(this) + 1] ?? null) : null;
-  }
-  ownerDocument = undefined as unknown;
-  namespaceURI = 'http://www.w3.org/1999/xhtml';
-  attributes = new Map<string, string>();
-  style = { cssText: '', setProperty() {} };
-  insertBefore(n: Node_, ref: Node_ | null) {
-    n.remove();
-    n.parentNode = this;
-    const at = ref ? this.childNodes.indexOf(ref) : -1;
-    if (at < 0) this.childNodes.push(n);
-    else this.childNodes.splice(at, 0, n);
-    return n;
-  }
-  appendChild(n: Node_) {
-    return this.insertBefore(n, null);
-  }
-  remove() {
-    const p = this.parentNode;
-    if (p) p.childNodes.splice(p.childNodes.indexOf(this), 1);
-    this.parentNode = null;
-  }
-  setAttribute(k: string, v: string) {
-    this.attributes.set(k, String(v));
-  }
-  getAttribute(k: string) {
-    return this.attributes.get(k) ?? null;
-  }
-  removeAttribute(k: string) {
-    this.attributes.delete(k);
-  }
-  addEventListener() {}
-  removeEventListener() {}
-  get textContent(): string {
-    return this.nodeType === 3 ? this.data : this.childNodes.map((c) => c.textContent).join('');
-  }
-  set textContent(v: string) {
-    this.childNodes = [];
-    if (v) this.appendChild(new Node_(3, '#text', v));
-  }
-  /** Every element under this one with the class. */
-  all(cls: string): Node_[] {
-    const out: Node_[] = [];
-    const walk = (n: Node_) => {
-      if ((n.attributes.get('class') ?? '').split(' ').includes(cls)) out.push(n);
-      n.childNodes.forEach(walk);
-    };
-    this.childNodes.forEach(walk);
-    return out;
-  }
-}
-
-let render: typeof import('preact').render;
 let Card: typeof import('../src/webview/discussion').DiscussionCard;
-let act: typeof import('preact/test-utils').act;
 
 beforeAll(async () => {
-  const doc = {
-    createElementNS: (_ns: string, tag: string) => new Node_(1, tag),
-    createElement: (tag: string) => new Node_(1, tag),
-    createTextNode: (text: string) => new Node_(3, '#text', text),
-    addEventListener() {},
-    getElementById: () => null,
-  };
-  Object.assign(globalThis, {
-    document: doc,
-    window: Object.assign(globalThis, { addEventListener() {}, matchMedia: () => ({ matches: false }) }),
-    acquireVsCodeApi: () => ({ postMessage() {}, getState: () => undefined, setState() {} }),
-    requestAnimationFrame: (f: () => void) => setTimeout(f, 0),
-    cancelAnimationFrame: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
-  });
-  ({ render } = await import('preact'));
-  ({ act } = await import('preact/test-utils'));
+  openPage();
   ({ DiscussionCard: Card } = await import('../src/webview/discussion'));
 });
 
@@ -146,13 +62,12 @@ const chat = { id: 'chat-1', cwd: '/w' } as ChatView;
 describe('/discuss card renders', () => {
   for (const layout of DISCUSS_LAYOUTS)
     for (const [name, d] of Object.entries(STATES))
-      it(`${layout} · ${name}`, () => {
+      it(`${layout} · ${name}`, async () => {
         discussLayouts.set(layout);
-        const root = new Node_(1, 'div');
-        act(() => render(h(Card, { item: d, chat }), root as unknown as Element));
+        const root = await mount(h(Card, { item: d, chat }));
         const card = root.all('fl-discuss')[0];
         expect(card.getAttribute('data-layout')).toBe(layout);
-        const text = root.textContent;
+        const text = root.text();
         expect(text).toContain(name === 'agreed' ? 'How should the worker retry?' : 'Postgres or MySQL for the audit log?');
         if (d.state !== 'done') {
           expect(root.all('fl-discuss__add')).toHaveLength(1);
@@ -165,20 +80,19 @@ describe('/discuss card renders', () => {
         }
         if (name === 'split') expect(text).toContain('stuck on ops cost');
         if (name === 'running' && layout !== 'meter') expect(text).toContain('Budget is fixed.');
-        render(null, root as unknown as Element);
+        root.close();
       });
 
-  it('changing the layout redraws an open card', () => {
+  it('changing the layout redraws an open card', async () => {
     discussLayouts.set('board');
-    const root = new Node_(1, 'div');
-    act(() => render(h(Card, { item: STATES.running, chat }), root as unknown as Element));
+    const root = await mount(h(Card, { item: STATES.running, chat }));
     expect(root.all('fl-discuss__board')).toHaveLength(1);
     expect(root.all('fl-discuss__thread')).toHaveLength(0);
     act(() => discussLayouts.set('timeline'));
     expect(root.all('fl-discuss__board')).toHaveLength(0);
     expect(root.all('fl-discuss__thread').length).toBeGreaterThan(0);
     expect(root.all('fl-discuss')[0].getAttribute('data-layout')).toBe('timeline');
-    render(null, root as unknown as Element);
+    root.close();
     discussLayouts.set('board+meter');
   });
 });
@@ -200,25 +114,23 @@ describe('/discuss card: the same agent on two models', () => {
   };
 
   for (const layout of DISCUSS_LAYOUTS)
-    it(`names each by agent and model (${layout})`, () => {
+    it(`names each by agent and model (${layout})`, async () => {
       discussLayouts.set(layout);
-      const root = new Node_(1, 'div');
-      act(() => render(h(Card, { item: d, chat }), root as unknown as Element));
-      const text = root.textContent;
+      const root = await mount(h(Card, { item: d, chat }));
+      const text = root.text();
       expect(text).toContain('Claude · Opus 4.5');
       expect(text).toContain('Claude · Sonnet 4.5');
       expect(text).toContain('Carry out with Claude · Sonnet 4.5');
       // No raw key anywhere but the fixture turns' own prose ("claude/… holds …").
       expect(text.replace(/claude\/claude-[\w-]+ holds/g, '')).not.toMatch(/claude\/claude/);
-      render(null, root as unknown as Element);
+      root.close();
     });
 
-  it('while it runs, the speaker is named by model too', () => {
+  it('while it runs, the speaker is named by model too', async () => {
     discussLayouts.set('timeline');
-    const root = new Node_(1, 'div');
-    act(() => render(h(Card, { item: { ...d, state: 'running', ended: undefined, conclusion: undefined, speaking: SONNET }, chat }), root as unknown as Element));
-    expect(root.textContent).toContain('Claude · Sonnet 4.5 is speaking');
-    render(null, root as unknown as Element);
+    const root = await mount(h(Card, { item: { ...d, state: 'running', ended: undefined, conclusion: undefined, speaking: SONNET }, chat }));
+    expect(root.text()).toContain('Claude · Sonnet 4.5 is speaking');
+    root.close();
     discussLayouts.set('board+meter');
   });
 });

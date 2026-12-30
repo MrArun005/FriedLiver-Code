@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IMAGE_SOURCES,
   SOURCE_LABEL,
@@ -118,8 +118,8 @@ export function Gallery({ state, outside, now, query: outerQuery, store }: Props
 
   if (!images.length) {
     return (
-      <div class="gallery">
-        <div class="gallery-empty">
+      <div className="gallery">
+        <div className="gallery-empty">
           <h2>{store?.hidden.length ? 'All done' : 'No images yet'}</h2>
           <p>Screenshots and image files agents read or make, and images you attach, show up here, by chat.</p>
         </div>
@@ -129,8 +129,8 @@ export function Gallery({ state, outside, now, query: outerQuery, store }: Props
   }
   const tabs: (GalleryChat | null)[] = [null, ...chats];
   return (
-    <div class="gallery">
-      <div class="gallery-tabs tabs" ref={strip} role="tablist" aria-label="Chats with images" data-overflow={over ? '' : undefined}>
+    <div className="gallery">
+      <div className="gallery-tabs tabs" ref={strip} role="tablist" aria-label="Chats with images" data-overflow={over ? '' : undefined}>
         {tabs.map((c, n) => {
           const id = c?.id ?? '';
           const selected = id === tab;
@@ -150,30 +150,30 @@ export function Gallery({ state, outside, now, query: outerQuery, store }: Props
                 }}
               >
                 {c ? <AgentMark agent={c.agent} /> : <Icon name="grid" size={14} />}
-                <span class="fl-tab__label tab-title">{c ? c.title : 'All'}</span>
-                <span class="fl-count tab-count">{c ? c.count : images.length}</span>
+                <span className="fl-tab__label tab-title">{c ? c.title : 'All'}</span>
+                <span className="fl-count tab-count">{c ? c.count : images.length}</span>
             </Tab>
           );
         })}
       </div>
-      <div class="gallery-bar">
-        <div class="gallery-filters" role="group" aria-label="Show images that were">
+      <div className="gallery-bar">
+        <div className="gallery-filters" role="group" aria-label="Show images that were">
           {IMAGE_SOURCES.filter((s) => counts[s] || sources.includes(s)).map((s) => (
-            <FilterPill key={s} size="md" class="filter-chip" pressed={sources.includes(s)} onPress={() => toggle(s)}>
-              {SOURCE_LABEL[s]} <span class="fl-pill__sub filter-count">{counts[s]}</span>
+            <FilterPill key={s} size="md" className="filter-chip" pressed={sources.includes(s)} onPress={() => toggle(s)}>
+              {SOURCE_LABEL[s]} <span className="fl-pill__sub filter-count">{counts[s]}</span>
             </FilterPill>
           ))}
         </div>
         {outerQuery === undefined && (
-          <label class="search gallery-search">
+          <label className="search gallery-search">
             <Icon name="search" />
             <input type="search" value={ownQuery} placeholder="Search images" aria-label="Search images" onInput={(e) => setQuery(e.currentTarget.value)} />
           </label>
         )}
-        <div class="gallery-store">
+        <div className="gallery-store">
           {store && (
-            <span class="gallery-used" title="FriedLiver keeps one copy of each image, so it still shows after its temp file is gone. Unpinned copies past the limit or older than the keep time are removed (Settings: FriedLiver › Images).">
-              <span class="gallery-used-text">
+            <span className="gallery-used" title="FriedLiver keeps one copy of each image, so it still shows after its temp file is gone. Unpinned copies past the limit or older than the keep time are removed (Settings: FriedLiver › Images).">
+              <span className="gallery-used-text">
                 {bytesText(store.used)} of {bytesText(store.cap)}
               </span>
               <Progress value={Math.min(store.used, store.cap)} max={store.cap} label="Space the image copies use" />
@@ -192,7 +192,7 @@ export function Gallery({ state, outside, now, query: outerQuery, store }: Props
         </div>
       </div>
       {shown.length ? (
-        <ul class="gallery-grid" aria-label={`${shown.length} image${shown.length === 1 ? '' : 's'}`}>
+        <ul className="gallery-grid" aria-label={`${shown.length} image${shown.length === 1 ? '' : 's'}`}>
           {shown.map((img) => (
             <Card
               key={img.key}
@@ -206,7 +206,7 @@ export function Gallery({ state, outside, now, query: outerQuery, store }: Props
           ))}
         </ul>
       ) : (
-        <div class="gallery-empty">
+        <div className="gallery-empty">
           <p>No image matches{query ? ` “${query}”` : ''}{sources.length ? ` in ${sources.map((s) => SOURCE_LABEL[s]).join(', ')}` : ''}.</p>
         </div>
       )}
@@ -233,28 +233,28 @@ function Card({ img, chat, state, now, pinned, onOpen }: { img: GalleryImage; ch
   const near = useNearScreen(ref);
   const src = useSrc(img, state, 'imageThumb', near);
   return (
-    <li ref={ref} class="gallery-item">
-      <button type="button" class="gallery-card" data-key={img.key} title={img.path ?? img.title} onClick={onOpen}>
-        <span class="gallery-thumb" data-state={src ? 'ready' : src === null ? 'name' : 'wait'}>
-          {src ? <img src={src} alt="" onLoad={fit} /> : src === null ? <span class="gallery-ext">{extension(img)}</span> : null}
+    <li ref={ref} className="gallery-item">
+      <button type="button" className="gallery-card" data-key={img.key} title={img.path ?? img.title} onClick={onOpen}>
+        <span className="gallery-thumb" data-state={src ? 'ready' : src === null ? 'name' : 'wait'}>
+          {src ? <img src={src} alt="" onLoad={fit} /> : src === null ? <span className="gallery-ext">{extension(img)}</span> : null}
         </span>
-        <span class="gallery-title">{img.title}</span>
+        <span className="gallery-title">{img.title}</span>
         {chat && (
-          <span class="gallery-chat">
+          <span className="gallery-chat">
             <Glyph agent={chat.agent} size="sm" />
-            <span class="gallery-chat-title">{chat.title}</span>
+            <span className="gallery-chat-title">{chat.title}</span>
           </span>
         )}
-        <span class="gallery-meta">
+        <span className="gallery-meta">
           <span>{SOURCE_LABEL[img.source]}</span>
-          <span class="gallery-time">{ago(img.at, now)}</span>
+          <span className="gallery-time">{ago(img.at, now)}</span>
         </span>
       </button>
       <IconButton
         icon="star"
         size="sm"
         muted={!pinned}
-        class="gallery-pin"
+        className="gallery-pin"
         aria-pressed={pinned}
         label={pinned ? 'Unpin' : 'Pin: Done looking and the storage limit keep it'}
         onClick={() => send({ type: 'imagePin', key: img.key, pinned: !pinned })}
@@ -264,7 +264,7 @@ function Card({ img, chat, state, now, pinned, onOpen }: { img: GalleryImage; ch
 }
 
 /** A strip (a tab bar, a toolbar) or an image smaller than its card shows whole, not cropped and blown up. */
-function fit(e: Event) {
+function fit(e: React.SyntheticEvent) {
   const i = e.currentTarget as HTMLImageElement;
   const ratio = i.naturalWidth / Math.max(1, i.naturalHeight);
   const small = i.naturalWidth < i.clientWidth && i.naturalHeight < i.clientHeight;

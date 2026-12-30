@@ -1,8 +1,8 @@
 // The design system's controls (COMPONENTS.md §2.1–2.10): the only place a webview draws a
 // <button>, <input>, <textarea> or <select>. Views compose these; test/designSystem.test.ts
 // fails on a raw one anywhere else (baseline in test/fixtures/ds-baseline.json, ratchet down).
-import { createElement, type ButtonHTMLAttributes, type ComponentChildren, type InputHTMLAttributes, type Ref, type TextareaHTMLAttributes } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { createElement, type ButtonHTMLAttributes, type ReactNode, type InputHTMLAttributes, type Ref, type TextareaHTMLAttributes } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './icon';
 import { Keycaps } from './keycap';
 
@@ -12,7 +12,7 @@ export type Size = 'sm' | 'md' | 'lg' | 'touch';
 /** Joins class names, dropping empty ones. */
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
 
-type ButtonBase = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'size' | 'icon' | 'class' | 'className'> & {
+type ButtonBase = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'size' | 'icon' | 'className'> & {
   variant?: Variant;
   size?: Size;
   /** A leading icon. */
@@ -29,30 +29,30 @@ type ButtonBase = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'size' | 'icon' 
   /** Link: the quiet grey link (one that repeats on every row), leaving the accent to the one action that matters. */
   muted?: boolean;
   /** Extra classes for layout only (margin, flex); never for looks. */
-  class?: string;
+  className?: string;
   ref?: Ref<HTMLButtonElement>;
 };
 
-function buttonClass(p: { variant?: Variant; size?: Size; block?: boolean; class?: string }, extra?: string) {
+function buttonClass(p: { variant?: Variant; size?: Size; block?: boolean; className?: string }, extra?: string) {
   const v = p.variant ?? 'secondary';
-  return cx('fl-btn', v === 'quiet-danger' ? 'fl-btn--quiet fl-btn--danger' : `fl-btn--${v}`, p.size && p.size !== 'md' && `fl-btn--${p.size}`, p.block && 'fl-btn--block', extra, p.class);
+  return cx('fl-btn', v === 'quiet-danger' ? 'fl-btn--quiet fl-btn--danger' : `fl-btn--${v}`, p.size && p.size !== 'md' && `fl-btn--${p.size}`, p.block && 'fl-btn--block', extra, p.className);
 }
 
-export function Button({ variant, size, icon, iconEnd, kbd, loading, block, truncate, muted, class: className, children, type = 'button', disabled, onClick, ...rest }: ButtonBase) {
+export function Button({ variant, size, icon, iconEnd, kbd, loading, block, truncate, muted, className, children, type = 'button', disabled, onClick, ...rest }: ButtonBase) {
   return (
     <button
       {...rest}
       type={type}
-      class={buttonClass({ variant, size, block, class: cx(truncate && 'fl-btn--truncate', muted && 'fl-btn--muted', className) })}
+      className={buttonClass({ variant, size, block, className: cx(truncate && 'fl-btn--truncate', muted && 'fl-btn--muted', className) })}
       disabled={disabled}
       aria-busy={loading ? 'true' : undefined}
       onClick={loading ? undefined : onClick}
     >
       {icon && <Icon name={icon} />}
       {children}
-      {kbd && <Keycaps keys={kbd} inline class="fl-btn__k" />}
+      {kbd && <Keycaps keys={kbd} inline className="fl-btn__k" />}
       {iconEnd && <Icon name={iconEnd} />}
-      {loading && <span class="fl-spinner" aria-hidden="true" />}
+      {loading && <span className="fl-spinner" aria-hidden="true" />}
     </button>
   );
 }
@@ -65,12 +65,12 @@ export function IconButton({
   size,
   muted,
   round,
-  class: className,
+  className,
   type = 'button',
   ...rest
 }: Omit<ButtonBase, 'icon' | 'iconEnd' | 'kbd' | 'block' | 'children'> & { icon: IconName; label: string; muted?: boolean; round?: boolean; children?: never }) {
   return (
-    <button {...rest} type={type} title={rest.title ?? label} aria-label={label} class={buttonClass({ variant, size, class: className }, cx('fl-btn--icon', muted && 'fl-btn--muted', round && 'fl-btn--round'))}>
+    <button {...rest} type={type} title={rest.title ?? label} aria-label={label} className={buttonClass({ variant, size, className }, cx('fl-btn--icon', muted && 'fl-btn--muted', round && 'fl-btn--round'))}>
       <Icon name={icon} />
     </button>
   );
@@ -80,9 +80,9 @@ export function IconButton({
  * The default action plus a ▾ for the others (scope: once / this chat / always). The menu is the
  * caller's: pass a Popover-rendering `menu`, which receives the trigger class to use.
  */
-export function SplitButton({ menu, size, variant = 'primary', ...rest }: ButtonBase & { menu: (triggerClass: string) => ComponentChildren }) {
+export function SplitButton({ menu, size, variant = 'primary', ...rest }: ButtonBase & { menu: (triggerClass: string) => ReactNode }) {
   return (
-    <span class="fl-split">
+    <span className="fl-split">
       <Button {...rest} size={size} variant={variant} />
       {menu(buttonClass({ variant, size }, 'fl-btn--icon'))}
     </span>
@@ -112,7 +112,7 @@ export function HoldButton({ onConfirm, children, variant = 'danger', ...rest }:
     <Button
       {...rest}
       variant={variant}
-      class={cx('fl-btn--hold', rest.class)}
+      className={cx('fl-btn--hold', rest.className)}
       data-holding={holding ? '' : undefined}
       aria-description="Hold to confirm, or press twice"
       onPointerDown={start}
@@ -156,12 +156,12 @@ export function Segmented<T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; label: ComponentChildren; icon?: IconName; title?: string; disabled?: boolean }[];
+  options: { value: T; label: ReactNode; icon?: IconName; title?: string; disabled?: boolean }[];
   onChange(v: T): void;
   size?: 'md' | 'touch';
   block?: boolean;
 }) {
-  const move = (e: KeyboardEvent) => {
+  const move = (e: KeyboardEvent | React.KeyboardEvent) => {
     const i = options.findIndex((o) => o.value === value);
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     if (!step) return;
@@ -171,13 +171,13 @@ export function Segmented<T extends string>({
     ((e.currentTarget as HTMLElement).querySelector(`[data-value="${CSS.escape(next.value)}"]`) as HTMLElement | null)?.focus();
   };
   return (
-    <div class={cx('fl-seg', size === 'touch' && 'fl-seg--touch', block && 'fl-seg--block')} role="radiogroup" aria-label={label} onKeyDown={move}>
+    <div className={cx('fl-seg', size === 'touch' && 'fl-seg--touch', block && 'fl-seg--block')} role="radiogroup" aria-label={label} onKeyDown={move}>
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
-          class="fl-seg__item"
+          className="fl-seg__item"
           data-value={o.value}
           aria-checked={o.value === value}
           tabIndex={o.value === value ? 0 : -1}
@@ -200,7 +200,7 @@ export function Toggle({
   size,
   disabled,
   title,
-  class: className,
+  className,
 }: {
   checked: boolean;
   onChange(v: boolean): void;
@@ -209,13 +209,13 @@ export function Toggle({
   disabled?: boolean;
   title?: string;
   /** Layout only. */
-  class?: string;
+  className?: string;
 }) {
   return (
     <button
       type="button"
       role="switch"
-      class={cx('fl-toggle', size === 'touch' && 'fl-toggle--touch', className)}
+      className={cx('fl-toggle', size === 'touch' && 'fl-toggle--touch', className)}
       aria-checked={checked}
       aria-label={label}
       title={title ?? label}
@@ -235,14 +235,14 @@ export function Checkbox({
   checked: boolean;
   indeterminate?: boolean;
   onChange(v: boolean): void;
-  children: ComponentChildren;
+  children: ReactNode;
   disabled?: boolean;
 }) {
   return (
-    <label class="fl-check">
+    <label className="fl-check">
       <input
         type="checkbox"
-        class="fl-check__box"
+        className="fl-check__box"
         checked={checked}
         disabled={disabled}
         ref={(el) => {
@@ -267,16 +267,16 @@ export function RadioRow({
   name: string;
   checked: boolean;
   onChange(): void;
-  label: ComponentChildren;
-  desc?: ComponentChildren;
+  label: ReactNode;
+  desc?: ReactNode;
   disabled?: boolean;
 }) {
   return (
-    <label class="fl-radio">
-      <input type="radio" class="fl-radio__dot" name={name} checked={checked} disabled={disabled} onChange={onChange} />
-      <span class="fl-radio__text">
+    <label className="fl-radio">
+      <input type="radio" className="fl-radio__dot" name={name} checked={checked} disabled={disabled} onChange={onChange} />
+      <span className="fl-radio__text">
         <span>{label}</span>
-        {desc && <span class="fl-radio__desc">{desc}</span>}
+        {desc && <span className="fl-radio__desc">{desc}</span>}
       </span>
     </label>
   );
@@ -294,18 +294,18 @@ export function ChoiceRow({
   kbd,
   onPick,
   action,
-  class: className,
+  className,
   ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'class' | 'label' | 'role'> & {
   multi?: boolean;
   selected: boolean;
-  label: ComponentChildren;
-  desc?: ComponentChildren;
+  label: ReactNode;
+  desc?: ReactNode;
   kbd?: string;
   onPick(): void;
   /** Not a choice but an action in the list ("Other…" in a multi-select): a plain button, no dot. */
   action?: boolean;
-  class?: string;
+  className?: string;
 }) {
   return (
     <button
@@ -314,16 +314,16 @@ export function ChoiceRow({
       role={action && multi ? 'button' : multi ? 'checkbox' : 'option'}
       aria-checked={multi && !action ? selected : undefined}
       aria-selected={multi ? undefined : selected}
-      class={cx('fl-radio fl-radio--btn', className)}
+      className={cx('fl-radio fl-radio--btn', className)}
       data-on={selected ? '' : undefined}
       onClick={onPick}
     >
-      {!action && <span class={multi ? 'fl-check__box' : 'fl-radio__dot'} data-on={selected ? '' : undefined} aria-hidden="true" />}
-      <span class="fl-radio__text">
+      {!action && <span className={multi ? 'fl-check__box' : 'fl-radio__dot'} data-on={selected ? '' : undefined} aria-hidden="true" />}
+      <span className="fl-radio__text">
         <span>{label}</span>
-        {desc && <span class="fl-radio__desc">{desc}</span>}
+        {desc && <span className="fl-radio__desc">{desc}</span>}
       </span>
-      {kbd && <Keycaps keys={kbd} class="fl-radio__key" />}
+      {kbd && <Keycaps keys={kbd} className="fl-radio__key" />}
     </button>
   );
 }
@@ -331,23 +331,23 @@ export function ChoiceRow({
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'size' | 'class' | 'type' | 'role'> & {
   size?: 'sm' | 'md' | 'touch';
   type?: 'text' | 'search' | 'number' | 'url' | 'email' | 'password';
-  class?: string;
+  className?: string;
   ref?: Ref<HTMLInputElement>;
 };
 
-export function Input({ size, class: className, type = 'text', ...rest }: InputProps) {
+export function Input({ size, className, type = 'text', ...rest }: InputProps) {
   // createElement: the JSX types can't narrow a union `type` against the per-type ARIA rules.
-  return createElement('input', { ...rest, type, class: cx('fl-input', size && size !== 'md' && `fl-input--${size}`, className) });
+  return createElement('input', { ...rest, type, className: cx('fl-input', size && size !== 'md' && `fl-input--${size}`, className) });
 }
 
-export function Textarea({ class: className, rows, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'class' | 'rows'> & { class?: string; rows?: number; ref?: Ref<HTMLTextAreaElement> }) {
-  return <textarea {...rest} rows={rows} style={rows ? { '--rows': String(rows) } : undefined} class={cx('fl-input', className)} />;
+export function Textarea({ className, rows, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'class' | 'rows'> & { className?: string; rows?: number; ref?: Ref<HTMLTextAreaElement> }) {
+  return <textarea {...rest} rows={rows} style={rows ? { '--rows': String(rows) } : undefined} className={cx('fl-input', className)} />;
 }
 
 /** A filter field: the search glyph, the text, a clear button once there is text. */
 export function Search({ value, onInput, placeholder, label, size, ...rest }: Omit<InputProps, 'onInput' | 'value'> & { value: string; onInput(v: string): void; label: string }) {
   return (
-    <div class="fl-search" role="search">
+    <div className="fl-search" role="search">
       <Icon name="search" />
       <Input {...rest} size={size} type="search" value={value} placeholder={placeholder} aria-label={label} onInput={(e) => onInput((e.currentTarget as HTMLInputElement).value)} />
       {value && <IconButton icon="close" label="Clear" size="sm" muted onClick={() => onInput('')} />}
@@ -356,13 +356,13 @@ export function Search({ value, onInput, placeholder, label, size, ...rest }: Om
 }
 
 /** A labelled field: label, the control, help or an error under it. */
-export function Field({ label, help, error, children }: { label: ComponentChildren; help?: ComponentChildren; error?: ComponentChildren; children: ComponentChildren }) {
+export function Field({ label, help, error, children }: { label: ReactNode; help?: ReactNode; error?: ReactNode; children: ReactNode }) {
   return (
-    <label class="fl-field">
-      <span class="fl-field__label">{label}</span>
+    <label className="fl-field">
+      <span className="fl-field__label">{label}</span>
       {children}
       {(error || help) && (
-        <span class="fl-field__help" data-tone={error ? 'error' : undefined}>
+        <span className="fl-field__help" data-tone={error ? 'error' : undefined}>
           {error ?? help}
         </span>
       )}
@@ -371,10 +371,10 @@ export function Field({ label, help, error, children }: { label: ComponentChildr
 }
 
 /** A dropdown's trigger: the field's look and a chevron. Pair it with Popover for the list. */
-export function selectTrigger(value: ComponentChildren, placeholder = 'Choose…') {
+export function selectTrigger(value: ReactNode, placeholder = 'Choose…') {
   return (
     <>
-      <span class="fl-select__value" data-empty={value ? undefined : ''}>
+      <span className="fl-select__value" data-empty={value ? undefined : ''}>
         {value || placeholder}
       </span>
       <Icon name="chevronDown" />
@@ -386,9 +386,9 @@ export function selectTrigger(value: ComponentChildren, placeholder = 'Choose…
  * The Ask box (§2.36): the Welcome hero's one input, 52 tall, with an icon and the primary action inside at
  * its end (`children`). Enter submits.
  */
-export function AskBox({ value, onInput, onSubmit, placeholder, label, hero, children }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; /** The page's one place to start: taller, rounder, lit. */ hero?: boolean; children?: ComponentChildren }) {
+export function AskBox({ value, onInput, onSubmit, placeholder, label, hero, children }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; /** The page's one place to start: taller, rounder, lit. */ hero?: boolean; children?: ReactNode }) {
   return (
-    <label class={hero ? 'fl-ask fl-ask--hero' : 'fl-ask'}>
+    <label className={hero ? 'fl-ask fl-ask--hero' : 'fl-ask'}>
       <Icon name="agents" />
       <input
         value={value}
@@ -396,7 +396,7 @@ export function AskBox({ value, onInput, onSubmit, placeholder, label, hero, chi
         aria-label={label}
         onInput={(e) => onInput(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.isComposing) return;
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
           e.preventDefault();
           onSubmit();
         }}

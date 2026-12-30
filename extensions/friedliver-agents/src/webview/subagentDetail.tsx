@@ -2,7 +2,7 @@
 // the brief it was given, a live timeline of its steps (the chat's own step rows), and beside them the facts (parent
 // session, type, model, start, duration, tokens) and the files it touched. Read-only; the host follows the
 // transcript while this is open (watchSubagent) and sends what changed (subagentDetail). COMPONENTS.md §2.31.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClaudeSession } from '../shared/messages';
 import { mergeEntries, parentLine, type SubagentDetail, type SubagentEntry, type SubagentNote, type SubagentTool } from '../shared/subagentDetail';
 import { shortDuration } from '../shared/view';
@@ -72,7 +72,7 @@ function Timeline({ entries, working, cwd }: { entries: SubagentEntry[]; working
   }, [entries]);
   return (
     <div
-      class="sd-timeline"
+      className="sd-timeline"
       ref={box}
       tabIndex={0}
       aria-label="Steps"
@@ -85,25 +85,25 @@ function Timeline({ entries, working, cwd }: { entries: SubagentEntry[]; working
         p.kind === 'steps' ? (
           <Steps key={p.key} tools={p.tools} waiting={NO_WAIT} waitingKey="" busy={working} chatId="" cwd={cwd} noFold />
         ) : (
-          <div key={p.id} class="tl sd-note" data-state="done" data-kind={p.caller ? 'caller' : p.thinking ? 'thought' : 'said'} title={p.text}>
-            <div class="step-row">
-              <span class="step-verb">{NOTE_VERB(p)}</span>
-              <span class="sd-note-text">{p.text}</span>
+          <div key={p.id} className="tl sd-note" data-state="done" data-kind={p.caller ? 'caller' : p.thinking ? 'thought' : 'said'} title={p.text}>
+            <div className="step-row">
+              <span className="step-verb">{NOTE_VERB(p)}</span>
+              <span className="sd-note-text">{p.text}</span>
             </div>
           </div>
         ),
       )}
-      {!list.length && <p class="sd-empty">{working ? 'Starting…' : 'No steps in its transcript.'}</p>}
+      {!list.length && <p className="sd-empty">{working ? 'Starting…' : 'No steps in its transcript.'}</p>}
     </div>
   );
 }
 
 function Head({ title, meta, copy, copyLabel }: { title: string; meta?: string; copy?: string; copyLabel?: string }) {
   return (
-    <div class="sd-head">
-      <h4 class="sd-h">{title}</h4>
-      {meta && <span class="sd-meta">{meta}</span>}
-      <span class="spacer" />
+    <div className="sd-head">
+      <h4 className="sd-h">{title}</h4>
+      {meta && <span className="sd-meta">{meta}</span>}
+      <span className="spacer" />
       {copy && <CopyButton text={copy} label={copyLabel ?? `Copy ${title.toLowerCase()}`} />}
     </div>
   );
@@ -113,13 +113,13 @@ function Brief({ text, cwd, folded: startFolded }: { text: string; cwd: string; 
   const long = text.split('\n').length > BRIEF_LINES || text.length > BRIEF_CHARS;
   const [open, setOpen] = useState(!startFolded || !long);
   return (
-    <section class="sd-sec" aria-label="Brief">
+    <section className="sd-sec" aria-label="Brief">
       <Head title="Brief" copy={text} />
-      <div class="sd-brief" data-open={open ? '' : undefined}>
-        {text ? <Markdown text={text} cwd={cwd} full /> : <p class="sd-empty">Its transcript doesn't hold the brief.</p>}
+      <div className="sd-brief" data-open={open ? '' : undefined}>
+        {text ? <Markdown text={text} cwd={cwd} full /> : <p className="sd-empty">Its transcript doesn't hold the brief.</p>}
       </div>
       {long && (
-        <Button variant="link" size="sm" class="sd-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button variant="link" size="sm" className="sd-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Show less' : 'Show the whole brief'}
         </Button>
       )}
@@ -140,27 +140,27 @@ export function OutsideSubagent({ session, id, state, now }: { session: ClaudeSe
   const report = working ? undefined : d?.report;
   const changed = d?.files.filter((f) => f.edits > 0).length ?? 0;
   return (
-    <div class="sd" data-state={state}>
-      <div class="sd-main">
+    <div className="sd" data-state={state}>
+      <div className="sd-main">
         {report && (
-          <section class="sd-sec sd-report" aria-label="Report">
+          <section className="sd-sec sd-report" aria-label="Report">
             <Head title="Report" copy={report} />
             <Markdown text={report} cwd={session.cwd} full />
           </section>
         )}
-        {!d ? <p class="sd-empty">Reading its transcript…</p> : <Brief key={id} text={d.prompt} cwd={session.cwd} folded={!!report || d.prompt.length > BRIEF_CHARS} />}
+        {!d ? <p className="sd-empty">Reading its transcript…</p> : <Brief key={id} text={d.prompt} cwd={session.cwd} folded={!!report || d.prompt.length > BRIEF_CHARS} />}
         {d && (
-          <section class="sd-sec sd-steps" aria-label="Timeline">
+          <section className="sd-sec sd-steps" aria-label="Timeline">
             <Head title="Steps" meta={d.total > d.entries.length ? `the last ${d.entries.length} of ${d.total}` : `${d.total}`} />
             <Timeline entries={d.entries} working={working} cwd={session.cwd} />
           </section>
         )}
       </div>
-      <aside class="sd-side" aria-label="Details">
-        <dl class="sd-facts">
-          <div class="sd-fact">
+      <aside className="sd-side" aria-label="Details">
+        <dl className="sd-facts">
+          <div className="sd-fact">
           <dt>{parent.label}</dt>
-          <dd class="sd-parent">
+          <dd className="sd-parent">
             <Button
               variant="link"
               truncate
@@ -169,25 +169,25 @@ export function OutsideSubagent({ session, id, state, now }: { session: ClaudeSe
             >
               {parent.title}
             </Button>
-            <div class="sd-meta">Claude Code · outside FriedLiver</div>
+            <div className="sd-meta">Claude Code · outside FriedLiver</div>
           </dd>
           </div>
           {(d?.agentType || d?.model || sub?.agentType || sub?.model) && (
-            <div class="sd-fact">
+            <div className="sd-fact">
               <dt>Agent</dt>
-              <dd class="sd-pills">
+              <dd className="sd-pills">
                 {(d?.agentType ?? sub?.agentType) && <Pill tone="muted">{d?.agentType ?? sub?.agentType}</Pill>}
                 {(d?.model ?? sub?.model) && <Pill tone="muted">{d?.model ?? sub?.model}</Pill>}
               </dd>
             </div>
           )}
           {startedAt !== undefined && (
-            <div class="sd-fact">
+            <div className="sd-fact">
               <dt>Started</dt>
               <dd>
                 {when(startedAt, now)}
                 {ran !== undefined && (
-                  <div class="sd-meta">
+                  <div className="sd-meta">
                     {working ? 'running for' : 'ran for'} {shortDuration(ran)}
                   </div>
                 )}
@@ -195,14 +195,14 @@ export function OutsideSubagent({ session, id, state, now }: { session: ClaudeSe
             </div>
           )}
           {u && (
-            <div class="sd-fact">
+            <div className="sd-fact">
               <dt>Tokens</dt>
               <dd
-                class="sd-tokens"
+                className="sd-tokens"
                 title={`Input ${exact.format(u.input)}\nOutput ${exact.format(u.output)}\nCache read ${exact.format(u.cacheRead)}\nCache write ${exact.format(u.cacheWrite)}${d?.partial ? '\nCounted from the end of a very large transcript' : ''}`}
               >
                 {count.format(u.input)} in · {count.format(u.output)} out
-                <div class="sd-meta">
+                <div className="sd-meta">
                   cache {count.format(u.cacheRead)} read · {count.format(u.cacheWrite)} written{d?.partial ? ' (recent part)' : ''}
                 </div>
               </dd>
@@ -210,9 +210,9 @@ export function OutsideSubagent({ session, id, state, now }: { session: ClaudeSe
           )}
         </dl>
         {d && d.files.length > 0 && (
-          <section class="sd-sec sd-files" aria-label="Files">
+          <section className="sd-sec sd-files" aria-label="Files">
             <Head title="Files" meta={`${changed} changed · ${d.files.length + d.filesMore - changed} read`} />
-            <div class="sd-file-list">
+            <div className="sd-file-list">
               {d.files.map((f) => (
                 <Row
                   key={f.path}
@@ -224,7 +224,7 @@ export function OutsideSubagent({ session, id, state, now }: { session: ClaudeSe
                   {basename(f.path)}
                 </Row>
               ))}
-              {d.filesMore > 0 && <p class="sd-meta">and {d.filesMore} more</p>}
+              {d.filesMore > 0 && <p className="sd-meta">and {d.filesMore} more</p>}
             </div>
           </section>
         )}

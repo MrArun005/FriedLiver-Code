@@ -2,8 +2,8 @@
 // command box ("Pilot, build the login page" — not the chat composer), a card per named agent with what it does now and
 // its own Pause and Stop, what waits for your answer (the same approval cards as the chat and the Inbox), and the
 // latest steps across all of them. Who uses the screen, and who waits for it, is on top: one screen, several agents.
-import { render } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { useMemo, useState } from 'react';
 import type { HostMessage } from '../shared/messages';
 import type { ChatView } from '../shared/model';
 import { inbox } from '../shared/inbox';
@@ -38,10 +38,10 @@ function CrewCard({ v, hue, now }: { v: CrewView; hue: number; now: number }) {
   const s = STATE[v.state];
   const busy = v.state === 'working' || v.state === 'waiting-screen' || v.state === 'needs-you';
   return (
-    <Card variant="raised" as="article" label={`${v.name}: ${s.words}`} class="cc-card" data-state={v.state}>
-      <div class="cc-card__head">
+    <Card variant="raised" as="article" label={`${v.name}: ${s.words}`} className="cc-card" data-state={v.state}>
+      <div className="cc-card__head">
         <NameMark name={v.name} hue={hue} size="lg" working={v.state === 'working'} />
-        <span class="cc-two">
+        <span className="cc-two">
           <b>{v.name}</b>
           <span>
             {ROLES[v.role].title} · {v.agent}
@@ -51,20 +51,20 @@ function CrewCard({ v, hue, now }: { v: CrewView; hue: number; now: number }) {
           {s.words}
         </Pill>
       </div>
-      <div class="cc-card__body">
-        <p class="cc-task">{v.task ?? 'No task yet. Say “Hey ' + v.name + ', …” or type below.'}</p>
-        {v.activity && <p class="cc-activity">{v.activity}</p>}
-        <p class="cc-meta">
+      <div className="cc-card__body">
+        <p className="cc-task">{v.task ?? 'No task yet. Say “Hey ' + v.name + ', …” or type below.'}</p>
+        {v.activity && <p className="cc-activity">{v.activity}</p>}
+        <p className="cc-meta">
           {v.folder}
           {v.lastActivity ? ` · ${ago(v.lastActivity, now)}` : ''}
           {v.waiting ? ` · ${plural(v.waiting, 'request')} waiting` : ''}
         </p>
       </div>
-      <div class="cc-card__foot">
+      <div className="cc-card__foot">
         <Button size="sm" variant="quiet" icon="open" disabled={!v.chatId} onClick={() => send({ type: 'crewAct', id: v.id, act: 'open' })}>
           Open
         </Button>
-        <span class="cc-grow" />
+        <span className="cc-grow" />
         {v.state === 'paused' ? (
           <Button size="sm" variant="secondary" icon="play" onClick={() => send({ type: 'crewAct', id: v.id, act: 'resume' })}>
             Resume
@@ -91,11 +91,11 @@ function AddAgent() {
     setName('');
   };
   return (
-    <Card variant="flat" as="article" label="Add a named agent" class="cc-card cc-add">
+    <Card variant="flat" as="article" label="Add a named agent" className="cc-card cc-add">
       <Eyebrow>New agent</Eyebrow>
       <Input value={name} placeholder="A name: Atlas, Nova, Juno…" aria-label="Its name" maxLength={24} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
       <Segmented label="Its role" value={role} options={ROLE_KEYS.filter((k) => k !== 'all').map((k) => ({ value: k, label: ROLES[k].title, title: ROLES[k].hint }))} onChange={(v) => setRole(v as RoleKey)} />
-      <p class="cc-meta">{ROLES[role].hint}.</p>
+      <p className="cc-meta">{ROLES[role].hint}.</p>
       <Button variant="primary" icon="plus" disabled={!name.trim()} onClick={add}>
         Add {name.trim() || 'agent'}
       </Button>
@@ -137,46 +137,46 @@ function CommandCenter() {
   const screen = crew.screen;
 
   return (
-    <main class="command">
-      <header class="cc-hero">
-        <div class="cc-hello">
+    <main className="command">
+      <header className="cc-hero">
+        <div className="cc-hello">
           <Eyebrow>Command Center</Eyebrow>
           <Mega>{greeting(new Date(now).getHours()).toLowerCase()}</Mega>
           <p>{summary(views, asks.length)}</p>
         </div>
-        <span class="cc-grow" />
+        <span className="cc-grow" />
         <Pill tone={screen?.holder ? 'working' : 'muted'} icon="pointer" size="md" dot={!!screen?.holder} sub={screen?.waiting.length ? `${screen.waiting.join(', ')} waiting` : undefined}>
           {screen?.holder ? `${screen.holder} is using the screen` : 'The screen is free'}
         </Pill>
       </header>
 
-      <section class="cc-ask" aria-label="Give an agent work">
+      <section className="cc-ask" aria-label="Give an agent work">
         <AskBox hero value={text} onInput={setText} onSubmit={go} label="Command" placeholder={target ? `${target.name}, build the login page…  Start with a name, or it goes to ${target.name}.` : 'Add a named agent below to start.'}>
           <Button variant="primary" kbd="⏎" disabled={!text.trim() || !target} onClick={go}>
             Send
           </Button>
         </AskBox>
-        <div class="cc-to" role="group" aria-label="Sends to">
-          <span class="cc-meta">To</span>
+        <div className="cc-to" role="group" aria-label="Sends to">
+          <span className="cc-meta">To</span>
           {crew.members.map((m) => (
             <FilterPill key={m.id} pressed={m.id === target?.id} onPress={() => setTo(m.id)}>
               {m.name}
             </FilterPill>
           ))}
         </div>
-        <p class="cc-said" aria-live="polite">
+        <p className="cc-said" aria-live="polite">
           {said}
         </p>
       </section>
 
-      <div class="cc-grid">
+      <div className="cc-grid">
         {views.map((v, i) => (
           <CrewCard key={v.id} v={v} hue={i} now={now} />
         ))}
         <AddAgent />
       </div>
 
-      <div class="cc-blocks">
+      <div className="cc-blocks">
         <Block tone="needs" label={`Pending approval (${asks.length})`} eyebrow="Needs you" meta={`${two(asks.length)} waiting`} title={`pending approval (${asks.length})`}>
           {asks.length ? (
             <>
@@ -189,8 +189,8 @@ function CommandCenter() {
               )}
               {questions.map((e) => (
                 <BlockItem key={e.id} label={`Answer: ${e.title}`} onPress={() => send({ type: 'openChat', chatId: e.chatId })}>
-                  <b class="cc-who">{crew.members.find((m) => m.chatId === e.chatId)?.name}</b>
-                  <span class="cc-step">asks: {e.title}</span>
+                  <b className="cc-who">{crew.members.find((m) => m.chatId === e.chatId)?.name}</b>
+                  <span className="cc-step">asks: {e.title}</span>
                 </BlockItem>
               ))}
             </>
@@ -202,10 +202,10 @@ function CommandCenter() {
           {steps.length ? (
             steps.map((s) => (
               <BlockItem key={s.key} slim>
-                <b class="cc-who">{s.who}</b>
-                <span class="cc-step">{s.title}</span>
-                <span class="cc-grow" />
-                <span class="cc-meta">{ago(s.at, now)}</span>
+                <b className="cc-who">{s.who}</b>
+                <span className="cc-step">{s.title}</span>
+                <span className="cc-grow" />
+                <span className="cc-meta">{ago(s.at, now)}</span>
               </BlockItem>
             ))
           ) : (
@@ -217,4 +217,4 @@ function CommandCenter() {
   );
 }
 
-render(<CommandCenter />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<CommandCenter />);

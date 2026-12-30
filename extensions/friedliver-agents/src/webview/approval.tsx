@@ -11,8 +11,8 @@
 // Drawn with the design system's components (src/webview/ui, COMPONENTS.md): Button, SplitButton, the hold
 // Button, Segmented, Pill, Countdown, MenuItem and the Card classes.
 import { CANNOT_UNDO_WORDS } from '../shared/actionHistory';
-import type { ComponentChildren } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { SCOPES, SCOPE_NAMES, allowMessage, approvalOf, commandLine, nextScope, primaryLabel, scopeRule, type Approvable, type Approval, type Scope } from '../shared/approval';
 import { Hold } from '../shared/hold';
 import type { WebviewMessage } from '../shared/messages';
@@ -72,7 +72,7 @@ export interface ApprovalCardProps {
   /** Identical routine requests that "Allow all" answers together, this one among them (2 or more). */
   batch?: { count: number; chats: number; messages: WebviewMessage[] };
   /** Under the card in the Inbox: "Or tell … instead". */
-  children?: ComponentChildren;
+  children?: ReactNode;
   /** Extra attributes for the frame (chooseOn in the chat). */
   frame?: Record<string, unknown>;
 }
@@ -143,10 +143,10 @@ export function ApprovalCard(props: ApprovalCardProps) {
   // Routine: one sentence row, with the scope as a token. Do it's review pause (a send) counts down the same way.
   if ((a.risk.tone === 'routine' || (item.kind === 'bridge' && autoAt)) && !compact) {
     return (
-      <section class="fl-card fl-card--ghost fl-card--bare apv apv-row" data-enter="" id={`item-${a.id}`} data-risk="routine" data-focus={on ? '' : undefined} aria-label={`${agentFace(chat.agent).name}: ${a.verb} ${a.target}`.trim()} {...frame}>
-        <div class="apv-hd">
+      <section className="fl-card fl-card--ghost fl-card--bare apv apv-row" data-enter="" id={`item-${a.id}`} data-risk="routine" data-focus={on ? '' : undefined} aria-label={`${agentFace(chat.agent).name}: ${a.verb} ${a.target}`.trim()} {...frame}>
+        <div className="apv-hd">
           {what}
-          <span class="apv-act">
+          <span className="apv-act">
             {autoAt ? (
               <>
                 <Button variant="quiet" kbd="Esc" onClick={stopAuto}>
@@ -177,9 +177,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
   // Review and careful: the approval card.
   const offered = SCOPES.filter((s) => s !== 'once' && allowMessage(a, s));
   const act = (
-    <span class="apv-act">
+    <span className="apv-act">
       {a.hold && (
-        <Pill icon="lock" title={a.risk.lock} class="apv-once">
+        <Pill icon="lock" title={a.risk.lock} className="apv-once">
           once only
         </Pill>
       )}
@@ -193,7 +193,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
         ? a.allow.once && (
             <Button
               variant="danger"
-              class="fl-btn--hold"
+              className="fl-btn--hold"
               data-holding={holding ? '' : undefined}
               aria-label={`Press and hold to ${a.yes.toLowerCase()}`}
               onPointerDown={(e) => e.button === 0 && start()}
@@ -225,7 +225,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
   );
   return (
     <section
-      class={cx('fl-card fl-card--bare apv', compact && 'fl-card--ghost')}
+      className={cx('fl-card fl-card--bare apv', compact && 'fl-card--ghost')}
       data-enter=""
       id={`item-${a.id}`}
       data-risk={a.risk.tone}
@@ -235,19 +235,19 @@ export function ApprovalCard(props: ApprovalCardProps) {
       aria-label={`${agentFace(chat.agent).name}: ${a.verb} ${a.target}`.trim()}
       {...frame}
     >
-      <div class="apv-hd">
+      <div className="apv-hd">
         {what}
         {compact && act}
       </div>
       {!compact && <Preview a={a} item={item} chat={chat} state={state} diff={diff} />}
       {compact && a.risk.consequences.length > 0 && <Risks a={a} />}
       {a.risk.lock && !a.hold && (
-        <div class="apv-lock">
+        <div className="apv-lock">
           <Icon name="lock" />
           {a.risk.lock}
         </div>
       )}
-      {!compact && <div class="apv-ft">{act}</div>}
+      {!compact && <div className="apv-ft">{act}</div>}
       {children}
     </section>
   );
@@ -260,9 +260,9 @@ function What({ a, item, chat, withChip }: { a: Approval; item: Approvable; chat
   const full = item.kind === 'command' ? item.commandLine : item.kind === 'permission' ? (item.detail?.command?.line ?? item.title) : a.target;
   const targetAgent = item.kind === 'bridge' && 'agent' in item.target ? item.target.agent : undefined;
   return (
-    <span class="apv-what">
-      <span class="apv-kind" title={`Needs you · ${KIND_NAME[kindIcon(item)] ?? 'a request'}`}>
-        <span class="fl-dot" data-state="needs-you" role="img" aria-label="needs you" />
+    <span className="apv-what">
+      <span className="apv-kind" title={`Needs you · ${KIND_NAME[kindIcon(item)] ?? 'a request'}`}>
+        <span className="fl-dot" data-state="needs-you" role="img" aria-label="needs you" />
       </span>
       <Glyph agent={chat.agent} size="sm" />
       {targetAgent && (
@@ -271,17 +271,17 @@ function What({ a, item, chat, withChip }: { a: Approval; item: Approvable; chat
           <Glyph agent={targetAgent} size="sm" />
         </>
       )}
-      {a.verb && <span class="apv-verb">{a.verb}</span>}
-      <span class={`apv-tg${a.mono ? ' mono' : ''}`} title={full}>
+      {a.verb && <span className="apv-verb">{a.verb}</span>}
+      <span className={`apv-tg${a.mono ? ' mono' : ''}`} title={full}>
         {a.target}
       </span>
-      {a.where && <span class="apv-wh">{a.where}</span>}
+      {a.where && <span className="apv-wh">{a.where}</span>}
       {withChip ? (
-        <Pill class="fl-pill--fit" tone={a.risk.tone} dot={!(a.risk.lock && a.risk.tone !== 'careful')} icon={a.risk.lock && a.risk.tone !== 'careful' ? 'lock' : undefined} title={a.risk.lock}>
+        <Pill className="fl-pill--fit" tone={a.risk.tone} dot={!(a.risk.lock && a.risk.tone !== 'careful')} icon={a.risk.lock && a.risk.tone !== 'careful' ? 'lock' : undefined} title={a.risk.lock}>
           {a.risk.label}
         </Pill>
       ) : (
-        <span class="apv-label">· {a.risk.label.toLowerCase()}</span>
+        <span className="apv-label">· {a.risk.label.toLowerCase()}</span>
       )}
     </span>
   );
@@ -309,7 +309,7 @@ function SplitAllow({ a, item, chat, tone, scope, allow }: { a: Approval; item: 
               {rows.map((r) => (
                 <MenuItem
                   key={`${r.scope}${r.grant}`}
-                  class="apv-scope-row"
+                  className="apv-scope-row"
                   checked={r.scope === scope && r.grant === 0}
                   disabled={!r.rule}
                   title={r.why}
@@ -338,7 +338,7 @@ function SplitAllow({ a, item, chat, tone, scope, allow }: { a: Approval; item: 
 function ScopeToken({ a, item, chat, scope, setScope }: { a: Approval; item: Approvable; chat: ChatView; scope: Scope; setScope(s: Scope): void }) {
   if (!allowMessage(a, 'chat') && !allowMessage(a, 'always')) {
     return (
-      <Pill icon="lock" title={a.risk.lock ?? a.locked.always} class="apv-once">
+      <Pill icon="lock" title={a.risk.lock ?? a.locked.always} className="apv-once">
         once only
       </Pill>
     );
@@ -358,8 +358,8 @@ function ScopeToken({ a, item, chat, scope, setScope }: { a: Approval; item: App
       }
     >
       {() => (
-        <div class="apv-scope-pop">
-          <div class="apv-scope-head">
+        <div className="apv-scope-pop">
+          <div className="apv-scope-head">
             <span>Remember this</span>
             <span>
               <kbd>Tab</kbd> cycles
@@ -375,7 +375,7 @@ function ScopeToken({ a, item, chat, scope, setScope }: { a: Approval; item: App
               return { value: s, label: SCOPE_NAMES[s], icon: ok ? undefined : 'lock', disabled: !ok, title: ok ? undefined : a.locked[s as 'chat' | 'always'] };
             })}
           />
-          <div class="apv-scope-rule">
+          <div className="apv-scope-rule">
             <Ticks text={scopeRule(a, item, chat, scope) ?? ''} />
           </div>
         </div>
@@ -390,10 +390,10 @@ function Countdown({ at }: { at: number }) {
   const left = Math.max(0, Math.ceil((at - now) / 1000));
   const total = useRef(Math.max(at - Date.now(), 1)).current;
   return (
-    <div class="apv-auto" aria-live="off">
+    <div className="apv-auto" aria-live="off">
       <Icon name="clock" size={12} />
       Auto-allows in {left}s · your setting for routine requests
-      <span class="apv-auto-bar">
+      <span className="apv-auto-bar">
         <Drain seconds={total / 1000} label={`Auto-allows in ${left}s`} />
       </span>
     </div>
@@ -403,9 +403,9 @@ function Countdown({ at }: { at: number }) {
 /** "2 more routine requests · npm test in 3 chats · Allow all 3 ⇧⏎". */
 function Batch({ a, batch }: { a: Approval; batch: NonNullable<ApprovalCardProps['batch']> }) {
   return (
-    <div class="apv-batch">
+    <div className="apv-batch">
       <Icon name="layers" size={14} />
-      <span class="apv-batch-text">
+      <span className="apv-batch-text">
         <b>
           {batch.count - 1} more routine request{batch.count === 2 ? '' : 's'}
         </b>{' '}
@@ -420,7 +420,7 @@ function Batch({ a, batch }: { a: Approval; batch: NonNullable<ApprovalCardProps
 
 function Risks({ a }: { a: Approval }) {
   return (
-    <ul class="apv-risks" aria-label="What it does">
+    <ul className="apv-risks" aria-label="What it does">
       {a.risk.consequences.map((c) => (
         <li key={c}>
           <Icon name="warn" size={12} />
@@ -431,7 +431,7 @@ function Risks({ a }: { a: Approval }) {
         <li data-safer="">
           <Icon name="shield" size={12} />
           <span>
-            <span class="apv-safer">Safer:</span> <code>{a.risk.safer}</code>
+            <span className="apv-safer">Safer:</span> <code>{a.risk.safer}</code>
           </span>
         </li>
       )}
@@ -446,37 +446,37 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
   const dropped = item.kind === 'permission' ? item.detail?.dropped : item.kind === 'command' ? item.dropped : undefined;
   const guard = item.kind === 'permission' ? item.detail?.guard : item.kind === 'command' || item.kind === 'bridge' ? item.guard : undefined;
   return (
-    <div class="apv-bd">
+    <div className="apv-bd">
       {item.kind === 'bridge' && item.money && item.moneyLine && (
-        <div class="apv-money" data-money-line="">
+        <div className="apv-money" data-money-line="">
           {item.moneyLine}
         </div>
       )}
-      {guard && <div class="apv-warn">{guard}</div>}
-      {item.kind === 'bridge' && item.final && <div class="apv-warn" data-final="">{CANNOT_UNDO_WORDS}</div>}
+      {guard && <div className="apv-warn">{guard}</div>}
+      {item.kind === 'bridge' && item.final && <div className="apv-warn" data-final="">{CANNOT_UNDO_WORDS}</div>}
       {why && (
-        <div class="apv-why">
+        <div className="apv-why">
           <b>Why:</b> {why.length > 300 ? `${why.slice(0, 299)}…` : why}
         </div>
       )}
       {line !== undefined && !a.plain && <CommandPre line={line} />}
       {line !== undefined && a.plain && (
         // The plain-English line is the card's title; the exact command is here, open when it is a careful one.
-        <details class="apv-details" data-command-details="" open={a.hold}>
+        <details className="apv-details" data-command-details="" open={a.hold}>
           <summary>Details</summary>
           <CommandPre line={line} />
         </details>
       )}
-      {item.kind === 'command' && item.outside && <div class="apv-warn">This folder is outside the workspace.</div>}
+      {item.kind === 'command' && item.outside && <div className="apv-warn">This folder is outside the workspace.</div>}
       {item.kind === 'permission' && item.detail?.files?.map((f, n) => <MiniDiff key={f.path} file={f} chat={chat} open={n < 3} diff={n === 0 ? diff : undefined} requestId={item.requestId} />)}
       {item.kind === 'review' && (
-        <div class="apv-diff">
-          <div class="apv-dh">
-            <span class="mono">{relativePath(chat.cwd, item.path)}</span>
-            <span class="stats">
-              <span class="plus">+{item.added}</span> <span class="minus">−{item.removed}</span>
+        <div className="apv-diff">
+          <div className="apv-dh">
+            <span className="mono">{relativePath(chat.cwd, item.path)}</span>
+            <span className="stats">
+              <span className="plus">+{item.added}</span> <span className="minus">−{item.removed}</span>
             </span>
-            <span class="spacer" />
+            <span className="spacer" />
             <Button variant="quiet" size="sm" kbd="⌘D" onClick={() => send({ type: 'review', reviewId: item.reviewId, action: 'open' })}>
               Open the diff
             </Button>
@@ -484,12 +484,12 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
         </div>
       )}
       {item.kind === 'permission' && item.detail?.plan && (
-        <div class="apv-plan">
+        <div className="apv-plan">
           <Markdown text={item.detail.plan} />
         </div>
       )}
       {item.kind === 'permission' && !item.detail?.files?.length && (item.detail?.locations?.length ?? 0) > 1 && (
-        <div class="apv-files">
+        <div className="apv-files">
           {item.detail!.locations!.map((l) => (
             <FileRef key={l} path={l} onOpen={() => send({ type: 'openFile', path: l })} />
           ))}
@@ -498,18 +498,18 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
       {item.kind === 'bridge' && <BridgePreview item={item} a={a} state={state} />}
       {a.risk.consequences.length > 0 && <Risks a={a} />}
       {dropped && dropped.commits.length > 0 && (
-        <div class="apv-commits" aria-label={`Commits that would be dropped from ${dropped.ref}`}>
-          <div class="apv-dh">
-            <span class="mono">{dropped.ref}</span> commits that would be dropped
+        <div className="apv-commits" aria-label={`Commits that would be dropped from ${dropped.ref}`}>
+          <div className="apv-dh">
+            <span className="mono">{dropped.ref}</span> commits that would be dropped
           </div>
           {dropped.commits.map((c) => (
-            <div key={c.hash} class="apv-commit">
-              <span class="mono apv-hash">{c.hash}</span>
-              <span class="mono apv-subj">− {c.subject}</span>
-              <span class="apv-author">· {c.author}</span>
+            <div key={c.hash} className="apv-commit">
+              <span className="mono apv-hash">{c.hash}</span>
+              <span className="mono apv-subj">− {c.subject}</span>
+              <span className="apv-author">· {c.author}</span>
             </div>
           ))}
-          {dropped.more > 0 && <div class="apv-more-lines">and {dropped.more} more</div>}
+          {dropped.more > 0 && <div className="apv-more-lines">and {dropped.more} more</div>}
         </div>
       )}
     </div>
@@ -521,16 +521,16 @@ type ProposedFile = NonNullable<NonNullable<Extract<Approvable, { kind: 'permiss
 function MiniDiff({ file, chat, open: startOpen, diff, requestId }: { file: ProposedFile; chat: ChatView; open: boolean; diff?: WebviewMessage; requestId: string }) {
   const [open, setOpen] = useState(startOpen);
   return (
-    <div class="apv-diff">
-      <div class="apv-dh">
-        <Button variant="text" truncate class="apv-file mono" aria-expanded={open} title={file.path} onClick={() => setOpen(!open)}>
+    <div className="apv-diff">
+      <div className="apv-dh">
+        <Button variant="text" truncate className="apv-file mono" aria-expanded={open} title={file.path} onClick={() => setOpen(!open)}>
           {relativePath(chat.cwd, file.path)}
         </Button>
         {file.isNew && <Pill>new</Pill>}
-        <span class="stats">
-          <span class="plus">+{file.added}</span> <span class="minus">−{file.removed}</span>
+        <span className="stats">
+          <span className="plus">+{file.added}</span> <span className="minus">−{file.removed}</span>
         </span>
-        <span class="spacer" />
+        <span className="spacer" />
         {file.full && (
           <Button variant="quiet" size="sm" kbd={diff ? "⌘D" : undefined} title="The whole file with this change, read-only" onClick={() => send(diff ?? { type: 'permissionDiff', requestId, path: file.path })}>
             Full diff
@@ -545,9 +545,9 @@ function MiniDiff({ file, chat, open: startOpen, diff, requestId }: { file: Prop
 /** The exact command, as it will run. */
 function CommandPre({ line }: { line: string }) {
   return (
-    <div class="apv-pre">
+    <div className="apv-pre">
       <pre>
-        <span class="prompt" aria-hidden="true">
+        <span className="prompt" aria-hidden="true">
           ${' '}
         </span>
         {line}
@@ -560,7 +560,7 @@ function CommandPre({ line }: { line: string }) {
 /** A money card's full text (the page's words around the button), out of the way until asked for. */
 function MoneyDetails({ text }: { text: string }) {
   return (
-    <details class="apv-details" data-money-details="">
+    <details className="apv-details" data-money-details="">
       <summary>Details</summary>
       <span>{text}</span>
     </details>
@@ -576,16 +576,16 @@ function BridgePreview({ item, a, state }: { item: Extract<Approvable, { kind: '
     const hostName = url?.replace(/^https?:\/\//, '') ?? 'the open page';
     const [h, ...rest] = hostName.split('/');
     return (
-      <div class="apv-site">
-        <span class="apv-fav" aria-hidden="true">
+      <div className="apv-site">
+        <span className="apv-fav" aria-hidden="true">
           {(h.replace(/^www\./, '')[0] ?? '?').toUpperCase()}
         </span>
-        <span class="mono apv-url">
+        <span className="mono apv-url">
           {h}
-          {rest.length > 0 && <span class="apv-path">/{rest.join('/')}</span>}
+          {rest.length > 0 && <span className="apv-path">/{rest.join('/')}</span>}
         </span>
         {item.tool !== 'browser_open' && item.text && !lead && (
-          <span class="mono apv-el" title={item.text}>
+          <span className="mono apv-el" title={item.text}>
             <Icon name={item.tool === 'browser_download' ? 'file' : 'pointer'} size={12} />
             {item.text}
           </span>
@@ -596,21 +596,21 @@ function BridgePreview({ item, a, state }: { item: Extract<Approvable, { kind: '
   }
   const other = 'chatId' in item.target ? state?.chats.find((c) => c.id === (item.target as { chatId: string }).chatId) : undefined;
   return (
-    <div class="apv-msg">
+    <div className="apv-msg">
       {other && (
-        <div class="apv-to">
+        <div className="apv-to">
           to <Glyph agent={other.agent} size="sm" /> {chatTip(other)}
         </div>
       )}
       {item.text && !lead && (
-        <div class="apv-text">
+        <div className="apv-text">
           <Icon name="ask" size={14} />
           <span>{item.text}</span>
         </div>
       )}
       {item.text && lead && <MoneyDetails text={item.text} />}
       {a.shares && (
-        <div class="apv-shares">
+        <div className="apv-shares">
           {item.tool === 'read_chat' ? 'Reads' : 'Shares'}
           {a.shares.map((s) => (
             <Pill key={s}>{s}</Pill>

@@ -1,5 +1,5 @@
 // The Agents, Chats and Images views in Restricted Mode (src/restricted.ts): why nothing starts, and a Trust button.
-import { render } from 'preact';
+import { createRoot } from 'react-dom/client';
 import { RESTRICTED, type RestrictedMessage } from '../shared/restricted';
 import { BrandMark, Button } from './ui';
 
@@ -9,12 +9,12 @@ const post = (m: RestrictedMessage) => vscode.postMessage(m);
 
 export function RestrictedPage() {
   return (
-    <main class="restricted" data-restricted="">
-      <BrandMark size={40} class="empty-mark" />
+    <main className="restricted" data-restricted="">
+      <BrandMark size={40} className="empty-mark" />
       <h2>{RESTRICTED.title}</h2>
-      <p class="hint">{RESTRICTED.why}</p>
-      <p class="hint">{RESTRICTED.careful}</p>
-      <div class="restricted-actions">
+      <p className="hint">{RESTRICTED.why}</p>
+      <p className="hint">{RESTRICTED.careful}</p>
+      <div className="restricted-actions">
         <Button variant="primary" onClick={() => post({ type: 'trust' })}>
           {RESTRICTED.trust}
         </Button>
@@ -28,6 +28,6 @@ export function RestrictedPage() {
 
 const root = document.getElementById('root');
 if (root && document.body.dataset.surface === 'restricted') {
-  render(<RestrictedPage />, root);
+  createRoot(root).render(<RestrictedPage />);
   post({ type: 'ready' });
 }

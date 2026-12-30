@@ -1,11 +1,11 @@
 // The context rail (COMPONENTS.md v2 §2.34): the right column of a wide chat page. Who, when, what it
 // cost in money (tokens beneath), how long, the files changed and read, and the Rewind points. Facts come
 // from shared/contextFacts.ts, the one source; rows open the file or rewind to the point.
-import { useMemo } from 'preact/hooks';
+import { memo, useMemo } from 'react';
 import type { ChatView } from '../shared/model';
 import { chatFacts } from '../shared/contextFacts';
 import { agentFace } from '../shared/model';
-import { basename, memo, send, useNow } from './common';
+import { basename, send, useNow } from './common';
 import { Avatar, Count, Icon, Row } from './ui';
 
 /** One formatter for every time shown: toLocaleTimeString builds a new one on each call. */
@@ -24,7 +24,7 @@ function FileRows({ chat, files }: { chat: ChatView; files: string[] }) {
           </Row>
         );
       })}
-      {files.length > 8 && <div class="ctx-more">and {files.length - 8} more</div>}
+      {files.length > 8 && <div className="ctx-more">and {files.length - 8} more</div>}
     </>
   );
 }
@@ -34,34 +34,34 @@ export const ContextRail = memo(function ContextRail({ chat }: { chat: ChatView 
   const now = useNow(chat.busy ? 1000 : 60_000);
   const f = useMemo(() => chatFacts(chat, now), [chat, now]);
   return (
-    <aside class="ctx-rail" aria-label="This chat">
+    <aside className="ctx-rail" aria-label="This chat">
       <section>
         <h2>This chat</h2>
-        <div class="ctx-facts">
+        <div className="ctx-facts">
           <div>
-            <div class="ctx-l">Agent</div>
-            <div class="ctx-v">
+            <div className="ctx-l">Agent</div>
+            <div className="ctx-v">
               <Avatar agent={chat.agent} size="sm" working={chat.busy} />
               {agentFace(chat.agent).name}
             </div>
           </div>
           <div>
-            <div class="ctx-l">Started</div>
-            <div class="ctx-v">{clock(f.started)}</div>
+            <div className="ctx-l">Started</div>
+            <div className="ctx-v">{clock(f.started)}</div>
           </div>
           <div>
-            <div class="ctx-l">Cost</div>
-            <div class="ctx-v">{f.cost ?? '—'}</div>
-            {f.tokens && <div class="ctx-l">{f.tokens}</div>}
+            <div className="ctx-l">Cost</div>
+            <div className="ctx-v">{f.cost ?? '—'}</div>
+            {f.tokens && <div className="ctx-l">{f.tokens}</div>}
           </div>
           <div>
-            <div class="ctx-l">Time</div>
-            <div class="ctx-v">{f.time}</div>
+            <div className="ctx-l">Time</div>
+            <div className="ctx-v">{f.time}</div>
           </div>
         </div>
       </section>
       {/* "In this chat" (your messages, to jump to) draws here from the transcript. */}
-      <section id="ctx-jump" class="ctx-jump" />
+      <section id="ctx-jump" className="ctx-jump" />
       {f.changed.length > 0 && (
         <section>
           <h2>
@@ -89,7 +89,7 @@ export const ContextRail = memo(function ContextRail({ chat }: { chat: ChatView 
         </section>
       )}
       {f.changed.length === 0 && f.read.length === 0 && (
-        <p class="ctx-empty">
+        <p className="ctx-empty">
           <Icon name="files" size={14} /> Files the agent reads and changes show here as it works.
         </p>
       )}

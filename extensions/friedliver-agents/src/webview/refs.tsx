@@ -25,9 +25,9 @@ export function RefChip({ codeRef, cwd, onRemove }: { codeRef: CodeRef; cwd: str
   const label = `${basename(codeRef.path)}:${lines(codeRef)}`;
   const where = `${relativePath(cwd, codeRef.path)}, ${codeRef.startLine === codeRef.endLine ? 'line' : 'lines'} ${lines(codeRef)}`;
   return (
-    <span class="code-ref">
+    <span className="code-ref">
       <button
-        class="ref"
+        className="ref"
         title={`${where}: open`}
         onClick={() => send({ type: 'openFile', path: codeRef.path, line: codeRef.startLine, endLine: codeRef.endLine })}
       >
@@ -35,7 +35,7 @@ export function RefChip({ codeRef, cwd, onRemove }: { codeRef: CodeRef; cwd: str
         {label}
       </button>
       {onRemove && (
-        <button type="button" class="fl-pill__x badge-x" aria-label={`Remove ${label}`} title="Remove" onClick={onRemove}>
+        <button type="button" className="fl-pill__x badge-x" aria-label={`Remove ${label}`} title="Remove" onClick={onRemove}>
           <Icon name="close" size={12} />
         </button>
       )}
@@ -46,7 +46,7 @@ export function RefChip({ codeRef, cwd, onRemove }: { codeRef: CodeRef; cwd: str
 export function RefList({ refs, cwd, onRemove }: { refs: CodeRef[]; cwd: string; onRemove?: (r: CodeRef) => void }) {
   if (!refs.length) return null;
   return (
-    <div class="refs" aria-label="Code references">
+    <div className="refs" aria-label="Code references">
       {refs.map((r) => (
         <RefChip key={`${r.path}:${r.startLine}-${r.endLine}`} codeRef={r} cwd={cwd} onRemove={onRemove && (() => onRemove(r))} />
       ))}
