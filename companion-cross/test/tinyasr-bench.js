@@ -19,7 +19,8 @@ const path = require('path');
 const vad = require('../src/vad.js');
 const whisper = require('../src/whisper.js');
 
-const [clipsDir, models, hear, most = '60'] = process.argv.slice(2);
+const [clipsDir, modelsDir, hear, most = '60'] = process.argv.slice(2);
+const models = path.resolve(modelsDir); // whisper-cli is started in a folder of its own
 const THREADS = Math.max(1, Math.min(4, os.cpus().length));
 const APPS = ['Chrome', 'Notepad', 'Terminal', 'VS Code'];
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)];
@@ -68,7 +69,7 @@ function pick(tsv, n) {
 const fleurs = (lang) => pick(path.join(clipsDir, lang, 'test.tsv'), most).map((c) => ({ ...c, file: path.join(clipsDir, lang, 'test', c.file) }));
 
 (async () => {
-  if (clipsDir === '--pick') return console.log(pick(models, hear ?? 60).map((c) => `test/${c.file}`).join('\n'));
+  if (clipsDir === '--pick') return console.log(pick(modelsDir, hear ?? 60).map((c) => `test/${c.file}`).join('\n'));
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'tinyasr-bench-'));
   const sets = [{ name: 'Commands, English (Piper)', lang: 'en', clips: commands() }, { name: 'Real people, English (FLEURS)', lang: 'en', clips: fleurs('en_us') }, { name: 'Real people, Hindi (FLEURS)', lang: 'hi', clips: fleurs('hi_in') }];
   const bin = whisper.findBinary();

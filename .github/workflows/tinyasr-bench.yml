@@ -91,7 +91,8 @@ jobs:
           git init -q vendor/tinyasr
           cd vendor/tinyasr
           git remote add origin https://github.com/dkaraush/tinyasr
-          git sparse-checkout set --no-cone /src/ /Cargo.toml /README.md /LICENSE /models/en-es-it-pt.tzf.gz /models/hi-mr-ur.tzf.gz /models/silero_vad.onnx.gz
+          # Git Bash on Windows would make /src/ a folder of its own installation.
+          MSYS_NO_PATHCONV=1 git sparse-checkout set --no-cone /src/ /Cargo.toml /README.md /LICENSE /models/en-es-it-pt.tzf.gz /models/hi-mr-ur.tzf.gz /models/silero_vad.onnx.gz
           git fetch -q --depth 1 --filter=blob:none origin "$commit"
           git checkout -q FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$commit"
