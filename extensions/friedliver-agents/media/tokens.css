@@ -42,14 +42,21 @@
   --seg-on: var(--menu-bg);
   --chip-bg: color-mix(in srgb, var(--input-bg) 85%, var(--fg-2));
   --overlay: #000000b3;
+  /* Layered glass: a card on the page, what you type in and what you said over it, then the floating surfaces. Each
+     lets a little less of the page through than the one below. The first two sit on the still page, so they need no
+     blur (and a blur there would stop the menus inside them from blurring what is behind). */
+  --glass-1: color-mix(in srgb, var(--sel-fg) 2.4%, transparent);
+  --glass-2: color-mix(in srgb, var(--sel-fg) 8%, transparent);
+  /* Ambient light: one soft warm glow, where you type. Never on a control, never a status. */
+  --ambient: color-mix(in oklab, var(--brand-loud) 8%, transparent);
   /* Glass: floating surfaces only (menus, popovers, palette, toasts, sheets, dialogs). Off in High
      Contrast and under prefers-reduced-transparency, where the alpha goes to 100%. */
-  --glass-alpha: 78%;
+  --glass-alpha: 72%;
   --glass-bg: color-mix(in srgb, var(--menu-bg) var(--glass-alpha), transparent);
   --glass-dialog-bg: color-mix(in srgb, var(--dialog-bg) var(--glass-alpha), transparent);
-  --glass-blur: blur(24px) saturate(160%);
+  --glass-blur: blur(32px) saturate(180%);
   /* The glass edge light: a 1px inner highlight along a floating surface's top edge (dark only). */
-  --rim: inset 0 1px 0 0 #ffffff12;
+  --rim: inset 0 1px 0 0 #ffffff14;
 
   /* Lines: one hairline weight; containers 10% of the text colour, rows 6%. */
   --border: var(--vscode-inlineChatInput-border, var(--vscode-input-border, var(--vscode-widget-border, #262626)));
@@ -162,25 +169,12 @@
   --fl-font-size: var(--vscode-chat-font-size, 13px);
   --fs: var(--fl-font-size);
   --fs-mono: var(--vscode-editor-font-size, 12px);
-  /* The em steps compound when components nest (a pill in a small button in a step row); the floor keeps
-     the smallest text at 10px instead of letting it fall to 8.5. */
-  --t-min: 10px;
-  --t-100: 1em;
-  --t-90: max(0.9em, var(--t-min));
-  --t-85: max(0.85em, var(--t-min));
-  --t-80: max(0.8em, var(--t-min));
-  --t-75: max(0.75em, var(--t-min));
-  --t-xs: 11px;
-  --t-sm: 12px;
-  --t-md: 13px;
-  --t-lg: 14px;
-  /* A view's title (a chat's head, a discussion's sides). */
-  --t-lead: 15px;
-  --t-title: 16px;
-  /* A conclusion's headline (/discuss §2.30) and a page title (settings, welcome sections). */
-  --t-hero: 20px;
-  --t-display: 28px;
-  --t-touch: 16px;
+  /* Four sizes, and no other (owner, 2026-12-30): notes and details, everything else, a title, a page's one headline.
+     What matters most is said by tone and weight. All follow the base size (Cmd/Ctrl + = - 0). */
+  --t-small: max(11px, calc(var(--fs) - 1px));
+  --t-body: var(--fs);
+  --t-title: calc(var(--fs) + 3px);
+  --t-display: calc(var(--fs) + 11px);
   /* Tracking: 0 at 13px and below; titles tighten (Geist's display optics). */
   --track-0: 0;
   --track-title: -0.011em;
@@ -195,14 +189,14 @@
 
   /* Shape (the 4px grid; concentric: inner radius = outer − inset) */
   --r-1: 1px;
-  --r-3: 3px;
+  --r-3: 4px;
   --r-4: 4px;
-  --r-5: 5px;
-  --r-6: 6px;
+  --r-5: 4px;
+  --r-6: 8px;
   --r-8: 8px;
-  --r-10: 10px;
+  --r-10: 8px;
   --r-12: 12px;
-  --r-14: 14px;
+  --r-14: 16px;
   --r-pill: 9999px;
   --r-round: 50%;
   /* Families (COMPONENTS.md v2 §1.4, rounder in Bold v3): controls and rows r8, containers r14, floating r14,
@@ -211,26 +205,25 @@
   --r-row: var(--r-8);
   --r-box: var(--r-14);
   --r-float: var(--r-14);
-  --r-dialog: 18px;
+  --r-dialog: 16px;
+  /* Space: the 8-point grid. 4 (and 2) only inside a control. */
   --sp-half: 2px;
   --sp-1: 4px;
   --sp-2: 8px;
-  --sp-3: 12px;
   --sp-4: 16px;
-  --sp-5: 20px;
   --sp-6: 24px;
   --sp-8: 32px;
   --sp-10: 40px;
   --sp-12: 48px;
   /* Control heights: 2xs counts, xs pills, sm dense rows, md the composer's 26, lg one call to action and palette rows, touch the phone. */
   --h-2xs: 16px;
-  --h-xs: 18px;
-  --h-sm: 22px;
-  --h-md: 26px;
+  --h-xs: 20px;
+  --h-sm: 24px;
+  --h-md: 28px;
   --h-lg: 32px;
   /* Palette and welcome list rows (two-part rows: a title and its context). */
   --h-xl: 40px;
-  --h-touch: 44px;
+  --h-touch: 48px;
   /* Icon boxes: the glyph's square. Stroke is 1.5px at every size (vector-effect: non-scaling-stroke). */
   --i-xs: 12px;
   --i-sm: 14px;
@@ -239,7 +232,7 @@
   --i-xl: 24px;
   --i-stroke: 1.5px;
   /* Layout spacing: the chat's side gutter (16 when narrow), the tab strip, and the space above a new turn. */
-  --gutter: 20px;
+  --gutter: 16px;
   --tab-h: 32px;
   /* A chat tab's widths (§2.18 Fit; TAB_MIN in src/shared/view.ts). */
   --tab-max: 220px;
@@ -269,13 +262,13 @@
        steps    what the agent did: small, secondary, on a hairline spine, out of reading's way;
        details  the context rail and the tab strip: recessed to the shell tone, eyebrow labels. */
   --zone-shell: var(--vscode-sideBar-background, #0b0b0b);
-  --zone-prompt-bg: color-mix(in srgb, var(--sel-fg) 5%, var(--input-bg));
+  --zone-prompt-bg: var(--glass-2);
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 16%, transparent);
   --zone-prompt-edge-focus: var(--brand-loud);
-  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--brand-loud) 20%, transparent);
-  --zone-prompt-lift: 0 -12px 32px -8px #000000cc, 0 2px 6px #00000066;
+  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--brand-loud) 14%, transparent);
+  --zone-prompt-lift: 0 8px 32px -8px #00000080;
   --zone-prompt-fade: 40px;
-  --zone-you-bg: color-mix(in srgb, var(--sel-fg) 10%, var(--bg));
+  --zone-you-bg: var(--glass-2);
   --zone-you-edge: color-mix(in srgb, var(--sel-fg) 8%, transparent);
   --zone-step-spine: color-mix(in srgb, var(--fg-2) 22%, transparent);
   --zone-needs-bar: inset 3px 0 0 var(--decision);
@@ -285,15 +278,7 @@
   --w-prose: 96ch;
   --r-bubble: 16px;
   --r-bubble-tail: 6px;
-  /* Type per zone, all relative to the chat's base size (--fs, which Cmd/Ctrl + = - 0 scales): the prompt at
-     the base, the reply one step up (two on a wide page), steps and details one step down, the details'
-     section labels two steps down as eyebrows. */
-  --t-prompt: var(--fs);
-  --t-reply: calc(var(--fs) + 1px);
-  --t-reply-wide: calc(var(--fs) + 2px);
   --lh-reply: 1.65;
-  --t-step: calc(var(--fs) - 1px);
-  --t-eyebrow: calc(var(--fs) - 2px);
   --track-eyebrow: 0.07em;
   --font-features: 'ss01', 'ss02', 'cv01', 'calt', 'kern';
   --font-features-mono: 'calt', 'liga', 'zero';
@@ -315,17 +300,14 @@
 
   /* Bold (v3, owner 2026-12-14): display type that fills the page, and blocks of solid colour that say what a
      thing is before a word is read. Needs-you is blue, working is lime, the calm things stay on the page. */
-  --t-mega: clamp(40px, 5.4vw, 76px);
-  --t-block: clamp(24px, 2.3vw, 34px);
   --track-mega: -0.045em;
   --track-label: 0.14em;
   --w-heavy: 800;
   --lh-mega: 0.98;
-  --r-block: 26px;
+  --r-block: 24px;
   --r-tile: 16px;
   --h-ask: 72px;
   --h-tile: 60px;
-  --sp-block: 22px;
   --brand-loud: #ff6a2b;
   /* White reads at 5.9:1 on this blue, and the dimmer second line at 4.5:1 or better. */
   --block-needs: #2457e6;
@@ -443,6 +425,8 @@ body.vscode-high-contrast-light {
   --tone-ink: 40%;
   --seg-on: #ffffff;
   --zone-shell: var(--vscode-sideBar-background, #f5f5f5);
+  --glass-1: #ffffff;
+  --ambient: color-mix(in oklab, var(--brand-loud) 6%, transparent);
   --zone-prompt-bg: #ffffff;
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 18%, transparent);
   --zone-prompt-edge-focus: var(--brand-loud);
@@ -501,6 +485,8 @@ body.vscode-high-contrast-light {
   --zone-you-edge: var(--border);
   --zone-you-bg: transparent;
   --zone-prompt-bg: var(--input-bg);
+  --glass-1: transparent;
+  --ambient: transparent;
   --zone-shell: var(--bg);
   --zone-ask-bar: inset 2px 0 0 var(--zone-prompt-edge-focus);
   --seg-on: transparent;

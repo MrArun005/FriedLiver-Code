@@ -70,6 +70,13 @@ export class SetupPage implements vscode.Disposable {
     this.show();
   }
 
+  /** The first use of app control: only where the system still has to allow it. With nothing to grant, the work goes on undisturbed. */
+  async showIfNeeded(): Promise<void> {
+    if (this.finished || this.state.get<boolean>(SETUP_SHOWN_KEY)) return;
+    const { rows } = await this.check();
+    if (rows.some((r) => (r.key === 'accessibility' || r.key === 'screen') && r.state === 'missing')) this.showOnce();
+  }
+
   /** A voice request reached the editor: the try-it step says it was heard. */
   voiceHeard(text: string): void {
     this.flow?.voiceHeard(text);

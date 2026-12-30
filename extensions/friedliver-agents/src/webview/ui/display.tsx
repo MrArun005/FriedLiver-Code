@@ -6,7 +6,7 @@ import { messageTime, messageTimeTitle, type MessageStamp } from '../../shared/v
 import { IconButton, cx } from './controls';
 import type { AgentGlyph } from '../../shared/agentForm';
 import { GLYPHS, markFor } from './marks';
-import { useTooltip } from './overlays';
+import { Tooltip } from './overlays';
 import { Keycaps } from './keycap';
 
 export type Tone = 'working' | 'done' | 'failed' | 'waiting' | 'warn' | 'accent' | 'muted' | 'info' | 'success' | 'error' | 'routine' | 'review' | 'careful';
@@ -383,13 +383,13 @@ export function Tab({
   children,
   ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'class' | 'role' | 'onClick'> & { selected: boolean; onSelect(): void; onClose?: () => void; closeTitle?: string; tip?: string; children: ReactNode }) {
-  const tooltip = useTooltip<HTMLSpanElement>({ text: tip, delay: 0, side: 'below' });
   return (
-    <span ref={tooltip.ref} className="fl-tab-wrap tab-wrap" data-active={selected ? '' : undefined} {...tooltip.handlers}>
-      {tooltip.tip}
-      <button {...rest} title={tip ? undefined : rest.title} type="button" role="tab" className="fl-tab tab" aria-selected={selected} onClick={onSelect}>
-        {children}
-      </button>
+    <span className="fl-tab-wrap tab-wrap" data-active={selected ? '' : undefined}>
+      <Tooltip text={tip} delay={0} side="bottom">
+        <button {...rest} title={tip ? undefined : rest.title} type="button" role="tab" className="fl-tab tab" aria-selected={selected} onClick={onSelect}>
+          {children}
+        </button>
+      </Tooltip>
       {onClose && (
         // For the pointer; the keyboard closes the focused tab with Delete, so the × is no Tab stop of its own.
         <button type="button" className="fl-tab__x tab-close" tabIndex={-1} aria-hidden="true" title={closeTitle} onClick={onClose}>

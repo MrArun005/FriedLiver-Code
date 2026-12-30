@@ -1,11 +1,14 @@
-// Menus and popovers (COMPONENTS.md §2.11): a trigger and a floating glass panel. Escape, Tab or a
-// click outside closes it; Escape returns focus to the trigger; menus move with the arrow keys.
-import type { ReactNode } from 'react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+// Menus and popovers (COMPONENTS.md §2.11): a trigger and a floating glass panel. Base UI (https://base-ui.com, by the
+// MUI team) does the work: where it opens and when it flips, the arrow keys, typing a name to reach it, Escape, a click
+// outside, and focus back on the trigger. The look is ours (components.css).
+import { Menu } from '@base-ui/react/menu';
+import { Popover as Pop } from '@base-ui/react/popover';
+import { createContext, useContext, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Icon, type IconName } from './icon';
 import { cx } from './controls';
 
-const MENU_ITEMS = '[role^="menuitem"]:not(:disabled)';
+/** Inside a menu a row is one of its items; anywhere else it is a plain button. */
+const InMenu = createContext(false);
 
 /** A button that opens a menu or a small form. */
 export function Popover({
@@ -33,108 +36,55 @@ export function Popover({
   children: (close: (refocus?: boolean) => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<{ up: boolean; dx: number; max?: number }>({ up: false, dx: 0 });
-  const button = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(true);
   const panel = useRef<HTMLDivElement>(null);
-  const id = useId();
-  const close = (refocus = true) => {
+  const change = (next: boolean) => {
+    if (next) refocus.current = true;
+    setOpen(next);
+  };
+  const close = (back = true) => {
+    refocus.current = back;
     setOpen(false);
-    if (refocus) button.current?.focus();
   };
-
-  useLayoutEffect(() => {
-    if (!open) setPlace({ up: false, dx: 0 });
-    if (!open || !panel.current || !button.current) return;
-    // Open on the side with room (below first), cap the height to that room so a long menu scrolls
-    // inside the window, and slide sideways to stay inside the webview.
-    const b = button.current.getBoundingClientRect();
-    const p = panel.current.getBoundingClientRect();
-    const below = window.innerHeight - b.bottom - 12;
-    const above = b.top - 12;
-    const up = p.height > below && above > below;
-    const room = Math.floor(up ? above : below);
-    const dx = p.right > window.innerWidth - 8 ? window.innerWidth - 8 - p.right : 0;
-    setPlace({ up, dx: p.left + dx < 8 ? 8 - p.left : dx, max: p.height > room ? room : undefined });
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    // Menus focus their first item; forms their text field first.
-    const first =
-      kind === 'menu'
-        ? panel.current?.querySelector<HTMLElement>(MENU_ITEMS)
-        : (panel.current?.querySelector<HTMLElement>('input, textarea') ?? panel.current?.querySelector<HTMLElement>('button:not(:disabled)'));
-    first?.focus();
-    const outside = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!panel.current?.contains(t) && !button.current?.contains(t)) setOpen(false);
-    };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [open]);
-
-  const onKeyDown = (e: KeyboardEvent | React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      return;
-    }
-    if (e.key === 'Tab' && kind === 'menu') {
-      setOpen(false);
-      return;
-    }
-    if (kind !== 'menu' || !panel.current) return;
-    const items = [...panel.current.querySelectorAll<HTMLElement>(MENU_ITEMS)];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const go = (n: number) => {
-      e.preventDefault();
-      items[(n + items.length) % items.length]?.focus();
-    };
-    if (e.key === 'ArrowDown') go(at + 1);
-    else if (e.key === 'ArrowUp') go(at - 1);
-    else if (e.key === 'Home') go(0);
-    else if (e.key === 'End') go(items.length - 1);
-  };
-
-  return (
-    <span className={cx('pop', className)}>
-      <button
-        ref={button}
-        type="button"
-        className={buttonClass}
-        title={title}
-        disabled={disabled}
-        aria-label={title}
-        aria-haspopup={kind === 'menu' ? 'menu' : 'dialog'}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
-        onKeyDown={(e) => {
-          if (kind === 'menu' && !open && e.key === 'ArrowDown') {
-            e.preventDefault();
-            setOpen(true);
-          }
-        }}
-      >
+  const P = kind === 'menu' ? Menu : Pop;
+  const root = { open, onOpenChange: change, modal: false } as const;
+  const inside = (
+    <>
+      <P.Trigger className={buttonClass} title={title} disabled={disabled} aria-label={title}>
         {trigger}
-      </button>
-      {open && (
-        <div
-          ref={panel}
-          id={id}
-          className={cx('fl-menu', kind === 'dialog' && 'fl-menu--form')}
-          role={kind}
-          aria-label={label}
-          data-up={place.up ? '' : undefined}
-          data-end={align === 'end' ? '' : undefined}
-          style={{ transform: place.dx ? `translateX(${Math.round(place.dx)}px)` : undefined, maxHeight: place.max ? `${place.max}px` : undefined }}
-          onKeyDown={onKeyDown}
-        >
-          {children(close)}
-        </div>
-      )}
-    </span>
+      </P.Trigger>
+      <P.Portal>
+        <P.Positioner className="fl-pos" align={align} sideOffset={4} collisionPadding={8}>
+          <P.Popup
+            ref={panel}
+            className={cx('fl-menu', kind === 'dialog' && 'fl-menu--form')}
+            aria-label={label}
+            // Forms start in their text field.
+            {...(kind === 'dialog' ? { initialFocus: () => panel.current?.querySelector<HTMLElement>('input, textarea') ?? true } : {})}
+            finalFocus={() => refocus.current}
+          >
+            <InMenu.Provider value={kind === 'menu'}>{open && children(close)}</InMenu.Provider>
+          </P.Popup>
+        </P.Positioner>
+      </P.Portal>
+    </>
+  );
+  return <span className={cx('pop', className)}>{kind === 'menu' ? <Menu.Root {...root}>{inside}</Menu.Root> : <Pop.Root {...root}>{inside}</Pop.Root>}</span>;
+}
+
+/** A menu's row with whatever is in it. MenuItem lays out the usual one. */
+export function MenuRow({ disabled, children, role = 'menuitem', ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  const button = (
+    <button type="button" role={role} {...rest}>
+      {children}
+    </button>
+  );
+  // The caller closes it (close()): some rows leave the menu open.
+  if (useContext(InMenu)) return <Menu.Item nativeButton closeOnClick={false} disabled={disabled} render={button} />;
+  return (
+    <button type="button" role={role} disabled={disabled} {...rest}>
+      {children}
+    </button>
   );
 }
 
@@ -173,8 +123,7 @@ export function MenuItem({
   onSelect(): void;
 }) {
   return (
-    <button
-      type="button"
+    <MenuRow
       role={checked === undefined ? 'menuitem' : 'menuitemradio'}
       className={cx('fl-menu__item', className)}
       aria-checked={checked}
@@ -205,7 +154,7 @@ export function MenuItem({
           )}
         </span>
       )}
-    </button>
+    </MenuRow>
   );
 }
 

@@ -209,6 +209,14 @@ describe('the design system draws every control', () => {
   });
 });
 
+describe('the stylesheets', () => {
+  // One missing } once switched off every rule after it: the Command Center drew with no layout at all.
+  it.each(['tokens.css', 'webview.css', 'components.css', 'remote.css'])('%s closes every block it opens', (file) => {
+    const css = readFileSync(path.join(media, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css.split('{').length).toBe(css.split('}').length);
+  });
+});
+
 describe('component states that QA caught', () => {
   const sys = declarations(readFileSync(path.join(media, 'components.css'), 'utf8'));
   const parts = (d: Decl) => d.selector.split(',').map((s) => s.trim());

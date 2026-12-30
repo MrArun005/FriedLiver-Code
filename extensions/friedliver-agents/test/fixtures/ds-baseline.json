@@ -14,7 +14,7 @@
     },
     "webview.css": {
       "colour": 8,
-      "px": 68,
+      "px": 46,
       "effect": 4,
       "restyle": [
         ".acct-tag",
@@ -97,10 +97,10 @@
   "tsx": {
     "remote/phone/app.tsx": 2,
     "webview/accounts.tsx": 1,
-    "webview/chat.tsx": 13,
+    "webview/chat.tsx": 10,
     "webview/common.tsx": 2,
     "webview/composerMenus.tsx": 14,
-    "webview/connect.tsx": 4,
+    "webview/connect.tsx": 2,
     "webview/controls.tsx": 1,
     "webview/gallery.tsx": 2,
     "webview/inbox.tsx": 1,
@@ -112,9 +112,9 @@
   },
   "totals": {
     "colour": 9,
-    "px": 144,
+    "px": 122,
     "effect": 5,
     "restyle": 79,
-    "rawControls": 57
+    "rawControls": 52
   }
 }

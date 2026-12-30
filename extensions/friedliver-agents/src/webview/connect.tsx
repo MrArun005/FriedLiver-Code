@@ -5,7 +5,7 @@ import { agentFace, allAgentKeys, linkedChat, type AgentKey, type ChatView } fro
 import { clip, openChats } from '../shared/view';
 import { AddAgentItem, Glyph, Icon, LiveState, Popover, SignInMark, radioKeys, send, useRoster } from './common';
 import { chatName, chatRef } from '../shared/names';
-import { Button, MenuItem, MenuSep, MenuTitle } from './ui';
+import { Button, MenuItem, MenuRow, MenuSep, MenuTitle } from './ui';
 
 /** Text beside the icon, or the icon alone where room is short. */
 function Trigger({ icon, text, compact }: { icon: Parameters<typeof Icon>[0]['name']; text: string; compact?: boolean }) {
@@ -160,14 +160,14 @@ export function PipeTargets({ chat, close }: { chat: ChatView; close(refocus?: b
       <div className="fl-menu__title" aria-hidden="true">Pipe each reply to</div>
       <div className="pop-scroll">
         {others.length === 0 && (
-          <button role="menuitem" disabled>
+          <MenuRow disabled>
             <span className="hint">No other chats</span>
-          </button>
+          </MenuRow>
         )}
         {others.map((c) => {
           const pipe = pipeTo(c.id);
           return (
-            <button
+            <MenuRow
               key={c.id}
               role="menuitemcheckbox"
               aria-checked={!!pipe}
@@ -181,7 +181,7 @@ export function PipeTargets({ chat, close }: { chat: ChatView; close(refocus?: b
               <span className="menu-label">{clip(c.title, 40)}</span>
               <span className="menu-sub">{agentFace(c.agent).name}</span>
               {pipe ? <span className="fl-pill" data-tone="working">{pipe.active ? 'piping' : 'paused'} · stop</span> : null}
-            </button>
+            </MenuRow>
           );
         })}
       </div>

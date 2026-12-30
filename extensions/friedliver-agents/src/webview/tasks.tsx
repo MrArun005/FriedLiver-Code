@@ -568,12 +568,14 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
             </button>
           ))}
         </div>
-        <label className="check" title="A separate git checkout on its own branch, so agents can't clash">
-          <input type="checkbox" checked={own} onChange={(e) => setWorktree(e.currentTarget.checked)} /> Own worktree
-        </label>
-        <Button variant="primary" kbd="⏎" disabled={!prompt.trim()} onClick={start}>
-          Start
-        </Button>
+        <span className="new-go">
+          <label className="check" title="A separate git checkout on its own branch, so agents can't clash">
+            <input type="checkbox" checked={own} onChange={(e) => setWorktree(e.currentTarget.checked)} /> Own worktree
+          </label>
+          <Button variant="primary" kbd="⏎" disabled={!prompt.trim()} onClick={start}>
+            Start
+          </Button>
+        </span>
       </div>
     </section>
   );

@@ -39,7 +39,7 @@ describe('an agent that is not installed', () => {
 
 describe('the banners over the composer', () => {
   it('leave room at the transcript\'s foot for their own height', () => {
-    expect(src('media/webview.css')).toMatch(/\.transcript \{[^}]*padding: var\(--sp-5\) var\(--gutter\) calc\(40px \+ var\(--banners-h, 0px\)\);/);
+    expect(src('media/webview.css')).toMatch(/\.transcript \{[^}]*padding: var\(--sp-4\) var\(--gutter\) calc\(40px \+ var\(--banners-h, 0px\)\);/);
     expect(src('src/webview/chat.tsx')).toMatch(/root\.style\.setProperty\('--banners-h'/);
   });
 });

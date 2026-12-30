@@ -1,6 +1,7 @@
 // The design system's controls (COMPONENTS.md §2.1–2.10): the only place a webview draws a
 // <button>, <input>, <textarea> or <select>. Views compose these; test/designSystem.test.ts
 // fails on a raw one anywhere else (baseline in test/fixtures/ds-baseline.json, ratchet down).
+import { Button as Base } from '@base-ui/react/button';
 import { createElement, type ButtonHTMLAttributes, type ReactNode, type InputHTMLAttributes, type Ref, type TextareaHTMLAttributes } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './icon';
@@ -40,7 +41,7 @@ function buttonClass(p: { variant?: Variant; size?: Size; block?: boolean; class
 
 export function Button({ variant, size, icon, iconEnd, kbd, loading, block, truncate, muted, className, children, type = 'button', disabled, onClick, ...rest }: ButtonBase) {
   return (
-    <button
+    <Base
       {...rest}
       type={type}
       className={buttonClass({ variant, size, block, className: cx(truncate && 'fl-btn--truncate', muted && 'fl-btn--muted', className) })}
@@ -53,7 +54,7 @@ export function Button({ variant, size, icon, iconEnd, kbd, loading, block, trun
       {kbd && <Keycaps keys={kbd} inline className="fl-btn__k" />}
       {iconEnd && <Icon name={iconEnd} />}
       {loading && <span className="fl-spinner" aria-hidden="true" />}
-    </button>
+    </Base>
   );
 }
 
@@ -70,9 +71,9 @@ export function IconButton({
   ...rest
 }: Omit<ButtonBase, 'icon' | 'iconEnd' | 'kbd' | 'block' | 'children'> & { icon: IconName; label: string; muted?: boolean; round?: boolean; children?: never }) {
   return (
-    <button {...rest} type={type} title={rest.title ?? label} aria-label={label} className={buttonClass({ variant, size, className }, cx('fl-btn--icon', muted && 'fl-btn--muted', round && 'fl-btn--round'))}>
+    <Base {...rest} type={type} title={rest.title ?? label} aria-label={label} className={buttonClass({ variant, size, className }, cx('fl-btn--icon', muted && 'fl-btn--muted', round && 'fl-btn--round'))}>
       <Icon name={icon} />
-    </button>
+    </Base>
   );
 }
 
