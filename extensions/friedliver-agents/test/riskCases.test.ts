@@ -46,7 +46,7 @@ async function verdict(c: RiskCase, effect?: Effect): Promise<string> {
     const { risk } = await sys.prepare(call);
     return risk && ['money', 'caution', 'send', 'secrets'].includes(risk) ? 'ask' : 'free';
   } catch (err) {
-    if (/can't be approved|password field/.test(String(err))) return 'refused';
+    if (/can't be approved|password field|FriedLiver never fills those in/.test(String(err))) return 'refused';
     throw err;
   }
 }

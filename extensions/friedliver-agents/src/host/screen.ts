@@ -344,11 +344,13 @@ export class ScreenControl {
       text += ` on a page that says “${plain(sight!.page, 200)}”`;
     }
     let why: string | undefined;
+    let weighed: { question?: string; unsaved?: boolean } = {};
     if (call.action !== 'move' && call.action !== 'scroll' && call.effect === 'irreversible') risk = worse(risk, 'caution');
     // The dialog, the form and the page around it count as they do for a press in the app's own window. The person's own
     // spoken "click" where their pointer is needs nobody to say what it does; everything else counts for it too.
     if (/^(click|double_click|drag)$/.test(call.action) && !blind && nameless === 'none' && this.d.weigh) {
       const w = await this.d.weigh({ name: at.app, pid: at.pid } as RunningApp, { role: at.role, label: at.name, effect: effectOf(call.effect), suspected: risk, page: '', opens: call.action === 'double_click' });
+      weighed = w;
       if (!(w.unsaid && pointer)) {
         risk = worse(risk === 'secrets' ? risk : appRisk(at.app, at.web), w.risk);
         if (w.question) text += ` in a dialog that says “${plain(w.question, 200)}”`;
@@ -379,7 +381,7 @@ export class ScreenControl {
       if (pointer) return `Done: ${text}.`;
       return `Done: ${text}. Take a new system_screen before the next step: what is on screen has likely changed.`;
     };
-    return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), ...(blind ? { blind: true } : {}), on: { pid: at.pid, role: at.role, name: at.name }, once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), ...(end && end.pid !== at.pid ? { ends: { app: end.app, pid: end.pid, onto: `${end.role} ${end.name}`.trim() } } : {}), run };
+    return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), ...(blind ? { blind: true } : {}), on: { pid: at.pid, role: at.role, name: at.name }, asks: { name: at.name, ...(weighed.question ? { question: weighed.question } : {}), ...(weighed.unsaved ? { unsaved: true } : {}), ...(end ? { onto: end.name } : {}) }, once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), ...(end && end.pid !== at.pid ? { ends: { app: end.app, pid: end.pid, onto: `${end.role} ${end.name}`.trim() } } : {}), run };
   }
 
   // ---- The shell's processes as apps ----

@@ -84,8 +84,8 @@ ${part('  static int PasswordNow()', '  /// How many characters of the text went
   }
   public static void Main() { foreach (var line in Lines()) Console.WriteLine(line); }
   public static string[] Lines() { return new string[] {
-    Try("", 0, 0, "hello"), Try("password", 3, 0, "hello"), Try("password", 0, 0, "hello"), Try("untold", 2, 0, "hello"), Try("none", 0, 0, "hello"),
-    Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello"), Try("slow", 99, 200, new string('x', 200)),
+    Try("", 0, 0, "hello"), Try("password", 3, 0, "hello there"), Try("password", 0, 0, "hello"), Try("password", 3, 0, "hello\\n"), Try("untold", 2, 0, "hello there"), Try("none", 0, 0, "hello"),
+    Try("flicker", 1, 0, "hello"), Try("slow", 3, 60, "hello there"), Try("slow", 99, 200, new string('x', 2000)),
     Way("Chrome_WidgetWin_1", 1, "h\\u00e9\\n", 9999), Way("Chrome_WidgetWin_1", 2, "h", 9999), Way("MozillaWindowClass", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 2),
     Way("Chrome_RenderWidgetHostHWND", 1, "h", 9999), Way("Chrome_WidgetWin_1", 1, "hello", 0),
     Line("npm react\\n", -1, ""), Line("npm react\\n", 4, ""), Line("npm react\\n", 4, "nothing"), Line("1234\\n", -1, "rewritten"), Line("npm react", 4, ""), Line("a\\nb\\n", -1, ""), InTerminal(),
@@ -114,17 +114,19 @@ function lines(): string[] {
 }
 
 describe.skipIf(!WIN && !MONO)('typing as keys on Windows', () => {
-  it('looks at what has the keyboard before every character, and stops where it is a password field or cannot be told', () => {
+  it('looks at what has the keyboard as it types, and stops where it is a password field or cannot be told', () => {
     expect(lines()).toEqual([
       '|hello|5|',
-      'password|hel|3|a password field took the keyboard, so typing stopped after 3 characters',
+      // Asked before every eighth character, and before a Return.
+      'password|hello th|8|a password field took the keyboard, so typing stopped after 8 characters',
       'password||0|secure',
-      'untold|he|2|what has the keyboard could not be told, so typing stopped after 2 characters',
+      'password|hello|5|a password field took the keyboard, so typing stopped after 5 characters',
+      'untold|hello th|8|what has the keyboard could not be told, so typing stopped after 8 characters',
       'none||0|what has the keyboard could not be told, so typing stopped after 0 characters',
       // What had it was just gone, and the next answer says.
       'flicker|hello|5|',
-      // Slow to say, it is asked before every one all the same.
-      'slow|hel|3|a password field took the keyboard, so typing stopped after 3 characters',
+      // Slow to say, it is asked all the same.
+      'slow|hello th|8|a password field took the keyboard, so typing stopped after 8 characters',
       'slow||0|the app takes too long to say what has the keyboard, so nothing was typed',
       // To the browser's own window, whatever has the keyboard by then: the character first, then the key down that finds it.
       '|h<e9><cr>|3||post 5 102 68;send 5 100 e7;send 5 101 e7;post 5 102 e9;send 5 100 e7;send 5 101 e7;post 5 100 d;post 5 101 d;',

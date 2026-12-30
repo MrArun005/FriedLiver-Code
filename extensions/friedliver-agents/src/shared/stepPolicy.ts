@@ -154,6 +154,8 @@ const undoneInEditor = (s: Step): boolean => s.effect === 'reversible' && (/^(de
 /** Leaves a page on which nothing was written, and nothing is under way. */
 const onlyLeaves = (s: Step): boolean => s.web && /^exit$/i.test(readable(s.name).trim()) && !!s.seen?.more && !s.seen.written && !ENDS_BY_LEAVING.test(readable(s.page));
 const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim()) || DISCARDS.test(part.trim()) || (TAKES_ALL.test(part.trim()) && !ofTheView(part.trim()))));
+/** Throws work away, or takes away all there is of something, by its name alone. */
+export const losesWork = (name: string): boolean => readings(name).some((r) => DISCARDS.test(r.trim()) || (TAKES_ALL.test(r.trim()) && !ofTheView(r.trim())));
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** A place's name is short ("How about we order it for you" is none). Money and messages only: "Unsubscribe", "Log out" and "Delete account" may be done by the link itself, "Place order now" too. */
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);

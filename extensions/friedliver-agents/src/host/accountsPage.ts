@@ -239,16 +239,8 @@ export class AccountsPage implements vscode.Disposable {
       return this.refresh();
     }
     if (key === 'fullAutoAllowed' && value) {
-      const ok = await vscode.window.showWarningMessage(
-        'Let Full auto chats act on your computer without asking?',
-        {
-          modal: true,
-          detail:
-            'Agents in chats on Full auto will open apps, files and links, bring apps to the front, copy to the clipboard, show notifications, change the volume and run Shortcuts without asking. Reading the clipboard, window screenshots and terminal-like apps still ask every time. Every action is logged in "FriedLiver: System Actions".',
-        },
-        'Allow on Full auto',
-      );
-      if (ok !== 'Allow on Full auto') return this.refresh();
+      // The same words and the same one yes as everywhere else (extension.ts confirmFullAutoWords).
+      if ((await vscode.commands.executeCommand('friedliver.system.confirmFullAuto')) !== true) return this.refresh();
     }
     if (key === 'enabled' || key === 'fullAutoAllowed') {
       await config.update(key, value, vscode.ConfigurationTarget.Global);

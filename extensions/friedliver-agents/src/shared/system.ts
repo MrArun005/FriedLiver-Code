@@ -3,6 +3,7 @@
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 import { isSettingsApp } from './screenRisk';
+import { fullAutoMeans } from './session';
 import type { Effect } from './stepPolicy';
 import { BACK_TO, LOOKING_UP } from './likeAPerson';
 import { DEFAULT_RESEARCH, likeAPersonOwnTools, NO_RESEARCH, researchSteps, type ResearchMode, type ResearchSettings } from './research';
@@ -306,6 +307,9 @@ export const HANDS_FREE_CONFIRM = {
   ].join('\n'),
   button: 'Turn On Hands-Free',
 } as const;
+
+/** The words of that dialog; with chats on Full auto allowed to use the computer, what those ask for goes before the rest. */
+export const handsFreeDetail = (fullAuto: boolean): string => (fullAuto ? `${HANDS_FREE_CONFIRM.detail}\n\nFor chats on Full auto, those you start by voice among them, this goes before what is said above. ${fullAutoMeans(true)}` : HANDS_FREE_CONFIRM.detail);
 
 export function handsFreeHarmless(tool: SystemTool, target: string): boolean {
   if (!HANDS_FREE_HARMLESS.has(tool)) return false;

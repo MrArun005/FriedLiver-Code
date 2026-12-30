@@ -47,7 +47,7 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
   let base = '';
   const hits: Record<string, number> = {};
 
-  const act = async (call: SystemCall) => (await sys.prepare(call)).run(signal);
+  const act = async (call: SystemCall, said?: string) => (await sys.prepare(call, said)).run(signal);
   const windows = async () => (await sys.running(signal)).windows;
   const titles = async () => (await windows()).map((w) => `${w.app}: ${w.title}`);
   const showing = (page: string) => until(titles, (t) => t.some((x) => x.includes(page)));
@@ -60,7 +60,7 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
     expect(plan, said).toBeDefined();
     const t = performance.now();
     try {
-      const done = await act(plan!.call);
+      const done = await act(plan!.call, said);
       last = plan!.did;
       const answer = instantSaid(plan!.did, done) ?? done;
       rows.push({ said, ms: Math.round(performance.now() - t), target, result: answer.split('\n')[0].slice(0, 110) });

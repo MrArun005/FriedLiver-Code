@@ -159,7 +159,7 @@ interface SessionDeps {
   modelReady?(id: string): Promise<boolean>;
   quick?: {
     create(): Promise<string>;
-    invoke(id: string, call: BridgeCall, signal: AbortSignal): Promise<string>;
+    invoke(id: string, call: BridgeCall, signal: AbortSignal, said?: string): Promise<string>;
     front(id: string, signal: AbortSignal): Promise<string | undefined>;
   };
   signedIn(): Promise<boolean>;
@@ -254,8 +254,8 @@ export class MayaSession {
         return true;
       }
       trace?.mark('shortcut');
-      const result = trace ? await trace.wrap((call, live) => quick.invoke(id, call, live))(plan.call, signal)
-        : await quick.invoke(id, plan.call, signal);
+      const result = trace ? await trace.wrap((call, live) => quick.invoke(id, call, live, text))(plan.call, signal)
+        : await quick.invoke(id, plan.call, signal, text);
       signal.throwIfAborted();
       if (/Not (?:confirmed|done):|could not read|did not allow|Nobody answered/i.test(result)) {
         this.deps.reply({ type: 'error', message: 'I could not confirm the command. Check the app before trying again.' });

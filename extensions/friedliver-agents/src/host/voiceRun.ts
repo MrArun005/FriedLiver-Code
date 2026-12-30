@@ -55,7 +55,7 @@ export interface VoiceCore {
    * One system_* call for an instant command ("scroll down", "next tab", "open Notepad": shared/instant.ts), through
    * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
    */
-  bridgeCall?(chatId: string, call: SystemCall, signal: AbortSignal): Promise<string>;
+  bridgeCall?(chatId: string, call: SystemCall, signal: AbortSignal, said?: string): Promise<string>;
   /** Hands-free: the installed app a spoken "open …" sounds like (AgentCore.appBySound). */
   appBySound?(chatId: string, heard: string): Promise<string | undefined>;
   /** The app steps of the chat's last request, to save, and doing a saved job again (AgentCore; shared/savedJobs.ts). */
@@ -418,7 +418,7 @@ export class VoiceRun {
         this.deps.reply({ type: 'done' });
         return;
       }
-      const done = await core.bridgeCall!(id, plan.call, stop.signal);
+      const done = await core.bridgeCall!(id, plan.call, stop.signal, text);
       this.lastInstant = plan.did;
       this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(plan.did, done) ?? done.slice(0, 300) });
     } catch (err) {
