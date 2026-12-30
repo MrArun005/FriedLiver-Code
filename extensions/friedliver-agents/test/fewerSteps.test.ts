@@ -1,6 +1,6 @@
 // Fewer turns for the same work: a plan's ids hold when the page is drawn again, an outline says nothing twice, a file is
 // made in one call, a draft is not a send, and a search's later results do not void a Return.
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -76,8 +76,8 @@ describe('the outline', () => {
 });
 
 describe('create_file', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-new-'));
-  const deps = { platform: 'linux', home: dir, documents: [], trash: async () => {}, sensitive: (f: string) => f.includes('.ssh') } as unknown as FilesDeps;
+  const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'fl-new-')));
+  const deps = { platform: process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux', home: dir, documents: [], trash: async () => {}, sensitive: (f: string) => f.includes('.ssh') } as unknown as FilesDeps;
   const make = async (name: string, text = 'a\n') => (await planFiles({ tool: 'system_files', action: 'create_file', paths: [path.join(dir, name)], text }, deps)).run(new AbortController().signal);
   it('writes the text as given, in a folder made for it', async () => {
     await make('new/a.csv', 'A,$1\n');
