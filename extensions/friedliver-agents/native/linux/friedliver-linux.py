@@ -132,7 +132,7 @@ SHORT_TEXT = 24
 KEY_DELAY_MS = 30
 SAME_KEY_PAUSE_S = 0.28
 REPEAT_S = 0.03  # between two presses of a key asked for several times, as a held key repeats
-TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
+TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '2'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
 SLOW_LOOK_S = 0.01  # going through a window for a password field that takes longer than this is not done for every character
 GO_THROUGH_S = 0.25  # but this often
@@ -880,23 +880,42 @@ def toolbar_box(e):
     return bool(bar) and role_name(bar) == 'tool bar'
 
 
-def enter_in_box(e, value, w):
-    """Clicks in a toolbar's box, writes `value` over what it holds and enters it, as a person does. '' when that was done."""
+def enter_in_box(e, value, w, front, pid):
+    """Clicks in a toolbar's box, writes `value` over what it holds and enters it, as a person does. '' when that was done.
+    LibreOffice tells a place as if its window had no title bar: a click there opened a file dialog, and the text went into
+    that (30 Dec 2026). So the place is told from the window's own, and nothing is written before the keyboard is seen to
+    have left the document: chosen whole and typed over there, the text would replace all of it."""
     if not re.fullmatch(r'[ -~]{1,80}', value):
         return 'that control does not take this action'
-    box = extents(e)
-    if not box or box[2] < 30:
+    try:
+        r, at = e.get_component_iface().get_extents(Atspi.CoordType.WINDOW), geometry(w)
+    except Exception:  # noqa: BLE001
+        r = at = None
+    if not r or not at or r.width < 30 or r.height <= 0:
         return 'it is not in sight'
+    had = keyboard_at(front) if front else None
+    if had is None or had is front:
+        return 'FriedLiver cannot tell what has the keyboard now: click in the document first'
     # Its left part: the arrow at its right opens the list.
-    at = (int(box[0] + box[2] // 3), int(box[1] + box[3] // 2))
-    if owner_at(*at)[1] != w:
+    spot = (int(at['x'] + r.x + r.width // 3), int(at['y'] + r.y + r.height // 2))
+    if owner_at(*spot)[1] != w:
         return 'something is over it'
-    x('xdotool', 'mousemove', str(at[0]), str(at[1]), 'click', '1', timeout=4)
-    time.sleep(SETTLE_S)
-    x('xdotool', 'key', '--clearmodifiers', 'ctrl+a', timeout=4)
-    x('xdotool', 'type', '--clearmodifiers', '--delay', str(TYPE_DELAY_MS), '--', value, timeout=8)
-    x('xdotool', 'key', '--clearmodifiers', 'Return', timeout=4)
-    time.sleep(SETTLE_S)
+
+    def left():
+        had.clear_cache_single()
+        return not has(had, 'FOCUSED')
+
+    x('xdotool', 'mousemove', str(spot[0]), str(spot[1]), 'click', '1', timeout=4)
+    if not wait_until(left, 1.0) or active_window() != w:
+        return 'the box did not take the keyboard, so nothing was written'
+    kb = Keyboard(pid)
+    why, went = kb.key('ctrl+a')
+    if not why and went:
+        type_text(value, kb, TYPE_DELAY_MS)
+        why, went = kb.key('Return')
+    if why or not went:
+        return why or 'the key events could not be made'
+    wait_until(lambda: not left(), 0.6)
     return ''
 
 
@@ -3414,7 +3433,7 @@ def ui_main():
                         fail(why)
                     finish({'trusted': True, 'ok': True, 'chose': True})
                 if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') and toolbar_box(e):
-                    why = enter_in_box(e, value, w)
+                    why = enter_in_box(e, value, w, front, pid)
                     if why:
                         fail(why)
                     finish({'trusted': True, 'ok': True, 'entered': True})
@@ -3620,6 +3639,11 @@ def ui_main():
             if not types_unchecked(front, target) and not hidden_chooser(w, pid, front):
                 fail('notext', **in_the_way(front))
             unchecked, target = True, None
+        # Several of a sheet's cells are left one after the other: none of them is asked whether its line arrived, nor waited
+        # for until it lets go of the keyboard (0.16 s each).
+        cells = '\n' in value.replace('\r', '\n') and target is not None and role_word(target) in ('cell', 'table') and process_name(pid).startswith('soffice')
+        if cells:
+            unchecked, target = True, None
         before = text_of(target) if target is not None else None
         base, spot = (typing_spot(target, before) if before is not None else None) or (before or '', None)
         # Not read back when the app does not say what it holds, nor when the text ends in Return (it left the field).
@@ -3694,7 +3718,8 @@ def ui_main():
                         panel = field is not None and not takes_text(field)
                     if field is not None and is_secure(field):
                         stop_if(kb.PASSWORD, done, total)
-                if not line_arrived(field, line, was):
+                # LibreOffice's document takes its keys in their order: only a box of a dialog may still be finding what was typed.
+                if (ask or hidden_chooser(w, pid, front)) and not line_arrived(field, line, was):
                     fail('the line did not all arrive in the field, so Return was not pressed', typed=done, of=total)
                 why, went = kb.key('Return')
                 stop_if(why, done, total)

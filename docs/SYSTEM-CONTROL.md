@@ -504,10 +504,16 @@ stays sharp, in the same private file. The answer says how a point in it maps ba
   anywhere but private places. A file with a password or a key in it is left out, and so is source code. A chat that works only
   on the screen gets them on Full auto alone.
 - `set_value` picks from a LibreOffice list box ("Line spacing", a cell style) by opening its list and clicking the row, and writes
-  in the font and size boxes of its toolbar (Linux). A choice that is not there is answered with the ones that are.
+  in the style, font and size boxes of its toolbar, once the keyboard is seen to have left the document (Linux). A choice that is not there is answered with the ones that are.
 - A key that moves or takes back goes several times in one step: `down*5`. The same one in a row in a plan is joined.
 - After Ctrl+S (⌘S) the answer says whether the file that was opened has been written.
 - On Full auto an app's tip of the day is closed as it comes up.
+- Typing leaves 2 ms from one key to the next on Linux (8 before). Every letter arrived in Chrome, Writer, Mousepad and xterm, also with
+  the processor busy; what was typed is still read back where the app tells it.
+- On Full auto the whole window is not read again before each step of a plan that only moves the cursor, or that types, indents or
+  formats in LibreOffice's document (0.25 s each). In its sheets a line is no longer waited for before Return. A plan goes on
+  typing in the view that its own steps opened. Return goes to an app that tells nothing of its controls (GIMP), as typing does.
+- Saving under a name looks for the file first, and at the window only for what may still be asked.
 - A plan does not pause (up to 1.5 s) before a control it names that is not there yet: that step waits for it by itself.
 
 ### Opening an app as a person does (`friedliver.system.openLikeAPerson`, on by default, the Mac)

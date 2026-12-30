@@ -108,6 +108,16 @@ describe('typing on Linux says what happened', () => {
   });
 });
 
+describe("a page's drop-down", () => {
+  it('selected with nothing said to choose is not done, and its choices are told', async () => {
+    const box = { id: '0.1', role: 'combo box', name: 'Alert', choices: [{ id: '0.1.0', name: 'None' }, { id: '0.1.1', name: '1 day before' }] };
+    const { sys, ui } = control((e) => (e.args[0] === 'read' ? { title: 'x', nodes: [{ id: '0', role: 'window', name: 'x' }, box] } : e.args[0] === 'describe' ? { role: 'combo box', name: 'Alert' } : { ok: true }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Mousepad' })).run(signal);
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Mousepad', id: '0.1', action: 'select' })).rejects.toThrow(/set_value with one of the choices .*“None”, “1 day before”.*Nothing was done/);
+    expect(ui().some((e) => e.args[0] === 'act')).toBe(false);
+  });
+});
+
 describe('a click by position on Linux says what it did', () => {
   const click = async (drew?: boolean) => {
     const at = { window: 50, role: 'canvas', name: 'board', width: 100, height: 100 };

@@ -40,3 +40,44 @@ describe.skipIf(!python)('a list box of LibreOffice', () => {
     expect(look()).toMatchObject({ font: true, other: false });
   });
 });
+
+/** Writing in a toolbar's box: whether the keyboard leaves the document at the click (`leaves`), and what was then done. */
+const enter = (leaves: boolean, told = true) =>
+  py(`
+did = []
+class R: x, y, width, height = 4, 60, 180, 34
+class Box:
+    def get_component_iface(self): return self
+    def get_extents(self, kind): return R
+class Doc:
+    focused = True
+    def clear_cache_single(self): pass
+doc = Doc()
+def click(*a, **k):
+    did.append(' '.join(a[1:]))
+    doc.focused = not ${leaves ? 'True' : 'False'}
+class Keys:
+    def __init__(self, pid): pass
+    def key(self, k): did.append(k); return '', True
+class CT: WINDOW = 1
+class At: CoordType = CT
+h.Atspi = At
+h.x, h.Keyboard = click, Keys
+h.geometry = lambda w: {'x': 0, 'y': 20, 'width': 1280, 'height': 880}
+h.owner_at = lambda x, y: (0, 7)
+h.active_window = lambda: 7
+h.keyboard_at = lambda f: ${told ? 'doc' : 'None'}
+h.has = lambda e, s, st=None: e.focused
+h.type_text = lambda t, kb, d: did.append('type ' + t)
+print(json.dumps({'why': h.enter_in_box(Box(), 'Heading 1', 7, object(), 1), 'did': did}))
+`) as { why: string; did: string[] };
+
+describe.skipIf(!python)("a box of LibreOffice's toolbar is written in", () => {
+  it('at its place under the title bar, once the keyboard has left the document', () => {
+    expect(enter(true)).toEqual({ why: '', did: ['mousemove 64 97 click 1', 'ctrl+a', 'type Heading 1', 'Return'] });
+  });
+  it('never while the document may have the keyboard: all its text would be replaced', () => {
+    expect(enter(false)).toEqual({ why: expect.stringContaining('nothing was written'), did: ['mousemove 64 97 click 1'] });
+    expect(enter(true, false)).toEqual({ why: expect.stringContaining('cannot tell'), did: [] });
+  });
+});

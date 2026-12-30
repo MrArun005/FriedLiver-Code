@@ -472,6 +472,12 @@ export interface KeyCombo {
 export const KEY_TIMES = 50;
 const repeats = (k: KeyCombo): boolean => /^(up|down|left|right|pageup|pagedown|tab)$/.test(k.key) || (/^[zy]$/.test(k.key) && k.mods.some((m) => m === 'cmd' || m === 'ctrl'));
 
+/** An arrow, page key, Home or End, alone or with Shift or Ctrl (⌘): it moves the cursor or selects, and nothing else. */
+export const movesOnly = (keys: string): boolean => {
+  const k = parseKeys(keys);
+  return !!k && /^(up|down|left|right|pageup|pagedown|home|end)$/.test(k.key) && !k.mods.includes('alt');
+};
+
 /** The same moving key in several steps of a plan as one step ("down", "down" → "down*2"): each was looked at and sent on its own, 0.4 s apiece. */
 export function joinKeys(steps: readonly PlanStep[]): PlanStep[] {
   const out: PlanStep[] = [];

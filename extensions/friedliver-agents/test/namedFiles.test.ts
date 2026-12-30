@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { NAMED_LIMITS, namedFiles, namesIn } from '../src/host/namedFiles';
 import { tipButton, uiChanges } from '../src/host/system';
-import { joinKeys, parseKeys, winKeysWords } from '../src/shared/system';
+import { inLibreOfficeDocument } from '../src/shared/kept';
+import { joinKeys, movesOnly, parseKeys, winKeysWords } from '../src/shared/system';
 
 let dir: string;
 beforeAll(() => {
@@ -68,5 +69,18 @@ describe('a key several times', () => {
   it('the same one in a row in a plan is joined, and nothing else', () => {
     const key = (keys: string) => ({ do: 'keys' as const, keys });
     expect(joinKeys([key('down'), key('Down'), key('down*3'), key('shift+down'), key('return'), key('return'), key('down')])).toEqual([key('down*5'), key('shift+down'), key('return'), key('return'), key('down')]);
+  });
+});
+
+describe('what needs no look at the whole window before it', () => {
+  it('a key that only moves, and none that does more', () => {
+    for (const k of ['down', 'up*9', 'shift+right*4', 'ctrl+shift+end', 'pagedown']) expect(movesOnly(k), k).toBe(true);
+    for (const k of ['return', 'space', 'delete', 'tab', 'escape', 'alt+down', 'ctrl+b', 'x']) expect(movesOnly(k), k).toBe(false);
+  });
+  it("LibreOffice's document, by its program, and no box, button or other app", () => {
+    const exe = '/usr/lib/libreoffice/program/soffice.bin';
+    for (const role of ['text', 'heading', 'table', 'cell', 'document']) expect(inLibreOfficeDocument(exe, role), role).toBe(true);
+    for (const role of ['', 'text field', 'button', 'combo box', 'list']) expect(inLibreOfficeDocument(exe, role), role).toBe(false);
+    expect(inLibreOfficeDocument('/usr/bin/LibreOffice Writer', 'text')).toBe(false);
   });
 });

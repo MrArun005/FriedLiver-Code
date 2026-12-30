@@ -20,8 +20,8 @@ import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { dialogs, fits, nameWords, sameAgain } from '../shared/namedSteps';
 import { asksSomething, documentAlone, documentName, fileMenu, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
-import { asksToKeepCsv, csvInTitle, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, joinKeys, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { asksToKeepCsv, csvInTitle, inLibreOfficeDocument, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, joinKeys, movesOnly, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { checkTyped } from '../shared/typedCheck';
@@ -3129,7 +3129,7 @@ export interface RunHooks {
    * plan never used it). The next step looks at its own control afresh, and the last one reads the window as ever.
    */
   between?: boolean;
-  /** With `between`: the next step is a key sent without a look at what has the keyboard, so the window is waited to be still. */
+  /** With `between`: the next step is a key sent without a look at what has the keyboard, so the window is waited to be still (not LibreOffice's, which takes typing and keys in their order). */
   still?: boolean;
   /**
    * The helper checks, in the same request that acts, that the control is exactly what this Prepared was made from
@@ -3383,6 +3383,11 @@ const unreadable = (what: string): string =>
 const SAID_FINAL = 'The agent says this step cannot be taken back: you decide.';
 const UNSAID = 'Nothing says what this step does: you decide.';
 const OPENS_ADDRESS = 'Opening this address may do something that cannot be taken back: you decide.';
+/** "ctrl+shift+s": a combination as one word, its modifiers in their order. */
+const comboOf = (keys: string): string => {
+  const k = parseKeys(keys);
+  return k ? [...k.mods, k.key].join('+') : '';
+};
 /** A key that is sent without a look at what has the keyboard: the window is waited to be still before it. The others are looked at, or only move. */
 const unlooked = (step: PlanStep | undefined): boolean => {
   const keys = step?.do === 'keys' ? parseKeys(step.keys) : undefined;
@@ -4019,6 +4024,9 @@ export class SystemControl {
     }
   }
 
+  /** Apps (by pid) whose window tells nothing of its controls. */
+  private readonly treeless = new Set<number>();
+
   /** A pointer or typing step in that app used what the screenshots showed: they are stale now, and deleted. */
   private usedShots(pid: number): void {
     for (const [file, s] of [...this.shots]) if (s.pid === pid) this.dropShot(file);
@@ -4390,6 +4398,14 @@ export class SystemControl {
       return is('none');
     }
     if (prepared.code) return is('code');
+    // A key that only moves the cursor does nothing that is asked about: the whole window is not read for it (0.25 s each in LibreOffice).
+    if (call.tool === 'system_ui_keys' && risk === 'none' && !asks?.question && movesOnly(call.keys)) return is('none');
+    // Nor for what is typed in LibreOffice's document with its Returns, or for a Tab or a shortcut with Ctrl there (bold, a heading): nothing is sent or bought in it.
+    if (risk === 'none' && !asks?.question && (call.tool === 'system_ui_type' || call.tool === 'system_ui_keys')) {
+      const exe = await this.uiApp(name).then((a) => a.path, () => undefined);
+      const combo = call.tool === 'system_ui_keys' ? comboOf(call.keys) : 'return';
+      if (combo === 'return' ? inLibreOfficeDocument(exe, on?.role ?? '') : isLibreOffice(exe) && /^((shift\+)?tab|(cmd|ctrl)\+(shift\+)?\w)$/.test(combo)) return is('none');
+    }
     // Dragged onto the trash, or onto what deletes.
     if (asks?.onto && /^(trash|(recycle )?bin|rubbish( bin)?|wastebasket|papierkorb|corbeille|papelera( de reciclaje)?|cestino|lixeira|prullenbak|kosz|корзина|ゴミ箱|ごみ箱|回收站|废纸篓|휴지통|سلة (المهملات|المحذوفات)|(recently )?deleted( items)?)\b/iu.test(asks.onto.trim())) return is('delete');
     if (asks?.onto && GATED.has(risk) && risk !== 'money' && fullAutoKind({ risk: 'caution', how: 'press', role: 'button', name: asks.onto, window: [{ role: 'text', name: asks.onto }] }) !== 'none') return is('delete');
@@ -5058,6 +5074,9 @@ export class SystemControl {
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
+        // Selected with nothing said to choose, a page's drop-down stayed as it was, and it was said to be done (an alert left at "None").
+        const choices = call.action === 'select' ? this.known.get(app.pid)?.get(call.id)?.choices : undefined;
+        if (choices) throw new Error(`Say which: set_value with one of the choices of #${call.id} (${choices.map((x) => quote(x.name)).join(', ')}). Nothing was done.`);
         // The window moved along by itself since the agent read it (CI's Character Map: a tooltip shown at its top put
         // every id after it one place down, and the id read named the field's label). On Windows the control the agent
         // read is the one meant: named on the card, and found again beside the id when acting (the helper's Moved).
@@ -5287,7 +5306,11 @@ export class SystemControl {
           if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
         }
         if (keyRisk === 'send') {
-          const f = await this.ui<{ dialog?: string; default?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
+          const f = await this.ui<{ dialog?: string; default?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch((err: unknown) => {
+            // On Full auto a Return typed in a window that tells nothing (GIMP) goes there, and so does the key.
+            if (this.onAuto.getStore() && this.treeless.has(app.pid) && appRisk(app) === 'none') return {} as { dialog?: string; default?: string; frame?: unknown; role?: string; name?: string };
+            throw err;
+          });
           described = f;
           focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
@@ -7222,6 +7245,7 @@ export class SystemControl {
     // The Linux helper's own refusals (native/linux/friedliver-linux.py).
     if (v.error === 'wayland') throw new Error(LINUX_WAYLAND);
     if (v.error === 'nodisplay') throw new Error('FriedLiver has no desktop to work in (DISPLAY is not set).');
+    if (v.error === 'noaccessibility' && this.execPids.has(exec)) this.treeless.add(this.execPids.get(exec)!);
     if (v.error === 'noaccessibility') throw new Error("FriedLiver can't read that app's controls: it gives no accessibility tree (AT-SPI). Work from a screenshot with system_screenshot_window and system_ui_point instead.");
     if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
     if (v.error === 'nowindow' && this.platform === 'linux') throw new Error('The app has no window on screen. Open it with system_open, or bring it to the front with system_focus.');
@@ -8016,9 +8040,14 @@ export class SystemControl {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
           let failed = '';
-          const how: RunHooks = { ...(named && p.still?.() ? { asDescribed: true } : {}), failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}), ...(unlooked(call.steps[i + 1]) ? { still: true } : {}) };
+          const how: RunHooks = { ...(named && p.still?.() ? { asDescribed: true } : {}), failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}), ...(unlooked(call.steps[i + 1]) && !(step.do === 'type' && isLibreOffice(app.path)) ? { still: true } : {}) };
           // A name that only caught up with what was typed (a calculator's display) is looked at once more: the same step, or none.
           const said = await p.run(signal, how).catch(async (err: unknown) => {
+            // The tip of the day comes up late (after LibreOffice's import dialog): closed on Full auto, and the text typed.
+            if (step.do === 'type' && this.onAuto.getStore() && /“(Tip of the Day|Did you know)[^”]*”.*nothing was typed/.test(String(err))) {
+              await this.pastTip(app, await this.readWindow(app, undefined, false, signal), signal);
+              return (await this.prepare(asCall(step))).run(signal, how);
+            }
             if (!(err instanceof ControlChanged) || step.do !== 'keys' || !/^(return|space)$/.test(parseKeys(step.keys)?.key ?? '')) throw err;
             const next = await this.prepare(asCall(step));
             if (next.text !== p.text || next.risk !== p.risk || next.on?.role !== p.on?.role || (await letsGo(next, was))) throw err;
@@ -8143,12 +8172,13 @@ export class SystemControl {
     const press = (keys: string) => ({ step: { do: 'keys' as const, keys, ...effect } });
     /**
      * The window as it is once `ready` says so, or after `ms`: only what the app itself shows in it. A page behind a save
-     * sheet has a box called “Name” and a button “Export” of its own. `drawn`: the page draws a dialog too.
+     * sheet has a box called “Name” and a button “Export” of its own. `drawn`: the page draws a dialog too. Not held still
+     * first (`settle` 0) where `ready` itself says that it is there, or that it is gone.
      */
-    const look = async (ready: (nodes: UiNode[]) => boolean, ms: number): Promise<{ nodes: UiNode[]; title: string; drawn?: boolean }> => {
+    const look = async (ready: (nodes: UiNode[]) => boolean, ms: number, settle = SETTLE_MS): Promise<{ nodes: UiNode[]; title: string; drawn?: boolean }> => {
       for (let tries = 0, until = Date.now() + ms; ; tries++) {
         if (signal.aborted || this.halted) throw signal.reason instanceof Error ? signal.reason : new Error(`${this.halted ?? 'Stopped.'}`);
-        const read = await this.readWindow(app, undefined, false, signal, tries ? 0 : SETTLE_MS).then(() => true, (err: unknown) => {
+        const read = await this.readWindow(app, undefined, false, signal, tries ? 0 : settle).then(() => true, (err: unknown) => {
           if (err instanceof WindowGone) return false;
           throw err;
         });
@@ -8162,11 +8192,13 @@ export class SystemControl {
     };
     const file_ = quote(file, 200);
     if (st.at === 'pressed') {
+      // Most files are there at once: only else is the window looked at for a question. (A .csv is always asked about.)
+      for (const soon = Date.now() + (/^[ct]sv$/i.test(ext) ? 0 : 400); Date.now() < soon && !signal.aborted && ((await stat(file).catch(() => undefined))?.mtimeMs ?? 0) < st.began - 1000; ) await new Promise((r) => setTimeout(r, 30));
       for (const until = Date.now() + FILE_MS; ; ) {
         const s = await stat(file).catch(() => undefined);
         // It was not there when the button was pressed.
         if (s?.isFile() && s.mtimeMs >= st.began - 1000) {
-          const now = await look((nodes) => !asksSomething(nodes), 2000);
+          const now = await look((nodes) => !asksSomething(nodes), 2000, 0);
           if (asksSomething(now.nodes)) return { stop: `${file_} is there, but a dialog is still open in ${app.name}: see what it asks.` };
           // Some make the file first and fill it a moment later.
           let size: number;
@@ -8198,7 +8230,7 @@ export class SystemControl {
     const there = await this.cannotSaveAs(step.path);
     if (there) return { stop: there.replace(/^./, (c) => c.toUpperCase()) };
     const asked = st.at === 'asked';
-    const now = await look((nodes) => !asked || asksSomething(nodes), asked ? NAMED_MS : 0);
+    const now = await look((nodes) => !asked || asksSomething(nodes), asked ? NAMED_MS : 0, st.at === 'new' || st.at === 'named' ? 0 : SETTLE_MS);
     // A big window with no dialog in sight is only sent the keys; what is chosen, named and pressed is seen whole.
     if (this.cut.has(app.pid) && (st.at === 'kinds' || asksSomething(now.nodes))) return { stop: `${app.name}'s window was not read whole, so FriedLiver cannot tell what saves it. Do it step by step.` };
     if (st.at === 'kinds') {
@@ -8251,7 +8283,8 @@ export class SystemControl {
       st.at = 'named';
       return { step: { do: 'set_value', id: box.id, value: file, ...effect }, on: box };
     }
-    const { nodes } = await look((n) => saveButtons(n).some((b) => !b.disabled), 2000);
+    const saves = (n: UiNode[]): boolean => saveButtons(n).some((b) => !b.disabled);
+    const { nodes } = saves(now.nodes) ? now : await look(saves, 2000);
     const holds = nameBox(nodes)?.value;
     if (!isSaveDialog(nodes) || (holds !== undefined && holds !== file && holds !== p.basename(file))) return { stop: `The box for the name holds ${quote(holds ?? 'nothing', 200)}, not ${file_}: nothing was saved.` };
     const button = saveButtons(nodes)[0];
@@ -8462,7 +8495,7 @@ export class SystemControl {
       if (f.secure) throw new Error(PASSWORD_FIELD);
       const role = plain(f.role ?? '', 40);
       const label = plain(f.name ?? '', 120);
-      const never = auto ? await this.boxTakes(app.pid, label) : undefined;
+      const never = auto && !(f.dialog !== true && inLibreOfficeDocument(app.path, role)) ? await this.boxTakes(app.pid, label) : undefined;
       if (never) this.keepBack(call.text);
       if (typeof never === 'object') throw new Error(never.refuse);
       if (isSecretName(label) && never !== 'code') throw new Error(PASSWORD_FIELD);
@@ -8545,7 +8578,8 @@ export class SystemControl {
           // A card that named no field ("where the keyboard focus is") approved typing at the focus, whatever it is.
           const anyField = hooks.approved === `${steady} where the keyboard focus is`;
           const samePlace = !!hooks.approvedSpot && there.spot === hooks.approvedSpot;
-          if (!anyField && !samePlace && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
+          // On Full auto nobody approved a field: what the plan's own steps before it opened is where it goes.
+          if (!anyField && !samePlace && !this.onAuto.getStore() && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
         }
         // Typed into an empty document (read empty, or never read and holding no more than this afterwards): afterwards
         // it should hold just what was typed, so a key the app took wrong shows; and it is the agent's own document.

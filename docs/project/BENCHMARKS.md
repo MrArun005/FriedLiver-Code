@@ -68,6 +68,25 @@ a named file in its app; now its words come with the message. An agent that read
 and a chore differs by 10 s or more from one run to the next: `sky-023` took 61, 103, 55, 29 and 38 s, `sky-021` 43, 24, 55 and 56 s. `N`'s
 miss, `sky-070`, left out one of four rows; it passed in the next two runs.
 
+### After faster typing, plans and saving (same day, same chores and machine; runs `V` and `W`)
+
+The same steps on a real LibreOffice, timed one by one, with the same document at the end:
+
+| | Before | After |
+|---|---|---|
+| A table of 3 columns and a sum, a plan of 10 steps (Calc) | 13.3 s | 5.3 s |
+| Two headings, two paragraphs and a bold word, 10 steps (Writer) | 10.1 s | 4.8 s |
+| An outline of three slides, 16 steps (Impress) | 8.4 s | 6.5 s |
+| Saving under a name | 3.7 s | 2.1 s |
+| 360 letters in a page's box (Chrome) | 3.1 s | about 1 s |
+
+**All 75 together did not get faster by it**: 1,159 s (`R`), 1,227 s (`V`, 75 of 75) and 1,284 s (`W`, 74 of 75; other work ran on the
+machine for a part of it). The agent goes another way each time, and that weighs more than what these steps cost: `sky-042` (GIMP) took 44,
+113 and 67 s, with 36 to 89 calls. The middle of the three runs for each chore adds up to 1,192 s. `W`'s miss: `sky-015`, where a drop-down
+"selected" without saying what stayed at "None" and was said to be done; that is refused now, with its choices. `V` also showed a fault
+of the day itself: writing in LibreOffice's style box clicked a row too high and opened a file dialog. Fixed, and it writes nothing now unless
+the keyboard is seen to have left the document.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |

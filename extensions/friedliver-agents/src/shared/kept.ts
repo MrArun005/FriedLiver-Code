@@ -62,6 +62,9 @@ const KEEPS_CSV =
   'This document may contain formatting or content that cannot be saved in the currently selected file format "Text CSV". Use the default ODF file format to be sure that the document is saved correctly.';
 /** Whether this is the button that keeps a document in the CSV it was opened as, in that very question and no other. */
 export const asksToKeepCsv = (button: string, question: string): boolean => /^Use Text CSV Format!?$/.test(button.trim()) && question.replace(/[“”]/g, '"').trim() === KEEPS_CSV;
+/** What has the keyboard is LibreOffice's document itself, not a box or a button of a dialog. */
+export const inLibreOfficeDocument = (exe: string | undefined, role: string): boolean => isLibreOffice(exe) && /^(document|paragraph|text|heading|table|cell)$/.test(role);
+
 /** The one document LibreOffice shows, by its title ("orders.csv — LibreOffice Calc"): more than one, or another kind, none. */
 export function csvInTitle(titles: readonly string[]): string | undefined {
   const docs = titles.filter((t) => / [—–-] LibreOffice( \w+)?$/.test(t));
