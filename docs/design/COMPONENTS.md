@@ -21,8 +21,10 @@ Load order is unchanged: `tokens.css` → `webview.css` → `components.css`.
 1. **Hierarchy.** One headline a page, one primary button, one place to type. After that, importance is tone and weight, not size.
 2. **8-point grid.** Space is 8, 16, 24, 32 (`--sp-2/4/6/8`); 4 and 2 only inside a control. Controls are 16, 20, 24, 28, 32, 40 or 48 high; corners 4, 8, 16 or 24. `--sp-3` (12), `--sp-5` (20) and `--sp-block` are gone.
 3. **Four font sizes.** `--t-small` 12, `--t-body` 13, `--t-title` 16, `--t-display` 24, all from the base size, so Cmd/Ctrl + = - 0 moves them together. Every size named below this section maps to one of these.
-4. **Layered glass.** `--glass-1` a card on the page, `--glass-2` what you type in and what you said, `--glass-bg` with `--glass-blur` what floats. Solid in High Contrast and with reduced transparency.
+4. **Layered glass.** `--glass-1` a card on the page, `--glass-2` what you said, the message box solid so the light never tints it, `--glass-bg` with `--glass-blur` what floats. Solid in High Contrast and with reduced transparency.
 5. **Ambient light.** One soft glow, `--ambient`, where you type. Never on a control, never a status; none in High Contrast.
+
+**Never** (from Linear's 2026 refresh, Vercel's interface guidelines, unslop-anything and ui-craft): small spaced capitals; zero-padded counts; a glow as a focus sign; a box inside a box where space would do; a coloured outline round a whole card, except the one decision that is up next; a solid colour behind a heading; sparkle icons; weights over 600. Blue is on the button, mark or count that needs you, and nowhere else.
 
 Menus, popovers, tooltips, dialogs, sheets and buttons behave by [Base UI](https://base-ui.com) (by the MUI team) on React, behind `src/webview/ui`; the look stays in `components.css`.
 

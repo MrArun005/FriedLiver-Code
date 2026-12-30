@@ -199,26 +199,20 @@ export const Spinner = ({ size, label = 'Working' }: { size?: 'sm' | 'md' | 'lg'
   <span className={cx('fl-spinner', size && size !== 'md' && `fl-spinner--${size}`)} role="status" aria-label={label} />
 );
 
-/** A small mono label in capitals: what a block is, or a count beside it (Bold v3). */
+/** A small quiet label: what a thing is, or a count beside it. */
 export const Eyebrow = ({ children }: { children: ReactNode }) => <span className="fl-eyebrow">{children}</span>;
 
-/** The page's display line; a trailing full stop is drawn in the brand's colour. */
-export const Mega = ({ children }: { children: string }) => (
-  <h1 className="fl-mega">
-    {children}
-    <i aria-hidden="true">.</i>
-  </h1>
-);
+/** The page's one headline. */
+export const Mega = ({ children }: { children: string }) => <h1 className="fl-mega">{children}</h1>;
 
-/** A block of one solid colour (Bold v3): blue for what needs you, lime for what is working, the page's own for the calm things. */
-export function Block({ tone, label, eyebrow, meta, title, children }: { tone: 'needs' | 'work' | 'calm'; label: string; eyebrow: string; meta?: ReactNode; title: string; children?: ReactNode }) {
+/** A block: its name, a count at the end, and what is in it. `needs` waits for you. */
+export function Block({ tone, label, meta, title, children }: { tone: 'needs' | 'work' | 'calm'; label: string; meta?: ReactNode; title: string; children?: ReactNode }) {
   return (
     <section className={`fl-block fl-block--${tone}`} aria-label={label}>
       <header className="fl-block__head">
-        <Eyebrow>{eyebrow}</Eyebrow>
+        <h2 className="fl-block__title">{title}</h2>
         {meta !== undefined && <Eyebrow>{meta}</Eyebrow>}
       </header>
-      <h2 className="fl-block__title">{title}</h2>
       {children}
     </section>
   );

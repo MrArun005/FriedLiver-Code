@@ -42,7 +42,7 @@
   --seg-on: var(--menu-bg);
   --chip-bg: color-mix(in srgb, var(--input-bg) 85%, var(--fg-2));
   --overlay: #000000b3;
-  /* Layered glass: a card on the page, what you type in and what you said over it, then the floating surfaces. Each
+  /* Layered glass: a card on the page, what you said over it, then the floating surfaces. Each
      lets a little less of the page through than the one below. The first two sit on the still page, so they need no
      blur (and a blur there would stop the menus inside them from blurring what is behind). */
   --glass-1: color-mix(in srgb, var(--sel-fg) 2.4%, transparent);
@@ -182,7 +182,7 @@
   --w-regular: 400;
   --w-medium: 500;
   --w-strong: 600;
-  --w-bold: 700;
+  --w-bold: 600;
   --lh: 1.5;
   --lh-tight: 1.2;
   --lh-code: 1.6;
@@ -262,10 +262,10 @@
        steps    what the agent did: small, secondary, on a hairline spine, out of reading's way;
        details  the context rail and the tab strip: recessed to the shell tone, eyebrow labels. */
   --zone-shell: var(--vscode-sideBar-background, #0b0b0b);
-  --zone-prompt-bg: var(--glass-2);
+  --zone-prompt-bg: color-mix(in srgb, var(--sel-fg) 4%, var(--input-bg));
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 16%, transparent);
   --zone-prompt-edge-focus: var(--brand-loud);
-  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--brand-loud) 14%, transparent);
+  --zone-prompt-glow: 0 0 0 0 transparent;
   --zone-prompt-lift: 0 8px 32px -8px #00000080;
   --zone-prompt-fade: 40px;
   --zone-you-bg: var(--glass-2);
@@ -279,7 +279,7 @@
   --r-bubble: 16px;
   --r-bubble-tail: 6px;
   --lh-reply: 1.65;
-  --track-eyebrow: 0.07em;
+  --track-eyebrow: 0;
   --font-features: 'ss01', 'ss02', 'cv01', 'calt', 'kern';
   --font-features-mono: 'calt', 'liga', 'zero';
 
@@ -300,10 +300,10 @@
 
   /* Bold (v3, owner 2026-12-14): display type that fills the page, and blocks of solid colour that say what a
      thing is before a word is read. Needs-you is blue, working is lime, the calm things stay on the page. */
-  --track-mega: -0.045em;
-  --track-label: 0.14em;
-  --w-heavy: 800;
-  --lh-mega: 0.98;
+  --track-mega: -0.022em;
+  --track-label: 0;
+  --w-heavy: 600;
+  --lh-mega: 1.2;
   --r-block: 24px;
   --r-tile: 16px;
   --h-ask: 72px;
@@ -331,8 +331,8 @@
   --block-calm-well: color-mix(in srgb, var(--fg) 6%, transparent);
   --block-calm-well-hover: color-mix(in srgb, var(--fg) 10%, transparent);
   --block-chip: #101014;
-  --ask-glow: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 12%, transparent), var(--elev-3);
-  --ask-glow-focus: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 26%, transparent), var(--elev-3);
+  --ask-glow: var(--elev-2);
+  --ask-glow-focus: var(--elev-2);
   --hero-wash: radial-gradient(60% 70% at 88% -12%, color-mix(in srgb, var(--brand-loud) 20%, transparent), transparent 70%);
   /* The page a whole-window surface sits on (Welcome, the Agent Manager), and how a card lifts off it. In the
      dark the page is the editor's own ground and cards are told apart by tone; the light theme is paper with
@@ -409,8 +409,8 @@ body.vscode-high-contrast-light {
   --block-calm: #ffffff;
   --block-calm-well: color-mix(in srgb, var(--fg) 5%, transparent);
   --block-calm-well-hover: color-mix(in srgb, var(--fg) 9%, transparent);
-  --ask-glow: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 10%, transparent), 0 2px 4px #3a2a1012, 0 18px 44px -18px #3a2a1047;
-  --ask-glow-focus: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 22%, transparent), 0 2px 4px #3a2a1012, 0 18px 44px -18px #3a2a1047;
+  --ask-glow: 0 2px 4px #3a2a1012, 0 18px 44px -18px #3a2a1047;
+  --ask-glow-focus: 0 2px 4px #3a2a1012, 0 18px 44px -18px #3a2a1047;
   --hero-wash: radial-gradient(60% 70% at 88% -12%, color-mix(in srgb, var(--brand-loud) 16%, transparent), transparent 70%);
   /* Neutral text at 62% lands at 4.48:1 on the light page; 66% keeps menu titles and key hints at 4.5:1+. */
   --fg-50: color-mix(in srgb, var(--fg) 66%, transparent);
@@ -430,7 +430,7 @@ body.vscode-high-contrast-light {
   --zone-prompt-bg: #ffffff;
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 18%, transparent);
   --zone-prompt-edge-focus: var(--brand-loud);
-  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--brand-loud) 20%, transparent);
+  --zone-prompt-glow: 0 0 0 0 transparent;
   --zone-prompt-lift: 0 -8px 24px -10px #00000026, 0 1px 3px #0000001a;
   --zone-you-bg: color-mix(in srgb, var(--sel-fg) 6%, var(--bg));
   --zone-ask-bar: inset 2px 0 0 var(--zone-prompt-edge-focus);

@@ -3511,7 +3511,7 @@ button.cc-pill::after {
 }
 .composer:focus-within {
   border-color: color-mix(in srgb, var(--mode) 60%, transparent);
-  box-shadow: var(--rim), var(--zone-prompt-lift), 0 0 0 3px color-mix(in srgb, var(--mode) 18%, transparent);
+  box-shadow: var(--rim), var(--zone-prompt-lift);
 }
 /* Attachments and code references, above the message: one row that scrolls, fading at its edge. */
 .cc-chips {
@@ -4332,12 +4332,10 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   align-items: center;
   gap: var(--sp-2);
   color: var(--fg-2);
-  font-family: var(--mono);
   font-size: var(--t-small);
-  font-weight: var(--w-strong);
+  font-weight: var(--w-medium);
   letter-spacing: var(--track-label);
-  line-height: 1;
-  text-transform: uppercase;
+  line-height: var(--lh-tight);
   font-variant-numeric: tabular-nums;
 }
 .fl-mega {
@@ -4348,10 +4346,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   letter-spacing: var(--track-mega);
   line-height: var(--lh-mega);
 }
-.fl-mega > i {
-  color: var(--brand-loud);
-  font-style: normal;
-}
+
 .fl-ask--hero {
   height: var(--h-ask);
   padding: 0 var(--sp-4) 0 var(--sp-6);
@@ -4362,9 +4357,6 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 .fl-ask--hero:focus-within {
   border-color: var(--brand-loud);
   box-shadow: var(--rim), var(--ask-glow-focus);
-}
-.fl-ask--hero > .icon {
-  color: var(--brand-loud);
 }
 .fl-ask--hero > input {
   font-size: var(--t-title);
@@ -4401,18 +4393,11 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   background: var(--block-bg);
   color: var(--fg);
 }
+.fl-block--needs,
 .fl-block--calm {
   box-shadow: inset 0 0 0 var(--line) var(--hairline), var(--card-lift);
 }
-.fl-block--needs {
-  --block-bg: var(--block-needs);
-  --block-well: var(--block-needs-well);
-  --block-well-hover: var(--block-needs-well-hover);
-  --fg: var(--block-needs-fg);
-  --sel-fg: var(--block-needs-fg);
-  --fg-2: var(--block-needs-dim);
-  --focus: var(--block-needs-fg);
-}
+
 /* A surface of its own inside a block (a whole approval card in the Command Center's Needs you): the page's text
    tokens again, so the card reads as it does anywhere else, on its own background, in every theme. */
 .fl-block__surface {
@@ -4443,14 +4428,16 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .fl-block__surface {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
 }
+/* The page has one headline; a block's name is a title (§0.0). */
 .fl-block__title {
-  margin: var(--sp-4) 0 var(--sp-4);
+  margin: 0;
   color: var(--sel-fg);
-  font-size: var(--t-display);
-  font-weight: var(--w-heavy);
-  letter-spacing: var(--track-mega);
-  line-height: 1;
+  font-size: var(--t-title);
+  font-weight: var(--w-strong);
+  letter-spacing: var(--track-title);
+  line-height: var(--lh-tight);
 }
 .fl-block__sub {
   margin: var(--sp-6) 0 var(--sp-2);
@@ -4507,15 +4494,6 @@ button.fl-block__item:hover {
   --av: 36px;
   border-radius: 28%;
 }
-.fl-block--needs .fl-btn:not(.fl-block__surface *) {
-  --btn-bg: var(--block-needs-fg);
-  --btn-bg-hover: var(--block-needs-fg);
-  --btn-bg-active: var(--block-needs-dim);
-  --btn-fg: var(--block-needs);
-  border-color: transparent;
-  border-radius: var(--r-pill);
-  font-weight: var(--w-bold);
-}
 .fl-block--work .fl-progress {
   background: var(--block-work-well-hover);
   outline: 0;
@@ -4529,39 +4507,16 @@ button.fl-block__item:hover {
   }
 }
 
-/* Bold v3 in a chat: edits that wait on you are a bar of the needs-you blue over the composer. */
+/* Edits that wait on you: a bar over the composer, its answer the one blue thing in it. */
 .banner.edits-bar {
-  --fg: var(--block-needs-fg);
-  --sel-fg: var(--block-needs-fg);
-  --fg-2: var(--block-needs-dim);
-  --focus: var(--block-needs-fg);
   padding: var(--sp-2) var(--sp-4);
-  border-color: transparent;
-  border-radius: var(--r-tile);
-  background: var(--block-needs);
-  color: var(--block-needs-fg);
-}
-.edits-bar .fl-btn {
-  --btn-bg: var(--block-needs-well);
-  --btn-bg-hover: var(--block-needs-well-hover);
-  --btn-bg-active: var(--block-needs-well-hover);
-  --btn-fg: var(--block-needs-fg);
-  border-color: transparent;
-  border-radius: var(--r-pill);
-  font-weight: var(--w-bold);
 }
 .edits-bar .fl-btn:first-child {
-  --btn-bg: var(--block-needs-fg);
-  --btn-bg-hover: var(--block-needs-fg);
-  --btn-bg-active: var(--block-needs-dim);
-  --btn-fg: var(--block-needs);
-}
-/* On the blue head of the decision that is up next, its risk pill is white on the block's own well. */
-.apv[data-focus] > .apv-hd .fl-pill {
-  --pill-c: var(--block-needs-fg);
-  --pill-fill: var(--block-needs-well);
-  --pill-fill-hover: var(--block-needs-well-hover);
-  --tone: var(--block-needs-fg);
+  --btn-bg: var(--block-needs);
+  --btn-bg-hover: color-mix(in srgb, var(--block-needs) 88%, #ffffff);
+  --btn-bg-active: color-mix(in srgb, var(--block-needs) 88%, #000000);
+  --btn-fg: var(--block-needs-fg);
+  border-color: transparent;
 }
 
 /* ---- Bold v3: the chat ---- */
@@ -4587,20 +4542,14 @@ button.fl-block__item:hover {
   --pill-px: var(--sp-2);
   font-weight: var(--w-bold);
 }
-.chat-head .status-pill.fl-pill[data-tone='waiting'] {
-  --pill-c: var(--block-needs-fg);
-  --pill-fill: var(--block-needs);
-  --pill-fill-hover: var(--block-needs);
-  --status-waiting: var(--block-needs-fg);
-  --decision: var(--block-needs-fg);
-}
-/* A request is a rounder card; the one that is up next is framed in the needs-you blue and lifts, and its
-   key action is the blue too: on this card, and nowhere else in the transcript. */
+
+/* A request is a rounder card; the one that is up next has the needs-you blue on its edge, and its key
+   action is the blue too: on this card, and nowhere else in the transcript. */
 .apv.fl-card {
   border-radius: var(--r-14);
 }
 .apv.fl-card[data-focus] {
-  border: 2px solid var(--block-needs);
+  border: var(--line) solid color-mix(in srgb, var(--decision) 60%, transparent);
   background: var(--input-bg);
   box-shadow: var(--rim), var(--elev-2);
 }

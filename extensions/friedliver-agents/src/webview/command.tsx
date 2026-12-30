@@ -24,7 +24,6 @@ const STATE: Record<CrewState, { words: string; tone: Tone }> = {
   error: { words: 'Problem', tone: 'error' },
 };
 
-const two = (n: number) => String(n).padStart(2, '0');
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** One sentence of how the agents are doing. */
@@ -141,7 +140,7 @@ function CommandCenter() {
       <header className="cc-hero">
         <div className="cc-hello">
           <Eyebrow>Command Center</Eyebrow>
-          <Mega>{greeting(new Date(now).getHours()).toLowerCase()}</Mega>
+          <Mega>{greeting(new Date(now).getHours())}</Mega>
           <p>{summary(views, asks.length)}</p>
         </div>
         <span className="cc-grow" />
@@ -177,7 +176,7 @@ function CommandCenter() {
       </div>
 
       <div className="cc-blocks">
-        <Block tone="needs" label={`Pending approval (${asks.length})`} eyebrow="Needs you" meta={`${two(asks.length)} waiting`} title={`pending approval (${asks.length})`}>
+        <Block tone="needs" label={`Pending approval (${asks.length})`} meta={`${asks.length} waiting`} title={`Needs you (${asks.length})`}>
           {asks.length ? (
             <>
               {cards.length > 0 && (
@@ -198,7 +197,7 @@ function CommandCenter() {
             <BlockNote>Nothing waits for you. When a named agent asks, its card shows here.</BlockNote>
           )}
         </Block>
-        <Block tone="calm" label="Activity" eyebrow="Activity" meta={`${two(steps.length)} steps`} title="latest steps">
+        <Block tone="calm" label="Activity" meta={`${steps.length} steps`} title="Activity">
           {steps.length ? (
             steps.map((s) => (
               <BlockItem key={s.key} slim>
