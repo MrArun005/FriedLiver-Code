@@ -527,28 +527,21 @@ BLOCKS.F16 = async () => {
   await l.close();
 };
 
-// ---- F17: the empty state centres its agents, cards line up, and recent chats can be reopened ----
+// ---- F17: the start screen centres its box, and recent chats can be reopened ----
 BLOCKS.F17 = async () => {
   for (const w of [1200, 640]) {
     const p = await open('surface=chat&theme=dark-2026&empty=1', w, 800);
     const g = await p.evaluate(() => {
       const box = document.querySelector('.empty').getBoundingClientRect();
-      const cards = [...document.querySelectorAll('.pick-agent')].map((c) => c.getBoundingClientRect());
-      const glyphs = [...document.querySelectorAll('.pick-agent .fl-avatar, .pick-agent svg')].map((c) => Math.round(c.getBoundingClientRect().top));
-      return {
-        left: Math.round(cards[0].left - box.left),
-        right: Math.round(box.right - cards.at(-1).right),
-        heights: [...new Set(cards.map((c) => Math.round(c.height)))],
-        glyphs: [...new Set(glyphs)],
-      };
+      const ask = document.querySelector('.start .composer').getBoundingClientRect();
+      return { left: Math.round(ask.left - box.left), right: Math.round(box.right - ask.right) };
     });
-    check(Math.abs(g.left - g.right) <= 2, `at ${w}px the agent cards are centred [${g.left} | ${g.right}]`);
-    check(g.heights.length === 1 && g.glyphs.length === 1, `at ${w}px the cards share one height and glyph line [${JSON.stringify(g)}]`);
+    check(Math.abs(g.left - g.right) <= 2, `at ${w}px the box is centred [${g.left} | ${g.right}]`);
     await p.close();
   }
   const p = await open('surface=chat&theme=dark-2026&select=chat-c5', 1200, 800);
   for (let i = 0; i < 40 && (await p.locator('.tab-close').count()); i++) await p.locator('.tab-close').first().click({ force: true });
-  const rows = p.locator('.empty .reopen [data-chat]');
+  const rows = p.locator('.empty .start-list [data-chat]');
   check((await rows.count()) === 5, `with every tab closed, five recent chats are offered [${await rows.count()}]`);
   if (await rows.count()) {
     await rows.first().click();

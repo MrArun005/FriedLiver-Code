@@ -139,7 +139,7 @@
 		"activityBar.background": "#f5f8fc",
 		"activityBar.foreground": "#0e1a2c",
 		"activityBar.inactiveForeground": "#556580",
-		"activityBar.activeBackground": "#e9f0f9",
+		"activityBar.activeBackground": "#00000000",
 		"activityBar.activeBorder": "#33435c",
 		"activityBar.activeFocusBorder": "#0a68c7cc",
 		"activityBar.border": "#00000000",

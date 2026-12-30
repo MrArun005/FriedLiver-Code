@@ -579,7 +579,7 @@ await win.keyboard.press('Enter');
 await win.waitForTimeout(1000);
 await palette('View: Split Editor Right');
 // The chat view lives in the side bar (the FriedLiver Agents container): keep it, and make sure it shows.
-await palette('View: Show FriedLiver Agents');
+await palette('View: Show Agents');
 await win.keyboard.press('Control+1');
 await win.waitForTimeout(300);
 

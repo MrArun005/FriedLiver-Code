@@ -73,7 +73,7 @@
         },
         {
           "id": "friedliver",
-          "title": "FriedLiver Agents",
+          "title": "Agents",
           "icon": "media/agents.svg"
         }
       ]
@@ -96,12 +96,12 @@
           "type": "webview",
           "id": "friedliver.images",
           "name": "Images",
-          "visibility": "collapsed"
+          "visibility": "hidden"
         },
         {
           "id": "friedliver.accounts",
           "name": "Accounts",
-          "visibility": "collapsed"
+          "visibility": "hidden"
         }
       ]
     },
@@ -464,7 +464,7 @@
         {
           "command": "friedliver.openTasks",
           "when": "view == friedliver.agents",
-          "group": "navigation@2"
+          "group": "1_more@1"
         },
         {
           "command": "friedliver.moveToCenter",
@@ -474,7 +474,7 @@
         {
           "command": "friedliver.openBrowser",
           "when": "view == friedliver.agents",
-          "group": "navigation@4"
+          "group": "1_more@2"
         },
         {
           "command": "friedliver.otherAgents",

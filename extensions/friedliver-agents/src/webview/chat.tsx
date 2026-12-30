@@ -193,6 +193,10 @@ function App() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+  // The tabs' row is there when it has something to say: more than one chat open, one elsewhere that needs you, or the start
+  // screen's list of all chats. A lone chat says its name once, in its own header, with the way back beside it.
+  const openTabs = tabs.filter((id) => state.chats.some((c) => c.id === id)).length;
+  const strip = state.chats.length > 0 && (!chat || openTabs > 1 || state.chats.some((c) => c.id !== chat.id && !c.archived && needsYou(c)));
   const conflicts = chat ? fileConflicts(state).filter((f) => f.chats.includes(chat.id)) : [];
   // Wide (the chat in the editor area): the chat list stays open beside it. Narrow: tabs and a dropdown.
 
@@ -233,11 +237,11 @@ function App() {
       )}
       <div class="chat-app">
         <TextSize />
-        {!SINGLE && <Switcher state={state} active={chat?.id} onSelect={select} tabs={tabs} onClose={close} />}
+        {!SINGLE && strip && <Switcher state={state} active={chat?.id} onSelect={select} tabs={tabs} onClose={close} />}
         <div class="chat-main">
         {chat ? (
           <>
-            <ChatHeader chat={chat} state={state} onSelect={select} onShowErrors={toasts.reopen} />
+            <ChatHeader chat={chat} state={state} onSelect={select} onShowErrors={toasts.reopen} onBack={SINGLE || strip ? undefined : () => close(chat.id)} />
             <div class="chat-body" data-rail={rail ? '' : undefined}>
             <main class="chat-col">
             <Transcript
@@ -556,7 +560,7 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
 const IS_MAC = /Mac/.test(navigator.platform);
 
 /** The open chat: who and what, its connections, and the actions that join it to other agents. */
-function ChatHeader({ chat, state, onSelect, onShowErrors }: { chat: ChatView; state: AppState; onSelect: Select; onShowErrors(): void }) {
+function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: ChatView; state: AppState; onSelect: Select; onShowErrors(): void; /** To the start screen, when no tab's × is there to do it. */ onBack?(): void }) {
   const errors = useMemo(() => chat.items.filter(isToastNotice).length, [chat.items]);
   const status = statusOf(chat);
   const discussing = discussingLabel(chat.items);
@@ -571,6 +575,7 @@ function ChatHeader({ chat, state, onSelect, onShowErrors }: { chat: ChatView; s
       <header class="chat-head">
         <div class="chat-head-text">
           <div class="chat-head-row">
+            {onBack && <IconButton icon="back" label="All chats" muted title="All chats" class="chat-back" onClick={onBack} />}
             <Avatar agent={chat.agent} working={chat.busy} />
             <h1 class="chat-head-h">
               <button class="chat-head-title" title={`${chatTip(chat)} · click to rename`} onClick={() => send({ type: 'renameChat', chatId: chat.id })}>
@@ -747,55 +752,102 @@ function ElsewhereBar({ chat, onSelect }: { chat: ChatView; onSelect: Select }) 
   );
 }
 
-/** No tab open: start a chat with an agent, or reopen one of the latest. */
+/** No tab open: one box to say what you want, the agent it goes to, and the latest chats to go back to. */
 function Empty({ chats, onSelect }: { chats: ChatView[]; onSelect: Select }) {
   const now = useNow(10_000);
   const { agents, signIn } = useRoster();
+  const [chosen, setChosen] = usePersisted<AgentKey | ''>('startAgent', '');
+  const [text, setText] = useState('');
+  const [sent, setSent] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
   const recent = recentChats(chats, undefined, 5).sort((a, b) => b.lastActivity - a.lastActivity);
+  const signedIn = agents.find((a) => signIn[a] === 'signed-in');
+  const agent = agents.find((a) => a === chosen) ?? signedIn ?? agents[0] ?? 'claude';
+  useEffect(() => area.current?.focus(), []);
+  // The new chat takes this screen's place; still here after a while, it did not start, and the words are kept.
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setSent(false), 5000);
+    return () => clearTimeout(t);
+  }, [sent]);
+  const start = () => {
+    if (sent || !text.trim()) return;
+    setSent(true);
+    send({ type: 'newChat', agent, text });
+  };
   return (
     <div class="empty">
-      <div class="empty-head">
-        <BrandMark size={40} class="empty-mark" />
-        <h2>Start a chat</h2>
+      <div class="start">
+        <BrandMark size={32} class="empty-mark" />
+        <h2>What should we do?</h2>
+        <div class="composer">
+          <div class="cc-input">
+            <textarea
+              ref={area}
+              value={text}
+              rows={2}
+              aria-label={`Ask ${agentFace(agent).name}`}
+              placeholder="Build, fix, or do something on this computer…"
+              onInput={(e) => setText(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+                e.preventDefault();
+                start();
+              }}
+            />
+          </div>
+          <div class="composer-bar">
+            <Popover
+              label="Agent"
+              title={`${agentFace(agent).name}: change the agent`}
+              buttonClass="fl-btn fl-btn--quiet fl-btn--sm"
+              trigger={
+                <>
+                  <AgentMark agent={agent} /> {agentFace(agent).name} <Icon name="chevron" size={12} />
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  {agents.map((a) => (
+                    <MenuItem key={a} lead={<AgentMark agent={a} />} label={agentFace(a).name} end={<SignInMark agent={a} />} checked={a === agent} onSelect={() => (close(false), setChosen(a), area.current?.focus())} />
+                  ))}
+                  <div class="fl-menu__sep" role="separator" />
+                  <AddAgentItem close={close} />
+                  <MenuItem icon="key" label="Agents &amp; Accounts…" onSelect={() => (close(false), send({ type: 'openAccounts' }))} />
+                </>
+              )}
+            </Popover>
+            <span class="spacer" />
+            <IconButton icon="up" label="Send" variant="brand" round onClick={start} disabled={sent || !text.trim()} />
+          </div>
+        </div>
+        {!signedIn && (
+          <p class="hint">
+            Not signed in yet?{' '}
+            <Button variant="link" onClick={() => send({ type: 'openAccounts' })}>
+              Agents &amp; Accounts
+            </Button>
+          </p>
+        )}
+        {recent.length > 0 ? (
+          <section class="start-list" aria-label="Reopen a chat">
+            {recent.map((c) => (
+              <button key={c.id} type="button" class="pick-row reopen-row" data-chat={c.id} title={chatTip(c)} onClick={() => onSelect(c.id)}>
+                <Glyph agent={c.agent} size="sm" />
+                <span class="pick-title">{c.title}</span>
+                <span class="pick-label">{switcherMeta(c, now)}</span>
+              </button>
+            ))}
+          </section>
+        ) : (
+          <div class="start-list" role="menu" aria-label="Ways to start">
+            {starters(agent).map((line) => (
+              <MenuItem key={line} label={line} class="start-idea" onSelect={() => (setText(line), area.current?.focus())} />
+            ))}
+          </div>
+        )}
       </div>
-      <div class="pick">
-        {agents.map((agent) => (
-          <button key={agent} class="pick-agent" onClick={() => send({ type: 'newChat', agent })}>
-            <Glyph agent={agent} size="lg" />
-            <span>
-              {agentFace(agent).name} <SignInMark agent={agent} />
-            </span>
-          </button>
-        ))}
-      </div>
-      <p class="hint">
-        {agents.some((a) => signIn[a] === 'signed-in') ? 'Sign-in, API keys and models' : 'Not signed in yet? Sign in, add an API key or install an agent'} in{' '}
-        <Button variant="link" onClick={() => send({ type: 'openAccounts' })}>
-          Agents &amp; Accounts
-        </Button>
-        .
-      </p>
-      <p class="hint">
-        <Button variant="link" onClick={() => send({ type: 'addAgent' })}>
-          Add an agent…
-        </Button>{' '}
-        ·{' '}
-        <Button variant="link" onClick={() => send({ type: 'otherAgents' })}>
-          Get another agent extension…
-        </Button>
-      </p>
-      {recent.length > 0 && (
-        <section class="reopen" aria-label="Reopen a chat">
-          <h3 class="fl-menu__title">Reopen</h3>
-          {recent.map((c) => (
-            <button key={c.id} type="button" class="pick-row reopen-row" data-chat={c.id} title={chatTip(c)} onClick={() => onSelect(c.id)}>
-              <Glyph agent={c.agent} size="sm" />
-              <span class="pick-title">{c.title}</span>
-              <span class="pick-label">{switcherMeta(c, now)}</span>
-            </button>
-          ))}
-        </section>
-      )}
     </div>
   );
 }

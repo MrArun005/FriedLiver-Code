@@ -30,7 +30,8 @@ export type WebviewMessage =
   | { type: 'crewCommand'; text: string; to?: string }
   | { type: 'crewAct'; id: string; act: 'stop' | 'pause' | 'resume' | 'open' | 'remove' }
   | { type: 'crewAdd'; name: string; role: RoleKey; agent?: AgentKey }
-  | { type: 'newChat'; agent: AgentKey }
+  /** `text`: what it is asked first (the start screen's box). */
+  | { type: 'newChat'; agent: AgentKey; text?: string }
   | { type: 'select'; chatId: string }
   /** `refs`: code from the editor the message is about (Add Selection to Chat); optional. */
   | { type: 'send'; chatId: string; text: string; images: Attachment[]; refs?: CodeRef[] }
@@ -443,7 +444,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return ok ? { type: 'answerQuestion', requestId: m.requestId, action: m.action, values: m.values as Record<string, string | number | boolean | string[]> } : null;
     }
     case 'newChat':
-      return isAgentKey(m.agent) ? { type: 'newChat', agent: m.agent } : null;
+      if (!isAgentKey(m.agent) || (m.text !== undefined && (!str(m.text, LIMITS.text) || !m.text.trim()))) return null;
+      return { type: 'newChat', agent: m.agent, ...(m.text === undefined ? {} : { text: m.text as string }) };
     case 'openClaudeSession':
       return id(m.sessionId) ? { type: 'openClaudeSession', sessionId: m.sessionId } : null;
     case 'watchSubagent':

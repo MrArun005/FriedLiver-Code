@@ -652,7 +652,7 @@ export function recentChats(chats: ChatView[], activeId: string | undefined, n: 
 /** What a fresh chat suggests: a few first messages, by agent (the demo's are the words it knows). */
 export function starters(agent: AgentKey): string[] {
   if (agent === 'demo') return ['tour', 'project', 'help'];
-  return ['Explain how this project is laid out', 'Find a failing test and fix it', 'Review my uncommitted changes', 'Plan a change before writing any code'];
+  return ['Write a shopping list and save it', 'What is on my calendar today?', 'Explain how this project works', 'Find a failing test and fix it'];
 }
 
 /** The editor tab of a chat panel: the topic of the chat it shows (VS Code cuts it) and whose face is its icon. */

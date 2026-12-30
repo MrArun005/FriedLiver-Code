@@ -701,7 +701,7 @@ Workbench: Geist + Geist Mono are bundled (0100). v2 changes the Windows UI stac
 | Focus | neutral ring | An accent or blue ring on an off switch read as an error (rounds 5–6) |
 | Selection | fill + pill (lists), fill only (tabs, palette) | An inset bar on rounded rows read as "(" (round 7) |
 | Status | shapes | WCAG 1.4.1; CVD simulations |
-| Panels | attached, tone-separated, full width | Figma UI3's reversal; the owner's full-width rule |
+| Panels | attached, one `border` line between any two parts, the Agents panel in the chat's own tone, full width (2026-12-30) | Figma UI3's reversal; the owner's full-width rule |
 | Composer | visuals restyled, layout frozen | The owner's "complete change" order |
 | Keys | no shadowed VS Code defaults or quick-open prefixes; agents on ⌘K chords and `~`; ⌃⌘I focuses chat; ⌃⌘N new chat; approval keys only while the card has focus | Power-user critic, rounds 4–9 |
 | Needs-you colour (owner, 2026-10-20) | blue, marks and links only, never a fill | Owner rule, confirmed |

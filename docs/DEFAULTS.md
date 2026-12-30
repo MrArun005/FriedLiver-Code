@@ -58,7 +58,8 @@ Other decisions:
 - Tone, not lines. Upstream's Modern UI (`workbench.experimental.modernUI`,
   on by default in 1.142) draws the side bars and panel as floating cards;
   FriedLiver turns it off, so the editor and Agents panel stay attached
-  (a hairline left and top, only the top-left corner rounded). The shell
+  with one line of one strength between any two parts, straight across the
+  window (the owner, 2026-12-30: better partitions, lines and borders). The shell
   and the parts are all `panel`, with transparent frames, so the
   chrome reads as one quiet surface and the editor is a `ground` well inside
   it. The resting sash grips are hidden (`modernSash.gripForeground` is
@@ -143,7 +144,7 @@ settings override all of them.
 | `workbench.hover.delay` | `500` | window | fewer accidental hovers |
 | `workbench.editor.tabSizing` | `shrink` | window | more tabs fit; every chat is its own editor tab |
 | `workbench.experimental.modernUIEditorTabStyle` | `pill` | window | Beacon pill tabs, no line above the active tab |
-| `workbench.experimental.modernUI` | `false` | window | attached editor and Agents panel, not floating cards (§0 principle 7); glass stays on (patch 0110) |
+| `workbench.experimental.modernUI` | `false` | window | attached parts with one line between any two, not floating cards; glass stays on. Also the built-in default (patch 0110): the layout reads it before an extension's default, and showed half of each |
 | `workbench.editor.useModal` | `off` | window | settings and other editors open as tabs, not a modal |
 | `workbench.settings.editor` / `workbench.settings.useSplitJSON` | `ui` / `false` | window | the settings UI, not split JSON |
 | `editor.inlineSuggest.showToolbar` | `never` | language-overridable | quieter |

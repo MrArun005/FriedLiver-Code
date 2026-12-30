@@ -12,6 +12,10 @@ describe('webview message validation', () => {
     expect(parseWebviewMessage({ type: 'openClaudeSession', sessionId: '11111111-1111-4111-8111-111111111111' })).toEqual({ type: 'openClaudeSession', sessionId: '11111111-1111-4111-8111-111111111111' });
     expect(parseWebviewMessage({ type: 'openClaudeSession', sessionId: '../x' })).toBeNull();
     expect(parseWebviewMessage({ type: 'newChat', agent: 'gemini' })).toEqual({ type: 'newChat', agent: 'gemini' });
+    // The start screen's box: the chat and its first message together; never an empty one.
+    expect(parseWebviewMessage({ type: 'newChat', agent: 'gemini', text: 'hi' })).toEqual({ type: 'newChat', agent: 'gemini', text: 'hi' });
+    expect(parseWebviewMessage({ type: 'newChat', agent: 'gemini', text: '  ' })).toBeNull();
+    expect(parseWebviewMessage({ type: 'newChat', agent: 'gemini', text: 3 })).toBeNull();
     expect(parseWebviewMessage({ type: 'send', chatId: 'chat-1', text: 'hi', images: [{ name: 'a.png', mimeType: 'image/png', data: 'aGk=' }] })).toMatchObject({
       type: 'send',
       images: [{ mimeType: 'image/png' }],

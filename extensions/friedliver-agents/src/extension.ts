@@ -1224,9 +1224,11 @@ export class Controller {
           }
           return;
         }
-        case 'newChat':
-          await this.newChat(m.agent, surface.list ? undefined : surface);
+        case 'newChat': {
+          const chatId = await this.newChat(m.agent, surface.list ? undefined : surface);
+          if (chatId && m.text) void this.core.send(chatId, m.text, []).catch((err: unknown) => this.error(err));
           return;
+        }
         case 'crewCommand':
           return this.crewCommand(m.text, m.to);
         case 'crewAct': {
@@ -2256,7 +2258,7 @@ export class Controller {
       FULL_AUTO_CONFIRM.title(ask.label),
       {
         modal: true,
-        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; ${allowed ? '' : 'FriedLiver still asks before commands in folders outside the workspace and before plans. '}${fullAutoMeans(allowed)} Each turn can still be undone from its "Changed files" card.`,
+        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode}\n\n${allowed ? '' : 'FriedLiver still asks before commands in folders outside the workspace and before plans. '}${fullAutoMeans(allowed)}\n\nEach turn's file changes can still be undone from its "Changed files" card.`,
       },
       FULL_AUTO_CONFIRM.button,
     );
