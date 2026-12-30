@@ -1,0 +1,118 @@
+name: TinyASR bench
+
+# Is Telegram's TinyASR (Apache-2.0, 32 MB a pack, 75 languages) worth having for Maya beside whisper.cpp? The same clips
+# to both, on Linux, Windows and a Mac, CPU only: the voice bench's commands spoken by Piper, and real people in English
+# and in Hindi (Google's FLEURS test set, CC BY 4.0). Tables go to the run's summary (companion-cross/test/tinyasr-bench.js).
+# Nothing of it ships: TinyASR is built and its models are downloaded here, at pinned commits, for this measurement alone.
+on:
+  push:
+    paths: ['.github/workflows/tinyasr-bench.yml', 'companion-cross/test/tinyasr-bench.js', 'companion-cross/test/tinyasr/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tinyasr-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Speak the commands with Piper
+        run: |
+          python3 -m venv "$RUNNER_TEMP/piper"
+          "$RUNNER_TEMP/piper/bin/pip" install -q piper-tts==1.9.2
+          base=https://huggingface.co/rhasspy/piper-voices/resolve/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_US/ljspeech/high
+          mkdir -p "$RUNNER_TEMP/voice" "$RUNNER_TEMP/clips/commands"
+          cd "$RUNNER_TEMP/voice"
+          for f in onnx onnx.json; do curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o "v.$f" "$base/en_US-ljspeech-high.$f"; done
+          printf '%s  %s\n' 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a v.onnx 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 v.onnx.json | sha256sum -c
+          while IFS=$'\t' read -r id sentence; do
+            [ -n "$id" ] || continue
+            for take in "$id:1.1" "$id-again:1.3"; do
+              printf '%s\n' "${sentence#Hey Maya. }" | "$RUNNER_TEMP/piper/bin/python" -m piper -m v.onnx -c v.onnx.json --length-scale "${take#*:}" --sentence-silence 0.35 -f "$RUNNER_TEMP/clips/commands/${take%%:*}.wav"
+            done
+          done < "$GITHUB_WORKSPACE/companion-cross/test/fixtures/voice-bench.said.txt"
+      - name: Real people, English and Hindi (FLEURS)
+        run: |
+          base=https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data
+          while read -r lang tsv tar; do
+            mkdir -p "$RUNNER_TEMP/clips/$lang"
+            cd "$RUNNER_TEMP/clips/$lang"
+            curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o test.tsv "$base/$lang/test.tsv"
+            curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o "$RUNNER_TEMP/$lang.tar.gz" "$base/$lang/audio/test.tar.gz"
+            printf '%s  %s\n' "$tsv" test.tsv "$tar" "$RUNNER_TEMP/$lang.tar.gz" | sha256sum -c
+            node "$GITHUB_WORKSPACE/companion-cross/test/tinyasr-bench.js" --pick test.tsv > "$RUNNER_TEMP/$lang.txt"
+            tar xzf "$RUNNER_TEMP/$lang.tar.gz" -T "$RUNNER_TEMP/$lang.txt"
+          done <<'SETS'
+          en_us 74c046239374deeb60fa63f258f907388093a32bcaa3140965f70ef05c79f7ca d9c2e37b41aacd41bc283554a0a82b5476b36887049774ecb2819dcaaa55a356
+          hi_in 889e82e2875490f9533ff59ab67326fcfa01cf828fc4412758aaaa1f442a729f 47c238b9cf7016ba596639bb3038b0c89dc6e85759f16d09c4f58c6dfa25c65f
+          SETS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tinyasr-clips
+          path: ${{ runner.temp }}/clips
+          if-no-files-found: error
+
+  hear:
+    needs: clips
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: companion-cross
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tinyasr-clips
+          path: ${{ runner.temp }}/clips
+      - name: Build whisper.cpp
+        run: scripts/build-whisper.sh
+      - name: Build TinyASR
+        run: |
+          commit=c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+          git init -q vendor/tinyasr
+          cd vendor/tinyasr
+          git remote add origin https://github.com/dkaraush/tinyasr
+          git sparse-checkout set --no-cone /src/ /Cargo.toml /README.md /LICENSE /models/en-es-it-pt.tzf.gz /models/hi-mr-ur.tzf.gz /models/silero_vad.onnx.gz
+          git fetch -q --depth 1 --filter=blob:none origin "$commit"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$commit"
+          cd ../..
+          cargo build --release --locked --manifest-path test/tinyasr/Cargo.toml
+      - name: The models
+        run: |
+          mkdir -p models
+          gunzip -c vendor/tinyasr/models/en-es-it-pt.tzf.gz > models/en.tzf
+          gunzip -c vendor/tinyasr/models/hi-mr-ur.tzf.gz > models/hi.tzf
+          gunzip -c vendor/tinyasr/models/silero_vad.onnx.gz > models/silero_vad.onnx
+          cd models
+          for f in ggml-base-q8_0.bin ggml-small-q5_1.bin; do
+            curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o "$f" "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/$f"
+          done
+          printf '%s  %s\n' c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9 ggml-base-q8_0.bin ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb ggml-small-q5_1.bin | shasum -a 256 -c
+      - name: The same clips to both
+        run: node test/tinyasr-bench.js "$RUNNER_TEMP/clips" models "test/tinyasr/target/release/tinyasr-hear"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tinyasr-bench-${{ matrix.os }}
+          path: ${{ runner.temp }}/clips/tinyasr-bench-*.json
+          if-no-files-found: warn
