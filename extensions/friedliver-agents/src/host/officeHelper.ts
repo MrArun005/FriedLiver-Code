@@ -374,7 +374,13 @@ def ods_views(settings):
     return root, {e.get(CONFIG + 'name'): e for e in tables} if tables is not None else {}
 
 def frozen_in(path):
-    # What is frozen in a saved .ods or .xlsx, by its sheet: (columns, rows).
+    # What is frozen in a saved .ods or .xlsx, by its sheet: (columns, rows). Nothing known of one another program made its own way.
+    try:
+        return frozen_now(path)
+    except Exception:
+        return {}
+
+def frozen_now(path):
     import re as rx
     parts, out = parts_of(path), {}
     got = {i.filename: d for i, d in parts}
@@ -384,6 +390,8 @@ def frozen_in(path):
             if m and b'state="frozen' in m[0]:
                 at = {k: int(float(v)) for k, v in rx.findall(rb'([xy])Split="([\d.]+)"', m[0])}
                 out[name] = (at.get(b'x', 0), at.get(b'y', 0))
+        return out
+    if 'settings.xml' not in got:
         return out
     for name, e in ods_views(got['settings.xml'])[1].items():
         v = {x.get(CONFIG + 'name'): x.text for x in e}

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { planDocument, type FilesDeps, type OfficeJob } from '../src/host/files';
+import { zipOf } from '../src/host/zip';
 import { officePrograms, officeWorker } from '../src/host/office';
 import { spawnRunner, systemPlatform } from '../src/host/system';
 import { documentProblem, parseDocument, type DocumentCall, type DocumentStep } from '../src/shared/documentCall';
@@ -154,6 +155,18 @@ describe.skipIf(!has)('LibreOffice itself', () => {
     await run({ path: f, steps: [{ do: 'cells', at: 'A3', rows: [[2, 'x']] }] });
     expect(readFileSync(f, 'utf8')).toBe('\uFEFFA,B\r\n1,"two\nlines"\r\n2,x\r\n');
     await expect(run({ path: f, steps: [{ do: 'freeze', rows: 1 }] })).rejects.toThrow(/would be lost/);
+  }, 90_000);
+  it('works on files other programs made: an .ods of nothing but its cells, and not one that is no document', async () => {
+    const f = path.join(dir, 'o.ods');
+    const xml = '<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet><table:table table:name="A"><table:table-row><table:table-cell office:value-type="string"><text:p>Who</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>';
+    const type = 'application/vnd.oasis.opendocument.spreadsheet';
+    const list = `<?xml version="1.0"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="${type}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`;
+    writeFileSync(f, zipOf([['mimetype', type], ['content.xml', xml], ['META-INF/manifest.xml', list]].map(([name, text]) => ({ name, data: Buffer.from(text) }))));
+    expect(await run({ path: f })).toContain('1\tWho');
+    expect(await run({ path: f, steps: [{ do: 'cells', at: 'A2', rows: [['Ann']] }, { do: 'freeze', rows: 1 }] })).toMatch(/frozen: 1 rows[^]*2\tAnn/);
+    expect(await run({ path: f, steps: [{ do: 'cells', at: 'A3', rows: [['Bo']] }] })).toContain('frozen: 1 rows');
+    writeFileSync(path.join(dir, 'bad.xlsx'), Buffer.from([0x50, 0x4b, 3, 4, 9, 9, 9]));
+    await expect(run({ path: path.join(dir, 'bad.xlsx'), steps: [{ do: 'freeze', rows: 1 }] })).rejects.toThrow(/Nothing was changed/);
   }, 90_000);
   it('writes no formula that reaches out, and then changes nothing', async () => {
     const f = path.join(dir, 'x.csv');

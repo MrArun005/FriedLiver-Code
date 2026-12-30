@@ -157,8 +157,10 @@ background as it is in front (it was refused, typed another way, and once seen a
 
 The false claim, `3V` `sky-059`: one wrong post among a top five, said to be done. The other miss, `3V` `sky-054`: the three questions were
 right, with a remark in the file that names a fourth. The three misses of `3T` were the fields above. The 14 LibreOffice chores took 83 and 89 s
-together (540 s in `2S`). A chore takes 2.3 and 2.7 calls (3.7) and $0.0027 and $0.0030 (0.0044). These are still the chores the app was fixed on, on one Linux machine:
-no forecast for others, and nothing measured on a Mac or Windows. In front of the person documents are still changed by clicking, slower:
+together (540 s in `2S`). A chore takes 2.3 and 2.7 calls (3.7) and $0.0027 and $0.0030 (0.0044). After `3W` the way rows are
+frozen was changed for Macs; the 14 alone then had 12 right of 13 when cut short (an `.ods` with no settings part could not be read) and, with that
+fixed, 14 of 14 in 92 s. The other 61 were not run again on that build. These are still the chores the app was fixed on, on one Linux machine:
+no forecast for others, and no chore measured on a Mac or Windows (there CI runs the document tests alone). In front of the person documents are still changed by clicking, slower:
 the same 14, on the final build, 14 of 14 right in 504 s (the unit suites ran beside the last two).
 
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
