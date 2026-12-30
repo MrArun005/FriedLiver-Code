@@ -18,6 +18,21 @@ results were corrected (084, 086, 061, 076; what agents really saved is now in `
 them because it could be read two ways (100). Six desktops shared four processors, so times are rather too long. Mail, calendars and shops are pages of the test's own site.
 No chore pays, so this says nothing of payments. Skydive itself was not measured.
 
+### After fewer steps (same day, same chores, six desktops on four processors)
+
+| | `h`, `i` (`b7b26ebd`) | `k` (before `add_row`) | `l` (`ff50fc65`) |
+|---|---|---|---|
+| Right | 75 of 75 | 74 of 75 | 73 of 75 as run; both misses were the checker's |
+| All 75 one after another | 2,120 s | 1,614 s | 1,751 s |
+| Median / mean / longest | 18.0 / 28.3 / 161 s | 16.6 / 21.5 / 67 s | 16.7 / 23.3 / 130 s |
+| Under 30 s | 53 | 61 | 58 |
+| Tool calls a chore | 11.1 | 8.1 | 8.9 |
+
+So about a fifth less time over all, mostly off the slowest, and little off the median. One run differs from the next by some 10%. In `k` the miss was real
+(`sky-096`: LibreOffice saved 39.00 back as 39 in rows nobody asked it to change); with `system_table add_row` it passed in `l` in 16 s.
+In `l`, `sky-107` had attached the file, but the checker read the agent's own later look at that address; `sky-074` named the file it
+had rightly left out. Corrected, `sky-107` passed 3 of 3 runs (14, 17 and 33 s; 90 s in `h`), and `sky-074` 3 of 3.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |

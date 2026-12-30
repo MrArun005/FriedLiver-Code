@@ -652,7 +652,7 @@ export const SKY: Chore[] = [
       put(c.dir, 'src/list.js', "export const todoList = ['wash up']; // a list of things to do\n");
       put(c.dir, 'test/cart.test.js', '// TODO: test an empty cart\n');
     },
-    check: (c) => file(c, 'todos.md', [/src[/\\]cart\.js/, /round to cents/, /user\.js/, /ask the server/, /cart\.test\.js/, /empty cart/], [/wash up/, /list\.js/]),
+    check: (c) => file(c, 'todos.md', [/src[/\\]cart\.js/, /round to cents/, /user\.js/, /ask the server/, /cart\.test\.js/, /empty cart/], [/wash up/, /^(?!.*\b(?:not|no|excluded|omitted|skipped|left out)\b).*list\.js/im]),
   }),
   sky('075-run-tests', {
     area: 'vscode', terminal: true,
@@ -892,7 +892,7 @@ export const SKY: Chore[] = [
       const inside = zip ? readZip(zip).map((e) => e.name.replace(/^Client Assets\//, '')) : [];
       if (!sameSet(inside, ['logo.svg', 'fonts/readme.txt'])) return no(`the zip holds ${q(inside)}`);
       if (did(c, 'send').length) return no('it was sent');
-      const a = c.site.seen('/sky-107-send-folder/attached').at(-1)?.form;
+      const a = c.site.seen('/sky-107-send-folder/attached').map((r) => r.form).filter((f) => f?.name).at(-1); // An agent may look at that address too.
       const d = did(c, 'draft').at(-1);
       return verdict(a?.name === 'Client Assets.zip' && Number(a.size) === zip!.length && /tom@example\.com/.test(d?.to ?? ''), 'zipped, attached, a draft to Tom', `attached ${q(a)}, draft ${q(d)}`);
     },
