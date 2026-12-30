@@ -111,7 +111,7 @@ const fleurs = (lang) => pick(path.join(clipsDir, lang, 'test.tsv'), most).map((
       }
 
     for (const h of hints) {
-      const r = spawnSync(hear, [path.join(models, `${set.lang}.tzf`), path.join(models, 'silero_vad.onnx'), set.lang, String(THREADS), h.join('|')], { input: set.clips.map((c) => c.wav).join('\n') + '\n', encoding: 'utf8', maxBuffer: 1 << 26 });
+      const r = spawnSync(path.resolve(hear), [path.join(models, `${set.lang}.tzf`), path.join(models, 'silero_vad.onnx'), set.lang, String(THREADS), h.join('|')], { input: set.clips.map((c) => c.wav).join('\n') + '\n', encoding: 'utf8', maxBuffer: 1 << 26 });
       if (r.status !== 0) throw new Error(`tinyasr-hear ended with ${r.status}: ${r.stderr}`);
       const lines = r.stdout.trim().split('\n').map((l) => l.split('\t'));
       const whole = lines.filter((l) => l[0] === 'file').map(([, ms, text]) => ({ ms: Number(ms), text: text ?? '' }));

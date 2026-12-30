@@ -108,7 +108,8 @@ jobs:
           for f in ggml-base-q8_0.bin ggml-small-q5_1.bin; do
             curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o "$f" "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/$f"
           done
-          printf '%s  %s\n' c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9 ggml-base-q8_0.bin ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb ggml-small-q5_1.bin | shasum -a 256 -c
+          printf '%s  %s\n' c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9 ggml-base-q8_0.bin ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb ggml-small-q5_1.bin > sums
+          if command -v sha256sum >/dev/null; then sha256sum -c sums; else shasum -a 256 -c sums; fi
       - name: The same clips to both
         run: node test/tinyasr-bench.js "$RUNNER_TEMP/clips" models "test/tinyasr/target/release/tinyasr-hear"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
