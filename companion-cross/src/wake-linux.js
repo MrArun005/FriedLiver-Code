@@ -60,10 +60,22 @@ function wakePromptBare(names) {
 }
 
 /**
- * "Hey" as whisper base.en wrote it on CI's Linux runner: "Pay Maya." and "Pay Maya. Open the text editor." for "Hey
- * Maya, open the text editor and type hello" (run 50911116529, every play of that clip). Only what was seen is here.
+ * The words before a second look: with the phrase said last (wakePrompt), whisper at times takes the "Hey Maya" it hears for
+ * the one it was told of, and writes only what follows ("Open the text editor…": 10 of 120 voices, 2026-12-30). With a
+ * request last it does not; it spells her name worse, so it is asked second.
  */
-const MISHEARD = ['pay'];
+function wakePromptAgain(names) {
+  return wakePrompt(names).replace(/ Hey [^,.]+\.$/, '');
+}
+/** That is suspected when nothing of the name was heard and whisper was less sure than this of its first word. */
+const SWALLOWED = 0.8;
+
+/**
+ * "Hey" as whisper base.en wrote it on CI's Linux runner: "Pay Maya." and "Pay Maya. Open the text editor." for "Hey
+ * Maya, open the text editor and type hello" (run 50911116529, every play of that clip), and "A Maya, open…" (run 52737654546; 4 of 60 clips of that voice). Only what was seen
+ * is here.
+ */
+const MISHEARD = ['pay', 'a'];
 
 /**
  * What whisper heard, { text, words }, with a misheard greeting put right ("Pay Maya. Open Notes." → "Hey Maya. Open
@@ -102,6 +114,12 @@ function wakeConfidence(words, text, rest, names) {
   return ps.reduce((a, b) => a + b, 0) / ps.length;
 }
 
+/** Whether a request follows the name in the same breath, with a mark between ("Hey Maya, open Notes."): said to her. */
+function calledOn(text, rest) {
+  const heard = String(text || '');
+  return !!rest && /[,.!?;:]\s*$/.test(heard.slice(0, heard.length - rest.length));
+}
+
 /**
  * The name alone, run on into a word that tells about her or goes on a list, is not said to her: "Maya and ruins" (what
  * whisper made of "Mayan ruins", as sure as 0.9), "Maya is away", "Maya said so". After a mark ("Maya, is it raining?")
@@ -123,8 +141,8 @@ function aboutHer(text, m) {
  * whisper that failed. `stats` counts what happened to each stretch, for the tests and the bench.
  */
 class WakeSpotter {
-  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300, prompt = wakePrompt } = {}) {
-    Object.assign(this, { transcribe, names, bare, allowed, onWake, onFailure, now, pauseMs, minMs, maxMs, noiseMs, holdMs, minRms, prompt });
+  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300, prompt = wakePrompt, promptAgain = wakePromptAgain } = {}) {
+    Object.assign(this, { transcribe, names, bare, allowed, onWake, onFailure, now, pauseMs, minMs, maxMs, noiseMs, holdMs, minRms, prompt, promptAgain });
     this.on = false;
     this.ep = null;
     this.base = 0; // the byte offset of the endpointer's first sample
@@ -133,7 +151,7 @@ class WakeSpotter {
     this.busy = false;
     this.gen = 0;
     this.lastWake = -Infinity;
-    this.stats = { stretches: 0, short: 0, busy: 0, held: 0, transcribed: 0, wakes: 0, notWake: 0, failed: 0 };
+    this.stats = { stretches: 0, short: 0, busy: 0, held: 0, transcribed: 0, wakes: 0, notWake: 0, failed: 0, again: 0 };
   }
 
   start() { if (this.on) return; this.on = true; this.reset(); }
@@ -199,6 +217,14 @@ class WakeSpotter {
     Promise.resolve()
       .then(() => this.transcribe(pcm, this.prompt(names)))
       .then((r) => {
+        const first = r && Array.isArray(r.words) ? r.words[0] : null;
+        if (gen !== this.gen || !this.on || !first || !(first.p < SWALLOWED)) return r;
+        const forms = names.flatMap((n) => wake.nameForms(n)).map(fold);
+        if (forms.some((f) => fold(r.text).includes(f))) return r;
+        this.stats.again++;
+        return this.transcribe(pcm, this.promptAgain(names));
+      })
+      .then((r) => {
         if (gen !== this.gen || !this.on) return;
         const said = String((r && r.text) || '').trim();
         const mended = mendGreeting(r || {}, names);
@@ -211,11 +237,11 @@ class WakeSpotter {
         const cut = Math.floor((m.rest ? startBytes : endBytes) / BYTES_PER_MS);
         this.lastWake = this.now();
         this.stats.wakes++;
-        this.onWake({ kind: 'wake', heard: text, confidence: mended ? wakeConfidence(mended.words, mended.after, m.rest, names) : wakeConfidence(r.words, text, m.rest, names), micMs: cut, endMs: cut });
+        this.onWake({ kind: 'wake', heard: text, confidence: mended ? wakeConfidence(mended.words, mended.after, m.rest, names) : wakeConfidence(r.words, text, m.rest, names), called: calledOn(text, m.rest), micMs: cut, endMs: cut });
       })
       .catch((err) => { if (gen === this.gen) { this.stats.failed++; this.onFailure(err); } })
       .finally(() => { pcm.fill(0); this.busy = false; });
   }
 }
 
-module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakeConfidence, aboutHer, WakeSpotter };
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakePromptAgain, calledOn, wakeConfidence, aboutHer, WakeSpotter };

@@ -202,6 +202,36 @@ module.exports = (async () => {
     }
   }
   {
+    // "A Maya, open…" for "Hey Maya, open…", as unsure as whisper was of it on CI: with a request in the same breath it counts.
+    const unsure = async () => ({ text: 'A Maya. Open the text editor.', words: [{ word: 'A', p: 0.29 }, { word: 'Maya', p: 0.27 }, { word: 'Open', p: 0.98 }, { word: 'the', p: 0.98 }, { word: 'text', p: 0.98 }, { word: 'editor', p: 0.98 }] });
+    const r = await spot([[500, false], [900, true], [800, false]], [''], { transcribe: unsure });
+    assert.deepStrictEqual(r.woke.map((e) => [e.heard, e.confidence, e.called]), [['Hey Maya. Open the text editor.', 0.27, true]]);
+    const wc = require('../src/wake-controls.js');
+    assert.ok(wc.calledPasses('normal', 0.27) && !wc.calledPasses('low', 0.27) && !wc.calledPasses('normal', 0.1) && !wc.calledPasses('high', undefined));
+    assert.ok(!wl.calledOn('Hey Maya.', '') && !wl.calledOn('Maya temple is old.', 'temple is old.') && wl.calledOn('Hey Maya, stop.', 'stop.'), 'a hum heard as her name brings no request');
+    for (const text of ['A Maya temple is very old.', 'A mayor. Open the gate.', 'The Maya built cities.']) {
+      const no = await spot([[400, false], [900, true], [800, false]], [text]);
+      assert.strictEqual(no.woke.length, 0, `"${text}" does not wake her`);
+    }
+  }
+  {
+    // The name swallowed: heard again, with a request last in the prompt. Once, and only when whisper was unsure of its first word.
+    const asked = [];
+    const swallow = (p, then) => async (_pcm, promptText) => {
+      asked.push(promptText);
+      return asked.length === 1 ? { text: 'Open the text editor.', words: [{ word: 'Open', p }, { word: 'the', p: 0.9 }, { word: 'text', p: 0.9 }, { word: 'editor', p: 0.9 }] } : { text: then, words: then.match(/\w+/g).map((word) => ({ word, p: 0.8 })) };
+    };
+    const r = await spot([[500, false], [900, true], [800, false]], [''], { transcribe: swallow(0.5, 'Hey Maya, open the text editor.') });
+    assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Maya, open the text editor.']);
+    assert.deepStrictEqual(asked, ['Hey Maya, open Notes. Hey Maya.', 'Hey Maya, open Notes.']);
+    asked.length = 0;
+    assert.strictEqual((await spot([[500, false], [900, true], [800, false]], [''], { transcribe: swallow(0.5, 'Open the text editor.') })).woke.length, 0);
+    assert.strictEqual(asked.length, 2);
+    asked.length = 0;
+    await spot([[500, false], [900, true], [800, false]], [''], { transcribe: swallow(0.95, 'Hey Maya, open the text editor.') });
+    assert.strictEqual(asked.length, 1, 'a sentence whisper was sure of is heard once');
+  }
+  {
     // A named agent's name wakes her too (main.js sends the request to it).
     const r = await spot([[400, false], [700, true], [800, false]], ['Hey Pilot, run the tests.'], { names: () => ['Maya', 'Pilot'] });
     assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Pilot, run the tests.']);

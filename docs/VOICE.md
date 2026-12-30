@@ -653,6 +653,22 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   whisper base.en wrote "Hey Meyer, open notes", "Myr. Scroll down" and "I told Meyer"; with "Hey Maya." it wrote her
   name in those (run on Windows with the same whisper-cli version, each stretch as `WakeSpotter` cuts it).
   "Hey Maya open Notes", "Maya open Notes" and "Maya, Maya" wake her; "I told Maya about it" and "Mayan ruins" do not.
+- **Her name misheard or swallowed** (2026-12-30). CI's "Say Hey Maya" check failed in 6 of the last 20 runs that reached it. Now
+  "A Maya, open…" counts as "Hey Maya, open…"; with a request after the name in the same breath, less sureness will do
+  (`calledPasses`: 0.15 on Normal; a hum never brings a request); and when nothing of the name was heard and whisper was unsure of
+  its first word, it hears the stretch once more with a request last in its prompt (`wakePromptAgain`), as "Hey Maya." there made it
+  leave the same words out of what it wrote. Piper voices, whisper base.en, each clip through `WakeSpotter`:
+
+  | Clips | Woke before | Woke now |
+  |---|---|---|
+  | "Hey Maya" and a request, 120 voices | 110 | **120** |
+  | "Hey Maya." alone, 40 voices | 40 | 40 |
+  | The voice CI uses, 60 clips | 53 | **60** |
+  | 72 other voices, heard after the change was made | 71 | **72** |
+  | Not her: 120 lines much like it ("Hey Mia", "Pay Maya back") | 19 | 20 |
+  | Not her: 72 other lines and 60 real people reading | 4 | 4 |
+
+  The second hearing ran for 47 of these 484 clips. Still open: "Hey Mia", "Hey Mike", "Pay Maya back" and "My uh, my…" wake her.
 - **What happens then.** The same `wake` event Windows' helper sends, and main.js does the same with it (the
   Sensitivity, then listening as for a click). With words after the name, the request is heard from the start of
   that stretch (`WhisperListener` keeps the last 8 s of sound), so "Maya, open Notes" is not said twice: whisper hears

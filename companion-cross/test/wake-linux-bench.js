@@ -50,7 +50,7 @@ async function hear(pcm, { bin, model, prompt = wakeLinux.wakePrompt }) {
     // main.js voiceEvent 'wake': past the chosen sensitivity (Normal), the request is heard at once.
     if (e.kind === 'wake' && !l.active) {
       const m = wake.matchWakeAny(e.heard, [NAME], true);
-      e.passes = !!m && (m.bare ? wakeControls.barePasses('normal', e.confidence, 'whisper') : wakeControls.wakePasses('normal', e.confidence, 'whisper'));
+      e.passes = !!m && ((e.called && wakeControls.calledPasses('normal', e.confidence)) || (m.bare ? wakeControls.barePasses('normal', e.confidence, 'whisper') : wakeControls.wakePasses('normal', e.confidence, 'whisper')));
       if (e.passes) l.start(false);
     }
   }, {

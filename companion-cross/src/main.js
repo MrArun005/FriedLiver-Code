@@ -1724,9 +1724,9 @@ function voiceEvent(e) {
         const heard = wake.matchWakeAny(e.heard, wakeNames(), wakeBareNow());
         // Linux's confidence is whisper's (wake-linux.js), measured against its own thresholds (wake-controls.js).
         const engine = LINUX_VOICE ? 'whisper' : 'system';
-        const passes = heard && (heard.bare
+        const passes = heard && ((e.called && wakeControls.calledPasses(settings.wakeSensitivity, e.confidence)) || (heard.bare
           ? wakeControls.barePasses(settings.wakeSensitivity, e.confidence, engine)
-          : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence, engine));
+          : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence, engine)));
         if (!id && passes) {
           wakeFront = e.front || '';
           setTimeout(() => { wakeFront = ''; }, 3000);

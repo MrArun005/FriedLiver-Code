@@ -25,6 +25,14 @@ function sensitivity(stored) {
  */
 const WHISPER_THRESHOLDS = { low: 0.6, normal: 0.5, high: 0 };
 const WHISPER_BARE_THRESHOLDS = { low: 0.75, normal: 0.55, high: 0.35 };
+/**
+ * With a request after the name in the same breath ("Hey Maya, open Notes."), less will do: whisper wrote her name at 0.19 to
+ * 0.69 for one voice saying just that. A hum or a cough is never heard with a request.
+ */
+const WHISPER_CALLED_THRESHOLDS = { low: 0.4, normal: 0.15, high: 0 };
+function calledPasses(stored, confidence) {
+  return typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= WHISPER_CALLED_THRESHOLDS[sensitivity(stored)];
+}
 /** Which recognizer's numbers: 'whisper' (Linux) or anything else (Windows' System.Speech). */
 const table = (engine, system, whisperOwn) => (engine === 'whisper' ? whisperOwn : system);
 
@@ -64,4 +72,4 @@ function trayWords(state, phrase) {
 
 const TITLES = { low: 'Low (fewer false wakes)', normal: 'Normal', high: 'High (wakes most readily)' };
 
-module.exports = { THRESHOLDS, BARE_THRESHOLDS, WHISPER_THRESHOLDS, WHISPER_BARE_THRESHOLDS, SENSITIVITIES, TITLES, MUTE_SHORTCUT, sensitivity, wakePasses, barePasses, indicator, trayWords };
+module.exports = { THRESHOLDS, BARE_THRESHOLDS, WHISPER_THRESHOLDS, WHISPER_BARE_THRESHOLDS, SENSITIVITIES, TITLES, MUTE_SHORTCUT, sensitivity, wakePasses, barePasses, calledPasses, indicator, trayWords };
