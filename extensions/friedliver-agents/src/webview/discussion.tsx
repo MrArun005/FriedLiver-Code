@@ -2,8 +2,8 @@
 // board, B's stance meter, both (board first), or C's threaded timeline while it runs; once it ends,
 // every layout shows the same conclusion (C's), the meter layouts keep the meter under its headline
 // and the board layouts keep the board folded. Drawn only with the design system's components.
-import { Fragment, type ComponentChildren } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { Fragment, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { agentOf, discussMeta, speakerOf, type DiscussionItem, type Speaker } from '../shared/discuss';
 import { discussSections, discussView, meterOf, pointPlaceholder, type DiscussSection, type DiscussView, type Outcome, type RoundView, type TurnView } from '../shared/discussView';
 import type { ChatView } from '../shared/model';
@@ -20,7 +20,7 @@ export function DiscussionCard({ item: d, chat }: { item: DiscussionItem; chat: 
   // A's round picker, shared by the board while it runs and the folded board after.
   const [picked, pick] = useState<number | undefined>(undefined);
   const shown = Math.max(1, Math.min(picked ?? (running ? d.round : v.rounds.length), v.rounds.length));
-  const part = (s: DiscussSection): ComponentChildren => {
+  const part = (s: DiscussSection): ReactNode => {
     switch (s) {
       case 'bar':
         return <RoundBar ctx={ctx} round={shown} pick={pick} />;
@@ -46,7 +46,7 @@ export function DiscussionCard({ item: d, chat }: { item: DiscussionItem; chat: 
         return <Actions d={d} v={v} />;
       case 'board-folded':
         return (
-          <details class="fl-discuss__fold">
+          <details className="fl-discuss__fold">
             <summary>
               <Icon name="forward" size={12} />
               Board · round {shown}
@@ -60,7 +60,7 @@ export function DiscussionCard({ item: d, chat }: { item: DiscussionItem; chat: 
     }
   };
   return (
-    <Card class="msg-card fl-discuss" label={`Discussion: ${d.question}`} data-layout={layout} data-state={running ? 'running' : 'done'} data-enter={running ? '' : undefined} data-muted={d.continued ? '' : undefined}>
+    <Card className="msg-card fl-discuss" label={`Discussion: ${d.question}`} data-layout={layout} data-state={running ? 'running' : 'done'} data-enter={running ? '' : undefined} data-muted={d.continued ? '' : undefined}>
       <Head d={d} v={v} />
       {discussSections(layout, d).map((s) => (
         <Fragment key={s}>{part(s)}</Fragment>
@@ -83,14 +83,14 @@ const pct = (c: number | undefined) => (c === undefined ? '' : `${Math.round(c *
 function Head({ d, v }: { d: DiscussionItem; v: DiscussView }) {
   const context = [...v.context, ...(v.open ? ['open question'] : [])];
   return (
-    <header class="fl-discuss__head">
+    <header className="fl-discuss__head">
       <Icon name="discuss" />
-      <div class="fl-discuss__q">
-        <div class="fl-discuss__title" title={d.question}>
+      <div className="fl-discuss__q">
+        <div className="fl-discuss__title" title={d.question}>
           {v.title}
         </div>
         {context.length > 0 && (
-          <div class="fl-discuss__context">
+          <div className="fl-discuss__context">
             {context.map((c, i) => (
               <Fragment key={i}>
                 {i > 0 && ' · '}
@@ -100,7 +100,7 @@ function Head({ d, v }: { d: DiscussionItem; v: DiscussView }) {
           </div>
         )}
       </div>
-      <span class="fl-discuss__meta" aria-live="polite">
+      <span className="fl-discuss__meta" aria-live="polite">
         {d.state !== 'done' && d.speaking && <Dot state="working" />}
         {discussMeta(d)}
       </span>
@@ -117,7 +117,7 @@ function AddPoint({ d }: { d: DiscussionItem }) {
     setText('');
   };
   return (
-    <div class="fl-discuss__add">
+    <div className="fl-discuss__add">
       {d.state === 'running' ? (
         <Input
           size="sm"
@@ -126,14 +126,14 @@ function AddPoint({ d }: { d: DiscussionItem }) {
           aria-label={pointPlaceholder(d)}
           onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.isComposing) {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault();
               add();
             }
           }}
         />
       ) : (
-        <span class="fl-discuss__hint">Summing up. Nothing more goes in now.</span>
+        <span className="fl-discuss__hint">Summing up. Nothing more goes in now.</span>
       )}
       <Button variant="quiet-danger" size="sm" icon="stop" onClick={() => send({ type: 'discussion', id: d.id, act: 'stop' })}>
         Stop
@@ -145,7 +145,7 @@ function AddPoint({ d }: { d: DiscussionItem }) {
 /** C's quote link: whose words a turn answers (`name`: theirs). Pressing it shows that turn. */
 function Quote({ re, name, prefix, onPress }: { re: NonNullable<TurnView['re']>; name: string; prefix?: string; onPress?: () => void }) {
   return (
-    <Button variant="text" class="fl-discuss__quote" onClick={onPress} title={`Show ${name}'s turn`}>
+    <Button variant="text" className="fl-discuss__quote" onClick={onPress} title={`Show ${name}'s turn`}>
       <Icon name="reply" size={12} />
       <span>
         {prefix}
@@ -189,7 +189,7 @@ function RoundBar({ ctx: { d, v }, round, pick }: { ctx: Ctx; round: number; pic
   const count = running ? d.maxRounds : v.rounds.length;
   if (count < 1) return null;
   return (
-    <div class="fl-discuss__bar">
+    <div className="fl-discuss__bar">
       <Segmented
         label="Round"
         value={String(round)}
@@ -205,7 +205,7 @@ function RoundBar({ ctx: { d, v }, round, pick }: { ctx: Ctx; round: number; pic
           ),
         }))}
       />
-      <span class="fl-discuss__hint">{v.open ? 'Open question: the columns are the positions as they emerged.' : 'Each column is an option; an agent sits under the one it holds.'}</span>
+      <span className="fl-discuss__hint">{v.open ? 'Open question: the columns are the positions as they emerged.' : 'Each column is an option; an agent sits under the one it holds.'}</span>
     </div>
   );
 }
@@ -216,7 +216,7 @@ function Points({ d, round }: { d: DiscussionItem; round: number }) {
   return (
     <>
       {[...said, ...waiting].map((p, i) => (
-        <div key={i} class="fl-discuss__you">
+        <div key={i} className="fl-discuss__you">
           <Icon name="user" />
           <span>
             <b>You</b>, before {p.when}: {p.text}
@@ -230,33 +230,33 @@ function Points({ d, round }: { d: DiscussionItem; round: number }) {
 function Board({ ctx, round, onQuote }: { ctx: Ctx; round: number; onQuote(r: number): void }) {
   const { d, v } = ctx;
   const r = v.rounds[round - 1];
-  if (!v.positions.length || !r) return <span class="fl-discuss__hint">No positions yet: the first turns are still being written.</span>;
+  if (!v.positions.length || !r) return <span className="fl-discuss__hint">No positions yet: the first turns are still being written.</span>;
   const live = d.state !== 'done' && round === d.round;
   const waiting = v.agents.filter((a) => r.holds[a] === undefined && !(live && v.speaking === a));
   return (
     <>
-      <div class="fl-discuss__board" style={{ '--cols': String(v.positions.length) }}>
+      <div className="fl-discuss__board" style={{ '--cols': String(v.positions.length) }}>
         {v.positions.map((name, i) => {
           const mine = v.agents.filter((a) => r.holds[a] === i);
           return (
-            <section key={name} class="fl-discuss__col" data-empty={mine.length ? undefined : ''} aria-label={`${name}: ${mine.length} of ${v.agents.length}`}>
-              <header class="fl-discuss__col-head">
-                <span class="fl-discuss__col-name">{name}</span>
-                <span class="fl-discuss__stack">
+            <section key={name} className="fl-discuss__col" data-empty={mine.length ? undefined : ''} aria-label={`${name}: ${mine.length} of ${v.agents.length}`}>
+              <header className="fl-discuss__col-head">
+                <span className="fl-discuss__col-name">{name}</span>
+                <span className="fl-discuss__stack">
                   {mine.map((a) => (
                     <Avatar key={a} agent={agentOf(a)} size="sm" mark />
                   ))}
                 </span>
-                <span class="fl-discuss__count">
+                <span className="fl-discuss__count">
                   {mine.length} of {v.agents.length}
                 </span>
               </header>
-              {mine.length ? mine.map((a) => <Tile key={a} ctx={ctx} agent={a} round={round} live={live} onQuote={onQuote} />) : <div class="fl-discuss__empty">{nobody(v, i, round)}</div>}
+              {mine.length ? mine.map((a) => <Tile key={a} ctx={ctx} agent={a} round={round} live={live} onQuote={onQuote} />) : <div className="fl-discuss__empty">{nobody(v, i, round)}</div>}
             </section>
           );
         })}
       </div>
-      {waiting.length > 0 && <span class="fl-discuss__hint">No position yet: {waiting.map(v.name).join(', ')}</span>}
+      {waiting.length > 0 && <span className="fl-discuss__hint">No position yet: {waiting.map(v.name).join(', ')}</span>}
     </>
   );
 }
@@ -285,27 +285,27 @@ function Tile({ ctx: { d, v, chat }, agent, round, live, onQuote }: { ctx: Ctx; 
   const conf = !speaking && !moved && t.round === round && before !== undefined && now !== undefined && before !== now ? `${pct(before)}→${pct(now)}` : pct(now);
   const target = answered(v, t);
   return (
-    <article class="fl-discuss__tile" id={`${d.id}-turn-${t.n}`} tabIndex={-1} data-speaking={speaking ? '' : undefined}>
-      <div class="fl-discuss__tile-head">
+    <article className="fl-discuss__tile" id={`${d.id}-turn-${t.n}`} tabIndex={-1} data-speaking={speaking ? '' : undefined}>
+      <div className="fl-discuss__tile-head">
         <Avatar agent={agentOf(agent)} mark />
         <b>{v.name(agent)}</b>
         {speaking && (
-          <span class="fl-discuss__speaking">
+          <span className="fl-discuss__speaking">
             <Dot state="working" />
             speaking
           </span>
         )}
         {moved && <Pill icon="send">moved here in round {round}</Pill>}
-        <span class="fl-discuss__conf">{conf}</span>
+        <span className="fl-discuss__conf">{conf}</span>
       </div>
-      <div class="fl-discuss__claim">{speaking ? <span class="fl-discuss__hint">Writing its round {d.round} turn…</span> : <Inline text={t.claim} />}</div>
+      <div className="fl-discuss__claim">{speaking ? <span className="fl-discuss__hint">Writing its round {d.round} turn…</span> : <Inline text={t.claim} />}</div>
       {open && !speaking && (
-        <div class="fl-discuss__body">
+        <div className="fl-discuss__body">
           <Markdown text={t.body} chatId={chat.id} cwd={chat.cwd} />
         </div>
       )}
       {!speaking && (
-        <div class="fl-discuss__sub">
+        <div className="fl-discuss__sub">
           {t.re && (
             <Quote
               re={t.re}
@@ -336,10 +336,10 @@ function Meter({ v, round, compact }: { v: DiscussView; round: number; compact?:
   const m = meterOf(v, round);
   const said = m.lanes.map((l) => `${v.name(l.agent)}: ${l.side !== undefined ? v.positions[l.side] : 'no position'}${l.label && !l.speaking ? `, ${l.label}` : ''}`).join('; ');
   return (
-    <div class="fl-discuss__meter" data-compact={compact ? '' : undefined} role="img" aria-label={`Where each agent stands. ${said}`}>
-      <div class="fl-discuss__axis">
-        <span class="fl-discuss__axis-h">Where each agent stands</span>
-        <div class="fl-discuss__ends">
+    <div className="fl-discuss__meter" data-compact={compact ? '' : undefined} role="img" aria-label={`Where each agent stands. ${said}`}>
+      <div className="fl-discuss__axis">
+        <span className="fl-discuss__axis-h">Where each agent stands</span>
+        <div className="fl-discuss__ends">
           <b>
             <Icon name="arrowLeft" />
             {m.ends[0]}
@@ -354,19 +354,19 @@ function Meter({ v, round, compact }: { v: DiscussView; round: number; compact?:
       </div>
       {m.lanes.map((l) => {
         return (
-          <div key={l.agent} class="fl-discuss__lane">
-            <div class="fl-discuss__who" title={v.name(l.agent)}>
+          <div key={l.agent} className="fl-discuss__lane">
+            <div className="fl-discuss__who" title={v.name(l.agent)}>
               <Avatar agent={agentOf(l.agent)} mark />
-              <span class="fl-discuss__name">{v.name(l.agent)}</span>
+              <span className="fl-discuss__name">{v.name(l.agent)}</span>
             </div>
-            <div class="fl-discuss__track">
-              <i class="fl-discuss__mid" />
+            <div className="fl-discuss__track">
+              <i className="fl-discuss__mid" />
               {/* v2 (§2.30): one puck per agent, no trail or ghosts; the round history lives in Rounds. */}
-              <span class="fl-discuss__marker" style={{ '--x': `${l.x}%` }} data-speaking={l.speaking ? '' : undefined}>
+              <span className="fl-discuss__marker" style={{ '--x': `${l.x}%` }} data-speaking={l.speaking ? '' : undefined}>
                 <Avatar agent={agentOf(l.agent)} size="marker" mark working={l.speaking} />
               </span>
             </div>
-            <span class="fl-discuss__val" data-speaking={l.speaking ? '' : undefined}>
+            <span className="fl-discuss__val" data-speaking={l.speaking ? '' : undefined}>
               {l.label}
             </span>
           </div>
@@ -378,14 +378,14 @@ function Meter({ v, round, compact }: { v: DiscussView; round: number; compact?:
 
 function Steps({ d }: { d: DiscussionItem }) {
   return (
-    <div class="fl-discuss__steps">
+    <div className="fl-discuss__steps">
       {Array.from({ length: d.maxRounds }, (_, i) => {
         const r = i + 1;
         const st = r < d.round || d.state === 'summarizing' ? 'done' : r === d.round ? 'working' : 'idle';
         return (
           <Fragment key={r}>
-            {r > 1 && <i class="fl-discuss__link" />}
-            <span class="fl-discuss__step" data-st={st}>
+            {r > 1 && <i className="fl-discuss__link" />}
+            <span className="fl-discuss__step" data-st={st}>
               <Dot state={st} still={st !== 'working'} />
               Round {r}
             </span>
@@ -399,14 +399,14 @@ function Steps({ d }: { d: DiscussionItem }) {
 function Rows({ ctx }: { ctx: Ctx }) {
   const { d, v } = ctx;
   return (
-    <div class="fl-discuss__rows">
+    <div className="fl-discuss__rows">
       {v.rounds.map((r) =>
         r.round < d.round ? (
-          <details key={r.round} class="fl-discuss__group">
+          <details key={r.round} className="fl-discuss__group">
             <summary>
               <Icon name="forward" size={12} />
               Round {r.round} · {r.turns.length} turn{r.turns.length === 1 ? '' : 's'} ·
-              <span class="fl-discuss__stack">
+              <span className="fl-discuss__stack">
                 {r.turns.map((t) => (
                   <Avatar key={t.n} agent={agentOf(t.agent)} size="sm" mark />
                 ))}
@@ -421,7 +421,7 @@ function Rows({ ctx }: { ctx: Ctx }) {
           </details>
         ) : (
           <Fragment key={r.round}>
-            <div class="fl-discuss__group" data-open="">
+            <div className="fl-discuss__group" data-open="">
               <Icon name="chevronDown" size={12} />
               Round {r.round}
             </div>
@@ -443,40 +443,40 @@ function Rows({ ctx }: { ctx: Ctx }) {
 }
 
 const YouRow = ({ text, queued }: { text: string; queued?: string }) => (
-  <div class="fl-discuss__row" data-you="">
+  <div className="fl-discuss__row" data-you="">
     <Icon name="user" />
     <b>You</b>
     {queued && <Pill>{queued}</Pill>}
-    <span class="fl-discuss__row-text">{text}</span>
+    <span className="fl-discuss__row-text">{text}</span>
   </div>
 );
 
 const SpeakingRow = ({ agent, name }: { agent: Speaker; name: string }) => (
-  <div class="fl-discuss__row" data-speaking="">
+  <div className="fl-discuss__row" data-speaking="">
     <Avatar agent={agentOf(agent)} size="sm" mark />
     <b>{name}</b>
     <Pill tone="working" dot>
       speaking
     </Pill>
-    <span class="fl-discuss__row-text fl-discuss__hint">Writing its turn…</span>
+    <span className="fl-discuss__row-text fl-discuss__hint">Writing its turn…</span>
   </div>
 );
 
 function Row({ ctx: { d, v, chat }, t }: { ctx: Ctx; t: TurnView }) {
   const stance = stanceLabel(v, t.side, t.confidence);
   return (
-    <details class="fl-discuss__row-wrap" id={`${d.id}-turn-${t.n}`} tabIndex={-1}>
-      <summary class="fl-discuss__row">
+    <details className="fl-discuss__row-wrap" id={`${d.id}-turn-${t.n}`} tabIndex={-1}>
+      <summary className="fl-discuss__row">
         <Avatar agent={agentOf(t.agent)} size="sm" mark />
         <b>{v.name(t.agent)}</b>
         {t.failed ? <Pill tone="failed">couldn’t answer</Pill> : stance && <Pill>{stance}</Pill>}
-        <span class="fl-discuss__row-text">
-          {t.re && <span class="fl-discuss__re">re {v.name(t.re.agent)}: </span>}
+        <span className="fl-discuss__row-text">
+          {t.re && <span className="fl-discuss__re">re {v.name(t.re.agent)}: </span>}
           <Inline text={t.claim} />
         </span>
         <Icon name="forward" size={12} />
       </summary>
-      <div class="fl-discuss__body">{t.failed ? t.body : <Markdown text={t.body} chatId={chat.id} cwd={chat.cwd} />}</div>
+      <div className="fl-discuss__body">{t.failed ? t.body : <Markdown text={t.body} chatId={chat.id} cwd={chat.cwd} />}</div>
     </details>
   );
 }
@@ -484,7 +484,7 @@ function Row({ ctx: { d, v, chat }, t }: { ctx: Ctx; t: TurnView }) {
 // ---- C · Threaded timeline ----
 
 const YouLine = ({ text, when }: { text: string; when: string }) => (
-  <div class="fl-discuss__you" data-plain="">
+  <div className="fl-discuss__you" data-plain="">
     <Icon name="user" />
     <span>
       <b>You</b> added a point before {when}: {text}
@@ -495,7 +495,7 @@ const YouLine = ({ text, when }: { text: string; when: string }) => (
 function Thread({ ctx }: { ctx: Ctx }) {
   const { d, v } = ctx;
   return (
-    <div class="fl-discuss__thread">
+    <div className="fl-discuss__thread">
       {v.rounds.map((r) =>
         r.round < d.round ? (
           <RoundFold key={r.round} ctx={ctx} r={r} />
@@ -504,11 +504,11 @@ function Thread({ ctx }: { ctx: Ctx }) {
             {pointsBefore(d, r.round).map((p, i) => (
               <YouLine key={i} text={p} when={`round ${r.round}`} />
             ))}
-            <div class="fl-discuss__round" data-open="">
+            <div className="fl-discuss__round" data-open="">
               <Icon name="chevronDown" size={12} />
               <b>Round {r.round}</b>
-              <span class="fl-discuss__round-label">{r.round === 1 ? 'Opening positions' : 'Replies'}</span>
-              {tagOf(r, v.name) && <span class="fl-discuss__tag">{tagOf(r, v.name)}</span>}
+              <span className="fl-discuss__round-label">{r.round === 1 ? 'Opening positions' : 'Replies'}</span>
+              {tagOf(r, v.name) && <span className="fl-discuss__tag">{tagOf(r, v.name)}</span>}
             </div>
             {r.turns.map((t) => (
               <TurnCard key={t.n} ctx={ctx} t={t} />
@@ -521,10 +521,10 @@ function Thread({ ctx }: { ctx: Ctx }) {
         <YouLine key={`q${i}`} text={p} when={queuedFor(d)} />
       ))}
       {d.state === 'running' && d.round < d.maxRounds && (
-        <div class="fl-discuss__round" data-next="">
+        <div className="fl-discuss__round" data-next="">
           <Icon name="forward" size={12} />
           <b>Round {d.round + 1}</b>
-          <span class="fl-discuss__round-label">
+          <span className="fl-discuss__round-label">
             {d.round + 1 === d.maxRounds ? 'Last round' : 'Next'} · {v.agents.map(v.name).join(', ')}
           </span>
         </div>
@@ -543,30 +543,30 @@ function TurnCard({ ctx: { d, v, chat }, t }: { ctx: Ctx; t: TurnView }) {
   const stance = stanceLabel(v, t.side, t.confidence);
   const more = t.body.trim() !== t.claim.trim();
   return (
-    <article class="fl-discuss__turn" id={`${d.id}-turn-${t.n}`} tabIndex={-1}>
-      <span class="fl-discuss__node">
+    <article className="fl-discuss__turn" id={`${d.id}-turn-${t.n}`} tabIndex={-1}>
+      <span className="fl-discuss__node">
         <Avatar agent={agentOf(t.agent)} mark />
       </span>
-      <div class="fl-discuss__turn-card">
-        <div class="fl-discuss__turn-head">
+      <div className="fl-discuss__turn-card">
+        <div className="fl-discuss__turn-head">
           <b>{v.name(t.agent)}</b>
           {t.failed ? <Pill tone="failed">couldn’t answer</Pill> : stance && <Pill>{stance}</Pill>}
         </div>
         {t.re && <Quote re={t.re} name={v.name(t.re.agent)} onPress={target && (() => reveal(d, target.n))} />}
-        <p class="fl-discuss__claim" data-strong="">
+        <p className="fl-discuss__claim" data-strong="">
           <Inline text={t.claim} />
         </p>
         {more &&
           (open ? (
-            <div class="fl-discuss__body">
+            <div className="fl-discuss__body">
               {t.failed ? t.body : <Markdown text={t.body} chatId={chat.id} cwd={chat.cwd} />}
               <Button variant="link" muted onClick={() => setOpen(false)} aria-expanded>
                 Less
               </Button>
             </div>
           ) : (
-            <p class="fl-discuss__more">
-              <span class="fl-discuss__more-text">{t.body.replace(/[#*_>`]/g, '')}</span>
+            <p className="fl-discuss__more">
+              <span className="fl-discuss__more-text">{t.body.replace(/[#*_>`]/g, '')}</span>
               <Button variant="link" muted onClick={() => setOpen(true)} aria-expanded={false}>
                 More
               </Button>
@@ -578,18 +578,18 @@ function TurnCard({ ctx: { d, v, chat }, t }: { ctx: Ctx; t: TurnView }) {
 }
 
 const SpeakingCard = ({ agent, name }: { agent: Speaker; name: string }) => (
-  <article class="fl-discuss__turn" data-speaking="">
-    <span class="fl-discuss__node">
+  <article className="fl-discuss__turn" data-speaking="">
+    <span className="fl-discuss__node">
       <Avatar agent={agentOf(agent)} mark />
     </span>
-    <div class="fl-discuss__turn-card">
-      <div class="fl-discuss__turn-head">
+    <div className="fl-discuss__turn-card">
+      <div className="fl-discuss__turn-head">
         <b>{name}</b>
         <Pill tone="working" dot>
           speaking
         </Pill>
       </div>
-      <p class="fl-discuss__claim fl-discuss__hint">Writing its turn…</p>
+      <p className="fl-discuss__claim fl-discuss__hint">Writing its turn…</p>
     </div>
   </article>
 );
@@ -599,24 +599,24 @@ function RoundFold({ ctx, r }: { ctx: Ctx; r: RoundView }) {
   const { d, v } = ctx;
   const tag = tagOf(r, v.name);
   return (
-    <details class="fl-discuss__round-fold">
-      <summary class="fl-discuss__round">
+    <details className="fl-discuss__round-fold">
+      <summary className="fl-discuss__round">
         <Icon name="forward" size={12} />
         <b>Round {r.round}</b>
-        <span class="fl-discuss__round-label">{r.label}</span>
-        <span class="fl-discuss__chips">
+        <span className="fl-discuss__round-label">{r.label}</span>
+        <span className="fl-discuss__chips">
           {r.turns
             .filter((t) => !t.failed)
             .map((t) => (
-              <span key={t.n} class="fl-discuss__chip">
+              <span key={t.n} className="fl-discuss__chip">
                 <Avatar agent={agentOf(t.agent)} size="sm" mark />
                 {[t.side !== undefined ? v.positions[t.side] : '', pct(t.confidence)].filter(Boolean).join(' ') || 'no stance'}
               </span>
             ))}
         </span>
-        <span class="fl-discuss__tag">{tag}</span>
+        <span className="fl-discuss__tag">{tag}</span>
       </summary>
-      <div class="fl-discuss__thread">
+      <div className="fl-discuss__thread">
         {pointsBefore(d, r.round).map((p, i) => (
           <YouLine key={i} text={p} when={`round ${r.round}`} />
         ))}
@@ -632,15 +632,15 @@ function RoundFold({ ctx, r }: { ctx: Ctx; r: RoundView }) {
 
 function OutcomeHead({ o }: { o: Outcome }) {
   return (
-    <div class="fl-discuss__hero">
-      <div class="fl-discuss__hero-title">
+    <div className="fl-discuss__hero">
+      <div className="fl-discuss__hero-title">
         <Icon name={o.kind === 'agreed' ? 'check' : o.kind === 'split' ? 'split' : 'info'} />
         {o.headline}
       </div>
-      {o.dispute && <p class="fl-discuss__hero-sub">{o.dispute}</p>}
+      {o.dispute && <p className="fl-discuss__hero-sub">{o.dispute}</p>}
       {o.who && (
-        <p class="fl-discuss__hero-sub">
-          <span class="fl-discuss__stack">
+        <p className="fl-discuss__hero-sub">
+          <span className="fl-discuss__stack">
             {o.whoAgents?.map((a) => (
               <Avatar key={a} agent={agentOf(a)} size="sm" mark />
             ))}
@@ -654,19 +654,19 @@ function OutcomeHead({ o }: { o: Outcome }) {
 
 function Sides({ o, name }: { o: Outcome; name(s: Speaker): string }) {
   return (
-    <div class="fl-discuss__sides" data-n={String(o.sides.length)}>
+    <div className="fl-discuss__sides" data-n={String(o.sides.length)}>
       {o.sides.map((s, i) => (
         <Fragment key={s.position}>
-          {i > 0 && o.sides.length === 2 && <span class="fl-discuss__vs">vs</span>}
-          <section class="fl-discuss__side" aria-label={s.position}>
-            <div class="fl-discuss__side-head">
-              <span class="fl-discuss__stack">
+          {i > 0 && o.sides.length === 2 && <span className="fl-discuss__vs">vs</span>}
+          <section className="fl-discuss__side" aria-label={s.position}>
+            <div className="fl-discuss__side-head">
+              <span className="fl-discuss__stack">
                 {s.agents.map((a) => (
                   <Avatar key={a} agent={agentOf(a)} size="sm" mark />
                 ))}
               </span>
               <b>{s.position}</b>
-              <span class="fl-discuss__side-who">{s.agents.map(name).join(' and ')}</span>
+              <span className="fl-discuss__side-who">{s.agents.map(name).join(' and ')}</span>
             </div>
             <p>
               <Inline text={s.why} />
@@ -683,8 +683,8 @@ function Conclusion({ d, o }: { d: DiscussionItem; o: Outcome }) {
   if (!c) return null;
   return (
     <>
-      <section class="fl-discuss__section" aria-label={o.agreedLabel}>
-        <div class="fl-discuss__label">
+      <section className="fl-discuss__section" aria-label={o.agreedLabel}>
+        <div className="fl-discuss__label">
           <Icon name="check" />
           {o.agreedLabel}
         </div>
@@ -697,12 +697,12 @@ function Conclusion({ d, o }: { d: DiscussionItem; o: Outcome }) {
             ))}
           </ul>
         ) : (
-          <span class="fl-discuss__hint">Nothing everyone agreed on.</span>
+          <span className="fl-discuss__hint">Nothing everyone agreed on.</span>
         )}
       </section>
       {c.disagreed.length > 1 && (
-        <section class="fl-discuss__section" aria-label="Also still open">
-          <div class="fl-discuss__label">
+        <section className="fl-discuss__section" aria-label="Also still open">
+          <div className="fl-discuss__label">
             <Icon name="split" />
             Also still open
           </div>
@@ -713,12 +713,12 @@ function Conclusion({ d, o }: { d: DiscussionItem; o: Outcome }) {
           </ul>
         </section>
       )}
-      <section class="fl-discuss__section" aria-label="Recommended next step">
-        <div class="fl-discuss__label">
+      <section className="fl-discuss__section" aria-label="Recommended next step">
+        <div className="fl-discuss__label">
           <Icon name="send" />
           Recommended next step
         </div>
-        <p class="fl-discuss__next">
+        <p className="fl-discuss__next">
           <Inline text={c.next} />
         </p>
       </section>
@@ -730,8 +730,8 @@ function Actions({ d, v }: { d: DiscussionItem; v: DiscussView }) {
   if (d.continued) return null;
   const carry = (agent: Speaker) => send({ type: 'discussion', id: d.id, act: 'carry', agent });
   return (
-    <div class="fl-discuss__actions">
-      {d.conclusion?.by === 'friedliver' && <span class="fl-discuss__hint">Summed up by FriedLiver</span>}
+    <div className="fl-discuss__actions">
+      {d.conclusion?.by === 'friedliver' && <span className="fl-discuss__hint">Summed up by FriedLiver</span>}
       <Button size="sm" icon="ask" onClick={() => send({ type: 'discussion', id: d.id, act: 'continue' })}>
         Continue discussing
       </Button>
@@ -748,7 +748,7 @@ function Actions({ d, v }: { d: DiscussionItem; v: DiscussView }) {
 
 function History({ ctx }: { ctx: Ctx }) {
   return (
-    <div class="fl-discuss__history" role="group" aria-label="Rounds">
+    <div className="fl-discuss__history" role="group" aria-label="Rounds">
       {ctx.v.rounds.map((r) => (
         <RoundFold key={r.round} ctx={ctx} r={r} />
       ))}

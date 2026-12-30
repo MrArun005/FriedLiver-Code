@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import { TEXT_DEFAULT, defaultTextSize, textSizeKey } from '../shared/textSize';
 import { usePersisted } from './common';
 
@@ -42,7 +42,7 @@ export function TextSize() {
     return () => clearTimeout(t);
   }, [shown]);
   return shown ? (
-    <div class="text-size-toast" role="status">
+    <div className="text-size-toast" role="status">
       Text {px}px
     </div>
   ) : null;

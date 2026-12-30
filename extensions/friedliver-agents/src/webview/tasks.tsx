@@ -1,5 +1,6 @@
-import { Fragment, render } from 'preact';
-import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { memo, Fragment } from 'react';
+import { createRoot } from 'react-dom/client';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   agentFace,
   age,
@@ -46,7 +47,7 @@ import {
 import type { ClaudeSession, TaskChoices } from '../shared/messages';
 import { Avatar, BrandMark, Button, Count, FilterPill, IconButton, MenuItem, MenuSep, Pill, Row as UiRow } from './ui';
 import { APPROVAL_HINTS, APPROVAL_LEVELS, APPROVAL_NAMES, formatTokens, reportedMode, totalSaved, usageTotalLines, usageTotals, type AgentDefaults, type ApprovalLevel } from '../shared/session';
-import { DOT_LABEL, Dot, Glyph, Icon, Kbd, LiveState, Popover, SignInMark, isTyping, memo, radioKeys, scrollBehavior, send, useHost, useNow, usePersisted, useRoster, useSettledOrder } from './common';
+import { DOT_LABEL, Dot, Glyph, Icon, Kbd, LiveState, Popover, SignInMark, isTyping, radioKeys, scrollBehavior, send, useHost, useNow, usePersisted, useRoster, useSettledOrder } from './common';
 import { AskMenu, HandoffMenu, HandoffTargets, PipeMenu, PipeTargets } from './connect';
 import { AutoBadge, ModeBadge, TaskOptions, decisionId } from './controls';
 import { ApprovalCard } from './approval';
@@ -96,11 +97,11 @@ function SubCards({ label, subs, onOpen }: { label: string; subs: Subagent[]; on
   // Running and failed ones show; the done ones fold into one row until opened.
   const { live, done } = foldSubs(subs);
   return (
-    <ul class="sub-cards" aria-label={label}>
+    <ul className="sub-cards" aria-label={label}>
       {(open ? [...live, ...done] : live).map((s) => (
         <li key={s.id}>
           <UiRow
-            class={onOpen ? 'sub-card' : 'sub-card static'}
+            className={onOpen ? 'sub-card' : 'sub-card static'}
             title={onOpen ? s.title : [s.title, s.note, s.about, s.last && `Last step: ${s.last}`].filter(Boolean).join('\n')}
             meta={[SUB_LABEL[s.state], toolCount(s.tools)].filter(Boolean).join(' · ')}
             onPress={onOpen && (() => onOpen(s.id))}
@@ -121,7 +122,7 @@ function SubCards({ label, subs, onOpen }: { label: string; subs: Subagent[]; on
 /** "34 done · show": the folded done subagents of one chat or session. */
 function SubFold({ n, open, onToggle }: { n: number; open: boolean; onToggle(): void }) {
   return (
-    <UiRow class="sub-card sub-fold" expanded={open} label={`${n} done subagent${n === 1 ? '' : 's'}: ${open ? 'hide' : 'show'}`} onPress={onToggle}>
+    <UiRow className="sub-card sub-fold" expanded={open} label={`${n} done subagent${n === 1 ? '' : 's'}: ${open ? 'hide' : 'show'}`} onPress={onToggle}>
       {n} done · {open ? 'hide' : 'show'}
     </UiRow>
   );
@@ -136,29 +137,29 @@ function SubRows({ subs, onOpen, parent }: { subs: Subagent[]; onOpen?(id: strin
       {(open ? [...live, ...done] : live).map((sub) => (
         <tr
           key={sub.id}
-          class={`sub-row${onOpen ? '' : ' static'}`}
+          className={`sub-row${onOpen ? '' : ' static'}`}
           data-status={SUB_DOT[sub.state]}
           onClick={onOpen && ((e) => !(e.target as HTMLElement).closest('button') && onOpen(sub.id))}
         >
-          <td class="c-status">
-            <span class="cell-status" title={sub.note}>
+          <td className="c-status">
+            <span className="cell-status" title={sub.note}>
               <Dot state={SUB_DOT[sub.state]} /> {SUB_LABEL[sub.state]}
             </span>
           </td>
-          <td class="c-agent">
-            <span class="hint">subagent</span>
+          <td className="c-agent">
+            <span className="hint">subagent</span>
           </td>
-          <td class="c-task">
-            <div class="cell-title">
-              <span class="cell-title-text" title={[sub.title, sub.about, sub.last && `Last step: ${sub.last}`].filter(Boolean).join('\n')}>
+          <td className="c-task">
+            <div className="cell-title">
+              <span className="cell-title-text" title={[sub.title, sub.about, sub.last && `Last step: ${sub.last}`].filter(Boolean).join('\n')}>
                 ↳ {sub.title}
               </span>
             </div>
           </td>
-          <td class="c-activity num" />
-          <td class="c-files num">{toolCount(sub.tools)}</td>
-          <td class="c-age num" />
-          <td class="c-act">
+          <td className="c-activity num" />
+          <td className="c-files num">{toolCount(sub.tools)}</td>
+          <td className="c-age num" />
+          <td className="c-act">
             {onOpen && (
               <IconButton icon="open" label={`Show ${sub.title} in ${parent}`} muted size="sm" title="Show in chat" onClick={() => onOpen(sub.id)} />
             )}
@@ -166,18 +167,18 @@ function SubRows({ subs, onOpen, parent }: { subs: Subagent[]; onOpen?(id: strin
         </tr>
       ))}
       {done.length > 0 && (
-        <tr class="sub-row sub-fold-row">
-          <td class="c-status" />
-          <td class="c-agent" />
-          <td class="c-task">
-            <Button variant="link" class="sub-fold" aria-expanded={open} aria-label={`${done.length} done subagent${done.length === 1 ? '' : 's'} of ${parent}: ${open ? 'hide' : 'show'}`} onClick={() => setOpen(!open)}>
+        <tr className="sub-row sub-fold-row">
+          <td className="c-status" />
+          <td className="c-agent" />
+          <td className="c-task">
+            <Button variant="link" className="sub-fold" aria-expanded={open} aria-label={`${done.length} done subagent${done.length === 1 ? '' : 's'} of ${parent}: ${open ? 'hide' : 'show'}`} onClick={() => setOpen(!open)}>
               ↳ {done.length} done · {open ? 'hide' : 'show'}
             </Button>
           </td>
-          <td class="c-activity num" />
-          <td class="c-files num" />
-          <td class="c-age num" />
-          <td class="c-act" />
+          <td className="c-activity num" />
+          <td className="c-files num" />
+          <td className="c-age num" />
+          <td className="c-act" />
         </tr>
       )}
     </>
@@ -196,29 +197,29 @@ function ClaudeCard({ session: s, now }: { session: ClaudeSession; now: number }
   const col = claudeColumn(s, now);
   return (
     <>
-      <article class="fl-card task-card cc-card" data-status={col} aria-label={`Claude Code session: ${s.title}. ${DOT_LABEL[col]}`}>
-        <div class="card-top">
+      <article className="fl-card task-card cc-card" data-status={col} aria-label={`Claude Code session: ${s.title}. ${DOT_LABEL[col]}`}>
+        <div className="card-top">
           <Glyph agent="claude" />
-          <span class="fl-pill" data-tone="muted" title={OUTSIDE_TIP}>
+          <span className="fl-pill" data-tone="muted" title={OUTSIDE_TIP}>
             {s.project ? `Claude Code · ${s.project}` : 'Claude Code'}
           </span>
-          <span class="sep">·</span>
+          <span className="sep">·</span>
           <span title="Last activity">{ago(s.lastActivity, now)}</span>
         </div>
-        <h3 class="card-title">
+        <h3 className="card-title">
           <Button variant="text" title={s.title} onClick={() => openClaude(s.id)}>
             {s.title}
           </Button>
         </h3>
-        <div class="card-state">
+        <div className="card-state">
           <Dot state={col} />
-          <span class="card-state-text">{col === 'working' ? 'Working outside FriedLiver' : 'Started outside FriedLiver'}</span>
+          <span className="card-state-text">{col === 'working' ? 'Working outside FriedLiver' : 'Started outside FriedLiver'}</span>
         </div>
-        <div class="card-meta">
-          <span class="meta-item">{plural(s.messages, 'message')}</span>
+        <div className="card-meta">
+          <span className="meta-item">{plural(s.messages, 'message')}</span>
         </div>
-        <div class="card-actions">
-          <span class="spacer" />
+        <div className="card-actions">
+          <span className="spacer" />
           <Button size="sm" icon="open" title={s.chatId ? 'Open the FriedLiver chat that continues it' : openTip(col)} onClick={() => openClaude(s.id)}>
             Open in FriedLiver
           </Button>
@@ -234,28 +235,28 @@ function ClaudeRows({ session: s, now }: { session: ClaudeSession; now: number }
   const col = claudeColumn(s, now);
   return (
     <>
-      <tr data-status={col} class="cc-row" onClick={(e) => !(e.target as HTMLElement).closest('button') && openClaude(s.id)}>
-        <td class="c-status">
-          <span class="cell-status">
+      <tr data-status={col} className="cc-row" onClick={(e) => !(e.target as HTMLElement).closest('button') && openClaude(s.id)}>
+        <td className="c-status">
+          <span className="cell-status">
             <Dot state={col} /> {DOT_LABEL[col]}
           </span>
         </td>
-        <td class="c-agent">
-          <span class="fl-pill" data-tone="muted" title={OUTSIDE_TIP}>
+        <td className="c-agent">
+          <span className="fl-pill" data-tone="muted" title={OUTSIDE_TIP}>
             {s.project ? `Claude Code · ${s.project}` : 'Claude Code'}
           </span>
         </td>
-        <td class="c-task">
-          <div class="cell-title">
-            <span class="cell-title-text" title={s.title}>
+        <td className="c-task">
+          <div className="cell-title">
+            <span className="cell-title-text" title={s.title}>
               {s.title}
             </span>
           </div>
         </td>
-        <td class="c-activity num">{ago(s.lastActivity, now)}</td>
-        <td class="c-files num">{plural(s.messages, 'message')}</td>
-        <td class="c-age num" />
-        <td class="c-act">
+        <td className="c-activity num">{ago(s.lastActivity, now)}</td>
+        <td className="c-files num">{plural(s.messages, 'message')}</td>
+        <td className="c-age num" />
+        <td className="c-act">
           <IconButton icon="open" label={`Open ${s.title} in FriedLiver`} muted size="sm" title={openTip(col)} onClick={() => openClaude(s.id)} />
         </td>
       </tr>
@@ -361,35 +362,35 @@ function Manager() {
   const nav = { focusId, onFocus: setFocusId };
   return (
     <LiveState.Provider value={state}>
-      <main class="manager">
-        <header class="mgr-head">
-          <div class="mgr-title">
+      <main className="manager">
+        <header className="mgr-head">
+          <div className="mgr-title">
             <h1>Agent Manager</h1>
-            <div class="mgr-counts" aria-label="Tasks by status">
-              <span class="count-item">
+            <div className="mgr-counts" aria-label="Tasks by status">
+              <span className="count-item">
                 <Dot state="needs-you" /> {tally.needsYou} need{tally.needsYou === 1 ? 's' : ''} you
               </span>
-              <span class="count-item">
+              <span className="count-item">
                 <Dot state="working" still={tally.working === 0} /> {tally.working} working
               </span>
               {tally.problem > 0 && (
-                <span class="count-item">
+                <span className="count-item">
                   <Dot state="error" /> {tally.problem} problem{tally.problem === 1 ? '' : 's'}
                 </span>
               )}
-              <span class="count-item">
+              <span className="count-item">
                 <Dot state="done" /> {tally.done} done
               </span>
               {saved > 0 && (
                 <span
-                  class="count-item"
+                  className="count-item"
                   title="Estimated tokens FriedLiver's compact answers saved across these chats: index reads and diffs instead of whole files, page text instead of page dumps, smaller screenshots, compacted command output and hand-offs."
                 >
                   <Icon name="bolt" /> ~{formatTokens(saved)} tokens saved
                 </span>
               )}
               {used.window.turns > 0 && (
-                <span class="count-item" title={usageTotalLines(used)}>
+                <span className="count-item" title={usageTotalLines(used)}>
                   <Icon name="gauge" /> {formatTokens(used.today.total)} tokens today
                 </span>
               )}
@@ -397,7 +398,7 @@ function Manager() {
                 <Button
                   variant="link"
                   icon="history"
-                  class="count-item"
+                  className="count-item"
                   onClick={() => {
                     setHistoryOpen(true);
                     requestAnimationFrame(() => document.getElementById('history')?.scrollIntoView({ block: 'start', behavior: scrollBehavior() }));
@@ -408,9 +409,9 @@ function Manager() {
               )}
             </div>
           </div>
-          <span class="spacer" />
+          <span className="spacer" />
           {view === 'inbox' ? null : waiting.length > 0 ? (
-            <FilterPill size="md" tone="waiting" class="mgr-waiting" onPress={() => setView('inbox')} title="Open the Inbox (5)">
+            <FilterPill size="md" tone="waiting" className="mgr-waiting" onPress={() => setView('inbox')} title="Open the Inbox (5)">
               {waiting.length} decision{waiting.length === 1 ? '' : 's'} waiting
             </FilterPill>
           ) : (
@@ -419,7 +420,7 @@ function Manager() {
             </Pill>
           )}
           {view !== 'inbox' && (
-            <label class="search">
+            <label className="search">
               <Icon name="search" />
               <input
                 ref={search}
@@ -432,12 +433,12 @@ function Manager() {
               {!query && <Kbd>/</Kbd>}
             </label>
           )}
-          <div class="fl-seg seg views" role="tablist" aria-label="View">
+          <div className="fl-seg seg views" role="tablist" aria-label="View">
             {VIEWS.map((v, i) => (
               <button
                 key={v.id}
                 role="tab"
-                class="fl-seg__item seg-item"
+                className="fl-seg__item seg-item"
                 aria-selected={view === v.id}
                 aria-controls="view"
                 tabIndex={view === v.id ? 0 : -1}
@@ -453,7 +454,7 @@ function Manager() {
                 }}
               >
                 <Icon name={v.icon} /> {v.title}
-                {v.id === 'inbox' && inboxCount > 0 && <span class="seg-count"> · {inboxCount}</span>}
+                {v.id === 'inbox' && inboxCount > 0 && <span className="seg-count"> · {inboxCount}</span>}
               </button>
             ))}
           </div>
@@ -461,15 +462,15 @@ function Manager() {
 
         {view !== 'images' && view !== 'inbox' && <NewTask defaults={defaults} />}
 
-        <div id="view" class="mgr-view" data-view={view} role="tabpanel" aria-label={VIEWS.find((v) => v.id === view)?.title}>
+        <div id="view" className="mgr-view" data-view={view} role="tabpanel" aria-label={VIEWS.find((v) => v.id === view)?.title}>
           {view === 'images' && <Gallery state={state} outside={outsideImages} now={now} query={query} store={imageStore} />}
           {view === 'inbox' && <Inbox state={state} now={now} onClose={() => setView(cameFrom.current)} />}
-          {view !== 'images' && view !== 'inbox' && query && shown.length === 0 && outside.length === 0 && <div class="empty-view">No task matches “{query}”.</div>}
+          {view !== 'images' && view !== 'inbox' && query && shown.length === 0 && outside.length === 0 && <div className="empty-view">No task matches “{query}”.</div>}
           {view !== 'images' && view !== 'inbox' && !query && shown.length === 0 && outside.length === 0 && (
-            <div class="empty-view">
-              <BrandMark size={40} class="empty-mark" />
+            <div className="empty-view">
+              <BrandMark size={40} className="empty-mark" />
               <h2>{tally.archived ? 'No open tasks' : 'No tasks yet'}</h2>
-              <p class="hint">Describe a task above, pick one or more agents, press ↩.</p>
+              <p className="hint">Describe a task above, pick one or more agents, press ↩.</p>
             </div>
           )}
           {view === 'board' && <Board state={state} chats={shown} outside={outside} now={now} {...nav} />}
@@ -519,7 +520,7 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
     setApproval('ask');
   };
   return (
-    <section class="new-task" aria-label="New task">
+    <section className="new-task" aria-label="New task">
       <textarea
         value={prompt}
         rows={prompt.includes('\n') ? 3 : 1}
@@ -528,16 +529,16 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
         onInput={(e) => setPrompt(e.currentTarget.value)}
         onKeyDown={(e) => {
           // Enter starts it, as in a chat; Shift+Enter adds a line.
-          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             start();
           }
         }}
       />
-      <div class="new-bar">
-        <div class="agent-pick" role="group" aria-label="Agents">
+      <div className="new-bar">
+        <div className="agent-pick" role="group" aria-label="Agents">
           {shown.map((a) => (
-            <button key={a} type="button" class="agent-option" aria-pressed={agents.includes(a)} onClick={() => toggle(a)}>
+            <button key={a} type="button" className="agent-option" aria-pressed={agents.includes(a)} onClick={() => toggle(a)}>
               <Glyph agent={a} size="sm" /> {agentFace(a).name}
               <SignInMark agent={a} />
             </button>
@@ -546,16 +547,16 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
             Add an agent…
           </Button>
         </div>
-        {several && <span class="hint">same task, {agents.length} agents</span>}
+        {several && <span className="hint">same task, {agents.length} agents</span>}
         <TaskOptions agents={agents} defaults={defaults} choices={choices} onChange={(agent, key, value) => setChoices((c) => ({ ...c, [agent]: { ...c[agent], [key]: value } }))} />
-        <span class="spacer" />
-        <div class="fl-seg seg approval-seg" role="radiogroup" aria-label="Without asking" onKeyDown={radioKeys}>
+        <span className="spacer" />
+        <div className="fl-seg seg approval-seg" role="radiogroup" aria-label="Without asking" onKeyDown={radioKeys}>
           {APPROVAL_LEVELS.map((l) => (
             <button
               key={l}
               type="button"
               role="radio"
-              class="fl-seg__item seg-item"
+              className="fl-seg__item seg-item"
               data-level={l}
               aria-checked={approval === l}
               tabIndex={approval === l ? 0 : -1}
@@ -567,7 +568,7 @@ function NewTask({ defaults }: { defaults: Partial<Record<AgentKey, AgentDefault
             </button>
           ))}
         </div>
-        <label class="check" title="A separate git checkout on its own branch, so agents can't clash">
+        <label className="check" title="A separate git checkout on its own branch, so agents can't clash">
           <input type="checkbox" checked={own} onChange={(e) => setWorktree(e.currentTarget.checked)} /> Own worktree
         </label>
         <Button variant="primary" kbd="⏎" disabled={!prompt.trim()} onClick={start}>
@@ -601,16 +602,16 @@ function Board({ state, chats, outside, now, focusId, onFocus }: { state: AppSta
       {groups.map((g) => (
         <Compare key={g.id} group={g} now={now} />
       ))}
-      <div class="columns" style={{ '--cols': columns.length }}>
+      <div className="columns" style={{ '--cols': columns.length }}>
         {columns.map((col) => (
-          <section key={col.id} class="column" data-column={col.id} aria-label={STATUS_TITLES[col.id]}>
-            <h2 class="col-head">
+          <section key={col.id} className="column" data-column={col.id} aria-label={STATUS_TITLES[col.id]}>
+            <h2 className="col-head">
               <Dot state={col.id} still={col.cards.length === 0} />
               {STATUS_TITLES[col.id]}
               <Count n={col.cards.length + col.outside.length} loud={col.id === 'needs-you' && col.cards.length + col.outside.length > 0} />
-              {col.id === 'needs-you' && <span class="col-sub">{needsSummary(col.cards.map((c) => models.get(c.id)!))}</span>}
+              {col.id === 'needs-you' && <span className="col-sub">{needsSummary(col.cards.map((c) => models.get(c.id)!))}</span>}
             </h2>
-            {col.cards.length + col.outside.length === 0 && <div class="column-empty">{col.empty}</div>}
+            {col.cards.length + col.outside.length === 0 && <div className="column-empty">{col.empty}</div>}
             {col.cards.map((c) => (
               <Fragment key={c.id}>
                 <Card chat={c} model={models.get(c.id)!} tabbable={c.id === first} onFocus={onFocus} />
@@ -641,7 +642,7 @@ function Decide({ chat, line }: { chat: ChatView; line: CardLine }) {
   if (!d) return null;
   if (d.kind === 'question') {
     return (
-      <div class="actions">
+      <div className="actions">
         <Button size="sm" onClick={() => open(chat.id)}>
           Answer
         </Button>
@@ -655,7 +656,7 @@ function Decide({ chat, line }: { chat: ChatView; line: CardLine }) {
 function Steps({ progress }: { progress: Progress }) {
   return (
     <div
-      class="seg-bar"
+      className="seg-bar"
       role="progressbar"
       aria-label="Plan"
       aria-valuemin={0}
@@ -678,7 +679,7 @@ function BadgeView({ badge }: { badge: Badge }) {
     else if (badge.group) document.getElementById(`group-${badge.group}`)?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
   };
   return (
-    <FilterPill icon={BADGE_ICON[badge.kind]} class="badge" onPress={go} title={`${badge.tip ?? badge.text}: ${badge.chatId ? 'open that chat' : 'compare them'}`}>
+    <FilterPill icon={BADGE_ICON[badge.kind]} className="badge" onPress={go} title={`${badge.tip ?? badge.text}: ${badge.chatId ? 'open that chat' : 'compare them'}`}>
       {badge.text}
     </FilterPill>
   );
@@ -701,7 +702,7 @@ function CardView({ chat, model, tabbable, onFocus }: CardProps) {
   const archive = () => send({ type: 'archive', chatId: chat.id, archived: true });
   return (
     <article
-      class="fl-card fl-card--interactive task-card"
+      className="fl-card fl-card--interactive task-card"
       data-status={status}
       data-tone={status === 'needs-you' ? 'waiting' : status === 'error' ? 'error' : undefined}
       data-nav={chat.id}
@@ -712,63 +713,63 @@ function CardView({ chat, model, tabbable, onFocus }: CardProps) {
         if (e.key === 'Enter' && e.target === e.currentTarget) open(chat.id);
       }}
     >
-      <div class="card-top">
+      <div className="card-top">
         <Avatar agent={chat.agent} size="sm" working={chat.busy} />
-        <span class="card-who" title={chatTip(chat)}>
+        <span className="card-who" title={chatTip(chat)}>
           {agentName(chat.agent)}
         </span>
-        <span class="spacer" />
+        <span className="spacer" />
         <AutoBadge chat={chat} short />
         {(reportedMode(chat.session)?.tone === 'full' || reportedMode(chat.session)?.tone === 'auto') && chat.approval !== 'full' && <ModeBadge session={chat.session} agent={chat.agent} />}
-        {chat.merged && <span class="fl-pill" data-tone="muted">merged</span>}
+        {chat.merged && <span className="fl-pill" data-tone="muted">merged</span>}
         {/* Connections: out of sight until the card is hovered or has focus; ⋯ holds them too. */}
-        <span class="card-connect">
+        <span className="card-connect">
           <HandoffMenu chat={chat} compact />
           <AskMenu chat={chat} compact />
           <PipeMenu chat={chat} compact />
         </span>
         <CardMore chat={chat} canMerge={canMerge} changes={files > 0 || !!chat.branch} archive={archive} />
       </div>
-      <h3 class="card-title">
+      <h3 className="card-title">
         <Button variant="text" title={chat.title} onClick={() => open(chat.id)}>
           {chat.title}
         </Button>
       </h3>
-      <div class="card-state" data-decision={line.decision ? '' : undefined}>
+      <div className="card-state" data-decision={line.decision ? '' : undefined}>
         <Dot state={status} />
-        <span class="card-state-text">{line.text}</span>
+        <span className="card-state-text">{line.text}</span>
         {line.waiting > 1 && (
           <Count n={`+${line.waiting - 1}`} loud label={`${line.waiting} decisions waiting`} />
         )}
       </div>
       {line.code &&
         (line.bridge ? (
-          <div class="card-quote">{line.code}</div>
+          <div className="card-quote">{line.code}</div>
         ) : (
-          <code class="card-code">
-            {line.decision?.kind === 'command' && <span class="prompt">$ </span>}
+          <code className="card-code">
+            {line.decision?.kind === 'command' && <span className="prompt">$ </span>}
             {line.code}
           </code>
         ))}
       <Decide chat={chat} line={line} />
       {progress && <Steps progress={progress} />}
-      <div class="card-meta" title={`${files} file${files === 1 ? '' : 's'} · ${turnsText(chat)} · started ${model.age} ago`}>
+      <div className="card-meta" title={`${files} file${files === 1 ? '' : 's'} · ${turnsText(chat)} · started ${model.age} ago`}>
         {[files > 0 ? `${files} file${files === 1 ? '' : 's'}` : undefined, turnsOf(chat) > 0 ? turnsText(chat) : undefined, model.age].filter(Boolean).join(' · ')}
       </div>
       {(chat.branch || badges.length > 0 || conflicts.length > 0) && (
-        <div class="card-pills">
+        <div className="card-pills">
           {chat.branch && (
-            <span class="fl-pill" data-tone="muted" title={`${chat.branch}\n${chat.cwd}`}>
+            <span className="fl-pill" data-tone="muted" title={`${chat.branch}\n${chat.cwd}`}>
               <Icon name="branch" />
-              <span class="fl-pill__text">{chat.branch}</span>
+              <span className="fl-pill__text">{chat.branch}</span>
             </span>
           )}
           {conflicts.slice(0, 2).map((c) => (
-            <Pill key={c.file} tone="warn" icon="diff" class="badge conflict" title={`${conflictText(c)}\nChanged here and in ${c.others.map((o) => `${o.title} (${agentName(o.agent)})`).join(', ')}: they clash when merged`}>
+            <Pill key={c.file} tone="warn" icon="diff" className="badge conflict" title={`${conflictText(c)}\nChanged here and in ${c.others.map((o) => `${o.title} (${agentName(o.agent)})`).join(', ')}: they clash when merged`}>
               {conflictText(c)}
             </Pill>
           ))}
-          {conflicts.length > 2 && <span class="fl-pill" data-tone="warn">+{conflicts.length - 2} more shared</span>}
+          {conflicts.length > 2 && <span className="fl-pill" data-tone="warn">+{conflicts.length - 2} more shared</span>}
           {badges.map((b) => (
             <BadgeView key={b.text} badge={b} />
           ))}
@@ -776,7 +777,7 @@ function CardView({ chat, model, tabbable, onFocus }: CardProps) {
       )}
       {/* The one primary action, when there is one: Stop while it runs, Merge when its branch is ready. */}
       {(chat.busy || (canMerge && !line.decision)) && (
-        <div class="card-actions">
+        <div className="card-actions">
           {chat.busy ? (
             <Button variant="quiet-danger" size="sm" icon="stop" onClick={() => send({ type: 'stop', chatId: chat.id })}>
               Stop
@@ -831,49 +832,49 @@ function Compare({ group, now }: { group: FanoutGroup; now: number }) {
     for (const other of plan.archive) send({ type: 'archive', chatId: other, archived: true });
   };
   return (
-    <section class="compare" id={`group-${group.id}`} aria-label={`Compare: ${group.title}`}>
-      <header class="compare-head">
+    <section className="compare" id={`group-${group.id}`} aria-label={`Compare: ${group.title}`}>
+      <header className="compare-head">
         <Icon name="compare" />
         <h2>Compare</h2>
-        <span class="compare-title" title={group.title}>
+        <span className="compare-title" title={group.title}>
           {group.title}
         </span>
-        <span class="hint">{group.chats.length} agents, same task</span>
-        <span class="spacer" />
+        <span className="hint">{group.chats.length} agents, same task</span>
+        <span className="spacer" />
         <Button variant="quiet" size="sm" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
           {collapsed ? 'Show' : 'Hide'}
         </Button>
       </header>
       {!collapsed && (
-        <div class="compare-grid" style={{ gridTemplateColumns: `repeat(${group.chats.length}, minmax(0, 1fr))` }}>
+        <div className="compare-grid" style={{ gridTemplateColumns: `repeat(${group.chats.length}, minmax(0, 1fr))` }}>
           {group.chats.map((c) => {
             const status = statusOf(c);
             const reply = excerpt(lastReply(c), 220);
             return (
-              <article key={c.id} class="compare-col" data-status={status}>
-                <div class="compare-top">
+              <article key={c.id} className="compare-col" data-status={status}>
+                <div className="compare-top">
                   <Glyph agent={c.agent} size="sm" />
-                  <span class="compare-agent" title={chatTip(c)}>
+                  <span className="compare-agent" title={chatTip(c)}>
                     {agentName(c.agent)}
                   </span>
-                  <span class="compare-topic">
+                  <span className="compare-topic">
                     <Button variant="text" truncate title={c.title} onClick={() => open(c.id)}>
                       {c.title}
                     </Button>
                   </span>
                   <Dot state={status} />
-                  <span class="hint">{DOT_LABEL[status]}</span>
-                  <span class="spacer" />
-                  <span class="compare-stats">
+                  <span className="hint">{DOT_LABEL[status]}</span>
+                  <span className="spacer" />
+                  <span className="compare-stats">
                     {turnsText(c)} · {c.files.length} file{c.files.length === 1 ? '' : 's'} · {ago(c.lastActivity, now)}
                   </span>
                 </div>
-                <p class="compare-reply">{reply || <span class="hint">No reply yet.</span>}</p>
-                <div class="actions">
+                <p className="compare-reply">{reply || <span className="hint">No reply yet.</span>}</p>
+                <div className="actions">
                   <Button variant="quiet" size="sm" icon="diff" onClick={() => send({ type: 'viewChanges', chatId: c.id })}>
                     Changes
                   </Button>
-                  <span class="spacer" />
+                  <span className="spacer" />
                   <Button size="sm" icon="keep" disabled={c.busy} title={c.busy ? 'Still working' : c.branch ? 'Merge this one, archive the others' : 'Archive the others'} onClick={() => keep(c.id)}>
                     Keep this one
                   </Button>
@@ -914,25 +915,25 @@ function List({
   if (!rows.length && !outside.length) return null;
   const conflicts = fileConflicts(state);
   return (
-    <div class="table-wrap">
-      <table class="chat-table" data-grouped={grouped ? '' : undefined}>
+    <div className="table-wrap">
+      <table className="chat-table" data-grouped={grouped ? '' : undefined}>
         <thead>
           <tr>
             {SORT_COLUMNS.map((col) => {
               const on = sort.key === col.key;
               return (
-                <th key={col.key} class={`c-${col.key}`} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined} scope="col">
-                  <button class="th-btn" onClick={() => setSort(on ? { key: col.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key: col.key, dir: defaultDir(col.key) })}>
+                <th key={col.key} className={`c-${col.key}`} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined} scope="col">
+                  <button className="th-btn" onClick={() => setSort(on ? { key: col.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key: col.key, dir: defaultDir(col.key) })}>
                     {col.title}
-                    <span class="sort-mark" data-on={on ? sort.dir : undefined} aria-hidden="true">
+                    <span className="sort-mark" data-on={on ? sort.dir : undefined} aria-hidden="true">
                       <Icon name="chevron" />
                     </span>
                   </button>
                 </th>
               );
             })}
-            <th class="c-act" scope="col">
-              <span class="sr">Actions</span>
+            <th className="c-act" scope="col">
+              <span className="sr">Actions</span>
             </th>
           </tr>
         </thead>
@@ -940,11 +941,11 @@ function List({
           {rows.map((c, n) => (
             <Fragment key={c.id}>
               {grouped && (n === 0 || statusOf(rows[n - 1]) !== statusOf(c)) && (
-                <tr class="group-row">
+                <tr className="group-row">
                   <th colSpan={SORT_COLUMNS.length + 1} scope="rowgroup">
                     <Dot state={statusOf(c)} still />
                     {STATUS_TITLES[statusOf(c)]}
-                    <span class="col-count">{rows.filter((r) => statusOf(r) === statusOf(c)).length}</span>
+                    <span className="col-count">{rows.filter((r) => statusOf(r) === statusOf(c)).length}</span>
                   </th>
                 </tr>
               )}
@@ -983,48 +984,48 @@ function RowView({ chat: c, model, activity, tabbable, onFocus }: RowProps) {
         if (e.key === 'Enter' && e.target === e.currentTarget) open(c.id);
       }}
     >
-      <td class="c-status">
-        <span class="cell-status">
+      <td className="c-status">
+        <span className="cell-status">
           <Dot state={status} /> {DOT_LABEL[status]}
         </span>
       </td>
-      <td class="c-agent">
-        <span class="cell-agent">
+      <td className="c-agent">
+        <span className="cell-agent">
           <Glyph agent={c.agent} size="sm" /> <span title={chatTip(c)}>{agentName(c.agent)}</span>
         </span>
       </td>
-      <td class="c-task">
-        <div class="cell-title">
-          <span class="cell-title-text" title={c.title}>
+      <td className="c-task">
+        <div className="cell-title">
+          <span className="cell-title-text" title={c.title}>
             {c.title}
           </span>
           {c.branch && (
-            <span class="fl-pill" data-tone="muted" title={c.branch}>
+            <span className="fl-pill" data-tone="muted" title={c.branch}>
               <Icon name="branch" />
-              <span class="fl-pill__text">{c.branch}</span>
+              <span className="fl-pill__text">{c.branch}</span>
             </span>
           )}
         </div>
-        <div class="cell-line" data-decision={line.decision ? '' : undefined}>
-          <span class="cell-line-text">{line.code ? `${line.text}: ${line.code}` : line.text}</span>
+        <div className="cell-line" data-decision={line.decision ? '' : undefined}>
+          <span className="cell-line-text">{line.code ? `${line.text}: ${line.code}` : line.text}</span>
           {badges.map((b) => (
-            <span key={b.text} class="mini-badge" data-kind={b.kind} title={b.text}>
+            <span key={b.text} className="mini-badge" data-kind={b.kind} title={b.text}>
               {b.text}
             </span>
           ))}
         </div>
       </td>
-      <td class="c-activity num">{activity}</td>
-      <td class="c-files num">
+      <td className="c-activity num">{activity}</td>
+      <td className="c-files num">
         {c.files.length || '–'}
         {conflicts.length > 0 && (
-          <span class="conflict-mark" role="img" title={conflicts.map(conflictText).join('\n')} aria-label={`${conflicts.length} shared with other chats`}>
+          <span className="conflict-mark" role="img" title={conflicts.map(conflictText).join('\n')} aria-label={`${conflicts.length} shared with other chats`}>
             <Icon name="diff" />
           </span>
         )}
       </td>
-      <td class="c-age num">{model.age}</td>
-      <td class="c-act">
+      <td className="c-age num">{model.age}</td>
+      <td className="c-act">
         <RowDecision chat={c} line={line} />
         <CardMore chat={c} canMerge={!!c.branch && !c.merged && !c.busy} changes={c.files.length > 0 || !!c.branch} archive={() => send({ type: 'archive', chatId: c.id, archived: true })} />
       </td>
@@ -1084,24 +1085,24 @@ function History({ chats, outside, now, open: isOpen, setOpen }: { chats: ChatVi
   if (!chats.length && !outside.length) return null;
   const sorted = sortChats(chats, { key: 'activity', dir: 'asc' });
   return (
-    <section class="history" id="history" aria-label="History">
-      <button class="history-toggle" aria-expanded={isOpen} aria-controls="history-list" onClick={() => setOpen(!isOpen)}>
-        <span class="chev" data-open={isOpen ? '' : undefined}>
+    <section className="history" id="history" aria-label="History">
+      <button className="history-toggle" aria-expanded={isOpen} aria-controls="history-list" onClick={() => setOpen(!isOpen)}>
+        <span className="chev" data-open={isOpen ? '' : undefined}>
           <Icon name="chevron" />
         </span>
         History
-        <span class="col-count">{chats.length + outside.length} archived</span>
+        <span className="col-count">{chats.length + outside.length} archived</span>
       </button>
       {isOpen && (
-        <ul class="history-list" id="history-list">
+        <ul className="history-list" id="history-list">
           {sorted.map((c) => (
-            <li key={c.id} class="history-row">
+            <li key={c.id} className="history-row">
               <Glyph agent={c.agent} size="sm" />
-              <span class="history-label" title={chatTip(c)}>{agentName(c.agent)}</span>
-              <button class="title-btn history-title" title={c.title} onClick={() => open(c.id)}>
+              <span className="history-label" title={chatTip(c)}>{agentName(c.agent)}</span>
+              <button className="title-btn history-title" title={c.title} onClick={() => open(c.id)}>
                 {c.title}
               </button>
-              <span class="hint num">{age(c.createdAt, now)}</span>
+              <span className="hint num">{age(c.createdAt, now)}</span>
               <Button variant="quiet" size="sm" icon="unarchive" onClick={() => send({ type: 'archive', chatId: c.id, archived: false })}>
                 Unarchive
               </Button>
@@ -1111,15 +1112,15 @@ function History({ chats, outside, now, open: isOpen, setOpen }: { chats: ChatVi
             </li>
           ))}
           {outside.map((s) => (
-            <li key={s.id} class="history-row">
+            <li key={s.id} className="history-row">
               <Glyph agent="claude" size="sm" />
-              <span class="fl-pill history-label" data-tone="muted" title={OUTSIDE_TIP}>
+              <span className="fl-pill history-label" data-tone="muted" title={OUTSIDE_TIP}>
                 Claude Code
               </span>
-              <button class="title-btn history-title" title={s.title} onClick={() => openClaude(s.id)}>
+              <button className="title-btn history-title" title={s.title} onClick={() => openClaude(s.id)}>
                 {s.title}
               </button>
-              <span class="hint num">{ago(s.lastActivity, now)}</span>
+              <span className="hint num">{ago(s.lastActivity, now)}</span>
             </li>
           ))}
         </ul>
@@ -1128,4 +1129,4 @@ function History({ chats, outside, now, open: isOpen, setOpen }: { chats: ChatVi
   );
 }
 
-render(<Manager />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<Manager />);

@@ -3,14 +3,14 @@
 // IN/OUT body: the command as it ran (or the tool's input), its output, the
 // file a heredoc wrote and the diffs, each clipped to a few lines until asked,
 // with Copy, Run in terminal and Open file on hover.
-import type { ComponentChildren } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import type { ReactNode } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { langOf } from '../shared/highlight';
 import { formatDuration, type Item } from '../shared/model';
 import { shortDuration, stepsHeading } from '../shared/view';
 import { heredocOf, inFolder, isShell, stepOutput, stepSummary, typeable, type Approval, type Heredoc } from '../shared/steps';
 import type { ToolOut } from '../shared/tools';
-import { Code, CopyButton, Icon, ImageThumb, RunButton, basename, memo, send } from './common';
+import { Code, CopyButton, Icon, ImageThumb, RunButton, basename, send } from './common';
 import { stepImage } from '../shared/stepImages';
 import { DiffView } from './controls';
 import { Button, FileRef, IconButton } from './ui';
@@ -53,10 +53,10 @@ function StepsView({ tools, approvals, waiting, busy, chatId, cwd, noFold }: Ste
   return (
     <>
       {foldable && (
-        <div class="tl tl-group" data-state="done">
-          <button type="button" class="tl-group-btn" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+        <div className="tl tl-group" data-state="done">
+          <button type="button" className="tl-group-btn" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
             <Icon name="chevron" />
-            <span class="tl-group-label">{stepsHeading(tools)}</span>
+            <span className="tl-group-label">{stepsHeading(tools)}</span>
           </button>
         </div>
       )}
@@ -80,9 +80,9 @@ function Step({ tool: t, approval, state, still, open, onToggle, chatId, cwd }: 
   const denied = !!approval && !approval.ok;
   const head = (
     <>
-      <span class="step-verb">{s.verb}</span>
+      <span className="step-verb">{s.verb}</span>
       <span
-        class={`step-text${s.mono ? ' mono' : ''}${file ? ' step-target' : ''}`}
+        className={`step-text${s.mono ? ' mono' : ''}${file ? ' step-target' : ''}`}
         title={file}
         onClick={
           file
@@ -96,32 +96,32 @@ function Step({ tool: t, approval, state, still, open, onToggle, chatId, cwd }: 
       >
         {s.text}
       </span>
-      {s.lines && <span class="step-lines">{s.lines} lines</span>}
+      {s.lines && <span className="step-lines">{s.lines} lines</span>}
     </>
   );
   // Hovering shows the whole title or command; the summary is cut to one line.
   const tip = t.about ? `${t.about}\n\n${s.full}` : s.full;
   const dot = denied ? 'denied' : state === 'working' && still ? 'stalled' : exit ? 'error' : state;
   return (
-    <div class="tl tl-step" id={`item-${t.id}`} data-state={dot} data-open={open ? '' : undefined} role="group" aria-label={`${s.verb} ${s.text}: ${DOT_WORDS[dot] ?? dot}`}>
-      <div class="step-row">
+    <div className="tl tl-step" id={`item-${t.id}`} data-state={dot} data-open={open ? '' : undefined} role="group" aria-label={`${s.verb} ${s.text}: ${DOT_WORDS[dot] ?? dot}`}>
+      <div className="step-row">
         {more ? (
-          <button type="button" class="step-main" title={tip} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
+          <button type="button" className="step-main" title={tip} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle}>
             {head}
           </button>
         ) : (
-          <span class="step-main" title={tip}>
+          <span className="step-main" title={tip}>
             {head}
           </span>
         )}
-        <span class="step-end">
-          {exit !== undefined && exit !== 0 && <span class="fl-pill" data-tone="failed">exit {exit}</span>}
-          {denied && <span class="step-denied">denied</span>}
-          {t.ms !== undefined && <span class="step-time">{shortDuration(t.ms)}</span>}
+        <span className="step-end">
+          {exit !== undefined && exit !== 0 && <span className="fl-pill" data-tone="failed">exit {exit}</span>}
+          {denied && <span className="step-denied">denied</span>}
+          {t.ms !== undefined && <span className="step-time">{shortDuration(t.ms)}</span>}
         </span>
       </div>
       {image && (
-        <div class="step-image">
+        <div className="step-image">
           <ImageThumb path={image.path} title={image.title} />
         </div>
       )}
@@ -160,34 +160,34 @@ function StepDetails({ id, tool: t, chatId, cwd }: { id: string; tool: ToolItem;
   // A command's input is the command; other tools show their raw input.
   const input = !cmd && t.input;
   return (
-    <div class="tool-body-wrap" id={id}>
-      {t.about && <div class="step-about">{t.about}</div>}
-      <div class="tool-body">
+    <div className="tool-body-wrap" id={id}>
+      {t.about && <div className="step-about">{t.about}</div>}
+      <div className="tool-body">
         {/* A heredoc write: the file it writes first, then the command around it. */}
         {doc?.file && <HeredocFile doc={doc} cwd={cwd} />}
         {cmd && (
-          <ToolRow label="IN" class="step-command" aria-label="Command" text={cmd.line} lang="sh" tools={
+          <ToolRow label="IN" className="step-command" aria-label="Command" text={cmd.line} lang="sh" tools={
             <>
-              {meta.length > 0 && <span class={`tool-meta${exit ? ' bad' : ''}`}>{meta.join(' · ')}</span>}
+              {meta.length > 0 && <span className={`tool-meta${exit ? ' bad' : ''}`}>{meta.join(' · ')}</span>}
               {runnable && <RunButton chatId={chatId} command={cmd.line} cwd={cmd.cwd} />}
               <CopyButton text={cmd.line} label="Copy command" />
             </>
           }>
-            {cmd.cut && <div class="hint step-cut">The command is longer than the chat keeps; this is its start.</div>}
+            {cmd.cut && <div className="hint step-cut">The command is longer than the chat keeps; this is its start.</div>}
           </ToolRow>
         )}
-        {input && <ToolRow label="IN" class="step-input" aria-label="Input" text={input} lang="json" />}
-        {texts.map((o, n) => (o.text.trim() ? <ToolRow key={`t${n}`} label="OUT" class="step-output" aria-label="Output" text={o.text} lang={o.lang && o.lang !== 'console' ? o.lang : ''} out tools={<CopyButton text={o.text} label="Copy output" />} /> : null))}
+        {input && <ToolRow label="IN" className="step-input" aria-label="Input" text={input} lang="json" />}
+        {texts.map((o, n) => (o.text.trim() ? <ToolRow key={`t${n}`} label="OUT" className="step-output" aria-label="Output" text={o.text} lang={o.lang && o.lang !== 'console' ? o.lang : ''} out tools={<CopyButton text={o.text} label="Copy output" />} /> : null))}
         {outs.map((o, n) =>
           o.t === 'diff' ? (
-            <div key={`d${n}`} class="tool-row file-change">
-              <span class="tool-label">DIFF</span>
-              <div class="tool-cell">
-                <div class="file-line">
+            <div key={`d${n}`} className="tool-row file-change">
+              <span className="tool-label">DIFF</span>
+              <div className="tool-cell">
+                <div className="file-line">
                   <FileRef path={o.path} onOpen={() => send({ type: 'openFile', path: o.path })} />
-                  <span class="stats">
-                    <span class="plus">+{o.added}</span>
-                    <span class="minus">−{o.removed}</span>
+                  <span className="stats">
+                    <span className="plus">+{o.added}</span>
+                    <span className="minus">−{o.removed}</span>
                   </span>
                 </div>
                 {o.lines.length > 0 && <DiffView lines={o.lines} more={o.more} />}
@@ -205,22 +205,22 @@ const CLAMP_LINES = 3;
 
 /** One IN/OUT row: its label, its text (clipped past three lines), and copy/run on hover. */
 /** One IN/OUT/FILE row: its text wraps (QA: long lines don't run off), opens in an editor tab, and has its own tools. */
-function ToolRow({ label, class: className, text, lang, out, tools, children, ...rest }: { label: string; class: string; text: string; lang: string; out?: boolean; tools?: ComponentChildren; children?: ComponentChildren; 'aria-label': string }) {
+function ToolRow({ label, className, text, lang, out, tools, children, ...rest }: { label: string; className: string; text: string; lang: string; out?: boolean; tools?: ReactNode; children?: ReactNode; 'aria-label': string }) {
   const [all, setAll] = useState(false);
   const lines = useMemo(() => text.replace(/\n$/, '').split('\n').length, [text]);
   const long = lines > CLAMP_LINES;
   return (
-    <section class={`tool-row ${className}${out ? ' out' : ''}`} aria-label={rest['aria-label']}>
-      <span class="tool-label">{label}</span>
-      <div class="tool-cell">
-        <Code code={text} lang={lang} class={long && !all ? 'capped' : ''} />
+    <section className={`tool-row ${className}${out ? ' out' : ''}`} aria-label={rest['aria-label']}>
+      <span className="tool-label">{label}</span>
+      <div className="tool-cell">
+        <Code code={text} lang={lang} className={long && !all ? 'capped' : ''} />
         {long && (
-          <Button variant="link" size="sm" class="sm-link" aria-expanded={all} onClick={() => setAll(!all)}>
+          <Button variant="link" size="sm" className="sm-link" aria-expanded={all} onClick={() => setAll(!all)}>
             {all ? 'Show less' : `Show all ${lines} lines`}
           </Button>
         )}
         {children}
-        <span class="tool-tools">
+        <span className="tool-tools">
           {tools}
           <IconButton icon="open" label="Open in editor" title="Open in an editor tab (long lines wrap)" size="sm" variant="secondary" muted onClick={() => send({ type: 'openText', text })} />
         </span>
@@ -235,7 +235,7 @@ function HeredocFile({ doc, cwd }: { doc: Heredoc; cwd: string }) {
   const inside = inFolder(cwd, file);
   const lines = doc.body ? doc.body.split('\n').length : 0;
   return (
-    <ToolRow label="FILE" class="step-file" aria-label={`Written to ${basename(file)}`} text={doc.body} lang={langOf(file)} tools={
+    <ToolRow label="FILE" className="step-file" aria-label={`Written to ${basename(file)}`} text={doc.body} lang={langOf(file)} tools={
       <>
         {inside && (
           <Button variant="secondary" size="sm" title={`Open ${inside}`} onClick={() => send({ type: 'openFile', path: inside })}>
@@ -245,8 +245,8 @@ function HeredocFile({ doc, cwd }: { doc: Heredoc; cwd: string }) {
         <CopyButton text={doc.body} label="Copy file text" />
       </>
     }>
-      <div class="tool-file">
-        <span class="file-name" title={file}>
+      <div className="tool-file">
+        <span className="file-name" title={file}>
           {basename(file)}
         </span>{' '}
         {doc.append ? 'appended' : 'written'} · {lines} line{lines === 1 ? '' : 's'}

@@ -37,7 +37,7 @@ await esbuild.build({
   platform: 'browser',
   target: 'chrome120',
   jsx: 'automatic',
-  jsxImportSource: 'preact',
+  define: { 'process.env.NODE_ENV': '"production"' },
   absWorkingDir: ext,
   nodePaths: [path.join(ext, 'node_modules')],
   alias: { '@friedliver/main': path.resolve(ext, '../../agent-core/main') },

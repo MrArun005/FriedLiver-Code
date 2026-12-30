@@ -1,5 +1,5 @@
 // The listening mic's voice visualizer: white bars that rise and fall with the speaker's loudness.
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useMemo, useRef } from 'react';
 import { BARS, visualizerFrame } from '../shared/dictation';
 
 /** The latest loudness from the host (0…1) and when it came (performance.now()). */
@@ -29,9 +29,9 @@ export function MicVisualizer({ level }: { level: LevelRef }) {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, []);
-  if (reduced) return <span class="mic-dot" aria-hidden="true" />;
+  if (reduced) return <span className="mic-dot" aria-hidden="true" />;
   return (
-    <span class="mic-bars" ref={bars} aria-hidden="true">
+    <span className="mic-bars" ref={bars} aria-hidden="true">
       {Array.from({ length: BARS }, (_, i) => (
         <i key={i} />
       ))}

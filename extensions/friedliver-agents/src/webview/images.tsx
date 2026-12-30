@@ -1,5 +1,5 @@
-import { render } from 'preact';
-import { useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
 import type { ImageStoreInfo, OutsideImages } from '../shared/gallery';
 import { useHost, useNow } from './common';
 import { Gallery } from './gallery';
@@ -16,4 +16,4 @@ function Images() {
   return <Gallery state={state} outside={outside} now={now} store={store} />;
 }
 
-render(<Images />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<Images />);

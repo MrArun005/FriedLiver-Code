@@ -1,7 +1,7 @@
 // Claude's subagents (its Task/Agent tool) inside the chat that launched them:
 // a compact card where each was spawned, which opens in place to its steps and
 // answer, and a "Running · N agents" strip above the composer while any work.
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import type { ChatView } from '../shared/model';
 import { shortDuration, subagentAnswer, subagents, type Subagent, type ToolItem } from '../shared/view';
 import { Markdown, scrollBehavior, send, useNow } from './common';
@@ -17,7 +17,7 @@ const elapsed = (s: Subagent, now: number) => (s.ms !== undefined ? s.ms : s.sta
 function Elapsed({ sub }: { sub: Subagent }) {
   const now = useNow(sub.state === 'working' ? 1000 : 3_600_000);
   const ms = elapsed(sub, now);
-  return ms === undefined ? null : <span class="sa-time">{shortDuration(ms)}</span>;
+  return ms === undefined ? null : <span className="sa-time">{shortDuration(ms)}</span>;
 }
 
 export function SubagentCard({ chat, item, steps }: { chat: ChatView; item: ToolItem; steps: ToolItem[] }) {
@@ -27,29 +27,29 @@ export function SubagentCard({ chat, item, steps }: { chat: ChatView; item: Tool
   const answer = subagentAnswer(item);
   const body = `sa-body-${item.id}`;
   return (
-    <section class="tl sa-card" id={`item-${item.id}`} data-state={DOT[sub.state]} data-open={open ? '' : undefined} aria-label={`Subagent: ${sub.title}`}>
-      <button type="button" class="sa-head" aria-expanded={open} aria-controls={open ? body : undefined} onClick={() => setOpen(!open)}>
-        <span class="step-verb">Task</span>
-        <span class="sa-title" title={sub.title}>
+    <section className="tl sa-card" id={`item-${item.id}`} data-state={DOT[sub.state]} data-open={open ? '' : undefined} aria-label={`Subagent: ${sub.title}`}>
+      <button type="button" className="sa-head" aria-expanded={open} aria-controls={open ? body : undefined} onClick={() => setOpen(!open)}>
+        <span className="step-verb">Task</span>
+        <span className="sa-title" title={sub.title}>
           {sub.title}
         </span>
         <Elapsed sub={sub} />
       </button>
-      {!open && <div class="sa-last">{sub.state === 'failed' ? 'Stopped with a problem' : sub.last ?? (sub.state === 'working' ? 'Starting…' : answer ? 'Answered' : 'Done')}</div>}
+      {!open && <div className="sa-last">{sub.state === 'failed' ? 'Stopped with a problem' : sub.last ?? (sub.state === 'working' ? 'Starting…' : answer ? 'Answered' : 'Done')}</div>}
       {open && (
-        <div class="sa-body" id={body}>
+        <div className="sa-body" id={body}>
           {steps.length > 0 ? (
             <Steps tools={steps} waiting={NO_WAIT} waitingKey="" busy={chat.busy} chatId={chat.id} cwd={chat.cwd} />
           ) : (
-            <p class="sa-empty">No steps reported yet.</p>
+            <p className="sa-empty">No steps reported yet.</p>
           )}
           {answer && (
-            <div class="sa-answer">
-              <div class="sa-label">Answer</div>
+            <div className="sa-answer">
+              <div className="sa-label">Answer</div>
               <Markdown text={answer} chatId={chat.id} cwd={chat.cwd} />
             </div>
           )}
-          <Button variant="link" class="sa-manager" onClick={() => send({ type: 'openTasks' })}>
+          <Button variant="link" className="sa-manager" onClick={() => send({ type: 'openTasks' })}>
             Open in Agent Manager
           </Button>
         </div>
@@ -68,12 +68,12 @@ export function RunningAgents({ chat }: { chat: ChatView }) {
     el?.querySelector<HTMLButtonElement>('.sa-head')?.focus({ preventScroll: true });
   };
   return (
-    <nav class="sa-strip" aria-label="Running subagents">
+    <nav className="sa-strip" aria-label="Running subagents">
       {running.length} agent{running.length === 1 ? '' : 's'} running
       {running.map((s) => (
         <span key={s.id}>
           {' · '}
-          <button type="button" class="sa-name" title={s.title} onClick={() => go(s.id)}>
+          <button type="button" className="sa-name" title={s.title} onClick={() => go(s.id)}>
             {s.title}
           </button>
         </span>

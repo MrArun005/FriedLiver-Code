@@ -1,6 +1,6 @@
 import { linkTarget } from '../shared/links';
-import { createContext, createElement, type ComponentChildren, type FunctionComponent } from 'preact';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createContext, memo, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from './ui/display';
 import { Button, IconButton } from './ui/controls';
 import { MenuItem } from './ui/menu';
@@ -100,7 +100,7 @@ export function SignInMark({ agent }: { agent: AgentKey }) {
   const state = useRoster().signIn[agent];
   if (!state || agent === 'demo') return null;
   const label = `${agentFace(agent).name}: ${SIGN_IN_TEXT[state]}`;
-  return <span class="signin-mark" data-state={state} role="img" aria-label={label} title={label} />;
+  return <span className="signin-mark" data-state={state} role="img" aria-label={label} title={label} />;
 }
 
 let viewState: Record<string, unknown> = {};
@@ -159,7 +159,7 @@ export function scrollBehavior(): ScrollBehavior {
 }
 
 /** Arrow keys move the choice in a radio group, as native radios do. */
-export function radioKeys(e: KeyboardEvent): void {
+export function radioKeys(e: KeyboardEvent | React.KeyboardEvent): void {
   const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown';
   if (!forward && e.key !== 'ArrowLeft' && e.key !== 'ArrowUp') return;
   const radios = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="radio"]')];
@@ -179,10 +179,10 @@ export function isTyping(target: EventTarget | null): boolean {
 /** A control the keyboard is on (a button, link, tab, switch…): its own Enter, Space and Tab win over a view's
  *  shortcuts. Without this, Enter on a focused Deny approved the request the view was waiting on. */
 export function isControl(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest('button, a[href], summary, select, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"], [tabindex]:not([tabindex="-1"])');
+  return target instanceof Element && !!target.closest('button, a[href], summary, select, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"], [tabindex]:not([tabIndex="-1"])');
 }
 /** Enter, Space or Tab pressed on a control: the view's shortcut stands aside. */
-export const ownKey = (e: KeyboardEvent): boolean => (e.key === 'Enter' || e.key === ' ' || e.key === 'Tab') && isControl(e.target);
+export const ownKey = (e: KeyboardEvent | React.KeyboardEvent): boolean => (e.key === 'Enter' || e.key === ' ' || e.key === 'Tab') && isControl(e.target);
 
 /** The host's state, kept in step by folding the same actions with the same reducer. */
 let nextKey = 0;
@@ -247,25 +247,6 @@ export function useHost(onMessage?: (m: HostMessage) => void) {
 }
 
 /**
- * A component that draws again only when `same` says its props changed. With
- * fifteen agents streaming, most updates are for chats a component doesn't
- * show, and drawing every card and transcript item again for each one kept
- * the webviews busy.
- */
-export function memo<P extends object>(component: FunctionComponent<P>, same: (prev: P, next: P) => boolean = shallowSame): FunctionComponent<P> {
-  function Memo(this: { props: P; shouldComponentUpdate?: (next: P) => boolean }, props: P) {
-    this.shouldComponentUpdate = (next) => !same(this.props, next);
-    return createElement(component, props);
-  }
-  return Memo as FunctionComponent<P>;
-}
-
-function shallowSame<P extends object>(a: P, b: P): boolean {
-  const ka = Object.keys(a) as (keyof P)[];
-  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
-}
-
-/**
  * The whole state, for parts that need the latest of it only now and then
  * (a menu listing the other chats), so the parts around them can skip
  * drawing while other chats stream.
@@ -318,7 +299,7 @@ export const DOT_LABEL: Record<string, string> = {
  * an animation that never ends repaints the webview every frame.
  */
 export function Dot({ state, still }: { state: string; still?: boolean }) {
-  return <span class="fl-dot dot" data-state={state} data-still={still ? '' : undefined} role="img" aria-label={DOT_LABEL[state] ?? state} title={DOT_LABEL[state] ?? state} />;
+  return <span className="fl-dot dot" data-state={state} data-still={still ? '' : undefined} role="img" aria-label={DOT_LABEL[state] ?? state} title={DOT_LABEL[state] ?? state} />;
 }
 
 /** Where a reply is shown: the chat (for Run in terminal) and its folder (for file links). */
@@ -346,13 +327,13 @@ export const Markdown = memo(function Markdown({ text, chatId, cwd, full }: { te
   const clamped = lines > COLLAPSE_LINES && !all;
   return (
     <>
-      <div class={`md${clamped ? ' clamped' : ''}`}>
+      <div className={`md${clamped ? ' clamped' : ''}`}>
         {doc.current.blocks.map((b, i) => (
           <MarkdownBlock key={i} block={b} chatId={chatId} cwd={cwd} />
         ))}
       </div>
       {lines > COLLAPSE_LINES && (
-        <Button variant="link" size="sm" class="sm-link md-more" aria-expanded={all} onClick={() => setAll(!all)}>
+        <Button variant="link" size="sm" className="sm-link md-more" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Show less' : `Show all ${lines} lines`}
         </Button>
       )}
@@ -372,7 +353,7 @@ const MarkdownBlock = memo(
         // A reply's headings sit under the page's (the chat's name, h1): level 2 and 3, whatever size they draw at.
         return b.level === 1 ? <h3 aria-level={2}>{inline(b.inline, cwd)}</h3> : <h4 aria-level={3}>{inline(b.inline, cwd)}</h4>;
       case 'label':
-        return <h5 class="md-label" aria-level={2}>{inline(b.inline, cwd)}</h5>;
+        return <h5 className="md-label" aria-level={2}>{inline(b.inline, cwd)}</h5>;
       case 'ul':
       case 'ol':
         return <List list={b} cwd={cwd} />;
@@ -382,7 +363,7 @@ const MarkdownBlock = memo(
         const numeric = b.head.map((_, n) => b.rows.length > 0 && b.rows.every((r) => /^[-+−]?[$€£¥]?[\d.,]+\s*(%|[kKMGB]|ms|s|x|×)?$/.test(cellText(r[n] ?? []))));
         const align = b.head.map((_, n) => b.align[n] || (numeric[n] ? 'right' : undefined));
         return (
-          <div class="md-table">
+          <div className="md-table">
             <table>
               <thead>
                 <tr>
@@ -409,7 +390,7 @@ const MarkdownBlock = memo(
         );
       }
       case 'mono':
-        return <pre class="md-mono">{b.text}</pre>;
+        return <pre className="md-mono">{b.text}</pre>;
       case 'pre':
         return <CodeBlock lang={b.lang} code={b.code} chatId={chatId} />;
     }
@@ -420,7 +401,7 @@ const MarkdownBlock = memo(
 function List({ list, cwd }: { list: ListBlock; cwd?: string }) {
   const items = list.items.map((it: ListItem, n) => (
     <li key={n} data-mark={it.mark ? '' : undefined} data-tone={it.tone}>
-      {it.mark && <span class="li-mark">{it.mark}</span>}
+      {it.mark && <span className="li-mark">{it.mark}</span>}
       {inline(it.inline, cwd)}
       {it.lists?.map((l, k) => <List key={k} list={l} cwd={cwd} />)}
     </li>
@@ -429,12 +410,12 @@ function List({ list, cwd }: { list: ListBlock; cwd?: string }) {
 }
 
 /** Code, coloured by its language when it is short enough. */
-export function Code({ code, lang, class: className }: { code: string; lang: string; class?: string }) {
+export function Code({ code, lang, className }: { code: string; lang: string; className?: string }) {
   const tokens = useMemo(() => highlight(code, lang), [code, lang]);
   return (
     // Focusable, so a line wider than the box can be scrolled from the keyboard.
-    <pre class={`code ${className ?? ''}`} tabIndex={0} aria-label={lang ? `${lang} code` : 'Code'}>
-      <code>{tokens ? tokens.map((t, i) => (t.k ? <span key={i} class={`tk-${t.k}`}>{t.v}</span> : t.v)) : code}</code>
+    <pre className={`code ${className ?? ''}`} tabIndex={0} aria-label={lang ? `${lang} code` : 'Code'}>
+      <code>{tokens ? tokens.map((t, i) => (t.k ? <span key={i} className={`tk-${t.k}`}>{t.v}</span> : t.v)) : code}</code>
     </pre>
   );
 }
@@ -450,13 +431,13 @@ export function RunButton({ chatId, command, cwd }: { chatId: string; command: s
       variant="secondary"
       size="sm"
       icon="terminal"
-      class="run-btn"
+      className="run-btn"
       aria-label="Run in terminal"
       title={`Type this into a new terminal and run it:\n${command.length > 600 ? `${command.slice(0, 600)}…` : command}`}
       onClick={() => send({ type: 'runInTerminal', chatId, command, ...(cwd ? { cwd } : {}) })}
     >
-      <span class="run-long">Run in terminal</span>
-      <span class="run-short">Run</span>
+      <span className="run-long">Run in terminal</span>
+      <span className="run-short">Run</span>
     </Button>
   );
 }
@@ -468,10 +449,10 @@ export function RunButton({ chatId, command, cwd }: { chatId: string; command: s
 export function StepLabel({ title, toolKind, cmd }: { title: string; toolKind?: string; cmd?: StepCommand }) {
   const s = stepSummary({ title, toolKind, ...(cmd ? { cmd } : {}) });
   return (
-    <span class="step-label" title={s.full}>
-      <span class="step-verb">{s.verb}</span>
-      <span class={`step-text${s.mono ? ' mono' : ''}`}>{s.text}</span>
-      {s.lines && <span class="step-lines">{s.lines} lines</span>}
+    <span className="step-label" title={s.full}>
+      <span className="step-verb">{s.verb}</span>
+      <span className={`step-text${s.mono ? ' mono' : ''}`}>{s.text}</span>
+      {s.lines && <span className="step-lines">{s.lines} lines</span>}
     </span>
   );
 }
@@ -485,15 +466,15 @@ function CodeBlock({ lang, code, chatId }: { lang: string; code: string; chatId?
   // Long lines wrap; Wrap off keeps them whole, to scroll sideways.
   const [wrap, setWrap] = useState(true);
   return (
-    <div class="code-block" data-wrap={wrap ? '' : undefined}>
+    <div className="code-block" data-wrap={wrap ? '' : undefined}>
       <Code code={code} lang={lang} />
-      <div class="code-tools">
-        <span class="code-lang">{lang || 'code'}</span>
-        <Button variant="secondary" size="sm" class="wrap-btn" aria-pressed={wrap} title={wrap ? 'Long lines wrap: click to keep them whole' : 'Wrap long lines'} onClick={() => setWrap(!wrap)}>
+      <div className="code-tools">
+        <span className="code-lang">{lang || 'code'}</span>
+        <Button variant="secondary" size="sm" className="wrap-btn" aria-pressed={wrap} title={wrap ? 'Long lines wrap: click to keep them whole' : 'Wrap long lines'} onClick={() => setWrap(!wrap)}>
           Wrap
         </Button>
         {run && chatId && <RunButton chatId={chatId} command={run} />}
-        <Button variant="secondary" size="sm" class="insert-btn" title="Insert at the cursor in the editor" onClick={() => send({ type: 'insert', text: code })}>
+        <Button variant="secondary" size="sm" className="insert-btn" title="Insert at the cursor in the editor" onClick={() => send({ type: 'insert', text: code })}>
           Insert
         </Button>
         <CopyButton text={code} label="Copy code" />
@@ -503,12 +484,12 @@ function CodeBlock({ lang, code, chatId }: { lang: string; code: string; chatId?
 }
 
 /** Inline text that acts as a button: a real <button> is a box that can't wrap with the line, and long paths would overflow. */
-function InlineButton({ class: className, title, onPress, children }: { class: string; title: string; onPress(): void; children: ComponentChildren }) {
+function InlineButton({ className, title, onPress, children }: { className: string; title: string; onPress(): void; children: ReactNode }) {
   return (
     <span
       role="button"
       tabIndex={0}
-      class={className}
+      className={className}
       title={title}
       onClick={onPress}
       onKeyDown={(e) => {
@@ -524,20 +505,20 @@ function InlineButton({ class: className, title, onPress, children }: { class: s
 }
 
 /** A file path in a reply: opens at its line when it is in the chat's folder, otherwise copies. */
-function PathLink({ at: r, cwd, children }: { at: PathRef; cwd?: string; children: ComponentChildren }) {
+function PathLink({ at: r, cwd, children }: { at: PathRef; cwd?: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
   const file = cwd ? inFolder(cwd, r.path) : undefined;
   const where = r.line ? `:${r.line}${r.col ? `:${r.col}` : ''}` : '';
   if (file) {
     return (
-      <InlineButton class="path-link" title={`Open ${file}${where}`} onPress={() => send({ type: 'openFile', path: file, ...(r.line ? { line: r.line } : {}) })}>
+      <InlineButton className="path-link" title={`Open ${file}${where}`} onPress={() => send({ type: 'openFile', path: file, ...(r.line ? { line: r.line } : {}) })}>
         {children}
       </InlineButton>
     );
   }
   return (
     <InlineButton
-      class="path-link outside"
+      className="path-link outside"
       title={copied ? 'Copied' : `${r.path}: not in this chat’s folder. Click to copy the path.`}
       onPress={() => {
         send({ type: 'copy', text: r.path });
@@ -550,7 +531,7 @@ function PathLink({ at: r, cwd, children }: { at: PathRef; cwd?: string; childre
   );
 }
 
-function inline(parts: Inline[], cwd?: string): ComponentChildren[] {
+function inline(parts: Inline[], cwd?: string): ReactNode[] {
   return parts.map((p, i) => {
     switch (p.t) {
       case 'code':
@@ -612,11 +593,11 @@ export function ClampedText({ text, onMore }: { text: string; onMore?: () => voi
   }, [text, open]);
   return (
     <>
-      <div ref={box} class="bubble-text" data-clamped={open ? undefined : ''}>
+      <div ref={box} className="bubble-text" data-clamped={open ? undefined : ''}>
         {text}
       </div>
       {over && (
-        <Button variant="link" class="msg-more" aria-expanded={open && !onMore} onClick={() => (onMore ? onMore() : setOpen(!open))}>
+        <Button variant="link" className="msg-more" aria-expanded={open && !onMore} onClick={() => (onMore ? onMore() : setOpen(!open))}>
           {open && !onMore ? 'Show less' : 'Show more'}
         </Button>
       )}
@@ -635,7 +616,7 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
       size="sm"
       variant="secondary"
       muted
-      class="copy-btn"
+      className="copy-btn"
       onClick={() => {
         send({ type: 'copy', text: text.slice(0, 1_000_000) });
         setDone(true);
@@ -649,7 +630,7 @@ export function basename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).at(-1) ?? p;
 }
 
-export function Kbd({ children }: { children: ComponentChildren }) {
+export function Kbd({ children }: { children: ReactNode }) {
   return <kbd>{children}</kbd>;
 }
 
@@ -828,11 +809,11 @@ export const OpenImage = createContext<((path: string, from: HTMLElement) => voi
 export function ImageThumb({ path, title }: { path: string; title: string }) {
   const src = useHostImage('imageThumb', path);
   const viewer = useContext(OpenImage);
-  const open = (e: Event) => (viewer ? viewer(path, e.currentTarget as HTMLElement) : send({ type: 'openImage', path }));
+  const open = (e: Event | React.SyntheticEvent) => (viewer ? viewer(path, e.currentTarget as HTMLElement) : send({ type: 'openImage', path }));
   if (src === null) {
     return (
-      <span class="image-thumb missing" title={path}>
-        <span class="image-title">{title}</span>
+      <span className="image-thumb missing" title={path}>
+        <span className="image-title">{title}</span>
         <Button variant="link" onClick={open}>
           Open
         </Button>
@@ -840,9 +821,9 @@ export function ImageThumb({ path, title }: { path: string; title: string }) {
     );
   }
   return (
-    <button class="image-thumb" title={path} aria-label={`Open ${title}`} onClick={open}>
-      {src ? <img src={src} alt="" loading="lazy" /> : <span class="image-wait" />}
-      <span class="image-title">{title}</span>
+    <button className="image-thumb" title={path} aria-label={`Open ${title}`} onClick={open}>
+      {src ? <img src={src} alt="" loading="lazy" /> : <span className="image-wait" />}
+      <span className="image-title">{title}</span>
     </button>
   );
 }

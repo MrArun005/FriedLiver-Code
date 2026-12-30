@@ -1,8 +1,8 @@
 // Floating surfaces (COMPONENTS.md §2.12, §2.13, §2.15): tooltip, toast, dialog, sheet. Glass and
 // elevation come from components.css; these handle focus, Escape and timing.
-import type { ComponentChildren } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from './icon';
 import { keyText } from './keys';
 import { Button, IconButton } from './controls';
@@ -43,14 +43,14 @@ export function useTooltip<T extends HTMLElement>({ text, kbd, delay = 500, side
     el.style.left = `${Math.max(TIP_GAP, Math.min(at.x - w / 2, window.innerWidth - w - TIP_GAP))}px`;
   }, [at]);
   const handlers = text
-    ? { onPointerEnter: () => show(delay), onPointerLeave: hide, onFocusIn: () => show(0), onFocusOut: hide }
+    ? { onPointerEnter: () => show(delay), onPointerLeave: hide, onFocus: () => show(0), onBlur: hide }
     : {};
   // In <body>: a strip's clip-path or a container (containment makes it the fixed box) would cut or shift it.
   const tip =
     at && text ? createPortal(
-      <span ref={tipRef} class="fl-tip" role="tooltip" style={{ left: `${at.x}px`, top: `${at.y}px`, transform: side === 'below' ? undefined : 'translateY(-100%)' }}>
+      <span ref={tipRef} className="fl-tip" role="tooltip" style={{ left: `${at.x}px`, top: `${at.y}px`, transform: side === 'below' ? undefined : 'translateY(-100%)' }}>
         {text}
-        {kbd && <kbd class="fl-kbd">{keyText(kbd)}</kbd>}
+        {kbd && <kbd className="fl-kbd">{keyText(kbd)}</kbd>}
       </span>,
       document.body,
     ) : null;
@@ -58,7 +58,7 @@ export function useTooltip<T extends HTMLElement>({ text, kbd, delay = 500, side
 }
 
 /** A tooltip for a control whose label isn't on screen: after 500ms of hover or on focus, above it. */
-export function Tooltip({ text, kbd, delay, side, children }: { text: string; kbd?: string; delay?: number; side?: 'above' | 'below'; children: ComponentChildren }) {
+export function Tooltip({ text, kbd, delay, side, children }: { text: string; kbd?: string; delay?: number; side?: 'above' | 'below'; children: ReactNode }) {
   const { ref, handlers, tip } = useTooltip<HTMLSpanElement>({ text, kbd, delay, side });
   return (
     <span ref={ref} style={{ display: 'inline-flex' }} {...handlers}>
@@ -81,8 +81,8 @@ export function Toast({
   onClose,
 }: {
   tone?: Tone;
-  title: ComponentChildren;
-  text?: ComponentChildren;
+  title: ReactNode;
+  text?: ReactNode;
   action?: { label: string; run(): void };
   actions?: { label: string; run(): void }[];
   seconds?: number;
@@ -104,20 +104,20 @@ export function Toast({
   const buttons = [...(action ? [action] : []), ...(actions ?? [])];
   return (
     <div
-      class="fl-toast"
+      className="fl-toast"
       data-tone={tone}
       role={tone === 'error' || tone === 'failed' ? 'alert' : 'status'}
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
-      onFocusIn={() => setFocus(true)}
-      onFocusOut={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocus(false)}
+      onFocus={() => setFocus(true)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocus(false)}
     >
       {icon && <Icon name={icon} />}
-      <div class="fl-toast__body">
-        <div class="fl-toast__title">{title}</div>
-        {text && <div class="fl-toast__text">{text}</div>}
+      <div className="fl-toast__body">
+        <div className="fl-toast__title">{title}</div>
+        {text && <div className="fl-toast__text">{text}</div>}
         {buttons.length > 0 && (
-          <div class="fl-toast__actions">
+          <div className="fl-toast__actions">
             {buttons.map((a) => (
               <Button key={a.label} size="sm" onClick={() => (a.run(), onClose())}>
                 {a.label}
@@ -133,8 +133,8 @@ export function Toast({
 }
 
 /** Where toasts stack: bottom right, newest last. */
-export const ToastRegion = ({ children }: { children: ComponentChildren }) => (
-  <div class="fl-toasts" aria-live="polite">
+export const ToastRegion = ({ children }: { children: ReactNode }) => (
+  <div className="fl-toasts" aria-live="polite">
     {children}
   </div>
 );
@@ -151,7 +151,7 @@ function useModal(panel: { current: HTMLElement | null }, onClose: () => void, i
         onClose();
       }
       if (e.key !== 'Tab' || !el) return;
-      const all = [...el.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, [tabindex="0"]')];
+      const all = [...el.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, [tabIndex="0"]')];
       if (!all.length) return;
       const [first, last] = [all[0], all[all.length - 1]];
       if (e.shiftKey && document.activeElement === first) {
@@ -180,10 +180,10 @@ export function Dialog({
   dismissable = true,
   onClose,
 }: {
-  title: ComponentChildren;
-  sub?: ComponentChildren;
-  children?: ComponentChildren;
-  foot?: ComponentChildren;
+  title: ReactNode;
+  sub?: ReactNode;
+  children?: ReactNode;
+  foot?: ReactNode;
   wide?: boolean;
   dismissable?: boolean;
   onClose(): void;
@@ -191,30 +191,30 @@ export function Dialog({
   const panel = useRef<HTMLDivElement>(null);
   useModal(panel, onClose);
   return (
-    <div class="fl-overlay" onMouseDown={(e) => dismissable && e.target === e.currentTarget && onClose()}>
-      <div ref={panel} class={wide ? 'fl-dialog fl-dialog--wide' : 'fl-dialog'} role="dialog" aria-modal="true" tabIndex={-1}>
-        <div class="fl-dialog__head">
+    <div className="fl-overlay" onMouseDown={(e) => dismissable && e.target === e.currentTarget && onClose()}>
+      <div ref={panel} className={wide ? 'fl-dialog fl-dialog--wide' : 'fl-dialog'} role="dialog" aria-modal="true" tabIndex={-1}>
+        <div className="fl-dialog__head">
           <div>
-            <h2 class="fl-dialog__title">{title}</h2>
-            {sub && <div class="fl-dialog__sub">{sub}</div>}
+            <h2 className="fl-dialog__title">{title}</h2>
+            {sub && <div className="fl-dialog__sub">{sub}</div>}
           </div>
           <IconButton icon="close" label="Close" size="sm" muted onClick={onClose} />
         </div>
         {children}
-        {foot && <div class="fl-dialog__foot">{foot}</div>}
+        {foot && <div className="fl-dialog__foot">{foot}</div>}
       </div>
     </div>
   );
 }
 
 /** A bottom sheet: rises from the edge, 60% high at most; the handle or Escape closes it. */
-export function Sheet({ label, children, onClose }: { label: string; children: ComponentChildren; onClose(): void }) {
+export function Sheet({ label, children, onClose }: { label: string; children: ReactNode; onClose(): void }) {
   const panel = useRef<HTMLDivElement>(null);
   useModal(panel, onClose);
   return (
-    <div class="fl-overlay fl-overlay--sheet" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} class="fl-sheet" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
-        <button type="button" class="fl-sheet__handle" aria-label="Close" onClick={onClose} />
+    <div className="fl-overlay fl-overlay--sheet" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={panel} className="fl-sheet" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
+        <button type="button" className="fl-sheet__handle" aria-label="Close" onClick={onClose} />
         {children}
       </div>
     </div>

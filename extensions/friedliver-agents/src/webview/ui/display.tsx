@@ -1,5 +1,5 @@
 // The design system's display components (COMPONENTS.md §2.3–2.4, §2.14, §2.16–2.26).
-import type { ButtonHTMLAttributes, ComponentChildren } from 'preact';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { Icon, type IconName } from './icon';
 import { agentFace, type AgentKey } from '../../shared/model';
 import { messageTime, messageTimeTitle, type MessageStamp } from '../../shared/view';
@@ -20,24 +20,24 @@ export function Pill({
   title,
   children,
   sub,
-  class: className,
+  className,
 }: {
   tone?: Tone;
   icon?: IconName;
   dot?: boolean;
   size?: 'sm' | 'md' | 'touch';
   title?: string;
-  children: ComponentChildren;
-  sub?: ComponentChildren;
+  children: ReactNode;
+  sub?: ReactNode;
   /** A hook for tests or layout; never for looks. */
-  class?: string;
+  className?: string;
 }) {
   return (
-    <span class={cx('fl-pill', size && size !== 'sm' && `fl-pill--${size}`, className)} data-tone={tone} title={title}>
-      {dot && <span class="fl-pill__dot" aria-hidden="true" />}
+    <span className={cx('fl-pill', size && size !== 'sm' && `fl-pill--${size}`, className)} data-tone={tone} title={title}>
+      {dot && <span className="fl-pill__dot" aria-hidden="true" />}
       {icon && <Icon name={icon} />}
-      <span class="fl-pill__text">{children}</span>
-      {sub && <span class="fl-pill__sub">{sub}</span>}
+      <span className="fl-pill__text">{children}</span>
+      {sub && <span className="fl-pill__sub">{sub}</span>}
     </span>
   );
 }
@@ -51,31 +51,31 @@ export function FilterPill({
   tone,
   children,
   title,
-  class: className,
+  className,
 }: {
   pressed?: boolean;
   onPress(): void;
   icon?: IconName;
   size?: 'sm' | 'md' | 'touch';
   tone?: Tone;
-  children: ComponentChildren;
+  children: ReactNode;
   title?: string;
   /** A hook for tests or layout; never for looks. */
-  class?: string;
+  className?: string;
 }) {
   return (
-    <button type="button" class={cx('fl-pill', size && size !== 'sm' && `fl-pill--${size}`, className)} data-tone={tone} aria-pressed={pressed} title={title} onClick={onPress}>
+    <button type="button" className={cx('fl-pill', size && size !== 'sm' && `fl-pill--${size}`, className)} data-tone={tone} aria-pressed={pressed} title={title} onClick={onPress}>
       {icon && <Icon name={icon} />}
-      <span class="fl-pill__text">{children}</span>
+      <span className="fl-pill__text">{children}</span>
     </button>
   );
 }
 
 /** A file, by name, that opens when pressed: a pressable Pill in the editor's font; the full path in the tooltip. */
-export function FileRef({ path, label, onOpen, title }: { path: string; label?: ComponentChildren; onOpen(): void; title?: string }) {
+export function FileRef({ path, label, onOpen, title }: { path: string; label?: ReactNode; onOpen(): void; title?: string }) {
   return (
-    <button type="button" class="fl-pill fl-pill--mono" title={title ?? path} onClick={onOpen}>
-      <span class="fl-pill__text">{label ?? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}</span>
+    <button type="button" className="fl-pill fl-pill--mono" title={title ?? path} onClick={onOpen}>
+      <span className="fl-pill__text">{label ?? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}</span>
     </button>
   );
 }
@@ -90,29 +90,29 @@ export function ChipButton({
   onPress,
   onRemove,
   removeLabel = 'Remove',
-  class: className,
+  className,
 }: {
   icon?: IconName;
   /** In place of the icon: an avatar. */
-  lead?: ComponentChildren;
+  lead?: ReactNode;
   tone?: Tone;
-  children: ComponentChildren;
+  children: ReactNode;
   title?: string;
   onPress(): void;
   onRemove?: () => void;
   removeLabel?: string;
   /** A hook for tests or layout; never for looks. */
-  class?: string;
+  className?: string;
 }) {
   return (
-    <span class={cx('fl-pill', className)} data-tone={tone}>
-      <button type="button" class="fl-pill__main" title={title} onClick={onPress}>
+    <span className={cx('fl-pill', className)} data-tone={tone}>
+      <button type="button" className="fl-pill__main" title={title} onClick={onPress}>
         {icon && <Icon name={icon} />}
         {lead}
-        <span class="fl-pill__text">{children}</span>
+        <span className="fl-pill__text">{children}</span>
       </button>
       {onRemove && (
-        <button type="button" class="fl-pill__x" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
+        <button type="button" className="fl-pill__x" aria-label={removeLabel} title={removeLabel} onClick={onRemove}>
           <Icon name="close" size={12} />
         </button>
       )}
@@ -123,14 +123,14 @@ export function ChipButton({
 export function Count({ n, loud, label }: { n: number | string; loud?: boolean; label?: string }) {
   return (
     // Keyed by its value: a new number mounts afresh and bumps once (§2.6).
-    <span key={String(n)} class={cx('fl-count', loud && 'fl-count--loud')} title={label} aria-label={label}>
+    <span key={String(n)} className={cx('fl-count', loud && 'fl-count--loud')} title={label} aria-label={label}>
       {n}
     </span>
   );
 }
 
-export const Kbd = ({ children, inline }: { children: ComponentChildren; inline?: boolean }) =>
-  typeof children === 'string' ? <Keycaps keys={children} inline={inline} /> : <kbd class={cx('fl-kbd', inline && 'fl-kbd--inline')}>{children}</kbd>;
+export const Kbd = ({ children, inline }: { children: ReactNode; inline?: boolean }) =>
+  typeof children === 'string' ? <Keycaps keys={children} inline={inline} /> : <kbd className={cx('fl-kbd', inline && 'fl-kbd--inline')}>{children}</kbd>;
 
 /**
  * The agent's puck (§2.22): round, its Mark (§2.22b) in its hue (`mark={false}`: v1's letter, for the
@@ -140,9 +140,9 @@ export function Avatar({ agent, size, mark = true, working }: { agent: AgentKey;
   const face = agentFace(agent);
   const name = working ? `${face.name}, working` : face.name;
   return (
-    <span class={cx('fl-avatar', size && size !== 'md' && `fl-avatar--${size}`, mark && 'fl-avatar--mark')} data-agent={agent} data-working={working ? '' : undefined} title={name} aria-label={name} role="img">
+    <span className={cx('fl-avatar', size && size !== 'md' && `fl-avatar--${size}`, mark && 'fl-avatar--mark')} data-agent={agent} data-working={working ? '' : undefined} title={name} aria-label={name} role="img">
       {mark ? (
-        <span class="fl-mark" aria-hidden="true">
+        <span className="fl-mark" aria-hidden="true">
           <MarkSvg agent={agent} />
         </span>
       ) : (
@@ -159,7 +159,7 @@ export function Avatar({ agent, size, mark = true, working }: { agent: AgentKey;
  */
 export function NameMark({ name, hue, size, working }: { name: string; hue: number; size?: 'md' | 'lg'; working?: boolean }) {
   return (
-    <span class={cx('fl-namemark', size === 'lg' && 'fl-namemark--lg')} data-hue={String(hue % 4)} data-working={working ? '' : undefined} aria-hidden="true">
+    <span className={cx('fl-namemark', size === 'lg' && 'fl-namemark--lg')} data-hue={String(hue % 4)} data-working={working ? '' : undefined} aria-hidden="true">
       {(name.trim()[0] ?? '?').toUpperCase()}
     </span>
   );
@@ -179,8 +179,8 @@ export function MarkSvg({ agent, box, glyph }: { agent: string; box?: { x: numbe
   return (
     <svg {...at} viewBox={m.viewBox ?? '0 0 16 16'} aria-hidden="true" focusable="false">
       {/* The FriedLiver mark is a line drawing with a 16% fill (§1.6). */}
-      {m.fill && <path d={m.fill} fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" />}
-      <path d={m.d} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round" />
+      {m.fill && <path d={m.fill} fill="currentColor" fillOpacity=".16" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />}
+      <path d={m.d} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -189,65 +189,65 @@ export function MarkSvg({ agent, box, glyph }: { agent: string; box?: { x: numbe
 export function AgentMark({ agent }: { agent: string }) {
   const name = agentFace(agent as AgentKey)?.name ?? 'Agent';
   return (
-    <span class="fl-mark" data-agent={agent} role="img" aria-label={name} title={name}>
+    <span className="fl-mark" data-agent={agent} role="img" aria-label={name} title={name}>
       <MarkSvg agent={agent} />
     </span>
   );
 }
 
 export const Spinner = ({ size, label = 'Working' }: { size?: 'sm' | 'md' | 'lg'; label?: string }) => (
-  <span class={cx('fl-spinner', size && size !== 'md' && `fl-spinner--${size}`)} role="status" aria-label={label} />
+  <span className={cx('fl-spinner', size && size !== 'md' && `fl-spinner--${size}`)} role="status" aria-label={label} />
 );
 
 /** A small mono label in capitals: what a block is, or a count beside it (Bold v3). */
-export const Eyebrow = ({ children }: { children: ComponentChildren }) => <span class="fl-eyebrow">{children}</span>;
+export const Eyebrow = ({ children }: { children: ReactNode }) => <span className="fl-eyebrow">{children}</span>;
 
 /** The page's display line; a trailing full stop is drawn in the brand's colour. */
 export const Mega = ({ children }: { children: string }) => (
-  <h1 class="fl-mega">
+  <h1 className="fl-mega">
     {children}
     <i aria-hidden="true">.</i>
   </h1>
 );
 
 /** A block of one solid colour (Bold v3): blue for what needs you, lime for what is working, the page's own for the calm things. */
-export function Block({ tone, label, eyebrow, meta, title, children }: { tone: 'needs' | 'work' | 'calm'; label: string; eyebrow: string; meta?: ComponentChildren; title: string; children?: ComponentChildren }) {
+export function Block({ tone, label, eyebrow, meta, title, children }: { tone: 'needs' | 'work' | 'calm'; label: string; eyebrow: string; meta?: ReactNode; title: string; children?: ReactNode }) {
   return (
-    <section class={`fl-block fl-block--${tone}`} aria-label={label}>
-      <header class="fl-block__head">
+    <section className={`fl-block fl-block--${tone}`} aria-label={label}>
+      <header className="fl-block__head">
         <Eyebrow>{eyebrow}</Eyebrow>
         {meta !== undefined && <Eyebrow>{meta}</Eyebrow>}
       </header>
-      <h2 class="fl-block__title">{title}</h2>
+      <h2 className="fl-block__title">{title}</h2>
       {children}
     </section>
   );
 }
 
 /** A second label inside a block, over a further list. */
-export const BlockSub = ({ children }: { children: ComponentChildren }) => (
-  <h3 class="fl-eyebrow fl-block__sub">{children}</h3>
+export const BlockSub = ({ children }: { children: ReactNode }) => (
+  <h3 className="fl-eyebrow fl-block__sub">{children}</h3>
 );
 
 /** A line of plain words in a block: what it says when it has nothing to list. */
 /** Whole cards inside a block (approval cards in Needs you): they keep the page's colours, not the block's. */
-export const BlockSurface = ({ children, label }: { children: ComponentChildren; label?: string }) => (
-  <div class="fl-block__surface" role={label ? 'group' : undefined} aria-label={label}>
+export const BlockSurface = ({ children, label }: { children: ReactNode; label?: string }) => (
+  <div className="fl-block__surface" role={label ? 'group' : undefined} aria-label={label}>
     {children}
   </div>
 );
 
-export const BlockNote = ({ children }: { children: ComponentChildren }) => <p class="fl-block__note">{children}</p>;
+export const BlockNote = ({ children }: { children: ReactNode }) => <p className="fl-block__note">{children}</p>;
 
 /** One thing in a block. With `onPress` the whole tile is the button; without, it holds its own. */
-export function BlockItem({ onPress, label, title, slim, children }: { onPress?: () => void; label?: string; title?: string; slim?: boolean; children: ComponentChildren }) {
+export function BlockItem({ onPress, label, title, slim, children }: { onPress?: () => void; label?: string; title?: string; slim?: boolean; children: ReactNode }) {
   const cls = cx('fl-block__item', slim && 'fl-block__item--slim');
   return onPress ? (
-    <button type="button" class={cls} aria-label={label} title={title} onClick={onPress}>
+    <button type="button" className={cls} aria-label={label} title={title} onClick={onPress}>
       {children}
     </button>
   ) : (
-    <div class={cls} title={title}>
+    <div className={cls} title={title}>
       {children}
     </div>
   );
@@ -258,7 +258,7 @@ export function Progress({ value, max = 1, label }: { value?: number; max?: numb
   const pct = value === undefined ? undefined : Math.max(0, Math.min(100, (value / max) * 100));
   return (
     <span
-      class="fl-progress"
+      className="fl-progress"
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}
@@ -275,21 +275,21 @@ export function Progress({ value, max = 1, label }: { value?: number; max?: numb
 /** A bar that drains over `seconds`; restart it with a new `key`. */
 export function Countdown({ seconds, paused, label }: { seconds: number; paused?: boolean; label: string }) {
   return (
-    <span class="fl-countdown" role="timer" aria-label={label} data-paused={paused ? '' : undefined} style={{ '--countdown': `${seconds}s` }}>
+    <span className="fl-countdown" role="timer" aria-label={label} data-paused={paused ? '' : undefined} style={{ '--countdown': `${seconds}s` }}>
       <i />
     </span>
   );
 }
 
-export const Divider = ({ vertical }: { vertical?: boolean }) => <div class={cx('fl-divider', vertical && 'fl-divider--v')} role="separator" aria-orientation={vertical ? 'vertical' : undefined} />;
+export const Divider = ({ vertical }: { vertical?: boolean }) => <div className={cx('fl-divider', vertical && 'fl-divider--v')} role="separator" aria-orientation={vertical ? 'vertical' : undefined} />;
 
-export function Empty({ icon, title, children, actions }: { icon?: IconName; title: ComponentChildren; children?: ComponentChildren; actions?: ComponentChildren }) {
+export function Empty({ icon, title, children, actions }: { icon?: IconName; title: ReactNode; children?: ReactNode; actions?: ReactNode }) {
   return (
-    <div class="fl-empty">
+    <div className="fl-empty">
       {icon && <Icon name={icon} />}
-      <div class="fl-empty__title">{title}</div>
-      {children && <div class="fl-empty__text">{children}</div>}
-      {actions && <div class="fl-empty__actions">{actions}</div>}
+      <div className="fl-empty__title">{title}</div>
+      {children && <div className="fl-empty__text">{children}</div>}
+      {actions && <div className="fl-empty__actions">{actions}</div>}
     </div>
   );
 }
@@ -297,13 +297,13 @@ export function Empty({ icon, title, children, actions }: { icon?: IconName; tit
 const BANNER_ICON: Partial<Record<Tone, IconName>> = { info: 'info', working: 'info', warn: 'warn', error: 'alert', failed: 'alert', success: 'check', done: 'check' };
 
 /** An inline message across the view: what happened, one or two actions, a ×. */
-export function Banner({ tone, children, actions, onDismiss }: { tone?: Tone; children: ComponentChildren; actions?: ComponentChildren; onDismiss?: () => void }) {
+export function Banner({ tone, children, actions, onDismiss }: { tone?: Tone; children: ReactNode; actions?: ReactNode; onDismiss?: () => void }) {
   const icon = tone && BANNER_ICON[tone];
   return (
-    <div class="fl-banner" data-tone={tone} role={tone === 'error' || tone === 'failed' ? 'alert' : 'status'}>
+    <div className="fl-banner" data-tone={tone} role={tone === 'error' || tone === 'failed' ? 'alert' : 'status'}>
       {icon && <Icon name={icon} />}
-      <div class="fl-banner__text">{children}</div>
-      {actions && <div class="fl-banner__actions">{actions}</div>}
+      <div className="fl-banner__text">{children}</div>
+      {actions && <div className="fl-banner__actions">{actions}</div>}
       {onDismiss && <DismissButton onDismiss={onDismiss} />}
     </div>
   );
@@ -324,7 +324,7 @@ export function Card({
   tone,
   as: Tag = 'section',
   label,
-  class: className,
+  className,
   children,
   ...rest
 }: {
@@ -336,14 +336,14 @@ export function Card({
   tone?: 'waiting' | 'error' | 'careful';
   as?: 'section' | 'article' | 'div';
   label?: string;
-  class?: string;
-  children: ComponentChildren;
+  className?: string;
+  children: ReactNode;
   [attr: `data-${string}`]: string | undefined;
 }) {
   return (
     <Tag
       {...rest}
-      class={cx('fl-card', variant !== 'inline' && `fl-card--${variant}`, size === 'sm' && 'fl-card--sm', bare && 'fl-card--bare', className)}
+      className={cx('fl-card', variant !== 'inline' && `fl-card--${variant}`, size === 'sm' && 'fl-card--sm', bare && 'fl-card--bare', className)}
       data-focus={focus ? '' : undefined}
       data-tone={tone}
       aria-label={label}
@@ -353,19 +353,19 @@ export function Card({
   );
 }
 
-export function CardHead({ icon, title, meta, children }: { icon?: IconName; title: ComponentChildren; meta?: ComponentChildren; children?: ComponentChildren }) {
+export function CardHead({ icon, title, meta, children }: { icon?: IconName; title: ReactNode; meta?: ReactNode; children?: ReactNode }) {
   return (
-    <div class="fl-card__head">
+    <div className="fl-card__head">
       {icon && <Icon name={icon} />}
-      <span class="fl-card__title">{title}</span>
-      {meta && <span class="fl-card__meta">{meta}</span>}
+      <span className="fl-card__title">{title}</span>
+      {meta && <span className="fl-card__meta">{meta}</span>}
       {children}
     </div>
   );
 }
 
-export const CardFoot = ({ start, children }: { start?: boolean; children: ComponentChildren }) => (
-  <div class="fl-card__foot" data-start={start ? '' : undefined}>
+export const CardFoot = ({ start, children }: { start?: boolean; children: ReactNode }) => (
+  <div className="fl-card__foot" data-start={start ? '' : undefined}>
     {children}
   </div>
 );
@@ -382,17 +382,17 @@ export function Tab({
   tip,
   children,
   ...rest
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'class' | 'role' | 'onClick'> & { selected: boolean; onSelect(): void; onClose?: () => void; closeTitle?: string; tip?: string; children: ComponentChildren }) {
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'class' | 'role' | 'onClick'> & { selected: boolean; onSelect(): void; onClose?: () => void; closeTitle?: string; tip?: string; children: ReactNode }) {
   const tooltip = useTooltip<HTMLSpanElement>({ text: tip, delay: 0, side: 'below' });
   return (
-    <span ref={tooltip.ref} class="fl-tab-wrap tab-wrap" data-active={selected ? '' : undefined} {...tooltip.handlers}>
+    <span ref={tooltip.ref} className="fl-tab-wrap tab-wrap" data-active={selected ? '' : undefined} {...tooltip.handlers}>
       {tooltip.tip}
-      <button {...rest} title={tip ? undefined : rest.title} type="button" role="tab" class="fl-tab tab" aria-selected={selected} onClick={onSelect}>
+      <button {...rest} title={tip ? undefined : rest.title} type="button" role="tab" className="fl-tab tab" aria-selected={selected} onClick={onSelect}>
         {children}
       </button>
       {onClose && (
         // For the pointer; the keyboard closes the focused tab with Delete, so the × is no Tab stop of its own.
-        <button type="button" class="fl-tab__x tab-close" tabIndex={-1} aria-hidden="true" title={closeTitle} onClick={onClose}>
+        <button type="button" className="fl-tab__x tab-close" tabIndex={-1} aria-hidden="true" title={closeTitle} onClick={onClose}>
           <Icon name="close" size={12} />
         </button>
       )}
@@ -409,15 +409,15 @@ export function Tabs<T extends string>({
 }: {
   label: string;
   value: T;
-  tabs: { value: T; label: ComponentChildren; icon?: IconName; count?: number }[];
+  tabs: { value: T; label: ReactNode; icon?: IconName; count?: number }[];
   onChange(v: T): void;
 }) {
   return (
-    <div class="fl-tabs" role="tablist" aria-label={label}>
+    <div className="fl-tabs" role="tablist" aria-label={label}>
       {tabs.map((t) => (
-        <button key={t.value} type="button" role="tab" class="fl-tab" aria-selected={t.value === value} tabIndex={t.value === value ? 0 : -1} onClick={() => onChange(t.value)}>
+        <button key={t.value} type="button" role="tab" className="fl-tab" aria-selected={t.value === value} tabIndex={t.value === value ? 0 : -1} onClick={() => onChange(t.value)}>
           {t.icon && <Icon name={t.icon} />}
-          <span class="fl-tab__label">{t.label}</span>
+          <span className="fl-tab__label">{t.label}</span>
           {t.count !== undefined && <Count n={t.count} />}
         </button>
       ))}
@@ -436,11 +436,11 @@ export function Row({
   onPress,
   title,
   label,
-  class: className,
+  className,
 }: {
   icon?: IconName;
-  children: ComponentChildren;
-  meta?: ComponentChildren;
+  children: ReactNode;
+  meta?: ReactNode;
   selected?: boolean;
   level?: number;
   expanded?: boolean;
@@ -449,27 +449,27 @@ export function Row({
   /** Accessible name when the visible text isn't enough. */
   label?: string;
   /** A hook for tests or layout; never for looks. */
-  class?: string;
+  className?: string;
 }) {
   const body = (
     <>
       {expanded !== undefined && (
-        <span class="fl-row__twisty">
+        <span className="fl-row__twisty">
           <Icon name="chevron" />
         </span>
       )}
       {icon && <Icon name={icon} />}
-      <span class="fl-row__text">{children}</span>
-      {meta && <span class="fl-row__meta">{meta}</span>}
+      <span className="fl-row__text">{children}</span>
+      {meta && <span className="fl-row__meta">{meta}</span>}
     </>
   );
   const style = level && level > 1 ? { '--level': String(level) } : undefined;
   return onPress ? (
-    <button type="button" class={cx('fl-row', className)} aria-selected={selected} aria-expanded={expanded} aria-label={label} title={title} style={style} onClick={onPress}>
+    <button type="button" className={cx('fl-row', className)} aria-selected={selected} aria-expanded={expanded} aria-label={label} title={title} style={style} onClick={onPress}>
       {body}
     </button>
   ) : (
-    <div class={cx('fl-row', className)} aria-selected={selected} title={title} style={style}>
+    <div className={cx('fl-row', className)} aria-selected={selected} title={title} style={style}>
       {body}
     </div>
   );
@@ -479,11 +479,11 @@ export function Row({
  * When a message was sent (§2.32): hidden until the `[data-stamp]` message it is in is hovered or
  * has focus. Nothing at all without a time (chats saved before times were kept).
  */
-export function Timestamp({ stamp, class: className }: { stamp?: MessageStamp; class?: string }) {
+export function Timestamp({ stamp, className }: { stamp?: MessageStamp; className?: string }) {
   if (!stamp) return null;
   // ponytail: "today" is read when the message draws; one drawn before midnight keeps its short form until it draws again.
   return (
-    <time class={cx('fl-time', className)} dateTime={new Date(stamp.at).toISOString()} title={messageTimeTitle(stamp)}>
+    <time className={cx('fl-time', className)} dateTime={new Date(stamp.at).toISOString()} title={messageTimeTitle(stamp)}>
       {messageTime(stamp.at, Date.now())}
     </time>
   );

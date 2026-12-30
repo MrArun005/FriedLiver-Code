@@ -1,8 +1,9 @@
 // Agents & Accounts (host/accountsPage.ts): a card per agent with its sign-in,
 // keys, its CLI's own login and the model and effort new chats start with.
 // The page shows what the host sends and asks it to act; it never sees a key.
-import { Fragment, render, type ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { Fragment, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { useEffect, useRef, useState } from 'react';
 import { SIGN_IN_TEXT, type AccountCard, type AccountsView, type CliLine, type CliWhat, type DefaultKey, type KeyView, type LineKey, type MethodView, type VendorKey } from '../shared/accounts';
 import { AGENT_EXAMPLE, AGENT_GLYPHS, EMPTY_DRAFT, idFromName, looksSecret, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors, type EnvRow } from '../shared/agentForm';
 import { age, setCustomAgents, type AgentKey } from '../shared/model';
@@ -57,28 +58,28 @@ function Page() {
     requestAnimationFrame(() => document.getElementById(`card-${agent}`)?.scrollIntoView({ block: 'start' }));
   };
 
-  if (!view) return <div class="acct-page" />;
+  if (!view) return <div className="acct-page" />;
   const taken = (view.custom ?? []).map((c) => c.id);
   return (
-    <main class="acct-page">
-      <header class="acct-head">
+    <main className="acct-page">
+      <header className="acct-head">
         <h1>
           <BrandMark size={20} /> Agents &amp; Accounts
         </h1>
-        <p class="hint">
+        <p className="hint">
           Each agent signs in with its own company, through its own login or an API key you keep here. FriedLiver never sees a password; keys stay in the
           editor’s secret storage and go only to their own agent. Nothing here starts an agent until you press Check, Refresh or a sign-in.
         </p>
       </header>
-      <section class="acct-card acct-links" aria-label="Links">
-        <div class="acct-links-row">
+      <section className="acct-card acct-links" aria-label="Links">
+        <div className="acct-links-row">
           <div>
             <h2>Open links in</h2>
-            <p class="hint">Links you click in FriedLiver, its editor and terminal. In chats and the Agent Manager, hold {MAC ? '⌘' : 'Ctrl'} to open one the other way.</p>
+            <p className="hint">Links you click in FriedLiver, its editor and terminal. In chats and the Agent Manager, hold {MAC ? '⌘' : 'Ctrl'} to open one the other way.</p>
           </div>
-          <div class="fl-seg seg" role="radiogroup" aria-label="Open links in">
+          <div className="fl-seg seg" role="radiogroup" aria-label="Open links in">
             {(['builtin', 'external'] as const).map((mode) => (
-              <button key={mode} type="button" role="radio" class="fl-seg__item seg-item" aria-checked={view.links === mode} onClick={() => send({ type: 'setLinks', mode })}>
+              <button key={mode} type="button" role="radio" className="fl-seg__item seg-item" aria-checked={view.links === mode} onClick={() => send({ type: 'setLinks', mode })}>
                 {mode === 'builtin' ? 'FriedLiver browser' : 'System browser'}
               </button>
             ))}
@@ -88,11 +89,11 @@ function Page() {
       {form ? (
         <AgentForm key={`${form.n}-${form.editing ?? ''}`} initial={form.draft} editing={form.editing} taken={taken.filter((id) => id !== form.editing)} onJump={jump} onClose={() => setForm(null)} />
       ) : (
-        <div class="acct-add">
+        <div className="acct-add">
           <Button icon="plus" onClick={() => setForm({ draft: EMPTY_DRAFT, n: Date.now() })}>
             Add an agent
           </Button>
-          <span class="hint">Any program that speaks ACP: OpenCode and GitHub Copilot are built in below.</span>
+          <span className="hint">Any program that speaks ACP: OpenCode and GitHub Copilot are built in below.</span>
         </div>
       )}
       {view.cards.map((card) => (
@@ -127,45 +128,45 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
   const on = s.supported && s.enabled;
   const missing = new Set(unsupportedOn(s.platform));
   return (
-    <section class="acct-card" aria-labelledby="sys-title">
-      <div class="acct-top">
+    <section className="acct-card" aria-labelledby="sys-title">
+      <div className="acct-top">
         <h2 id="sys-title">Mac &amp; Windows control</h2>
         {!s.supported && (
-          <span class="acct-tag" data-unsupported="">
+          <span className="acct-tag" data-unsupported="">
             Mac &amp; Windows only
           </span>
         )}
-        <span class="grow" />
+        <span className="grow" />
         {/* Never shown on where it can't work: off and greyed out on Linux, whatever the setting says. */}
         <Switch label="Mac & Windows control" on={on} disabled={!s.supported} onChange={(value) => send({ type: 'setSystem', key: 'enabled', value })} />
       </div>
-      <p class="acct-note hint">
+      <p className="acct-note hint">
         {s.supported
           ? 'Agents can ask to open apps, files and links, use the clipboard, show a notification, change the volume or screenshot a window. Each action asks you first and goes in the action log.'
           : document.body.dataset.platform === 'linux'
             ? 'Not on here yet: on Linux, agents open, read and use other apps once FriedLiver’s Linux helper is installed (native/linux/install.sh) and a desktop session is found. Clicks, keys and pictures need an X11 session; under Wayland only reading and pressing controls work.'
             : 'Not available here: FriedLiver can act on macOS and Windows only.'}
       </p>
-      <div class="acct-block">
-        <div class="acct-top">
+      <div className="acct-block">
+        <div className="acct-top">
           <h3>Hands-free: say it, it is done</h3>
           <Switch label="Hands-free: say it, it is done" on={on && !!s.handsFree} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'handsFree', value })} />
         </div>
-        <p class="hint">One Allow, here or by saying “Maya, allow always”: then what you ask is done without an Allow at each step. Paying, deleting or overwriting, apps that hold secrets, steps you never asked for and reading the clipboard still ask. Chats that run on Full auto ask only for what is said under “Chats in Full auto” below.</p>
+        <p className="hint">One Allow, here or by saying “Maya, allow always”: then what you ask is done without an Allow at each step. Paying, deleting or overwriting, apps that hold secrets, steps you never asked for and reading the clipboard still ask. Chats that run on Full auto ask only for what is said under “Chats in Full auto” below.</p>
       </div>
-      <div class="acct-block">
+      <div className="acct-block">
         <h3>Actions agents may ask for</h3>
         {SYSTEM_TOOLS.map((tool) => (
-          <div key={tool} class="acct-key">
+          <div key={tool} className="acct-key">
             <span>
               {SYSTEM_WORDS[tool]}
-              {missing.has(tool) ? <span class="acct-tag">{s.platform === 'win' ? 'macOS only' : 'Not here'}</span> : NEVER_ALWAYS.has(tool) && <span class="acct-tag">Asks every time</span>}
+              {missing.has(tool) ? <span className="acct-tag">{s.platform === 'win' ? 'macOS only' : 'Not here'}</span> : NEVER_ALWAYS.has(tool) && <span className="acct-tag">Asks every time</span>}
             </span>
             <Switch label={SYSTEM_WORDS[tool]} on={on && s.tools[tool]} disabled={!on || missing.has(tool)} onChange={(value) => send({ type: 'setSystem', key: tool, value })} />
           </div>
         ))}
       </div>
-      <div class="acct-block">
+      <div className="acct-block">
         <h3>App control: inside your other apps</h3>
         <Segmented
           label="App control"
@@ -176,27 +177,27 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             { value: 'doit', label: 'Do it', disabled: !on },
           ]}
         />
-        <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful} Separate from a chat’s mode (Manual, Edit automatically, Full auto), which covers that chat’s files and commands.</p>
-        <div class="acct-key" data-doit-sites="">
-          <span class="grow">
+        <p className="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful} Separate from a chat’s mode (Manual, Edit automatically, Full auto), which covers that chat’s files and commands.</p>
+        <div className="acct-key" data-doit-sites="">
+          <span className="grow">
             Only on sites I allow
             <br />
-            <span class="hint">
+            <span className="hint">
               {s.doitOnlyListedSites
                 ? 'In Do it, a vaguely named button on a web page (“Continue”) goes ahead only on these sites; elsewhere it asks. Money, deleting and passwords stop everywhere.'
                 : 'Off: in Do it, a vaguely named button on any web page goes ahead, unless the page around it is about money or deleting.'}
             </span>
             {s.doitOnlyListedSites && (
-              <span class="acct-fields">
+              <span className="acct-fields">
                 {(s.doitSites ?? []).map((site) => (
-                  <span key={site} class="acct-tag">
+                  <span key={site} className="acct-tag">
                     {site}{' '}
                     <Button variant="link" size="sm" title={`Take ${site} off the list`} onClick={() => send({ type: 'removeDoitSite', site })}>
                       ×
                     </Button>
                   </span>
                 ))}
-                {!(s.doitSites ?? []).length && <span class="hint">No sites yet: Do it asks on every site.</span>}
+                {!(s.doitSites ?? []).length && <span className="hint">No sites yet: Do it asks on every site.</span>}
                 <Button variant="link" size="sm" onClick={() => send({ type: 'addDoitSite' })}>
                   Add a site…
                 </Button>
@@ -215,7 +216,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             { value: 'pause', label: 'Pause when I use it', disabled: !on },
           ]}
         />
-        <p class="hint">{s.whileIWork === 'pause' ? WORK_WORDS.pause : WORK_WORDS.background}</p>
+        <p className="hint">{s.whileIWork === 'pause' ? WORK_WORDS.pause : WORK_WORDS.background}</p>
         <h3>Second check</h3>
         <Segmented
           label="Second check"
@@ -226,15 +227,15 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             { value: 'rules+model', label: 'Rules, then a model', disabled: !on },
           ]}
         />
-        <p class="hint">{s.secondCheck === 'rules+model' ? CHECK_WORDS['rules+model'] : CHECK_WORDS.rules}</p>
+        <p className="hint">{s.secondCheck === 'rules+model' ? CHECK_WORDS['rules+model'] : CHECK_WORDS.rules}</p>
       </div>
-      <div class="acct-block">
-        <div class="acct-top">
+      <div className="acct-block">
+        <div className="acct-top">
           <h3>Chats in Full auto may use your computer without asking</h3>
           <Switch label="Chats in Full auto may use your computer without asking" on={on && s.fullAutoAllowed} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'fullAutoAllowed', value })} />
         </div>
-        <p class="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. On, once you have confirmed it: {fullAutoMeans(true)}</p>
-        <p class="acct-note">
+        <p className="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. On, once you have confirmed it: {fullAutoMeans(true)}</p>
+        <p className="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log
           </Button>
@@ -269,12 +270,12 @@ function ResearchCard({ r }: { r: ResearchView }) {
     // Shown as it is.
   }
   return (
-    <section class="acct-card" aria-labelledby="research-title">
-      <div class="acct-top">
+    <section className="acct-card" aria-labelledby="research-title">
+      <div className="acct-top">
         <h2 id="research-title">Research</h2>
       </div>
-      <p class="acct-note hint">When you ask how to do something, or an agent gets stuck, this is how it finds out.</p>
-      <div class="acct-block">
+      <p className="acct-note hint">When you ask how to do something, or an agent gets stuck, this is how it finds out.</p>
+      <div className="acct-block">
         <h3>Mode</h3>
         <Segmented
           label="Research mode"
@@ -282,24 +283,24 @@ function ResearchCard({ r }: { r: ResearchView }) {
           onChange={(value) => send({ type: 'setResearch', change: { key: 'mode', value } })}
           options={RESEARCH_MODES.map((m) => ({ value: m, label: RESEARCH_WORDS[m].label }))}
         />
-        <p class="hint">{RESEARCH_WORDS[r.mode].hint}</p>
+        <p className="hint">{RESEARCH_WORDS[r.mode].hint}</p>
       </div>
-      <div class="acct-block">
-        <div class="acct-top">
+      <div className="acct-block">
+        <div className="acct-top">
           <h3>Typed chats too</h3>
           <Switch label="Typed chats too" on={r.typedChats} onChange={(value) => send({ type: 'setResearch', change: { key: 'typedChats', value } })} />
         </div>
-        <p class="hint">
+        <p className="hint">
           Off (the default): only chats you start by voice research this way; typed chats use the agent&rsquo;s own tools, as before.
           {r.typedChats && onScreen && !r.appControl ? ' Mac & Windows control is off, so typed chats still use their own tools and say so.' : ''}
         </p>
       </div>
-      <div class="acct-block">
-        <div class="acct-top">
+      <div className="acct-block">
+        <div className="acct-top">
           <h3>Official docs first</h3>
           <Switch label="Official docs first" on={r.preferOfficialDocs} disabled={r.mode === 'off'} onChange={(value) => send({ type: 'setResearch', change: { key: 'preferOfficialDocs', value } })} />
         </div>
-        <p class="hint">The maker&rsquo;s own documentation before a web search. Off: the search page first.</p>
+        <p className="hint">The maker&rsquo;s own documentation before a web search. Off: the search page first.</p>
         <h3>Pages per question</h3>
         <Segmented
           label="Pages per question"
@@ -307,13 +308,13 @@ function ResearchCard({ r }: { r: ResearchView }) {
           onChange={(value) => send({ type: 'setResearch', change: { key: 'maxPages', value: Number(value) } })}
           options={[...new Set(['1', '2', '3', '5', String(r.maxPages)])].map((n) => ({ value: n, label: n, disabled: r.mode === 'off' }))}
         />
-        <p class="acct-note">
+        <p className="acct-note">
           Search page: <code>{host}</code>{' '}
           <Button variant="link" onClick={() => send({ type: 'editSearchUrl' })}>
             Change…
           </Button>
         </p>
-        {r.searchUrlProblem && <p class="hint">Your search page was not used: {r.searchUrlProblem}</p>}
+        {r.searchUrlProblem && <p className="hint">Your search page was not used: {r.searchUrlProblem}</p>}
       </div>
     </section>
   );
@@ -329,30 +330,30 @@ function Card({ card, focused, onEdit }: { card: AccountCard; focused: boolean; 
   const vendor = card.agent !== 'demo';
   if (card.unavailable)
     return (
-      <section id={`card-${card.agent}`} class="acct-card" data-focused={focused ? '' : undefined} tabIndex={-1} aria-labelledby={`title-${card.agent}`}>
-        <div class="acct-top">
+      <section id={`card-${card.agent}`} className="acct-card" data-focused={focused ? '' : undefined} tabIndex={-1} aria-labelledby={`title-${card.agent}`}>
+        <div className="acct-top">
           <Glyph agent={card.agent} size="lg" />
-          <div class="grow">
+          <div className="grow">
             <h2 id={`title-${card.agent}`}>{card.name}</h2>
-            <div class="acct-active hint">FriedLiver runs it only inside macOS’s sandbox; on this system it isn’t offered yet.</div>
+            <div className="acct-active hint">FriedLiver runs it only inside macOS’s sandbox; on this system it isn’t offered yet.</div>
           </div>
-          <span class="acct-tag">{card.unavailable}</span>
+          <span className="acct-tag">{card.unavailable}</span>
         </div>
       </section>
     );
   return (
-    <section id={`card-${card.agent}`} class="acct-card" data-focused={focused ? '' : undefined} tabIndex={-1} aria-labelledby={`title-${card.agent}`}>
-      <div class="acct-top">
+    <section id={`card-${card.agent}`} className="acct-card" data-focused={focused ? '' : undefined} tabIndex={-1} aria-labelledby={`title-${card.agent}`}>
+      <div className="acct-top">
         <Glyph agent={card.agent} size="lg" />
-        <div class="grow">
+        <div className="grow">
           <h2 id={`title-${card.agent}`}>
             {card.name}
-            {r?.version && <span class="hint acct-version"> {r.version}</span>}
+            {r?.version && <span className="hint acct-version"> {r.version}</span>}
           </h2>
-          <div class="acct-active hint">{card.active ?? (!vendor ? 'A fake local agent: no account, no network.' : r?.status === 'needs-sign-in' ? 'Not signed in.' : 'Not known yet which way it signs in.')}</div>
+          <div className="acct-active hint">{card.active ?? (!vendor ? 'A fake local agent: no account, no network.' : r?.status === 'needs-sign-in' ? 'Not signed in.' : 'Not known yet which way it signs in.')}</div>
         </div>
-        <span class="acct-status" data-state={status}>
-          <span class="signin-mark" data-state={status} aria-hidden="true" />
+        <span className="acct-status" data-state={status}>
+          <span className="signin-mark" data-state={status} aria-hidden="true" />
           {card.checking ? 'Checking…' : !r ? 'Not checked' : !vendor && r.status === 'signed-in' ? 'Ready' : SIGN_IN_TEXT[r.status]}
         </span>
         <Button icon="history" size="sm" disabled={card.checking} onClick={() => send({ type: 'check', agent: card.agent })} title="Starts the agent and a short session, then stops using it">
@@ -369,10 +370,10 @@ function Card({ card, focused, onEdit }: { card: AccountCard; focused: boolean; 
           </>
         )}
       </div>
-      {r && <div class="hint acct-when">Checked {age(r.at, Date.now())} ago</div>}
-      {card.busy && <div class="acct-note" role="status">{card.busy}</div>}
-      {r?.message && r.status !== 'signed-in' && <div class="acct-note warn">{r.message.split('\n')[0]}</div>}
-      {r?.update && <div class="acct-note warn">{r.update}</div>}
+      {r && <div className="hint acct-when">Checked {age(r.at, Date.now())} ago</div>}
+      {card.busy && <div className="acct-note" role="status">{card.busy}</div>}
+      {r?.message && r.status !== 'signed-in' && <div className="acct-note warn">{r.message.split('\n')[0]}</div>}
+      {r?.update && <div className="acct-note warn">{r.update}</div>}
       {vendor && card.installCommand && (r?.status === 'not-installed' || !r) && (
         <Block title={r?.status === 'not-installed' ? 'Install' : 'Not installed yet?'}>
           <Line agent={card.agent as LineKey} what="install" line={{ command: card.installCommand }} />
@@ -385,9 +386,9 @@ function Card({ card, focused, onEdit }: { card: AccountCard; focused: boolean; 
   );
 }
 
-function Block({ title, children }: { title: string; children: ComponentChildren }) {
+function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div class="acct-block">
+    <div className="acct-block">
       <h3>{title}</h3>
       {children}
     </div>
@@ -399,26 +400,26 @@ function SignIn({ card }: { card: AccountCard }) {
   return (
     <Block title="Sign in">
       {card.signIn.length > 0 ? (
-        <div class="actions">
+        <div className="actions">
           {card.signIn.map((m) => (
             <Button key={m.id} size="sm" variant={r?.status === 'needs-sign-in' ? 'primary' : 'secondary'} title={m.description} onClick={() => send({ type: 'signIn', agent: card.agent, methodId: m.id })}>
-              {m.name} <span class="fl-btn__sub acct-kind">{KIND_TEXT[m.kind]}</span>
+              {m.name} <span className="fl-btn__sub acct-kind">{KIND_TEXT[m.kind]}</span>
             </Button>
           ))}
         </div>
       ) : (
-        <p class="hint">{r ? `${card.name} offered no browser or terminal sign-in.` : `Check to see the ways ${card.name} offers to sign in.`}</p>
+        <p className="hint">{r ? `${card.name} offered no browser or terminal sign-in.` : `Check to see the ways ${card.name} offers to sign in.`}</p>
       )}
       {card.keys.map((k) => (
         <KeyRow key={k.id} card={card} k={k} />
       ))}
-      {card.envKey && !card.keys.some((k) => k.active) && <p class="hint">{card.envKey} is set in the editor’s environment, so {card.name} gets it.</p>}
-      {card.hint && <p class="hint">{card.hint}</p>}
+      {card.envKey && !card.keys.some((k) => k.active) && <p className="hint">{card.envKey} is set in the editor’s environment, so {card.name} gets it.</p>}
+      {card.hint && <p className="hint">{card.hint}</p>}
       {card.cli?.signIn && (
-        <div class="acct-cli">
-          <span class="hint">Or its own CLI: </span>
+        <div className="acct-cli">
+          <span className="hint">Or its own CLI: </span>
           <Line agent={card.agent as VendorKey} what="signIn" line={card.cli.signIn} />
-          <p class="hint">{card.cli.note}</p>
+          <p className="hint">{card.cli.note}</p>
         </div>
       )}
     </Block>
@@ -428,14 +429,14 @@ function SignIn({ card }: { card: AccountCard }) {
 function KeyRow({ card, k }: { card: AccountCard; k: KeyView }) {
   const set = k.fields.filter((f) => f.set);
   return (
-    <div class="acct-key" data-active={k.active ? '' : undefined}>
-      <div class="grow">
+    <div className="acct-key" data-active={k.active ? '' : undefined}>
+      <div className="grow">
         <div>
           <Icon name="key" size={14} /> {k.name}
-          {k.active && <span class="acct-tag">in use</span>}
+          {k.active && <span className="acct-tag">in use</span>}
         </div>
-        <div class="hint">{k.description}</div>
-        <div class="hint mono acct-fields">
+        <div className="hint">{k.description}</div>
+        <div className="hint mono acct-fields">
           {k.fields.map((f) => (
             <span key={f.env}>
               {f.env}: {f.set ? (f.secret ? 'set' : f.value) : 'not set'}
@@ -461,18 +462,18 @@ function SignOut({ card }: { card: AccountCard }) {
   return (
     <Block title="Sign out">
       {r.logout && (
-        <div class="actions">
+        <div className="actions">
           <Button size="sm" disabled={!!card.busy} onClick={() => send({ type: 'signOut', agent: card.agent })}>
             Sign out of {card.name}
           </Button>
-          <span class="hint">{card.name} signs itself out.</span>
+          <span className="hint">{card.name} signs itself out.</span>
         </div>
       )}
-      <div class="acct-cli">
-        <span class="hint">{r.logout ? 'Or with its CLI: ' : 'With its own CLI: '}</span>
+      <div className="acct-cli">
+        <span className="hint">{r.logout ? 'Or with its CLI: ' : 'With its own CLI: '}</span>
         <Line agent={card.agent as VendorKey} what="signOut" line={card.cli.signOut} />
       </div>
-      {card.keys.some((k) => k.active) && <p class="hint">A key saved here keeps working until you remove it above.</p>}
+      {card.keys.some((k) => k.active) && <p className="hint">A key saved here keeps working until you remove it above.</p>}
     </Block>
   );
 }
@@ -480,13 +481,13 @@ function SignOut({ card }: { card: AccountCard }) {
 /** One of FriedLiver's own lines for a terminal, with Copy and Run. */
 function Line({ agent, what, line }: { agent: LineKey; what: CliWhat; line: CliLine }) {
   return (
-    <span class="acct-line">
+    <span className="acct-line">
       <code>{line.command}</code>
       <IconButton icon="copy" label={`Copy ${line.command}`} muted size="sm" title="Copy" onClick={() => send({ type: 'copy', agent, what })} />
       <Button variant="quiet" icon="terminal" size="sm" title="Runs it in a new terminal" onClick={() => send({ type: 'terminal', agent, what })}>
         Run in terminal
       </Button>
-      {line.then && <span class="hint">{line.then}</span>}
+      {line.then && <span className="hint">{line.then}</span>}
     </span>
   );
 }
@@ -496,7 +497,7 @@ function Models({ card }: { card: AccountCard }) {
   return (
     <Block title="Models">
       {known ? (
-        <div class="acct-models">
+        <div className="acct-models">
           {card.model && <Choice card={card} option={card.model} k="model" label="Model" />}
           {card.effort && <Choice card={card} option={card.effort} k="thought_level" label="Effort" />}
           <Button icon="history" size="sm" disabled={card.checking} onClick={() => send({ type: 'check', agent: card.agent })} title="Starts the agent and a short session to read its models">
@@ -504,15 +505,15 @@ function Models({ card }: { card: AccountCard }) {
           </Button>
         </div>
       ) : (
-        <div class="actions">
-          <span class="hint">No models known yet. They come from the agent: start a chat, or</span>
+        <div className="actions">
+          <span className="hint">No models known yet. They come from the agent: start a chat, or</span>
           <Button size="sm" disabled={card.checking} onClick={() => send({ type: 'check', agent: card.agent })}>
             Refresh
           </Button>
         </div>
       )}
       {known && (
-        <p class="hint">
+        <p className="hint">
           What {card.name}’s new chats start with, as under the message box; its last session offered these.
           {card.model && card.effort ? ' Effort levels can change with the model.' : ''}
         </p>
@@ -527,8 +528,8 @@ function Choice({ card, option, k, label }: { card: AccountCard; option: Session
   const name = option.choices.find((c) => c.value === value)?.name ?? value;
   const groups = [...new Set(option.choices.map((c) => c.group))];
   return (
-    <div class="acct-choice">
-      <span class="hint">{label}</span>
+    <div className="acct-choice">
+      <span className="hint">{label}</span>
       <Popover
         label={`${label} for ${card.name}`}
         title={`${card.name} ${label}: ${name}`}
@@ -539,7 +540,7 @@ function Choice({ card, option, k, label }: { card: AccountCard; option: Session
           groups.map((g) => (
             <Fragment key={g ?? ''}>
               {g && (
-                <div class="fl-menu__title" aria-hidden="true">
+                <div className="fl-menu__title" aria-hidden="true">
                   {g}
                 </div>
               )}
@@ -608,22 +609,22 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
     send({ type: 'saveAgent', draft: d, ...(editing ? { editing } : {}) });
   };
   return (
-    <section id="agent-form" class="acct-card acct-form" aria-labelledby="agent-form-title" tabIndex={-1}>
-      <div class="acct-top">
-        <span class="fl-avatar fl-avatar--lg fl-avatar--mark" aria-hidden="true">
-          <span class="fl-mark">
+    <section id="agent-form" className="acct-card acct-form" aria-labelledby="agent-form-title" tabIndex={-1}>
+      <div className="acct-top">
+        <span className="fl-avatar fl-avatar--lg fl-avatar--mark" aria-hidden="true">
+          <span className="fl-mark">
             <MarkSvg agent="" glyph={d.glyph} />
           </span>
         </span>
-        <h2 id="agent-form-title" class="grow">
+        <h2 id="agent-form-title" className="grow">
           {editing ? `Edit ${initial.name || editing}` : 'Add an agent'}
         </h2>
         <IconButton icon="close" label="Close the form" muted size="sm" onClick={onClose} />
       </div>
       {!editing && (
-        <div class="acct-block">
+        <div className="acct-block">
           <h3>Start from</h3>
-          <div class="actions">
+          <div className="actions">
             <Button size="sm" onClick={() => onJump('opencode')} title="Built in: install and sign in on its card">
               <AgentMark agent="opencode" /> OpenCode
             </Button>
@@ -634,10 +635,10 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
               Other ACP agent
             </Button>
           </div>
-          <p class="hint">OpenCode and GitHub Copilot are built in: their cards below install and sign them in. Any other program that speaks ACP on stdin and stdout goes here.</p>
+          <p className="hint">OpenCode and GitHub Copilot are built in: their cards below install and sign them in. Any other program that speaks ACP on stdin and stdout goes here.</p>
         </div>
       )}
-      <div class="acct-block acct-form-grid">
+      <div className="acct-block acct-form-grid">
         <Field label="Name" error={errors.name}>
           <Input value={d.name} placeholder="Qwen Code" onInput={(e) => set({ name: e.currentTarget.value })} />
         </Field>
@@ -653,27 +654,27 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
           />
         </Field>
         <Field label="Command" help="The program, by name on your PATH or its full path. No shell: it is started directly." error={errors.command}>
-          <Input class="mono" value={d.command} placeholder="qwen" onInput={(e) => set({ command: e.currentTarget.value })} />
+          <Input className="mono" value={d.command} placeholder="qwen" onInput={(e) => set({ command: e.currentTarget.value })} />
         </Field>
         <Field label="Arguments" help={'Separated by spaces; "quote" one with spaces in it.'} error={errors.args}>
-          <Input class="mono" value={d.args} placeholder="--acp" onInput={(e) => set({ args: e.currentTarget.value })} />
+          <Input className="mono" value={d.args} placeholder="--acp" onInput={(e) => set({ args: e.currentTarget.value })} />
         </Field>
         <Field label="Install line (optional)" help="Shown on its card with Copy and Run in terminal." error={errors.install}>
-          <Input class="mono" value={d.install} placeholder="npm install -g @qwen-code/qwen-code" onInput={(e) => set({ install: e.currentTarget.value })} />
+          <Input className="mono" value={d.install} placeholder="npm install -g @qwen-code/qwen-code" onInput={(e) => set({ install: e.currentTarget.value })} />
         </Field>
         <Field label="Sign-in hint (optional)" error={errors.signIn}>
           <Input value={d.signIn} placeholder="Run qwen in a terminal and type /auth." onInput={(e) => set({ signIn: e.currentTarget.value })} />
         </Field>
       </div>
-      <div class="acct-block">
+      <div className="acct-block">
         <h3>Environment variables (optional)</h3>
         {d.env.map((row, i) => {
           const secret = row.secret || row.saved || looksSecret(row.name, row.value);
           return (
-            <div key={i} class="acct-key acct-env">
-              <Input class="mono" aria-label="Variable name" value={row.name} placeholder="NAME" onInput={(e) => setRow(i, { name: e.currentTarget.value })} />
+            <div key={i} className="acct-key acct-env">
+              <Input className="mono" aria-label="Variable name" value={row.name} placeholder="NAME" onInput={(e) => setRow(i, { name: e.currentTarget.value })} />
               <Input
-                class="mono grow"
+                className="mono grow"
                 aria-label={`Value of ${row.name || 'the variable'}`}
                 type={secret ? 'password' : 'text'}
                 value={row.value}
@@ -681,7 +682,7 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
                 onInput={(e) => setRow(i, { value: e.currentTarget.value })}
               />
               {secret && (
-                <span class="acct-tag" title="Kept in the editor’s secret storage, not in settings">
+                <span className="acct-tag" title="Kept in the editor’s secret storage, not in settings">
                   <Icon name="key" size={12} /> secret
                 </span>
               )}
@@ -689,47 +690,47 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
             </div>
           );
         })}
-        {errors.env && <p class="fl-field__help" data-tone="error">{errors.env}</p>}
+        {errors.env && <p className="fl-field__help" data-tone="error">{errors.env}</p>}
         <Button size="sm" variant="quiet" icon="plus" onClick={() => set({ env: [...d.env, { name: '', value: '', secret: false }] })}>
           Add a variable
         </Button>
-        <p class="hint">Names or values that look like keys (…_KEY, …_TOKEN, sk-…) go to the editor’s secret storage; the rest to your user settings.</p>
+        <p className="hint">Names or values that look like keys (…_KEY, …_TOKEN, sk-…) go to the editor’s secret storage; the rest to your user settings.</p>
       </div>
-      <div class="acct-block">
+      <div className="acct-block">
         <h3>Mark</h3>
         <Segmented
           label="Mark"
           value={d.glyph}
           onChange={(glyph) => set({ glyph })}
-          options={AGENT_GLYPHS.map((g) => ({ value: g, title: GLYPH_NAMES[g], label: <><span class="fl-mark" aria-hidden="true"><MarkSvg agent="" glyph={g} /></span> {GLYPH_NAMES[g]}</> }))}
+          options={AGENT_GLYPHS.map((g) => ({ value: g, title: GLYPH_NAMES[g], label: <><span className="fl-mark" aria-hidden="true"><MarkSvg agent="" glyph={g} /></span> {GLYPH_NAMES[g]}</> }))}
         />
       </div>
-      <div class="acct-block">
+      <div className="acct-block">
         <h3>Example</h3>
-        <pre class="acct-example mono">{EXAMPLE_JSON}</pre>
-        <p class="hint">Saving writes this to your user settings.json (never a workspace’s). You can write it there by hand too: id, command and args, plus name, env, install, signIn and glyph if you like.</p>
+        <pre className="acct-example mono">{EXAMPLE_JSON}</pre>
+        <p className="hint">Saving writes this to your user settings.json (never a workspace’s). You can write it there by hand too: id, command and args, plus name, env, install, signIn and glyph if you like.</p>
       </div>
       {test && (
-        <div class="acct-block" role="status">
+        <div className="acct-block" role="status">
           <h3>Test connection</h3>
           {test === 'running' ? (
-            <p class="hint">Starting it in an empty folder…</p>
+            <p className="hint">Starting it in an empty folder…</p>
           ) : test.ok ? (
             <>
               <p>
                 <Icon name="check" size={14} /> {test.agent ?? 'The agent'} answered over ACP.{' '}
                 {test.needsSignIn ? 'It needs a sign-in first.' : test.modelCount ? `It offers ${test.modelCount} model${test.modelCount === 1 ? '' : 's'}.` : 'It reported no models.'}
               </p>
-              {test.models.length > 0 && <p class="hint">Models: {test.models.join(', ')}{test.modelCount > test.models.length ? ', …' : ''}</p>}
-              {test.modes.length > 0 && <p class="hint">Modes: {test.modes.join(', ')}</p>}
-              {test.signIn.length > 0 && <p class="hint">Sign-in: {test.signIn.join(', ')}</p>}
+              {test.models.length > 0 && <p className="hint">Models: {test.models.join(', ')}{test.modelCount > test.models.length ? ', …' : ''}</p>}
+              {test.modes.length > 0 && <p className="hint">Modes: {test.modes.join(', ')}</p>}
+              {test.signIn.length > 0 && <p className="hint">Sign-in: {test.signIn.join(', ')}</p>}
             </>
           ) : (
-            <p class="acct-note warn">{test.error}</p>
+            <p className="acct-note warn">{test.error}</p>
           )}
         </div>
       )}
-      <div class="acct-block actions">
+      <div className="acct-block actions">
         <Button
           icon="history"
           disabled={test === 'running' || !d.command.trim()}
@@ -741,7 +742,7 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
         >
           Test connection
         </Button>
-        <span class="grow" />
+        <span className="grow" />
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>
@@ -753,4 +754,4 @@ function AgentForm({ initial, editing, taken, onJump, onClose }: { initial: Agen
   );
 }
 
-render(<Page />, document.getElementById('root')!);
+createRoot(document.getElementById('root')!).render(<Page />);

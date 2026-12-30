@@ -13,7 +13,7 @@ const watch = process.argv.includes('--watch');
 const ownPackages = {
   name: 'own-packages',
   setup(build) {
-    build.onResolve({ filter: /^(@agentclientprotocol\/sdk|preact)(\/|$)/ }, (args) => {
+    build.onResolve({ filter: /^(@agentclientprotocol\/sdk|react|react-dom|@base-ui\/react)(\/|$)/ }, (args) => {
       if (args.pluginData?.own) return undefined;
       return build.resolve(args.path, { kind: args.kind, resolveDir: here, pluginData: { own: true } });
     });
@@ -32,7 +32,7 @@ const shared = {
   alias: { '@friedliver/main': path.join(core, 'main') },
 };
 const node = { ...shared, platform: 'node', format: 'cjs', target: 'node20', external: ['vscode'] };
-const web = { ...shared, platform: 'browser', format: 'iife', target: 'chrome120', jsx: 'automatic', jsxImportSource: 'preact' };
+const web = { ...shared, platform: 'browser', format: 'iife', target: 'chrome120', jsx: 'automatic', define: { 'process.env.NODE_ENV': JSON.stringify(watch ? 'development' : 'production') } };
 
 const builds = [
   { ...node, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js' },

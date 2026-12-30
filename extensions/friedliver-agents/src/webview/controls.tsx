@@ -1,7 +1,7 @@
 // The chat's session controls (approval level, model, effort, the agent's own
 // modes), the usage meter, and the cards that show what an agent asks to do
 // and what its tools did. Shared by the chat view and the Agent Manager.
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { batchMessages, batchable, inbox } from '../shared/inbox';
 import type { DiffLine } from '../shared/diff';
 import { agentFace, EXPIRED, waitingItems, type AgentKey, type AppState, type ChatView, type Item } from '../shared/model';
@@ -55,7 +55,7 @@ export function ModeBadge({ session, agent }: { session?: ChatSession; agent: Ag
   const mode = reportedMode(session);
   if (!mode) return null;
   return (
-    <span class="fl-pill mode-badge" data-tone={MODE_TONES[mode.tone] ?? "muted"} title={`${agentFace(agent).name} reports its mode: ${mode.name}`}>
+    <span className="fl-pill mode-badge" data-tone={MODE_TONES[mode.tone] ?? "muted"} title={`${agentFace(agent).name} reports its mode: ${mode.name}`}>
       {mode.name}
     </span>
   );
@@ -65,7 +65,7 @@ export function ModeBadge({ session, agent }: { session?: ChatSession; agent: Ag
 export function AutoBadge({ chat, short }: { chat: Pick<ChatView, 'approval'>; short?: boolean }) {
   if (chat.approval !== 'full') return null;
   return (
-    <span class="fl-pill auto-badge" data-tone="error" title="Full auto (this chat's mode): its edits and commands go through without asking">
+    <span className="fl-pill auto-badge" data-tone="error" title="Full auto (this chat's mode): its edits and commands go through without asking">
       <Icon name="bolt" />
       {!short && 'Full auto'}
     </span>
@@ -76,16 +76,16 @@ export function AutoBadge({ chat, short }: { chat: Pick<ChatView, 'approval'>; s
 
 export function DiffView({ lines, more }: { lines: DiffLine[]; more?: number }) {
   return (
-    <div class="diff" role="group" aria-label="Changed lines">
+    <div className="diff" role="group" aria-label="Changed lines">
       {lines.map((l, n) => (
-        <div key={n} class="dl" data-op={l.op === '+' ? 'add' : l.op === '-' ? 'del' : 'ctx'}>
-          <span class="dl-op" aria-hidden="true">
+        <div key={n} className="dl" data-op={l.op === '+' ? 'add' : l.op === '-' ? 'del' : 'ctx'}>
+          <span className="dl-op" aria-hidden="true">
             {l.op}
           </span>
-          <span class="dl-text">{l.text || ' '}</span>
+          <span className="dl-text">{l.text || ' '}</span>
         </div>
       ))}
-      {!!more && <div class="dl dl-more">… {more} more changed line{more === 1 ? '' : 's'}</div>}
+      {!!more && <div className="dl dl-more">… {more} more changed line{more === 1 ? '' : 's'}</div>}
     </div>
   );
 }
@@ -93,13 +93,13 @@ export function DiffView({ lines, more }: { lines: DiffLine[]; more?: number }) 
 function FileChange({ file, requestId, open: startOpen }: { file: ProposedFile; requestId?: string; open: boolean }) {
   const [open, setOpen] = useState(startOpen);
   return (
-    <div class="file-change">
-      <div class="file-line">
-        <button class="file-row" aria-expanded={open} title={file.path} onClick={() => setOpen(!open)}>
-          <Icon name="file" /> <span class="file-name">{basename(file.path)}</span>
-          {file.isNew && <span class="fl-pill" data-tone="muted">new</span>}
-          <span class="stats">
-            <span class="plus">+{file.added}</span> <span class="minus">−{file.removed}</span>
+    <div className="file-change">
+      <div className="file-line">
+        <button className="file-row" aria-expanded={open} title={file.path} onClick={() => setOpen(!open)}>
+          <Icon name="file" /> <span className="file-name">{basename(file.path)}</span>
+          {file.isNew && <span className="fl-pill" data-tone="muted">new</span>}
+          <span className="stats">
+            <span className="plus">+{file.added}</span> <span className="minus">−{file.removed}</span>
           </span>
         </button>
         {requestId && file.full && (
@@ -120,12 +120,12 @@ export function PermissionDetailView({ detail, requestId, open }: { detail?: Per
     <>
       {detail.command && (
         <>
-          <pre class={`cmdline${detail.command.line.includes('\n') ? ' lines' : ''}`}>
-            <span class="prompt">$ </span>
+          <pre className={`cmdline${detail.command.line.includes('\n') ? ' lines' : ''}`}>
+            <span className="prompt">$ </span>
             {detail.command.line}
           </pre>
           {detail.command.cwd && (
-            <div class="hint mono" title={detail.command.cwd}>
+            <div className="hint mono" title={detail.command.cwd}>
               in {detail.command.cwd}
             </div>
           )}
@@ -133,13 +133,13 @@ export function PermissionDetailView({ detail, requestId, open }: { detail?: Per
       )}
       {detail.files?.map((f) => <FileChange key={f.path} file={f} requestId={requestId} open={open && (detail.files?.length ?? 0) <= 3} />)}
       {detail.plan && (
-        <div class="plan-text">
+        <div className="plan-text">
           <Markdown text={detail.plan} />
         </div>
       )}
-      {detail.text && <div class="quote ask-text">{detail.text}</div>}
+      {detail.text && <div className="quote ask-text">{detail.text}</div>}
       {detail.locations && detail.locations.length > 0 && (
-        <div class="files">
+        <div className="files">
           {detail.locations.map((l) => (
             <FileRef key={l} path={l} onOpen={() => send({ type: 'openFile', path: l })} />
           ))}
@@ -153,17 +153,17 @@ export function PermissionDetailView({ detail, requestId, open }: { detail?: Per
 export function PermissionCard({ item, chat }: { item: Permission; chat: ChatView }) {
   if (item.answer) {
     return (
-      <div class="answered-block">
-        <div class="answered">
+      <div className="answered-block">
+        <div className="answered">
           <Icon name={item.expired ? 'clock' : /^(no|reject|deny|cancel|stopped)/i.test(item.answer) ? 'close' : 'check'} />{' '}
           {longTitle(item.title) ? <StepLabel title={item.title} toolKind={item.toolKind} cmd={item.detail?.command} /> : item.title}{' '}
-          <span class="hint">
+          <span className="hint">
             · {item.answer}
             {item.auto ? ` · ${item.auto}` : ''}
           </span>
         </div>
         {item.detail?.files && item.detail.files.length > 0 && (
-          <div class="answered-files">
+          <div className="answered-files">
             <PermissionDetailView detail={{ files: item.detail.files }} requestId={item.requestId} open={false} />
           </div>
         )}
@@ -199,13 +199,13 @@ export function QueueList({ chat }: { chat: ChatView }) {
   return (
     <>
       {chat.queue.map((q) => (
-        <div key={q.id} class="bubble queued" aria-label="Queued message">
+        <div key={q.id} className="bubble queued" aria-label="Queued message">
           {q.text && <ClampedText text={q.text} />}
-          <div class="queued-bar">
-            <span class="fl-pill" data-tone="muted">
+          <div className="queued-bar">
+            <span className="fl-pill" data-tone="muted">
               <Icon name="queue" /> queued{q.images ? ` · ${q.images} image${q.images === 1 ? '' : 's'}` : ''}
             </span>
-            <span class="spacer" />
+            <span className="spacer" />
             {now && (
               <Button variant="quiet" icon="send" size="sm" title={chat.busy ? `Give it to ${agentName(chat.agent)} while it works` : 'Send it now'} onClick={() => send({ type: 'steer', chatId: chat.id, id: q.id })}>
                 {now}
@@ -230,13 +230,13 @@ export function EditsBar({ chat }: { chat: ChatView }) {
   const waiting = waitingItems(chat.items).filter((i) => i.kind === 'review' || (i.kind === 'permission' && (i.toolKind === 'edit' || !!i.detail?.files?.length))).length;
   if (!waiting || !chat.busy) return null;
   return (
-    <div class="banner edits-bar" role="group" aria-label="Edits waiting">
-      <span class="banner-text">
+    <div className="banner edits-bar" role="group" aria-label="Edits waiting">
+      <span className="banner-text">
         {waiting} edit{waiting === 1 ? '' : 's'} waiting
       </span>
-      <span class="spacer" />
+      <span className="spacer" />
       {/* One group: in a narrow side bar the two wrap together, never one beside the words and one below. */}
-      <span class="edits-actions">
+      <span className="edits-actions">
         <Button size="sm" title="Accept the edits waiting now; later ones still ask (Ctrl+Alt+Shift+Y)" onClick={() => send({ type: 'reviewAll', chatId: chat.id, action: 'accept' })}>
           Accept all
         </Button>
@@ -300,7 +300,7 @@ export function useDecisionTarget(chat: ChatView): string | undefined {
 
 /** A decision card's frame: clicking or focusing in it makes it the one the keys act on. */
 export function chooseOn(chat: ChatView, id: string) {
-  return { onMouseDown: () => chooseDecision(chat, id), onFocusIn: () => chooseDecision(chat, id) };
+  return { onMouseDown: () => chooseDecision(chat, id), onFocus: () => chooseDecision(chat, id) };
 }
 
 /** The card the keys act on, as the actions a shortcut takes. */
@@ -420,7 +420,7 @@ export function TaskOptions({
         const pick = known.filter((o) => (o.category === 'model' || o.category === 'thought_level') && o.type === 'select' && o.choices.length > 0);
         if (!pick.length) return null;
         return (
-          <span key={agent} class="task-options" role="group" aria-label={`${agentFace(agent).name} settings`}>
+          <span key={agent} className="task-options" role="group" aria-label={`${agentFace(agent).name} settings`}>
             {agents.length > 1 && <Glyph agent={agent} size="sm" />}
             {pick.map((o) => {
               const key = optionKey(o);
@@ -533,7 +533,7 @@ export function QuestionCard({ item, chat }: { item: Question; chat: ChatView })
   });
   if (item.state !== 'awaiting') {
     return (
-      <div class="answered q-answered">
+      <div className="answered q-answered">
         <Icon name={item.expired ? 'clock' : item.state === 'answered' ? 'check' : 'close'} /> {item.expired ? `Question · ${EXPIRED}` : item.state === 'answered' ? `Answered: ${item.summary ?? 'sent'}` : 'Skipped'}
       </div>
     );
@@ -543,38 +543,38 @@ export function QuestionCard({ item, chat }: { item: Question; chat: ChatView })
   const hasPreview = options.some((x) => x.o.preview);
   const question = groups.length > 1 ? (g.field.description ?? item.message) : item.message;
   const rows = () => [...(list.current?.querySelectorAll<HTMLElement>('.q-opt') ?? [])];
-  const onListKey = (e: KeyboardEvent) => {
+  const onListKey = (e: KeyboardEvent | React.KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
     const all = rows();
     const at = all.indexOf(document.activeElement as HTMLElement);
     all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
   };
-  const onCardKey = (e: KeyboardEvent) => {
+  const onCardKey = (e: KeyboardEvent | React.KeyboardEvent) => {
     if (e.key !== 'Escape' || isTypingIn(e.target)) return;
     e.preventDefault();
     skip();
   };
   return (
-    <section class="fl-card fl-card--bare apv question" data-enter="" data-focus={on ? '' : undefined} id={`item-${item.requestId}`} aria-label={`${agentName(chat.agent)} asks you`} {...chooseOn(chat, item.requestId)} onKeyDown={onCardKey}>
-      <div class="q-head">
-        <Pill class="q-chip">{g.field.title}</Pill>
+    <section className="fl-card fl-card--bare apv question" data-enter="" data-focus={on ? '' : undefined} id={`item-${item.requestId}`} aria-label={`${agentName(chat.agent)} asks you`} {...chooseOn(chat, item.requestId)} onKeyDown={onCardKey}>
+      <div className="q-head">
+        <Pill className="q-chip">{g.field.title}</Pill>
         {groups.length > 1 && (
-          <span class="q-step" aria-live="polite">
+          <span className="q-step" aria-live="polite">
             {step + 1} of {groups.length}
           </span>
         )}
       </div>
-      <div class="q-question">
+      <div className="q-question">
         <Markdown text={question} />
       </div>
-      <div class={`q-body${hasPreview ? ' with-preview' : ''}`}>
+      <div className={`q-body${hasPreview ? ' with-preview' : ''}`}>
         {choice ? (
-          <div class="q-options" ref={list} role={g.field.type === 'multi' ? 'group' : 'listbox'} aria-label={g.field.title} onKeyDown={onListKey}>
+          <div className="q-options" ref={list} role={g.field.type === 'multi' ? 'group' : 'listbox'} aria-label={g.field.title} onKeyDown={onListKey}>
             {options.map(({ o, label, recommended: rec }, n) => (
               <ChoiceRow
                 key={o.value}
-                class="q-opt"
+                className="q-opt"
                 multi={g.field.type === 'multi'}
                 selected={picked(o.value)}
                 data-picked={picked(o.value) ? '' : undefined}
@@ -585,7 +585,7 @@ export function QuestionCard({ item, chat }: { item: Question; chat: ChatView })
                   <>
                     {label}{' '}
                     {rec && (
-                      <Pill tone="info" class="q-rec">
+                      <Pill tone="info" className="q-rec">
                         Recommended
                       </Pill>
                     )}
@@ -597,9 +597,9 @@ export function QuestionCard({ item, chat }: { item: Question; chat: ChatView })
             ))}
             {g.other &&
               (other === null ? (
-                <ChoiceRow action class="q-opt q-opt-other" multi={g.field.type === 'multi'} selected={false} label="Other…" kbd={options.length < 9 ? String(options.length + 1) : undefined} onPick={() => setOther('')} />
+                <ChoiceRow action className="q-opt q-opt-other" multi={g.field.type === 'multi'} selected={false} label="Other…" kbd={options.length < 9 ? String(options.length + 1) : undefined} onPick={() => setOther('')} />
               ) : (
-                <div class="q-other">
+                <div className="q-other">
                   <Input
                     value={other}
                     placeholder="Type your answer, then Enter"
@@ -625,18 +625,18 @@ export function QuestionCard({ item, chat }: { item: Question; chat: ChatView })
           <FieldInput field={g.field} value={values[g.field.key]} onChange={(v) => setValues(v === undefined || v === '' ? without(values, g.field.key) : { ...values, [g.field.key]: v })} />
         )}
         {hasPreview && (
-          <div class="q-preview" aria-label="Preview">
-            {preview ? <pre class="code">{preview}</pre> : <span class="hint">No preview for this option</span>}
+          <div className="q-preview" aria-label="Preview">
+            {preview ? <pre className="code">{preview}</pre> : <span className="hint">No preview for this option</span>}
           </div>
         )}
       </div>
-      <div class="q-foot">
+      <div className="q-foot">
         {step > 0 && (
           <Button variant="quiet" onClick={() => (setStep(step - 1), setOther(null), setActive(0))}>
             Back
           </Button>
         )}
-        <span class="spacer" />
+        <span className="spacer" />
         <Button variant="quiet" kbd="Esc" onClick={skip}>
           Skip
         </Button>
@@ -663,7 +663,7 @@ function FieldInput({ field, value, onChange }: { field: QuestionField; value: V
   if (field.type === 'number')
     return (
       <Input
-        class="q-input"
+        className="q-input"
         type="number"
         aria-label={field.title}
         value={String(value ?? '')}
@@ -671,6 +671,6 @@ function FieldInput({ field, value, onChange }: { field: QuestionField; value: V
       />
     );
   return (
-    <Input class="q-input" aria-label={field.title} value={String(value ?? '')} maxLength={10_000} onInput={(e) => onChange(e.currentTarget.value)} />
+    <Input className="q-input" aria-label={field.title} value={String(value ?? '')} maxLength={10_000} onInput={(e) => onChange(e.currentTarget.value)} />
   );
 }
