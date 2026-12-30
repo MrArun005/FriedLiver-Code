@@ -2,8 +2,8 @@
 
 Measured on 2026-12-29 on Linux, on two GitHub machines, two rounds each, with one test window and no AI model
 (`bench/speed`, [the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52600281209)). "Now" is commit
-`b19a96fc` of `feature`. The Mac and whole tasks with a model were **not** measured. Windows was, in VS Code, and is
-**slower** than before there: see [Windows](#windows-vs-code).
+`b19a96fc` of `feature`. The Mac and whole tasks with a model were **not** measured. Windows was, in VS Code: typing is
+a little faster than before there, shortcuts slower: see [Windows](#windows-vs-code).
 
 ## Linux (middle time)
 
@@ -29,26 +29,24 @@ A missed effect costs another answer of the model, which takes far longer than 0
 
 ## Windows: VS Code
 
-Commit `5d25209b` against `main` on one GitHub machine, in turn, twice each, six rounds (`demo.yml`, job "terminal",
-[the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52632149779)):
+Commit `f43e4e5e` against `main` on one GitHub machine, in turn, twice each, six rounds (`demo.yml`, job "terminal",
+[the run](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52668817480), 2026-12-30):
 
 | Step | `main` before | Now |
 |---|---|---|
-| A short command in the terminal | **1.7 s** | 2.8 s |
-| A long command in the terminal | **2.1 s** | 3.5 s |
-| Show or hide the terminal (Ctrl+`) | **0.7 s** | 1.4 s |
-| Type a file's path | **1.9 s** | 3.0 s |
-| Select all | 0.6 s | 0.6 s |
+| A short command in the terminal | 1.7 s | **1.4 s** |
+| A long command in the terminal | 2.0 s | **1.8 s** |
+| Type a file's path | 1.6 s | **1.5 s** |
+| Show or hide the terminal (Ctrl+`) | **0.5 s** | 0.8 s |
+| Select all | 0.4 s | 0.4 s |
 
-Every one of 40 commands arrived whole. The time goes into checks that `main` does not make:
+Every one of 40 commands arrived whole. A day earlier the first three took 1.1, 1.4 and 1.1 s longer than on `main` (on a
+slower machine). What went: the window was read twice while one step was weighed, a command typed with no card was read again
+just before it was typed, and what has the keyboard was asked before every letter (now the first, every eighth, a Return and
+when another window has it).
 
-- The window is read before a step is weighed and once more just before it is done (0.3 s each on that machine). A command
-  is compared with its approval twice.
-- What has the keyboard is asked before every letter, so that none goes into a password field. The demo's `App.jsx` took
-  7 to 8 s to type, against about 5 s on `main` (other machines, one recording each).
-
-The test does not read the window before it types; once an agent has, a command is done up to about a second sooner. What
-would help next is a quicker reading of the window on Windows, not fewer checks.
+A shortcut still reads the window before it is weighed and once more just before it is pressed (0.15 s each): that look is what
+stops a button that has turned into Pay.
 
 ### Known faults the bench shows
 
