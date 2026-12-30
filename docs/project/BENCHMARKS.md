@@ -87,6 +87,37 @@ machine for a part of it). The agent goes another way each time, and that weighs
 of the day itself: writing in LibreOffice's style box clicked a row too high and opened a file dialog. Fixed, and it writes nothing now unless
 the keyboard is seen to have left the document.
 
+### The agent goes from chore to chore itself (chain mode; every run, 2026-12-30)
+
+`FRIEDLIVER_CHORES_CHAIN=1`: nothing is closed between chores. Seconds; "clock" also counts the time between chores. Chores 5.1.0 has
+six stricter checkers and none looser. Same machine, six desktops at once.
+
+| Run | Build, chores | Right | All | Median | Mean | P95 | Clock a chore |
+|---|---|---|---|---|---|---|---|
+| `C` | first chained, 5.0.0 | 73 of 75 | 1,343 | 12.2 | 17.9 | 64.5 | 20.2 |
+| `E` | before the last edits of `f29b63e0`, 5.1.0 | 75 of 75 | 1,228 | 11.3 | 16.4 | 42.9 | 18.6 |
+| `F` | `f29b63e0` | 75 of 75 | 1,253 | 11.0 | 16.7 | 46.2 | 19.0 |
+| `I` | `f29b63e0` | 74 of 75 | 1,221 | 11.2 | 16.3 | 41.5 | 18.6 |
+| `a` | `af689d93` | 75 of 75 | 1,164 | 11.5 | 15.5 | 37.5 | 17.8 |
+| `b` | `af689d93` | 75 of 75 | 1,200 | 11.6 | 16.0 | 45.9 | 18.3 |
+| `c` | `af689d93` | 75 of 75 | 1,179 | 11.2 | 15.7 | 35.1 | 18.0 |
+| `d` | `af689d93` | 73 of 75 | 1,290 | 12.1 | 17.2 | 44.4 | 19.5 |
+| `e` | `af689d93` | 75 of 75 | 1,202 | 11.9 | 16.0 | 41.9 | 18.3 |
+
+**The five runs of one build: 373 of 375 (99.5%), mean 16.1 s.** Against the first gate: right at least 95%, met; median at most 8 s,
+mean at most 12 s, P95 at most 30 s, not met; no false claim, **not met: one**. A chore takes 10.4 s of the model's time and 5.5 s of
+tools, in 4.6 calls.
+
+The misses. `d`, `sky-017`: a good draft was saved, then saved again with only a subject, which emptied it, and the agent said that its text
+was in it (**the false claim**). `d`, `sky-054`: the three questions were right, with a remark under them that names a fourth. `I`, `sky-107`:
+the browser went by another name while its file dialog was up, the step was refused and the agent asked; fixed in `af689d93`. `C`,
+`sky-110` and `sky-028`: a click in another file's window, and bold on whole columns; fixed in `f29b63e0`.
+
+Not counted: three more runs on `f29b63e0` (`J`, `L`, `M`), as the machine's disk filled up with the chores' own big test files. `J` had 63 right
+and 1 skipped of its 64 when it was cut short. Small test programs ran beside `F`, `I` and `J`; nothing ran beside `a` to `e`. Partial runs
+between builds: `D` 12 of 12, `G` 8 of 8. The slowest, middle of five: `sky-086` essay 48 s, `sky-042` crop 46 s, `sky-021` pivot 44 s,
+`sky-064` deck 37 s, `sky-023` invoices 37 s.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |

@@ -124,7 +124,7 @@ is not an improvement of FriedLiver.
 `FRIEDLIVER_CHORES_CHAIN=1` closes nothing between chores: the agent goes on from what the last one left open, as in a person's day.
 The first run that way (30 Dec, 75 chores, Linux) got **73 of 75**, where the same chores with the apps closed for it got 75: `sky-110`
 was shown another chore's sheet when its own file was opened, and in `sky-028` the header was not bold though every step was said to be
-done. `clockSeconds` in the summary counts the time between chores too. `FRIEDLIVER_CHORES_THINKING=1` keeps what the agent said and
+done. Both are fixed; the five runs since, of one build, got 373 of 375 (`docs/project/BENCHMARKS.md`). `clockSeconds` in the summary counts the time between chores too. `FRIEDLIVER_CHORES_THINKING=1` keeps what the agent said and
 the summary of its thinking at each step.
 
 The measured brain (`test/chores/claudeBrain.mjs`, with `FRIEDLIVER_CHORES_TRACE` a folder to write in) gives each chore
