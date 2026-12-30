@@ -92,7 +92,7 @@ import { chatImages } from '../shared/stepImages';
 import { RunningAgents, SubagentCard } from './subagents';
 import { AgentMap, AttachmentChip, ComposerPills, ModeButton, ModelMenu, ModesMenu, SlashMenu, currentMode, type ComposerMenu } from './composerMenus';
 import { RefChip, RefList, refsOf, sameRef } from './refs';
-import { AgentMark, Avatar, BrandMark, Banner, Button, Card, CardHead, ChipButton, FileRef, IconButton, MenuItem, Pill, Tab, Timestamp, Toast, ToastRegion } from './ui';
+import { AgentMark, Avatar, BrandMark, Banner, Button, Card, CardHead, ChipButton, FileRef, IconButton, MenuItem, MenuRow, Pill, Tab, Timestamp, Toast, ToastRegion } from './ui';
 import { MAX_TOASTS, TOAST_SECONDS, addToasts, isToastNotice, standingError, type NoticeItem } from '../shared/toasts';
 import { agentOverride } from '../shared/session';
 
@@ -420,9 +420,8 @@ function Switcher({ state, active, onSelect, tabs, onClose }: { state: AppState;
             <>
               <div className="fl-menu__title" aria-hidden="true">New chat with</div>
               {menuAgents.map((agent) => (
-                <button
+                <MenuRow
                   key={agent}
-                  role="menuitem"
                   onClick={() => {
                     close(false);
                     send({ type: 'newChat', agent });
@@ -431,7 +430,7 @@ function Switcher({ state, active, onSelect, tabs, onClose }: { state: AppState;
                   <AgentMark agent={agent} />
                   <span className="grow">{agentFace(agent).name}</span>
                   <SignInMark agent={agent} />
-                </button>
+                </MenuRow>
               ))}
               <div className="fl-menu__sep" role="separator" />
               <AddAgentItem close={close} />
@@ -600,9 +599,8 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: Cha
                   <>
                     <div className="fl-menu__title" aria-hidden="true">Shared rules this session got</div>
                     {chat.session!.rules!.map((path) => (
-                      <button
+                      <MenuRow
                         key={path}
-                        role="menuitem"
                         title={path}
                         onClick={() => {
                           close(false);
@@ -612,7 +610,7 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: Cha
                         <Icon name="file" />
                         <span className="grow ellipsis">{basename(path)}</span>
                         <span className="hint ellipsis">{path.slice(0, -basename(path).length - 1)}</span>
-                      </button>
+                      </MenuRow>
                     ))}
                   </>
                 )}
@@ -650,15 +648,14 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: Cha
                     close();
                     send({ type: 'rewind', chatId: chat.id });
                   }} />
-                <button
-                  role="menuitem"
+                <MenuRow
                   onClick={() => {
                     close();
                     send({ type: 'archive', chatId: chat.id, archived: !chat.archived });
                   }}
                 >
                   <Icon name={chat.archived ? 'unarchive' : 'archive'} /> {chat.archived ? 'Unarchive' : 'Archive'}
-                </button>
+                </MenuRow>
               </>
             )}
           </Popover>

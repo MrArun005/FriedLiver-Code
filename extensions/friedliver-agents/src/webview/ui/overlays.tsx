@@ -1,70 +1,32 @@
-// Floating surfaces (COMPONENTS.md §2.12, §2.13, §2.15): tooltip, toast, dialog, sheet. Glass and
-// elevation come from components.css; these handle focus, Escape and timing.
-import type { ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+// Floating surfaces (COMPONENTS.md §2.12, §2.13, §2.15): tooltip, toast, dialog, sheet. Base UI handles focus, Escape
+// and placing; glass and elevation come from components.css.
+import { Dialog as Base } from '@base-ui/react/dialog';
+import { Tooltip as Tip } from '@base-ui/react/tooltip';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Icon, type IconName } from './icon';
 import { keyText } from './keys';
-import { Button, IconButton } from './controls';
+import { Button, IconButton, cx } from './controls';
 import { Countdown, type Tone } from './display';
 import { dismissTimer } from '../../shared/toasts';
 
-/** Space between a tooltip and its target, and the viewport's edge (§2.14). */
-const TIP_GAP = 8;
-
 /**
- * A tooltip on an element the caller keeps (§2.14): spread `handlers` on it, put `ref` on it, render `tip`.
- * After `delay` ms of hover (500; 0 where the target shows no text), at once on focus; above it, or `below`; kept in the viewport.
+ * A tooltip for a control whose label isn't on screen: after half a second of hover, or at once on focus (Base UI places
+ * it, keeps it in the window and shows the next one at once while you move along a bar). `children` is the control.
  */
-export function useTooltip<T extends HTMLElement>({ text, kbd, delay = 500, side = 'above' }: { text?: string; kbd?: string; delay?: number; side?: 'above' | 'below' }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const ref = useRef<T>(null);
-  const tipRef = useRef<HTMLSpanElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const show = (ms: number) => {
-    clearTimeout(timer.current);
-    const place = () => {
-      const r = ref.current?.getBoundingClientRect();
-      if (r) setAt({ x: r.left + r.width / 2, y: side === 'below' ? r.bottom + TIP_GAP : r.top - TIP_GAP });
-    };
-    if (ms) timer.current = setTimeout(place, ms);
-    else place();
-  };
-  const hide = () => (clearTimeout(timer.current), setAt(null));
-  useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => {
-    if (!text) hide();
-  }, [text]);
-  // Centred on the target, then nudged back inside the viewport.
-  useLayoutEffect(() => {
-    const el = tipRef.current;
-    if (!el || !at) return;
-    const w = el.offsetWidth;
-    el.style.left = `${Math.max(TIP_GAP, Math.min(at.x - w / 2, window.innerWidth - w - TIP_GAP))}px`;
-  }, [at]);
-  const handlers = text
-    ? { onPointerEnter: () => show(delay), onPointerLeave: hide, onFocus: () => show(0), onBlur: hide }
-    : {};
-  // In <body>: a strip's clip-path or a container (containment makes it the fixed box) would cut or shift it.
-  const tip =
-    at && text ? createPortal(
-      <span ref={tipRef} className="fl-tip" role="tooltip" style={{ left: `${at.x}px`, top: `${at.y}px`, transform: side === 'below' ? undefined : 'translateY(-100%)' }}>
-        {text}
-        {kbd && <kbd className="fl-kbd">{keyText(kbd)}</kbd>}
-      </span>,
-      document.body,
-    ) : null;
-  return { ref, handlers, tip };
-}
-
-/** A tooltip for a control whose label isn't on screen: after 500ms of hover or on focus, above it. */
-export function Tooltip({ text, kbd, delay, side, children }: { text: string; kbd?: string; delay?: number; side?: 'above' | 'below'; children: ReactNode }) {
-  const { ref, handlers, tip } = useTooltip<HTMLSpanElement>({ text, kbd, delay, side });
+export function Tooltip({ text, kbd, delay = 500, side = 'top', children }: { text?: string; kbd?: string; delay?: number; side?: 'top' | 'bottom'; children: ReactElement }) {
+  if (!text) return children;
   return (
-    <span ref={ref} style={{ display: 'inline-flex' }} {...handlers}>
-      {children}
-      {tip}
-    </span>
+    <Tip.Root>
+      <Tip.Trigger delay={delay} render={children} />
+      <Tip.Portal>
+        <Tip.Positioner className="fl-pos" side={side} sideOffset={8} collisionPadding={8}>
+          <Tip.Popup className="fl-tip" role="tooltip">
+            {text}
+            {kbd && <kbd className="fl-kbd">{keyText(kbd)}</kbd>}
+          </Tip.Popup>
+        </Tip.Positioner>
+      </Tip.Portal>
+    </Tip.Root>
   );
 }
 
@@ -139,84 +101,42 @@ export const ToastRegion = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-/** Traps Tab inside the panel, closes on Escape, and puts focus back where it was. */
-function useModal(panel: { current: HTMLElement | null }, onClose: () => void, initial?: string) {
-  useLayoutEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    const el = panel.current;
-    (el?.querySelector<HTMLElement>(initial ?? '[data-autofocus], button, input, textarea') ?? el)?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-      if (e.key !== 'Tab' || !el) return;
-      const all = [...el.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, [tabIndex="0"]')];
-      if (!all.length) return;
-      const [first, last] = [all[0], all[all.length - 1]];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', key, true);
-    return () => (document.removeEventListener('keydown', key, true), before?.focus());
-  }, []);
+/** The page behind a dialog, the dialog, and its way out: focus kept inside, Escape, and focus back where it was (Base UI). */
+function Modal({ className, overlay, label, dismissable = true, onClose, children }: { className: string; overlay?: string; label?: string; dismissable?: boolean; onClose(): void; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  return (
+    <Base.Root open onOpenChange={(open) => !open && onClose()} disablePointerDismissal={!dismissable}>
+      <Base.Portal>
+        <Base.Backdrop className={cx('fl-overlay', overlay)} />
+        <Base.Popup ref={panel} className={className} aria-label={label} initialFocus={() => panel.current?.querySelector<HTMLElement>('[data-autofocus]') ?? true}>
+          {children}
+        </Base.Popup>
+      </Base.Portal>
+    </Base.Root>
+  );
 }
 
-/**
- * A dialog over the overlay. Initial focus goes to the element marked data-autofocus (put it on
- * Cancel for anything destructive); a click on the overlay closes only when `dismissable`.
- */
-export function Dialog({
-  title,
-  sub,
-  children,
-  foot,
-  wide,
-  dismissable = true,
-  onClose,
-}: {
-  title: ReactNode;
-  sub?: ReactNode;
-  children?: ReactNode;
-  foot?: ReactNode;
-  wide?: boolean;
-  dismissable?: boolean;
-  onClose(): void;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-  useModal(panel, onClose);
+/** A dialog. Focus starts on the element marked data-autofocus (put it on Cancel for anything destructive); a click outside closes only when `dismissable`. */
+export function Dialog({ title, sub, children, foot, wide, dismissable, onClose }: { title: ReactNode; sub?: ReactNode; children?: ReactNode; foot?: ReactNode; wide?: boolean; dismissable?: boolean; onClose(): void }) {
   return (
-    <div className="fl-overlay" onMouseDown={(e) => dismissable && e.target === e.currentTarget && onClose()}>
-      <div ref={panel} className={wide ? 'fl-dialog fl-dialog--wide' : 'fl-dialog'} role="dialog" aria-modal="true" tabIndex={-1}>
-        <div className="fl-dialog__head">
-          <div>
-            <h2 className="fl-dialog__title">{title}</h2>
-            {sub && <div className="fl-dialog__sub">{sub}</div>}
-          </div>
-          <IconButton icon="close" label="Close" size="sm" muted onClick={onClose} />
+    <Modal className={cx('fl-dialog', wide && 'fl-dialog--wide')} dismissable={dismissable} onClose={onClose}>
+      <div className="fl-dialog__head">
+        <div>
+          <Base.Title className="fl-dialog__title">{title}</Base.Title>
+          {sub && <Base.Description className="fl-dialog__sub">{sub}</Base.Description>}
         </div>
-        {children}
-        {foot && <div className="fl-dialog__foot">{foot}</div>}
+        <IconButton icon="close" label="Close" size="sm" muted onClick={onClose} />
       </div>
-    </div>
+      {children}
+      {foot && <div className="fl-dialog__foot">{foot}</div>}
+    </Modal>
   );
 }
 
-/** A bottom sheet: rises from the edge, 60% high at most; the handle or Escape closes it. */
-export function Sheet({ label, children, onClose }: { label: string; children: ReactNode; onClose(): void }) {
-  const panel = useRef<HTMLDivElement>(null);
-  useModal(panel, onClose);
-  return (
-    <div className="fl-overlay fl-overlay--sheet" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} className="fl-sheet" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>
-        <button type="button" className="fl-sheet__handle" aria-label="Close" onClick={onClose} />
-        {children}
-      </div>
-    </div>
-  );
-}
+/** A bottom sheet: rises from the edge, 60% high at most; the handle, Escape or a click outside closes it. */
+export const Sheet = ({ label, children, onClose }: { label: string; children: ReactNode; onClose(): void }) => (
+  <Modal className="fl-sheet" overlay="fl-overlay--sheet" label={label} onClose={onClose}>
+    <button type="button" className="fl-sheet__handle" aria-label="Close" onClick={onClose} />
+    {children}
+  </Modal>
+);

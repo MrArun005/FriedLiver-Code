@@ -24,7 +24,9 @@ const END = '/* ---- Banners above the composer';
 // from the tokens. DOM and controls unchanged.
 // 2026-12-15: tooltip wording for mid-turn steering, 2026-12-15, owner-delegated: the send button's tooltip while an
 // agent works (chat.tsx) no longer says it always waits for the turn to end. Styles unchanged, so the hash is the same.
-const APPROVED = 'fa30b471e370402ef9a0c8a9898c1f7da1603f2ebd30814027e4940a52bcced0';
+// 2026-12-30: the owner's five rules for the whole app (hierarchy, 8-point grid, four font sizes, layered glass, ambient
+// light): its sizes and spaces moved to the new tokens. DOM and controls unchanged.
+const APPROVED = '3be922abc47167cf5ef3478fb1d35217de22000eef04bc6f95f245cffc79e9b7';
 
 describe('approved composer', () => {
   it('keeps its styles', () => {

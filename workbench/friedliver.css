@@ -66,7 +66,7 @@
 /* Its one title reads as the side bar's does: no capitals, no underline. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar > .title > .composite-bar-container .action-item .action-label {
 	color: var(--fl-sel-fg) !important;
-	font-size: var(--fl-t-md);
+	font-size: var(--fl-t-body);
 	font-weight: var(--fl-w-strong);
 	text-transform: none;
 }
@@ -104,10 +104,10 @@
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .monaco-text-button {
 	min-height: var(--fl-h-md);
-	padding: 0 var(--fl-sp-3);
+	padding: 0 var(--fl-sp-2);
 	gap: var(--fl-sp-1);
 	border-radius: var(--fl-r-ctl);
-	font-size: var(--fl-t-md);
+	font-size: var(--fl-t-body);
 	font-weight: var(--fl-w-medium);
 	line-height: 1;
 	/* Hover trail (§1.11): the fill appears at once and fades out when the pointer leaves. */
@@ -129,7 +129,7 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .monaco-text-button.small {
 	min-height: var(--fl-h-sm);
 	padding: 0 var(--fl-sp-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 }
 
 /* Split button: outer corners r-ctl, inner 0; the ▾ half square. */
@@ -277,7 +277,7 @@
 	box-sizing: border-box;
 	width: var(--switch-w) !important;
 	height: var(--switch-h) !important;
-	margin-right: var(--fl-sp-3);
+	margin-right: var(--fl-sp-2);
 	border: var(--fl-line) solid var(--fl-fg-2) !important;
 	border-radius: var(--fl-r-pill);
 	background-color: transparent !important;
@@ -320,7 +320,7 @@
 
 .monaco-workbench.monaco-workbench.windows:not(.hc-black):not(.hc-light) .settings-editor .monaco-custom-toggle.setting-value-checkbox {
 	--switch-w: var(--fl-h-xl);
-	--switch-h: calc(var(--fl-sp-5));
+	--switch-h: calc(var(--fl-sp-4));
 	--switch-knob: var(--fl-i-xs);
 	--switch-knob-off: var(--fl-sp-1);
 }
@@ -340,7 +340,7 @@
 	height: var(--fl-h-2xs);
 	padding: 0 var(--fl-sp-1);
 	border-radius: var(--fl-r-pill);
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-strong);
 	font-variant-numeric: tabular-nums;
 	line-height: var(--fl-h-2xs);
@@ -363,7 +363,7 @@
 	border: 0 !important;
 	border-radius: var(--fl-r-4);
 	box-shadow: inset 0 calc(-1 * var(--fl-line)) 0 var(--fl-hairline) !important;
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-medium);
 	font-variant-numeric: tabular-nums;
 	line-height: var(--fl-h-xs);
@@ -400,7 +400,7 @@
 	padding: 0 var(--fl-sp-2);
 	overflow: hidden;
 	color: var(--fl-sel-fg);
-	font-size: var(--fl-t-md);
+	font-size: var(--fl-t-body);
 	font-weight: var(--fl-w-strong);
 	white-space: nowrap;
 	text-overflow: ellipsis;
@@ -420,9 +420,9 @@
 	flex: 1;
 	align-items: center;
 	gap: var(--fl-sp-2);
-	padding: 0 var(--fl-sp-1) 0 var(--fl-sp-3);
+	padding: 0 var(--fl-sp-1) 0 var(--fl-sp-2);
 	color: var(--fl-fg-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	justify-content: flex-start;
 }
 
@@ -448,11 +448,11 @@
 	gap: var(--fl-sp-2);
 	height: var(--fl-h-md);
 	margin: 0 var(--fl-sp-1);
-	padding: 0 var(--fl-sp-3) 0 var(--fl-sp-2);
+	padding: 0 var(--fl-sp-2) 0 var(--fl-sp-2);
 	border-radius: var(--fl-r-pill);
 	background-color: var(--fl-pill-bg);
 	color: var(--fl-sel-fg);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-medium);
 	white-space: nowrap;
 	cursor: pointer;
@@ -474,7 +474,7 @@
 @media (max-width: 1099px) {
 	.monaco-workbench:not(.hc-black):not(.hc-light) .part.titlebar .action-item.fl-needs .fl-needs-label {
 		font-variant-numeric: tabular-nums;
-		max-width: var(--fl-sp-3);
+		max-width: var(--fl-sp-2);
 		overflow: hidden;
 	}
 }
@@ -543,7 +543,7 @@
 	padding: 0 var(--fl-sp-1);
 	border-radius: var(--fl-r-pill);
 	box-shadow: 0 0 0 var(--fl-focus-w) var(--vscode-activityBar-background);
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-strong);
 	font-variant-numeric: tabular-nums;
 	line-height: var(--fl-h-2xs);
@@ -562,18 +562,18 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.sidebar > .title > .title-label h2,
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar > .title > .title-label h2 {
 	color: var(--fl-sel-fg);
-	font-size: var(--fl-t-md);
+	font-size: var(--fl-t-body);
 	font-weight: var(--fl-w-strong);
 	text-transform: none;
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .pane > .pane-header {
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-strong);
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .pane > .pane-header h3.title {
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-strong);
 	text-transform: none;
 }
@@ -599,7 +599,7 @@
 	top: 50%;
 	left: 0;
 	width: calc(var(--fl-sp-1) - var(--fl-line));
-	height: var(--fl-sp-3);
+	height: var(--fl-sp-2);
 	border-radius: var(--fl-r-pill);
 	background-color: var(--fl-sel-fg);
 	transform: translateY(-50%);
@@ -635,7 +635,7 @@
 /* ---- Breadcrumbs §6.5: 12px fg-2, the last segment fg, chevrons at 70% ------------------------ */
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .monaco-breadcrumbs .monaco-breadcrumb-item {
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	border-radius: var(--fl-r-ctl);
 }
 
@@ -731,7 +731,7 @@
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.panel > .title > .composite-bar-container .action-item .action-label,
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.panel > .composite.title .composite-bar .action-item .action-label {
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	border-radius: var(--fl-r-ctl);
 	text-transform: none;
 }
@@ -739,7 +739,7 @@
 /* ---- Status bar §6.8: items sm 22, r-ctl, 11px fg-2 tabular -------------------------------- */
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.statusbar {
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -783,13 +783,13 @@
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-header {
-	padding: var(--fl-sp-3) var(--fl-sp-3) var(--fl-sp-2);
+	padding: var(--fl-sp-2) var(--fl-sp-2) var(--fl-sp-2);
 }
 
 /* Titles ("New chat with…") line up with the input and the rows, not centred (owner, 2026-10-21). */
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-titlebar .quick-input-title {
 	text-align: start;
-	padding-inline-start: var(--fl-sp-3);
+	padding-inline-start: var(--fl-sp-2);
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-filter .monaco-inputbox {
@@ -807,7 +807,7 @@
 
 /* Scope chips (patch 0110): pills md, transparent; the active one the selection fill. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-html-widget:not(:empty) {
-	padding: 0 var(--fl-sp-3) var(--fl-sp-2);
+	padding: 0 var(--fl-sp-2) var(--fl-sp-2);
 	border-bottom: var(--fl-line) solid var(--fl-hairline);
 }
 
@@ -824,7 +824,7 @@
 	background-color: transparent;
 	color: var(--fl-fg-2);
 	font-family: inherit;
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-medium);
 	cursor: pointer;
 	transition: background-color var(--fl-dur-out) var(--fl-ease-out);
@@ -858,8 +858,8 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-list .quick-input-list-entry {
 	height: 100%;
 	align-items: center;
-	padding: 0 var(--fl-sp-2) 0 var(--fl-sp-3);
-	font-size: var(--fl-t-lg);
+	padding: 0 var(--fl-sp-2) 0 var(--fl-sp-2);
+	font-size: var(--fl-t-body);
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-list .quick-input-list-rows {
@@ -875,7 +875,7 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-list .quick-input-list-label-meta,
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-list .monaco-icon-label .label-description {
 	color: var(--fl-fg-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	opacity: 1;
 }
 
@@ -888,7 +888,7 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-list .quick-input-list-separator,
 .monaco-workbench:not(.hc-black):not(.hc-light) .quick-input-widget .quick-input-list .quick-input-list-separator-as-item {
 	color: var(--fl-fg-2);
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-medium);
 }
 
@@ -919,7 +919,7 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .monaco-hover.workbench-hover.compact {
 	border-radius: var(--fl-r-8);
 	box-shadow: var(--fl-shadow-tip);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .monaco-hover.workbench-hover.compact .hover-contents {
@@ -950,7 +950,7 @@
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .monaco-editor .find-widget .matchesCount {
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -999,7 +999,7 @@
 }
 
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .notifications-list-container .notification-list-item {
-	padding: var(--fl-sp-3) var(--fl-sp-2) var(--fl-sp-3) var(--fl-sp-3);
+	padding: var(--fl-sp-2) var(--fl-sp-2) var(--fl-sp-2) var(--fl-sp-2);
 }
 
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .notifications-list-container .notification-list-item .notification-list-item-icon {
@@ -1016,7 +1016,7 @@
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .notifications-list-container .notification-list-item .notification-list-item-source {
 	margin-left: calc(var(--fl-i-md) + var(--fl-sp-2));
 	color: var(--fl-fg-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 }
 
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .notifications-list-container .notification-list-item > .notification-list-item-details-row {
@@ -1039,7 +1039,7 @@
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .notifications-list-container .notification-list-item .notification-list-item-buttons-container .monaco-text-button {
 	min-height: var(--fl-h-sm);
 	padding: 0 var(--fl-sp-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	line-height: var(--fl-h-sm);
 }
 
@@ -1064,7 +1064,7 @@
 
 .monaco-workbench:not(.hc-black):not(.hc-light) > .notifications-center > .notifications-center-header {
 	color: var(--fl-fg-50);
-	font-size: var(--fl-t-xs);
+	font-size: var(--fl-t-small);
 }
 
 /* ---- Dialog §2.17 / §6.13: r-dialog 14, glass + rim + elevation 4, on the overlay ------------ */
@@ -1103,11 +1103,11 @@
 
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .monaco-dialog-box .dialog-message-row .dialog-message-container .dialog-message-detail {
 	color: var(--fl-fg-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 }
 
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .monaco-dialog-box > .dialog-buttons-row {
-	padding: var(--fl-sp-3) 0 0;
+	padding: var(--fl-sp-2) 0 0;
 }
 
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .monaco-dialog-box > .dialog-buttons-row > .dialog-buttons {
@@ -1137,7 +1137,7 @@
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .settings-editor .settings-toc-container .monaco-list-row {
-	font-size: var(--fl-t-md);
+	font-size: var(--fl-t-body);
 }
 
 /* "For me / For this project": a Segmented control. */
@@ -1146,7 +1146,7 @@
 	padding: 0 var(--fl-sp-2);
 	border: 0 !important;
 	border-radius: var(--fl-r-ctl);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 	font-weight: var(--fl-w-medium);
 	line-height: var(--fl-h-sm);
 	text-transform: none;
@@ -1186,12 +1186,12 @@
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .settings-editor .setting-item-description {
 	color: var(--fl-fg-2);
-	font-size: var(--fl-t-sm);
+	font-size: var(--fl-t-small);
 }
 
 /* "Changed from the default": a 6px dot in the gutter, not a bar. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .settings-editor .setting-item-contents.is-configured .setting-item-modified-indicator {
-	top: calc(var(--fl-sp-3) + var(--fl-sp-1));
+	top: calc(var(--fl-sp-2) + var(--fl-sp-1));
 	width: calc(var(--fl-sp-1) + var(--fl-sp-half));
 	height: calc(var(--fl-sp-1) + var(--fl-sp-half));
 	border: 0 !important;
@@ -1214,7 +1214,7 @@
    tile: pill-bg with the extensions glyph. The icon box is exactly the icon, so badges anchor to its corners. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .extension-list-item > .icon-container {
 	align-self: center;
-	margin-inline-end: var(--fl-sp-3);
+	margin-inline-end: var(--fl-sp-2);
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .extension-list-item > .icon-container > .extension-icon .icon,

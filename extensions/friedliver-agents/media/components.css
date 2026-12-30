@@ -89,7 +89,7 @@
   box-shadow: inset 0 calc(var(--line) * -1) 0 var(--hairline);
   /* --fg, not --fg-2: secondary text fails 4.5:1 on the pill fill in some themes. */
   color: var(--fg);
-  font: var(--w-medium) var(--t-xs) / 1 var(--font);
+  font: var(--w-medium) var(--t-small) / 1 var(--font);
   font-variant-numeric: tabular-nums;
   text-align: center;
   white-space: nowrap;
@@ -119,7 +119,7 @@
   font-family: var(--mono);
 }
 :where(code) {
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--inline-code-fg);
   background: var(--inline-code-bg);
   border-radius: var(--r-3);
@@ -129,7 +129,7 @@
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
 }
 :where(.icon) {
   flex: none;
@@ -139,10 +139,10 @@
 
 .fl-btn {
   --btn-h: var(--h-md);
-  --btn-px: var(--sp-3);
+  --btn-px: var(--sp-2);
   --btn-gap: var(--sp-1);
   --btn-i: var(--i-md);
-  --btn-fs: var(--t-100);
+  --btn-fs: var(--t-body);
   --btn-bg: var(--pill-bg);
   --btn-bg-hover: var(--pill-hover);
   --btn-bg-active: var(--pill-active);
@@ -227,7 +227,7 @@
   --btn-px: var(--sp-2);
   --btn-i: var(--i-sm);
   /* --t-90 of the base size, not of the text around it: one small-button size under a reply, in a step row and in a table. */
-  --btn-fs: calc(var(--fs) * 0.9);
+  --btn-fs: var(--t-small);
 }
 .fl-btn--lg {
   --btn-h: var(--h-lg);
@@ -239,7 +239,7 @@
   --btn-px: var(--sp-4);
   --btn-gap: var(--sp-2);
   --btn-i: var(--i-lg);
-  --btn-fs: var(--t-touch);
+  --btn-fs: var(--t-body);
 }
 .fl-btn--block {
   display: flex;
@@ -403,7 +403,7 @@
   background: color-mix(in srgb, currentColor 16%, transparent);
   box-shadow: none;
   color: inherit;
-  font: var(--w-regular) var(--t-xs) / 1 var(--font);
+  font: var(--w-regular) var(--t-small) / 1 var(--font);
 }
 .fl-btn .fl-btn__k > .fl-kbd {
   margin-left: 0;
@@ -479,7 +479,7 @@
   --pill-h: var(--h-xs);
   --pill-px: var(--sp-2);
   /* --t-85 of the base size, not of the text around it: one pill size in a card head, a step row and a reply. */
-  --pill-fs: calc(var(--fs) * 0.85);
+  --pill-fs: var(--t-small);
   --pill-c: var(--fg);
   --pill-fill: var(--pill-bg);
   --pill-fill-hover: var(--pill-hover);
@@ -542,7 +542,7 @@
 }
 .fl-pill--md {
   --pill-h: var(--h-sm);
-  --pill-fs: calc(var(--fs) * 0.9);
+  --pill-fs: var(--t-small);
 }
 .fl-pill--mono {
   font-family: var(--mono);
@@ -550,8 +550,8 @@
 }
 .fl-pill--touch {
   --pill-h: var(--h-lg);
-  --pill-px: var(--sp-3);
-  --pill-fs: var(--t-100);
+  --pill-px: var(--sp-2);
+  --pill-fs: var(--t-small);
 }
 /* Text on a pill's own fill is --fg, never --fg-2 (3.9:1 on --pill-bg): a muted or routine pill is the neutral pill, untinted. */
 /* Tones: the tone's colour on a 14% tint of itself. Risk uses neutral, warn and error with a dot. */
@@ -701,7 +701,7 @@ button.fl-pill:focus-visible {
   background: var(--pill-bg);
   color: var(--fg);
   /* --t-85 of the base size, not of the text around it: one badge size in a heading, a tab and a rail. */
-  font-size: calc(var(--fs) * 0.85);
+  font-size: var(--t-small);
   font-weight: var(--w-strong);
   font-variant-numeric: tabular-nums;
   line-height: var(--h-2xs);
@@ -747,7 +747,7 @@ button.fl-pill:focus-visible {
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   font-weight: var(--w-medium);
   line-height: 1;
   white-space: nowrap;
@@ -786,7 +786,7 @@ button.fl-pill:focus-visible {
 }
 .fl-seg--touch .fl-seg__item {
   padding: 0 var(--sp-4);
-  font-size: var(--t-touch);
+  font-size: var(--t-title);
 }
 .fl-seg--block {
   display: flex;
@@ -1011,7 +1011,7 @@ body[data-platform='windows'] .fl-toggle:not(.fl-toggle--touch) {
   padding-top: calc((1lh - 1em * var(--lh-tight)) / 2);
 }
 .fl-radio__desc {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-radio:hover .fl-radio__desc {
@@ -1037,7 +1037,7 @@ body[data-platform='windows'] .fl-toggle:not(.fl-toggle--touch) {
   background: var(--input-bg);
   color: var(--vscode-input-foreground, var(--fg));
   font: inherit;
-  font-size: var(--t-100);
+  font-size: var(--t-body);
   line-height: var(--lh);
   outline: none;
   resize: none;
@@ -1062,12 +1062,12 @@ body[data-platform='windows'] .fl-toggle:not(.fl-toggle--touch) {
 }
 .fl-input--sm {
   --in-h: var(--h-sm);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
 }
 .fl-input--touch {
   --in-h: var(--h-touch);
-  padding: 0 var(--sp-3);
-  font-size: var(--t-touch);
+  padding: 0 var(--sp-4);
+  font-size: var(--t-title);
 }
 textarea.fl-input {
   height: auto;
@@ -1109,11 +1109,11 @@ textarea.fl-input {
   min-width: 0;
 }
 .fl-field__label {
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg);
 }
 .fl-field__help {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-field__help[data-tone='error'] {
@@ -1136,7 +1136,7 @@ textarea.fl-input {
   background: var(--input-bg);
   color: var(--fg);
   font: inherit;
-  font-size: var(--t-100);
+  font-size: var(--t-body);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -1166,7 +1166,7 @@ textarea.fl-input {
 .fl-select--sm {
   min-width: 0;
   height: var(--h-sm);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
 }
 .fl-select:disabled {
   opacity: 0.4;
@@ -1193,7 +1193,7 @@ textarea.fl-input {
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--rim), var(--elev-3);
   color: var(--vscode-menu-foreground, var(--fg));
-  font-size: var(--t-100);
+  font-size: var(--t-body);
   text-align: left;
   transform-origin: top;
   animation:
@@ -1203,35 +1203,31 @@ textarea.fl-input {
 .fl-menu > * {
   flex-shrink: 0;
 }
-/* Anchored under its trigger (.pop); flips above or to the end edge when there is no room. */
+/* Base UI places it: under its trigger, over it when there is no room below, and always inside the window. */
 .pop {
-  position: relative;
   display: inline-flex;
 }
-.pop > .fl-menu {
-  top: calc(100% + var(--sp-1));
-  left: 0;
+.fl-pos {
+  z-index: var(--z-overlay);
 }
-.pop > .fl-menu[data-end] {
-  left: auto;
-  right: 0;
-}
-.pop > .fl-menu[data-up] {
-  top: auto;
-  bottom: calc(100% + var(--sp-1));
+.fl-pos > .fl-menu {
+  position: static;
+  max-height: var(--available-height, 60vh);
+  transform-origin: var(--transform-origin, top);
+  outline: none;
 }
 .fl-menu--form {
   gap: var(--sp-2);
   min-width: 340px;
-  padding: var(--sp-3);
+  padding: var(--sp-4);
 }
 .fl-menu__title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3) var(--sp-1);
-  font-size: var(--t-85);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) var(--sp-1);
+  font-size: var(--t-small);
   font-weight: var(--w-medium);
   color: var(--fg-50);
 }
@@ -1296,6 +1292,7 @@ textarea.fl-input {
   color: inherit;
 }
 .fl-menu__item:disabled,
+.fl-menu [role^='menuitem'][data-disabled],
 .fl-menu [role^='menuitem']:disabled {
   opacity: 0.4;
   cursor: default;
@@ -1317,7 +1314,7 @@ textarea.fl-input {
   text-overflow: ellipsis;
 }
 .fl-menu__desc {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
   white-space: normal;
 }
@@ -1351,20 +1348,18 @@ textarea.fl-input {
   background: var(--input-bg);
   color: var(--fg);
   font: inherit;
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   outline: none;
 }
 .fl-menu__empty {
-  padding: var(--sp-2) var(--sp-3);
-  font-size: var(--t-90);
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 
 /* ---- Tooltip (§2.14): solid float tone, r8, 12px; after 500ms (at once on focus), never interactive ---- */
 
 .fl-tip {
-  position: fixed;
-  z-index: var(--z-tip);
   max-width: var(--w-tip);
   padding: var(--sp-1) var(--sp-2);
   border: var(--line) solid var(--dialog-border);
@@ -1372,7 +1367,7 @@ textarea.fl-input {
   background: var(--menu-bg);
   box-shadow: var(--shadow-tip);
   color: var(--fg);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   line-height: var(--lh);
   pointer-events: none;
   animation: fadeIn var(--dur-fast) var(--ease-out);
@@ -1387,7 +1382,7 @@ textarea.fl-input {
 .fl-time {
   color: var(--fg-2);
   /* --t-85 of the base size, not of the text around it: 11px in a smaller card head too. */
-  font-size: calc(var(--fs) * 0.85);
+  font-size: var(--t-small);
   font-weight: 400;
   line-height: var(--lh);
   font-variant-numeric: tabular-nums;
@@ -1444,7 +1439,7 @@ textarea.fl-input {
   align-items: flex-start;
   gap: var(--sp-2);
   width: min(var(--w-toast), calc(100vw - var(--sp-8)));
-  padding: var(--sp-3);
+  padding: var(--sp-4);
   border: var(--line) solid var(--dialog-border);
   border-radius: var(--r-float);
   background: var(--glass-bg);
@@ -1479,7 +1474,7 @@ textarea.fl-input {
   color: var(--sel-fg);
 }
 .fl-toast__text {
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-toast__actions {
@@ -1489,8 +1484,8 @@ textarea.fl-input {
 }
 .fl-toast > .fl-countdown {
   position: absolute;
-  left: var(--sp-3);
-  right: var(--sp-3);
+  left: var(--sp-2);
+  right: var(--sp-2);
   bottom: var(--sp-1);
 }
 .fl-toast:hover > .fl-countdown > i {
@@ -1502,16 +1497,16 @@ textarea.fl-input {
    waiting and failed show in the head (a bullseye, a ⊗ and words), never as a coloured border. ---- */
 
 .fl-card {
-  --card-pad: var(--sp-3);
+  --card-pad: var(--sp-4);
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   min-width: 0;
   padding: var(--card-pad);
   border: var(--line) solid var(--hairline);
   border-radius: var(--r-box);
-  background: var(--input-bg);
+  background: var(--glass-1);
   box-shadow: var(--rim), var(--card-lift);
   color: var(--fg);
   transition: border-color var(--dur-out) var(--ease-out);
@@ -1538,7 +1533,7 @@ textarea.fl-input {
   animation: rise var(--dur-pop) var(--spring-pop);
 }
 .fl-card--sm {
-  --card-pad: var(--sp-2) var(--sp-3);
+  --card-pad: var(--sp-2) var(--sp-4);
   gap: var(--sp-2);
 }
 .fl-card--interactive:hover {
@@ -1591,7 +1586,7 @@ textarea.fl-input {
   font-weight: var(--w-strong);
 }
 .fl-card__meta {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-card__body {
@@ -1682,11 +1677,11 @@ textarea.fl-input {
   overflow-wrap: anywhere;
 }
 .fl-discuss__context {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__context code {
-  font-size: var(--t-100);
+  font-size: var(--t-body);
 }
 .fl-discuss__meta {
   flex: none;
@@ -1694,14 +1689,14 @@ textarea.fl-input {
   align-items: center;
   gap: var(--sp-1);
   padding-top: var(--sp-half);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss[data-state='running'] .fl-discuss__meta {
   color: var(--fg);
 }
 .fl-discuss__hint {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 
@@ -1733,7 +1728,7 @@ textarea.fl-input {
   padding: 0 var(--sp-2);
   border-left: 2px solid var(--border);
   border-radius: 0;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   text-align: left;
 }
 .fl-discuss__quote.fl-btn > .icon {
@@ -1754,7 +1749,7 @@ textarea.fl-input {
 }
 .fl-discuss__body {
   min-width: 0;
-  font-size: var(--t-100);
+  font-size: var(--t-body);
 }
 
 /* A point the user added (A: a bordered row; C: a plain line in the thread). */
@@ -1762,7 +1757,7 @@ textarea.fl-input {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border: var(--line) solid var(--hairline);
   border-radius: var(--r-box);
   color: var(--fg);
@@ -1786,7 +1781,7 @@ textarea.fl-input {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
 }
 .fl-discuss__bar .fl-dot {
   margin-left: var(--sp-1);
@@ -1794,7 +1789,7 @@ textarea.fl-input {
 .fl-discuss__board {
   display: grid;
   grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   align-items: stretch;
 }
 .fl-discuss__col {
@@ -1829,19 +1824,19 @@ textarea.fl-input {
 .fl-discuss__count {
   margin-left: auto;
   flex: none;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__empty {
   padding: var(--sp-2) var(--sp-1);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__tile {
   display: grid;
   gap: var(--sp-1);
   min-width: 0;
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border: var(--line) solid var(--ctl-border);
   border-radius: var(--r-row);
   background: var(--menu-bg);
@@ -1863,13 +1858,13 @@ textarea.fl-input {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__conf {
   margin-left: auto;
   flex: none;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);
 }
@@ -1884,7 +1879,7 @@ textarea.fl-input {
 .fl-discuss__sub {
   display: flex;
   align-items: center;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   justify-content: space-between;
   gap: var(--sp-2);
   min-width: 0;
@@ -1902,7 +1897,7 @@ textarea.fl-input {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__step {
@@ -1943,7 +1938,7 @@ textarea.fl-input {
 }
 .fl-discuss__axis-h {
   color: var(--fg-2);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   font-weight: var(--w-medium);
   white-space: nowrap;
 }
@@ -1953,7 +1948,7 @@ textarea.fl-input {
   justify-content: space-between;
   gap: var(--sp-2);
   min-width: 0;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__ends b {
@@ -1961,7 +1956,7 @@ textarea.fl-input {
   align-items: center;
   gap: var(--sp-1);
   min-width: 0;
-  font-size: var(--t-100);
+  font-size: var(--t-body);
   font-weight: var(--w-strong);
   color: var(--sel-fg);
 }
@@ -1977,7 +1972,7 @@ textarea.fl-input {
   gap: var(--sp-2);
   min-width: 0;
   color: var(--fg);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   white-space: nowrap;
 }
 .fl-discuss__name {
@@ -2003,8 +1998,8 @@ textarea.fl-input {
 .fl-discuss__mid {
   position: absolute;
   left: 50%;
-  top: var(--sp-3);
-  bottom: var(--sp-3);
+  top: var(--sp-2);
+  bottom: var(--sp-2);
   width: var(--line);
   background: var(--fg-2);
 }
@@ -2027,7 +2022,7 @@ textarea.fl-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__rows {
@@ -2042,7 +2037,7 @@ textarea.fl-input {
   align-items: center;
   gap: var(--sp-2);
   min-height: var(--h-md);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 details.fl-discuss__group {
@@ -2073,7 +2068,7 @@ summary.fl-discuss__row:hover {
 }
 .fl-discuss__row > b {
   flex: none;
-  min-width: calc(var(--sp-8) + var(--sp-5));
+  min-width: calc(var(--sp-8) + var(--sp-4));
   font-weight: var(--w-strong);
   color: var(--sel-fg);
 }
@@ -2128,7 +2123,7 @@ summary.fl-discuss__row:hover {
 .fl-discuss__round-label {
   min-width: 0;
   margin-right: auto;
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__round[data-next] {
@@ -2138,7 +2133,7 @@ summary.fl-discuss__row:hover {
 .fl-discuss__tag {
   padding-left: var(--sp-2);
   border-left: var(--line) solid var(--border);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__chips {
@@ -2150,7 +2145,7 @@ summary.fl-discuss__row:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg);
 }
 .fl-discuss__turn {
@@ -2179,7 +2174,7 @@ summary.fl-discuss__row:hover {
   display: grid;
   gap: var(--sp-1);
   min-width: 0;
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border: var(--line) solid var(--hairline);
   border-radius: var(--r-box);
   background: var(--bg);
@@ -2202,7 +2197,7 @@ summary.fl-discuss__row:hover {
   align-items: baseline;
   gap: var(--sp-1);
   min-width: 0;
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__more-text {
@@ -2227,7 +2222,7 @@ summary.fl-discuss__row:hover {
   align-items: center;
   gap: var(--sp-2);
   letter-spacing: var(--track-title);
-  font-size: var(--t-lead);
+  font-size: var(--t-title);
   font-weight: var(--w-strong);
   line-height: var(--lh-tight);
   color: var(--sel-fg);
@@ -2248,7 +2243,7 @@ summary.fl-discuss__row:hover {
 .fl-discuss__sides {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   align-items: stretch;
 }
 .fl-discuss__sides[data-n='2'] {
@@ -2267,13 +2262,13 @@ summary.fl-discuss__row:hover {
   gap: var(--sp-1) var(--sp-2);
 }
 .fl-discuss__side-head > b {
-  font-size: var(--t-lead);
+  font-size: var(--t-title);
   font-weight: var(--w-strong);
   letter-spacing: var(--track-title);
   color: var(--sel-fg);
 }
 .fl-discuss__side-who {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 /* "vs" on the single hairline between the two sides. */
@@ -2283,7 +2278,7 @@ summary.fl-discuss__row:hover {
   place-items: center;
   padding: 0 var(--sp-2);
   background: linear-gradient(var(--hairline), var(--hairline)) center / var(--line) 100% no-repeat;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__section {
@@ -2295,7 +2290,7 @@ summary.fl-discuss__row:hover {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   font-weight: var(--w-strong);
   color: var(--fg);
 }
@@ -2321,7 +2316,7 @@ summary.fl-discuss__row:hover {
 }
 .fl-discuss__fold {
   display: grid;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
 }
 .fl-discuss__fold > summary {
   display: flex;
@@ -2329,7 +2324,7 @@ summary.fl-discuss__row:hover {
   gap: var(--sp-1);
   width: fit-content;
   min-height: var(--h-sm);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .fl-discuss__fold > summary:hover {
@@ -2359,14 +2354,14 @@ summary.fl-discuss__row:hover {
   margin-left: 0;
 }
 .fl-discuss__round-fold > .fl-discuss__thread {
-  padding: var(--sp-2) 0 var(--sp-3);
+  padding: var(--sp-2) 0 var(--sp-2);
 }
 
 /* Narrow (under 720): the head's state goes under the title, the meter's names to their marks, sides stack. */
 @media (max-width: 720px) {
   .fl-discuss {
-    --card-pad: var(--sp-3);
-    gap: var(--sp-3);
+    --card-pad: var(--sp-2);
+    gap: var(--sp-2);
   }
   .fl-discuss__head {
     flex-wrap: wrap;
@@ -2399,10 +2394,10 @@ summary.fl-discuss__row:hover {
     overflow: hidden;
   }
   .fl-discuss__ends b {
-    font-size: var(--t-100);
+    font-size: var(--t-body);
   }
   .fl-discuss__link {
-    width: var(--sp-3);
+    width: var(--sp-2);
   }
   .fl-discuss__row {
     flex-wrap: wrap;
@@ -2485,10 +2480,15 @@ summary.fl-discuss__row:hover {
   animation: fadeIn var(--dur) var(--ease-out);
 }
 .fl-dialog {
+  position: fixed;
+  z-index: var(--z-overlay);
+  inset: 0;
+  margin: auto;
+  height: fit-content;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
-  width: min(var(--w-dialog), 100%);
+  gap: var(--sp-2);
+  width: min(var(--w-dialog), calc(100vw - var(--sp-8)));
   max-height: calc(100vh - var(--sp-8));
   overflow: auto;
   padding: var(--sp-4);
@@ -2503,13 +2503,13 @@ summary.fl-discuss__row:hover {
     rise var(--dur-spring) var(--spring-snap);
 }
 .fl-dialog--wide {
-  width: min(var(--w-dialog-wide), 100%);
+  width: min(var(--w-dialog-wide), calc(100vw - var(--sp-8)));
 }
 .fl-dialog__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
 }
 .fl-dialog__title {
   margin: 0;
@@ -2522,7 +2522,7 @@ summary.fl-discuss__row:hover {
 .fl-dialog__sub {
   margin-top: var(--sp-1);
   color: var(--fg-2);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
 }
 /* Windows (Fluent): the primary comes first in a dialog's foot. */
 body[data-platform='windows'] .fl-dialog__foot {
@@ -2540,9 +2540,12 @@ body[data-platform='windows'] .fl-dialog__foot {
   padding: 0;
 }
 .fl-sheet {
+  position: fixed;
+  z-index: var(--z-overlay);
+  inset: auto 0 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   max-height: 60vh;
   overflow: auto;
   padding: var(--sp-2) var(--sp-4) var(--sp-4);
@@ -2804,7 +2807,7 @@ body[data-platform='windows'] .fl-dialog__foot {
   gap: var(--sp-2);
   min-width: 0;
   min-height: var(--h-md);
-  padding: var(--sp-1) var(--sp-2) var(--sp-1) calc(var(--sp-2) + (var(--level) - 1) * var(--sp-3));
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) calc(var(--sp-2) + (var(--level) - 1) * var(--sp-2));
   position: relative;
   border: 0;
   border-radius: var(--r-row);
@@ -2868,7 +2871,7 @@ button.fl-row,
 }
 .fl-row__meta {
   flex: none;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);
 }
@@ -2888,7 +2891,7 @@ button.fl-row,
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: var(--t-90);
+  font-size: var(--t-small);
 }
 .fl-table th {
   position: sticky;
@@ -2898,7 +2901,7 @@ button.fl-row,
   border-bottom: var(--line) solid var(--border);
   background: var(--bg);
   color: var(--fg-2);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   font-weight: var(--w-medium);
   text-align: left;
   white-space: nowrap;
@@ -2931,7 +2934,7 @@ button.fl-row,
 .fl-code {
   position: relative;
   margin: 0;
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border-radius: var(--r-box);
   background: var(--code-bg);
   color: var(--fg);
@@ -2962,7 +2965,7 @@ button.fl-row,
   border-radius: var(--r-ctl);
   background: var(--tool-bg);
   font-family: var(--mono);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   overflow: hidden;
 }
 .fl-io__label,
@@ -3009,7 +3012,7 @@ button.fl-row,
 .fl-diff__line {
   display: grid;
   grid-template-columns: 4ch 2ch 1fr;
-  padding: 0 var(--sp-3);
+  padding: 0 var(--sp-4);
   white-space: pre;
   box-shadow: inset 2px 0 0 transparent;
 }
@@ -3037,7 +3040,7 @@ button.fl-row,
 }
 .fl-diff-stat {
   font-family: var(--mono);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   font-weight: var(--w-medium);
   font-variant-numeric: tabular-nums;
 }
@@ -3066,7 +3069,7 @@ button.fl-row,
   background: var(--pill-bg);
   color: var(--hue);
   /* Of the base size, not of the text around it: a puck is a fixed size, so its initial is too. */
-  font-size: calc(var(--fs) * 0.85);
+  font-size: var(--t-small);
   font-weight: var(--w-strong);
   line-height: 1;
   outline: var(--line) solid var(--ctl-border);
@@ -3074,15 +3077,15 @@ button.fl-row,
 }
 .fl-avatar--xs {
   --av: var(--i-sm);
-  font-size: max(var(--t-min), calc(var(--fs) * 0.75));
+  font-size: var(--t-small);
 }
 .fl-avatar--sm {
   --av: var(--i-md);
-  font-size: max(var(--t-min), calc(var(--fs) * 0.75));
+  font-size: var(--t-small);
 }
 .fl-avatar--lg {
   --av: 32px;
-  font-size: var(--fs);
+  font-size: var(--t-body);
 }
 /* The /discuss meter's marker (§2.30): 28, between md and lg. */
 .fl-avatar--marker {
@@ -3321,7 +3324,7 @@ button.fl-row,
   align-items: flex-start;
   justify-content: flex-start;
   gap: var(--sp-1);
-  padding: var(--sp-3) var(--sp-1);
+  padding: var(--sp-2) var(--sp-1);
   color: var(--fg-2);
   text-align: left;
 }
@@ -3338,13 +3341,13 @@ button.fl-row,
 }
 .fl-empty__title {
   color: var(--fg);
-  font-size: var(--t-lead);
+  font-size: var(--t-title);
   font-weight: var(--w-medium);
   letter-spacing: var(--track-title);
 }
 .fl-empty__text {
   max-width: 60ch;
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   line-height: var(--lh);
 }
 .fl-empty__actions {
@@ -3366,7 +3369,7 @@ button.fl-row,
 .fl-ask {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   height: 52px;
   padding: 0 var(--sp-2) 0 var(--sp-4);
   border: var(--line) solid var(--field-border);
@@ -3394,7 +3397,7 @@ button.fl-row,
   background: transparent;
   color: var(--sel-fg);
   font: inherit;
-  font-size: var(--t-lg);
+  font-size: var(--t-body);
   outline: none;
   /* A placeholder longer than a narrow box ends in an ellipsis, not mid-word. */
   text-overflow: ellipsis;
@@ -3409,9 +3412,9 @@ button.fl-row,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2) var(--sp-2);
   min-width: 0;
-  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
   border: var(--line) solid var(--hairline);
   border-radius: var(--r-box);
   background: var(--input-bg);
@@ -3444,7 +3447,7 @@ button.fl-row,
   }
   /* In line with the text, past the icon. */
   .fl-banner > .icon ~ .fl-banner__actions {
-    padding-left: calc(var(--i-md) + var(--sp-3));
+    padding-left: calc(var(--i-md) + var(--sp-2));
   }
 }
 
@@ -3515,18 +3518,18 @@ button.cc-pill::after {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: 6px;
+  padding: var(--sp-1);
   border-bottom: 1px solid var(--hairline);
   overflow-x: auto;
   scrollbar-width: thin;
 }
 .cc-chips[data-over] {
-  mask-image: linear-gradient(to right, black calc(100% - var(--sp-5)), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - var(--sp-4)), transparent);
 }
 .cc-chips-count {
   flex: none;
   padding: 0 var(--sp-1);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .cc-chip,
@@ -3538,11 +3541,11 @@ button.cc-pill::after {
   gap: var(--sp-1);
   height: 24px;
   max-width: 180px;
-  padding: 4px;
+  padding: var(--sp-1);
   border: 1px solid var(--hairline);
   border-radius: var(--r-ctl);
   background: var(--chip-bg);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   font-weight: 500;
   overflow: hidden;
 }
@@ -3613,13 +3616,13 @@ button.cc-chip-remove:hover {
   /* Eight lines, then it scrolls inside; never more than a quarter of the panel. */
   max-height: min(calc(8lh + 20px), 25vh);
   field-sizing: content;
-  padding: 10px 40px 10px 16px;
+  padding: var(--sp-2) var(--sp-10) var(--sp-2) var(--sp-4);
   border: 0;
   border-radius: var(--r-14);
   background: transparent;
   color: var(--sel-fg);
   caret-color: var(--sel-fg);
-  font-size: var(--t-prompt);
+  font-size: var(--t-body);
   line-height: 1.5;
   resize: none;
   outline: none;
@@ -3629,9 +3632,9 @@ button.cc-mic {
   top: 5px;
   right: 0;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  margin-right: 5px;
+  width: 28px;
+  height: 28px;
+  margin-right: var(--sp-1);
   border-radius: var(--r-5);
   color: var(--mic-fg);
   background: var(--mic-bg);
@@ -3650,17 +3653,17 @@ button.cc-mic .icon {
   z-index: var(--z-footer);
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--sp-half);
   min-width: 0;
-  padding: 6px;
+  padding: var(--sp-1);
   border-top: 0;
   color: var(--fg-2);
 }
 button.cc-icon-btn {
   flex: none;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-ctl);
   color: var(--fg-2);
   transition: background-color var(--dur-out) var(--ease-out);
@@ -3675,13 +3678,13 @@ button.cc-icon-btn[aria-expanded='true'] {
 button.cc-pill {
   flex: 0 1 auto;
   min-width: 0;
-  height: 18px;
-  margin-left: 6px;
+  height: 20px;
+  margin-left: var(--sp-1);
   padding: 0 var(--sp-2);
   border-radius: var(--r-pill);
   background: var(--pill-bg);
   color: var(--fg);
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   font-weight: var(--w-medium);
   line-height: 18px;
   white-space: nowrap;
@@ -3710,16 +3713,16 @@ button.cc-agents .dot {
   align-items: center;
   gap: var(--sp-1);
   min-width: 0;
-  margin-left: 6px;
+  margin-left: var(--sp-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 button.cc-mode {
   flex: none;
-  height: 26px;
+  height: 28px;
   gap: 0;
   padding: 0 var(--sp-2) 0 0;
   border-radius: var(--r-ctl);
@@ -3729,8 +3732,8 @@ button.cc-mode {
 .cc-icon-box {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
 }
 button.cc-mode:hover,
 button.cc-mode[aria-expanded='true'],
@@ -3787,7 +3790,7 @@ button.send-btn:disabled {
 }
 @container (max-width: 300px) {
   button.cc-pill {
-    margin-left: 2px;
+    margin-left: var(--sp-half);
   }
   .cc-pill-sub {
     display: none;
@@ -3831,7 +3834,7 @@ button.send-btn:disabled {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2) var(--sp-2);
   padding: var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--r-8);
@@ -3852,7 +3855,7 @@ button.send-btn:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 button.sa-name {
@@ -3874,10 +3877,10 @@ button.sa-name:hover {
   bottom: calc(100% + 1px);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-half);
   max-height: 70vh;
   margin-bottom: var(--sp-2);
-  padding: 6px 0 4px;
+  padding: var(--sp-1) 0 var(--sp-1);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--r-8);
@@ -3886,7 +3889,7 @@ button.sa-name:hover {
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--elev-3);
   color: var(--fg);
-  font-size: var(--t-100);
+  font-size: var(--t-body);
   text-align: left;
   animation: rise var(--dur) var(--ease-out);
 }
@@ -3897,7 +3900,7 @@ button.sa-name:hover {
      width, so it never spills past either edge of the panel. */
   right: clamp(-1px, calc(100% + 1px - 301px), 35.5px);
   width: min(301px, calc(100% + 2px));
-  font-size: var(--t-90);
+  font-size: var(--t-small);
 }
 .cc-slash-menu,
 .cc-typeahead {
@@ -3909,13 +3912,13 @@ button.sa-name:hover {
 .cc-menu-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-half);
   min-height: 0;
   overflow-y: auto;
 }
 /* More below: the list's end fades while it can scroll further. */
 .cc-menu-list[data-more] {
-  mask-image: linear-gradient(to bottom, black calc(100% - var(--sp-5)), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--sp-4)), transparent);
 }
 .cc-typeahead {
   overflow-y: auto;
@@ -3932,17 +3935,17 @@ button.sa-name:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-1) var(--sp-3);
-  font-size: var(--t-85);
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-4);
+  font-size: var(--t-small);
   color: var(--fg-50);
 }
 .cc-modes-menu .cc-menu-title {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .cc-keys {
-  font-size: var(--t-75);
+  font-size: var(--t-small);
   color: var(--fg-2);
   opacity: 0.7;
 }
@@ -3951,8 +3954,8 @@ button.sa-name:hover {
   flex-direction: column;
 }
 .cc-menu-sub {
-  padding: var(--sp-1) var(--sp-3);
-  font-size: var(--t-85);
+  padding: var(--sp-1) var(--sp-4);
+  font-size: var(--t-small);
   color: var(--fg-50);
 }
 .cc-divider {
@@ -3962,7 +3965,7 @@ button.sa-name:hover {
   background: var(--border);
 }
 .cc-empty {
-  padding: var(--sp-1) var(--sp-3);
+  padding: var(--sp-1) var(--sp-4);
   color: var(--fg-2);
 }
 /* The agent isn't installed: say so, with Install, where the models would be. */
@@ -4029,7 +4032,7 @@ button.cc-item[aria-checked='true'] .cc-item-desc {
   white-space: normal;
 }
 .cc-item-desc {
-  font-size: var(--t-85);
+  font-size: var(--t-small);
   color: var(--fg-2);
 }
 .cc-model-menu .cc-item-desc {
@@ -4037,8 +4040,8 @@ button.cc-item[aria-checked='true'] .cc-item-desc {
   opacity: 0.5;
 }
 .cc-item-hint {
-  margin-top: 2px;
-  font-size: var(--t-85);
+  margin-top: var(--sp-half);
+  font-size: var(--t-small);
   color: var(--disabled);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4093,7 +4096,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   position: relative;
   flex: none;
   width: var(--track);
-  height: 18px;
+  height: 20px;
   margin-left: auto;
   border-radius: var(--r-pill);
   background: var(--border);
@@ -4139,7 +4142,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   border-radius: var(--r-4);
   background: var(--input-bg);
   color: var(--fg);
-  font-size: var(--t-90);
+  font-size: var(--t-small);
   outline: none;
 }
 .cc-search::placeholder {
@@ -4159,7 +4162,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 }
 /* Fields on a phone keep 16px text: iOS zooms into anything smaller. */
 [data-density='touch'] .fl-input {
-  font-size: var(--t-touch);
+  font-size: var(--t-title);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4194,8 +4197,8 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 }
 .composer button.cc-mic[data-state='listening'] {
   width: auto;
-  gap: 5px;
-  padding: 0 8px 0 5px;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2) 0 var(--sp-1);
   color: var(--mic-fg);
   background: var(--mic-bg);
 }
@@ -4205,13 +4208,13 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 .mic-bars {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--sp-half);
   height: 14px;
 }
 .mic-bars i {
   width: 3px;
   height: 14px;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--mic-fg);
   transform: scaleY(0.15);
 }
@@ -4330,7 +4333,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   gap: var(--sp-2);
   color: var(--fg-2);
   font-family: var(--mono);
-  font-size: var(--t-xs);
+  font-size: var(--t-small);
   font-weight: var(--w-strong);
   letter-spacing: var(--track-label);
   line-height: 1;
@@ -4340,7 +4343,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 .fl-mega {
   margin: 0;
   color: var(--sel-fg);
-  font-size: var(--t-mega);
+  font-size: var(--t-display);
   font-weight: var(--w-heavy);
   letter-spacing: var(--track-mega);
   line-height: var(--lh-mega);
@@ -4351,7 +4354,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 }
 .fl-ask--hero {
   height: var(--h-ask);
-  padding: 0 var(--sp-3) 0 var(--sp-6);
+  padding: 0 var(--sp-4) 0 var(--sp-6);
   border-color: var(--ctl-border);
   border-radius: var(--r-block);
   box-shadow: var(--rim), var(--ask-glow);
@@ -4364,7 +4367,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   color: var(--brand-loud);
 }
 .fl-ask--hero > input {
-  font-size: var(--t-hero);
+  font-size: var(--t-title);
 }
 /* Nothing typed yet: the button waits in the block's own grey, and takes its colour when there is something to start. */
 .fl-ask--hero > .fl-btn:disabled {
@@ -4378,9 +4381,9 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   --btn-bg-active: color-mix(in srgb, var(--brand-loud) 88%, #000000);
   --btn-fg: #ffffff;
   height: var(--sp-12);
-  padding: 0 var(--sp-5);
+  padding: 0 var(--sp-4);
   border-radius: var(--r-pill);
-  font-size: var(--t-lead);
+  font-size: var(--t-title);
   font-weight: var(--w-bold);
 }
 
@@ -4393,7 +4396,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--sp-block);
+  padding: var(--sp-6);
   border-radius: var(--r-block);
   background: var(--block-bg);
   color: var(--fg);
@@ -4419,7 +4422,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   --focus: rgb(from var(--focus-border) r g b / 1);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   color: var(--fg);
 }
 body:is(.vscode-high-contrast, .vscode-high-contrast-light) .fl-block__surface {
@@ -4439,31 +4442,31 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .fl-block__surface {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
 }
 .fl-block__title {
-  margin: var(--sp-3) 0 var(--sp-4);
+  margin: var(--sp-4) 0 var(--sp-4);
   color: var(--sel-fg);
-  font-size: var(--t-block);
+  font-size: var(--t-display);
   font-weight: var(--w-heavy);
   letter-spacing: var(--track-mega);
   line-height: 1;
 }
 .fl-block__sub {
-  margin: var(--sp-5) 0 var(--sp-2);
+  margin: var(--sp-6) 0 var(--sp-2);
 }
 .fl-block__note {
   margin: 0;
   color: var(--fg-2);
-  font-size: var(--t-lg);
+  font-size: var(--t-body);
 }
 .fl-block__item {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   width: 100%;
   min-height: var(--h-tile);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border: 0;
   border-radius: var(--r-tile);
   background: var(--block-well);
@@ -4532,7 +4535,7 @@ button.fl-block__item:hover {
   --sel-fg: var(--block-needs-fg);
   --fg-2: var(--block-needs-dim);
   --focus: var(--block-needs-fg);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border-color: transparent;
   border-radius: var(--r-tile);
   background: var(--block-needs);
@@ -4572,8 +4575,8 @@ button.fl-block__item:hover {
     box-shadow: var(--card-lift);
   }
   .chat-head {
-    padding-top: var(--sp-5);
-    padding-bottom: var(--sp-3);
+    padding-top: var(--sp-4);
+    padding-bottom: var(--sp-2);
   }
   .chat-head-row {
     gap: var(--sp-4);
@@ -4581,7 +4584,7 @@ button.fl-block__item:hover {
 }
 .chat-head .status-pill.fl-pill {
   --pill-h: var(--h-sm);
-  --pill-px: var(--sp-3);
+  --pill-px: var(--sp-2);
   font-weight: var(--w-bold);
 }
 .chat-head .status-pill.fl-pill[data-tone='waiting'] {
@@ -4634,7 +4637,7 @@ button.fl-block__item:hover {
   border-radius: var(--r-tile);
   background: color-mix(in srgb, var(--hue) 18%, var(--input-bg));
   color: var(--hue);
-  font-size: var(--t-100);
+  font-size: var(--t-body);
   font-weight: var(--w-heavy);
   line-height: 1;
   outline: var(--line) solid color-mix(in srgb, var(--hue) 35%, transparent);

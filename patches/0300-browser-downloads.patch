@@ -1662,7 +1662,7 @@ index 00000000..89b5e1b0
 +	border-radius: var(--fl-r-pill);
 +	background: var(--fl-pill-bg);
 +	color: var(--fl-fg);
-+	font-size: var(--fl-t-75);
++	font-size: var(--fl-t-small);
 +	font-weight: var(--fl-w-strong);
 +	font-variant-numeric: tabular-nums;
 +	line-height: var(--fl-h-2xs);
@@ -1692,7 +1692,7 @@ index 00000000..89b5e1b0
 +	background: var(--fl-menu-bg);
 +	box-shadow: var(--fl-rim), var(--fl-elev-3);
 +	color: var(--fl-fg);
-+	font-size: var(--fl-t-100);
++	font-size: var(--fl-t-body);
 +	margin-top: var(--fl-sp-1);
 +	animation: fl-dl-rise var(--fl-dur) var(--fl-ease-out);
 +}
@@ -1724,12 +1724,12 @@ index 00000000..89b5e1b0
 +	display: flex;
 +	align-items: center;
 +	gap: var(--fl-sp-2);
-+	padding: var(--fl-sp-1) var(--fl-sp-2) var(--fl-sp-1) var(--fl-sp-3);
++	padding: var(--fl-sp-1) var(--fl-sp-2) var(--fl-sp-1) var(--fl-sp-2);
 +}
 +
 +.monaco-workbench .fl-downloads__title {
 +	flex: 1;
-+	font-size: var(--fl-t-85);
++	font-size: var(--fl-t-small);
 +	color: var(--fl-fg-2);
 +	font-weight: var(--fl-w-strong);
 +}
@@ -1743,8 +1743,8 @@ index 00000000..89b5e1b0
 +}
 +
 +.monaco-workbench .fl-downloads__empty {
-+	padding: var(--fl-sp-2) var(--fl-sp-3);
-+	font-size: var(--fl-t-90);
++	padding: var(--fl-sp-2) var(--fl-sp-2);
++	font-size: var(--fl-t-small);
 +	color: var(--fl-fg-2);
 +}
 +
@@ -1800,7 +1800,7 @@ index 00000000..89b5e1b0
 +}
 +
 +.monaco-workbench .fl-downloads__meta {
-+	font-size: var(--fl-t-85);
++	font-size: var(--fl-t-small);
 +	color: var(--fl-fg-2);
 +	font-variant-numeric: tabular-nums;
 +}
@@ -1859,7 +1859,7 @@ index 00000000..89b5e1b0
 +	background: transparent;
 +	color: var(--fl-fg-2);
 +	font: inherit;
-+	font-size: var(--fl-t-90);
++	font-size: var(--fl-t-small);
 +	line-height: 1;
 +	white-space: nowrap;
 +	cursor: pointer;

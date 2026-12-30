@@ -463,8 +463,8 @@ export class Controller {
           add: (s) => addSpent(path.join(os.homedir(), '.friedliver', SPENT_FILE), s),
         },
         prepare: (call, said) => {
-          // The first use of app control on this machine opens the setup screen once (the command opens it again).
-          if (isUiTool(call.tool) && system.platform) this.setupPage.showOnce();
+          // The first use of app control on this machine opens the setup screen once, if the system must still allow it.
+          if (isUiTool(call.tool) && system.platform) void this.setupPage.showIfNeeded();
           return system.prepare(call, said);
         },
         record: (e) => void this.actionHistory.add(e),
