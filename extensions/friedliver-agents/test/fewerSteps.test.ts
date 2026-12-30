@@ -78,6 +78,24 @@ describe('a plan on such a page', () => {
   });
 });
 
+describe('a plan whose OK closes its dialog', () => {
+  const doc = { title: 'Letter', nodes: [{ id: '0', role: 'window', name: 'Letter' }, { id: '0.0', role: 'button', name: 'Bold' }] };
+  const desk = () => appWith({ title: 'Paragraph', window: '51', nodes: [{ id: '0', role: 'dialog', name: 'Paragraph' }, { id: '0.0', role: 'button', name: 'OK' }] }, (d, s) => { if (d === 'press OK') s.win = doc; });
+  const ok: PlanStep = { do: 'press', id: '0.0', effect: 'reversible' };
+  it('goes on with a shortcut, once, in the window under it', async () => {
+    const a = desk();
+    await a.read();
+    expect(await (await a.plan([ok, { do: 'keys', keys: 'ctrl+s', effect: 'reversible' }])).said()).toMatch(/^Done: all 2 steps/);
+    expect(a.state.did.filter((d) => d.startsWith('keys'))).toHaveLength(1);
+  });
+  it('presses nothing there by an id of the dialog', async () => {
+    const a = desk();
+    await a.read();
+    expect(await (await a.plan([ok, ok])).said()).toMatch(/^Stopped at step 2 of 2/);
+    expect(a.state.did).toEqual(['press OK']);
+  });
+});
+
 describe('the outline', () => {
   it('says nothing twice, and where a link goes', () => {
     const text = uiOutline('Chrome', 'T', [

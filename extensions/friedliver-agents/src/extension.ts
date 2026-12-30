@@ -64,7 +64,7 @@ import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
-import { voiceModel } from './shared/voiceModel';
+import { computerTask, voiceModel } from './shared/voiceModel';
 import { voiceModeOf } from './shared/likeAPerson';
 import { researchSettingsOf } from './shared/research';
 import { controlPlatform } from './host/controlPlatform';
@@ -83,7 +83,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, FULL_AUTO_AGREED_KEY, FULL_AUTO_CONFIRM, FULL_AUTO_NEW, FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_AGREED_KEY, FULL_AUTO_CONFIRM, FULL_AUTO_NEW, FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans, dailyWarning, defaultChoices, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -1225,7 +1225,7 @@ export class Controller {
           return;
         }
         case 'newChat': {
-          const chatId = await this.newChat(m.agent, surface.list ? undefined : surface);
+          const chatId = await this.newChat(m.agent, surface.list ? undefined : surface, m.text);
           if (chatId && m.text) void this.core.send(chatId, m.text, []).catch((err: unknown) => this.error(err));
           return;
         }
@@ -1373,7 +1373,7 @@ export class Controller {
           }
           const approval = await this.taskApproval(m.approval, [m.agent]);
           if (approval === null) return;
-          const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent], approval, messageFollows: true });
+          const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent] ?? this.quickChoice(m.agent, m.prompt), approval, messageFollows: true });
           void this.core.send(chat.id, m.prompt).catch((err: unknown) => this.error(err));
           // From the Welcome page: the new chat opens, so you watch it start.
           if (surface.kind === 'welcome') await this.showChat(chat.id);
@@ -1671,7 +1671,14 @@ export class Controller {
 
   // ---- Commands ----
 
-  async newChat(agent?: AgentKey, surface?: Surface): Promise<string | undefined> {
+  /** The quick model for a typed chat that begins with a task on this computer, as for a spoken one; a model chosen for new chats stays. */
+  private quickChoice(agent: AgentKey, text?: string): Record<string, string> | undefined {
+    if (!text || !this.appControlOn() || !computerTask(text) || defaultChoices(this.core.agentDefaults()[agent]).model !== undefined) return undefined;
+    const model = voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent), text);
+    return model ? { model } : undefined;
+  }
+
+  async newChat(agent?: AgentKey, surface?: Surface, text?: string): Promise<string | undefined> {
     const shown = shownAgents(testAgentsOn());
     const ordered: AgentKey[] = shown.includes('antigravity') ? ['antigravity', ...shown.filter((a) => a !== 'antigravity')] : shown;
     const picked = agent
@@ -1692,7 +1699,7 @@ export class Controller {
     if (!chosen) return undefined;
     try {
       perfMark('chat:create', { agent: chosen });
-      const chat = await this.core.createChat(chosen);
+      const chat = await this.core.createChat(chosen, { choices: this.quickChoice(chosen, text) });
       if (surface) this.selectOn(surface, chat.id);
       else await this.showChat(chat.id);
       return chat.id;

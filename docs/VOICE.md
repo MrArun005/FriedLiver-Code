@@ -257,7 +257,7 @@ Where FriedLiver looks for her (only these places, from what each installer does
 
 The request goes to the FriedLiver window that was in front most recently, to the agent in
 `friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude), on the model in
-`friedliver.voice.model`: `fast` by default, the agent's quick model (Claude: Haiku, else Sonnet; Gemini and Antigravity: Flash;
+`friedliver.voice.model` (a new typed chat that begins with a plain computer task uses it too, unless you chose a model for new chats): `fast` by default, the agent's quick model (Claude: Haiku, else Sonnet; Gemini and Antigravity: Flash;
 Codex keeps its default), so clicks and keys come quickly; `default` keeps the agent's own model, or name one
 (`opus`). With `fast`, a request that is thinking work (making or fixing software: "make a tic-tac-toe game",
 "fix the login bug", "refactor the API") starts on the agent's own model instead: quick hands for opening, clicking,

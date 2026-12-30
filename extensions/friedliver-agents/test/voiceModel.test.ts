@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { needsBrain, voiceModel } from '../src/shared/voiceModel';
+import { computerTask, needsBrain, voiceModel } from '../src/shared/voiceModel';
 
 const claude = [
   { value: 'default', name: 'Default (recommended)' },
@@ -59,5 +59,22 @@ describe('hands or brain: the model a spoken task starts on', () => {
   it('a model named in the setting is kept whatever the request', () => {
     expect(voiceModel('opus', 'claude', claude, 'open notes')).toBe('claude-opus-4-5');
     expect(voiceModel('claude-haiku-3-5', 'claude', claude, 'make a game')).toBe('claude-haiku-3-5');
+  });
+});
+
+describe('typed words that are a task on this computer', () => {
+  it('get the quick model', () => {
+    for (const t of [
+      'Write a shopping list and save it', 'What is on my calendar today?', 'Open the latest email from Mark and draft a friendly reply',
+      'In sales.ods, sort by revenue and add a Total row in LibreOffice Calc', 'Find flights from Chicago to Austin under $300 at https://fly.example/api/x',
+      'Rename the 40 photos in /home/me/project/shoot to client-shoot-001', 'Fill in the form with my name and phone number', 'Turn on dark mode',
+    ]) expect(computerTask(t), t).toBe(true);
+  });
+  it('and nothing that is, or may be, about code', () => {
+    for (const t of [
+      'Explain how this project works', 'Find a failing test and fix it', 'Open src/auth.ts and explain it', 'Add an email field to the signup component',
+      'Download the npm package and pin it', 'Make a website for my bakery', 'Find every TODO in the repo and list them in a spreadsheet', 'Review my pull request',
+      'Why is this slow?', 'hello', 'Fix the calendar page', 'Refactor the invoice form',
+    ]) expect(computerTask(t), t).toBe(false);
   });
 });

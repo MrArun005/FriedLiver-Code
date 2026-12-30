@@ -42,3 +42,18 @@ export function voiceModel(setting: unknown, agent: AgentKey, models: OptionChoi
   }
   return undefined;
 }
+
+/** Where a typed request is about the project's code, or could be: never a computer task, whatever else it names. */
+const CODE = /\b(fix|page|screen|button|layout|component|code|codebase|repo|repository|project|commits?|branch|pull request|merge|function|class|bug|bugs|tests?|todos?|lint|compile|stack ?trace|terminal|npm|git|api|server|script|regex|deploy|\w+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|cs|cpp|h|swift|css|html|json|ya?ml|sh))\b/;
+/** What a person asks to have done in their apps, on the web or with their files. */
+const ON_COMPUTER = /\b(e-?mails?|inbox|calendar|meetings?|appointments?|reminders?|signature|spreadsheets?|sheet|(?:libre)?office|calc|writer|impress|excel|word|powerpoint|outlook|gimp|photos?|pictures?|pdfs?|folders?|downloads|desktop|notepad|textedit|notes|browser|chrome|firefox|safari|spotify|youtube|whatsapp|slack|teams|wi-?fi|bluetooth|volume|wallpaper|dark mode|flights?|hotels?|rentals?|tickets?|shopping|groceries|grocery|recipes?|wishlist|invoices?|receipts?|expenses|newsletter|posts?|form|website)\b|\b(?:open|launch|close|quit|switch to|go to|click|scroll|play|pause|search for|look up|download|book|order|buy)\s+\S|\bhttps?:\/\/|\.(?:xlsx?|ods|docx?|odt|pptx?|odp|pdf|csv|png|jpe?g)\b/;
+
+/**
+ * Whether typed words are plainly something to do on this computer, for the quick model that a spoken request gets: most of
+ * such a task's time is the model's. Anything that may be about code keeps the agent's own model.
+ */
+export function computerTask(text: string): boolean {
+  const t = text.toLowerCase();
+  const words = t.replace(/https?:\/\/\S+/g, ' https://x ').replace(/(?:~|[a-z]:)?(?:[\\/][\w.-]+){2,}/g, ' ');
+  return ON_COMPUTER.test(words) && !CODE.test(words) && !needsBrain(words);
+}

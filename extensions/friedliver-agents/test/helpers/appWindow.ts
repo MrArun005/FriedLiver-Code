@@ -5,7 +5,7 @@ import { parseCall, type SystemCall } from '../../src/bridge/protocol';
 import { SystemControl, type Exec, type ExecResult } from '../../src/host/system';
 import type { UiNode } from '../../src/shared/system';
 
-export interface Win { title: string; nodes: UiNode[]; dialog?: string; truncated?: boolean; menus?: UiNode[] }
+export interface Win { title: string; /** Its number, 50 unless a dialog has one of its own. */ window?: string; nodes: UiNode[]; dialog?: string; truncated?: boolean; menus?: UiNode[] }
 const signal = new AbortController().signal;
 /** An app whose window is `state.win`; `onDo` is told of every key and press, and may change it. */
 export function appWith(win: Win, onDo: (what: string, state: { win: Win; did: string[] }) => void, app = 'Notes', mode: 'doit' | 'careful' = 'doit', home = '/nonexistent-home') {
@@ -16,8 +16,10 @@ export function appWith(win: Win, onDo: (what: string, state: { win: Win; did: s
   };
   const answer = (e: Exec): object => {
     const [cmd, , ...rest] = e.args;
+    const own = state.win.window ?? '50';
+    if (e.env?.FL_UI_WINDOW && e.env.FL_UI_WINDOW !== own) return { error: 'window-gone' };
     if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/usr/bin/notes' }], windows: [{ id: 50, app, pid: 7, title: state.win.title }] };
-    if (cmd === 'read') return { ...(state.win.truncated ? { truncated: true } : {}), title: state.win.title, window: '50', windows: ['50'], nodes: rest[0] === '-' ? [...state.win.nodes, ...(rest[1] === '1' ? (state.win.menus ?? []).filter((n) => n.role !== 'menu item') : [])] : [...state.win.nodes, ...(state.win.menus ?? []).filter((n) => n.id.startsWith(`${rest[0]}.`))].filter((n) => n.id === rest[0] || n.role === 'menu item') };
+    if (cmd === 'read') return { ...(state.win.truncated ? { truncated: true } : {}), title: state.win.title, window: own, windows: [own], nodes: rest[0] === '-' ? [...state.win.nodes, ...(rest[1] === '1' ? (state.win.menus ?? []).filter((n) => n.role !== 'menu item') : [])] : [...state.win.nodes, ...(state.win.menus ?? []).filter((n) => n.id.startsWith(`${rest[0]}.`))].filter((n) => n.id === rest[0] || n.role === 'menu item') };
     if (cmd === 'describe') return rest[0] === '-' ? { role: 'text area', name: '', secure: false, dialog: state.win.dialog ?? '' } : rest.length > 1 ? { many: Object.fromEntries(rest.map((id) => [id, described(id)])) } : described(rest[0]);
     if (cmd === 'act' || cmd === 'keys') {
       const now = cmd === 'act' ? described(rest[0]) : undefined;

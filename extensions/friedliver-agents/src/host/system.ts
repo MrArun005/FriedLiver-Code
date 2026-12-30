@@ -8110,6 +8110,16 @@ export class SystemControl {
         }
         // Their screen since: a step that needs the mouse or keyboard waits until they pause.
         if (inFront && AT_THE_SCREEN.has(step.do) && this.workMode() === 'background') await this.idle(signal);
+        // OK closed its dialog, as it should: the shortcut after it (Ctrl+S) is for the window under it. Looked at before the
+        // keys are prepared, so nothing is sent twice. Saving and going to the top or the end only: no other key, typing or press
+        // goes to a window it was not meant for.
+        if (step.do === 'keys' && /^(ctrl|cmd)\+(s|home|end)$/i.test(step.keys.replace(/\s/g, '')) && call.steps.slice(0, i).findLast((s) => s.do !== 'wait')?.do === 'press') {
+          await this.ui(['read', String(app.pid), '-', '0', '0', '1'], signal).catch(async (err: unknown) => {
+            if (!(err instanceof WindowGone)) return;
+            await this.pinFront(app, call.app, signal);
+            await this.readWindow(app, undefined, false, signal).catch(() => '');
+          });
+        }
         // Named by what it is: the only one that fits, in the window as it is now. From here on it goes by its id, and is
         // weighed as if it were asked for alone.
         const byName = 'on' in step && !!step.on && !step.id;
@@ -8156,6 +8166,8 @@ export class SystemControl {
             const msg = err instanceof Error ? err.message : String(err);
             // Refused by the app itself: told with how far the plan got, or the agent does the first steps again.
             if (/^The app did not take it: /.test(msg) && !signal.aborted && !this.halted && !wasCutOff(err)) return `${stop(msg)}\n\n${await windowNow()}`;
+            // The window went with the step before: told with what was done, not as nothing.
+            if (err instanceof WindowGone && i > 0) return `${stop(msg)}\n\n${await windowNow()}`;
             if (!(err instanceof ControlChanged) && !/^That control is not there any more/.test(msg)) throw err;
           }
         }
