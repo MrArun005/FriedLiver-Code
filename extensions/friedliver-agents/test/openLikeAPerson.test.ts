@@ -128,16 +128,17 @@ describe('opening an app as a person does', () => {
     expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
   });
 
-  it('a result that comes in late voids the Return: the list is read again, and Return is pressed once', async () => {
+  it('a result that comes in late below the app does not void the Return, which opens the first: pressed once', async () => {
     let voided = 0;
     for (let late = 2; late <= 8; late++) {
       const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => (n >= late ? ['Notes', 'Console'] : ['Notes']) });
       expect(await open(c), `late at read ${late}`).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
       expect(c.keys(), `late at read ${late}`).toEqual(['return']);
       expect(c.opened()).toEqual([]);
+      expect(c.enteredOn(), `late at read ${late}`).toBe('Notes');
       voided += c.sys.authority.tally.changed;
     }
-    expect(voided, 'the late result came between the approval and the Return at least once').toBeGreaterThan(0);
+    expect(voided).toBe(0);
   });
 
   it('Return opens what is first, so the app has to be: not one below another result, before or after the Return was voided', async () => {
@@ -165,10 +166,22 @@ describe('opening an app as a person does', () => {
     expect(d.keys()).toEqual(['escape']);
   });
 
-  it('a list that never stands still gets no Return, however often it is tried', async () => {
+  it('a list that goes on growing below the app gets its Return', async () => {
     const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => ['Notes', `Result ${n}`] });
-    expect(await open(c)).toMatch(/^Opened Notes\. \(Opened directly: the Dock or Spotlight did not work here/);
-    expect(c.keys()).toEqual(['escape']);
+    expect(await open(c)).toMatch(/^Notes: Opened with Spotlight/);
+    expect(c.keys()).toEqual(['return']);
+    expect(c.enteredOn()).toBe('Notes');
+  });
+
+  it('a list whose first never stands still gets no Return on another, however often it is tried', async () => {
+    let voided = 0;
+    for (const every of [2, 3, 4, 5]) {
+      const c = control({ notesRunning: false, byHand: true, hitsAt: (n) => (n % every ? ['Notes'] : [`Result ${n}`, 'Notes']) });
+      await open(c);
+      if (c.keys().includes('return')) expect(c.enteredOn(), `every ${every}`).toBe('Notes');
+      voided += c.sys.authority.tally.changed;
+    }
+    expect(voided, 'another first came between the approval and the Return at least once').toBeGreaterThan(0);
   });
 
   it('the app gone from the list when it changed: no Return', async () => {

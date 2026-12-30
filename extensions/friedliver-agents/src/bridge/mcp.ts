@@ -10,7 +10,7 @@ import { AGENT_KEYS } from '../shared/model';
 import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
-import { FILE_ACTIONS, FILES_MAX, filesProblem } from '../shared/filesCall';
+import { FILE_ACTIONS, FILES_MAX, filesProblem, NEW_FILE_MAX } from '../shared/filesCall';
 import { TABLE_ACTIONS, TABLE_OPS, tableProblem } from '../shared/tableCall';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
@@ -428,7 +428,7 @@ function systemTools() {
       title: 'Open an app, file or link',
       description:
         'Opens exactly one of: an installed app by its usual name (`app`; no need to list the apps first: names are matched loosely, and a wrong one is answered with what is there), an existing document, image, media file or folder by absolute path (`path`; no programs, scripts or private folders; with `in`, in exactly that installed app, as when the person says "open it in Notepad"), ' +
-        'or an http/https link (`url`; in FriedLiver\'s browser or the system browser, as the user chose, or with `in` in an installed browser by its name, like "Google Chrome": the quickest way to a page or a search).' + ASKS,
+        'or an http/https link (`url`; in FriedLiver\'s browser or the system browser, as the user chose, or with `in` in an installed browser by its name, like "Google Chrome": the quickest way to a page or a search). The answer holds what the page says, so to read several (each product, each result) call this for all of their addresses in one turn, rather than pressing a link, going back and pressing the next.' + ASKS,
       inputSchema: schema(
         { app: { ...NAME, description: 'The app the person named, like "Spotify" or "Notepad++" (matched loosely: "notepad plus plus" and "npp" are Notepad++, never a different app). If it isn\'t installed, the answer says so: ask the person, don\'t open another app instead.' }, path: { ...NAME, description: 'An absolute path.' }, url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'An http:// or https:// URL.' }, in: { ...NAME, description: 'With `url`: an installed browser to open it in, like "Google Chrome". With `path`: exactly the app to open the file in (the one the person named, like "Notepad"), instead of the default app.' } },
       ),
@@ -576,7 +576,7 @@ function systemTools() {
       name: 'system_files',
       title: 'Files and folders',
       description:
-        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
+        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `create_file` (a new text file, .txt, .md or .csv for one, with all of its `text`: one call instead of an editor, unless the user named the app to write it in), `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
         '`zip` files or a folder (`to`: the zip to make; beside them by default), `unzip` one (`to`: the folder), `trash` to the Recycle Bin or Trash (asked every time). ' +
         `Several files at once in \`paths\`, up to ${FILES_MAX}; move, copy and zip also take D:/work/*.pdf. It never replaces a file that is there, never deletes for good, and does not touch system folders, settings or keys.` +
         ASKS,
@@ -585,6 +585,7 @@ function systemTools() {
           action: { type: 'string', enum: [...FILE_ACTIONS] },
           path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file or folder: an absolute path.' },
           paths: { type: 'array', items: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name }, maxItems: FILES_MAX, description: 'Several, instead of `path`.' },
+          text: { type: 'string', maxLength: NEW_FILE_MAX, description: 'create_file: all that the file holds.' },
           to: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'move, copy, unzip: the folder. rename: the new name. zip: the zip file.' },
         },
         ['action'],
@@ -970,7 +971,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       name: 'system_ui_plan',
       title: 'Run several steps in an app',
       description:
-        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look: ` +
+        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look. In a web page an \`id\` you read (links show their address) stays good for the whole plan, also after a press that draws the page again: send all the rows to press, or the same form filled in twice, in one plan: ` +
         '[{do:"press", id:"0.4", effect:"read_only"}, {do:"set_value", name:"Width", value:"40", effect:"reversible"}, {do:"press", name:"OK", dialog:true, effect:"reversible"}]. ' +
         'It must be the only one so called by then. The plan stops, and shows the window, at the first check that fails (`expect`: a control, its value, or words in the title) and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that one on its own. When the answer shows the window as it is afterwards, go on from that without reading it again. macOS, Windows and Linux.' +
         ASKS,
@@ -993,7 +994,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
                 dialog: { type: 'boolean', description: 'With name: only in a dialog.' },
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
                 keys: { type: 'string', maxLength: 40 },
-                text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text },
+                text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text, description: 'For "type". In a spreadsheet, a line break ends a cell and goes one down: a whole column is one step, "Total\\n=A2+B2\\n=A3+B3\\n" (an arrow key after a formula picks cells instead).' },
                 effect: EFFECT,
                 expect: {
                   type: 'object',

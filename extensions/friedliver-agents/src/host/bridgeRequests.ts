@@ -284,6 +284,14 @@ const goingOf = (name: string): Going =>
   /\b(shar|invit|allow|grant|access|permission|public|add (people|member|user|guest))/i.test(name) ? 'share' : /\b(post|publish|tweet|comment)\b/i.test(name) ? 'post' : /\b(send|reply|forward|mail|message)\b/i.test(name) ? 'message' : 'any';
 /** Whom it goes to, of the lines that say what a window holds: "To: sam@example.com", "Message Ana". */
 const receiversIn = (lines: readonly string[]): string[] => lines.filter((l) => /^\W*(to|cc|bcc|recipients?|an|à|para|share with|add people|invite|message|chat with)\b/i.test(l) && /[:=]\s*\S|^\W*(message|chat with) \p{Lu}/u.test(l)).map((l) => l.replace(/^\W*(message|text|body)\s*[:=].*$/i, '')).filter(Boolean);
+const DRAFT = /^save( it| this)?( as)?( an?| my| to)? drafts?$/i;
+/** Whether all that a step presses is "Save draft": fields filled before it and nothing else, no key either. */
+function savesDraft(call: SystemCall, p: Prepared): boolean {
+  if (call.tool === 'system_ui_act') return call.action === 'press' && DRAFT.test(p.on?.name ?? '');
+  if (call.tool !== 'system_ui_plan' || !call.steps.every((s) => s.do === 'press' || s.do === 'set_value' || s.do === 'focus' || s.do === 'wait')) return false;
+  const pressed = [...p.text.matchAll(/^\d+\. Press [^“\n]*“([^”\n]*)”/gm)];
+  return pressed.length > 0 && pressed.length === call.steps.filter((s) => s.do === 'press').length && pressed.every((m) => DRAFT.test(m[1]));
+}
 /** A control that hands something over to others, by its name. */
 const SENDS_WORD = /\b(send|submit|post|publish|share|reply|invite|forward|tweet|senden|absenden|envoyer|enviar|invia|送信|发送|भेजें)\b|送信|发送/i;
 
@@ -871,7 +879,7 @@ export class BridgeRequests {
   /** What the person's settings ask of an agent that works in apps: Do it's rules, how they work beside it, their own words. */
   private ownNotes(settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): string[] {
     const work = settings.whileIWork;
-    return [this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', caller && this.onFullAuto(caller) && this.host.system?.onFullAuto ? FULL_AUTO_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
+    return [caller && this.onFullAuto(caller) && this.host.system?.onFullAuto ? FULL_AUTO_INSTRUCTIONS : this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
   }
   /**
    * Do it's rules (stop before money, deleting, sending on) come with the first answer from an app in a chat, whatever
@@ -1026,7 +1034,8 @@ export class BridgeRequests {
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
     // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
-    const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
+    // Saving it as a draft is what "show me before you send" asks for.
+    const sends = !savesDraft(call, prepared) && (prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send')));
     const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
     // Said not to be sent: on Full auto no card would ask, so it is not done.
     if (kind !== undefined && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);

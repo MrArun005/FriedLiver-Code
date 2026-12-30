@@ -28,3 +28,35 @@ export function fits(nodes: readonly UiNode[], on: ControlName, does: string): U
 
 /** “button “Save” in the dialog that opens”, for the card and for what stops the plan. */
 export const nameWords = (on: ControlName): string => `${on.role?.trim() || 'the control'} “${on.name.replace(/[“”]/g, "'")}”${on.dialog ? ' in a dialog' : ''}`;
+
+const SAYS = /^(text|heading|row|cell|label|list item|link)$/;
+/** The words right before a control, all in a row: of an inbox's ten "Archive" buttons, which mail this one belongs to. */
+function wordsBefore(nodes: readonly UiNode[], at: number): string {
+  const words: string[] = [];
+  for (let i = at - 1; i >= 0 && words.length < 6; i--) {
+    // What stands over the first row (a heading, a notice) is not that row's.
+    if (words.length && nodes[i].role === 'heading') break;
+    if (SAYS.test(nodes[i].role) && nodes[i].name) words.unshift(nodes[i].name);
+    else if (words.length) break;
+  }
+  return words.join('\n');
+}
+
+/**
+ * The control `id` meant in `before`, in the window as it is `now`: a page that was drawn again counts its controls anew.
+ * By its role and name, and where more are called so, by the words before it. 'other': the id is now another row's, and the
+ * one meant is gone. undefined: nothing to be sure of.
+ */
+export function sameAgain(before: readonly UiNode[], id: string, now: readonly UiNode[]): UiNode | 'other' | undefined {
+  const was = before.find((n) => n.id === id);
+  if (!was?.name) return undefined;
+  const alike = (nodes: readonly UiNode[]) => nodes.flatMap((n, i) => (n.role === was.role && n.name === was.name ? [{ n, says: wordsBefore(nodes, i) }] : []));
+  const [then, there] = [alike(before), alike(now)];
+  if (then.length === 1) return there.length === 1 ? there[0].n : undefined;
+  const says = then.find((x) => x.n === was)!.says;
+  if (!says || then.filter((x) => x.says === says).length !== 1) return undefined;
+  const fit = there.filter((x) => x.says === says);
+  if (fit.length === 1) return fit[0].n;
+  const here = there.find((x) => x.n.id === id);
+  return !fit.length && here && then.some((x) => x.n !== was && x.says === here.says) ? 'other' : undefined;
+}

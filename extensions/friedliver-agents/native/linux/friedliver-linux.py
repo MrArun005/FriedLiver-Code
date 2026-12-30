@@ -1049,6 +1049,16 @@ def text_of(e):
     return None
 
 
+def page_link(e):
+    """Where a link in a page goes, for an agent to open several at once; '' where that is no address or a long one."""
+    try:
+        link = e.get_hyperlink()
+        uri = link.get_uri(0) if link else ''
+    except Exception:
+        return ''
+    return uri if re.fullmatch(r'https?://[!-~]{1,300}', uri or '') else ''
+
+
 def role_word(e, r=None):
     r = role_name(e) if r is None else r
     if r == 'text':
@@ -1090,7 +1100,8 @@ def lines(s, limit):
 
 def name_of(e, role):
     # Read whole for an approval (FL_UI_VALUE_MAX): a change past the cut would not be seen.
-    most = 2000 if value_max() > VALUE_SHORT else 160
+    # What a text says is its name: a mail cut at 160 was looked at again, and then photographed.
+    most = 2000 if value_max() > VALUE_SHORT else 1000 if role == 'text' else 160
     try:
         n = clean(e.get_name(), most)
         if n:
@@ -3138,6 +3149,8 @@ def ui_main():
                     # Which files, rows or messages are selected: said when a step is weighed (its whole text asked for).
                     if value_max() > VALUE_SHORT and st and st.contains(S('SELECTED')) and role not in ('tab', 'menu', 'menu item'):
                         node['selected'] = True
+                    if role == 'link' and page_link(e):
+                        node['url'] = page_link(e)
                     if cut or n > PER_PARENT:
                         node['more'] = True
                     if role == 'combo box':

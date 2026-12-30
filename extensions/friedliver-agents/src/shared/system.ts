@@ -522,6 +522,8 @@ export interface UiNode {
   lines?: number;
   /** Such a value with its line breaks written as \n, for the outline: read as spaces, an agent read it again to see them. */
   shown?: string;
+  /** A link in a page: where it goes. */
+  url?: string;
   disabled?: boolean;
   focused?: boolean;
   /** Children were left out (depth or size): read again with `from` set to this id. */
@@ -536,15 +538,31 @@ export interface UiNode {
 /** How deep a read inside a container goes: to the deepest id there is (24 parts), at least as deep as a whole read. */
 export const insideDepth = (from: string): number => Math.max(SYSTEM_LIMITS.uiDepth, 24 - from.split('.').length);
 
+/** A line that says nothing its parent's does not: a text with the same words, a bullet, a part of a date that is filled in whole. */
+function saidAlready(n: UiNode, by: ReadonlyMap<string, UiNode>): boolean {
+  if (n.focused || n.more) return false;
+  if (n.role === 'text' && !n.value && /^[•◦▪·‣]$/.test(n.name)) return true;
+  for (let id = n.id.replace(/\.?\d+$/, ''), near = true; id; id = id.replace(/\.?\d+$/, '')) {
+    const up = by.get(id);
+    if (!up) continue;
+    if (up.role === 'date editor') return true;
+    if (near && n.role === 'text' && !n.value && up.name === n.name && !/^(web (page|area)|window|dialog)$/.test(up.role)) return true;
+    near = false;
+  }
+  return false;
+}
+
 /** The outline an agent reads: one control a line, indented by depth, capped in bytes. */
 export function uiOutline(app: string, title: string, nodes: UiNode[], truncated: boolean): string {
   const lines = [`${app}${title ? ` — ${title}` : ''}`];
   let bytes = lines[0].length;
   let cut = truncated;
+  const by = new Map(nodes.map((n) => [n.id, n]));
   for (const n of nodes) {
+    if (saidAlready(n, by)) continue;
     const depth = n.id.split('.').length - 1;
     const whole = n.role === 'date editor' && !n.value ? ' (fill it whole: set_value "2027-01-31", or "14:30" for a time)' : '';
-    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.shown ?? n.value}"` : ''}${n.choices ? ` (${n.chosen ? `now "${n.chosen}"; ` : ''}choices: ${n.choices.map((c) => `"${c.name}"`).join(', ')})` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${whole}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.shown ?? n.value}"` : ''}${n.choices ? ` (${n.chosen ? `now "${n.chosen}"; ` : ''}choices: ${n.choices.map((c) => `"${c.name}"`).join(', ')})` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.url ? ` → ${n.url}` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${whole}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > SYSTEM_LIMITS.uiBytes) {
       cut = true;

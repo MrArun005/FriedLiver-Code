@@ -195,7 +195,8 @@ func nameOf(_ element: AXUIElement, role: String) -> String {
 
 func nameOf(_ f: Facts, role: String) -> String {
     // Read whole for an approval (FL_UI_VALUE_MAX): a change past the cut would not be seen.
-    let most = valueMax > valueShort ? 2000 : 160
+    // What a text says is its name: a mail cut at 160 was looked at again, and then photographed.
+    let most = valueMax > valueShort ? 2000 : role == "text" ? 1000 : 160
     if let title = text(f.title, max: most) { return title }
     if let description = text(f.description, max: most) { return description }
     if let label = f.label, let value = text(attribute(label, kAXValueAttribute as String) as String?, max: most) { return value }

@@ -3,7 +3,7 @@
 import { constants } from 'node:fs';
 import { copyFile, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { FILES_MAX, type FilesCall } from '../shared/filesCall';
+import { FILES_MAX, NEW_FILE, type FilesCall } from '../shared/filesCall';
 import { tableDone, type TableCall } from '../shared/tableCall';
 import { unzipped, ZIP_LIMITS, zipOf, type ZipItem } from './zip';
 
@@ -175,6 +175,25 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
       run: async () => {
         for (const d of dirs) await mkdir(d, { recursive: true });
         return `Created ${dirs.join(', ')}.`;
+      },
+    };
+  }
+  if (action === 'create_file') {
+    const file = await place(call.paths[0], deps);
+    const name = path.basename(file);
+    if (!NEW_FILE.test(name)) throw new Error(`create_file makes plain text files (.txt, .md, .csv, .tsv, .json, .xml, .yaml, .ics, .vcf, .srt, .log), not ${name}. Make another kind in its app.`);
+    if (await there(file)) throw new Error(`${file} is there already, and create_file never replaces a file. Change it in its app, or use another name.`);
+    if (deps.sensitive(file, 'write')) throw new Error(PRIVATE);
+    const text = call.text ?? '';
+    return {
+      target: `file:${path.dirname(file)}`,
+      text: `${file}\n\n${text}`,
+      summary: `Create ${name}`,
+      run: async (signal) => {
+        signal.throwIfAborted();
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, text, { flag: 'wx' });
+        return `Created ${file} (${size(Buffer.byteLength(text))}), exactly as given: no need to look at it again.`;
       },
     };
   }

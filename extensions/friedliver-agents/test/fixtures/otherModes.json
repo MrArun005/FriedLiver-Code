@@ -1,114 +1,114 @@
 {
   "Careful undefined": {
     "cards": 1313,
-    "digest": "e489391e2f556a6fcc6f01d289cc2c5f75e5e747653d05d47c0ac123a1231359"
+    "digest": "84e8ad88d83b10086a8aee01852908a9c1b0e7b00827d426a4c407cbe4b03275"
   },
   "Careful read_only": {
     "cards": 1343,
-    "digest": "5c0e660126dd5fb41fa33a90ea9b475f8ef7ba7077f22a976addd7cdb398ab1d"
+    "digest": "342ae9b2df6516de1e1abdfa070c2f62dd78fc8c795a6426a6df72ca75696d7a"
   },
   "Careful reversible": {
     "cards": 1343,
-    "digest": "42643593860382c61400ca0226097d585b4743ee8276f04ff8fb381a1e3cf36b"
+    "digest": "bb232e4ad96a39ca5db13f3de529702011daea905b388a1ff3fc93eab99fa751"
   },
   "Careful irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   },
   "Do it undefined": {
     "cards": 1158,
-    "digest": "df5d3ffa75b673a82e8c87b3c523a24c785e0efc81fa1377133f9dc1cbe60565"
+    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
   },
   "Do it read_only": {
     "cards": 696,
-    "digest": "a1d308b3b53fa7a679b67d62f70193f6e4c33c6748a6f9cbdf1f470a4915e14f"
+    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
   },
   "Do it reversible": {
     "cards": 669,
-    "digest": "fd248267f06ed948b5903b2a58a2c262ccf67fc8f35999cc5375964a283719f6"
+    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
   },
   "Do it irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   },
   "Do it, edits on their own undefined": {
     "cards": 1158,
-    "digest": "df5d3ffa75b673a82e8c87b3c523a24c785e0efc81fa1377133f9dc1cbe60565"
+    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
   },
   "Do it, edits on their own read_only": {
     "cards": 696,
-    "digest": "a1d308b3b53fa7a679b67d62f70193f6e4c33c6748a6f9cbdf1f470a4915e14f"
+    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
   },
   "Do it, edits on their own reversible": {
     "cards": 669,
-    "digest": "fd248267f06ed948b5903b2a58a2c262ccf67fc8f35999cc5375964a283719f6"
+    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
   },
   "Do it, edits on their own irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   },
   "Full auto that may not use the computer undefined": {
     "cards": 1313,
-    "digest": "e489391e2f556a6fcc6f01d289cc2c5f75e5e747653d05d47c0ac123a1231359"
+    "digest": "84e8ad88d83b10086a8aee01852908a9c1b0e7b00827d426a4c407cbe4b03275"
   },
   "Full auto that may not use the computer read_only": {
     "cards": 1343,
-    "digest": "5c0e660126dd5fb41fa33a90ea9b475f8ef7ba7077f22a976addd7cdb398ab1d"
+    "digest": "342ae9b2df6516de1e1abdfa070c2f62dd78fc8c795a6426a6df72ca75696d7a"
   },
   "Full auto that may not use the computer reversible": {
     "cards": 1343,
-    "digest": "42643593860382c61400ca0226097d585b4743ee8276f04ff8fb381a1e3cf36b"
+    "digest": "bb232e4ad96a39ca5db13f3de529702011daea905b388a1ff3fc93eab99fa751"
   },
   "Full auto that may not use the computer irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   },
   "Full auto whose new words nobody confirmed undefined": {
     "cards": 1158,
-    "digest": "df5d3ffa75b673a82e8c87b3c523a24c785e0efc81fa1377133f9dc1cbe60565"
+    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
   },
   "Full auto whose new words nobody confirmed read_only": {
     "cards": 696,
-    "digest": "a1d308b3b53fa7a679b67d62f70193f6e4c33c6748a6f9cbdf1f470a4915e14f"
+    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
   },
   "Full auto whose new words nobody confirmed reversible": {
     "cards": 669,
-    "digest": "fd248267f06ed948b5903b2a58a2c262ccf67fc8f35999cc5375964a283719f6"
+    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
   },
   "Full auto whose new words nobody confirmed irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   },
   "the same with hands-free on undefined": {
     "cards": 1158,
-    "digest": "df5d3ffa75b673a82e8c87b3c523a24c785e0efc81fa1377133f9dc1cbe60565"
+    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
   },
   "the same with hands-free on read_only": {
     "cards": 696,
-    "digest": "a1d308b3b53fa7a679b67d62f70193f6e4c33c6748a6f9cbdf1f470a4915e14f"
+    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
   },
   "the same with hands-free on reversible": {
     "cards": 669,
-    "digest": "fd248267f06ed948b5903b2a58a2c262ccf67fc8f35999cc5375964a283719f6"
+    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
   },
   "the same with hands-free on irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   },
   "the same with Do it undefined": {
     "cards": 1158,
-    "digest": "df5d3ffa75b673a82e8c87b3c523a24c785e0efc81fa1377133f9dc1cbe60565"
+    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
   },
   "the same with Do it read_only": {
     "cards": 696,
-    "digest": "a1d308b3b53fa7a679b67d62f70193f6e4c33c6748a6f9cbdf1f470a4915e14f"
+    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
   },
   "the same with Do it reversible": {
     "cards": 669,
-    "digest": "fd248267f06ed948b5903b2a58a2c262ccf67fc8f35999cc5375964a283719f6"
+    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
   },
   "the same with Do it irreversible": {
     "cards": 1307,
-    "digest": "7396fd5ff4885900d850d8743d2b8f7ca273ccf86bb8903c768367f83cfaf499"
+    "digest": "83ff67615ff5e0b8b8a3abf24b96888451708f72622ac1104d863da165e34d64"
   }
 }

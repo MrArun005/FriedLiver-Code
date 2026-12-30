@@ -80,7 +80,7 @@ export class Tally {
         if (c.type === 'text') this.words.push(c.text);
         if (c.type !== 'tool_use') continue;
         s.tools++;
-        this.tools.set(c.id, { name: c.name.replace(/^mcp__friedliver__/, ''), at, ms: 0, chars: 0, error: false, input: JSON.stringify(c.input ?? {}).slice(0, 400) });
+        this.tools.set(c.id, { name: c.name.replace(/^mcp__friedliver__/, ''), at, ms: 0, chars: 0, error: false, input: JSON.stringify(c.input ?? {}).slice(0, Number(process.env.FRIEDLIVER_CHORES_SAID) || 400) });
       }
       this.steps.set(m.id, s);
       this.last = at;
@@ -91,7 +91,7 @@ export class Tally {
         if (!t) continue;
         t.ms = at - t.at;
         const text = typeof c.content === 'string' ? c.content : (c.content ?? []).map((x) => x.text ?? '').join('\n');
-        Object.assign(t, { chars: text.length, error: !!c.is_error, said: text.slice(0, 200) });
+        Object.assign(t, { chars: text.length, error: !!c.is_error, said: text.slice(0, Number(process.env.FRIEDLIVER_CHORES_SAID) || 200) });
       }
       this.last = at;
     }

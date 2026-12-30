@@ -33,6 +33,23 @@ So about a fifth less time over all, mostly off the slowest, and little off the 
 In `l`, `sky-107` had attached the file, but the checker read the agent's own later look at that address; `sky-074` named the file it
 had rightly left out. Corrected, `sky-107` passed 3 of 3 runs (14, 17 and 33 s; 90 s in `h`), and `sky-074` 3 of 3.
 
+### After longer texts and whole plans (same day, same chores and machine; run `A`)
+
+| | `l` (`ff50fc65`) | `A` |
+|---|---|---|
+| Right | 73 of 75 as run; both misses were the checker's | 74 of 75 |
+| All 75 one after another | 1,751 s | 1,327 s |
+| Median / mean / longest | 16.7 / 23.3 / 130 s | 12.8 / 17.7 / 61 s |
+| Under 30 s | 58 | 63 |
+| Model time a chore | 15.0 s | 11.0 s |
+| Tool calls a chore | 8.9 | 6.5 |
+
+What changed: a text is read to 1,000 characters, not 160 (a mail was photographed to be read); a plan goes on when the page was
+drawn again under it; several pages are opened in one turn; a small text file is written in one step; an opened PDF comes with its
+words (Linux); Full auto gives one set of notes, not two that disagreed. One run each, so some 10% of it may be chance; a few chores were
+slower (`sky-028` 21 to 37 s, `sky-016` 19 to 30 s). The miss is counted: in `sky-107` the agent posted the form with curl, the page
+never had the file, and the agent said it could not confirm it. Run again it passed 4 of 4 (17 to 23 s).
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |
