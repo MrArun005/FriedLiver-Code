@@ -75,3 +75,20 @@ export function otherKind(ext: string, head: Uint8Array | undefined): string {
   const begins = head && Buffer.from(head).toString('latin1');
   return start && begins && !begins.startsWith(start) && !(kind === 'pdf' && begins.includes(start)) ? `.${kind}` : '';
 }
+
+const SAVE_FIRST = new RegExp(`${SAVES.source.replace(/\$$/, '')}(?!\\p{L})`, 'iu');
+const flat = (t: string | undefined): string => (t ?? '').replace(/\s+/g, ' ').trim();
+/** Text shorter than this comes and goes by itself (a count, "Saved."). */
+const TEXT_MIN = 40;
+
+/**
+ * A longer text that stood in the window before it was saved and stands nowhere in it now, though it is the same page with
+ * the same button to save: a draft saved again with only its subject, which emptied it (sky-017, 2026-12-30: "the text is in
+ * the draft" was said of it). `pressed`: the controls the steps pressed. Undefined where the window was not read to its end.
+ */
+export function lostInSaving(pressed: readonly string[], before: { title: string; nodes: readonly UiNode[] }, after: { title: string; nodes: readonly UiNode[] }): string | undefined {
+  const button = before.nodes.find((n) => pressed.includes(n.id) && SAVE_FIRST.test(plainName(n.name)));
+  if (!button || before.title !== after.title || after.nodes.some((n) => n.more) || !after.nodes.some((n) => n.role === button.role && n.name === button.name)) return undefined;
+  const now = after.nodes.flatMap((n) => [flat(n.name), flat(n.value)]).join('\n');
+  return before.nodes.flatMap((n) => [flat(n.value), flat(n.name)]).find((t) => t.length >= TEXT_MIN && !now.includes(t.slice(0, TEXT_MIN)));
+}

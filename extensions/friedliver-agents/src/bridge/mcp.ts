@@ -822,7 +822,7 @@ export function schemaProblems(schema: JsonSchema, args: Record<string, unknown>
 /** What a tools server is told in its environment when its session gets the app tools at once (withAppTools). */
 export const APP_TOOLS_ENV = 'FRIEDLIVER_APP_TOOLS_FIRST';
 /** The tools nearly every task in an app begins and goes on with. */
-const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
+const APP_TOOLS: ReadonlySet<string> = new Set<SystemTool | BridgeCall['tool']>(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan', 'system_ui_save', 'system_files', 'browser_snapshot', 'browser_click', 'browser_type']);
 const loaded = new WeakMap<object, (typeof TOOLS)[number][]>();
 /**
  * Claude keeps an MCP server's tools out of its prompt and searches for them first (an answer of the model, about a second,

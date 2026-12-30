@@ -631,6 +631,22 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     expect(received).toEqual([]);
   });
 
+  it('does steps sent together one after another: the soup never lands in the name', async () => {
+    const s = await setup('sign me up', 'full');
+    await open(s, 'account');
+    const targetId = s.tab().targetId;
+    await conn.evaluate(targetId, `document.body.innerHTML = '<label>Name <input id=name></label><label>Meal <select id=meal><option>Pasta<option>Soup</select></label><label>Phone <input id=phone></label>'`);
+    const of = (sel: string) => conn.evaluate<string>(targetId, `document.querySelector('${sel}').value`);
+    for (let i = 0; i < 3; i++) {
+      await Promise.all([
+        s.panel.call({ tool: 'browser_type', selector: '#name', text: 'Sam Reed' }, new AbortController().signal, undefined, 'chat-1'),
+        s.panel.call({ tool: 'browser_type', selector: '#meal', text: 'Soup' }, new AbortController().signal, undefined, 'chat-1'),
+        s.panel.call({ tool: 'browser_type', selector: '#phone', text: '555' }, new AbortController().signal, undefined, 'chat-1'),
+      ]);
+      expect([await of('#name'), await of('#meal'), await of('#phone')]).toEqual(['Sam Reed', 'Soup', '555']);
+    }
+  });
+
   it('opens no page by itself after a restart: restored tabs are closed (never the person\'s own), the last address forgotten, Open Browser starts blank', async () => {
     for (const p of panels.splice(0)) p.dispose();
     for (const t of [...fake.state.tabs] as FakeTab[]) await t.close();

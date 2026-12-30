@@ -64,7 +64,7 @@ import { JobProofs, type ProvingStep } from './jobProofs';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
-import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName } from '../shared/likeAPerson';
+import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName, ownAppTool } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -101,6 +101,7 @@ import { Connections, type NewChat, type TurnResult } from './connections';
 import { MAX_AGENT_READ_BYTES, compactUpdate, imageDataUri } from './limits';
 import { inGitFolder, insideRoots, realPath, spelledUnder, workspacePath } from './paths';
 import { NAMED_LIMITS, namedFiles } from './namedFiles';
+import { pageToOpen } from '../shared/pageToOpen';
 import { isSensitive, type Permissions } from './permissions';
 import { privateName } from '../shared/consoleCommand';
 import { settleRestored, type SavedState } from './persist';
@@ -339,6 +340,8 @@ type TaskWorktree = git.Worktree & { repo: string; title: string };
  */
 /** How long a spoken request waits for the window in front to be read with it, and how much of it goes along. */
 const LOOK_FIRST_MS = 1200;
+/** How long a message waits at most for the page it names (AgentCore.opened). */
+const OPEN_FIRST_MS = 5000;
 const LOOK_FIRST_CHARS = 8000;
 
 /** The app of the top window that is not FriedLiver's own, from system_apps' answer (its windows come top first). */
@@ -900,9 +903,31 @@ export class AgentCore {
     // Not for the Demo agent, which takes a message word for word, an inline edit, which brings its own lines, or a chat that
     // works only on the screen, unless it is on Full auto.
     const plain = chat.agent === 'demo' || chat.readOnly || (chat.likeAPerson && chat.approval !== 'full');
-    const named = plain ? '' : await this.named(chat, text);
-    if (named) blocks.push({ type: 'text', text: named });
+    if (!plain) for (const more of await Promise.all([this.named(chat, text), this.opened(chat, text)])) if (more) blocks.push({ type: 'text', text: more });
+    if (!this.chat(chatId)) throw new Error('This chat was closed in FriedLiver.');
     await this.promptBlocks(chatId, blocks);
+  }
+
+  /**
+   * The page the message is about, opened at once and shown to the agent with it (shared/pageToOpen.ts). Only on Full auto,
+   * where that asks nothing, through the same call and checks as the agent's own; not in a folder with a repository, where a
+   * link is something to read about. Refused or slow: the agent opens it, as before.
+   */
+  private async opened(chat: ChatView, text: string): Promise<string> {
+    const system = this.options.system?.settings();
+    if (chat.approval !== 'full' || !system?.enabled || !system.fullAutoAllowed || existsSync(path.join(chat.cwd, '.git'))) return '';
+    const earlier = chat.items.flatMap((i) => (i.kind === 'user' ? [i.text] : []));
+    const url = pageToOpen(text, earlier.at(-1) === text ? earlier.slice(0, -1) : earlier);
+    if (!url) return '';
+    const stop = AbortSignal.timeout(OPEN_FIRST_MS);
+    const open = async () => {
+      const said = await this.bridgeCall(chat.id, { tool: 'system_open', url }, stop);
+      // In FriedLiver's own browser the answer does not hold the page yet, as another browser's does.
+      const page = said.includes('browser_* tools') ? await this.bridgeCall(chat.id, { tool: 'browser_snapshot', elements: true }, stop).catch(() => '') : '';
+      return page ? `${said}\n\nThe page (browser_snapshot, elements: true; go on with browser_type and browser_click):\n${page}` : said;
+    };
+    const said = await Promise.race([open().catch(() => ''), new Promise<string>((done) => stop.addEventListener('abort', () => done(''), { once: true }))]);
+    return said ? `FriedLiver has already opened the page the message names (system_open ${JSON.stringify({ url })}). Do not open it again: go on from its window, and act in the first answer.\n\n${said}` : '';
   }
 
   /** The files and folders the message names, as they are now (namedFiles.ts): in the open folders, or on Full auto wherever an agent may read. */
@@ -2422,12 +2447,12 @@ export class AgentCore {
   }
 
   /**
-   * A chat most likely to be asked for work in apps: one voice started like a person, or any while the person has app
-   * control on "Do it". Others keep the app tools out of their context until they look for them.
+   * A chat most likely to be asked for work in apps: one voice started like a person, any while the person has app control
+   * on "Do it", or one that is not in a repository. Others keep the app tools out of their context until they look for them.
    */
   private worksInApps(chatId: string): boolean {
     const system = this.options.system?.settings();
-    return !!system?.enabled && (this.likeAPerson(chatId) || system.appControl === 'doit');
+    return !!system?.enabled && (this.likeAPerson(chatId) || system.appControl === 'doit' || !existsSync(path.join(this.chat(chatId)?.cwd ?? '', '.git')));
   }
 
   /**
@@ -2957,6 +2982,10 @@ export class AgentCore {
       this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A web look-up', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: ownWebAuto(research), ...(kind ? { toolKind: kind } : {}) }]);
       return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
     }
+    // A step in the person's apps through FriedLiver's own tools: App control looks at what it does and asks where that needs a
+    // yes. This card came before that one for every step, a list of the apps too, and could say only "Uses a tool".
+    const yes = req.options.find((o) => o.kind === 'allow_once' && !ESCALATING.test(o.name));
+    if (chat && yes && this.bridge && this.options.bridgeScript && this.policy() !== 'off' && ownAppTool(this.toolName(chatId, req.toolCall))) return { outcome: { outcome: 'selected', optionId: yes.optionId } };
     const detail = this.permissionDetail(tool, proposals, chat);
     const files = this.requestFiles(tool, kind, proposals, chat?.cwd);
     const dropped = await this.droppedBy(detail.command?.line, detail.command?.cwd ?? chat?.cwd);

@@ -19,7 +19,7 @@ import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefore, type ProvingStep, type StepMark } from './jobProofs';
 import { dialogs, fits, nameWords, sameAgain } from '../shared/namedSteps';
-import { asksSomething, documentAlone, documentName, fileMenu, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
+import { asksSomething, lostInSaving, documentAlone, documentName, fileMenu, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, inLibreOfficeDocument, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, joinKeys, movesOnly, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -5046,7 +5046,7 @@ export class SystemControl {
           }), own.name, own.name, true));
         const usual = p === 'linux' && !inside ? await this.usualApp(`x-scheme-handler/${url.protocol.slice(0, -1)}`) : undefined;
         const page = done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
-          if (inside) return this.deps.openInBrowser!(href, signal);
+          if (inside) return `${await this.deps.openInBrowser!(href, signal)} Read and work it with the browser_* tools.`;
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
           await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : this.hostable('openUrl', { url: href }, 15_000), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
@@ -8237,7 +8237,9 @@ export class SystemControl {
         // One step that showed nothing is not made good by a later one that did.
         receipt.unchanged = unmoved || still.length > 0;
       }
-      return `Done: ${call.steps.length ? `all ${call.steps.length} steps` : 'saved'} in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
+      const lost = began && after ? lostInSaving(call.steps.flatMap((s) => (s.do === 'press' && s.id ? [s.id] : [])), began, after) : undefined;
+      const gone = lost ? ` Before this save the window showed ${quote(lost, 80)}; it is not there any more. If it was to be kept, saving again replaced it: put it in once more, with the rest, and save.` : '';
+      return `Done: ${call.steps.length ? `all ${call.steps.length} steps` : 'saved'} in ${app.name}.${open}${gone}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.

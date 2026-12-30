@@ -438,8 +438,20 @@ export class BrowserPanel implements vscode.Disposable {
    * an acting call starts waits for `askDownload`; the answer, and where the file went, end the output.
    */
   async call(call: BrowserCall, signal: AbortSignal, expectOrigin?: string, chatId = '', askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: ExpectTarget): Promise<string> {
-    if (!ACTS.has(call.tool) || !this.supported()) return this.run(call, signal, expectOrigin, chatId, expect);
-    return withAgentDownloads(this.downloads, () => this.run(call, signal, expectOrigin, chatId, expect), { ask: askDownload, signal });
+    const run = () => this.inTurn(() => this.run(call, signal, expectOrigin, chatId, expect));
+    if (!ACTS.has(call.tool) || !this.supported()) return run();
+    return withAgentDownloads(this.downloads, run, { ask: askDownload, signal });
+  }
+
+  /**
+   * One step at a time on the page: an agent sends several together ("type the name", "choose the soup"), and the page
+   * has one focus and one control found. Side by side, the soup was typed into the name (30 December 2026).
+   */
+  private turn: Promise<unknown> = Promise.resolve();
+  private inTurn<T>(step: () => Promise<T>): Promise<T> {
+    const mine = this.turn.then(step);
+    this.turn = mine.catch(() => {});
+    return mine;
   }
 
   /**
@@ -452,7 +464,7 @@ export class BrowserPanel implements vscode.Disposable {
     try {
       const cdp = await this.page();
       const selector = call.selector && toSelector(call.selector);
-      const r = await cdp.evaluate<PageTarget | { missing: true } | null>(locate(selector, call.tool === 'browser_click' ? call.text : undefined, false, call.tool === 'browser_type'));
+      const r = await this.inTurn(() => cdp.evaluate<PageTarget | { missing: true } | null>(locate(selector, call.tool === 'browser_click' ? call.text : undefined, false, call.tool === 'browser_type')));
       if (!r) return null;
       return 'missing' in r ? { missing: missingWords(call.selector, call.tool === 'browser_click' ? call.text : undefined) } : r;
     } catch {
@@ -681,8 +693,10 @@ export class BrowserPanel implements vscode.Disposable {
   /** Types `text` into the field just found (its text selected), then reads it back: the value must be what was typed. */
   private async type(cdp: Cdp, at: PageTarget, text: string): Promise<string> {
     const same = (v: string | null) => v !== null && v.replace(/\s+/g, '') === text.replace(/\s+/g, '');
-    if (text) await cdp.send('Input.insertText', { text });
-    else await cdp.evaluate('document.execCommand("delete")');
+    // Keys go to what has the focus. A list takes none, and a page can move the focus: then the field is set by itself, below.
+    const keys = await cdp.evaluate<boolean>(TAKES_KEYS).catch(() => false);
+    if (keys && text) await cdp.send('Input.insertText', { text });
+    else if (keys) await cdp.evaluate('document.execCommand("delete")');
     let value = await cdp.evaluate<string | null>(READ_VALUE).catch(() => null);
     // Real keystrokes did not land (a page that swallowed them, a tab that would not take focus): set it as a person's
     // input would, with the page told through input and change events, and read it back again.
@@ -794,6 +808,9 @@ const WATCH_OWN = `(() => {
   obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.__flOwnStop = () => { obs.disconnect(); window.__flOwnEnd = performance.now(); window.__flOwnStop = undefined; };
 })()`;
+
+/** Whether keys typed now go into the field found. */
+const TAKES_KEYS = `(() => { const el = window.__flTarget; return !!el && el.isConnected && el.tagName !== 'SELECT' && el.getRootNode().activeElement === el; })()`;
 
 /** The value of the field just typed into (null when it is gone). */
 const READ_VALUE = `(() => { const el = window.__flTarget; if (!el || !el.isConnected) return null; return el.isContentEditable ? el.innerText : el.tagName === 'SELECT' ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : String(el.value); })()`;

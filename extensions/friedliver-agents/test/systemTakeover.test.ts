@@ -771,7 +771,7 @@ describe('a chat voice started like a person: in front, whatever the person\'s s
     const inside: string[] = [];
     const c = control({ mode: 'background', deps: { links: () => 'builtin', openInBrowser: async (url) => (inside.push(url), `Opened ${url} in FriedLiver's browser.`) } });
     const docs = { tool: 'system_open', url: 'https://docs.python.org/3/' } as const;
-    await expect((await c.sys.prepare(docs)).run(signal)).resolves.toBe("Opened https://docs.python.org/3/ in FriedLiver's browser.");
+    await expect((await c.sys.prepare(docs)).run(signal)).resolves.toBe("Opened https://docs.python.org/3/ in FriedLiver's browser. Read and work it with the browser_* tools.");
     const said = await c.sys.asAPerson(async () => (await c.sys.prepare(docs)).run(signal));
     expect(said).toBe('Opened https://docs.python.org/3/ in the system browser.');
     expect(inside).toEqual(['https://docs.python.org/3/']);

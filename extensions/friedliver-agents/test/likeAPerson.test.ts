@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { lastReply, type Item } from '../src/shared/model';
 import { CLAUDE_LIKE_A_PERSON_META } from '../src/shared/session';
 import { LIKE_A_PERSON_BRIEF } from '../src/shared/system';
-import { BACK_TO, LOOKING_UP, OFF_SCREEN_AUTO, friedLiverScreenToolName, lookupChip, screenTool, voiceModeOf } from '../src/shared/likeAPerson';
+import { BACK_TO, LOOKING_UP, OFF_SCREEN_AUTO, friedLiverScreenToolName, lookupChip, ownAppTool, screenTool, voiceModeOf } from '../src/shared/likeAPerson';
 import { offScreenTools } from '../src/bridge/mcp';
 import { disposeCores, gitRepo, makeCore } from './helpers';
 
@@ -34,6 +34,9 @@ describe('the setting and what a like-a-person chat keeps', () => {
     expect(off).toEqual(expect.arrayContaining(['system_files', 'system_table']));
     expect(off.some((t) => (t.startsWith('system_') && t !== 'system_files' && t !== 'system_table') || t === 'task_checkpoint')).toBe(false);
     // However an agent prefixes FriedLiver's tools, they are FriedLiver's; a tool of the same name elsewhere is not.
+    // Without the agent's own card only those App control asks about itself, by the exact name.
+    expect(ownAppTool('mcp__friedliver__system_ui_plan')).toBe(true);
+    for (const n of ['mcp__friedliver-browser__system_open', 'mcp__friedliver2__system_open', 'mcp__friedliver__ask_agent', 'mcp__friedliver__browser_open', 'Bash', undefined]) expect(ownAppTool(n), n).toBe(false);
     expect(friedLiverScreenToolName('mcp__friedliver__system_open')).toBe(true);
     expect(friedLiverScreenToolName('friedliver.system_ui_read')).toBe(true);
     expect(friedLiverScreenToolName('mcp__other__system_open')).toBe(false);

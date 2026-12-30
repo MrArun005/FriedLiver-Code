@@ -15,7 +15,7 @@ const listed = (...how: [boolean, string[], boolean?]) => (handle({ jsonrpc: '2.
 describe('the app tools, there from the start', () => {
   it('marks the main ones in a chat that works in apps, and changes nothing else of the list', () => {
     const first = listed(false, [], true).filter((t) => t._meta);
-    expect(first.map((t) => t.name).sort()).toEqual(['system_apps', 'system_focus', 'system_open', 'system_screenshot_window', 'system_ui_act', 'system_ui_keys', 'system_ui_plan', 'system_ui_point', 'system_ui_read', 'system_ui_type']);
+    expect(first.map((t) => t.name).sort()).toEqual(['browser_click', 'browser_snapshot', 'browser_type', 'system_apps', 'system_files', 'system_focus', 'system_open', 'system_screenshot_window', 'system_ui_act', 'system_ui_keys', 'system_ui_plan', 'system_ui_point', 'system_ui_read', 'system_ui_save', 'system_ui_type']);
     for (const t of first) expect(t._meta).toEqual({ 'anthropic/alwaysLoad': true });
     expect(listed(false, [], true).map(({ _meta, ...t }) => t)).toEqual(TOOLS);
   });

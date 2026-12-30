@@ -55,6 +55,9 @@ export function friedLiverScreenToolName(name: string | undefined, title?: strin
   return [name, title].some((text) => !!text && /friedliver/i.test(text) && (text.match(/system_[a-z_]+|task_checkpoint/g) ?? []).some(screenTool));
 }
 
+/** Whether a tool is one of the app-control tools of the server FriedLiver gives the chat, by its exact name; not one of another server called much the same. */
+export const ownAppTool = (name: string | undefined): boolean => !!name && /^mcp__friedliver__system_[a-z_]+$/.test(name);
+
 /**
  * Whether a tool is FriedLiver's own: by its name; without one, by a title that names FriedLiver and a tool
  * ("browser_open (friedliver MCP Server)"), not one that only has the word in an address or a search.

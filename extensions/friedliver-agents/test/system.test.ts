@@ -329,7 +329,7 @@ describe('no injection: agent text never becomes code or an option', () => {
     const { sys, runs, opened } = control('darwin', { links: 'builtin' });
     const p = await sys.prepare({ tool: 'system_open', url: 'https://example.com' });
     expect(p.target).toBe('url:https://example.com');
-    await expect(p.run(signal)).resolves.toBe('opened inside');
+    await expect(p.run(signal)).resolves.toBe("opened inside Read and work it with the browser_* tools.");
     expect(opened).toEqual(['https://example.com/']);
     expect(runs).toEqual([]);
   });

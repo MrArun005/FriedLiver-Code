@@ -227,6 +227,12 @@ describe('paths in the chat folder', () => {
 describe('friendly tool names and folded approvals', () => {
   it('names MCP tools without their mcp__server__ prefix, FriedLiver browser tools in plain words', () => {
     expect(stepSummary({ title: 'mcp__friedliver__browser_click', toolKind: 'other', input: '{"text":"Add to bag"}' })).toMatchObject({ verb: 'Clicked', text: '‘Add to bag’' });
+    // The name as Claude's adapter gives it since 0.120, and the app tools (seen raw in the chat of the released app, 30 December 2026).
+    expect(stepSummary({ title: 'friedliver: browser_click', toolKind: 'other', input: '{"text":"Add to bag"}' })).toMatchObject({ verb: 'Clicked', text: '‘Add to bag’' });
+    expect(stepSummary({ title: 'friedliver: system_ui_plan', toolKind: 'other', input: '{"app":"Mousepad","steps":[{},{}]}' })).toMatchObject({ verb: 'Worked', text: 'in Mousepad, 2 steps' });
+    expect(stepSummary({ title: 'friedliver: system_open', input: '{"path":"/home/a/Desktop/list.txt","in":"Mousepad"}' })).toMatchObject({ verb: 'Opened', text: 'list.txt in Mousepad' });
+    expect(stepSummary({ title: 'friedliver: system_open' })).toMatchObject({ verb: 'Opened', text: '' });
+    expect(stepSummary({ title: 'mcp__friedliver__system_ui_save', input: '{"app":"GIMP","path":"/home/a/cat.jpg"}' })).toMatchObject({ verb: 'Saved', text: 'cat.jpg' });
     expect(stepSummary({ title: 'mcp__friedliver__browser_screenshot' })).toMatchObject({ verb: 'Took a screenshot', text: '' });
     expect(stepSummary({ title: 'Tool mcp__friedliver__browser_open', input: '{"url":"https://www.myntra.com/puma"}' })).toMatchObject({ verb: 'Opened', text: 'myntra.com/puma' });
     expect(stepSummary({ title: 'mcp__friedliver__browser_type', input: '{"selector":"#q","text":"puma"}' })).toMatchObject({ verb: 'Typed', text: '‘puma’' });

@@ -285,6 +285,24 @@ const BROWSER_SAID: Record<string, { verb: string; text(input: Record<string, un
   reload: { verb: 'Reloaded page', text: () => '' },
 };
 
+const words = (v: unknown) => (typeof v === 'string' ? v : '');
+const file = (v: unknown) => basename(words(v));
+/** FriedLiver's app tools in plain words: "Opened Mousepad", "Worked in LibreOffice Calc, 5 steps". */
+const SYSTEM_SAID: Record<string, { verb: string; text(input: Record<string, unknown>): string }> = {
+  open: { verb: 'Opened', text: (i) => words(i.app) || words(i.url).replace(/^https?:\/\/(www\.)?/, '') || (words(i.path) && `${file(i.path)}${words(i.in) ? ` in ${words(i.in)}` : ''}`) },
+  apps: { verb: 'Looked', text: () => 'at your apps' },
+  focus: { verb: 'Switched', text: (i) => (words(i.app) ? `to ${words(i.app)}` : '') },
+  screenshot_window: { verb: 'Looked', text: (i) => (words(i.app) ? `at ${words(i.app)}` : 'at the window') },
+  ui_read: { verb: 'Read', text: (i) => words(i.app) },
+  ui_act: { verb: 'Worked', text: (i) => (words(i.app) ? `in ${words(i.app)}` : '') },
+  ui_plan: { verb: 'Worked', text: (i) => (words(i.app) ? `in ${words(i.app)}${Array.isArray(i.steps) && i.steps.length > 1 ? `, ${i.steps.length} steps` : ''}` : '') },
+  ui_keys: { verb: 'Pressed', text: (i) => words(i.keys) },
+  ui_type: { verb: 'Typed', text: (i) => (words(i.app) ? `in ${words(i.app)}` : '') },
+  ui_point: { verb: 'Clicked', text: (i) => (words(i.app) ? `in ${words(i.app)}` : '') },
+  ui_save: { verb: 'Saved', text: (i) => file(i.path) },
+  files: { verb: 'Files:', text: (i) => [words(i.action).replace(/_/g, ' '), file(i.path)].filter(Boolean).join(' ') },
+};
+
 /** A tool's input as an object; input cut short or not JSON reads as empty. */
 function inputOf(input: string | undefined): Record<string, unknown> {
   try {
@@ -304,10 +322,12 @@ export function stepSummary(step: { title: string; toolKind?: string; cmd?: Step
   }
   const title = plainTitle(step.title).replace(/\s+/g, ' ');
   const full = cut(title, MAX_TOOLTIP);
-  const mcp = title.match(/^(?:Tool\s+)?mcp__(.+?)__(\w+)$/);
+  // Claude's adapter named them mcp__server__tool, and since 0.120 "server: tool".
+  const mcp = title.match(/^(?:Tool\s+)?mcp__(.+?)__(\w+)$/) ?? title.match(/^(friedliver): (\w+)$/);
   if (mcp) {
     const browser = mcp[1] === 'friedliver' && mcp[2].match(/^browser_(.+)$/);
-    const said = browser && BROWSER_SAID[browser[1]];
+    const system = mcp[1] === 'friedliver' && mcp[2].match(/^system_(.+)$/);
+    const said = (browser && BROWSER_SAID[browser[1]]) || (system && SYSTEM_SAID[system[1]]);
     if (said) return { verb: said.verb, text: cut(said.text(inputOf(step.input)), max), mono: false, full };
     return browser
       ? { verb: 'Browser', text: browser[1].replace(/_/g, ' '), mono: false, full }

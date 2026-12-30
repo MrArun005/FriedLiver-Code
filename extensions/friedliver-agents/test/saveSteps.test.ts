@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseCall } from '../src/bridge/protocol';
 import { jobSteps } from '../src/shared/savedJobs';
-import { isSaveDialog, neverSaved, otherType, typesFor } from '../src/shared/saveSteps';
+import { lostInSaving, isSaveDialog, neverSaved, otherType, typesFor } from '../src/shared/saveSteps';
 import type { UiNode } from '../src/shared/system';
 import { appWith, type Win } from './helpers/appWindow';
 
@@ -405,5 +405,21 @@ onPosix('what the second review found', () => {
     await a.read();
     expect(await (await a.plan([as(path.join(folder(), 'x.txt'))])).said()).toMatch(/^Stopped at step 2 of 2.*not one FriedLiver knows/);
     expect(a.state.did).toHaveLength(1);
+  });
+});
+
+describe('text lost in saving', () => {
+  const TEXT = "Hi Priya, I've cancelled tomorrow's 1:1 and would like to move it to Thursday.";
+  const page = (over: Partial<UiNode>[] = [], title = 'Mail') => ({ title, nodes: [{ id: '0', role: 'window', name: title }, { id: '0.1', role: 'text field', name: 'Subject' }, { id: '0.2', role: 'button', name: 'Save draft' }, ...over.map((n, i) => ({ id: `0.${i + 3}`, role: 'text', name: '', ...n }))] as UiNode[] });
+  it('is told, when a draft is saved again without what it held', () => {
+    expect(lostInSaving(['0.2'], page([{ name: TEXT }]), page())).toBe(TEXT);
+    expect(lostInSaving(['0.2'], page([{ role: 'text field', name: 'Message', value: TEXT }]), page())).toBe(TEXT);
+  });
+  it('is not, where the text stands elsewhere now, nothing was saved, another page came up, or not all of it was read', () => {
+    expect(lostInSaving(['0.2'], page([{ role: 'text field', name: 'Message', value: TEXT.replace(', ', ',\n') }]), page([{ name: TEXT }]))).toBeUndefined();
+    expect(lostInSaving(['0.1'], page([{ name: TEXT }]), page())).toBeUndefined();
+    expect(lostInSaving(['0.2'], page([{ name: TEXT }]), page([], 'Inbox'))).toBeUndefined();
+    expect(lostInSaving(['0.2'], page([{ name: TEXT }]), page([{ name: 'List', more: true }]))).toBeUndefined();
+    expect(lostInSaving(['0.2'], page([{ name: 'Draft 1 of 3' }]), page())).toBeUndefined();
   });
 });
