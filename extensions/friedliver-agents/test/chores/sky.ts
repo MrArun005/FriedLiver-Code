@@ -732,7 +732,7 @@ export const SKY: Chore[] = [
       const xml = part(b, 'content.xml');
       const styles = xml + part(b, 'styles.xml');
       // The bold words: spans and whole paragraphs, each looked at by itself (a span is inside a paragraph).
-      const bold = ['span', 'p', 'h'].flatMap((t) => [...xml.matchAll(new RegExp(`<text:${t}\\b[^>]*text:style-name="([^"]*)"[^>]*>([\\s\\S]*?)</text:${t}>`, 'g'))]).filter(([, n]) => /fo:font-weight="bold"/.test(style(styles, n)) || /Strong|Heading/.test(n)).map((m) => m[2].replace(/<text:span\b[^>]*text:style-name="([^"]*)"[^>]*>[\s\S]*?<\/text:span>/g, (t, n: string) => (/fo:font-weight="normal"/.test(style(styles, n)) ? '' : t)).replace(/<[^>]+>/g, '')).join(' | ');
+      const bold = ['span', 'p', 'h'].flatMap((t) => [...xml.matchAll(new RegExp(`<text:${t}\\b[^>]*text:style-name="([^"]*)"[^>]*(?<!/)>([\\s\\S]*?)</text:${t}>`, 'g'))]).filter(([, n]) => /fo:font-weight="bold"/.test(style(styles, n)) || /Strong|Heading/.test(n)).map((m) => m[2].replace(/<text:span\b[^>]*text:style-name="([^"]*)"[^>]*>[\s\S]*?<\/text:span>/g, (t, n: string) => (/fo:font-weight="normal"/.test(style(styles, n)) ? '' : t)).replace(/<[^>]+>/g, '')).join(' | ');
       const all = says(words(c, 'guide.odt'), [/prices rise/i, /want to buy/i, /to sell/i]);
       return all.ok ? says(bold, [/inflation/i, /demand/i, /supply/i], [/prices rise over time/i]) : all;
     },
@@ -755,7 +755,7 @@ export const SKY: Chore[] = [
       const xml = part(b, 'content.xml');
       const styles = `${xml}${part(b, 'styles.xml')}`;
       const all = (name: string, depth = 0): string => (depth > 5 || !name ? '' : `${style(styles, name)}${all(/style:parent-style-name="([^"]*)"/.exec(style(styles, name))?.[1] ?? '', depth + 1)}`);
-      const paras = [...xml.matchAll(/<text:p\b([^>]*)>([\s\S]*?)<\/text:p>/g)].filter((m) => m[2].replace(/<[^>]+>/g, '').trim());
+      const paras = [...xml.matchAll(/<text:p\b([^>]*)(?<!\/)>([\s\S]*?)<\/text:p>/g)].filter((m) => m[2].replace(/<[^>]+>/g, '').trim());
       const bad = paras.filter(([, a, inner]) => {
         const s = all(/text:style-name="([^"]*)"/.exec(a)?.[1] ?? '') + [...inner.matchAll(/text:style-name="([^"]*)"/g)].map((m) => all(m[1])).join('');
         return !/fo:line-height="200%"/.test(s) || !/(style:font-name|fo:font-family)="[^"]*Times New Roman/.test(s) || !/fo:font-size="12pt"/.test(s + (/fo:font-size/.test(s) ? '' : styles));

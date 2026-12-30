@@ -3,6 +3,21 @@
 Conditions and raw results are kept; numbers from different conditions are not compared. No result here is of `8b8a4aa`.
 No comparison with Skydive has been measured.
 
+## 75 chores from Skydive prompts (chores 5.0.0, Linux, a small Claude model, Full auto), 2026-12-30
+
+| | Before the cards were trimmed (`f`, unfinished) | After (`g`) | Final build (`h`, `i`; the app as in `b7b26ebd`) |
+|---|---|---|---|
+| Right | 60 of 71 | 70 of 75 | 75 of 75 |
+| Cards shown | many | few | 0 |
+| Median time | 19.3 s | 17.6 s | 18.0 s (mean 28.3 s, longest 161 s, 53 of 75 under 30 s) |
+
+How to read it: these are the chores the app was being fixed on, so 75 of 75 is no forecast for others, and one run a chore does not show
+how often a chance slip comes (`g` had one: a wrong row among the top five). The final column is two parts: one of six desktops did not start in `h`, so its
+13 chores ran in `i`, with `sky-084`, whose right document the checker had misread. Between the runs four checkers that refused right
+results were corrected (084, 086, 061, 076; what agents really saved is now in `test/choresSky.test.ts`), and three chores were reworded, one of
+them because it could be read two ways (100). Six desktops shared four processors, so times are rather too long. Mail, calendars and shops are pages of the test's own site.
+No chore pays, so this says nothing of payments. Skydive itself was not measured.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |
