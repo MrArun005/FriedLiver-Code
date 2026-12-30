@@ -1307,6 +1307,18 @@ def date_value(e):
     if {'year', 'month', 'day'} <= p.keys():
         y, m, d = (part_value(p[k]) for k in ('year', 'month', 'day'))
         return f'{y:04}-{m:02}-{d:02}' if y and m and d else None
+    if {'hours', 'minutes'} <= p.keys():
+        # An empty part and midnight's are both 0: the page writes a filled one with two figures ("00"), an empty one "0".
+        # Without the time a filled field was told as an empty one, and an agent spent 18 s on finding out (sky-057).
+        def shows(n):
+            try:
+                return (n.get_attributes() or {}).get('valuetext', '')
+            except Exception:  # noqa: BLE001
+                return ''
+
+        h, m, half = shows(p['hours']), shows(p['minutes']), part_value(p['am/pm']) if 'am/pm' in p else None
+        if len(h) == len(m) == 2 and h.isdecimal() and m.isdecimal() and half != 0:
+            return f'{int(h) if half is None else int(h) % 12 + (12 if half == 2 else 0):02}:{m}'
     return None
 
 
@@ -3000,6 +3012,9 @@ def held_still(read, most_s, deadline, look=None):
     """What `read` (nodes, cut short) gives once it has given the same for QUIET_S, or after `most_s`; at once for 0.
     Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one.
 
+    A read goes through the window in the same order each time, so each control was looked at as long apart as the two reads
+    began: that is what QUIET_S is measured by, not from the end of the one to the start of the other (a third read of it).
+
     Two reads tell that nothing moved, and in a big window each takes half a second (Calc) or one and a half (LibreCAD):
     most of what a step took. `look` gives the window's picture, in a few milliseconds: where a read is slow, the picture
     holds still for QUIET_S, the window is read, and its picture is still the same after it. A picture that changed
@@ -3007,9 +3022,9 @@ def held_still(read, most_s, deadline, look=None):
     began = time.time()
     until = began + most_s
     last = look() if most_s and look else None
-    nodes, truncated = read()
     same_since = time.time()
-    if last and same_since - began > SLOW_READ_S:
+    nodes, truncated = read()
+    if last and time.time() - began > SLOW_READ_S:
         # Nothing was drawn from before this read until after it: only the quiet before it is still to be shown.
         while time.time() < min(until, deadline):
             now = look()
@@ -3027,16 +3042,15 @@ def held_still(read, most_s, deadline, look=None):
                 now = look()
                 if not now or drew(last, now) is not False:
                     last, still = now or last, time.time()
-            began = time.time()
+            began = same_since = time.time()
             nodes, truncated = read()
-        same_since = time.time()
     while most_s and time.time() < until and time.time() < deadline:
         time.sleep(LOOK_S)
         looked = time.time()
         again = read()
         if again[0] != nodes:
             nodes, truncated = again
-            same_since = time.time()
+            same_since = looked
         elif looked - same_since >= QUIET_S:
             break
     return nodes, truncated

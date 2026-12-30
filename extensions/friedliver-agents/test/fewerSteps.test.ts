@@ -55,6 +55,21 @@ describe('a plan on such a page', () => {
     expect(a.state.did).toHaveLength(3);
     expect(a.state.win.nodes.some((n) => n.name === 'Archive')).toBe(false);
   });
+  it('finds every field of a form that a longer list pushed down, not only the first', async () => {
+    const form = (items: number): UiNode[] => [
+      { id: '0', role: 'window', name: 'List' }, { id: '0.0', role: 'web page', name: 'List' },
+      ...Array.from({ length: items }, (_, n) => ({ id: `0.0.${n}`, role: 'text', name: `Item ${n}` })),
+      { id: `0.0.${items}.0`, role: 'text field', name: 'What', value: '' }, { id: `0.0.${items}.1`, role: 'text field', name: 'Due', value: '' }, { id: `0.0.${items}.2`, role: 'button', name: 'Add' },
+    ];
+    let items = 1;
+    const a = appWith({ title: 'List', nodes: form(1) }, (d, s) => {
+      if (d.includes('press')) s.win = { title: 'List', nodes: form(++items) };
+    });
+    await a.read();
+    const set = (n: number, value: string): PlanStep => ({ do: 'set_value', id: `0.0.1.${n}`, value, effect: 'reversible' });
+    expect(await (await a.plan([set(0, 'Tea'), set(1, 'Mon'), press('0.0.1.2'), set(0, 'Milk'), set(1, 'Tue'), press('0.0.1.2')])).said()).toMatch(/^Done: all 6 steps/);
+    expect(items).toBe(3);
+  });
   it('stops where the row went by itself, and presses no other', async () => {
     const { a, was } = desk(() => ['Cy']);
     await a.read();

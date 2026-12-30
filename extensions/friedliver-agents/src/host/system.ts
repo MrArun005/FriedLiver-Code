@@ -4769,17 +4769,17 @@ export class SystemControl {
   private async askedOnce(exec: Exec, signal: AbortSignal): Promise<ExecResult> {
     const plan = this.planApp.getStore();
     const look = this.lookOf(exec);
+    const store = SystemControl.weighing.getStore();
+    const weighed = store?.of === this ? store : undefined;
     if (!plan || this.execPids.get(exec) !== plan.app.pid) {
       // One step, while it is weighed: what it would run and what its card says are told from the same reading of the window.
-      const store = SystemControl.weighing.getStore();
-      const step = store?.of === this ? store : undefined;
       if (!look && !this.onlyAsks(exec)) {
-        step?.whole.clear();
+        weighed?.whole.clear();
         // On Windows and the Mac an app is brought forward by a request that names no process: a plan's card is told from what is read after it.
         plan?.sofar?.clear();
         if (plan) plan.last = undefined;
       }
-      return step && look?.whole ? SystemControl.once(step.whole, look.key, () => this.send(exec, signal)) : this.send(exec, signal);
+      return weighed && look?.whole ? SystemControl.once(weighed.whole, look.key, () => this.send(exec, signal)) : this.send(exec, signal);
     }
     if (!look) {
       if (this.actingExecs.has(exec)) plan.sofar = plan.last = undefined;
@@ -4787,10 +4787,13 @@ export class SystemControl {
         plan.sofar?.clear();
         plan.last = undefined;
       }
+      if (this.actingExecs.has(exec) || !this.onlyAsks(exec)) weighed?.whole.clear();
       return this.send(exec, signal);
     }
     const { key, settles } = look;
     if (plan.sofar) return SystemControl.once(plan.sofar, key, () => this.send(exec, signal));
+    // One step of it, weighed again just before it is done: one reading of the window for all of that. It is read once more as it is done.
+    if (weighed && look.whole) return SystemControl.once(weighed.whole, key, () => this.send(exec, signal));
     if (plan.take && plan.last?.key === key && Date.now() - plan.last.at < PLAN_READ_MS) return plan.last.result;
     const result = await this.send(exec, signal);
     if (settles && result.code === 0) plan.last = { key, at: Date.now(), result };
@@ -8011,6 +8014,7 @@ export class SystemControl {
       /** Waits that ended because what they were for had come: told, so that the agent does not take the time for passed. */
       const early: string[] = [];
       let settledAt = -2;
+      let shifted = false;
       let saving: Saving | undefined;
       /** The control a step pressed by its name last, and the window it stood in then. */
       let lastPress: Pressed | undefined;
@@ -8027,7 +8031,8 @@ export class SystemControl {
         if (!p.demand) return '';
         // On Full auto it is none of what asks there (stopsPlan): let go by that, as it is now.
         if (this.onAuto.getStore() && p.kind === 'none') {
-          this.authority.allow({ ...p.demand, details: (await p.inspect!()).details }, 'full-auto');
+          // Prepared this moment, it is let go as it was read for that; the card's own is read again. Both are read once more as they are done.
+          this.authority.allow({ ...p.demand, details: p === was ? (await p.inspect!()).details : [...p.demand.details] }, 'full-auto');
           return '';
         }
         if (!was?.demand) return `${p.text} cannot be taken back and was not on the card: ask for it on its own.`;
@@ -8118,13 +8123,19 @@ export class SystemControl {
         }
         // An id the agent read before the plan's own press had a page drawn again: the same control, wherever it is now.
         let again: 'moved' | 'same' | undefined;
-        if (!byName && !part && i > 0 && 'id' in step && step.id && began && drawsAgain(call.steps[i - 1]) && began.nodes.some((n) => /^web (page|area)$/.test(n.role))) {
-          const now = await this.drawnAgain(app, step.id, began.nodes, signal);
+        // One step of the plan found its control elsewhere: all after it are looked for too, with nothing to wait for (a form
+        // under a list that grew: its first field was found, and the second was "not there any more").
+        const drawn = i > 0 && drawsAgain(call.steps[i - 1]);
+        if (!byName && !part && i > 0 && 'id' in step && step.id && began && (drawn || shifted) && began.nodes.some((n) => /^web (page|area)$/.test(n.role))) {
+          const now = await this.drawnAgain(app, step.id, began.nodes, signal, drawn && call.steps[i - 1].do !== 'wait');
           if (now === 'other') return `${stop(`${nameWords(began.nodes.find((n) => n.id === (step as { id: string }).id)!)} it was meant for is not there any more. Step ${i + 1} was not done.`)}\n\n${await windowNow()}`;
           if (now) {
             again = now.id === step.id ? 'same' : 'moved';
             step.id = now.id;
-            if (again === 'moved') named = now;
+            if (again === 'moved') {
+              named = now;
+              shifted = true;
+            }
           }
         }
         // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
@@ -8519,16 +8530,16 @@ export class SystemControl {
 
   /**
    * sameAgain, once the page has answered the press before it: looked at until it shows something else than when the plan
-   * began, for DRAWN_MS at most (a button that changes nothing), then held still.
+   * began, for DRAWN_MS at most (a button that changes nothing), then held still. `waits` false: as it is now.
    */
-  private async drawnAgain(app: RunningApp, id: string, began: readonly UiNode[], signal: AbortSignal): Promise<UiNode | 'other' | undefined> {
-    const face = () => JSON.stringify(this.seen.get(app.pid)?.nodes.map((n) => [n.id, n.role, n.name]) ?? []);
+  private async drawnAgain(app: RunningApp, id: string, began: readonly UiNode[], signal: AbortSignal, waits = true): Promise<UiNode | 'other' | undefined> {
+    const face = () => JSON.stringify(this.seen.get(app.pid)?.nodes.map((n) => [n.id, n.role, n.name, n.value]) ?? []);
     const last = face();
     for (const until = Date.now() + DRAWN_MS; ; ) {
       if (signal.aborted || this.halted) return undefined;
-      const read = await this.readWindow(app, undefined, false, signal, SETTLE_MS).catch(() => undefined);
+      const read = await this.readWindow(app, undefined, false, signal, waits ? SETTLE_MS : 0).catch(() => undefined);
       if (read === undefined) return undefined;
-      if (face() !== last || Date.now() >= until) break;
+      if (!waits || face() !== last || Date.now() >= until) break;
       await waitForControl(80, signal);
     }
     const nodes = this.seen.get(app.pid)?.nodes ?? [];
@@ -8650,7 +8661,8 @@ export class SystemControl {
     const hit = nodes.find((n) => (want.id === undefined || n.id === want.id) && (want.role === undefined || n.role === want.role) && (want.name === undefined || n.name === want.name));
     if (!hit) return `the window shows no ${checkWords({ ...want, value: undefined, title: undefined })}.`;
     // A page's drop-down holds the choice that is chosen, as a read of the window says it.
-    const holds = hit.value ?? hit.chosen ?? '';
+    // A text on a page has only its words, which are its name: a step that did just what was expected was told as failed.
+    const holds = hit.value ?? hit.chosen ?? (/^(text|heading)$/.test(hit.role) ? hit.name : '');
     if (want.value !== undefined && holds !== plain(want.value, 300)) return `#${hit.id} holds “${holds}”, not “${want.value}”.`;
     return '';
   }

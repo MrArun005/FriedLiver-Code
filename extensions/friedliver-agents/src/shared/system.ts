@@ -528,6 +528,9 @@ export function parseKeys(text: string): KeyCombo | undefined {
 /** Why system_ui_keys does not send this, in words an agent can act on; '' when it does. */
 export function keysRefusal(text: string): string {
   if (parseKeys(text)) return '';
+  const many = /^(.+?)\s*[*×]\s*\d+$/.exec(text);
+  const one = many && parseKeys(many[1]);
+  if (one) return repeats(one) ? `one step presses a key ${KEY_TIMES} times at most; to go to the end of the rows use ctrl+down, and ctrl+shift+down to select to there` : 'only keys that move, and undo or redo, are pressed several times by "*": give any other once for each time';
   const parts = text.toLowerCase().replace(/\s+/g, '').split('+');
   const key = keyNamed(parts.at(-1) ?? '');
   const held = parts.slice(0, -1).some((m) => m !== 'shift');

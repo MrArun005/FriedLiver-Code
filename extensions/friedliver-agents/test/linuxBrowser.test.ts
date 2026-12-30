@@ -181,6 +181,27 @@ describe.skipIf(!python)("a page's date or time field", () => {
     expect(date(['Hours', 'Minutes', 'AM/PM'], '12:05 am').typed).toEqual(['12', '05', 'A']);
     expect(date(['Hours', 'Minutes'], '2:30 PM').typed).toEqual(['14', '30']);
   });
+  it('says the time it holds, midnight too, and nothing while a part of it is empty', () => {
+    const time = (parts: [string, string, number][]) =>
+      py(`
+class N:
+    def __init__(self, name, text, v): self.name, self.text, self.v = name, text, v
+    def get_role_name(self): return 'spin button'
+    def get_name(self): return self.name + ' Time'
+    def get_attributes(self): return {'valuetext': self.text}
+    def get_value_iface(self): return self
+    def get_current_value(self): return self.v
+ns = [N(*p) for p in ${JSON.stringify(parts)}]
+h.kids = lambda e, *a: list(ns)
+print(json.dumps(h.date_value(object())))
+`) as string | null;
+    expect(time([['Hours', '09', 9], ['Minutes', '00', 0], ['AM/PM', 'AM', 1]])).toBe('09:00');
+    expect(time([['Hours', '12', 12], ['Minutes', '05', 5], ['AM/PM', 'AM', 1]])).toBe('00:05');
+    expect(time([['Hours', '02', 2], ['Minutes', '30', 30], ['AM/PM', 'PM', 2]])).toBe('14:30');
+    expect(time([['Hours', '00', 0], ['Minutes', '00', 0]])).toBe('00:00');
+    expect(time([['Hours', '09', 9], ['Minutes', '0', 0], ['AM/PM', 'AM', 1]])).toBeNull();
+    expect(time([['Hours', '09', 9], ['Minutes', '00', 0], ['AM/PM', '0', 0]])).toBeNull();
+  });
   it('is left alone for what is no date, and is not said to be filled when it holds another', () => {
     for (const s of ['tomorrow', '14:30', '25:00', '']) expect(date(['Month', 'Day', 'Year'], s), s).toMatchObject({ ok: null, typed: [] });
     expect(date(['Month', 'Day', 'Year'], '2027-02-12', true)).toMatchObject({ ok: null, error: expect.stringMatching(/does not hold that date/) });
