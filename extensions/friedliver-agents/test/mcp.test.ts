@@ -284,4 +284,18 @@ describe('a call that can only mean one thing', () => {
     for (const args of [{ app: 'Kate', in: 'Gedit', path: '/a/b.txt' }, { app: 'Kate', in: 'Gedit' }, { path: '/a', url: 'https://example.com/', app: 'Kate' }, {}]) expect(taken('system_open', args), JSON.stringify(args)).toBeUndefined();
     expect(taken('system_screenshot_window', { window: 0 })).toBeUndefined();
   });
+  it('the same app said twice, beside the file', () => {
+    expect(taken('system_open', { app: 'Kate', in: 'kate', path: '/a/b.txt' })).toMatchObject({ args: { in: 'kate', path: '/a/b.txt' } });
+  });
+  it('in a plan: a name beside an id, a read it names, a value chosen in a list', () => {
+    const plan = (step: object) => (taken('system_ui_plan', { app: 'Kate', steps: [step, { do: 'wait', ms: 200 }] })?.args as { steps: object[] } | undefined)?.steps[0];
+    expect(plan({ do: 'press', id: '0.1', name: 'Save', role: 'button', observation: 'o3', effect: 'reversible' })).toEqual({ do: 'press', id: '0.1', effect: 'reversible' });
+    expect(plan({ do: 'select', id: '0.1', value: 'Chicago' })).toEqual({ do: 'set_value', id: '0.1', value: 'Chicago' });
+    expect(plan({ do: 'press', name: 'Save', role: 'button' })).toEqual({ do: 'press', name: 'Save', role: 'button' });
+  });
+  it('a plan that is not understood is told which step, and what that takes', () => {
+    const said = (steps: object[]) => JSON.stringify(handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'system_ui_plan', arguments: { app: 'Kate', steps } } }));
+    expect(said([{ do: 'press', id: '0.1' }, { do: 'set_value', value: '=B2' }])).toMatch(/step 2, .*is not understood: .*set_value.* takes .*value.*Nothing was done/);
+    expect(said([{ do: 'click', id: '0.1' }])).toMatch(/step 1, .*do.* is one of press, select/);
+  });
 });

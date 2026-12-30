@@ -13,7 +13,7 @@ import type { BridgeItem } from '../src/shared/model';
 import { deedsOf, outcome, type Seen } from '../src/shared/deeds';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { admits, fileThere, newTurn, noteFailed, noteStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
+import { admits, fileThere, newTurn, noteFailed, noteStep, onlyFailed, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
 import { disposeCores, makeCore, tmpDir } from './helpers';
 
 const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
@@ -279,6 +279,15 @@ describe('a step that sends, pays, deletes or shares and may have been done', ()
     const turn = newTurn();
     for (const [call, app] of [[{ tool: 'system_ui_act', app: 'Mail', id: '0.9', action: 'press' }, 'Mail'], [{ tool: 'system_ui_keys', app: 'Sheet', keys: 'ctrl+s' }, 'Sheet']] as [SystemCall, string][]) noteFailed(turn, call.tool, `app:${app}`, LATE, '', deedsOf(call, seen));
     expect(unchecked(turn, 'Do it', () => true, 'Done.')).toMatch(/a press \(#0\.9\) in Mail\. Do not do it again.*Also, a step failed.*saving in Sheet/);
+  });
+});
+
+describe('on Full auto', () => {
+  it('goes back only for a last step that failed, not for one that was not seen to work', () => {
+    const turn = newTurn();
+    noteStep(turn, step('system_ui_keys', NOTHING));
+    expect(unchecked(turn, 'Save it', () => true)).toBeDefined();
+    expect(unchecked(onlyFailed(turn), 'Save it', () => true)).toBeUndefined();
   });
 });
 

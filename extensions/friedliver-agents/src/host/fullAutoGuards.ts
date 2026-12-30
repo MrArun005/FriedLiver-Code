@@ -96,6 +96,12 @@ export class FileTrail {
   }
 }
 
+/** Whether `line` fetches something, pipes a download into a shell, or names a file this chat fetched or wrote. */
+export function runsDownload(line: string, fresh: ReadonlySet<string> = new Set()): boolean {
+  return PIPE_TO_SHELL.test(line) || PS_FETCHES.test(line) || downloadTargets(line).length > 0 || simpleCommands(line).some((words) => words.some((w) => fresh.has(path.basename(w))));
+}
+const PS_FETCHES = /(?:^|[^\w-])(?:iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer)(?![\w-])/i;
+
 /** Programs that run (or make runnable) the file they are given. */
 const RUNNERS = new Set(
   'cp mv ln rsync sh bash zsh dash ksh fish csh tcsh source . exec eval python python2 python3 node deno bun tsx ts-node ruby perl php pwsh powershell osascript open java chmod xattr install ii invoke-item'.split(' '),

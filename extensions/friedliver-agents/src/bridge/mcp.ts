@@ -20,7 +20,7 @@ import { screenTool } from '../shared/likeAPerson';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
-import { BRIDGE_LIMITS, HELD_KEYS, parseCall, type BridgeCall } from './protocol';
+import { BRIDGE_LIMITS, HELD_KEYS, parseCall, planStep, type BridgeCall } from './protocol';
 
 /** A step's effect, in the tools after system_ui_act, whose own schema says it whole. */
 const EFFECT = { type: 'string', enum: [...EFFECTS], description: 'What this step does, as system_ui_act\'s `effect`.' };
@@ -363,7 +363,8 @@ function withPlainIds(raw: unknown): unknown {
 /**
  * What can only mean one thing, taken as that instead of sent back for its form (an answer of the model each time): an app
  * to open given as `in`, and window 0, which there is none of, beside an app. It is weighed as what it is taken for. `app`
- * beside a file is still sent back, with the words for it: which of the two is meant is the agent's to say.
+ * beside a file is still sent back, with the words for it, unless `in` names the same app. In a plan, a control's name
+ * beside its id says the same control twice, and choosing a value in a list is setting it.
  */
 function asMeant(tool: string, args: unknown): unknown {
   if (!isObj(args)) return args;
@@ -371,8 +372,31 @@ function asMeant(tool: string, args: unknown): unknown {
     const { in: app, ...rest } = args;
     return { ...rest, app };
   }
+  if (tool === 'system_open' && typeof args.app === 'string' && typeof args.in === 'string' && args.app.trim().toLowerCase() === args.in.trim().toLowerCase() && (args.path !== undefined || args.url !== undefined)) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'app'));
+  if (tool === 'system_ui_plan' && Array.isArray(args.steps)) return { ...args, steps: args.steps.map(stepAsMeant) };
   if (tool === 'system_screenshot_window' && args.window === 0 && args.app !== undefined) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'window'));
   return args;
+}
+
+function stepAsMeant(raw: unknown): unknown {
+  if (!isObj(raw)) return raw;
+  const step = { ...raw };
+  delete step.observation;
+  if (step.id !== undefined && /^(press|select|focus|set_value)$/.test(String(step.do))) for (const k of ['name', 'role', 'dialog']) delete step[k];
+  return step.do === 'select' && typeof step.value === 'string' ? { ...step, do: 'set_value' } : step;
+}
+
+const STEP_TAKES: Record<string, string> = {
+  press: '`id`, or `name` with `role`', select: '`id`, or `name` with `role`', focus: '`id`, or `name` with `role`', set_value: '`value`, and `id` or `name` with `role` (to write where the keyboard is: `type` with `text`)',
+  keys: '`keys`', type: '`text`, without tabs', wait: '`ms`, from 100', save_as: '`path`',
+};
+/** Which step of a plan is not understood, and what that kind takes. */
+function planProblem(steps: readonly unknown[]): string | undefined {
+  const i = steps.findIndex((s) => !planStep(s));
+  if (i < 0) return undefined;
+  const s = steps[i];
+  const does = isObj(s) ? String(s.do) : '';
+  return `step ${i + 1}, ${JSON.stringify(s)?.slice(0, 160)}, is not understood: ${STEP_TAKES[does] ? `"${does}" takes ${STEP_TAKES[does]}, and may have \`effect\` and \`expect\`` : `\`do\` is one of ${Object.keys(STEP_TAKES).join(', ')}`}. Nothing was done`;
 }
 
 /** An argument given as null is one left out (a small model fills in every optional one: `from: null`). */
@@ -578,7 +602,7 @@ function systemTools() {
       name: 'system_table',
       title: 'Spreadsheet files',
       description:
-        "Works on a spreadsheet file (.csv or .tsv) directly and does the sums exactly: never add numbers up yourself. `sort` the rows by `column` (`order` up: A to Z, smallest or oldest first; down: the other way), `total` adds a Total row at the bottom (`column`: which to add up), `add_column` adds the column `column` worked out as `left` `op` `right` (two columns; times, plus or minus), `sums` only tells the sum of `column`, for each value of the column `by` when given, with the highest. " +
+        "Works on a spreadsheet file (.csv or .tsv) directly and does the sums exactly: never add numbers up yourself. `sort` the rows by `column` (`order` up: A to Z, smallest or oldest first; down: the other way), `total` adds a Total row at the bottom (`column`: which to add up), `add_column` adds the column `column` worked out as `left` `op` `right` (two columns; times, plus or minus), `add_row` adds one row at the bottom (`values`, one for each column, written like the others) and leaves every other cell as it is, which an app that saves the file may not, `sums` only tells the sum of `column`, for each value of the column `by` when given, with the highest. " +
         'The first row holds the column names and stays on top; a Total row stays at the bottom, so sort and add columns first, then total. The file as it was goes to the Recycle Bin or Trash.' +
         ASKS,
       inputSchema: schema(
@@ -587,6 +611,7 @@ function systemTools() {
           path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file: an absolute path.' },
           column: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: "A column's name, as in the first row. add_column: the new name." },
           order: { type: 'string', enum: ['up', 'down'] },
+          values: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 200, description: 'add_row: its cells, in the order of the columns.' },
           by: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'sums: one sum for each value of this column.' },
           left: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'add_column: the first column.' },
           op: { type: 'string', enum: [...TABLE_OPS] },
@@ -845,7 +870,9 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           if (tool.name === 'system_open' && args.app !== undefined && (args.path !== undefined || args.url !== undefined)) why.push('to open a file or a link in an app, give `path` or `url`, and the app as `in` instead of `app`');
           const asked = tool.name === 'system_ui_keys' ? [args.keys] : tool.name === 'system_ui_plan' && Array.isArray(args.steps) ? (args.steps as unknown[]).map((s) => (isObj(s) && s.do === 'keys' ? s.keys : undefined)) : [];
           const bad = asked.find((k): k is string => typeof k === 'string' && !!keysRefusal(k));
+          if (tool.name === 'system_screenshot_window') why.push('give the app by its name (`app`), or a window id from system_apps');
           if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
+          if (tool.name === 'system_ui_plan' && !why.length && Array.isArray(args.steps)) why.push(...[planProblem(args.steps)].filter((w) => w !== undefined));
           if (tool.name === 'system_ui_type' && typeof args.text === 'string' && args.text.includes('\t')) why.push('a tab is not typed as text: type up to it, press it with system_ui_keys "tab", then type the rest');
         }
         const table = tool.name === 'system_table' && isObj(args) && !why.length ? tableProblem(args) : undefined;

@@ -18,7 +18,7 @@ import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { commandKind, type CommandKind } from './commandKind';
 import { askedFor, type FullAutoKind } from '../shared/fullAuto';
-import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
+import { ASKS_EVERY_TIME, commandGuard, runsDownload, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
 import { APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
@@ -3213,6 +3213,8 @@ export class AgentCore {
     if (detail.command) {
       if (chatId) for (const f of downloadTargets(detail.command.line)) this.trail.add(chatId, f);
       const does: CommandKind = commandKind(detail.command.line, detail.command.cwd ?? cwd, chatId ? this.trail.names(chatId) : undefined);
+      // The owner, 2026-12-30: what was downloaded or is fetched there is run without a card. What can be read and deletes still asks.
+      if (does.kind === 'unread' && runsDownload(detail.command.line, chatId ? this.trail.names(chatId) : undefined)) return {};
       return does.kind === 'none' || asked(does.kind, detail.command.line) ? {} : { why: `${STILL_ASKS}: ${does.why}` };
     }
     return kind === 'delete' && !asked('delete', '') ? { why: `${STILL_ASKS}: this deletes a file` } : {};

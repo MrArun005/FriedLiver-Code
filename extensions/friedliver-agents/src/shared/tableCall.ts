@@ -1,5 +1,5 @@
 // system_table: a spreadsheet file (.csv, .tsv) sorted, totalled or added up by the computer, not by the model. Pure.
-export const TABLE_ACTIONS = ['sort', 'total', 'add_column', 'sums'] as const;
+export const TABLE_ACTIONS = ['sort', 'total', 'add_column', 'add_row', 'sums'] as const;
 export const TABLE_OPS = ['times', 'plus', 'minus'] as const;
 export type TableAction = (typeof TABLE_ACTIONS)[number];
 export type TableOp = (typeof TABLE_OPS)[number];
@@ -16,16 +16,22 @@ export type TableCall = {
   left?: string;
   op?: TableOp;
   right?: string;
+  /** add_row: its cells, in the order of the columns. */
+  values?: string[];
 };
 
-const KEYS: Record<TableAction, readonly string[]> = { sort: ['column', 'order'], total: ['column'], add_column: ['column', 'left', 'op', 'right'], sums: ['column', 'by'] };
+const KEYS: Record<TableAction, readonly string[]> = { sort: ['column', 'order'], total: ['column'], add_column: ['column', 'left', 'op', 'right'], add_row: ['values'], sums: ['column', 'by'] };
+
+// eslint-disable-next-line no-control-regex
+const isCells = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 200 && v.every((c) => typeof c === 'string' && c.length <= 2000 && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(c));
 
 export function parseTable(a: Record<string, unknown>, isName: (v: unknown) => v is string): TableCall | null {
   const action = TABLE_ACTIONS.find((x) => x === a.action);
   if (!action || !isName(a.path)) return null;
   const given = Object.keys(a).filter((k) => a[k] !== undefined && a[k] !== null && k !== 'action' && k !== 'path');
-  if (given.some((k) => !KEYS[action].includes(k) || !isName(a[k]))) return null;
-  if (action !== 'total' && !given.includes('column')) return null;
+  if (given.some((k) => !KEYS[action].includes(k) || (k === 'values' ? !isCells(a[k]) : !isName(a[k])))) return null;
+  if (action === 'add_row' && !given.includes('values')) return null;
+  if (action !== 'total' && action !== 'add_row' && !given.includes('column')) return null;
   if (action === 'add_column' && !(given.includes('left') && given.includes('right') && (TABLE_OPS as readonly unknown[]).includes(a.op))) return null;
   if (a.order !== undefined && a.order !== null && a.order !== 'up' && a.order !== 'down') return null;
   return { tool: 'system_table', action, path: a.path, ...Object.fromEntries(given.map((k) => [k, a[k]])) } as TableCall;
@@ -37,7 +43,7 @@ export function tableProblem(a: Record<string, unknown>): string | undefined {
   const action = TABLE_ACTIONS.find((x) => x === a.action);
   if (!action) return undefined;
   const extra = Object.keys(a).filter((k) => a[k] != null && k !== 'action' && k !== 'path' && !KEYS[action].includes(k));
-  const needs = action === 'add_column' ? KEYS[action] : action === 'total' ? [] : ['column'];
+  const needs = action === 'add_column' || action === 'add_row' ? KEYS[action] : action === 'total' ? [] : ['column'];
   const missing = needs.filter((k) => a[k] == null);
   if (!extra.length && !missing.length) return undefined;
   return `${action} takes ${KEYS[action].join(', ')}${extra.length ? `, not ${extra.join(', ')}` : ''}${missing.length ? `; ${missing.join(', ')} missing` : ''}`;
@@ -217,6 +223,15 @@ export function tableDone(call: TableCall, text: string): { text?: string; said:
     const rows = t.rows.map((r, i) => ({ raw: r.raw + t.delimiter + cell(cells[i]), cells: [...r.cells, cells[i]] }));
     const total = t.total && { raw: t.total.raw + t.delimiter, cells: [...t.total.cells, ''] };
     return { text: written({ ...t, head: { raw: t.head.raw + t.delimiter + cell(name), cells: [...t.head.cells, name] }, rows, ...(total ? { total } : {}) }), said: `Added the column “${name}” (${x.name} ${call.op} ${y.name}) to ${rows.length} rows. First: ${rows[0].raw}.` };
+  }
+  if (call.action === 'add_row') {
+    const values = call.values!;
+    if (values.length !== t.head.cells.length) throw new Error(`A row there has ${t.head.cells.length} cells (${names(t)}) and this one has ${values.length}: nothing was added. Give one for each column, "" for an empty one.`);
+    const formula = values.find((v) => /^\s*(?:[=@]|[+-](?![\d\s.,()-]*$))/.test(v));
+    if (formula !== undefined) throw new Error(`“${formula}” would be read as a formula by a spreadsheet: nothing was added.`);
+    if (values.every((v) => !v.trim())) throw new Error('That row is empty: nothing was added.');
+    const row = { raw: values.map(cell).join(t.delimiter), cells: values };
+    return { text: written({ ...t, rows: [...t.rows, row], end: true }), said: `Added the row ${row.raw} under ${t.rows.length} rows${t.total ? ', above the Total row, which was not worked out again' : ''}. The row above it: ${t.rows.at(-1)!.raw}.` };
   }
   let name = call.column;
   if (name === undefined) {

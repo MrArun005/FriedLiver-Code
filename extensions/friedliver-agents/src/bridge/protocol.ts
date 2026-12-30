@@ -457,7 +457,7 @@ const savesByKeys = (keys: string): boolean => {
   return !!k && /^[a-z]$/i.test(k.key) && k.mods.some((m) => m === 'cmd' || m === 'ctrl' || m === 'alt');
 };
 
-function planStep(raw: unknown): PlanStep | null {
+export function planStep(raw: unknown): PlanStep | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   if ('effect' in raw && raw.effect !== undefined) {
     const { effect, ...rest } = raw;

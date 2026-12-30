@@ -305,12 +305,12 @@ const CLAIMS = /\b(done|saved|sent|created|added|moved|deleted|removed|renamed|o
 const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|until|if|once|almost|partly|only)\b|n['’]t\b/i;
 
 /**
- * On Full auto a turn goes back to the agent only for what failed, is missing or was refused: not to look once more at a
- * step that worked, was done again later, or showed no effect. Those are still told to the person (notDoneLine).
+ * On Full auto a turn goes back to the agent only when its last step failed or a file it was to make is missing. The
+ * Skydive chores (2026-12-30) spent 5 to 45 s on each turn sent back for more than that, for a look at what was done. What
+ * else was not confirmed is still told to the person (notDoneLine).
  */
 export function onlyFailed(turn: TurnCheck): TurnCheck {
-  const undone = turn.undone?.filter((d) => !d.unsure && !d.again);
-  return { ...turn, open: turn.open?.failed ? turn.open : undefined, still: undefined, undone: undone?.length ? undone : undefined };
+  return { ...turn, open: turn.open?.failed ? turn.open : undefined, still: undefined, undone: undefined };
 }
 
 /**

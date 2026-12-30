@@ -22,6 +22,25 @@ describe('what a call may hold', () => {
   });
 });
 
+describe('a row more', () => {
+  const text = 'Item,Price,Date\nToaster,39.00,2026-11-02\nBlender,89.00,2026-12-01\n';
+  it('goes to the bottom, above a Total row, and every other cell stays as it was written', () => {
+    expect(done(text, { action: 'add_row', values: ['Blender, red', '74.50', '2026-12-30'] }).text).toBe(`${text}"Blender, red",74.50,2026-12-30\n`);
+    expect(done('a;b\r\nx;1,50\r\nTotal;1,50', { action: 'add_row', values: ['y', '2,00'] }).text).toBe('a;b\r\nx;1,50\r\ny;2,00\r\nTotal;1,50\r\n');
+  });
+  it('is refused with another number of cells, with nothing in it, or with a formula', () => {
+    expect(() => done(text, { action: 'add_row', values: ['Blender', '1'] })).toThrow(/3 cells .* and this one has 2/);
+    expect(() => done(text, { action: 'add_row', values: ['', ' ', ''] })).toThrow(/empty/);
+    for (const v of ['=1+1', '@SUM(A1)', '+cmd|x', '-A1']) expect(() => done(text, { action: 'add_row', values: [v, '1', '2'] }), v).toThrow(/formula/);
+    expect(done(text, { action: 'add_row', values: ['Refund', '-3.50', '+47 22 33'] }).text).toContain('Refund,-3.50,+47 22 33');
+  });
+  it('takes its cells and nothing else', () => {
+    const ok = (a: object) => parseTable({ path: '/x/a.csv', action: 'add_row', ...a }, isName);
+    expect(ok({ values: ['a', ''] })).toEqual(call({ action: 'add_row', values: ['a', ''] }));
+    for (const bad of [{}, { values: [] }, { values: 'a' }, { values: [1] }, { values: ['a\nb'] }, { values: ['a'], column: 'x' }]) expect(ok(bad), JSON.stringify(bad)).toBeNull();
+  });
+});
+
 describe('sorting', () => {
   it('keeps the first row, every cell as written, and the line ends', () => {
     const text = '\ufeffFirst,Last,Phone\r\nBo,"Smith, Jr",007\r\nAl,adams,"01 ""x"""\r\nCy,Smith,3\r\n';

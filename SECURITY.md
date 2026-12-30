@@ -130,11 +130,13 @@ vendors' own permission settings as part of your setup.
   command of the agent's own, deleting what was not asked for still asks. One function decides which it is, from
   what FriedLiver sees and never from what the agent says
   (`src/shared/fullAuto.ts`, `src/host/commandKind.ts`). Sending, posting,
-  sharing, giving access, settings, installs, downloads and commands go ahead
+  sharing, giving access, settings, installs, downloads, running what was
+  just downloaded (`curl … | sh` too) and commands go ahead
   with nobody asked, by an approval of their own kind (`by: 'full-auto'`), and
   the chat and the action history say afterwards what went to whom. **What that
   costs:** a message can reach the wrong person, a page or a mail can trick the
-  agent into sending one, and it cannot be called back. "Don't send it", "ask me first" and the
+  agent into sending one or into fetching and running a program with the person's
+  rights, and it cannot be called back. "Don't send it", "ask me first" and the
   like are kept until the person says to send: the step is refused. A one-time code is shown,
   logged and kept nowhere; a password, a PIN, a passcode or a card's own code
   is never filled, nor a field that may be one. It holds only after the person
@@ -169,7 +171,8 @@ vendors' own permission settings as part of your setup.
   last session (those already open when FriedLiver starts) are closed and the
   last address is not kept; a tab you open yourself is never closed.
 - **Full auto's hard limits** (`friedliver.approvals.fullAutoGuards`, on by
-  default, user settings only): even on Full auto, "Allow for this chat" or a
+  default, user settings only; on Full auto as confirmed above only (1) holds):
+  even on Full auto, "Allow for this chat" or a
   remembered rule, FriedLiver asks, once only and saying why ("Full auto still
   asks: …"), before (1) a browser action that takes a chat from a page on the
   internet onto this computer or its network (localhost, `*.local`, loopback,

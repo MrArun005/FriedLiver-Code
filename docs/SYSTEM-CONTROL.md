@@ -38,7 +38,7 @@ Windows control".
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 | `system_files` | Files and folders directly: `list`, `create_folder`, `move`, `copy`, `rename`, `zip`, `unzip`, `trash` (up to 100 at once). Never replaces a file, never deletes for good, follows no links, stays out of system folders, settings, keys and dot folders. Asked first; in Do it only the bin asks; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
 | `system_setting` | One setting on or off, read back afterwards: `dark_mode`, `file_extensions` (Windows) | System Events' appearance (asks for Automation once) | The user's own registry values, and the running apps told |
-| `system_table` | A `.csv` or `.tsv` file directly: `sort` by a column (numbers, dates or words; the first row stays on top), `total` row, `add_column` from two others, `sums` per group (only tells). Exact decimal sums; other cells stay letter for letter; up to 20 MB. The file as it was goes to the bin first. Asked first, not in Do it; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
+| `system_table` | A `.csv` or `.tsv` file directly: `add_row` at the bottom (every other cell stays as written), `sort` by a column (numbers, dates or words; the first row stays on top), `total` row, `add_column` from two others, `sums` per group (only tells). Exact decimal sums; other cells stay letter for letter; up to 20 MB. The file as it was goes to the bin first. Asked first, not in Do it; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
 
 No brightness: neither OS has a built-in way without extra programs.
 
@@ -1084,12 +1084,13 @@ Your own spoken command ("refresh the page", "scroll down", "next tab") goes wit
 | What cannot be read at all: it may be a payment | Deleting, replacing, closing without saving, cancelling a booking, in apps and on pages. Nothing brings these back: say "don't delete …" and a deletion asks |
 | An app that keeps passwords | Creating an account; filling in a one-time code (never shown, logged or kept). A PIN, a passcode, a password and a card's own code are still never filled |
 | In a command the agent runs in its own terminal: deleting what your message did not ask for | Giving access, permissions, settings, installs, downloads, commands |
+| | Running what was just downloaded, a download piped into a shell included (`runsDownload`). A script FriedLiver can read that deletes still asks |
 | | New files, forms, the clipboard, pictures of the screen, an unknown button, and what the agent itself calls irreversible |
 
 What is a payment is told by the button and what hands it in, not by a price somewhere on the page: "Flag", "More" or "Save
 draft" beside "$29 a month" is none, and nor is "OK" in a spreadsheet that lists payments.
 
-A turn on Full auto goes back to the agent only for a step that failed or was refused, or a file that is not there
+A turn on Full auto goes back to the agent only when its last step failed, or for a file that is not there
 (`onlyFailed`, `src/shared/unchecked.ts`); what FriedLiver could not confirm is told to you, not looked at once more.
 
 `fullAutoKind` (`src/shared/fullAuto.ts`) says which it is, for every way to act; `commandKind` (`src/host/commandKind.ts`)

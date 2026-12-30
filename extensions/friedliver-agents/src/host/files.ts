@@ -341,7 +341,7 @@ export async function planTable(call: TableCall, deps: FilesDeps): Promise<Files
   return {
     target: `file:${path.dirname(file)}`,
     text: `${file}\n${said}\nThe file as it was goes to the ${bin}.`,
-    summary: `${call.action === 'sort' ? 'Sort' : call.action === 'total' ? 'Add a total row to' : 'Add a column to'} ${name}`,
+    summary: `${call.action === 'sort' ? 'Sort' : call.action === 'total' ? 'Add a total row to' : call.action === 'add_row' ? 'Add a row to' : 'Add a column to'} ${name}`,
     run: async (signal) => {
       signal.throwIfAborted();
       if (!(await readFile(file)).equals(before.bytes)) throw new Error(`${name} was changed meanwhile, so nothing was done. Try again.`);

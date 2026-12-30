@@ -114,6 +114,21 @@ onPosix('what it never does by itself', () => {
     expect(readFileSync(late, 'utf8')).toBe('theirs');
     expect(b.state.did.some((d) => d.startsWith('press'))).toBe(false);
   });
+  it('on Full auto LibreOffice is told to keep a .csv the format that was asked for, once; else that is asked first', async () => {
+    const asks: Win = { title: 'Keep?', dialog: 'Keep the format?', nodes: [{ id: '0', role: 'dialog', name: 'Keep?' }, { id: '0.1', role: 'button', name: 'Use Text CSV Format!' }, { id: '0.2', role: 'button', name: 'Use ODF Format!' }] };
+    const run = async (full: boolean, goes: boolean) => {
+      const file = path.join(folder(), 'list.csv');
+      const a = editor({ onSave: (_f, s) => (s.win = asks), onOther: (what, s) => { if (goes && what.includes('Text CSV')) { writeFileSync(file, 'a,b'); s.win = main('list.csv'); } } });
+      await a.read();
+      const save = async () => (await a.plan([as(file)])).said();
+      const said = await (full ? a.sys.onFullAuto(save) : save());
+      return { said, pressed: a.state.did.filter((d) => d.startsWith('press')) };
+    };
+    const both = ['press Save', 'press Use Text CSV Format!'];
+    expect(await run(true, true)).toMatchObject({ said: expect.stringMatching(/^Done: all 4 steps[^]*Saved as/), pressed: both });
+    expect(await run(true, false)).toMatchObject({ said: expect.stringMatching(/asks something before it saves/), pressed: both });
+    expect(await run(false, true)).toMatchObject({ said: expect.stringMatching(/needs its own approval/), pressed: ['press Save'] });
+  });
   it.each([
     ['a file to replace', 'A file named “list.txt” already exists. Do you want to replace it?', 'Replace'],
     ['a loss of format', 'This document may contain formatting or content that cannot be saved in the currently selected file format.', 'Keep Current Format'],

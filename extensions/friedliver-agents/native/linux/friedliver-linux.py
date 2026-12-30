@@ -1464,6 +1464,12 @@ def exe_of(pid):
         return ''
 
 
+def hidden_chooser(w, pid, front):
+    """A file dialog with none of its controls to read (Chrome's own): it takes a path typed from "/" or "~" by itself."""
+    panel = dialog_window(w, pid, front).get('panel') or {}
+    return panel.get('kind') == 'file' and not panel.get('seen')
+
+
 def dialog_window(w, pid, front):
     """What the window itself says of being a dialog, as FriedLiver must know it before a file is handed to a website: a
     file chooser may be drawn by the browser with none of its controls to read (Chrome's GTK one, 24 Dec: the page behind it
@@ -3461,7 +3467,7 @@ def ui_main():
         # With the app's controls readable, only into something that takes text. An app with no AT-SPI tree (xterm, many
         # games) cannot say what has the keyboard: the text goes to its window, and the answer says it was not checked.
         unchecked = front is None
-        if front is not None and (target is None or not takes_text(target)) and not types_unchecked(front, target):
+        if front is not None and (target is None or not takes_text(target)) and not types_unchecked(front, target) and not hidden_chooser(w, pid, front):
             # Just opened, an app may show its window before the keyboard is in its document (LibreOffice Writer).
             def settled():
                 nonlocal target
@@ -3472,7 +3478,7 @@ def ui_main():
             if target is not None and is_secure(target):
                 fail('secure')
         if front is not None and (target is None or not takes_text(target)):
-            if not types_unchecked(front, target):
+            if not types_unchecked(front, target) and not hidden_chooser(w, pid, front):
                 fail('notext', **in_the_way(front))
             unchecked, target = True, None
         before = text_of(target) if target is not None else None

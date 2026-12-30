@@ -24,7 +24,7 @@ export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
  */
 export const FULL_AUTO_ASKS = 'What you ask for, it does. It asks only before it spends money, before it opens what keeps your passwords, before a command of its own deletes what you did not ask for, and where FriedLiver can’t read what a step would do.';
 export const FULL_AUTO_GOES =
-  'Everything else goes ahead without asking: deleting and replacing things in apps, closing without saving, creating accounts, filling in one-time codes, sending messages and mail, posting, sharing, inviting, giving access, submitting forms, changing settings, installing and running commands. A message can reach the wrong person, and a page or a message it reads can trick the agent into sending one. What was sent or deleted cannot be brought back. You see it afterwards in the chat and in the action history.';
+  'Everything else goes ahead without asking: deleting and replacing things in apps, closing without saving, creating accounts, filling in one-time codes, sending messages and mail, posting, sharing, inviting, giving access, submitting forms, changing settings, downloading, installing, and running commands and programs, those just fetched from the internet too. A message can reach the wrong person, and a page or a message it reads can trick the agent into sending one or running one. What was sent or deleted cannot be brought back. You see it afterwards in the chat and in the action history.';
 /** The confirmation that turns Full auto on, wherever it is asked (the editor's dialog, a phone's request on the Mac). */
 export const FULL_AUTO_CONFIRM = { title: (chat: string) => `Run ${chat} in Full auto?`, button: 'Use Full auto' } as const;
 /** With that setting off. */

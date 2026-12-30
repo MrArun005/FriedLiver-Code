@@ -51,10 +51,10 @@ describe('a file opened in an app it was named', () => {
 
 describe.skipIf(process.platform === 'win32')('a page opened that a window shows already', () => {
   /** Chrome shows `title` with `bar` in its address bar, before and after. */
-  async function again(bar: string, waits = 5000): Promise<{ said: string; ms: number }> {
-    const windows: Win[] = [{ id: 7, app: 'Google Chrome', pid: 50, title: 'Depot - Google Chrome' }];
+  async function again(bar: string, waits = 5000, app = 'Google Chrome'): Promise<{ said: string; ms: number }> {
+    const windows: Win[] = [{ id: 7, app, pid: 50, title: 'Depot - Google Chrome' }];
     const run = async (e: Exec) => {
-      const say = e.args[0] === 'apps' ? { apps: [{ name: 'Google Chrome', pid: 50, path: '/x' }], windows } : e.args[0] === 'read' ? { title: windows[0].title, window: '7', nodes: [{ id: '0', role: 'window', name: windows[0].title }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: bar }] } : { ok: true };
+      const say = e.args[0] === 'apps' ? { apps: [{ name: app, pid: 50, path: '/x' }], windows } : e.args[0] === 'read' ? { title: windows[0].title, window: '7', nodes: [{ id: '0', role: 'window', name: windows[0].title }, { id: '0.1', role: 'text field', name: 'Address and search bar', value: bar }] } : { ok: true };
       return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say })}\n` };
     };
     const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/app/bin/friedliver-ui', screenHelper: '/app/bin/friedliver-screen', uiSettleMs: 0, openWaitMs: waits, links: () => 'external', run });
@@ -67,6 +67,11 @@ describe.skipIf(process.platform === 'win32')('a page opened that a window shows
     expect(r.said).toContain('its window shows that address, “Depot - Google Chrome”');
     expect(r.ms).toBeGreaterThan(1000);
     expect(r.ms).toBeLessThan(2600);
+  });
+  it("the same where the browser's window goes by another name than the browser (25 s were waited for nothing)", async () => {
+    const r = await again('depot.example/boxes', 5000, 'Chromium-browser');
+    expect(r.said).toMatch(/its window shows that address|the same title as before/);
+    expect(r.ms).toBeLessThan(2900);
   });
   it('is not there while the address bar shows another one', async () => {
     for (const bar of ['depot.example/boxes/2', 'evil.example/?depot.example/boxes', '']) expect((await again(bar, 1500)).said, bar).toContain('the page is still starting');
