@@ -91,7 +91,7 @@ interface ScreenUnder {
 }
 
 /** What is under a screen point once named, when FriedLiver may act there. */
-type Named = Required<Pick<ScreenUnder, 'pid' | 'app' | 'role' | 'name'>> & { area: boolean; /** A page that a browser runs under a name of its own. */ web?: true };
+type Named = Required<Pick<ScreenUnder, 'pid' | 'app' | 'role' | 'name'>> & { area: boolean; /** A page that a browser runs under a name of its own. */ web?: true; /** As the helper gave them, uncut: checked again just before acting. A long name cut for the card never matched. */ said: { role: string; name: string } };
 
 const PASSWORD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
@@ -240,7 +240,7 @@ export class ScreenControl {
     if (v.secure) throw new Error(PASSWORD);
     if (!v.pid) throw new Error('Nothing FriedLiver can name is at that point (no app owns it). Take a new system_screen and point at something.');
     const app = plain(v.app ?? '', 80) || `process ${v.pid}`;
-    return { pid: v.pid, app, ...((await this.d.web?.(app, v.pid)) ? { web: true as const } : {}), role: plain(v.role ?? '', 40), name: plain(v.name ?? '', 120), area: v.area === true || !v.role };
+    return { pid: v.pid, app, ...((await this.d.web?.(app, v.pid)) ? { web: true as const } : {}), role: plain(v.role ?? '', 40), name: plain(v.name ?? '', 120), area: v.area === true || !v.role, said: { role: v.role ?? '', name: v.name ?? '' } };
   }
 
   async preparePoint(call: ScreenPointerCall): Promise<Prepared> {
@@ -363,7 +363,7 @@ export class ScreenControl {
       risk = worse(worse(risk, appRisk(end.app, end.web)), drop);
       if (drop === 'caution' && shellKey(at.app) !== shellKey(end.app)) why = `Dropping into ${end.app} can attach or upload what is dragged, which FriedLiver cannot check against what you asked: you decide.`;
     }
-    const expected = JSON.stringify({ pid: at.pid, role: at.role, name: at.name, ...(end ? { endPid: end.pid, endRole: end.role, endName: end.name } : {}) });
+    const expected = JSON.stringify({ pid: at.pid, role: at.said.role, name: at.said.name, ...(end ? { endPid: end.pid, endRole: end.said.role, endName: end.said.name } : {}) });
     const run = async (signal: AbortSignal): Promise<string> => {
       const mine = await this.ours(signal);
       await this.d.guarded(signal, async (s) => {

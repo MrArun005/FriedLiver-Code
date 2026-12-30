@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync } from 'node:fs
 import path from 'node:path';
 import { LONG } from './long';
 import { MORE } from './more';
+import { SKY } from './sky';
 import { type Exec, JXA, jxa, PS, powershell } from '../../src/host/system';
 import { LINUX_CHORES } from './linuxApps';
 import { type Chore, type ChoreOs, type Ctx, csvRows, findVsCode, isDir, list, num, page, put, readZip, runNode, showsNumber, text, type Verdict, walk, writeZip } from './kit';
@@ -1492,6 +1493,7 @@ end repeat`),
 
   // Fifty more (more.ts)
   ...MORE,
+  ...SKY,
 ];
 
 /** The chores meant for this OS, in order. */

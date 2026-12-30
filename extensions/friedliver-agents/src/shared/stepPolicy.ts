@@ -189,7 +189,7 @@ export function isHard(s: Step): boolean {
     return s.how === 'key' && isFileManager(s.app) && !(s.trashes && s.effect === 'reversible') && !(s.opens && s.effect !== 'unknown') && !s.renames;
   }
   if (s.chosen) return !preparesOnly(s);
-  if (s.how === 'set_value') return !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(s.role) || /[\r\n]/.test(s.value ?? '') || !onlyPrepares({ how: 'set_value', role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
+  if (s.how === 'set_value') return !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(s.role) || (!s.web && /[\r\n]/.test(s.value ?? '')) || !onlyPrepares({ how: 'set_value', role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
   if (isUnmistakable(s.name)) return true;
   // Handing on or answering: only among the buttons of a message that is being read. On and off work at once.
   if (/^(forward|reply|reply all|reply (in|to) (the |this )?thread)$/i.test(name)) return !opensReply(s.name, s.form, s.seen) && !onlyPrepares({ how: 'press', role: s.role, name: s.name, form: s.form, page: s.page });

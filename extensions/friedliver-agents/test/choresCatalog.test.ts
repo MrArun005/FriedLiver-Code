@@ -34,7 +34,7 @@ describe('the chore list', () => {
     const c = { os: 'mac', dir: '/Users/sam/chores/x', site, tag: 'abc123', downloads: '/Users/sam/Downloads', memo: {}, undo: () => {}, looks: {} } as unknown as Ctx;
     const said = CHORES.map((ch) => ch.say(c));
     for (const s of said) {
-      expect(s, s).not.toMatch(/system_|ui_read|ui_act|tool|outline|#\d|click the|press the|\bAPI\b/i);
+      expect(s.replace(/https?:\S+/g, ''), s).not.toMatch(/system_|ui_read|ui_act|tool|outline|#\d(?![\dA-F]{5}\b)|click the|press the|\bAPI\b/i);
       expect(s.length, s).toBeGreaterThan(20);
       expect(s.length, s).toBeLessThan(320);
     }

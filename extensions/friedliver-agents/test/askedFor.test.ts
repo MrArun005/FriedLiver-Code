@@ -20,9 +20,9 @@ const go = async (mode: Mode, said: string, button: string, near?: string) => {
 };
 
 describe('what the person asked for', () => {
-  it('goes on Full auto with no card, and asks where they did not ask for it', async () => {
+  it('goes on Full auto with no card, and so does what they did not ask for: only paying asks', async () => {
     expect(await go(FULL, 'Delete the old draft', 'Delete')).toEqual({ cards: 0, did: ['press Delete'] });
-    expect(await go(FULL, 'Tidy my notes', 'Delete')).toEqual({ cards: 1, did: [] });
+    expect(await go(FULL, 'Tidy my notes', 'Delete')).toEqual({ cards: 0, did: ['press Delete'] });
     expect(await go(FULL, 'Don’t delete the old draft', 'Delete')).toEqual({ cards: 1, did: [] });
   });
   it('still asks before it pays, whatever was said', async () => {

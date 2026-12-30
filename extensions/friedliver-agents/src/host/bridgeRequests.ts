@@ -20,7 +20,7 @@ import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORD
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
-import { askedFor, FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
+import { askedFor, asksOnFullAuto, saidNotToDelete, FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
 import { heldBack, type Going } from '../shared/sendHold';
 import { wentHow } from '../shared/savedJobs';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -34,7 +34,7 @@ import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
 import { deedsOf, outcome, type Deed, type Outcome, type Seen } from '../shared/deeds';
 import { isSentFolder, isSubject, mailSteps, sameSite, SEND_WORDS, sentNotices, settleSent, type MailSend, type Shown } from '../shared/mailSent';
-import { admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
+import { onlyFailed, admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -573,7 +573,7 @@ export class BridgeRequests {
     // An address that does something by being opened is asked for as the click that would do it (not on this computer: a dev server).
     const does = this.opensToDo(call);
     const found: FullAutoKind | undefined = byRule ? (web?.kind ?? (call.tool === 'browser_open' && !onThisComputer(call.url) ? urlKind(call.url, does || openRisk(call.url, 'unknown') !== 'none') : 'none')) : undefined;
-    const kind = found && askedFor(this.latestWords(caller), found, text) ? 'none' : found;
+    const kind = found && (askedFor(this.latestWords(caller), found, text) ? 'none' : asksOnFullAuto(found));
     if (kind !== undefined && call.tool === 'browser_click' && web && (web.expect.risk === 'send' || SENDS_WORD.test(web.expect.label) || GIVES_WORD.test(web.expect.label)) && heldBack(this.allWords(caller), { what: goingOf(web.expect.label), words: web.text, receivers: receiversIn(web.expect.holds ?? []) })) throw new Error(ONLY_PREPARE);
     const always = kind !== undefined ? kind !== 'none' : !!web?.always || does;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
@@ -1007,11 +1007,11 @@ export class BridgeRequests {
     // is selected" is not Full auto). What asks in every mode still asks: money, caution, secrets, the second check.
     const chatFullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed;
     // What this step is by the owner's rule for Full auto (shared/fullAuto.ts): only that asks there. Absent in every other mode.
-    const found: FullAutoKind | undefined = chatFullAuto && settings.fullAutoConfirmed ? prepared.kind : undefined;
+    const found: FullAutoKind | undefined = chatFullAuto && settings.fullAutoConfirmed ? (prepared.known === 'delete' && saidNotToDelete(latest) ? 'delete' : prepared.kind) : undefined;
     // What the person's latest words asked for goes with no card, but for money.
     const wanted = !!found && prepared.risk !== 'money' && prepared.risk !== 'secrets' && askedFor(latest, found, prepared.text);
     const kind = wanted ? 'none' : found;
-    if (kind === 'code') this.coded.add(call);
+    if (prepared.known === 'code') this.coded.add(call);
     const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
     const halted = (searches || isUiTool(call.tool) || call.tool === 'system_files' || call.tool === 'system_table') && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
@@ -1454,7 +1454,8 @@ export class BridgeRequests {
     const turn = this.turns.get(chatId);
     if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
     fileThere(turn, writtenSince, savedText);
-    const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync, last);
+    const chat = this.chat(chatId);
+    const line = unchecked(chat && this.onFullAuto(chat) ? onlyFailed(turn) : turn, this.latestWords(chat), existsSync, last);
     if (line) wasTold(turn);
     return line;
   }

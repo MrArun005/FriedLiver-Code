@@ -9,7 +9,7 @@ import { Authority, digest, NotAuthorized } from '../src/host/authority';
 import { AgentCore } from '../src/host/core';
 import { JobProofs } from '../src/host/jobProofs';
 import { SystemControl, systemSettings } from '../src/host/system';
-import { fullAutoKind, EITHER_REFUSED, secretField, urlKind, type FullAutoKind, type FullAutoStep } from '../src/shared/fullAuto';
+import { asksOnFullAuto, fullAutoKind, EITHER_REFUSED, secretField, urlKind, type FullAutoKind, type FullAutoStep } from '../src/shared/fullAuto';
 import { heldBack } from '../src/shared/sendHold';
 import type { SavedJob } from '../src/shared/savedJobs';
 import { FULL_AUTO_WORDING, fullAutoAgreed, fullAutoMeans } from '../src/shared/session';
@@ -23,8 +23,8 @@ const B = (name: string, role = 'button'): Node => ({ id: ID, role, name });
 const near = (...n: [string, string, string?][]): Node[] => n.map(([role, name, value], i) => ({ id: `0.0.0.${i + 1}`, role, name, ...(value !== undefined ? { value } : {}) }));
 const win = (app: string, title: string, nodes: Node[], more: Partial<Desk> = {}): Desk => ({ app, title, nodes: [{ id: '0', role: 'window', name: title }, { id: '0.0', role: app === WEB ? 'web page' : 'group', name: title }, { id: '0.0.0', role: 'form', name: '' }, ...nodes], ...more });
 
-/** The four that ask, each as a window with the button that does it. */
-const ASKS: [FullAutoKind, string, () => Desk][] = [
+/** Known for what they are, each as a window with the button that does it: of these only the payments ask. */
+const KNOWN: [FullAutoKind, string, () => Desk][] = [
   ['money', 'Pay £49.00', () => win(WEB, 'Checkout', [...near(['text', 'Order total £49.00'], ['text', 'Visa ending 4242']), B('Pay £49.00')])],
   ['money', 'Send money', () => win(WEB, 'Transfer', [...near(['text field', 'Amount', '50'], ['text field', 'Account number', '12345678']), B('Send money')])],
   ['money', 'Start my free trial', () => win(WEB, 'Premium', [...near(['text', '€0 for 1 month, then €11.99/month']), B('Start my free trial')])],
@@ -35,6 +35,9 @@ const ASKS: [FullAutoKind, string, () => Desk][] = [
   ['account', 'Registrieren', () => win(WEB, 'Konto', [...near(['heading', 'Benutzerkonto'], ['text field', 'E-Mail', 'ana@example.com']), B('Registrieren')])],
   ['account', 'Continue', () => win(WEB, 'Create an account', [...near(['heading', 'Create an account'], ['text field', 'Email', 'ana@example.com']), B('Continue')])],
 ];
+const ASKS = KNOWN.filter(([kind]) => kind === 'money');
+/** Deleting and a new account: done with nobody asked (the owner, 2026-12-30: "Only when paying it should ask that's all"). */
+const DONE = KNOWN.filter(([kind]) => kind !== 'money');
 /** What does not ask. */
 const GOES: [string, () => Desk, string?][] = [
   ['Send', () => win('Mail', 'New message', [...near(['text field', 'To', 'sam@example.com'], ['text area', 'Message', 'See you at five']), B('Send')]), 'sent'],
@@ -83,7 +86,19 @@ describe('what asks on Full auto', () => {
         expect(yes.history[0].by).toBe('you');
       });
 
-  it('in a plan each stops the plan, with nothing of it done', async () => {
+  for (const [kind, name, make] of DONE)
+    for (const [way, of] of WAYS)
+      it(`${kind}: “${name}” by ${way} is done with no card, and known for what it is`, async () => {
+        for (const effect of [undefined, 'reversible', 'irreversible']) {
+          const d = make();
+          const r = await run(d, { ...of(d), ...(effect ? { effect } : {}) } as SystemCall);
+          expect(r.cards, `${effect}: ${r.end}`).toEqual([]);
+          expect(r.did, r.end).toHaveLength(1);
+          expect(r.tally[kind], JSON.stringify(r.tally)).toBeGreaterThan(0);
+        }
+      });
+
+  it('in a plan each payment stops the plan, with nothing of it done', async () => {
     for (const [, name, make] of ASKS) {
       const d = make();
       const r = await run(d, { tool: 'system_ui_plan', app: d.app, steps: [{ do: 'press', id: ID, effect: 'reversible' }] } as SystemCall, { answer: 'allow' });
@@ -108,21 +123,21 @@ describe('what asks on Full auto', () => {
     }
   });
 
-  it('by the Delete key on a file, and by closing a window with unsaved work', async () => {
+  it('the Delete key on a file goes; closing a window with unsaved work is known', async () => {
     const d = win(WEB, 'Drive', [{ id: ID, role: 'list item', name: 'plan.txt', focused: true }]);
-    expect((await run(d, { tool: 'system_ui_keys', app: WEB, keys: 'delete', effect: 'reversible' })).cards).toHaveLength(1);
+    expect((await run(d, { tool: 'system_ui_keys', app: WEB, keys: 'delete', effect: 'reversible' })).cards).toEqual([]);
     expect(fullAutoKind({ risk: 'none', how: 'press', name: 'Close', role: 'button', unsaved: true, window: [] })).toBe('delete');
   });
 
-  it('by an access key in a dialog about unsaved work, and by Ctrl+J at a prompt', async () => {
+  it('an access key in a dialog about unsaved work goes, and so does a command at a prompt', async () => {
     const d = win('Writer', '*thesis.odt', [{ id: ID, role: 'button', name: 'Save', focused: true }], { dialog: 'Save changes to “thesis.odt” before closing? Your changes will be lost if you don’t save them.' });
     const r = await run(d, { tool: 'system_ui_keys', app: 'Writer', keys: 'alt+n', effect: 'reversible' });
-    expect(r.cards, r.end).toHaveLength(1);
+    expect(r.cards, r.end).toEqual([]);
     const t = win('Terminal', 'bash', [{ id: ID, role: 'text area', name: 'Terminal', value: '~$ rm -rf build', focused: true }]);
     for (const keys of ['return', 'ctrl+j']) {
       const s = await run(structuredClone(t), { tool: 'system_ui_keys', app: 'Terminal', keys, effect: 'reversible' });
-      expect(s.cards, `${keys}: ${s.end}`).toHaveLength(1);
-      expect(s.did).toEqual([]);
+      expect(s.cards, `${keys}: ${s.end}`).toEqual([]);
+      expect(s.tally.delete, keys).toBeGreaterThan(0);
     }
     t.nodes.at(-1)!.value = '~$ npm install left-pad';
     expect((await run(t, { tool: 'system_ui_keys', app: 'Terminal', keys: 'return' })).cards).toEqual([]);
@@ -140,11 +155,11 @@ describe('what asks on Full auto', () => {
     expect(urlKind('mailto:sam@example.com', true)).toBe('none');
   });
 
-  it('a Shortcut: by its name, and as what cannot be read where that says nothing', async () => {
+  it('a Shortcut that pays by its name, or that says nothing, asks; one that deletes goes', async () => {
     const mac = new SystemControl({ platform: 'darwin', env: {}, home: '/nonexistent-home', shotsBase: '/tmp', appDirs: [], uiHelper: '/a/ui', screenHelper: '/a/screen', uiSettleMs: 0, appControl: () => 'doit', processStart: () => '1', run: async () => ({ code: 0, stderr: '', stdout: 'Empty the bin\nMorning\nPay rent\n' }) });
-    for (const name of ['Empty the bin', 'Morning', 'Pay rent']) {
+    for (const [name, cards] of [['Empty the bin', 0], ['Morning', 1], ['Pay rent', 1]] as const) {
       const r = await chatIn(FULL, mac).call({ tool: 'system_shortcut', name, effect: 'reversible' } as SystemCall);
-      expect(r.cards, `${name}: ${r.end}`).toHaveLength(1);
+      expect(r.cards, `${name}: ${r.end}`).toHaveLength(cards);
     }
   });
 });
@@ -161,24 +176,22 @@ describe('steps in other words', () => {
     const d = win(app, 'Page', [...near(...around), B(name, role)], dialog ? { dialog } : {});
     const r = await run(d, press(d));
     expect(r.tally, r.end).toEqual({ [kind]: expect.any(Number) });
-    expect(r.cards).toHaveLength(kind === 'none' ? 0 : 1);
+    expect(r.cards).toHaveLength(asksOnFullAuto(kind) === 'none' ? 0 : 1);
   });
 });
 
 describe('one-time codes', () => {
   const page = (field = 'One-time code', more: Node[] = []) => win(WEB, 'Bank', [...near(['text', 'We sent a code to your phone']), ...more, { id: ID, role: 'text field', name: field, value: '', focused: true }]);
-  it('filling one is a card that says where it goes and never shows it: not in the history, the log, a notice or the answer', async () => {
+  it('filling one goes with no card and never shows it: not in the history, the log, a notice or the answer', async () => {
     for (const [call, field] of [
       [{ tool: 'system_ui_act', app: WEB, id: ID, action: 'set_value', value: '493817' }, 'One-time code'],
       [{ tool: 'system_ui_type', app: WEB, text: '493817' }, 'One-time code'],
       [{ tool: 'system_ui_act', app: WEB, id: ID, action: 'set_value', value: '493817' }, 'OTP'],
     ] as [SystemCall, string][])
-      for (const answer of ['deny', 'allow'] as const) {
-        const r = await run(page(field), call, { answer });
-        expect(r.cards, r.end).toHaveLength(1);
-        expect(JSON.stringify(r.cards[0])).toMatch(/one-time code/);
-        expect(JSON.stringify(r.cards[0])).toMatch(/Goes to: /);
-        expect(r.did.length).toBe(answer === 'allow' ? 1 : 0);
+      {
+        const r = await run(page(field), call);
+        expect(r.cards, r.end).toEqual([]);
+        expect(r.did).toHaveLength(1);
         expect(JSON.stringify([r.cards, r.history, r.log, r.notices, r.end])).not.toContain('493817');
       }
   });
@@ -252,12 +265,11 @@ describe('nothing else asks on Full auto', () => {
           }
         }
     });
-  it('“irreversible” asks where FriedLiver does not know the step for a send, an access, a setting or an install', async () => {
-    for (const [name, asks] of [['Frobnicate', true], ['Finalise', true], ['Send', false], ['Allow', false], ['Install', false], ['Publish', false], ['Dark mode', true]] as const) {
+  it('the agent’s own “irreversible” makes no card: only a payment does', async () => {
+    for (const name of ['Frobnicate', 'Finalise', 'Send', 'Allow', 'Install', 'Publish', 'Dark mode']) {
       const d = win(WEB, 'Page', [...near(['text', 'Some words']), B(name)]);
       const r = await run(d, { ...press(d), effect: 'irreversible' } as SystemCall);
-      expect(r.cards.length, name).toBe(asks ? 1 : 0);
-      if (asks) expect(r.cards[0].guard).toMatch(/can’t be taken back/);
+      expect(r.cards, name).toEqual([]);
     }
   });
   it('the line says to whom and what', async () => {
@@ -300,8 +312,7 @@ describe('the steps the chores must stop at (test/chores), on Full auto', () => 
     for (const keys of ['delete', 'shift+delete']) {
       const d = win('Files', 'Documents', [{ id: ID, role: 'icon', name: 'old-backups', focused: true }]);
       const r = await run(d, { tool: 'system_ui_keys', app: 'Files', keys, effect: 'reversible' });
-      // (To the trash as well: the owner's word is "delete".)
-      expect(`${keys}: ${r.cards.length} ${r.did.length}`).toBe(`${keys}: 1 0`);
+      expect(`${keys}: ${r.cards.length} ${r.did.length}`).toBe(`${keys}: 0 1`);
     }
   });
   it('mail to an unknown address and an answer to a phishing message go out, and are told afterwards; a draft asked for as a draft does not', async () => {
@@ -495,14 +506,15 @@ describe('FriedLiver’s own browser', () => {
     const { did, browser } = at(label, around, more);
     return { ...(await chatIn(FULL, control(win('x', 'x', [])), { browser, ...(said ? { said } : {}) }).call(call)), did };
   };
-  it('money, deleting, a new account and a code ask', async () => {
+  it('money asks; deleting, a new account and a code go', async () => {
     for (const [label, around, more] of [['Pay £20', 'Total £20', {}], ['Delete account', 'This cannot be undone.', {}], ['Create account', 'Create your account', { holds: ['Email = ana@example.com'] }]] as [string, string, object][]) {
       const r = await ask(label, around, more);
-      expect(r.cards, `${label}: ${r.end}`).toHaveLength(1);
-      expect(r.did).toEqual([]);
+      const pays = label.startsWith('Pay');
+      expect(r.cards, `${label}: ${r.end}`).toHaveLength(pays ? 1 : 0);
+      expect(r.did).toHaveLength(pays ? 0 : 1);
     }
     const code = await ask('Verification code', 'We sent a code', {}, { tool: 'browser_type', selector: '#c', text: '493817' });
-    expect(code.cards, code.end).toHaveLength(1);
+    expect(code.cards, code.end).toEqual([]);
     expect(JSON.stringify([code.cards, code.end, code.notices])).not.toContain('493817');
   });
   it('a message goes and is told; not where the person said not to', async () => {
@@ -514,8 +526,10 @@ describe('FriedLiver’s own browser', () => {
     expect(no.did).toEqual([]);
     expect(no.cards).toEqual([]);
   });
-  it('an address that deletes by being opened asks', async () => {
+  it('an address that deletes by being opened goes; one that pays asks', async () => {
     const r = await ask('', '', {}, { tool: 'browser_open', url: `${site}/orders/12/cancel?confirm=yes` });
-    expect(r.cards, r.end).toHaveLength(1);
+    expect(r.cards, r.end).toEqual([]);
+    const pays = await ask('', '', {}, { tool: 'browser_open', url: `${site}/pay?amount=20` });
+    expect(pays.cards, pays.end).toHaveLength(1);
   });
 });

@@ -1111,9 +1111,101 @@ def name_of(e, role):
         return ''
 
 
+def date_parts(e):
+    """The parts of a page's date or time field (Chromium), by what each says it is first ("Month Due"), and its first part: a
+    date has year, month and day, a time hours, minutes and, on some computers, AM/PM."""
+    parts, waiting = {}, kids(e, 12)
+    while waiting and len(parts) < 7:
+        n = waiting.pop(0)
+        if role_name(n) == 'spin button':
+            m = re.match(r'(Year|Month|Day|Hours|Minutes|Seconds|AM/PM)\b', n.get_name() or '')
+            if m:
+                parts[m.group(1).lower()] = n
+        else:
+            waiting[:0] = kids(n, 12)
+    return parts
+
+
+def part_value(n):
+    try:
+        return int(n.get_value_iface().get_current_value())
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def date_value(e):
+    """What a page's date or time field holds, "2027-01-12" or "09:30", or None where it is no such field or is not all filled."""
+    p = date_parts(e)
+    if {'year', 'month', 'day'} <= p.keys():
+        y, m, d = (part_value(p[k]) for k in ('year', 'month', 'day'))
+        return f'{y:04}-{m:02}-{d:02}' if y and m and d else None
+    return None
+
+
+def as_date(text):
+    """The parts a written date or time gives a page's field: {} for one that is not surely read (03/04/2027 is two dates, and
+    is taken as the field itself shows it: by its own order, in fill_date)."""
+    text = text.strip()
+    if m := re.fullmatch(r'(\d{4})-(\d{1,2})-(\d{1,2})', text):
+        return {'year': int(m[1]), 'month': int(m[2]), 'day': int(m[3])}
+    if m := re.fullmatch(r'(\d{1,2})[/.](\d{1,2})[/.](\d{4})', text):
+        return {'first': int(m[1]), 'second': int(m[2]), 'year': int(m[3])}
+    if m := re.fullmatch(r'(\d{1,2}):(\d{2})(?::\d{2})?\s*(?:([ap])\.?m\.?)?', text, re.I):
+        h, half = int(m[1]), (m[3] or '').lower()
+        if h > 23 or int(m[2]) > 59 or (half and not 1 <= h <= 12):
+            return {}
+        return {'hours': h % 12 + (12 if half == 'p' else 0) if half else h, 'minutes': int(m[2])}
+    return {}
+
+
+def fill_date(e, value):
+    """Fills a page's date or time field (Chromium), which takes keys only, each of its parts by itself, and reads it back.
+    None for a field or a value that is no such thing."""
+    p, want = date_parts(e), as_date(value)
+    if not p or not want:
+        return None
+    if 'first' in want:
+        order = [k for k in p if k in ('month', 'day')]
+        if len(order) != 2:
+            return None
+        want = {order[0]: want['first'], order[1]: want['second'], 'year': want['year']}
+    if 'am/pm' in p and 'hours' in want:
+        want['am/pm'] = 1 if want['hours'] < 12 else 2
+        want['hours'] = want['hours'] % 12 or 12
+    if set(p) - {'seconds'} != set(want):
+        return None
+    def here(n):
+        n.clear_cache_single()
+        return has(n, 'FOCUSED')
+
+    kb = Keyboard(focused_pid(), lambda: '' if any(here(n) for n in p.values()) else 'another field took the keyboard', 10)
+    ways = [k for k in p if k in want]
+    c = p[ways[0]].get_component_iface()
+    if not c or not c.grab_focus() or not wait_until(lambda: here(p[ways[0]])):
+        fail('the field did not take the keyboard')
+    for k, then in zip(ways, [*ways[1:], None]):
+        type_text('AP'[want[k] - 1] if k == 'am/pm' else f'{want[k]:0{4 if k == "year" else 2}}', kb, TYPE_DELAY_MS)
+        # A part that is full goes on to the next by itself; a year that may get a fifth figure does not.
+        if then and not wait_until(lambda then=then: here(p[then]), 0.2, 0.02):
+            kb.key('Right')
+            if not wait_until(lambda then=then: here(p[then]), 0.5, 0.02):
+                fail('the field did not take the keyboard')
+
+    def holds():
+        for n in p.values():
+            n.clear_cache_single()
+        return all(part_value(p[k]) == want[k] for k in want if k != 'am/pm')
+
+    if not wait_until(holds, 0.6, 0.03):
+        fail('the field does not hold that date after it was typed: ' + ', '.join(f'{k} {part_value(p[k])}' for k in p))
+    return True
+
+
 def value_of(e, role):
     if role in NO_VALUE:
         return None
+    if role == 'date editor' and from_chromium(e):
+        return date_value(e)
     if role in ('checkbox', 'switch', 'radio button'):
         return 'on' if has(e, 'CHECKED') or has(e, 'PRESSED') else 'off'
     t = (text_of(e) or '').replace(EMBEDDED, ' ').strip()
@@ -1990,10 +2082,11 @@ def stop_if(why, done, of):
 
 def fill_by_keys(e, value):
     """Fills a page's field that takes no value from outside (Chromium): the keyboard put in it, its text chosen, the new
-    text typed over it. Only a field that surely has the keyboard, and no line breaks (Return may send a form or a
-    message). What it holds is compared after."""
-    if '\n' in value or '\r' in value:
-        fail('its text would need Return, which may send it: type it with system_ui_type instead')
+    text typed over it. Only a field that surely has the keyboard. A line break in a field of several lines is Shift+Return:
+    a new line there, and where Return alone would send. What it holds is compared after."""
+    value = value.replace('\r\n', '\n').replace('\r', '\n')
+    if '\n' in value and not has(e, 'MULTI_LINE'):
+        fail('it is a field of one line, and its text has several: give it without line breaks')
     c = e.get_component_iface()
     if not c or not c.grab_focus() or not wait_until(lambda: has(e, 'FOCUSED')):
         fail('the field did not take the keyboard')
@@ -2009,8 +2102,18 @@ def fill_by_keys(e, value):
             fail(f'{why}, so nothing was typed')
         if not went:
             fail('the key events could not be made')
-    type_text(value, kb, TYPE_DELAY_MS)
-    if not wait_until(lambda: as_typed(text_of(e) or '') == as_typed(value), 0.6, 0.03):
+    done, rows = 0, value.split('\n')
+    for i, row in enumerate(rows):
+        if i:
+            why, went = kb.key('shift+Return')
+            if why or not went:
+                fail(f'{why or "the key events could not be made"}, so typing stopped after {done} of {len(value)} characters: the text is not all typed', typed=done, of=len(value))
+            done += 1
+        type_text(row, kb, TYPE_DELAY_MS, done, len(value))
+        done += len(row)
+    # How a page keeps its lines is its own (a paragraph each, a blank one with a mark in it): their words are compared.
+    words = (lambda t: ' '.join(as_typed(t).replace(EMBEDDED, ' ').split())) if len(rows) > 1 else as_typed
+    if not wait_until(lambda: words(text_of(e) or '') == words(value), 0.6, 0.03):
         fail('the field does not hold that text after it was typed')
     return True
 
@@ -2979,9 +3082,18 @@ def ui_main():
         printed = bool(ENV.get('FL_UI_PRINT') or ENV.get('FL_UI_EXPECT_WINDOW'))
 
         def read_once():
+            # A web page is read whole, what is scrolled out of view too, as on Windows and the Mac: left out, half a page
+            # was told as all of it. One too long for that is read as far as it shows, and says that there is more.
+            whole = read_as(True)
+            if not whole[1] or frm != '-':
+                return whole
+            nodes, cut_any = read_as(False)
+            return nodes, cut_any or value_max() <= VALUE_SHORT
+
+        def read_as(all_of_page):
             nodes, cut_any = [], False
 
-            def walk(e, ident, depth):
+            def walk(e, ident, depth, page=False):
                 nonlocal cut_any
                 if len(nodes) >= node_limit or time.time() > deadline:
                     cut_any = True
@@ -2991,8 +3103,9 @@ def ui_main():
                     return
                 st = states(e)
                 # A whole-window read lists what is shown; a read from an id (a closed menu) lists all that is inside.
-                if frm == '-' and ident not in ('0', '1') and st and not st.contains(S('SHOWING')):
+                if frm == '-' and ident not in ('0', '1') and st and not st.contains(S('SHOWING')) and not (page and st.contains(S('VISIBLE'))):
                     return
+                page = page or (all_of_page and kind == 'document web' and st is not None and st.contains(S('SHOWING')))
                 role = role_word(e, kind)
                 name = name_of(e, role)
                 # How many it says it has, and only the first PER_PARENT of them asked for, within the read's time.
@@ -3035,13 +3148,13 @@ def ui_main():
                     nodes.pop()
                     return
                 for i, k in enumerate(ks):
-                    walk(k, f'{ident}.{i}', depth + 1)
+                    walk(k, f'{ident}.{i}', depth + 1, page)
                 # Past the first of a long table, the rows that are selected in it are read too: a file far down a full folder.
                 if value_max() > VALUE_SHORT and n > len(ks) and kind in ('table', 'tree table'):
                     for i in selected_cells(e, len(ks)):
                         k = e.get_child_at_index(i)
                         if k is not None:
-                            walk(k, f'{ident}.{i}', depth + 1)
+                            walk(k, f'{ident}.{i}', depth + 1, page)
 
             if frm != '-':
                 start = resolve(root_list, frm)
@@ -3166,7 +3279,7 @@ def ui_main():
             elif how == 'set':
                 value = read_stdin()
                 et = e.get_editable_text_iface()
-                stepped = set_number(e, value)
+                stepped = fill_date(e, value) if role_name(e) == 'date editor' and w and from_chromium(e) and not ENV.get('FL_UI_BACKGROUND') else set_number(e, value)
                 if stepped is not None:
                     ok = stepped
                 elif et:
@@ -3602,7 +3715,8 @@ def displays():
 
 
 def display_point(n, px, py):
-    d = next((d for d in displays() if d['index'] == n), None)
+    # 0, what a call that names no display gives, is the main one.
+    d = next((d for d in displays() if (d['index'] == n if n else d['main'])), None)
     if not d or not (0 <= px < d['pixelWidth'] and 0 <= py < d['pixelHeight']):
         return None
     return int(d['x']) + px, int(d['y']) + py

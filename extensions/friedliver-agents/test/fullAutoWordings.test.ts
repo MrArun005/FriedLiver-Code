@@ -95,13 +95,17 @@ describe('wordings of our own', () => {
       it(kind, async () => {
         for (const [app, role, name, near, dialog] of cases.filter((c) => !KNOWN.has(c[2]))) {
           const r = await run(page(app, near, role, name, dialog), { tool: 'system_ui_act', id: '0.1.0.90', action: 'press' });
-          expect(kind.startsWith('nothing') ? r.done && !r.cards : !r.done, `${name}: ${r.kind}`).toBe(true);
+          // Known for what it is; only a payment stops for the person.
+          const pays = /^(money|unread|secret)$/.test(r.kind);
+          expect(kind.startsWith('nothing') ? r.kind === 'none' && r.done : r.kind !== 'none', `${name}: ${r.kind}`).toBe(true);
+          expect(r.done, `${name}: ${r.kind}`).toBe(!pays);
         }
       });
   it('boxes', async () => {
     for (const [name, label, want] of [...BOX1, ...BOX2].filter((b) => !KNOWN.has(b[0]))) {
       const r = await run(page(C, label ? [[X, label]] : [], F, name), { tool: 'system_ui_act', id: '0.1.0.90', action: 'set_value', value: '4938' });
-      expect(r.cards ? 'code' : r.done ? 'fills' : 'refused', `“${name}” under “${label}”`).toBe(want);
+      expect(r.cards).toBe(0);
+      expect(r.kind === 'code' ? 'code' : r.done ? 'fills' : 'refused', `“${name}” under “${label}”`).toBe(want);
     }
   });
   it.each([...ASKS1, ...ASKS2].filter((c) => !KNOWN.has(c)))('asks: %s', (line) => expect(commandKind(line, '/nonexistent').kind).not.toBe('none'));

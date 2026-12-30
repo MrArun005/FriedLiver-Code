@@ -483,6 +483,7 @@ in an app (watched in "pause", where FriedLiver works in front of them), and whe
 over. After that its ids are checked against the window before any action, and a `system_ui_act` that passes
 `observation: "o12"` is refused with the reason ("out of date: the person used the mouse or keyboard since"), so
 nothing acts on a stale read. A read that is not the latest of that window is refused the same way.
+An older read still holds for a control that stands in the latest one with the same id, kind and name.
 
 When a label or an icon is too small to make out, `system_screenshot_window` with `crop` (a part of the window, in
 pixels of its whole screenshot) and `zoom` (2 by default, up to 4) gives that part enlarged, pixel for pixel so text
@@ -550,7 +551,7 @@ With the `system_ui_*` tools, the agent gets a few general habits in FriedLiver'
   sends or submits (in an app or a FriedLiver browser click) is asked for in every mode, Do it included, with
   "You said not to send or submit yet".
 - **"Circle it, don't click it", "show me where", "don't click anything", "teach me step by step"**: teach mode for
-  that request, even with "Show me how" off: `system_ui_annotate` with `step` and `wait`. While your latest message
+  that request ("do it and show me where" does it, then shows it), even with "Show me how" off: `system_ui_annotate` with `step` and `wait`. While your latest message
   says so, the host refuses `system_ui_act`, `_keys`, `_point`, `_type`, `_plan` and `system_window` before anyone is
   asked; reading, drawing and on-screen replies go on. A newer message that asks it to act lifts this.
 - **"Ask before each one"**: one approval per item, no `system_ui_plan` batching.
@@ -788,7 +789,7 @@ its own program file. Of another window of the app its title and size are compar
 
 - `friedliver.system.enabled` (on): all of it.
 - `friedliver.system.tools`: each tool on or off.
-- `friedliver.system.fullAutoAllowed` (on): Full auto chats act without asking but for money, deleting, creating an account and one-time codes (see "What Full auto asks for"). Off: they ask as any other chat.
+- `friedliver.system.fullAutoAllowed` (on): Full auto chats act without asking but for money (see "What Full auto asks for"). Off: they ask as any other chat.
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 - `friedliver.system.autoResume` ("auto") and `friedliver.system.resumeAfterSeconds` (2): after a take-over in
@@ -1068,32 +1069,31 @@ Companion's window driven through UI Automation on Windows: `companion-win-setup
 
 ## What Full auto asks for
 
-The owner, 2026-12-25: "On full auto only for money delete create should get cards and for nothing else"; create is
-"creating an account or filling otps"; for messages and giving access "no cards for either". This holds for a chat on Full
-auto while `friedliver.system.fullAutoAllowed` is on, and only after you confirmed the new words once: in Full auto's or
-hands-free's own dialog, with the setting, or with **FriedLiver: Confirm What Full Auto Asks For…**. That is one click on the
-screen for all chats, never by voice. Until then a chat on Full auto asks as it did before, sends and access included. Every other chat is as the tables above say, card for card
-(`test/otherModes.test.ts`).
-
-The owner, 2026-12-30: "Whatever I ask it should do ... Only when paying it should ask". So a deletion or a new account that your
-**latest message** asks for ("delete the old draft", "sign me up") goes with no card. It asks where you did not ask for one, where
-your message says not to or is a question, and before a whole account, everything or a whole disk goes unless you said that.
-FriedLiver takes your word, not a look at which draft it is: read what an agent is about to do if that matters. Money, codes and what
-cannot be read ask as before.
+The owner, 2026-12-30: "Whatever I ask it should do ... Only when paying it should ask that's all", and "we have so many
+rules ... lets trim it down". This holds for a chat on Full auto while `friedliver.system.fullAutoAllowed` is on, and only after
+you confirmed the words once: in Full auto's or hands-free's own dialog, with the setting, or with **FriedLiver: Confirm What
+Full Auto Asks For…**. That is one click on the screen for all chats, never by voice; whoever confirmed the words of
+25 December, when deleting, new accounts and codes asked too, is asked for the new ones once. Until then a chat on Full auto
+asks as any other chat. Every other chat is as the tables above say, card for card (`test/otherModes.test.ts`).
 
 Your own spoken command ("refresh the page", "scroll down", "next tab") goes with no card in every mode, unless it would pay.
 
 | Asks, every time | Goes ahead |
 |---|---|
 | Money: paying, buying, ordering, subscribing, bidding, transferring. A payment whose amount cannot be read is refused | Sending, posting, replying, sharing, inviting |
-| Deleting and losing work: files, records, accounts, messages, moving to the trash (by button, key or drag); replacing a file, closing without saving, resetting, cancelling a booking or a subscription. Where a dialog or the words beside a control say that something is lost, not saved, replaced or ended, every control but the way out asks (`src/shared/lossWords.ts`). In a terminal what deletes, ends or resets something, or writes over a file | Giving access, permissions, settings, installs, downloads |
-| Creating an account: the last step that hands in the form | New files, folders and documents, filling and submitting an ordinary form |
-| Filling in a one-time code that was sent for this once: the card says where it goes, never the code. A PIN, a passcode, a password and a card's own code are refused, and so is a field that may be either | Commands that delete nothing, the clipboard, pictures of the screen |
-| What cannot be read at all, an app that keeps passwords, and a step the agent itself calls irreversible that FriedLiver does not know for a send, an access, a setting or an install | An unknown button |
-| Pasting a one-time code into its box, as filling it in | Replacing the text of a document: no card, and the chat says so once it is saved |
+| What cannot be read at all: it may be a payment | Deleting, replacing, closing without saving, cancelling a booking, in apps and on pages. Nothing brings these back: say "don't delete …" and a deletion asks |
+| An app that keeps passwords | Creating an account; filling in a one-time code (never shown, logged or kept). A PIN, a passcode, a password and a card's own code are still never filled |
+| In a command the agent runs in its own terminal: deleting what your message did not ask for | Giving access, permissions, settings, installs, downloads, commands |
+| | New files, forms, the clipboard, pictures of the screen, an unknown button, and what the agent itself calls irreversible |
+
+What is a payment is told by the button and what hands it in, not by a price somewhere on the page: "Flag", "More" or "Save
+draft" beside "$29 a month" is none, and nor is "OK" in a spreadsheet that lists payments.
+
+A turn on Full auto goes back to the agent only for a step that failed or was refused, or a file that is not there
+(`onlyFailed`, `src/shared/unchecked.ts`); what FriedLiver could not confirm is told to you, not looked at once more.
 
 `fullAutoKind` (`src/shared/fullAuto.ts`) says which it is, for every way to act; `commandKind` (`src/host/commandKind.ts`)
-does it for commands. The agent's word is no part of it, and a page's words can only make a step one of the four. What goes
+does it for commands. The agent's word is no part of it, and a page's words can only make a step one of them. What goes
 ahead is let go by an approval of its own kind (`authority.ts`, `full-auto`), once, for what was prepared, and looked at again
 just before it is done (a command typed into a terminal: not if that was within the last second). Each message sent and each access given is told in the chat ("Full auto, not asked. Sent: …") and in the
 action history. "Don't send it", "ask me first" or "I'll send it myself" in your words is kept until you say to send: the step is refused, with

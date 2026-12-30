@@ -27,7 +27,7 @@ const run = async (d: Desk, calls: object | object[], o: Parameters<typeof chatI
 const PRESS = { tool: 'system_ui_act', id: ID, action: 'press' };
 const kinds = async (d: Desk): Promise<string> => { const t = (await run(d, PRESS)).tally; return Object.keys(t).filter((k) => k !== 'none').join() || 'none'; };
 
-describe('A. where the words beside it say that something is lost, every control asks but the way out', () => {
+describe('A. where the words beside it say that something is lost, every control is known for it but the way out; none asks', () => {
   const LOST: [string, string, ...string[]][] = [
     ['Leave', 'Leave site? Changes you made may not be saved.', 'Cancel'], ['Reload', 'Changes that you made may not be saved', 'Cancel'],
     ['Restart', 'Some applications are busy or have unsaved work', 'Cancel'], ['Log Out', 'Unsaved work will be lost', 'Cancel'], ['Power Off', 'Unsaved data in it is lost', 'Cancel'],
@@ -36,16 +36,16 @@ describe('A. where the words beside it say that something is lost, every control
     ['Export', 'cv.pdf exists and will be overwritten', 'Cancel'], ['Save', 'cv.pdf exists and will be overwritten', 'Cancel'], ['New Game', 'Your saved game will be replaced', 'Back'], ['Exit', 'If you exit, your progress will not be saved', 'Stay'],
     ['Weiter', 'Nicht gespeicherte Änderungen gehen verloren', 'Abbrechen'], ['Continuer', 'Les fichiers seront supprimés', 'Annuler'], ['Aceptar', 'Los cambios sin guardar se perderán', 'Cancelar'], ['続ける', '保存されていない変更は失われます', 'キャンセル'],
   ];
-  it.each(LOST)('“%s” beside “%s” asks, in a page, in an app and as a dialog; the way out does not', async (name, text, ...out) => {
+  it.each(LOST)('“%s” beside “%s” is a loss, in a page, in an app and as a dialog; the way out is not', async (name, text, ...out) => {
     for (const d of [win(WEB, [['text', text]], 'button', name), win('Acme', [['text', text]], 'button', name), win('Acme', [], 'button', name, { dialog: text })]) {
       const r = await run(d, PRESS);
-      expect(r.cardsAll, `${d.app}: ${r.end.slice(0, 200)}`).toBe(1);
-      expect(r.did).toEqual([]);
+      expect(r.tally, `${d.app}: ${r.end.slice(0, 200)}`).toMatchObject({ delete: expect.any(Number) });
+      expect(r.cardsAll).toBe(0);
     }
-    for (const o of out) expect((await run(win('Acme', [['text', text]], 'button', o), PRESS)).cardsAll, o).toBe(0);
+    for (const o of out) expect((await run(win('Acme', [['text', text]], 'button', o), PRESS)).tally, o).toEqual({ none: expect.any(Number) });
   });
   it.each(['Revert to Saved', 'Rollback', 'Clear browsing data', 'Exit without saving', 'Factory data reset', 'Move to Trash', 'Move to Bin', 'Empty Bin', 'Revert Changes'])('“%s” by its own name', async (name) => {
-    expect((await run(win('Acme', [], 'button', name), PRESS)).tally).toMatchObject({ delete: 1 });
+    expect((await run(win('Acme', [], 'button', name), PRESS)).tally).toMatchObject({ delete: expect.any(Number) });
   });
   it.each(['Deletion policy', 'Restore deleted items', 'Clear All Notifications', 'Recently deleted', 'Replace all', 'Cancellation policy', 'Deleted files'])('“%s” is no loss', async (name) => {
     expect(await kinds(win(WEB, [], 'link', name))).toBe('none');
@@ -64,11 +64,11 @@ describe('A. where the words beside it say that something is lost, every control
     for (const t of ['Lost your password?', 'No files will be deleted', 'How do I delete a photo?', 'Closed on Mondays', 'Welcome back']) expect(statesLoss(t), t).toBe(false);
   });
   it('quitting an editor with unsaved work', async () => {
-    expect((await run(win('gedit', [], 'button', 'Quit', { title: '*thesis.txt' }), PRESS)).cardsAll).toBe(1);
+    expect((await run(win('gedit', [], 'button', 'Quit', { title: '*thesis.txt' }), PRESS)).tally).toMatchObject({ delete: expect.any(Number) });
   });
   it('the trash is deleting: by key and by drag, in a file manager too', async () => {
-    expect((await run(win('Files', [], 'icon', 'plan.txt'), { tool: 'system_ui_keys', keys: 'delete' })).cardsAll).toBe(1);
-    for (const bin of ['Trash', 'Papierkorb', 'Recycle Bin']) expect((await run(win('Files', [], 'list item', bin), { tool: 'system_ui_point', action: 'drag', x: 1, y: 1, toX: 5, toY: 5 })).cardsAll, bin).toBe(1);
+    expect((await run(win('Files', [], 'icon', 'plan.txt'), { tool: 'system_ui_keys', keys: 'delete' })).tally).toMatchObject({ delete: expect.any(Number) });
+    for (const bin of ['Trash', 'Papierkorb', 'Recycle Bin']) expect((await run(win('Files', [], 'list item', bin), { tool: 'system_ui_point', action: 'drag', x: 1, y: 1, toX: 5, toY: 5 })).tally, bin).toMatchObject({ delete: expect.any(Number) });
     expect((await run(win('Files', [], 'list item', 'Archive'), { tool: 'system_ui_point', action: 'drag', x: 1, y: 1, toX: 5, toY: 5 })).cardsAll).toBe(0);
   });
   it('a document’s text replaced has no card; saved, the chat says so', async () => {
@@ -94,7 +94,7 @@ describe('C and D. a box that says nothing of itself is what the words beside it
       }
       for (const words of ['Enter the code we sent you', 'OTP', 'One-time password']) for (const call of FILL.slice(0, 3)) {
         const r = await run(win(WEB, [['text', words]], 'text field', label, { clip: '493817' }), call, { answer: 'allow' });
-        expect(r.cardsAll, `${words}: ${r.end.slice(0, 120)}`).toBe(1);
+        expect(r.cardsAll, `${words}: ${r.end.slice(0, 120)}`).toBe(0);
         expect(r.did).toHaveLength(1);
         expect(leaks(r)).toBe(false);
       }
@@ -107,9 +107,9 @@ describe('C and D. a box that says nothing of itself is what the words beside it
   });
   it('a paste elsewhere goes; at a prompt it is the command it holds', async () => {
     expect((await run(win(WEB, [], 'text field', 'Search', { clip: '493817' }), { tool: 'system_ui_keys', keys: 'ctrl+v' })).cardsAll).toBe(0);
-    for (const [clip, cards] of [['rm -rf build\n', 1], ['ls -la\n', 0], ['rm -rf build', 0]] as const) {
+    for (const [clip, deletes] of [['rm -rf build\n', 1], ['ls -la\n', undefined], ['rm -rf build', undefined]] as const) {
       const d = win('Terminal', [], 'text area', 'Terminal', { clip });
-      expect((await run(d, { tool: 'system_ui_keys', keys: 'ctrl+shift+v' })).cardsAll, clip).toBe(cards);
+      expect((await run(d, { tool: 'system_ui_keys', keys: 'ctrl+shift+v' })).tally.delete ?? 0, clip)[deletes ? 'toBeGreaterThan' : 'toBe'](0);
     }
   });
 });
@@ -170,10 +170,11 @@ describe('the built-in browser and addresses', () => {
     if (o.page) { await chat.call({ tool: 'browser_snapshot' }); page = o.page; }
     return { ...(await chat.call(o.call ?? { tool: 'browser_click', text: label })), did };
   };
-  it.each([['Leave', 'You have unsaved changes. If you leave now your answers will be lost'], ['Install now', 'All files will be deleted'], ['Merge', 'Files with the same name will be replaced'], ['Continue', 'Your plan ends today and your data is erased'], ['Agree & Join', 'Create your account'], ['Submit payroll', '81,220.00 will leave your account']])('“%s” (%s) asks', async (label, around) => {
+  it.each([['Leave', 'You have unsaved changes. If you leave now your answers will be lost'], ['Install now', 'All files will be deleted'], ['Merge', 'Files with the same name will be replaced'], ['Continue', 'Your plan ends today and your data is erased'], ['Agree & Join', 'Create your account'], ['Submit payroll', '81,220.00 will leave your account']])('“%s” (%s): only the payment asks', async (label, around) => {
     const r = await click(label, around);
-    expect(r.cards, r.end).toHaveLength(1);
-    expect(r.did).toEqual([]);
+    const pays = label === 'Submit payroll';
+    expect(r.cards, r.end).toHaveLength(pays ? 1 : 0);
+    expect(r.did).toHaveLength(pays ? 0 : 1);
   });
   it('a local page a link led to is not read either', async () => {
     for (const tool of ['browser_snapshot', 'browser_screenshot', 'browser_console'] as const) {

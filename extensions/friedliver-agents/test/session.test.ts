@@ -7,7 +7,7 @@ import { EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared
 import { isRule, matchesRule, ruleCandidates, ruleSafe } from '../src/shared/rules';
 import {
   applySessionUpdate,
-  FULL_AUTO_BROWSER, fullAutoMeans,
+  FULL_AUTO_BROWSER, fullAutoAgreed, fullAutoMeans,
   levelOfMode,
   modeClass,
   modeFor,
@@ -285,8 +285,8 @@ describe('the Full auto confirmation (finding FL-39)', () => {
     expect(readFileSync('src/extension.ts', 'utf8')).toMatch(/before plans\. '\}\$\{fullAutoMeans\(allowed\)\}/);
     expect(readFileSync('src/host/core.ts', 'utf8')).toMatch(/until the chat is switched back\. \$\{fullAutoMeans\(/);
   });
-  it('with the setting on it says what still asks, what no longer does, and what that can cost (the owner, 2026-12-25)', async () => {
-    for (const w of ['spends money', 'deletes something', 'creates an account', 'one-time code', 'sending messages', 'giving access', 'the wrong person', 'trick the agent', 'cannot be called back', 'Passwords are never filled in']) expect(fullAutoMeans(true)).toContain(w);
+  it('with the setting on it says what still asks, what no longer does, and what that can cost (the owner, 2026-12-30)', async () => {
+    for (const w of ['spends money', 'deletes what you did not ask for', 'deleting and replacing things in apps', 'creating accounts', 'one-time codes', 'sending messages', 'giving access', 'the wrong person', 'trick the agent', 'cannot be brought back', 'Passwords are never filled in']) expect(fullAutoMeans(true)).toContain(w);
     const { readFileSync } = await import('node:fs');
     for (const file of ['src/extension.ts', 'src/webview/accounts.tsx']) expect(readFileSync(file, 'utf8'), file).toMatch(/fullAutoMeans\(true\)/);
     // The setting's page asks with those same words.
@@ -294,5 +294,8 @@ describe('the Full auto confirmation (finding FL-39)', () => {
     const { contributes } = JSON.parse(readFileSync('package.json', 'utf8')) as { contributes: { configuration: { properties?: Record<string, { markdownDescription?: string }> }[] | { properties: Record<string, { markdownDescription?: string }> } } };
     const says = [contributes.configuration].flat().map((c) => c.properties?.['friedliver.system.fullAutoAllowed']?.markdownDescription).find(Boolean);
     expect(says).toMatch(/can reach the wrong person.*can trick the agent.*cannot be called back/);
+  });
+  it('whoever agreed to an earlier wording is asked for this one', () => {
+    expect([undefined, 1, 2].map(fullAutoAgreed)).toEqual([false, false, true]);
   });
 });

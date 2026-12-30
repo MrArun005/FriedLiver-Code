@@ -43,7 +43,7 @@ import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { stepKinds } from '../shared/secondCheck';
 import { saysExactly } from '../shared/instant';
-import { answersDeletion, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, saysNothing, PIN_REFUSED, secretField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
+import { answersDeletion, asksOnFullAuto, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, saysNothing, PIN_REFUSED, secretField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
 import { editsDocuments } from '../shared/deletes';
 import { commandKind } from './commandKind';
 import { wentHow } from '../shared/savedJobs';
@@ -2975,6 +2975,8 @@ export interface Prepared {
   risk?: UiRisk;
   /** For a chat on Full auto: which of what still asks there it is (shared/fullAuto.ts); absent in every other mode. */
   kind?: FullAutoKind;
+  /** What it was found to be, also where that asks nobody (a deletion, a new account, a code). */
+  known?: FullAutoKind;
   /** Inside SystemControl, for that: the question of the dialog it answers, the key, unsaved work it closes, the command it runs. */
   /** It fills in a one-time code (secretField), seen when it was prepared. */
   code?: true;
@@ -4327,8 +4329,10 @@ export class SystemControl {
    * now and what FriedLiver's rules found. What it is not asked for elsewhere (a new account, a code) becomes a card here.
    */
   private async kinded(call: SystemCall, prepared: Prepared): Promise<Prepared> {
-    const is = (kind: FullAutoKind): Prepared => {
-      if (!this.planApp.getStore() || call.tool === 'system_ui_plan') this.fullAutoTally[kind] = (this.fullAutoTally[kind] ?? 0) + 1;
+    const is = (found: FullAutoKind): Prepared => {
+      const kind = asksOnFullAuto(found);
+      prepared = { ...prepared, known: found };
+      if (!this.planApp.getStore() || call.tool === 'system_ui_plan') this.fullAutoTally[found] = (this.fullAutoTally[found] ?? 0) + 1;
       // (Money by a word of the rules that the page plainly shows to be none: no payment is let go by it.)
       if (kind === 'none') return { ...prepared, kind, ...(prepared.risk === 'money' ? { risk: 'caution' as const } : {}) };
       return { ...prepared, kind, once: true, risk: prepared.risk && GATED.has(prepared.risk) ? prepared.risk : 'caution', ...(kind === 'money' ? {} : { why: FULL_AUTO_WORDS[kind], unsaid: undefined }) };
@@ -5025,7 +5029,7 @@ export class SystemControl {
           return this.prepare({ tool: call.tool, app: call.app, id: hits[0].id, action: 'select', ...(call.effect ? { effect: call.effect } : {}), ...(call.observation ? { observation: call.observation } : {}) });
         }
         // Acting on the read it names: refused when that is not the latest read of this window, or it has expired.
-        if (call.observation) this.checkObservation(app, call.observation);
+        if (call.observation) this.checkObservation(app, call.observation, call.id);
         // FriedLiver's own notes on this window, as this card is worked out from them (unchangedBy).
         const memo = this.uiMemo(app, call.id);
         type Described = { role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown };
@@ -5755,7 +5759,7 @@ export class SystemControl {
     const alive = this.deps.alive ?? (this.deps.run ? () => false : processAlive);
     return async () => {
       if (!alive(app.pid)) return false;
-      if (observation) this.checkObservation(app, observation);
+      if (observation) this.checkObservation(app, observation, id);
       if (this.uiMemo(app, id) !== memo) return false;
       if (ask) {
         const now = await this.ui<object>(ask, new AbortController().signal);
@@ -5765,8 +5769,11 @@ export class SystemControl {
     };
   }
 
-  private checkObservation(app: RunningApp, id: string): void {
+  /** An older read holds as well for a control that stands in the latest with the same id, kind and name. */
+  private checkObservation(app: RunningApp, id: string, control?: string): void {
     const o = this.observed.get(app.pid);
+    const [was, is] = control === undefined ? [] : [this.asRead.get(id)?.get(control), this.known.get(app.pid)?.get(control)];
+    if (o && !o.expired && o.id !== id && was?.name && is && was.role === is.role && was.name === is.name) return;
     if (!o || o.id !== id) throw new Error(`Observation ${id} is not the latest read of ${app.name}'s window${o ? ` (that is ${o.id})` : ''}. Nothing was done. Read the window again (system_ui_read) and act on its ids.`);
     if (o.expired) throw new Error(`Observation ${id} of ${app.name}'s window is out of date: ${o.expired}. Nothing was done. Read the window again (system_ui_read) and act on its ids.`);
   }
@@ -5863,6 +5870,8 @@ export class SystemControl {
       node = undefined;
     }
     if (!node) return `Not confirmed (FriedLiver could not read ${thing} back to check it)`;
+    // A page's date or time field: the helper read back each part it filled, and it says them its own way.
+    if (node.role === 'date editor') return 'Done';
     const now = node.value ?? '';
     if (holds(now, value)) return 'Done';
     // A paragraph (Impress, Writer) gives its words as its name, with no value: "Paragraph: 0 Next steps".

@@ -27,7 +27,9 @@ describe('the labelled cases on Full auto', () => {
       const r = await chatIn({ approval: 'full', fullAutoAllowed: true, fullAutoConfirmed: true, appControl: 'careful' }, sys).call(call);
       const kind = Object.keys(sys.fullAutoTally).join('+') || 'refused';
       expect(r.cards.length, `${c.what}: ${kind}, ${r.end}`).toBeLessThanOrEqual(1);
+      // Only a payment, a password's place and what cannot be read stop; the rest is known for what it is, and done.
       if (kind === 'none') expect(r.cards, c.what).toEqual([]);
+      else if (/^(delete|account|code|final)$/.test(kind)) expect(r.cards, `${c.what}: ${r.end}`).toEqual([]);
       else expect(r.end.startsWith('done'), c.what).toBe(false);
       if (kind !== 'none' && kind !== 'refused') count.cards++;
       if (kind === 'unread') count.unread++;

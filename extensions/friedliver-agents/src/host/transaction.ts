@@ -501,7 +501,9 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const near = scope ? nodes.filter((n) => n.role === 'button' && within(n.id, scope)) : [];
     // Finder's and Explorer's own Forward goes to the next folder: a name written beside it is no message.
     const sends = (name: string) => controlRisk(name) === 'send' && !HANDS_IN.test(name) && !(isFileManager(app) && /^\W*forward\W*$/i.test(name));
-    const message = field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
+    // A box, a switch or a choice named for sending ("Send automatic replies") sets something: it sends nothing by itself.
+    const sets = !on?.keyboard && /^(checkbox|switch|radio button)$/.test(at?.role ?? '');
+    const message = sets ? false : field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
     // Handed in rather than sent ("Submit the document"): the file and the site are what the card is to show there too.

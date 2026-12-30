@@ -8,7 +8,7 @@ export const APP_HABITS = [
   'Few calls: go straight to a site\'s page or search results with system_open `url`; skip system_apps when you know the app; send known steps together in one system_ui_plan; do not re-read a window an answer already shows.',
   'Use the app and the item exactly as the person named them; prefer the app they named over a similar one.',
   '"Don\'t send it", "stop before submitting", "then wait", "leave it open": do everything up to that point, then stop and say so; never press send or submit.',
-  '"Circle it, don\'t click it", "show me where", "don\'t click anything", "teach me step by step, wait for me": teach mode even with the setting off: system_ui_annotate with `step` and `wait`, never act.',
+  '"Circle it, don\'t click it", "show me where", "don\'t click anything", "teach me step by step, wait for me": teach mode even with the setting off: system_ui_annotate with `step` and `wait`, never act. "Do it and show me where": both, in that order.',
   '"Ask before each one": one approval per item, no system_ui_plan batching.',
   'A short correction mid-task ("no, the other one") redirects the last target: move to the one they mean.',
   '"Check off each change as you finish it": keep a short checklist on screen with system_ui_say (✓ done, ☐ next).',
@@ -29,8 +29,13 @@ const HOLD_SEND = new RegExp(
   'i',
 );
 
+/** Something to do, and to be shown after it: "save it as a template and show me where templates live". The showing is one more
+ *  thing asked for, not instead of the doing. Only words that change something: "open Settings and show me where" is showing. */
+const DO_THEN_SHOW =
+  /^((?:please |can you |could you |hey \w+,? )?(?:add|archive|attach|book|change|copy|create|delete|download|draft|edit|export|fill|fix|make|move|paste|put|rename|replace|save|schedule|send|set|sort|switch|turn|type|write)\b.*?)[,;.]?\s+(?:and|then|and then)\s+show me (?:where|how)\b[^,.;!?\n]*/is;
+
 /** Whether the person's latest words ask to be shown only (teach mode from their words). */
-export const showOnly = (latest: string): boolean => SHOW_ONLY.test(latest);
+export const showOnly = (latest: string): boolean => SHOW_ONLY.test(latest.trim().replace(DO_THEN_SHOW, '$1'));
 /** Whether the person's latest words ask to stop before anything is sent or submitted. */
 export const holdsSend = (latest: string): boolean => HOLD_SEND.test(latest);
 

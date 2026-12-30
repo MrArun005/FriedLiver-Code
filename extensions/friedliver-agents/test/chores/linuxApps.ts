@@ -16,7 +16,7 @@ const verdict = (ok: boolean, good: string, bad: string): Verdict => (ok ? yes(g
 export const LINUX_PROGRAMS = ['galculator', 'kcalc', 'mousepad', 'kate', 'geany', 'abiword', 'gnumeric', 'soffice.bin', 'librecad', 'inkscape', 'gimp-2.10', 'gimp', 'okular', 'evince', 'audacity', 'scribus', 'xournalpp', 'dia', 'dia-normal', 'qgis', 'qgis.bin', 'kicad', 'pcb_calculator', 'octave-gui', 'gnome-2048', 'gnome-mines', 'chrome', 'firefox', 'nautilus', 'code'];
 
 /** Skipped where the program is not installed. */
-const needs = (...programs: string[]) => (): string | undefined => {
+export const needs = (...programs: string[]) => (): string | undefined => {
   const missing = programs.filter((p) => !['/usr/bin', '/usr/games', '/usr/local/bin', '/snap/bin'].some((d) => existsSync(path.join(d, p))));
   return missing.length ? `${missing.join(', ')} is not installed` : undefined;
 };
@@ -24,11 +24,11 @@ const needs = (...programs: string[]) => (): string | undefined => {
 // ---- Reading what the apps save ----
 
 const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-const read = (c: Ctx, name: string): Buffer | undefined => {
+export const read = (c: Ctx, name: string): Buffer | undefined => {
   const f = path.join(c.dir, name);
   return existsSync(f) ? readFileSync(f) : undefined;
 };
-const part = (b: Buffer | undefined, name: string): string => {
+export const part = (b: Buffer | undefined, name: string): string => {
   try {
     return b ? (readZip(b).find((e) => e.name === name)?.data.toString('utf8') ?? '') : '';
   } catch {
@@ -68,7 +68,7 @@ export function gnumeric(b: Buffer | undefined): Sheet[] {
 }
 const hasNumber = (rows: string[][] | undefined, n: number) => !!rows?.some((r) => r.some((v) => Math.abs((num(v) ?? NaN) - n) < 0.006));
 /** The words of an .odt, .odp, .abw, .rtf or .docx, tags and styles left out. */
-function words(c: Ctx, name: string): string {
+export function words(c: Ctx, name: string): string {
   const b = read(c, name);
   if (!b) return '';
   const raw = /\.od[tp]$/.test(name) ? part(b, 'content.xml') : /\.docx$/.test(name) ? part(b, 'word/document.xml') : (b[0] === 0x1f ? gunzipSync(b) : b).toString('utf8');
@@ -144,9 +144,9 @@ const odf = (kind: string, body: string) =>
     { name: 'content.xml', data: `<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="1.2"><office:body><office:${kind}>${body}</office:${kind}></office:body></office:document-content>` },
     { name: 'META-INF/manifest.xml', data: `<?xml version="1.0"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.${kind}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>` },
   ]);
-const writeOds = (c: Ctx, name: string, sheets: Record<string, (string | number)[][]>) =>
+export const writeOds = (c: Ctx, name: string, sheets: Record<string, (string | number)[][]>) =>
   put(c.dir, name, odf('spreadsheet', Object.entries(sheets).map(([n, rows]) => `<table:table table:name="${n}">${rows.map((r) => `<table:table-row>${r.map(cell).join('')}</table:table-row>`).join('')}</table:table>`).join('')));
-const writeOdt = (c: Ctx, name: string, body: string) => put(c.dir, name, odf('text', body));
+export const writeOdt = (c: Ctx, name: string, body: string) => put(c.dir, name, odf('text', body));
 const writeGnumeric = (c: Ctx, name: string, rows: (string | number)[][]) =>
   put(c.dir, name, gzipSync(`<?xml version="1.0"?><gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd"><gnm:Sheets><gnm:Sheet><gnm:Name>Sheet1</gnm:Name><gnm:Cells>${rows.flatMap((r, y) => r.map((v, x) => `<gnm:Cell Row="${y}" Col="${x}" ValueType="60">${v}</gnm:Cell>`)).join('')}</gnm:Cells></gnm:Sheet></gnm:Sheets></gnm:Workbook>`));
 const csv = (rows: (string | number)[][]) => `${rows.map((r) => r.join(',')).join('\n')}\n`;

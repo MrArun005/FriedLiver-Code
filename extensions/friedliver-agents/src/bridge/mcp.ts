@@ -403,16 +403,16 @@ function systemTools() {
       name: 'system_open',
       title: 'Open an app, file or link',
       description:
-        'Opens exactly one of: an installed app by its name from system_apps (`app`), an existing document, image, media file or folder by absolute path (`path`; no programs, scripts or private folders; with `in`, in exactly that installed app, as when the person says "open it in Notepad"), ' +
-        'or an http/https link (`url`; in FriedLiver\'s browser or the system browser, as the user chose, or with `in` in an installed browser by its name from system_apps, like "Google Chrome": the quickest way to a page or a search).' + ASKS,
+        'Opens exactly one of: an installed app by its usual name (`app`; no need to list the apps first: names are matched loosely, and a wrong one is answered with what is there), an existing document, image, media file or folder by absolute path (`path`; no programs, scripts or private folders; with `in`, in exactly that installed app, as when the person says "open it in Notepad"), ' +
+        'or an http/https link (`url`; in FriedLiver\'s browser or the system browser, as the user chose, or with `in` in an installed browser by its name, like "Google Chrome": the quickest way to a page or a search).' + ASKS,
       inputSchema: schema(
-        { app: { ...NAME, description: 'The app the person named, like "Spotify" or "Notepad++" (matched loosely: "notepad plus plus" and "npp" are Notepad++, never a different app). If it isn\'t installed, the answer says so: ask the person, don\'t open another app instead.' }, path: { ...NAME, description: 'An absolute path.' }, url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'An http:// or https:// URL.' }, in: { ...NAME, description: 'With `url`: an installed browser to open it in, by its name from system_apps. With `path`: exactly the app to open the file in (the one the person named, like "Notepad"), instead of the default app.' } },
+        { app: { ...NAME, description: 'The app the person named, like "Spotify" or "Notepad++" (matched loosely: "notepad plus plus" and "npp" are Notepad++, never a different app). If it isn\'t installed, the answer says so: ask the person, don\'t open another app instead.' }, path: { ...NAME, description: 'An absolute path.' }, url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'An http:// or https:// URL.' }, in: { ...NAME, description: 'With `url`: an installed browser to open it in, like "Google Chrome". With `path`: exactly the app to open the file in (the one the person named, like "Notepad"), instead of the default app.' } },
       ),
     },
     {
       name: 'system_apps',
       title: 'List apps and windows',
-      description: 'Lists the installed apps (names to pass to system_open) and the running apps with their windows (ids to pass to system_focus and system_screenshot_window).' + ASKS,
+      description: 'Only when you cannot tell which app is meant, or need a window\'s id: system_open and system_ui_* take an app by its name. Lists the installed apps (names to pass to system_open) and the running apps with their windows (ids to pass to system_focus and system_screenshot_window).' + ASKS,
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: true },
     },

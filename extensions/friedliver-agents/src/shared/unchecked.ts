@@ -305,6 +305,15 @@ const CLAIMS = /\b(done|saved|sent|created|added|moved|deleted|removed|renamed|o
 const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|until|if|once|almost|partly|only)\b|n['’]t\b/i;
 
 /**
+ * On Full auto a turn goes back to the agent only for what failed, is missing or was refused: not to look once more at a
+ * step that worked, was done again later, or showed no effect. Those are still told to the person (notDoneLine).
+ */
+export function onlyFailed(turn: TurnCheck): TurnCheck {
+  const undone = turn.undone?.filter((d) => !d.unsure && !d.again);
+  return { ...turn, open: turn.open?.failed ? turn.open : undefined, still: undefined, undone: undone?.length ? undone : undefined };
+}
+
+/**
  * The one line for an agent that ends its turn with something open, or undefined when all was confirmed. It carries the
  * person's words (`asked`): an agent that starts afresh at each prompt, or was compacted, still knows what it is about.
  * Nothing an app or a page named is in it: it goes to the agent as a prompt.

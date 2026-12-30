@@ -543,7 +543,8 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
   let cut = truncated;
   for (const n of nodes) {
     const depth = n.id.split('.').length - 1;
-    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.shown ?? n.value}"` : ''}${n.choices ? ` (${n.chosen ? `now "${n.chosen}"; ` : ''}choices: ${n.choices.map((c) => `"${c.name}"`).join(', ')})` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
+    const whole = n.role === 'date editor' && !n.value ? ' (fill it whole: set_value "2027-01-31", or "14:30" for a time)' : '';
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.shown ?? n.value}"` : ''}${n.choices ? ` (${n.chosen ? `now "${n.chosen}"; ` : ''}choices: ${n.choices.map((c) => `"${c.name}"`).join(', ')})` : ''}${n.lines ? ` (${n.lines}${n.value?.endsWith('…') ? '+' : ''} lines)` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}${whole}${(n.cells ?? []).map((r) => `\n${'  '.repeat(Math.min(depth + 1, 12))}${r}`).join('')}`;
     bytes += Buffer.byteLength(line, 'utf8') + 1;
     if (bytes > SYSTEM_LIMITS.uiBytes) {
       cut = true;

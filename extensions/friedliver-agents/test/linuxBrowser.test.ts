@@ -112,9 +112,15 @@ describe.skipIf(!python)("a page's field filled by keys", () => {
     expect(fill('').ok).toBe(true);
   });
 
-  it('gets no key when it does not have the keyboard, nor for a text with a line break (Return may send)', () => {
-    expect(fill('a\nb')).toMatchObject({ ok: false, ran: [], error: expect.stringMatching(/Return/) });
+  it('gets no key when it does not have the keyboard, nor several lines in a field of one', () => {
+    expect(fill('a\nb', "h.has = lambda e, name, st=None: held['focus'] and name != 'MULTI_LINE'")).toMatchObject({ ok: false, ran: [], error: expect.stringMatching(/one line/) });
     expect(fill('a', 'h.has = lambda e, name, st=None: False')).toMatchObject({ ok: false, ran: [], error: expect.stringMatching(/did not take the keyboard/) });
+  });
+
+  it('gets a new line as Shift+Return, never Return alone (which may send)', () => {
+    const r = fill('Hi\r\n\nyou', "h.has = lambda e, name, st=None: held['focus'] or name == 'MULTI_LINE'\nh.text_of = lambda e: held['text'].replace('Hi', 'Hi ')");
+    expect(r).toMatchObject({ ok: true, error: '' });
+    expect(r.ran.slice(1).map((k) => k.replace(/^.*key\b.* /, ''))).toEqual(['type H', 'type i', 'shift+Return', 'shift+Return', 'type y', 'type o', 'type u']);
   });
 
   it('gets no more keys once another field has the keyboard', () => {
@@ -125,6 +131,59 @@ describe.skipIf(!python)("a page's field filled by keys", () => {
 
   it('is not said to be filled when it holds something else afterwards', () => {
     expect(fill('Mia', "h.text_of = lambda e: 'M'")).toMatchObject({ ok: false, error: expect.stringMatching(/does not hold that text/) });
+  });
+});
+
+/** `fill_date` on a field with these parts, in its order: what was typed, part by part, and what it holds then. */
+const date = (parts: string[], value: string, stays = false) =>
+  py(`
+import io, contextlib
+typed, at = [], {'n': None}
+class N:
+    def __init__(self, name): self.name, self.v = name, 0
+    def get_name(self): return self.name + ' Due'
+    def get_role_name(self): return 'spin button'
+    def clear_cache_single(self): pass
+    def get_value_iface(self): return self
+    def get_current_value(self): return float(self.v)
+    def get_component_iface(self): return self
+    def grab_focus(self): at['n'] = self; return True
+ns = [N(p) for p in ${JSON.stringify(parts)}]
+class K:
+    def __init__(self, *a): pass
+    def key(self, k): typed.append(k); at['n'] = ns[ns.index(at['n']) + 1]; return '', True
+def type_text(text, kb, delay, done=0, of=0):
+    n = at['n']; typed.append(text); n.v = {'A': 1, 'P': 2}.get(text) or int(text)
+    if ${stays ? 'True' : 'False'}: n.v = 1
+    if n.name != 'Year' and n is not ns[-1]: at['n'] = ns[ns.index(n) + 1]
+h.WORKER, h.kids = True, lambda e, *a: list(ns)
+h.has = lambda e, name, st=None: e is at['n']
+h.Keyboard, h.type_text, h.focused_pid = K, type_text, lambda: 1
+h.wait_until = lambda f, *a: f()
+said, ok = io.StringIO(), None
+try:
+    with contextlib.redirect_stdout(said): ok = h.fill_date(object(), ${JSON.stringify(value)})
+except h.Finished: pass
+print(json.dumps({'ok': ok, 'typed': typed, 'error': json.loads(said.getvalue() or '{}').get('error', '')}))
+`) as { ok: boolean | null; typed: string[]; error: string };
+
+describe.skipIf(!python)("a page's date or time field", () => {
+  it('is filled whole, each part in the order the field has them', () => {
+    expect(date(['Month', 'Day', 'Year'], '2027-01-12')).toEqual({ ok: true, typed: ['01', '12', '2027'], error: '' });
+    expect(date(['Day', 'Month', 'Year'], '2027-01-12').typed).toEqual(['12', '01', '2027']);
+    // A year first does not go on by itself.
+    expect(date(['Year', 'Month', 'Day'], '2027-01-12').typed).toEqual(['2027', 'Right', '01', '12']);
+    // Written as the field writes it: its own order.
+    expect(date(['Day', 'Month', 'Year'], '03/04/2027').typed).toEqual(['03', '04', '2027']);
+  });
+  it('takes a time in either way of telling it', () => {
+    expect(date(['Hours', 'Minutes', 'AM/PM'], '14:30').typed).toEqual(['02', '30', 'P']);
+    expect(date(['Hours', 'Minutes', 'AM/PM'], '12:05 am').typed).toEqual(['12', '05', 'A']);
+    expect(date(['Hours', 'Minutes'], '2:30 PM').typed).toEqual(['14', '30']);
+  });
+  it('is left alone for what is no date, and is not said to be filled when it holds another', () => {
+    for (const s of ['tomorrow', '14:30', '25:00', '']) expect(date(['Month', 'Day', 'Year'], s), s).toMatchObject({ ok: null, typed: [] });
+    expect(date(['Month', 'Day', 'Year'], '2027-02-12', true)).toMatchObject({ ok: null, error: expect.stringMatching(/does not hold that date/) });
   });
 });
 

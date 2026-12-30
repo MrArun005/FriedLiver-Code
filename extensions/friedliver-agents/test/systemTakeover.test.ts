@@ -141,8 +141,17 @@ describe('observations: each read has an id, and the person\'s input or a stop m
     }
   });
 
-  it('an older read is refused once there is a newer one; a stop makes the latest out of date', async () => {
+  it('an older read holds for a control that is still the same in the newer one', async () => {
     const c = control({ mode: 'pause', reply: window });
+    const read = async () => /window shows \(observation (o\d+)\)/.exec(await (await c.sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal))![1];
+    const first = await read();
+    expect(await read()).not.toBe(first);
+    await expect((await c.sys.prepare(actOn(first))).run(signal)).resolves.toMatch(/^(Done|Not confirmed):/);
+  });
+
+  it('an older read is refused once the control has another name in a newer one; a stop makes the latest out of date', async () => {
+    let n = 0;
+    const c = control({ mode: 'pause', reply: (e) => { const r = window(e) as { nodes?: { name: string }[] }; return e.args[0] === 'read' && r?.nodes ? { ...r, nodes: r.nodes.map((x) => ({ ...x, name: `${x.name} ${n++}` })) } : r; } });
     const first = /window shows \(observation (o\d+)\)/.exec(await (await c.sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal))![1];
     const second = /window shows \(observation (o\d+)\)/.exec(await (await c.sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal))![1];
     expect(second).not.toBe(first);

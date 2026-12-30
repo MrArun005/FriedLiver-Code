@@ -321,6 +321,21 @@ describe('a message', () => {
   });
 });
 
+describe('a box named for sending', () => {
+  it('sets something and sends nothing: an empty message beside it is no reason to refuse it', () => {
+    const nodes: Seen[] = [
+      { id: '0', role: 'web page', name: 'Automatic replies' },
+      { id: '0.1', role: 'form', name: '' },
+      { id: '0.1.0', role: 'checkbox', name: 'Send automatic replies', value: 'off' },
+      { id: '0.1.1', role: 'text area', name: 'Message' },
+      { id: '0.1.2', role: 'button', name: 'Send now' },
+    ];
+    const at = (i: number) => inspect({ app: 'Google Chrome', browser: true, risk: 'send', title: 'Automatic replies', nodes, truncated: false, on: { id: nodes[i].id, role: nodes[i].role, name: nodes[i].name } });
+    expect(at(2).missing).toBeUndefined();
+    expect(at(4).missing).toMatch(/who it goes to|what the message says/);
+  });
+});
+
 describe('a payment whose amount is nowhere to be read', () => {
   it('is refused, with no card', async () => {
     const d = world('spending');

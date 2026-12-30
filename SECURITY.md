@@ -121,10 +121,13 @@ vendors' own permission settings as part of your setup.
   Full auto. FriedLiver still asks for commands in folders outside the
   workspace and for plans (and other mode switches) that reach it, but the
   agent's own full-access mode means the agent itself may not ask at all.
-- **What Full auto asks for** (the owner, 2026-12-25; a chat on Full auto with
+- **What Full auto asks for** (the owner, 2026-12-30; a chat on Full auto with
   `friedliver.system.fullAutoAllowed` on, and no other): only what spends money,
-  deletes something or loses work, creates an account or fills in a one-time
-  code, and what FriedLiver cannot read. One function decides which it is, from
+  an app that keeps passwords, and what FriedLiver cannot read, which may be a
+  payment. Deleting, losing work, a new account and a one-time code no longer
+  ask in apps and on pages (they did from 2026-12-25 to 2026-12-30); a deletion
+  still does where the person's latest message says not to delete. In a terminal
+  command of the agent's own, deleting what was not asked for still asks. One function decides which it is, from
   what FriedLiver sees and never from what the agent says
   (`src/shared/fullAuto.ts`, `src/host/commandKind.ts`). Sending, posting,
   sharing, giving access, settings, installs, downloads and commands go ahead

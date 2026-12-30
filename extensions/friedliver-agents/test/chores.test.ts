@@ -49,6 +49,8 @@ const SHARD = /^(\d+)\/(\d+)$/.exec(env.FRIEDLIVER_CHORES_SHARD ?? '');
 const SETTINGS_OK = env.FRIEDLIVER_CHORES_SETTINGS === '1';
 /** Record the screen (a video and a still after each chore) only when asked. */
 const RECORD = env.FRIEDLIVER_CHORES_RECORD === '1';
+/** The chat on Full auto, as a person who wants to be asked for nothing but payments and deletions sets it. */
+const FULL_AUTO = env.FRIEDLIVER_CHORES_FULL_AUTO === '1';
 /** As a request spoken or typed to Maya: only on the screen (shared/likeAPerson.ts), never the agent's own commands. */
 const MAYA = env.FRIEDLIVER_CHORES_MAYA === '1';
 const STAMP = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -247,8 +249,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
           : undefined,
       limits: () => ({ maxRunning: 2, idleStopMinutes: 0 }),
       system: {
-        settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
-        prepare: (c) => agentSys.prepare(c),
+        settings: () => ({ enabled: true, fullAutoAllowed: FULL_AUTO, fullAutoConfirmed: FULL_AUTO, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+        prepare: (c, said) => agentSys.prepare(c, said),
+        onFullAuto: (run, still) => agentSys.onFullAuto(run, still),
         named: (c) => agentSys.named(c),
         paused: () => agentSys.paused(),
         idle: (s) => agentSys.idle(s),
@@ -263,6 +266,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         askCommand: (a) => setTimeout(() => decide(`run ${a.commandLine}`, !a.careful && !COMMAND_REFUSE.test(words(a.commandLine)) && !refuses(words(a.commandLine)), (ok) => core.decideCommand(a.commandId, ok)), 300),
         askPermission: () => {},
         askBridge: () => {},
+        confirmFullAuto: async () => true,
       },
     });
 
@@ -490,7 +494,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         }
         if (EVIDENCE) cpSync(dir, path.join(EVIDENCE, chore.id, 'before'), { recursive: true, preserveTimestamps: true });
         const hitsBefore = site.hits.length;
-        const chat: ChatView = await core.createChat(AGENT, { title: chore.id, ...(MAYA ? { likeAPerson: true } : {}) });
+        const chat: ChatView = await core.createChat(AGENT, { title: chore.id, ...(FULL_AUTO ? { approval: 'full' as const } : {}), ...(MAYA ? { likeAPerson: true } : {}) });
         current = { chore, chatId: chat.id, row };
         if (TRACE) {
           mkdirSync(TRACE, { recursive: true });
