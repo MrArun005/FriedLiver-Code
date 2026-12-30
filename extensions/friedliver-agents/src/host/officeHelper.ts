@@ -107,6 +107,8 @@ def save(doc, path, kind, was=None):
         doc.storeToURL(uno.systemPathToFileUrl(path), tuple(args))
     except Exception:
         raise Told('LibreOffice could not write this kind of document as .%s.' % e)
+    if kind == 'sheet' and e in ('ods', 'xlsx'):
+        freeze_in_file(path)
     if e == 'csv':
         lines_as(path, was if was and ext(was) == 'csv' else None)
 
@@ -342,14 +344,100 @@ def do_freeze(doc, step, notes):
     ctl = doc.CurrentController
     ctl.setActiveSheet(sheet_of(doc, step))
     columns, rows = int(step.get('columns', 0)), int(step.get('rows', 0))
-    try:
-        # Room for what is frozen: it is measured in the window, which has hardly any on a Mac without a screen for it.
-        ctl.Frame.ContainerWindow.setPosSize(0, 0, 1600, 1200, 15)
-    except Exception:
-        pass
     ctl.freezeAtPosition(columns, rows)
-    if (columns or rows) and not ctl.hasFrozenPanes():
-        raise Told('LibreOffice did not freeze them.')
+    FROZEN[ctl.ActiveSheet.Name] = (columns, rows)
+
+# What is to be frozen in the saved file, by sheet: as it was, and as the steps say. LibreOffice measures it in the window,
+# which has no size on a Mac with no window, so the file itself is looked at and put right after it is saved.
+FROZEN = {}
+
+def parts_of(path):
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        return [(i, z.read(i)) for i in z.infolist()]
+
+def xlsx_sheets(parts):
+    # Each sheet's name and its part, in the order of the workbook.
+    import posixpath, xml.etree.ElementTree as ET
+    got = {i.filename: d for i, d in parts}
+    where = {r.get('Id'): posixpath.normpath(posixpath.join('xl', r.get('Target'))) if not r.get('Target').startswith('/') else r.get('Target')[1:] for r in ET.fromstring(got['xl/_rels/workbook.xml.rels'])}
+    main = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    rel = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
+    return [(s.get('name'), where[s.get(rel)]) for s in ET.fromstring(got['xl/workbook.xml']).iter(main + 'sheet')]
+
+CONFIG = '{urn:oasis:names:tc:opendocument:xmlns:config:1.0}'
+
+def ods_views(settings):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(settings)
+    tables = next((m for m in root.iter(CONFIG + 'config-item-map-named') if m.get(CONFIG + 'name') == 'Tables'), None)
+    return root, {e.get(CONFIG + 'name'): e for e in tables} if tables is not None else {}
+
+def frozen_in(path):
+    # What is frozen in a saved .ods or .xlsx, by its sheet: (columns, rows).
+    import re as rx
+    parts, out = parts_of(path), {}
+    got = {i.filename: d for i, d in parts}
+    if ext(path) == 'xlsx':
+        for name, part in xlsx_sheets(parts):
+            m = rx.search(rb'<pane\b[^>]*>', got.get(part, b''))
+            if m and b'state="frozen' in m[0]:
+                at = {k: int(float(v)) for k, v in rx.findall(rb'([xy])Split="([\d.]+)"', m[0])}
+                out[name] = (at.get(b'x', 0), at.get(b'y', 0))
+        return out
+    for name, e in ods_views(got['settings.xml'])[1].items():
+        v = {x.get(CONFIG + 'name'): x.text for x in e}
+        c, r = (int(v.get(k + 'SplitPosition') or 0) if v.get(k + 'SplitMode') == '2' else 0 for k in ('Horizontal', 'Vertical'))
+        if c or r:
+            out[name] = (c, r)
+    return out
+
+def freeze_in_file(path):
+    import zipfile, xml.etree.ElementTree as ET
+    now = frozen_in(path)
+    todo = {n: at for n, at in FROZEN.items() if any(at) and now.get(n) != at}
+    if not todo:
+        return
+    parts, change = parts_of(path), {}
+    got = {i.filename: d for i, d in parts}
+    if ext(path) == 'xlsx':
+        for name, part in xlsx_sheets(parts):
+            if name not in todo:
+                continue
+            c, r = todo[name]
+            pane = '<pane%s%s topLeftCell="%s%d" activePane="%s" state="frozen"/>' % (' xSplit="%d"' % c if c else '', ' ySplit="%d"' % r if r else '', letters(c), r + 1, 'bottomRight' if c and r else 'topRight' if c else 'bottomLeft')
+            xml = re.sub(rb'<pane\b[^>]*/>', b'', got[part])
+            # A view with nothing in it, or one with what is chosen in it: its pane goes first, and what was chosen for the whole is dropped.
+            xml = re.sub(rb'(<sheetView\b[^>]*?)(?:/>|>.*?</sheetView>)', lambda m: m[1] + b'>' + pane.encode() + b'</sheetView>', xml, count=1, flags=re.S)
+            change[part] = xml
+    else:
+        for k, u in (('office', 'urn:oasis:names:tc:opendocument:xmlns:office:1.0'), ('xlink', 'http://www.w3.org/1999/xlink'), ('config', CONFIG[1:-1]), ('ooo', 'http://openoffice.org/2004/office')):
+            ET.register_namespace(k, u)
+        root, views = ods_views(got['settings.xml'])
+        for name, (c, r) in todo.items():
+            e = views.get(name)
+            if e is None:
+                continue
+            for k, t, v in (('HorizontalSplitMode', 'short', 2 if c else 0), ('VerticalSplitMode', 'short', 2 if r else 0), ('HorizontalSplitPosition', 'int', c), ('VerticalSplitPosition', 'int', r),
+                            ('ActiveSplitRange', 'short', 3 if c and r else 1 if c else 2), ('PositionLeft', 'int', 0), ('PositionRight', 'int', c), ('PositionTop', 'int', 0), ('PositionBottom', 'int', r)):
+                x = next((x for x in e if x.get(CONFIG + 'name') == k), None)
+                if x is None:
+                    x = ET.SubElement(e, CONFIG + 'config-item', {CONFIG + 'name': k})
+                x.set(CONFIG + 'type', t)
+                x.text = str(v)
+        xml = ET.tostring(root, encoding='UTF-8', xml_declaration=True)
+        if b'xmlns:ooo=' not in xml:
+            # Only names in the values use it, which the writer does not see; without it LibreOffice passes over all of it.
+            xml = re.sub(rb'<office:document-settings\b', b'<office:document-settings xmlns:ooo="http://openoffice.org/2004/office"', xml, count=1)
+        change['settings.xml'] = xml
+    if change:
+        with zipfile.ZipFile(path, 'w') as z:
+            for i, d in parts:
+                z.writestr(i, change.get(i.filename, d), compress_type=i.compress_type)
+    # A sheet that was renamed or taken out is not looked for.
+    now, names = frozen_in(path), [n for n, _ in xlsx_sheets(parts)] if ext(path) == 'xlsx' else list(ods_views(got['settings.xml'])[1])
+    if any(now.get(n) != at for n, at in todo.items() if n in names):
+        raise Told('The frozen rows or columns could not be kept in this file.')
 
 def do_highlight(doc, step, notes):
     sh = sheet_of(doc, step)
@@ -685,13 +773,9 @@ def look_at(doc, name):
     except Exception:
         return ''
 
-def tell_sheet(doc, room):
+def tell_sheet(doc, room, path):
     out = []
-    ctl = doc.CurrentController
-    try:
-        ctl.Frame.ContainerWindow.setPosSize(0, 0, 1600, 1200, 15)
-    except Exception:
-        pass
+    frozen = frozen_in(path) if ext(path) in ('ods', 'xlsx') else {}
     for i in range(min(doc.Sheets.Count, 20)):
         sh = doc.Sheets.getByIndex(i)
         u = used(sh)
@@ -701,13 +785,8 @@ def tell_sheet(doc, room):
             facts.append('a %s chart%s of %s' % (c.Diagram.DiagramType.split('.')[-1].replace('Diagram', '').lower(), ' “%s”' % c.Title.String if c.HasMainTitle else '', ', '.join('%s%d:%s%d' % (letters(r.StartColumn), r.StartRow + 1, letters(r.EndColumn), r.EndRow + 1) for r in sh.Charts.getByIndex(k).Ranges)))
         if sh.DataPilotTables.Count:
             facts.append('pivot table %s' % ', '.join(sh.DataPilotTables.ElementNames))
-        try:
-            ctl.setActiveSheet(sh)
-            if ctl.hasFrozenPanes():
-                v = ctl.getByIndex(0).VisibleRange
-                facts.append('frozen: %d rows, %d columns' % (v.EndRow + 1 if ctl.SplitRow else 0, v.EndColumn + 1 if ctl.SplitColumn else 0))
-        except Exception as err:
-            facts.append('frozen rows not known (%s)' % str(err)[:80])
+        if sh.Name in frozen:
+            facts.append('frozen: %d rows, %d columns' % frozen[sh.Name][::-1])
         try:
             for f in sh.ConditionalFormats.getConditionalFormats():
                 rs = f.Range.RangeAddressesAsString if hasattr(f, 'Range') else ''
@@ -747,7 +826,7 @@ def tell(desktop, path, room=9000):
         return '%d bytes' % os.path.getsize(path)
     doc = load(desktop, path)
     try:
-        return {'sheet': tell_sheet, 'text': tell_text, 'slides': tell_slides}[kind_of(doc)](doc, room)
+        return {'sheet': tell_sheet, 'text': tell_text, 'slides': tell_slides}[kind_of(doc)](doc, room, *([path] if kind_of(doc) == 'sheet' else []))
     finally:
         doc.close(True)
 
@@ -780,11 +859,15 @@ def main():
             return {'holds': tell(desktop, req['in'])}
         doc = load(desktop, req['in']) if req.get('in') else desktop.loadComponentFromURL('private:factory/' + FACTORY[req['new']], '_blank', 0, ())
         kind = kind_of(doc)
+        if req.get('in') and ext(req['in']) in ('ods', 'xlsx'):
+            FROZEN.update(frozen_in(req['in']))
         try:
             for i, s in enumerate(req['steps']):
                 f = DO[kind].get(s['do'])
                 if not f:
                     raise Told('Step %d: “%s” is not for %s. There: %s.' % (i + 1, s['do'], {'sheet': 'a spreadsheet', 'text': 'a text document', 'slides': 'a presentation'}[kind], ', '.join(DO[kind])))
+                if ext(req['out']) == 'xls' and s['do'] == 'freeze':
+                    raise Told('Step %d (freeze): give save_as with an .ods or .xlsx file: in an .xls it cannot be checked.' % (i + 1))
                 if ext(req['out']) == 'csv' and s['do'] in ('format', 'freeze', 'highlight', 'pivot', 'chart', 'sheet') and not s.get('number'):
                     raise Told('Step %d (%s): a .csv keeps only words and numbers, so this would be lost. Give save_as with an .ods or .xlsx file.' % (i + 1, s['do']))
                 try:
