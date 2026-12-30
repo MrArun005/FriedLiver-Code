@@ -168,10 +168,10 @@ describe('a narrow side bar still shows the other open chats', () => {
 
   it('gives the open tab less in the default side bar, so five chats are not the open one alone', () => {
     // ~290px panel: a strip about 196 wide, 26px marks 4 apart; the open tab keeps TAB_MIN.narrowOpen.
-    expect(markWindow(196, step, 5)).toEqual({ marks: 2, openWidth: 136 });
+    expect(markWindow(196, step, 5)).toEqual({ marks: 3, openWidth: 106 });
     expect(markWindow(240, step, 5)).toEqual({ marks: 3, openWidth: 150 });
-    // ~258px: one mark beside it; ~200px: none, the others a scroll away.
-    expect(markWindow(164, step, 5)).toEqual({ marks: 1, openWidth: 134 });
+    // ~258px: two marks beside it; ~200px: none, the others a scroll away.
+    expect(markWindow(164, step, 5)).toEqual({ marks: 2, openWidth: 104 });
     expect(markWindow(106, step, 5)).toEqual({ marks: 0, openWidth: 106 });
     expect(markWindow(220, step, 1)).toEqual({ marks: 0, openWidth: 220 });
   });

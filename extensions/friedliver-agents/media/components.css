@@ -2753,6 +2753,17 @@ body[data-platform='windows'] .fl-dialog__foot {
   left: calc(var(--sp-2) + var(--i-md) - var(--dot) + var(--sp-half));
   box-shadow: 0 0 0 var(--sp-half) var(--bg);
 }
+/* Among marks its approval pill is the bare sign, so the title keeps the room. */
+[data-fit='icon'] > .fl-tab-wrap[data-active] .fl-pill {
+  min-width: 0;
+  width: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+[data-fit='icon'] > .fl-tab-wrap[data-active] > .fl-tab {
+  gap: var(--sp-1);
+}
 /* The open tab keeps its title: at least --tab-open-min; with marks only it takes all the room the others leave. */
 [data-fit] > .fl-tab-wrap[data-active] {
   min-width: var(--tab-open-min);
