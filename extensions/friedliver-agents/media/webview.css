@@ -475,18 +475,7 @@ button.count-item .icon {
   font-weight: var(--w-bold);
   white-space: nowrap;
 }
-/* One colour on the page (owner, 2026-12-14: "less things, more clean"): only what needs you wears the blue;
-   the other columns' heads are plain words on the paper. */
-.column[data-column='needs-you'] > .col-head {
-  --fg: var(--block-needs-fg);
-  --sel-fg: var(--block-needs-fg);
-  --fg-2: var(--block-needs-dim);
-  /* Its count is the block turned inside out: a white badge with the blue number. */
-  --decision: var(--block-needs-fg);
-  --decision-fg: var(--block-needs);
-  --status-waiting: var(--block-needs-fg);
-  background: var(--block-needs);
-}
+/* What needs you has the blue in its mark and its count; the heads are plain words on the paper. */
 
 .col-sub {
   margin-left: auto;
@@ -2206,43 +2195,36 @@ body[data-surface='chat'] {
   font-size: var(--t-small);
   contain: layout paint;
 }
-/* Details zone: section names are eyebrows (small caps-style, tracked), so the rail reads as reference,
-   never as conversation. */
+/* Section names are small and quiet: the rail is reference, never conversation. */
 .ctx-rail h2 {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  margin: 0 0 var(--sp-4);
+  margin: 0 0 var(--sp-2);
   color: var(--fg-2);
-  font-family: var(--mono);
   font-size: var(--t-small);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-label);
-  text-transform: uppercase;
+  font-weight: var(--w-medium);
 }
-/* Bold v3: the rail is the page's paper, and each section a card lifted off it. */
-.ctx-rail > section {
-  padding: var(--sp-4);
-  border-radius: var(--r-tile);
-  background: var(--block-calm);
-  box-shadow: var(--card-lift);
+/* No boxes: the space between them parts the sections. */
+.ctx-rail > section + section {
+  margin-top: var(--sp-4);
 }
 .ctx-rail .fl-row {
   margin: 0 calc(var(--sp-2) * -1);
   width: calc(100% + var(--sp-4));
 }
 .ctx-facts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--sp-2);
+  display: flex;
+  flex-direction: column;
 }
-/* Bold v3: each fact is a tile, its value the thing you read. */
+/* A fact is a line: its name, then its value at the end. */
 .ctx-facts > div {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
   min-width: 0;
-  padding: var(--sp-2);
-  border-radius: var(--r-tile);
-  background: var(--block-calm-well);
+  min-height: var(--h-md);
 }
 .ctx-l {
   color: var(--fg-2);
@@ -2254,11 +2236,10 @@ body[data-surface='chat'] {
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
-  /* Room for a working agent's ring under the label. */
-  margin-top: var(--sp-1);
+  margin-left: auto;
   color: var(--sel-fg);
   font-size: var(--t-body);
-  font-weight: var(--w-bold);
+  font-weight: var(--w-medium);
   letter-spacing: var(--track-title);
   font-variant-numeric: tabular-nums;
 }
@@ -3336,19 +3317,6 @@ button.cc-map-node:hover {
   min-height: var(--h-xl);
   padding: var(--sp-2) var(--sp-4);
 }
-/* Bold v3: the decision that is up next wears the needs-you blue across its head. */
-.apv[data-focus] > .apv-hd {
-  --fg: var(--block-needs-fg);
-  --sel-fg: var(--block-needs-fg);
-  --fg-2: var(--block-needs-dim);
-  --decision: var(--block-needs-fg);
-  --status-waiting: var(--block-needs-fg);
-  min-height: var(--h-touch);
-  border-radius: var(--r-12) var(--r-12) 0 0;
-  background: var(--block-needs);
-  color: var(--block-needs-fg);
-  font-size: var(--t-title);
-}
 .task-card .apv {
   margin: 0;
 }
@@ -4357,11 +4325,10 @@ button[aria-pressed='true'] .icon path {
 }
 /* In the context rail its name is a details-zone eyebrow, like the rail's other section names. */
 .ctx-rail .jump-list b {
-  margin-bottom: var(--sp-4);
+  margin-bottom: var(--sp-2);
   color: var(--fg-2);
   font-size: var(--t-small);
-  letter-spacing: var(--track-eyebrow);
-  text-transform: uppercase;
+  font-weight: var(--w-medium);
 }
 button.jump-item {
   display: block;
@@ -4914,7 +4881,7 @@ button.new-chat kbd {
   border-radius: var(--r-6);
 }
 .acct-key[data-active] {
-  border-color: var(--status-done);
+  border-color: var(--hairline);
 }
 .acct-key .icon {
   vertical-align: -2px;

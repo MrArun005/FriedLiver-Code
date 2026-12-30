@@ -23,7 +23,6 @@ const NEXT_STEPS: { icon: IconName; title: string; text: string }[] = [
 ];
 
 /** A count as the labels print it: two digits, so 3 reads 03. */
-const two = (n: number) => String(n).padStart(2, '0');
 
 const greeting = (d: Date) => (d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening');
 
@@ -74,7 +73,7 @@ function Welcome() {
           <Eyebrow>
             <BrandMark size={16} className="wl-mark" /> FriedLiver
           </Eyebrow>
-          <Mega>{greeting(new Date(now)).toLowerCase()}</Mega>
+          <Mega>{greeting(new Date(now))}</Mega>
           <p>{sum.sentence}</p>
         </div>
         <span className="wl-grow" />
@@ -128,7 +127,7 @@ function Welcome() {
 
       {firstRun ? (
         <div className="wl-blocks wl-first">
-          <Block tone="calm" label="Connect an agent" eyebrow="Start here" meta={`${two(roster.agents.filter(isVendor).length)} agents`} title="connect an agent">
+          <Block tone="calm" label="Connect an agent" meta={`${roster.agents.filter(isVendor).length} agents`} title="Connect an agent">
             <div className="wl-agents">
               {roster.agents.filter(isVendor).map((a) => {
                 const s = connectStatus(roster.signIn[a]);
@@ -160,7 +159,7 @@ function Welcome() {
               Agents &amp; Accounts
             </Button>
           </Block>
-          <Block tone="calm" label="What happens next" eyebrow="How it goes" meta={`${two(NEXT_STEPS.length)} steps`} title="what happens next">
+          <Block tone="calm" label="What happens next" meta={`${NEXT_STEPS.length} steps`} title="What happens next">
             <ol className="wl-steps">
               {NEXT_STEPS.map((step) => (
                 <li key={step.title}>
@@ -178,7 +177,7 @@ function Welcome() {
         </div>
       ) : (
         <div className="wl-blocks">
-          <Block tone="needs" label="Needs you" eyebrow="Needs you" meta={`${two(sum.needs.length)} waiting`} title="your call">
+          <Block tone="needs" label="Needs you" meta={`${sum.needs.length} waiting`} title="Needs you">
             {sum.needs.length ? (
               sum.needs.slice(0, 4).map((c) => (
                 <BlockItem key={c.id}>
@@ -198,7 +197,7 @@ function Welcome() {
               <BlockNote>Nothing waits for you. When an agent asks, it shows here first.</BlockNote>
             )}
           </Block>
-          <Block tone="calm" label="Working" eyebrow="Working" meta={`${two(sum.working.length)} running`} title="in motion">
+          <Block tone="calm" label="Working" meta={`${sum.working.length} running`} title="Working">
             {sum.working.length ? (
               sum.working.slice(0, 4).map((c) => {
                 const p = planProgress(c);
@@ -222,7 +221,7 @@ function Welcome() {
             )}
             {sum.done.length > 0 && (
               <>
-                <BlockSub>Done today · {two(sum.done.length)}</BlockSub>
+                <BlockSub>Done today · {sum.done.length}</BlockSub>
                 {sum.done.slice(0, 3).map((c) => (
                   <BlockItem key={c.id} slim label={c.title} onPress={() => open(c)}>
                     <Dot state="done" still />
@@ -235,7 +234,7 @@ function Welcome() {
               </>
             )}
           </Block>
-          <Block tone="calm" label="Agents" eyebrow="Agents" meta={`${two(roster.agents.length)} here`} title="the team">
+          <Block tone="calm" label="Agents" meta={`${roster.agents.length} here`} title="Agents">
             <div className="wl-agents">
               {roster.agents.map((a) => {
                 const mine = chats.filter((c) => c.agent === a);

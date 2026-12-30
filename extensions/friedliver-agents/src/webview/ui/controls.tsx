@@ -390,7 +390,6 @@ export function selectTrigger(value: ReactNode, placeholder = 'Choose…') {
 export function AskBox({ value, onInput, onSubmit, placeholder, label, hero, children }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; /** The page's one place to start: taller, rounder, lit. */ hero?: boolean; children?: ReactNode }) {
   return (
     <label className={hero ? 'fl-ask fl-ask--hero' : 'fl-ask'}>
-      <Icon name="agents" />
       <input
         value={value}
         placeholder={placeholder}
