@@ -6,7 +6,7 @@ import type { ControlName, UiNode } from './system';
 const LABELS = /^(text|static text|label|heading|window|dialog|sheet|alert|group|panel|scroll area|toolbar|menu bar|status bar|separator|image|web page|web area)$/;
 const WRITES = /^(text field|text area|search field|combo box|document|entry|edit|editor|stepper|slider)$/;
 /** One word for the kinds an agent may take for each other. */
-const KIND: Record<string, string> = { 'push button': 'button', 'toggle button': 'button', textbox: 'text field', input: 'text field', entry: 'text field', edit: 'text field', field: 'text field', dropdown: 'combo box', combobox: 'combo box', 'check box': 'checkbox', radio: 'radio button', menuitem: 'menu item', option: 'menu item' };
+const KIND: Record<string, string> = { 'push button': 'button', 'toggle button': 'button', textbox: 'text field', input: 'text field', entry: 'text field', edit: 'text field', field: 'text field', dropdown: 'combo box', combobox: 'combo box', 'check box': 'checkbox', radio: 'radio button', menuitem: 'menu item', menu: 'menu item', option: 'menu item' };
 const kind = (role: string): string => KIND[role.trim().toLowerCase()] ?? role.trim().toLowerCase();
 /** The name as a person reads it: no dots after it, no other case. Never more than that: "Save" is not "Save As". */
 const named = (n: string): string => n.normalize('NFKC').trim().replace(/\s+/g, ' ').replace(/\s*(…|\.{3})$/, '').toLowerCase();

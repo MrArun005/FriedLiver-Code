@@ -499,6 +499,16 @@ stays sharp, in the same private file. The answer says how a point in it maps ba
 - An opened PDF comes with the text of its first 10 pages, up to 8,000 characters (Linux, with `pdftotext` installed; not on the
   Mac or Windows yet).
 - A chat on Full auto is given one set of notes, instead of the Do it notes.
+- The files and folders a message names go with it: a folder's first 60 names, and the words of up to 5 text, CSV, Markdown or
+  PDF files, 12,000 characters each (`src/host/namedFiles.ts`). Only what the agent may read: in the open folders, or on Full auto
+  anywhere but private places. A file with a password or a key in it is left out, and so is source code. A chat that works only
+  on the screen gets them on Full auto alone.
+- `set_value` picks from a LibreOffice list box ("Line spacing", a cell style) by opening its list and clicking the row, and writes
+  in the font and size boxes of its toolbar (Linux). A choice that is not there is answered with the ones that are.
+- A key that moves or takes back goes several times in one step: `down*5`. The same one in a row in a plan is joined.
+- After Ctrl+S (⌘S) the answer says whether the file that was opened has been written.
+- On Full auto an app's tip of the day is closed as it comes up.
+- A plan does not pause (up to 1.5 s) before a control it names that is not there yet: that step waits for it by itself.
 
 ### Opening an app as a person does (`friedliver.system.openLikeAPerson`, on by default, the Mac)
 

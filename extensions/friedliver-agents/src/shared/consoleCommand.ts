@@ -236,6 +236,8 @@ const READS = set('fopen open fileread imread csvread dlmread read_csv read_exce
 /** A file of figures, words or a picture, by its ending. What has another, or none, may be a key or a program's own settings. */
 const DATA_FILE = /\.(csv|tsv|tab|dat|data|txt|asc|xlsx?|ods|png|jpe?g|gif|bmp|tiff?|webp|md|log|out)$/i;
 const SECRET_NAME = /passw|passphrase|secret|credential|token(?!s_per_)|api.?key|private.?key|recovery|seed.?phrase|wallet|id_(rsa|dsa|ecdsa|ed25519)/i;
+/** A file named for a secret ("passwords.txt"). */
+export const privateName = (name: string): boolean => SECRET_NAME.test(name);
 /** Whether a file that a command names plainly may hold what is private: a hidden file or folder, the system's own, one named for a secret, or of a kind that is not known. */
 export const privateFile = (file: string): boolean =>
   !DATA_FILE.test(file) || SECRET_NAME.test(file) || file.split(/[\\/]/).some((p) => /^\.(?!\.?$)/.test(p.trim())) || /^\s*(\/(etc|proc|sys|dev|root|var|private|Library|System)\/|[A-Za-z]:[\\/](Windows|ProgramData)\b)|[\\/](AppData|Library)[\\/]|%\w+%|\$/i.test(file);

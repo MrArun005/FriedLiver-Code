@@ -100,7 +100,9 @@ import { BridgeRequests, type AgentToAgent, type BridgeAnswer, type ToolHost } f
 import { Connections, type NewChat, type TurnResult } from './connections';
 import { MAX_AGENT_READ_BYTES, compactUpdate, imageDataUri } from './limits';
 import { inGitFolder, insideRoots, realPath, spelledUnder, workspacePath } from './paths';
-import type { Permissions } from './permissions';
+import { NAMED_LIMITS, namedFiles } from './namedFiles';
+import { isSensitive, type Permissions } from './permissions';
+import { privateName } from '../shared/consoleCommand';
 import { settleRestored, type SavedState } from './persist';
 import { applyDiffs, diffsByFile, proposedFile, type Proposal } from './proposals';
 import { loginExtras } from './signin';
@@ -895,7 +897,24 @@ export class AgentCore {
     if (agentText ?? text) blocks.push({ type: 'text', text: agentText ?? text });
     for (const img of images) blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
     blocks.push(...this.fileLinks(chat.cwd, text));
+    // Not for the Demo agent, which takes a message word for word, an inline edit, which brings its own lines, or a chat that
+    // works only on the screen, unless it is on Full auto.
+    const plain = chat.agent === 'demo' || chat.readOnly || (chat.likeAPerson && chat.approval !== 'full');
+    const named = plain ? '' : await this.named(chat, text);
+    if (named) blocks.push({ type: 'text', text: named });
     await this.promptBlocks(chatId, blocks);
+  }
+
+  /** The files and folders the message names, as they are now (namedFiles.ts): in the open folders, or on Full auto wherever an agent may read. */
+  private async named(chat: ChatView, text: string): Promise<string> {
+    const home = os.homedir();
+    const allowed = (p: string): string | null => {
+      const inside = insideRoots(p, this.roots());
+      const real = inside ?? (chat.approval === 'full' ? realPath(p) : null);
+      return real && !isSensitive(real, home, [], 'read') && !privateName(path.basename(real)) ? real : null;
+    };
+    // A folder on a drive that does not answer holds no message up.
+    return Promise.race([namedFiles(text, { cwd: chat.cwd, home, allowed }).catch(() => ''), new Promise<string>((done) => setTimeout(done, 2 * NAMED_LIMITS.ms, '').unref())]);
   }
 
   /**

@@ -554,7 +554,7 @@ function systemTools() {
       name: 'system_ui_keys',
       title: 'Press keys in an app',
       description:
-        'Sends one key combination to a running app: modifiers (cmd, ctrl, alt, shift) then one key, like "cmd+s", "shift+tab", "return", "escape", "down". Not for typing text (use system_ui_act set_value), and not for quitting, closing or switching apps. Return, Delete and Space are asked for every time. macOS and Windows; on Windows cmd is Ctrl. To open search: "cmd+space" (Spotlight) on a Mac, "win" or "win+s" (Start) on Windows, sent to the system; then type with system_ui_type in Spotlight or SearchHost.' +
+        'Sends one key combination to a running app: modifiers (cmd, ctrl, alt, shift) then one key, like "cmd+s", "shift+tab", "return", "escape", "down"; an arrow, page key, tab or undo several times: "shift+right*4". Not for typing text (use system_ui_act set_value), and not for quitting, closing or switching apps. Return, Delete and Space are asked for every time. macOS and Windows; on Windows cmd is Ctrl. To open search: "cmd+space" (Spotlight) on a Mac, "win" or "win+s" (Start) on Windows, sent to the system; then type with system_ui_type in Spotlight or SearchHost.' +
         ASKS,
       inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 }, effect: EFFECT }, ['app', 'keys', 'effect']),
     },
@@ -993,7 +993,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
                 role: { type: 'string', maxLength: 60, description: 'With name: button, text field, menu item, …' },
                 dialog: { type: 'boolean', description: 'With name: only in a dialog.' },
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
-                keys: { type: 'string', maxLength: 40 },
+                keys: { type: 'string', maxLength: 40, description: 'As system_ui_keys: "ctrl+s", "down*5".' },
                 text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text, description: 'For "type". In a spreadsheet, a line break ends a cell and goes one down: a whole column is one step, "Total\\n=A2+B2\\n=A3+B3\\n" (an arrow key after a formula picks cells instead).' },
                 effect: EFFECT,
                 expect: {

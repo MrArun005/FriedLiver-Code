@@ -50,6 +50,24 @@ words (Linux); Full auto gives one set of notes, not two that disagreed. One run
 slower (`sky-028` 21 to 37 s, `sky-016` 19 to 30 s). The miss is counted: in `sky-107` the agent posted the form with curl, the page
 never had the file, and the agent said it could not confirm it. Run again it passed 4 of 4 (17 to 23 s).
 
+### After named files, list boxes and repeated keys (same day, same chores and machine; runs `N` and `R`)
+
+| | `A` | `N` (named files only) | `R` (all of it) |
+|---|---|---|---|
+| Right | 74 of 75 | 74 of 75 | 75 of 75 |
+| All 75 one after another | 1,327 s | 1,324 s | 1,159 s |
+| Median / mean / longest | 12.8 / 17.7 / 61 s | 10.8 / 17.6 / 103 s | 10.9 / 15.5 / 56 s |
+| Under 30 s | 63 | 66 | 68 |
+| Model time a chore | 11.0 s | 10.4 s | 8.9 s |
+| Tool calls a chore | 6.5 | 5.2 | 4.8 |
+
+What changed: the files and folders a message names go with it; `set_value` picks from LibreOffice's list boxes and writes in its font box;
+a moving key goes several times in one step; Ctrl+S says whether the file was written; the tip of the day is closed; a plan does not
+pause before a control it waits for anyway. **Read this with care:** the agent here may not read files itself, so before this it opened
+a named file in its app; now its words come with the message. An agent that reads files itself gains less from that part. One run each,
+and a chore differs by 10 s or more from one run to the next: `sky-023` took 61, 103, 55, 29 and 38 s, `sky-021` 43, 24, 55 and 56 s. `N`'s
+miss, `sky-070`, left out one of four rows; it passed in the next two runs.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |

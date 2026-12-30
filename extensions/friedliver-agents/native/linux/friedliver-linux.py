@@ -131,6 +131,7 @@ SETTLE_S = 0.15
 SHORT_TEXT = 24
 KEY_DELAY_MS = 30
 SAME_KEY_PAUSE_S = 0.28
+REPEAT_S = 0.03  # between two presses of a key asked for several times, as a held key repeats
 TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
 SLOW_LOOK_S = 0.01  # going through a window for a password field that takes longer than this is not done for every character
@@ -857,6 +858,109 @@ def click_button(e, w, front, ident):
         return False
 
 
+def list_box(e):
+    """The parts beside the switch of a LibreOffice list box ("Line spacing", a style): its combo box and its text, both hidden
+    and without a word of what they hold. The switch is all it shows, with no name. None for any other control."""
+    try:
+        if role_name(e) != 'toggle button' or e.get_name():
+            return None
+        group = e.get_parent()
+        beside = kids(group, 6) if group else []
+        hidden = [k for k in beside if role_name(k) in ('combo box', 'text') and not has(k, 'SHOWING')]
+        return hidden if len(hidden) == len(beside) - 1 and any(role_name(k) == 'combo box' for k in hidden) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def toolbar_box(e):
+    """Whether it is a box of LibreOffice's toolbar ("Font Name", "Font Size"): one named panel that says nothing of the field in it."""
+    if role_name(e) != 'panel' or not e.get_name() or not e.get_value_iface() or not e.get_action_iface():
+        return False
+    bar = e.get_parent()
+    return bool(bar) and role_name(bar) == 'tool bar'
+
+
+def enter_in_box(e, value, w):
+    """Clicks in a toolbar's box, writes `value` over what it holds and enters it, as a person does. '' when that was done."""
+    if not re.fullmatch(r'[ -~]{1,80}', value):
+        return 'that control does not take this action'
+    box = extents(e)
+    if not box or box[2] < 30:
+        return 'it is not in sight'
+    # Its left part: the arrow at its right opens the list.
+    at = (int(box[0] + box[2] // 3), int(box[1] + box[3] // 2))
+    if owner_at(*at)[1] != w:
+        return 'something is over it'
+    x('xdotool', 'mousemove', str(at[0]), str(at[1]), 'click', '1', timeout=4)
+    time.sleep(SETTLE_S)
+    x('xdotool', 'key', '--clearmodifiers', 'ctrl+a', timeout=4)
+    x('xdotool', 'type', '--clearmodifiers', '--delay', str(TYPE_DELAY_MS), '--', value, timeout=8)
+    x('xdotool', 'key', '--clearmodifiers', 'Return', timeout=4)
+    time.sleep(SETTLE_S)
+    return ''
+
+
+def pick_from_list(opener, value, pid):
+    """Opens a list box's list, clicks the row that says `value` and sees the list close. '' when that was done, else why not."""
+    def rows():
+        found = []
+        for top in kids(atspi_app(pid), 30):
+            if role_name(top) != 'window' or not has(top, 'SHOWING'):
+                continue
+            waiting = [top]
+            while waiting:
+                n = waiting.pop(0)
+                if role_name(n) == 'table cell':
+                    found.append(n)
+                else:
+                    waiting.extend(kids(n, 400))
+        return found
+
+    if rows():
+        return 'another list is open: close it with Escape first'
+    if not opener.get_action_iface().do_action(0) or not wait_until(rows, 1.5):
+        return 'its list did not open'
+    cells = [(c, clean(c.get_name(), 160)) for c in rows()]
+    want = value.strip().casefold()
+    row = next((c for c, n in cells if n.casefold() == want), None)
+    if row is None:
+        some = [c for c, n in cells if n.casefold().startswith(want)] if want else []
+        row = some[0] if len(some) == 1 else None
+
+    def away():
+        if rows():
+            x('xdotool', 'key', 'Escape', timeout=4)
+            wait_until(lambda: not rows(), 1)
+
+    if row is None:
+        away()
+        names = [n for _, n in cells if n]
+        return f'it has no choice of that name. Its choices: {", ".join(names[:60])}{", …" if len(names) > 60 else ""}'
+    shown = row.get_parent().get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+    size = x('xdotool', 'getdisplaygeometry', timeout=4).stdout.split()
+    bottom = int(size[1]) if len(size) == 2 else 1 << 15
+
+    def middle():
+        b = row.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+        cx, cy = b.x + min(b.width, 60) // 2, b.y + b.height // 2
+        return (cx, cy) if b.height > 0 and shown.y <= b.y and cy < min(shown.y + shown.height, bottom) else None
+
+    at = middle()
+    if at is None:
+        # Further down a long list: given the keyboard, its row scrolls into sight.
+        row.get_component_iface().grab_focus()
+        wait_until(lambda: middle() is not None, 0.6)
+        at = middle()
+    if at is None:
+        away()
+        return 'the row could not be brought into sight'
+    x('xdotool', 'mousemove', '--sync', str(at[0]), str(at[1] - 1), 'mousemove', str(at[0]), str(at[1]), 'click', '1', timeout=4)
+    if not wait_until(lambda: not rows(), 1.5):
+        away()
+        return 'its list did not take the click'
+    return ''
+
+
 def chosen(item):
     """Whether this item of its menu is the chosen one, and none beside it: asked of the app anew. None when it does not say:
     the item is not among what it answers, or some of the menu is missing from the answer."""
@@ -1066,6 +1170,8 @@ def role_word(e, r=None):
         if has(e, 'EDITABLE', st):
             return 'text field' if has(e, 'SINGLE_LINE', st) else 'text area'
         return 'text'
+    if r == 'toggle button' and list_box(e):
+        return 'combo box'
     return ROLE_WORDS.get(r, r or 'control')
 
 
@@ -1116,6 +1222,11 @@ def name_of(e, role):
                     return n
         if role in ('text', 'heading', 'link'):
             return clean(text_of(e), most)
+        if role == 'combo box':
+            # The label of a list box is its hidden parts' (list_box).
+            n = next((n for k in list_box(e) or [] for n in [name_of(k, '')] if n), '')
+            if n:
+                return n
         attrs = e.get_attributes() or {}
         return clean(attrs.get('placeholder-text', ''), most)
     except Exception:  # noqa: BLE001
@@ -3297,6 +3408,16 @@ def ui_main():
                     ok = click_centre(e, w, reveal=False)
             elif how == 'set':
                 value = read_stdin()
+                if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') and list_box(e):
+                    why = pick_from_list(e, value, pid)
+                    if why:
+                        fail(why)
+                    finish({'trusted': True, 'ok': True, 'chose': True})
+                if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') and toolbar_box(e):
+                    why = enter_in_box(e, value, w)
+                    if why:
+                        fail(why)
+                    finish({'trusted': True, 'ok': True, 'entered': True})
                 et = e.get_editable_text_iface()
                 stepped = fill_date(e, value) if role_name(e) == 'date editor' and w and from_chromium(e) and not ENV.get('FL_UI_BACKGROUND') else set_number(e, value)
                 if stepped is not None:
@@ -3319,7 +3440,7 @@ def ui_main():
         fail('that control does not take this action')
 
     if cmd == 'keys':
-        if len(ARGS) != 4:
+        if len(ARGS) not in (4, 5) or (len(ARGS) == 5 and not re.fullmatch(r'[1-9]\d?', ARGS[4])):
             usage()
         keys = combo(ARGS[2], ARGS[3])
         if not keys:
@@ -3350,6 +3471,11 @@ def ui_main():
             fail(f'{why}, so no keys were sent')
         if not went:
             fail('the key could not be made')
+        for n in range(1, int(ARGS[4]) if len(ARGS) == 5 else 1):
+            time.sleep(REPEAT_S)
+            why, went = kb.key(keys)
+            if why or not went:
+                fail(f'{why or "the key could not be made"}, so it was pressed {n} of {ARGS[4]} times')
         finish({'trusted': True, 'ok': True, **changed(w, was)})
 
     if cmd == 'window':

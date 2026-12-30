@@ -464,6 +464,25 @@ const MODIFIERS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
 export interface KeyCombo {
   mods: (typeof MODIFIERS)[number][];
   key: string;
+  /** Pressed this many times; absent: once. */
+  times?: number;
+}
+
+/** How often one step presses a key that repeats. */
+export const KEY_TIMES = 50;
+const repeats = (k: KeyCombo): boolean => /^(up|down|left|right|pageup|pagedown|tab)$/.test(k.key) || (/^[zy]$/.test(k.key) && k.mods.some((m) => m === 'cmd' || m === 'ctrl'));
+
+/** The same moving key in several steps of a plan as one step ("down", "down" → "down*2"): each was looked at and sent on its own, 0.4 s apiece. */
+export function joinKeys(steps: readonly PlanStep[]): PlanStep[] {
+  const out: PlanStep[] = [];
+  for (const s of steps) {
+    const last = out.at(-1);
+    const [a, b] = [last, s].map((x) => (x?.do === 'keys' && !x.expect ? parseKeys(x.keys) : undefined));
+    const times = a && b && repeats(a) && a.key === b.key && a.mods.join() === b.mods.join() && last!.effect === s.effect ? (a.times ?? 1) + (b.times ?? 1) : 0;
+    if (times && times <= KEY_TIMES) out[out.length - 1] = { ...(last as Extract<PlanStep, { do: 'keys' }>), keys: `${[...a!.mods, a!.key].join('+')}*${times}` };
+    else out.push(s);
+  }
+  return out;
 }
 
 /**
@@ -472,6 +491,13 @@ export interface KeyCombo {
  * quit, close, lock or switch away.
  */
 export function parseKeys(text: string): KeyCombo | undefined {
+  // "down*5": a key that only moves, or takes back (undo, redo), several times.
+  const many = /^(.+?)\s*[*×]\s*(\d{1,2})$/.exec(text);
+  if (many) {
+    const one = parseKeys(many[1]);
+    const times = Number(many[2]);
+    return one && repeats(one) && times >= 1 && times <= KEY_TIMES ? { ...one, ...(times > 1 ? { times } : {}) } : undefined;
+  }
   const parts = text.toLowerCase().replace(/\s+/g, '').replace(/command|⌘/g, 'cmd').replace(/control|⌃/g, 'ctrl').replace(/option|opt|⌥/g, 'alt').replace(/⇧/g, 'shift').replace(/\+\+$/, '+plus').split('+');
   const key = keyNamed(parts.pop() ?? '');
   const mods = [...new Set(parts)];
@@ -502,10 +528,11 @@ export function keysRefusal(text: string): string {
 
 const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
 /** "⌘S", "⇧Tab", "Return": how a card names a combination. */
-export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).join('') + (GLYPH[k.key] ?? k.key.toUpperCase());
+const timesWords = (k: KeyCombo): string => (k.times ? ` ${k.times} times` : '');
+export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).join('') + (GLYPH[k.key] ?? k.key.toUpperCase()) + timesWords(k);
 const WIN_WORD: Record<string, string> = { cmd: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', return: 'Enter', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Backspace', forwarddelete: 'Delete', up: 'Up', down: 'Down', left: 'Left', right: 'Right', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
 /** "Ctrl+Shift+S", "Enter": the same combination as Windows names it (cmd is Ctrl there). */
-export const winKeysWords = (k: KeyCombo): string => [...new Set(k.mods.map((m) => WIN_WORD[m]))].concat(WIN_WORD[k.key] ?? k.key.toUpperCase()).join('+');
+export const winKeysWords = (k: KeyCombo): string => [...new Set(k.mods.map((m) => WIN_WORD[m]))].concat(WIN_WORD[k.key] ?? k.key.toUpperCase()).join('+') + timesWords(k);
 /**
  * Return sends in a chat or a form, Delete deletes, and Space presses whatever has the keyboard: a
  * focused "Send" would go out with it. Each is asked for every time.
