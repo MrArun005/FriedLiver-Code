@@ -906,6 +906,19 @@ export class BridgeRequests {
 
   /** A system_* call from a chat (`caller`) or an external session; every attempt goes in the audit log. */
   private async system(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
+    this.asked.set(id, (this.asked.get(id) ?? 0) + 1);
+    try {
+      return await this.systemOne(id, caller, call, signal);
+    } finally {
+      const left = this.asked.get(id)! - 1;
+      if (left) this.asked.set(id, left);
+      else this.asked.delete(id);
+    }
+  }
+  /** How many system_* calls each caller has open now: sent together, they are done one after another. */
+  private readonly asked = new Map<string, number>();
+
+  private async systemOne(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
     const log = (result: string) => this.host.system?.audit(auditLine({ at: Date.now(), agent, chat: caller?.id ?? id, call, result }));
     const info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {};
@@ -1235,9 +1248,10 @@ export class BridgeRequests {
     // As it is now: what the window holds is read anew by the step.
     const nodes = [...(was?.texts?.() ?? [])];
     this.begun.add(call);
+    const more = () => (this.asked.get(id) ?? 1) > 1;
     try {
       markTool(call, 'execute');
-      text = covered ? await now.thenRead!.run(signal, screenFree, verifiedReads.get(call)) : await now.run(signal, { redirected, ...approved });
+      text = covered ? await now.thenRead!.run(signal, screenFree, verifiedReads.get(call), more) : await now.run(signal, { redirected, more, ...approved });
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });

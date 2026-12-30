@@ -115,6 +115,7 @@ export function unsaidCall(call: SystemCall): SystemCall {
  */
 export function jobSteps(call: SystemCall, control: (app: string, id: string) => JobControl | undefined): JobStep[] | string {
   if (LOOKS.has(call.tool)) return [];
+  const AT_A_PLACE = 'it clicked at places in a picture, which may be somewhere else next time';
   const unknown = 'one of its buttons could not be told apart from others';
   switch (call.tool) {
     case 'system_ui_act': {
@@ -133,6 +134,8 @@ export function jobSteps(call: SystemCall, control: (app: string, id: string) =>
         else if (s.do === 'type') out.push({ do: 'type', app: call.app, text: s.text, ...lasting(s.expect), ...final(s) });
         else if (s.do === 'wait') out.push({ do: 'wait', app: call.app, ms: s.ms, ...lasting(s.expect) });
         // One that was done has become its parts by now (system.ts).
+        // A point on the screen is where it was that time only.
+        else if (s.do === 'click' || s.do === 'double_click' || s.do === 'drag') return AT_A_PLACE;
         else if (s.do === 'save_as') return 'it began to save a file and did not finish';
         else {
           const at = control(call.app, s.id);
@@ -143,7 +146,7 @@ export function jobSteps(call: SystemCall, control: (app: string, id: string) =>
       return out;
     }
     case 'system_ui_point':
-      return 'it clicked at places in a picture, which may be somewhere else next time';
+      return AT_A_PLACE;
     case 'system_focus':
       return 'window' in call ? 'it used one window that will not be the same next time' : [{ do: 'call', call: unsaidCall(call) }];
     default:

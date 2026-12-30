@@ -405,6 +405,10 @@ export type PlanStep = { effect?: Effect } & (
   /** The document saved under this name, in the app's own dialog (saveSteps.ts): becomes its keys, name and button as they are done. */
   | { do: 'save_as'; path: string; keys?: string; expect?: undefined }
   | { do: 'type'; text: string; expect?: PlanCheck }
+  /** The pointer at a pixel of the window's screenshot, as system_ui_point: for an app that names no controls. */
+  | { do: 'click'; x: number; y: number; expect?: PlanCheck }
+  | { do: 'double_click'; x: number; y: number; expect?: PlanCheck }
+  | { do: 'drag'; x: number; y: number; toX: number; toY: number; expect?: PlanCheck }
   /** A bounded wait: until `expect` holds (a window, a field, a value), or `ms` with nothing to wait for. */
   | { do: 'wait'; ms: number; expect?: PlanCheck }
 );

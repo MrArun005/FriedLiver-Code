@@ -484,6 +484,8 @@ export function planStep(raw: unknown): PlanStep | null {
   }
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
+  if (s.do === 'click' || s.do === 'double_click') return only(s, ['do', 'x', 'y', 'expect']) && coord(s.x) && coord(s.y) ? withCheck({ do: s.do as 'click' | 'double_click', x: s.x, y: s.y }) : null;
+  if (s.do === 'drag') return only(s, ['do', 'x', 'y', 'to_x', 'to_y', 'expect']) && coord(s.x) && coord(s.y) && coord(s.to_x) && coord(s.to_y) ? withCheck({ do: 'drag' as const, x: s.x, y: s.y, toX: s.to_x, toY: s.to_y }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
   if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && savesByKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
   if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;

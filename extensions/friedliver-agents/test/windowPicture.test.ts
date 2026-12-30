@@ -17,6 +17,23 @@ describe('a window screenshot', () => {
     for (const bad of [{}, { app: 'Kate', window: 7 }, { app: '' }, { app: 'a\nb' }, { window: -1 }]) expect(parseCall('system_screenshot_window', bad), JSON.stringify(bad)).toBeNull();
   });
 
+  it('comes with what was done in an app that names no controls, only from a picture FriedLiver took', () => {
+    const file = '/tmp/friedliver-window-shots-ab12Cd/window-4.png';
+    const said = (at: string) => `Done: Click at (3, 4) in GIMP.\n\nScreenshot of GIMP\nSaved to ${at}. Read that file to see it now: it is deleted after a while.`;
+    for (const tool of ['system_ui_plan', 'system_ui_point', 'system_open']) expect(toolAnswer(tool, said(file), () => PNG).content, tool).toHaveLength(2);
+    // An app's own words may look like that line.
+    expect(toolAnswer('system_ui_plan', said('/home/kim/secret.png'), () => PNG).content).toHaveLength(1);
+    expect(toolAnswer('system_ui_read', said(file), () => PNG).content).toHaveLength(1);
+  });
+
+  it('is worked by a plan of its pixels', () => {
+    const steps = (raw: object[]) => (parseCall('system_ui_plan', { app: 'GIMP', steps: raw }) as { steps: object[] } | null)?.steps;
+    expect(steps([{ do: 'click', x: 3, y: 4 }, { do: 'double_click', x: 3, y: 4 }, { do: 'drag', x: 1, y: 2, to_x: 30, to_y: 40, effect: 'reversible' }])).toEqual([
+      { do: 'click', x: 3, y: 4 }, { do: 'double_click', x: 3, y: 4 }, { do: 'drag', x: 1, y: 2, toX: 30, toY: 40, effect: 'reversible' },
+    ]);
+    for (const bad of [{ do: 'click', x: 3 }, { do: 'click', x: -1, y: 2 }, { do: 'drag', x: 1, y: 2 }, { do: 'click', x: 1, y: 2, id: '0.1' }]) expect(steps([bad]), JSON.stringify(bad)).toBeUndefined();
+  });
+
   it('comes with the answer, only from the file its own answer names, and only a picture', () => {
     const read: string[] = [];
     const file = (f: string) => (read.push(f), PNG);

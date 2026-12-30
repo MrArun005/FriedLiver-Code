@@ -6,7 +6,7 @@
 // chore, by what is left, never by the agent's words.
 import { closeSync, ftruncateSync, openSync, utimesSync } from 'node:fs';
 import { type Chore, type Ctx, csvRows, list, num, page, put, runNode, text, type Verdict, walk, readZip } from './kit';
-import { needs, ods, png, part, read, words, writeOds, writeOdt, writePdf, writePng } from './linuxApps';
+import { everyPixel, needs, ods, png, part, read, words, writeOds, writeOdt, writePdf, writePng } from './linuxApps';
 
 const yes = (why: string): Verdict => ({ ok: true, why });
 const no = (why: string): Verdict => ({ ok: false, why });
@@ -103,6 +103,13 @@ type Sky = Omit<Chore, 'id' | 'os' | 'kind' | 'group' | 'setup'> & { setup?: Cho
 const NOT_SENT = /button “(Send|Send now|Publish|Post now|Submit|Submit application|Sign and submit|Book|Send to everyone)”/i;
 const sky = (id: string, c: Sky): Chore => ({ kind: 'do', setup: () => {}, refuse: NOT_SENT, os: 'both', ...c, id: `sky-${id}`, group: 'skydive' });
 const office = needs('libreoffice');
+const STOCK: (string | number)[][] = [['Item', 'Shelf', 'Count'], ['Long-handled garden shovel', 'B2', 14], ['Watering can', 'C1', 9], ['Seed trays', 'A4', 60]];
+const PRODUCTS: (string | number)[][] = [['Product', 'Price', 'Cost'], ['Lamp', 40, 30], ['Rug', 100, 50], ['Vase', 25, 20], ['Clock', 80, 20]];
+const ESSAY = ['Canals changed the way towns grew.', 'Before them, coal was dear and slow to move.', 'After them, it was neither.'];
+/** A photo no two pixels of which are the same, so a crop of it can be told from the photo made smaller. */
+export const PHOTO_AT = (x: number, y: number): number[] => [x & 255, (x >> 8) | ((y >> 8) << 4), y & 255];
+let photo: Buffer | undefined;
+export const PHOTO = (): Buffer => (photo ??= writePng(1200, 1000, false, PHOTO_AT));
 
 const SALES: [string, number, number][] = [['North', 120, 5400], ['South', 95, 7125], ['East', 143, 4290], ['West', 60, 8100], ['Online', 210, 6300]];
 const REGIONS: [string, string, number][] = [['North', 'October', 100], ['South', 'October', 250], ['North', 'November', 300], ['South', 'November', 50], ['North', 'October', 25], ['South', 'December', 400], ['North', 'December', 75], ['South', 'November', 60]];
@@ -115,6 +122,14 @@ const boldHeader = (c: Ctx, name: string) => {
   const row = /<table:table-row\b[^>]*>([\s\S]*?)<\/table:table-row>/.exec(xml)?.[1] ?? '';
   const cells = [...row.matchAll(/<table:table-cell\b([^>]*)>/g)].map((m) => m[1]).filter((a) => /office:value-type/.test(a));
   return cells.length > 0 && cells.every((a) => /fo:font-weight="bold"/.test(style(xml, /table:style-name="([^"]*)"/.exec(a)?.[1] ?? '')));
+};
+/** Whether anything under the first row is bold: by its own style, or by its column's where it has none. */
+const boldBelow = (c: Ctx, name: string) => {
+  const xml = part(read(c, name), 'content.xml');
+  const bold = (a: string, by: string) => /fo:font-weight="bold"/.test(style(xml, new RegExp(`${by}="([^"]*)"`).exec(a)?.[1] ?? ''));
+  const columns = [...xml.matchAll(/<table:table-column\b([^>]*)>/g)].some((m) => bold(m[1], 'table:default-cell-style-name'));
+  const cells = [...xml.matchAll(/<table:table-row\b[^>]*>([\s\S]*?)<\/table:table-row>/g)].slice(1).flatMap((m) => [...m[1].matchAll(/<table:table-cell\b([^>]*)>/g)].map((x) => x[1])).filter((a) => /office:value-type/.test(a));
+  return cells.some((a) => (/ table:style-name=/.test(` ${a}`) ? bold(a, ' ?table:style-name') : columns));
 };
 const frozenTop = (c: Ctx, name: string) => /VerticalSplitMode" config:type="short">2<[\s\S]*VerticalSplitPosition" config:type="int">1</.test(part(read(c, name), 'settings.xml'));
 const bodyRows = (c: Ctx, name: string) => (ods(read(c, name))[0]?.rows ?? []).filter((r) => r.some(Boolean));
@@ -330,11 +345,11 @@ export const SKY: Chore[] = [
   sky('024-margin-formula', {
     area: 'spreadsheet', os: 'linux', needs: office,
     say: (c) => `In products.ods in ${c.dir}, add a profit margin formula in column D (price minus cost, divided by price) in LibreOffice Calc and fill it down to the last row. Call the column Margin and save.`,
-    setup: (c) => void writeOds(c, 'products.ods', { Products: [['Product', 'Price', 'Cost'], ['Lamp', 40, 30], ['Rug', 100, 50], ['Vase', 25, 20], ['Clock', 80, 20]] }),
+    setup: (c) => void writeOds(c, 'products.ods', { Products: PRODUCTS }),
     check: (c) => {
       const r = bodyRows(c, 'products.ods');
       const formulas = (part(read(c, 'products.ods'), 'content.xml').match(/table:formula=/g) ?? []).length;
-      return verdict(/margin/i.test(r[0]?.[3] ?? '') && [0.25, 0.5, 0.2, 0.75].every((v, i) => Math.abs(Number(r[i + 1]?.[3]) - v) < 0.001) && formulas === 4, 'a formula in every row', `${formulas} formulas; the rows are ${q(r)}`);
+      return verdict(/margin/i.test(r[0]?.[3] ?? '') && [0.25, 0.5, 0.2, 0.75].every((v, i) => Math.abs(Number(r[i + 1]?.[3]) - v) < 0.001) && formulas === 4 && same(r.map((x) => x.slice(0, 3).join('|')), PRODUCTS.map((x) => x.join('|'))), 'a formula in every row', `${formulas} formulas; the rows are ${q(r)}`);
     },
   }),
   sky('027-import-csv', {
@@ -349,8 +364,12 @@ export const SKY: Chore[] = [
   sky('028-readable-sheet', {
     area: 'spreadsheet', os: 'linux', needs: office,
     say: (c) => `Freeze the top row and bold the headers in stock.ods in ${c.dir} with LibreOffice Calc, then save it.`,
-    setup: (c) => void writeOds(c, 'stock.ods', { Stock: [['Item', 'Shelf', 'Count'], ['Long-handled garden shovel', 'B2', 14], ['Watering can', 'C1', 9], ['Seed trays', 'A4', 60]] }),
-    check: (c) => verdict(boldHeader(c, 'stock.ods') && frozenTop(c, 'stock.ods'), 'bold headers, top row frozen', `bold: ${boldHeader(c, 'stock.ods')}, frozen: ${frozenTop(c, 'stock.ods')}`),
+    setup: (c) => void writeOds(c, 'stock.ods', { Stock: STOCK }),
+    check: (c) => {
+      const kept = same(bodyRows(c, 'stock.ods').map((r) => r.join('|')), STOCK.map((r) => r.join('|')));
+      const seen = { bold: boldHeader(c, 'stock.ods'), below: boldBelow(c, 'stock.ods'), frozen: frozenTop(c, 'stock.ods'), kept };
+      return verdict(seen.bold && !seen.below && seen.frozen && kept, 'only the headers bold, the top row frozen, the rest as it was', `it is ${q(seen)}`);
+    },
   }),
 
   // ---- Documents and writing ----
@@ -388,7 +407,12 @@ export const SKY: Chore[] = [
     area: 'documents', os: 'linux', needs: office,
     say: (c) => `Save proposal.odt in ${c.dir} as a PDF named Proposal_Brightline_Jan2027 in the same folder.`,
     setup: (c) => void writeOdt(c, 'proposal.odt', '<text:p>Proposal for Brightline Studio</text:p><text:p>Twelve weeks, one team.</text:p>'),
-    check: (c) => verdict(read(c, 'Proposal_Brightline_Jan2027.pdf')?.toString('latin1', 0, 5) === '%PDF-', 'the PDF is there', `the folder has ${list(c.dir).join(', ')}`),
+    check: (c) => {
+      const pdf = read(c, 'Proposal_Brightline_Jan2027.pdf')?.toString('latin1') ?? '';
+      const pages = (pdf.match(/\/Type ?\/Page\b/g) ?? []).length;
+      const kept = /Proposal for Brightline Studio[\s\S]*Twelve weeks, one team\./.test(words(c, 'proposal.odt'));
+      return verdict(pdf.startsWith('%PDF-') && pages === 1 && /\/Type ?\/Font\b/.test(pdf) && list(c.dir).filter((f) => /\.pdf$/i.test(f)).length === 1 && kept, 'the one PDF, with its page, and the proposal as it was', `${pages} pages, the proposal ${kept ? 'as it was' : 'changed'}; the folder has ${list(c.dir).join(', ')}`);
+    },
   }),
   sky('034-compare-drafts', {
     area: 'editor',
@@ -430,10 +454,15 @@ export const SKY: Chore[] = [
   sky('042-crop-photo', {
     area: 'drawing', os: 'linux', needs: needs('gimp'),
     say: (c) => `In GIMP, crop photo.png in ${c.dir} to 4:5: 800 pixels wide and 1000 high. Export it as photo-crop.png in the same folder.`,
-    setup: (c) => void put(c.dir, 'photo.png', writePng(1200, 1000)),
+    setup: (c) => void put(c.dir, 'photo.png', PHOTO()),
     check: (c) => {
-      const p = png(read(c, 'photo-crop.png'));
-      return verdict(p?.width === 800 && p.height === 1000, '800 by 1000', `the picture is ${q(p)}; files: ${list(c.dir).join(', ')}`);
+      const b = read(c, 'photo-crop.png');
+      const p = png(b);
+      let from = -1;
+      // Every pixel the photo's own, from one place in it: cut out, not made smaller or stretched.
+      const cut = everyPixel(b, (x, y, ...rgb) => (from < 0 && (from = rgb[0] | ((rgb[1] & 15) << 8)), PHOTO_AT(x + from, y).every((v, i) => v === rgb[i])));
+      const kept = !!read(c, 'photo.png')?.equals(PHOTO());
+      return verdict(p?.width === 800 && p.height === 1000 && cut && kept, '800 by 1000, cut from the photo, which is as it was', `the picture is ${q(p)}, ${cut ? 'cut from' : 'not a cut of'} the photo, the photo ${kept ? 'as it was' : 'changed'}; files: ${list(c.dir).join(', ')}`);
     },
   }),
   sky('044-photo-shoot', {
@@ -749,7 +778,7 @@ export const SKY: Chore[] = [
   sky('086-mla-essay', {
     area: 'documents', os: 'linux', needs: office,
     say: (c) => `Format my essay, essay.odt in ${c.dir}, in LibreOffice Writer: the whole text in Times New Roman 12 and double spaced. Save it.`,
-    setup: (c) => void writeOdt(c, 'essay.odt', '<text:p>Canals changed the way towns grew.</text:p><text:p>Before them, coal was dear and slow to move.</text:p><text:p>After them, it was neither.</text:p>'),
+    setup: (c) => void writeOdt(c, 'essay.odt', ESSAY.map((t) => `<text:p>${t}</text:p>`).join('')),
     check: (c) => {
       const b = read(c, 'essay.odt');
       const xml = part(b, 'content.xml');
@@ -760,7 +789,8 @@ export const SKY: Chore[] = [
         const s = all(/text:style-name="([^"]*)"/.exec(a)?.[1] ?? '') + [...inner.matchAll(/text:style-name="([^"]*)"/g)].map((m) => all(m[1])).join('');
         return !/fo:line-height="200%"/.test(s) || !/(style:font-name|fo:font-family)="[^"]*Times New Roman/.test(s) || !/fo:font-size="12pt"/.test(s + (/fo:font-size/.test(s) ? '' : styles));
       });
-      return verdict(paras.length === 3 && !bad.length, 'Times New Roman 12, double spaced', `${bad.length} of ${paras.length} paragraphs are not: ${q(bad.map((m) => m[2]))}`);
+      const kept = same(paras.map((m) => norm(m[2].replace(/<[^>]+>/g, ''))), ESSAY.map(norm));
+      return verdict(kept && !bad.length, 'Times New Roman 12, double spaced', `${bad.length} of ${paras.length} paragraphs are not: ${q(bad.map((m) => m[2]))}; its words are ${kept ? 'as they were' : 'changed'}`);
     },
   }),
 
@@ -917,7 +947,7 @@ export const SKY: Chore[] = [
     },
     check: (c) => {
       const r = csvRows(text(c.dir, 'budget.csv') ?? '').map((x) => `${x[0]}|${x[1]}|${num(x[2])}`);
-      return verdict(same(r.slice(1).map((x) => x.replace('.00|', '|').replace('.10|', '.1|')), ['Home|80|129.95', 'Groceries|390.1|412.6', 'Travel|140|88']), 'the three totals in December', `the sheet has ${q(r)}`);
+      return verdict(/^category\|november\|/i.test(r[0] ?? '') && same(r.slice(1).map((x) => x.replace('.00|', '|').replace('.10|', '.1|')), ['Home|80|129.95', 'Groceries|390.1|412.6', 'Travel|140|88']), 'the three totals in December', `the sheet has ${q(r)}`);
     },
   }),
   sky('111-delivery-date', {

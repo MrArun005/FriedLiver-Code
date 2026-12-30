@@ -40,6 +40,9 @@ Windows control".
 | `system_setting` | One setting on or off, read back afterwards: `dark_mode`, `file_extensions` (Windows) | System Events' appearance (asks for Automation once) | The user's own registry values, and the running apps told |
 | `system_table` | A `.csv` or `.tsv` file directly: `add_row` at the bottom (every other cell stays as written), `sort` by a column (numbers, dates or words; the first row stays on top), `total` row, `add_column` from two others, `sums` per group (only tells). Exact decimal sums; other cells stay letter for letter; up to 20 MB. The file as it was goes to the bin first. Asked first, not in Do it; not in a like-a-person voice request | Node; Trash through `NSFileManager` | Node; Recycle Bin through `SHFileOperation` |
 
+**Linux, an app that names no controls (GIMP):** each step's answer brings the window's picture, steps sent together bring one, a plan takes `click`,
+`double_click` and `drag` at pixels of it, and `system_ui_save` types the whole path into the app's dialog and says "saved" only once the file is there.
+
 No brightness: neither OS has a built-in way without extra programs.
 
 ### Inside an app (`system_ui_*`)

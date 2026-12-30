@@ -6,9 +6,9 @@ import { SystemControl, type Exec } from '../src/host/system';
 
 const signal = new AbortController().signal;
 function desk() {
-  const state = { app: 'LibreOffice', pid: 7 };
+  const state = { app: 'LibreOffice', pid: 7, also: '' };
   const run = async (e: Exec) => {
-    const say = e.args[0] === 'apps' ? { apps: [{ name: state.app, pid: state.pid, path: '/x' }], windows: [{ id: 9, app: state.app, pid: state.pid, title: 'a.csv' }] } : { title: 'a.csv', window: '9', nodes: [{ id: '0', role: 'window', name: 'a.csv' }, { id: '0.1', role: 'button', name: 'OK' }] };
+    const say = e.args[0] === 'apps' ? { apps: [state.also, state.app].filter(Boolean).map((name) => ({ name, pid: state.pid, path: '/x' })), windows: [{ id: 9, app: state.app, pid: state.pid, title: 'a.csv' }, ...(state.also ? [{ id: 10, app: state.also, pid: state.pid, title: 'b.odt' }] : [])] } : { title: 'a.csv', window: '9', nodes: [{ id: '0', role: 'window', name: 'a.csv' }, { id: '0.1', role: 'button', name: 'OK' }] };
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say })}\n` };
   };
   const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, run });
@@ -19,6 +19,13 @@ describe.skipIf(process.platform === 'win32')('an app whose name grows longer wh
   it('is still meant by the name its window was read under', async () => {
     const d = desk();
     await d.read('LibreOffice');
+    d.state.app = 'LibreOffice Calc';
+    expect(await d.read('LibreOffice')).toContain("What LibreOffice Calc's window shows");
+  });
+  it('is the one in front where the process shows two that begin so', async () => {
+    const d = desk();
+    await d.read('LibreOffice');
+    d.state.also = 'LibreOffice Writer';
     d.state.app = 'LibreOffice Calc';
     expect(await d.read('LibreOffice')).toContain("What LibreOffice Calc's window shows");
   });

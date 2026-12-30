@@ -585,7 +585,7 @@ function systemTools() {
       name: 'system_files',
       title: 'Files and folders',
       description:
-        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `create_file` (a new text file, .txt, .md or .csv for one, with all of its `text`: one call instead of an editor, unless the user named the app to write it in), `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
+        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `create_file` (a new text file, .txt, .md or .csv for one, with all of its `text`: one call instead of an editor, unless the user named the app to write it in; never a sheet, a deck or a document of an office app, written as text or renamed to be one: those are made in their app), `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
         '`zip` files or a folder (`to`: the zip to make; beside them by default), `unzip` one (`to`: the folder), `trash` to the Recycle Bin or Trash (asked every time). ' +
         `Several files at once in \`paths\`, up to ${FILES_MAX}; move, copy and zip also take D:/work/*.pdf. It never replaces a file that is there, never deletes for good, and does not touch system folders, settings or keys.` +
         ASKS,
@@ -717,7 +717,8 @@ const PICTURE_MAX = 4 * 1024 * 1024;
  * file in another step. Only the file FriedLiver's own answer names on its own line, and only a PNG.
  */
 export function toolAnswer(tool: string, text: string, read: (file: string) => Buffer = readFileSync): ToolResult {
-  const file = tool === 'system_screenshot_window' ? /^Saved to (.+?\.png)\. Read that file to see it now: /m.exec(text)?.[1] : undefined;
+  const line = tool === 'system_screenshot_window' ? /^Saved to (.+?\.png)\. Read that file to see it now: /m : /^Saved to ([^\n]*\bfriedliver-window-shots-\w+[/\\]window-\d+\.png)\. Read that file to see it now: /m;
+  const file = tool === 'system_screenshot_window' || /^system_(open|ui_(point|keys|type|plan|save))$/.test(tool) ? line.exec(text)?.[1] : undefined;
   if (file) {
     try {
       const png = read(file);
@@ -985,7 +986,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       name: 'system_ui_plan',
       title: 'Run several steps in an app',
       description:
-        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look. In a web page an \`id\` you read (links show their address) stays good for the whole plan, also after a press that draws the page again: send all the rows to press, or the same form filled in twice, in one plan: ` +
+        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Up to ${PLAN_MAX} steps in one app, approved once: \`press\`, \`select\`, \`focus\` or \`set_value\` on a control, \`keys\`, \`type\`, \`save_as\` (as system_ui_save), \`click\`, \`double_click\` or \`drag\` at a pixel of the window's screenshot (an app with no controls to read: the whole run of clicks, typing and keys in one plan, and the picture comes back with the answer) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s, or until \`expect\` holds). A control goes by the \`id\` you read; one that an earlier step brings (in a dialog or menu that opens) by its \`name\`, so you need not stop to look. In a web page an \`id\` you read (links show their address) stays good for the whole plan, also after a press that draws the page again: send all the rows to press, or the same form filled in twice, in one plan: ` +
         '[{do:"press", id:"0.4", effect:"read_only"}, {do:"set_value", name:"Width", value:"40", effect:"reversible"}, {do:"press", name:"OK", dialog:true, effect:"reversible"}]. ' +
         'It must be the only one so called by then. The plan stops, and shows the window, at the first check that fails (`expect`: a control, its value, or words in the title) and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that one on its own. When the answer shows the window as it is afterwards, go on from that without reading it again. macOS, Windows and Linux.' +
         ASKS,
@@ -999,7 +1000,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
             items: {
               type: 'object',
               properties: {
-                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait', 'save_as'] },
+                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'click', 'double_click', 'drag', 'wait', 'save_as'] },
+                ...Object.fromEntries(['x', 'y', 'to_x', 'to_y'].map((k) => [k, { type: 'integer', minimum: 0, maximum: POINTER_LIMITS.coord }])),
                 path: { type: 'string', maxLength: 1000, description: 'For "save_as".' },
                 ms: { type: 'integer', minimum: 100, maximum: PLAN_WAIT_MAX_MS, description: 'For "wait": how long at most (with expect: until it holds).' },
                 id: { type: 'string', pattern: UI_ID.source },

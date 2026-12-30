@@ -11,7 +11,7 @@ import { Permissions, type Store } from '../src/host/permissions';
 
 const made: string[] = [];
 afterAll(() => {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** A fresh temp folder (by its real path), removed after this test file. */

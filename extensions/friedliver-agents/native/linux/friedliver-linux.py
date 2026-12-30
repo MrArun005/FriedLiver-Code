@@ -1023,12 +1023,15 @@ def click_centre(e, w, reveal=True, watched=False):
         # As soon as it is the active window (it was a fixed SETTLE_S pause, then the same check).
         if not wait_until(lambda: active_window() == w):
             return False
+    off = [0, 0]
+
     def centre():
         box = c.get_extents(Atspi.CoordType.SCREEN)
         area = geometry(w)
         if not area or box.width <= 0 or box.height <= 0:
             return None
-        cx, cy = box.x + box.width // 2, box.y + box.height // 2
+        off[:] = off_by(c, box)
+        cx, cy = box.x + off[0] + box.width // 2, box.y + off[1] + box.height // 2
         inside = area['x'] <= cx < area['x'] + area['width'] and area['y'] <= cy < area['y'] + area['height']
         return (cx, cy) if inside else None
 
@@ -1043,7 +1046,7 @@ def click_centre(e, w, reveal=True, watched=False):
                 c.grab_focus()
             time.sleep(SETTLE_S)
             at = centre()
-        if at is None or not c.contains(*at, Atspi.CoordType.SCREEN) or owner_at(*at)[1] != w:
+        if at is None or not c.contains(at[0] - off[0], at[1] - off[1], Atspi.CoordType.SCREEN) or owner_at(*at)[1] != w:
             return False
         cx, cy = at
         # Not "--sync": where the pointer is there already (the same button again) it waits for a move that never comes.
@@ -1416,7 +1419,9 @@ def sheet_rows(e, deadline):
         t, area = e.get_table_iface(), extents(e)
         if not t or not area:
             return []
-        first = e.get_component_iface().get_accessible_at_point(area[0] + 6, area[1] + 6, Atspi.CoordType.SCREEN)
+        c = e.get_component_iface()
+        told = c.get_extents(Atspi.CoordType.SCREEN)
+        first = c.get_accessible_at_point(told.x + 6, told.y + 6, Atspi.CoordType.SCREEN)
         i = first.get_index_in_parent() if first is not None and role_name(first) == 'table cell' else -1
         top, left = (t.get_row_at_index(i), t.get_column_at_index(i)) if i >= 0 else (0, 0)
         out, blank = [], 0
@@ -1468,13 +1473,28 @@ def kids(e, most=None, deadline=None, count=None):
     return out
 
 
+# Where LibreOffice's window is on the screen (told once per request, by the window worked in); None for every other app.
+OFFICE_AT = None
+
+
+def off_by(c, r):
+    """How far a place LibreOffice tells for the screen is from where it is. Its document and toolbars tell their place in the
+    window for both, without the title bar: A1's middle was in the column's head, and a click there chose the whole column
+    (30 Dec 2026). Its menus and dialogs, whose two answers differ, tell it right."""
+    if not OFFICE_AT:
+        return 0, 0
+    own = c.get_extents(Atspi.CoordType.WINDOW)
+    return OFFICE_AT if (own.x, own.y) == (r.x, r.y) else (0, 0)
+
+
 def extents(e):
     try:
         c = e.get_component_iface()
         if c:
             r = c.get_extents(Atspi.CoordType.SCREEN)
             if r.width > 0 and r.height > 0:
-                return r.x, r.y, r.width, r.height
+                dx, dy = off_by(c, r)
+                return r.x + dx, r.y + dy, r.width, r.height
     except Exception:  # noqa: BLE001
         pass
     return None
@@ -3155,6 +3175,9 @@ def ui_main():
             usage()
         ready(pid, min(2000, int(ARGS[2])) / 1000)
     w = front_window(pid)
+    global OFFICE_AT
+    at = geometry(w) if w and process_name(pid).startswith('soffice') else None
+    OFFICE_AT = (at['x'], at['y']) if at else None
     title = window_title(w) if w else ''
     app = atspi_app(pid)
     root_list = roots(app, title, other_app_in_front(w)) if app else [None, None]
@@ -4130,7 +4153,8 @@ def screen_main():
         apps, windows = {}, []
         for w in stacking():
             pid = window_pid(w)
-            if not pid or not geometry(w):
+            # A start picture is no window to work in (GIMP's was told as its window, with the photo still to come).
+            if not pid or not geometry(w) or 'WINDOW_TYPE_SPLASH' in prop(w, '_NET_WM_WINDOW_TYPE'):
                 continue
             name = app_name(pid, w)
             # Once for each app a process shows: soffice is "LibreOffice Calc" and "LibreOffice Writer" when it shows both.

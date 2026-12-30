@@ -1,11 +1,12 @@
 {
-  "version": "5.0.0",
-  "fingerprint": "d72db7eee5e71ee7",
+  "version": "5.1.0",
+  "fingerprint": "08258a3d39c74b51",
   "history": [
     { "version": "1.0.0", "what": "120 chores, 110 for Linux. The run of 2026-12-23: 84 of 100 on commit d17199a (Haiku, one long session for each fifth)." },
     { "version": "2.0.0", "what": "Checkers put right after that run: a number however it is written (45 for 45.00), a grey picture saved in colour, GNOME 2048's score, an empty draft is no draft; the person allows the order they asked for. The same chores. These say nothing about FriedLiver." },
     { "version": "3.0.0", "what": "133 chores, 123 for Linux: 13 long ones added (long.ts), and long.ts is part of the fingerprint. The other 120 are the same." },
     { "version": "4.0.0", "what": "183 chores, 173 for Linux: the second fifty added (more.ts), and more.ts is part of the fingerprint. The other 133 are the same." },
-    { "version": "5.0.0", "what": "258 chores, 248 for Linux: seventy-five from published Skydive prompts added (sky.ts), and sky.ts is part of the fingerprint. The other 183 are the same." }
+    { "version": "5.0.0", "what": "258 chores, 248 for Linux: seventy-five from published Skydive prompts added (sky.ts), and sky.ts is part of the fingerprint. The other 183 are the same." },
+    { "version": "5.1.0", "what": "Six of the Skydive checkers made stricter: the crop is cut from the photo and the photo is as it was (a photo with no two pixels alike), only the headers are bold and the sheet is as it was, one PDF of one page and the proposal as it was, the essay's and the products' own words and numbers kept, the budget's heading kept. The same chores; runs before this were held to less there." }
   ]
 }

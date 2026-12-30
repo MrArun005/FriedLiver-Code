@@ -81,10 +81,13 @@ export function png(b: Buffer | undefined): { width: number; height: number; col
 }
 /** Whether every pixel of an 8-bit PNG is grey: saved as greyscale, or in colour with red, green and blue the same. */
 export function isGrey(b: Buffer | undefined): boolean {
+  const colour = png(b)?.colour;
+  return colour === 0 || colour === 4 || everyPixel(b, (_x, _y, r, g, bl) => r === g && r === bl);
+}
+/** Whether `holds` for every pixel of an 8-bit PNG in colour; false where it is none. */
+export function everyPixel(b: Buffer | undefined, holds: (x: number, y: number, r: number, g: number, b: number) => boolean): boolean {
   const p = png(b);
-  if (!b || !p) return false;
-  if (p.colour === 0 || p.colour === 4) return true;
-  if (b[24] !== 8 || b[28] !== 0 || (p.colour !== 2 && p.colour !== 6)) return false;
+  if (!b || !p || b[24] !== 8 || b[28] !== 0 || (p.colour !== 2 && p.colour !== 6)) return false;
   const data: Buffer[] = [];
   for (let at = 8; at + 8 <= b.length; at += 12 + b.readUInt32BE(at)) if (b.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(b.subarray(at + 8, at + 8 + b.readUInt32BE(at)));
   const raw = inflateSync(Buffer.concat(data));
@@ -105,7 +108,7 @@ export function isGrey(b: Buffer | undefined): boolean {
       corners[x % n] = up;
       line[x] = raw[start + 1 + x] + add;
     }
-    for (let x = 0; x < row; x += n) if (line[x] !== line[x + 1] || line[x] !== line[x + 2]) return false;
+    for (let x = 0; x < row; x += n) if (!holds(x / n, y, line[x], line[x + 1], line[x + 2])) return false;
   }
   return true;
 }
@@ -150,8 +153,8 @@ export const writeOdt = (c: Ctx, name: string, body: string) => put(c.dir, name,
 const writeGnumeric = (c: Ctx, name: string, rows: (string | number)[][]) =>
   put(c.dir, name, gzipSync(`<?xml version="1.0"?><gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd"><gnm:Sheets><gnm:Sheet><gnm:Name>Sheet1</gnm:Name><gnm:Cells>${rows.flatMap((r, y) => r.map((v, x) => `<gnm:Cell Row="${y}" Col="${x}" ValueType="60">${v}</gnm:Cell>`)).join('')}</gnm:Cells></gnm:Sheet></gnm:Sheets></gnm:Workbook>`));
 const csv = (rows: (string | number)[][]) => `${rows.map((r) => r.join(',')).join('\n')}\n`;
-/** A picture `width` × `height` with a red left half and a blue right half. */
-export function writePng(width: number, height: number, grey = false): Buffer {
+/** A picture `width` × `height` with a red left half and a blue right half, or with each pixel as `at` says. */
+export function writePng(width: number, height: number, grey = false, at?: (x: number, y: number) => number[]): Buffer {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let v = n;
     for (let k = 0; k < 8; k++) v = v & 1 ? 0xedb88320 ^ (v >>> 1) : v >>> 1;
@@ -172,7 +175,7 @@ export function writePng(width: number, height: number, grey = false): Buffer {
   head.writeUInt32BE(height, 4);
   head.set([8, grey ? 0 : 2, 0, 0, 0], 8);
   const row = Buffer.concat([Buffer.from([0]), ...Array.from({ length: width }, (_, x) => (grey ? Buffer.from([x < width / 2 ? 76 : 29]) : Buffer.from(x < width / 2 ? [255, 0, 0] : [0, 0, 255])))]);
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array<Buffer>(height).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(at ? Buffer.concat(Array.from({ length: height }, (_, y) => Buffer.from([0, ...Array.from({ length: width }, (_v, x) => at(x, y)).flat()]))) : Buffer.concat(Array<Buffer>(height).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 const writeWav = (seconds: number): Buffer => {
   const data = Math.round(seconds * 8000) * 2;

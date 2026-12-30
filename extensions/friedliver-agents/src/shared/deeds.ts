@@ -172,6 +172,7 @@ function ofStep(app: string, s: PlanStep, seen: Seen): Deed[] {
   // Not reached, or not finished: one that was done has become its parts (system.ts).
   if (s.do === 'save_as') return [deed({ app, kind: 'save', what: 'save', button: true, say: 'saving' }, inWindow(seen))];
   if (s.do === 'set_value') return ofWrite(app, s.value, seen.on ?? withId(seen, s.id), seen, false);
+  if (s.do === 'click' || s.do === 'double_click' || s.do === 'drag') return deedsOf({ tool: 'system_ui_point', app, action: s.do, x: s.x, y: s.y, ...(s.do === 'drag' ? { toX: s.toX, toY: s.toY } : {}) } as SystemCall, seen).flat();
   if (s.do === 'press' || s.do === 'select') {
     const on = seen.on ?? withId(seen, s.id);
     return ofPress(app, s.do === 'select' && !/item$|button$/.test(on?.role ?? '') ? 'select' : 'press', on, seen, `${s.do === 'press' ? 'a press' : 'choosing'} (#${s.id})`);

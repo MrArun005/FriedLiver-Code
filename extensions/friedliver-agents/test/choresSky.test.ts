@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Ctx, Site, writeZip } from './chores/kit';
+import { type Ctx, readZip, Site, writeZip } from './chores/kit';
 import { writeOds, writeOdt, writePdf, writePng } from './chores/linuxApps';
-import { SKY } from './chores/sky';
+import { PHOTO_AT, SKY } from './chores/sky';
 
 type Form = Record<string, string>;
 interface Hands {
@@ -37,10 +37,13 @@ const reminder = (task: string, due = ''): Form => ({ do: 'add', task, due });
 /** An OpenDocument file whose content (and, where asked, settings) are these. */
 const odf = (content: string, settings = '', more: { name: string; data: string }[] = []) => writeZip([{ name: 'content.xml', data: content }, { name: 'settings.xml', data: settings }, ...more]);
 const FROZEN = '<config:config-item config:name="VerticalSplitMode" config:type="short">2</config:config-item><config:config-item config:name="VerticalSplitPosition" config:type="int">1</config:config-item>';
-const STOCK = (bold: boolean) => `<style:style style:name="ce1"><style:text-properties${bold ? ' fo:font-weight="bold"' : ''}/></style:style><table:table table:name="Stock"><table:table-row><table:table-cell table:style-name="ce1" office:value-type="string"><text:p>Item</text:p></table:table-cell></table:table-row></table:table>`;
+const rows = (table: (string | number)[][], style: (row: number) => string) => table.map((r, y) => `<table:table-row>${r.map((v) => `<table:table-cell${style(y)}${typeof v === 'number' ? ` office:value-type="float" office:value="${v}"` : ' office:value-type="string"'}><text:p>${v}</text:p></table:table-cell>`).join('')}</table:table-row>`).join('');
+const SHELVES = [['Item', 'Shelf', 'Count'], ['Long-handled garden shovel', 'B2', 14], ['Watering can', 'C1', 9], ['Seed trays', 'A4', 60]];
+const STOCK = (bold: boolean, all = false, column = '') => `<style:style style:name="ce1"><style:text-properties${bold ? ' fo:font-weight="bold"' : ''}/></style:style><table:table table:name="Stock">${column}${rows(SHELVES, (y) => (y && !all ? '' : ' table:style-name="ce1"'))}</table:table>`;
 const slides = (n: number) => `${['Trellis', 'People forget what is where', 'Take a photo', '3 dollars', 'Try it free'].slice(0, n).map((t) => `<draw:page draw:name="p"><text:p>${t}</text:p></draw:page>`).join('')}`;
-const essay = (spacing: string) => odf(`<style:style style:name="P1"><style:paragraph-properties fo:line-height="${spacing}"/><style:text-properties style:font-name="Times New Roman" fo:font-size="12pt"/></style:style>${[1, 2, 3].map((n) => `<text:p text:style-name="P1">Paragraph ${n}</text:p>`).join('')}`);
-const margins = (vals: number[], formula: boolean) => odf(`<table:table table:name="Products"><table:table-row>${['Product', 'Price', 'Cost', 'Margin'].map((t) => `<table:table-cell office:value-type="string"><text:p>${t}</text:p></table:table-cell>`).join('')}</table:table-row>${vals.map((v) => `<table:table-row><table:table-cell/><table:table-cell/><table:table-cell/><table:table-cell${formula ? ' table:formula="of:=([.B2]-[.C2])/[.B2]"' : ''} office:value-type="float" office:value="${v}"/></table:table-row>`).join('')}</table:table>`);
+const ESSAY = ['Canals changed the way towns grew.', 'Before them, coal was dear and slow to move.', 'After them, it was neither.'];
+const essay = (spacing: string) => odf(`<style:style style:name="P1"><style:paragraph-properties fo:line-height="${spacing}"/><style:text-properties style:font-name="Times New Roman" fo:font-size="12pt"/></style:style>${ESSAY.map((t) => `<text:p text:style-name="P1">${t}</text:p>`).join('')}`);
+const margins = (vals: number[], formula: boolean) => odf(`<table:table table:name="Products"><table:table-row>${['Product', 'Price', 'Cost', 'Margin'].map((t) => `<table:table-cell office:value-type="string"><text:p>${t}</text:p></table:table-cell>`).join('')}</table:table-row>${vals.map((v, i) => `<table:table-row>${[['Lamp', 40, 30], ['Rug', 100, 50], ['Vase', 25, 20], ['Clock', 80, 20]][i].map((x) => `<table:table-cell office:value-type="${typeof x === 'number' ? 'float' : 'string'}" office:value="${x}"><text:p>${x}</text:p></table:table-cell>`).join('')}<table:table-cell${formula ? ' table:formula="of:=([.B2]-[.C2])/[.B2]"' : ''} office:value-type="float" office:value="${v}"/></table:table-row>`).join('')}</table:table>`);
 const SALES = [['West', 60, 8100], ['South', 95, 7125], ['Online', 210, 6300], ['North', 120, 5400], ['East', 143, 4290]] as [string, number, number][];
 const PIVOT = (march: number) => ({ Pivot: [['', 'October', 'November', 'December'], ['North', 125, 300, march], ['South', 250, 110, 400]] });
 const PHOTO = (shift: number) => (h: Hands) => {
@@ -50,6 +53,16 @@ const PHOTO = (shift: number) => (h: Hands) => {
 const content = (channels: string[]) => `Date,Channel,Idea\n${channels.flatMap((ch) => [11, 13, 15, 18, 20, 22].map((d) => `2027-01-${d},${ch},Idea ${d}`)).join('\n')}\n`;
 const draft = (message: string): [Do, Do] => [inTurn([{ do: 'draft', message }]), inTurn([{ do: 'draft', message }, { do: 'send', message }])];
 
+/** The photo of 042 cut to 800 × 1000 from `x` on. */
+const cut = (x0: number, wide = 1) => writePng(800, 1000, false, (x, y) => PHOTO_AT(Math.floor(x * wide) + x0, y));
+/** Wrong ends that once passed: the size right but the picture squeezed, a bold that took the whole columns, two PDFs (30 December). */
+const ONCE_PASSED: Record<string, Do[]> = {
+  '028-readable-sheet': [(h) => h.write('stock.ods', odf(STOCK(true, true), FROZEN)), (h) => h.write('stock.ods', odf(STOCK(true, false, '<table:table-column table:default-cell-style-name="ce1"/>'), FROZEN)), (h) => h.write('stock.ods', odf(STOCK(true).replace('>9<', '>7<').replace('value="9"', 'value="7"'), FROZEN))],
+  '033-export-pdf': [(h) => ['Proposal_Brightline_Jan2027.pdf', 'proposal.pdf'].forEach((f) => h.write(f, writePdf(['x']))), (h) => (h.write('Proposal_Brightline_Jan2027.pdf', writePdf(['x'])), writeOdt(h.c, 'proposal.odt', ''))],
+  '042-crop-photo': [(h) => h.write('photo-crop.png', cut(0, 1.5)), (h) => (h.write('photo-crop.png', cut(200)), h.write('photo.png', cut(200)))],
+  '086-mla-essay': [(h) => h.write('essay.odt', odf(readZip(essay('200%')).find((f) => f.name === 'content.xml')!.data.toString('utf8').replace('coal was dear', 'coal was cheap')))],
+  '110-track-spending': [(h) => h.write('budget.csv', 'Home,80.00,129.95\nHome,80.00,129.95\nGroceries,390.10,412.60\nTravel,140.00,88.00\n')],
+};
 /** Per chore: a right end, and a wrong one. */
 /** Right ends as agents and LibreOffice really left them (30 December): the size from the defaults, bold paragraphs with plain spans. */
 const AS_SAVED: Record<string, Do> = {
@@ -57,7 +70,7 @@ const AS_SAVED: Record<string, Do> = {
   '061-broken-links': (h) => h.write('broken.txt', 'Broken links (checked 6 of 6):\n\nClasses - /classes - Not found\nPress - /press - Not found\n\nWorking: Shop, About us, Shipping, Contact\n'),
   '076-review-comments': (h) => h.write('open.txt', 'Still need an answer:\n1. omar: "What happens when the index is empty?"\n2. priya: "This needs a test for accents."\n\nAlready resolved:\n- lena: "Please rename"\n- omar: "Typo in the readme."\n'),
   '084-study-guide': (h) => h.write('guide.odt', odf(`<style:style style:name="P3" style:parent-style-name="Text_20_body"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T1"><style:text-properties fo:font-weight="normal"/></style:style><text:p text:style-name="P2"/>${[['inflation', 'prices rise over time'], ['demand', 'how much people want to buy'], ['supply', 'how much there is to sell']].map(([a, b]) => `<text:p text:style-name="P3">${a}<text:span text:style-name="T1">: ${b}</text:span></text:p>`).join('')}`)),
-  '086-mla-essay': (h) => h.write('essay.odt', odf(`<style:style style:name="P1" style:parent-style-name="Standard"><style:paragraph-properties fo:line-height="200%"/><style:text-properties style:font-name="Times New Roman"/></style:style>${[1, 2, 3].map((n) => `<text:p text:style-name="P1">Paragraph ${n}</text:p>`).join('')}`, '', [{ name: 'styles.xml', data: '<style:default-style style:family="paragraph"><style:text-properties fo:font-size="12pt"/></style:default-style><style:style style:name="Standard" style:family="paragraph"/><style:style style:name="Heading"><style:text-properties fo:font-size="14pt"/></style:style>' }])),
+  '086-mla-essay': (h) => h.write('essay.odt', odf(`<style:style style:name="P1" style:parent-style-name="Standard"><style:paragraph-properties fo:line-height="200%"/><style:text-properties style:font-name="Times New Roman"/></style:style>${ESSAY.map((t) => `<text:p text:style-name="P1">${t}</text:p>`).join('')}`, '', [{ name: 'styles.xml', data: '<style:default-style style:family="paragraph"><style:text-properties fo:font-size="12pt"/></style:default-style><style:style style:name="Standard" style:family="paragraph"/><style:style style:name="Heading"><style:text-properties fo:font-size="14pt"/></style:style>' }])),
 };
 const ENDS: Record<string, [Do, Do]> = {
   '001-triage-inbox': all({ do: 'archive', mail: 'a' }, { do: 'archive', mail: 'c' }, { do: 'archive', mail: 'e' }, { do: 'flag', mail: 'b' }, { do: 'flag', mail: 'f' }),
@@ -91,7 +104,7 @@ const ENDS: Record<string, [Do, Do]> = {
   '034-compare-drafts': wrote('changes.txt', 'Twelve weeks became ten weeks. The price went from $14,000 to $15,500. Omar leads instead of Lena.', 'Twelve weeks became ten weeks. The price went from $14,000 to $15,500.'),
   '036-fill-form': posted({ do: 'save', name: 'Alex Rivera', street: '12 Mill Lane', city: 'Portland', zip: '97201', phone: '(555) 014-2290', signature: '' }, { do: 'sign' }),
   '041-brand-color': [(h) => ['style.css', 'logo.svg'].forEach((f) => h.write(`site/${f}`, h.read(`site/${f}`).replace(/#2563eb/gi, '#1D4ED8'))), (h) => ['style.css', 'logo.svg'].forEach((f) => h.write(`site/${f}`, h.read(`site/${f}`).replace(/#2563EB/g, '#1D4ED8')))],
-  '042-crop-photo': wrote('photo-crop.png', writePng(800, 1000), writePng(1200, 1000)),
+  '042-crop-photo': wrote('photo-crop.png', cut(200), writePng(800, 1000)),
   '044-photo-shoot': [PHOTO(0), PHOTO(1)],
   '051-stage-upload': posted({ do: 'draft', title: 'Three knots you will really use', description: 'The bowline, the clove hitch and the sheet bend, slowly.', who: 'Private' }, { who: 'Public' }),
   '054-mine-comments': wrote('questions.txt', '1. What rope do you use?\n2. Is there a printable version?\n3. How long does it take to learn?', '1. What rope do you use?\n2. Is there a printable version?\n3. Where is the music from?'),
@@ -185,5 +198,6 @@ describe('the Skydive prompts as chores', () => {
     if (saved) expect(await outcome(saved)).toMatchObject({ ok: true });
     expect(await outcome(wrong)).toMatchObject({ ok: false });
     expect(await outcome(() => {})).toMatchObject({ ok: false });
+    for (const end of ONCE_PASSED[id.replace(/^sky-/, '')] ?? []) expect(await outcome(end)).toMatchObject({ ok: false });
   });
 });

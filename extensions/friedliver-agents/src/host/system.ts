@@ -2948,6 +2948,18 @@ export interface RunningWindow {
 }
 
 /** What an approved call will do: what "Always allow" would remember, words for the card and the status bar, and the act itself. */
+/** What a drawing app exports (Ctrl+Shift+E in GIMP and Inkscape); its Save As keeps its own kind only. */
+const PICTURE_FILE = /\.(png|jpe?g|webp|gif|tiff?|bmp|pdf)$/i;
+/** Linux: whether a process is another's own child (GIMP's export dialog is a window of a program GIMP started). */
+function startedBy(pid: number, parent: number): boolean {
+  try {
+    return Number(/\) \S+ (\d+)/.exec(readFileSync(`/proc/${pid}/stat`, 'latin1'))?.[1]) === parent;
+  } catch {
+    return false;
+  }
+}
+/** What shows an app's picture with its answer where the app names no controls (withPicture). */
+const SHOWS_PICTURE: ReadonlySet<string> = new Set(['system_open', 'system_ui_point', 'system_ui_keys', 'system_ui_type', 'system_ui_plan', 'system_ui_save']);
 export interface Prepared {
   tool: SystemTool;
   /** `app:<name>`, `url:<origin>`, `file:<real path>`, a Shortcut's name, or ''. */
@@ -2999,7 +3011,7 @@ export interface Prepared {
    */
   /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
   /** `target`: what the read is of, when that is not what the step is on (a file opened in an app). */
-  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void, receipt?: ReadReceipt): Promise<string> };
+  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void, receipt?: ReadReceipt, more?: () => boolean): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -3113,6 +3125,8 @@ const IDENTITY_MS = 3000;
 export interface RunHooks {
   /** The person sent a new instruction for this chat (a redirect): what is not started yet is not started. */
   redirected?(): boolean;
+  /** More steps of the same chat wait behind this one: the picture comes with the last (withPicture). */
+  more?(): boolean;
   /**
    * What the approved card said, when the step waited for another agent's screen step and the wording that depends on
    * the front app differs now (Prepared.steady): typing brings its app forward first and refuses unless the focused
@@ -4071,9 +4085,51 @@ export class SystemControl {
     if (v.dialog) l.dialog = true;
   }
 
+  /**
+   * Linux: what was done in an app that names no controls, with the window's picture as it is now: asked for after every
+   * step otherwise (GIMP: 24 of one task's 63 calls, 30 December).
+   */
+  private async withPicture(call: SystemCall, said: string, signal: AbortSignal): Promise<string> {
+    const name = 'app' in call && typeof call.app === 'string' ? call.app : 'in' in call && typeof call.in === 'string' ? call.in : undefined;
+    if (!name || !this.treeless.size || ('screen' in call && call.screen)) return said;
+    try {
+      const app = await this.uiApp(name);
+      if (!this.treeless.has(app.pid)) return said;
+      const file = call.tool === 'system_open' && 'path' in call ? path.parse(fileName(call.path)).name.toLowerCase() : '';
+      const mine = async () => (await this.running(signal)).windows.filter((w) => w.pid === app.pid || startedBy(w.pid, app.pid));
+      // Its own dialogs of another process are in front of it too (GIMP's export). One that is only starting shows no file yet.
+      let windows = await mine();
+      for (const until = Date.now() + 6000; file && !windows.some((w) => w.title.toLowerCase().includes(file)) && Date.now() < until; windows = await mine()) await waitForControl(150, signal);
+      const front = file ? windows.find((w) => w.title.toLowerCase().includes(file)) : windows[0];
+      if (!front) return said;
+      if (call.tool !== 'system_open') await waitForControl(150, signal);
+      const shot = await (await this.prepareNow({ tool: 'system_screenshot_window', window: front.id } as SystemCall)).run(signal);
+      const own = said.replace(/ (?:Take a new screenshot \(system_screenshot_window|FriedLiver could not read [^\n]*?window afterwards)[^\n]*/g, '').replace(/\n+[^\n]*'s window could not be read \([^\n]*/g, '');
+      return `${own}\n\nIts window now (it names no controls: point at pixels of this picture, several steps in one system_ui_plan${front.pid === app.pid ? '' : `; this one is worked as app ${quote(front.app)}`}). ${shot}`;
+    } catch (err) {
+      if (signal.aborted || this.halted) throw err;
+      return said;
+    }
+  }
+
   /** `said`: the person's own command, where the call is exactly that (instant.ts saysExactly). */
   prepare(call: SystemCall, said?: string): Promise<Prepared> {
-    return SystemControl.weighing.run({ of: this, whole: new Map() }, () => this.prepareNow(call, said));
+    const prepared = SystemControl.weighing.run({ of: this, whole: new Map() }, () => this.prepareNow(call, said));
+    if (this.platform !== 'linux' || this.planApp.getStore() || !SHOWS_PICTURE.has(call.tool) || !('app' in call || 'path' in call)) return prepared;
+    const shows = (p: Prepared): Prepared => {
+      const { run, thenRead, again } = p;
+      p.run = async (signal, hooks) => {
+        const said = await run(signal, hooks);
+        return hooks?.more?.() ? said : this.withPicture(call, said, signal);
+      };
+      if (thenRead) p.thenRead = { ...thenRead, run: async (signal, free, receipt, more) => (more?.() ? thenRead.run(signal, free, receipt) : this.withPicture(call, await thenRead.run(signal, free, receipt), signal)) };
+      if (again) p.again = async () => {
+        const same = await again();
+        return same && same !== p ? shows(same) : same;
+      };
+      return p;
+    };
+    return prepared.then(shows);
   }
 
   private async prepareNow(call: SystemCall, said?: string): Promise<Prepared> {
@@ -6701,7 +6757,9 @@ export class SystemControl {
     if (new Set(windows.map((w) => w.app)).size < 2) return;
     const named = windows.filter((w) => w.app === app.name);
     const pin = this.windowsOf.get(app.pid);
-    if (!named.length || named.some((w) => String(w.id) === pin?.id)) return;
+    // LibreOffice's import, start and recovery windows are named for none of its apps: being worked in, one is still the window
+    // meant. Left for a window of the asked name, OK was clicked in another open sheet, and said to be pressed (30 Dec 2026).
+    if (!named.length || windows.some((w) => String(w.id) === pin?.id && (w.app === app.name || w.app === 'LibreOffice'))) return;
     this.windowsOf.set(app.pid, { id: String(named[0].id), title: plain(named[0].title, 80) });
   }
 
@@ -6873,7 +6931,11 @@ export class SystemControl {
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
         const asks = !found && about ? now.windows.find((w) => !there.has(w.id) && w.title.toLowerCase().includes(about) && begins(w.app)) : undefined;
         if (asks) found = now.apps.find((a) => a.pid === asks.pid);
-        const window = asks ?? (found && (now.windows.find((w) => w.pid === found!.pid && !there.has(w.id)) ?? now.windows.find((w) => w.pid === found!.pid)));
+        const its = found ? now.windows.filter((w) => w.pid === found!.pid) : [];
+        // The file's own window, also where it was open before; another document of the app is never told as it.
+        const ofFile = about ? its.find((w) => w.title.toLowerCase().includes(about)) : undefined;
+        const window = asks ?? its.find((w) => !there.has(w.id)) ?? ofFile ?? its[0];
+        if (this.platform === 'linux' && found && window && window === ofFile && there.has(window.id) && window !== its[0]) await this.ui(['focus', String(found.pid), String(window.id)], signal).catch(() => undefined);
         if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
           this.remember(asked, found);
           this.remember(name, found);
@@ -7083,7 +7145,9 @@ export class SystemControl {
     // The process this name was read under goes by another name now (LibreOffice, once its document is up: "LibreOffice Calc").
     const pid = this.lastPid.get(want);
     const now = pid === undefined ? [] : running.apps.filter((a) => a.pid === pid && appKey(a.name).startsWith(want));
-    if (now.length === 1) return now[0];
+    // Two that begin so (a sheet and a letter, both open): the one in front.
+    const front = now.length > 1 ? running.windows.find((w) => w.pid === pid)?.app : now[0]?.name;
+    if (front && now.some((a) => a.name === front)) return now.find((a) => a.name === front);
     return this.hostedApp(processNamesFor(name));
   }
 
@@ -7773,6 +7837,10 @@ export class SystemControl {
         ? { tool: 'system_ui_keys', app: call.app, keys: s.keys, effect: effectOf(s.effect) }
         : s.do === 'type'
           ? { tool: 'system_ui_type', app: call.app, text: s.text, effect: effectOf(s.effect) }
+          : s.do === 'click' || s.do === 'double_click'
+          ? { tool: 'system_ui_point', app: call.app, action: s.do, x: s.x, y: s.y, effect: effectOf(s.effect) }
+          : s.do === 'drag'
+          ? { tool: 'system_ui_point', app: call.app, action: 'drag', x: s.x, y: s.y, toX: s.toX, toY: s.toY, effect: effectOf(s.effect) }
           : s.do === 'set_value'
             ? { tool: 'system_ui_act', app: call.app, id: s.id, action: 'set_value', value: s.value, effect: effectOf(s.effect) }
             : { tool: 'system_ui_act', app: call.app, id: s.id, action: s.do, effect: effectOf(s.effect) };
@@ -7857,7 +7925,7 @@ export class SystemControl {
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       // Reuse this authorized final read. A second read would compare the result to itself.
       const receipt = verifiedReads.get(call);
-      const windowNow = () => this.windowNow(app, signal, receipt);
+      const windowNow = () => (this.treeless.has(app.pid) ? Promise.resolve('') : this.windowNow(app, signal, receipt));
       // What the window read as before the first step, for the last word: steps that left it the same are not plain "Done".
       let unmoved = false;
       /** The steps that showed nothing: each is told, not the last alone (shared/deeds.ts). */
@@ -7921,7 +7989,7 @@ export class SystemControl {
         if (step.do === 'save_as') {
           // One that the plan itself made new is the one that is meant.
           const fresh = call.steps.slice(0, i).some((s) => s.do === 'keys' && /^(cmd|ctrl)\+n$/i.test(s.keys.replace(/\s/g, '')));
-          const next = await this.nextOfSaving(app, step, (saving ??= { at: 'new', began: 0 }), signal, stood.get(step), fresh);
+          const next = this.treeless.has(app.pid) && this.onAuto.getStore() ? await this.savesUnseen(app, call.app, step, signal, async (p) => letsGo(p, undefined)) : await this.nextOfSaving(app, step, (saving ??= { at: 'new', began: 0 }), signal, stood.get(step), fresh);
           if ('stop' in next) return `${stop(`${next.stop}`)}\n\n${await windowNow()}`;
           if ('saved' in next) {
             saved.push(next.saved);
@@ -8079,7 +8147,7 @@ export class SystemControl {
       const after = this.seen.get(app.pid);
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
       // Never read before: nothing says whether anything came of them.
-      const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
+      const blind = call.steps.at(-1)?.do === 'wait' && !began && !this.treeless.has(app.pid) && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
       // A sheet keeps what is typed in a cell only once it is left: saved before that, the file lacks the last one (Gnumeric).
       const last = call.steps.findLast((s) => s.do !== 'wait');
       const open = last?.do === 'type' && SHEETS.test(app.name) && !/\s$/.test(last.text) ? ' If the last text went into a cell, that cell is still open: press Return before you save or go on, or it is lost.' : '';
@@ -8088,7 +8156,7 @@ export class SystemControl {
         // One step that showed nothing is not made good by a later one that did.
         receipt.unchanged = unmoved || still.length > 0;
       }
-      return `Done: all ${call.steps.length} steps in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
+      return `Done: ${call.steps.length ? `all ${call.steps.length} steps` : 'saved'} in ${app.name}.${open}${at.closed ? ' The window they were in closed.' : ''}${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}${still.length ? ` ${stillWords().replace(/^s/, 'S')}.` : ''}${early.length ? ` ${early.join('; ').replace(/^[a-z]/, (c) => c.toUpperCase())}. If what you wait for is not there yet, wait for it by name (\`expect\`).` : ''}${saved.length ? ` ${saved.join(' ')}` : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -8158,6 +8226,45 @@ export class SystemControl {
       if (there) return `there is a file ${quote(p.join(dir, there), 200)}`;
     }
     return '';
+  }
+
+  /**
+   * Saving in an app that names no controls (GIMP's export): the keys, the whole path into the box its dialog begins in,
+   * Return, and Return again in a dialog about the kind of file; then the file itself says whether it is there.
+   */
+  private async savesUnseen(app: RunningApp, name: string, step: Extract<PlanStep, { do: 'save_as' }>, signal: AbortSignal, allow: (p: Prepared) => Promise<string>): Promise<{ stop: string } | { saved: string }> {
+    const no = await this.cannotSaveAs(step.path);
+    if (no) return { stop: no };
+    const file = this.saveTarget(step.path);
+    const windows = async () => (await this.running(signal)).windows.filter((w) => w.pid === app.pid || startedBy(w.pid, app.pid));
+    const send = async (call: SystemCall) => {
+      const p = await this.prepare(call);
+      const no = (this.stopsPlan(p) && `${p.text} needs its own approval.`) || (await allow(p));
+      if (no) throw new Error(no);
+      return p.run(signal, { between: true });
+    };
+    /** The window that came since, once it is there. */
+    const fresh = async (old: readonly RunningWindow[], ms: number) => {
+      for (const until = Date.now() + ms; ; ) {
+        const now = (await windows()).find((w) => !old.some((o) => o.id === w.id));
+        if (now || Date.now() >= until || (await exists(file))) return now;
+        await waitForControl(100, signal);
+      }
+    };
+    let before = await windows();
+    await send({ tool: 'system_ui_keys', app: name, keys: step.keys ?? (PICTURE_FILE.test(file) ? 'cmd+shift+e' : 'cmd+shift+s'), effect: 'reversible' });
+    let dialog = await fresh(before, NAMED_MS);
+    if (!dialog) return { stop: `No dialog to save a file came in ${app.name}: open it another way, then type the whole path in it.` };
+    await send({ tool: 'system_ui_keys', app: name, keys: 'cmd+a', effect: 'reversible' });
+    await send({ tool: 'system_ui_type', app: name, text: file, effect: 'reversible' });
+    for (let turn = 0; dialog && turn < 3; turn++) {
+      before = await windows();
+      await send({ tool: 'system_ui_keys', app: dialog.pid === app.pid ? name : dialog.app, keys: 'return', effect: 'reversible' });
+      dialog = await fresh(before, 2500);
+    }
+    for (const until = Date.now() + FILE_MS; Date.now() < until && !(await stat(file).catch(() => undefined))?.size; ) await waitForControl(100, signal);
+    const size = (await stat(file).catch(() => undefined))?.size;
+    return size ? { saved: `Saved as ${quote(file, 200)}: the file is there now, ${size} bytes.` } : { stop: `${quote(file, 200)} is not there yet: see what ${app.name} shows, and do not say that it is saved.` };
   }
 
   /**
