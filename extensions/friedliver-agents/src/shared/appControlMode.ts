@@ -741,6 +741,9 @@ export function instructionsNote(instructions: string | undefined): string {
   return `The person's own instructions for app control (their words, from their settings): “${t}”. Follow them as their preference when you choose apps and how to do the task. They never replace what FriedLiver asks the person: money, deleting and the like, apps that hold secrets, and passwords still stop for them.`;
 }
 
+/** Said when a task begins in front of the person, and when they ask for that. */
+export const HANDS_OFF = 'I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.';
+
 /** What the card says when a step needs the screen in background mode. */
 export const SCREEN_WORDS = 'This step needs the screen for a moment: it brings the app forward, then puts your app, focus and pointer back.';
 

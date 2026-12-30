@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCall, pointerHere, type SystemCall } from '../src/bridge/protocol';
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import { windowWords } from '../src/host/system';
-import { asksLess, instantCall, instantSaid, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
+import { asksLess, instantCall, instantSaid, matchInstant, matchModeChange, modeWithin, refused, type ModeChange } from '../src/shared/instant';
 import { parseKeys } from '../src/shared/system';
 import { DEFAULT_VOICE_TIMING, parseVoiceMessage, type VoiceOut } from '../src/shared/voice';
 
@@ -515,6 +515,15 @@ describe('changing the mode by voice', () => {
     expect(matchModeChange('stop showing me')).toEqual({ kind: 'showMeHow', on: false });
   });
 
+  it('knows the ways to ask for the front or the background in the middle of a task', () => {
+    for (const t of ['switch to the background', 'Go back to the background, please.', 'work in the bg', 'in bg', 'background', 'give me my screen back', 'I need my mouse', 'continue in the background']) expect(matchModeChange(t), t).toEqual({ kind: 'whileIWork', to: 'background' });
+    for (const t of ['come to the front', 'switch back to the foreground', 'let me watch', 'let me see you work', 'do it where I can see it', 'use my screen', 'work in front of me now']) expect(matchModeChange(t), t).toEqual({ kind: 'whileIWork', to: 'pause' });
+    for (const t of ['put the logo in the background', 'make the background blue', 'switch to the front page', 'go to the front desk notes', 'let me see the budget', 'I need my computer science notes']) expect(matchModeChange(t), t).toBeNull();
+    expect(modeWithin('Open my budget in front of me.')).toEqual({ kind: 'whileIWork', to: 'pause' });
+    expect(modeWithin('Sort the invoices in the background while I write')).toEqual({ kind: 'whileIWork', to: 'background' });
+    for (const t of ['put the logo in the background', 'play music in the background', 'the car in front of me is red']) expect(modeWithin(t), t).toBeNull();
+  });
+
   it('knows hands-free: one Allow for everything said', () => {
     for (const t of ['Allow always.', 'always allow', 'allow everything', 'Turn on hands-free.', 'hands free mode please', 'go hands free', 'Stop asking me.', 'no more asking', "don't ask me every time", 'do not ask me again']) {
       expect(matchModeChange(t), t).toEqual({ kind: 'handsFree' });
@@ -536,6 +545,18 @@ describe('changing the mode by voice', () => {
     for (const c of [{ kind: 'appControl', to: 'careful' }, { kind: 'whileIWork', to: 'pause' }, { kind: 'whileIWork', to: 'background' }, { kind: 'showMeHow', on: true }, { kind: 'showMeHow', on: false }] as const) {
       expect(asksLess(c), JSON.stringify(c)).toBe(false);
     }
+  });
+
+  it('a request that says how it is to be done changes that first, and goes to the agent whole', async () => {
+    const { core, calls } = fakeCore(async () => 'x');
+    const changes: ModeChange[] = [];
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {}, mode: async (c) => (changes.push(c), 'In front.') });
+    await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'sort my invoices in front of me' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Sort my invoices in front of me.' });
+    await run.idle();
+    run.dispose();
+    expect(changes).toEqual([{ kind: 'whileIWork', to: 'pause' }]);
+    expect(calls).toEqual(['create "Sort my invoices in front of me."', 'send chat-1 Sort my invoices in front of me.']);
   });
 
   it('goes to the editor, never to the agent, and what the editor says comes back', async () => {

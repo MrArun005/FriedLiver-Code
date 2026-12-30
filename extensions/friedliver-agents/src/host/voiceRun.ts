@@ -6,7 +6,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { matchQuick, quickRun, type QuickTask } from './quickTask';
 import { withDone } from './watchRun';
 import { JOBS_MAX, jobKey, matchJob, takeOver, type JobCommand, type JobStep, type SavedJob } from '../shared/savedJobs';
-import { instantCall, instantSaid, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
+import { instantCall, instantSaid, matchInstant, matchModeChange, modeWithin, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
@@ -280,6 +280,13 @@ export class VoiceRun {
           this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
         });
       return true;
+    }
+    // "Open my budget in front of me": the way of working changes first, and the request goes on as any other.
+    const how = this.deps.mode && message.type === 'final' ? modeWithin(message.text) : null;
+    if (how) {
+      this.work = this.work
+        .then(async () => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: await this.deps.mode!(how) }))
+        .catch((err: unknown) => this.deps.error?.(err));
     }
     if (!this.deps.core.bridgeCall) return false;
     const jobs = this.deps.jobs;

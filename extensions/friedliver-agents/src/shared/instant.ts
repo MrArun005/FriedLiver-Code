@@ -356,6 +356,21 @@ export const asksLess = (change: ModeChange): boolean => (change.kind === 'appCo
 
 const DOING = '(?:(?:do|run|work on|carry on with) (?:it|this|that|them)|work|carry on|keep going)';
 
+const MOVE = '(?:(?:switch|go|move|come|change|take it|bring it|continue|get)(?: back)?(?: over)?)';
+const IN_FRONT = new RegExp(`^(?:${DOING} |${MOVE} )?(?:back )?(?:in|to|into) (?:the )?(?:front|foreground)(?: of me)?(?: mode)?$|^(?:${DOING} )?in front of me$|^(?:use|take) (?:the|my) screen$|^let me (?:see|watch)(?: you)?(?: (?:work|do (?:it|this|that)))?$|^(?:${DOING} )?where i can (?:see|watch)(?: (?:it|you))?$`);
+const IN_BACKGROUND = new RegExp(`^(?:${DOING} |${MOVE} )?(?:back )?(?:(?:in|to|into) )?(?:the )?(?:background|bg)(?: mode)?$|^(?:give me (?:back )?|i need )my (?:screen|mouse|computer|keyboard)(?: back)?$`);
+
+/**
+ * How a request asks to be done, besides what it asks for ("open my budget in front of me", "sort the mail in the
+ * background while I write"): the request still goes to the agent. Only words that can mean nothing else ("put the logo
+ * in the background" does not).
+ */
+export function modeWithin(text: string): Extract<ModeChange, { kind: 'whileIWork' }> | null {
+  const said = words(text);
+  if (/\b(?:in front of me|where i can (?:see|watch)(?: (?:it|you))?)$/.test(said)) return { kind: 'whileIWork', to: 'pause' };
+  return /\bin the background (?:while|so) i\b/.test(said) ? { kind: 'whileIWork', to: 'background' } : null;
+}
+
 /** The mode change these words are, or null for anything else ("do it in front of the file" is a request). */
 export function matchModeChange(text: string): ModeChange | null {
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim().replace(/^(?:i want you to|i'd like you to|you can|you should) /, '');
@@ -364,8 +379,8 @@ export function matchModeChange(text: string): ModeChange | null {
   // "Allow always", "stop asking me": the owner (2026-12-18) wanted one Allow for everything said, not one per step.
   if (/^(?:(?:use|switch to|go to|turn on|go|go into|put it in|change to) )?hands[ -]?free(?: mode)?$|^(?:just )?(?:always allow|allow always|allow (?:it )?(?:all|everything)(?: always)?)$|^(?:stop|no more) asking(?: me)?(?: (?:every|each) (?:time|step))?$|^(?:don't|do not) ask (?:me )?(?:again|every time|each time|at (?:every|each) step)$/.test(said)) return { kind: 'handsFree' };
   if (/^(?:be careful|(?:(?:use|switch to|go to|turn on|go into|back to|change to) )?(?:the )?careful mode|ask (?:me )?(?:first|before (?:each|every) step|before you do anything))$/.test(said)) return { kind: 'appControl', to: 'careful' };
-  if (new RegExp(`^(?:${DOING} )?in (?:the )?(?:front|foreground)(?: of me)?$|^(?:${DOING} )?in front of me$|^(?:use|take) the screen$`).test(said)) return { kind: 'whileIWork', to: 'pause' };
-  if (new RegExp(`^(?:${DOING} )?in the background$|^background(?: mode)?$`).test(said)) return { kind: 'whileIWork', to: 'background' };
+  if (IN_FRONT.test(said)) return { kind: 'whileIWork', to: 'pause' };
+  if (IN_BACKGROUND.test(said)) return { kind: 'whileIWork', to: 'background' };
   if (/^(?:i (?:just )?want to see (?:it|how)(?: on (?:the|my) screen)?|(?:just )?show me(?: how| on (?:the|my) screen)?|show me how(?: to do it)?|teach me(?: how)?|(?:turn on |use )?(?:show me how|teach) mode)$/.test(said)) return { kind: 'showMeHow', on: true };
   if (/^(?:stop showing me|you do it|do it (?:yourself|for me)|stop teaching(?: me)?|(?:turn off |no more )?(?:show me how|teach) mode(?: off)?)$/.test(said)) return { kind: 'showMeHow', on: false };
   return null;

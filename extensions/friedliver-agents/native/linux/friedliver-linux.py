@@ -91,7 +91,25 @@ def end(code):
     os._exit(code)
 
 
+# In the background (FL_UI_RESTORE): the window and the pointer the person had before the app was brought forward.
+THEIRS = {}
+
+
+def give_back():
+    """The person's window in front and their pointer where it was, unless they went to another app meanwhile."""
+    was = dict(THEIRS)
+    THEIRS.clear()
+    if was and focused_pid() == was['pid'] and geometry(was['window']):
+        if len(was['at']) == 2:
+            x('xdotool', 'mousemove', *was['at'])
+        x('xdotool', 'windowactivate', '--sync', str(was['window']), timeout=2)
+
+
 def finish(obj):
+    try:
+        give_back()
+    except Exception:  # noqa: BLE001 (the answer matters more)
+        pass
     if _XLIB:
         try:
             _XLIB.unbind()
@@ -1082,6 +1100,10 @@ def bring_to_front(pid, w):
 
     if there():
         return True
+    if ENV.get('FL_UI_RESTORE') and not THEIRS:
+        front = active_window()
+        if front and window_pid(front) != pid:
+            THEIRS.update(window=front, pid=pid, at=re.findall(r'\b[xy]:(\d+)', x('xdotool', 'getmouselocation').stdout)[:2])
     x('xdotool', 'windowactivate', '--sync', str(w), timeout=4)
     return wait_until(there)
 

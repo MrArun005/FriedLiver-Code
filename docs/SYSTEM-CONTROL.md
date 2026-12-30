@@ -538,7 +538,7 @@ and `task_checkpoint`; the other FriedLiver tools are not offered and are refuse
 and web requests are refused (docs/VOICE.md, "Maya uses the computer like you", says what each agent gets). Each of
 its steps runs through `SystemControl.asAPerson`, for that chat only, without changing anyone's settings:
 
-- **In front**, as in "pause" whatever `friedliver.system.whileIWork` says: the app is brought forward, nothing is put
+- **In front** (until you ask for the background), as in "pause" whatever `friedliver.system.whileIWork` says: the app is brought forward, nothing is put
   back behind your work, the FriedLiver pointer is drawn as in "pause", the agent is told it works in the foreground,
   and a step that needs the screen is not held for "When I'm idle". Your own mouse or keys pause it, and Esc twice
   stops it, while its steps run and for a minute after its last one (the input watcher's own minute). Another chat's
@@ -607,6 +607,15 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   safe point (typing between characters) and the agent is told "the person took over". Esc twice within 600 ms
   stops it. Input FriedLiver sends itself carries a mark and is not counted. The agent is told it acts in the
   foreground and that the person may take over.
+- **Switching in the middle of a task**: "in front of me" or "in the background", said to Maya or typed in the chat, holds
+  at once for what is under way and what comes after, until you say otherwise (`SystemControl.switchTo`). The step that
+  runs ends as it began. *To the background*: your mouse and keys no longer pause it, a pause you had just caused is
+  over, your window comes back to the front unless you went to another one yourself (not on Windows yet), and the rest
+  of a plan waits for you to be idle before keys, typing or clicks. *To the front*: you are asked to leave the mouse and
+  keyboard alone, and a step or card that waited only for your screen goes on. A Stop stays a stop. On Linux each background step that needs the keyboard or mouse gives your window and pointer back when it ends. "Open my budget in
+  front of me" sets it and does it.
+- **Hands off, please**: when a task starts to work in front of you, Maya asks you once to leave the mouse and keyboard
+  alone (again after 5 minutes without such work, or after the background).
 - **Then it resumes by itself** (`friedliver.system.autoResume`: "auto", the default; Skydive parity): once your
   mouse and keys have been quiet for `friedliver.system.resumeAfterSeconds` (2 s; 1 to 30), the run goes on. The
   overlay shows a pill above Stop: "Paused · resumes when you stop" while you work, then "Resuming…" for 0.8 s (any

@@ -1617,6 +1617,16 @@ export class AgentCore {
     this.dispatch({ t: 'closed', chatId });
   }
 
+  /** The person said "in front of me": cards that waited only for their screen are answered by that. */
+  screenGiven(): void {
+    this.requests.screenGiven();
+  }
+
+  /** A line of FriedLiver's own in a chat. */
+  say(chatId: string, text: string): void {
+    if (this.chat(chatId)) this.items(chatId, [{ kind: 'notice', text, tone: 'info' }]);
+  }
+
   /** The user's answer to an agent's request to reach another agent or chat. */
   /** `clicked`: by the person on the card or its notification here, not from a phone or by anything else. */
   answerBridge(requestId: string, answer: BridgeAnswer, clicked = false): void {

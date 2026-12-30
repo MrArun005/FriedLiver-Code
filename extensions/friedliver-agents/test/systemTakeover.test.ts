@@ -541,6 +541,7 @@ function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.', over: 
       settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: over.mode ?? 'pause', autoResume: { mode: 'auto', quietMs: QUIET }, secondCheck: 'rules', tools }),
       prepare: (call) => (prepared.push(Date.now()), sys.prepare(call)),
       asAPerson: (run) => sys.asAPerson(run),
+      personMode: () => sys.personMode(),
       paused: () => sys.paused(),
       resume: () => sys.resume(),
       resumesByItself: () => sys.resumesByItself(),
@@ -620,6 +621,20 @@ describe('auto-resume through the approvals', () => {
     await expect(running).rejects.toThrow(CUT_OFF_WORDS);
   });
 
+  it('a step nobody was asked about is weighed again when its app goes by another name just then, and done', async () => {
+    const c = control({ mode: 'pause' });
+    const b = bridgeOver(c.sys);
+    const prepare = c.sys.prepare.bind(c.sys);
+    let n = 0;
+    c.sys.prepare = async (call) => {
+      const p = await prepare(call);
+      return ++n === 1 ? Object.assign(p, { target: 'app:Notes (old name)', again: undefined }) : p;
+    };
+    await expect(b.requests.call(b.chat.id, act, signal)).resolves.toMatch(/Done:/);
+    expect(c.runs.filter((e) => e.args[0] === 'act')).toHaveLength(1);
+    expect(b.cards().filter((i) => i.state === 'awaiting')).toEqual([]);
+  });
+
   it('kept paused: the waiting step becomes a card the person answers', async () => {
     const p = fakePointer();
     const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: 10_000 }, pointer: p.pointer });
@@ -655,6 +670,101 @@ describe('a chat voice started like a person: in front, whatever the person\'s s
     // Right after it worked in front, the person's own mouse pauses app control, as in "pause".
     c.input('input');
     expect(c.sys.paused()).toMatch(/took over/);
+  });
+
+  it('goes to the background in the middle of a task when asked, and back: a pause they caused is over, their input is theirs', async () => {
+    const c = control({ mode: 'background', resume: { mode: 'auto', quietMs: 10_000 } });
+    const step = () => c.sys.asAPerson(async () => (await c.sys.prepare(act)).run(signal));
+    await step();
+    c.input('input');
+    expect(c.sys.paused()).toMatch(/took over/);
+    const waited = c.sys.resumed(signal);
+    c.sys.switchTo('background');
+    await expect(waited).resolves.toBe(true);
+    expect(c.sys.paused()).toBeUndefined();
+    await step();
+    expect(c.runs.filter((e) => e.args[0] === 'act').at(-1)!.env).toEqual({ FL_UI_RESTORE: '1', FL_UI_BACKGROUND: '1' });
+    c.input('input');
+    expect(c.sys.paused()).toBeUndefined();
+    c.sys.switchTo('pause');
+    await step();
+    expect(c.runs.filter((e) => e.args[0] === 'act').at(-1)!.env).toBeUndefined();
+    c.input('input');
+    expect(c.sys.paused()).toMatch(/took over/);
+  });
+
+  it('a stop stays a stop when the way of working changes', async () => {
+    const c = control({ mode: 'background' });
+    await c.sys.asAPerson(async () => (await c.sys.prepare(act)).run(signal));
+    c.sys.stop();
+    c.sys.switchTo('background');
+    expect(c.sys.paused()).toMatch(/Stopped by the person/);
+  });
+
+  it('a step waiting for them to be idle goes once they say "in front of me"', async () => {
+    const c = control({ mode: 'background' });
+    c.sys.switchTo('background');
+    const t = setInterval(() => c.input('input'), 20);
+    const waiting = c.sys.asAPerson(() => c.sys.idle(signal, 60_000));
+    await wait(60);
+    c.sys.switchTo('pause');
+    await expect(waiting).resolves.toBeUndefined();
+    clearInterval(t);
+  });
+
+  it('a card that waits only for their screen is answered by "in front of me"; one that asks more is not', async () => {
+    const keys = { tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+b' } as const;
+    const c = control({ mode: 'background' });
+    const b = bridgeOver(c.sys, 'Make it bold in Notes.', { mode: 'background' });
+    const running = b.requests.call(b.chat.id, keys, signal);
+    for (let i = 0; i < 50 && !b.cards().some((x) => x.state === 'awaiting'); i++) await wait(10);
+    expect(b.cards().at(-1)).toMatchObject({ state: 'awaiting', screen: true });
+    b.requests.screenGiven();
+    await expect(running).resolves.toMatch(/sent|Pressed|Done|Not confirmed/i);
+    c.sys.stop();
+    const stopped = b.requests.call(b.chat.id, keys, signal);
+    stopped.catch(() => {});
+    for (let i = 0; i < 50 && !b.cards().some((x) => x.state === 'awaiting'); i++) await wait(10);
+    b.requests.screenGiven();
+    await wait(20);
+    expect(b.cards().at(-1)!.state).toBe('awaiting');
+    b.requests.answer(b.cards().at(-1)!.requestId, 'deny');
+    await expect(stopped).rejects.toThrow();
+  });
+
+  it('asks for hands off once for a stretch of work, and again after a while in the background', () => {
+    const c = control({ mode: 'background' });
+    expect([c.sys.handsOff(), c.sys.handsOff()]).toEqual([true, false]);
+    c.sys.switchTo('background');
+    expect(c.sys.handsOff()).toBe(true);
+    c.sys.switchTo('pause');
+    expect(c.sys.handsOff(), 'just said, with the switch').toBe(false);
+  });
+
+  it('gives the person\'s window back when they ask for the background, unless they went to another one', async () => {
+    for (const [now, back] of [[2, true], [3, false]] as const) {
+      let front = 1;
+      const ran: Exec[] = [];
+      const apps = [{ name: 'Mail', pid: 11 }, { name: 'Sheet', pid: 12 }, { name: 'Chat', pid: 13 }];
+      const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9', PATH: '/usr/bin' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: HELPER, screenHelper: '/a/screen', uiSettleMs: 0, whileIWork: () => 'background', watchInput: () => () => {}, run: async (e) => {
+        ran.push(e);
+        const windows = [front, 1, 2, 3].filter((n, i, a) => a.indexOf(n) === i).map((n) => ({ id: n, app: apps[n - 1].name, pid: 10 + n, title: `w${n}` }));
+        return { code: 0, stderr: '', stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps, windows } : { trusted: true, ok: true, title: 'w2', window: '2', nodes: [{ id: '0', role: 'button', name: 'Save' }] })}\n` };
+      } });
+      await sys.asAPerson(async () => (await sys.prepare({ tool: 'system_ui_read', app: 'Sheet' })).run(signal));
+      front = now;
+      sys.switchTo('background');
+      await wait(30);
+      expect(ran.filter((e) => e.args[0] === 'focus').map((e) => e.args), `window ${now} in front`).toEqual(back ? [['focus', '11', '1']] : []);
+      // Called to the front once more, from the window they work in by then, and sent back again.
+      front = 3;
+      sys.switchTo('pause');
+      await sys.asAPerson(async () => (await sys.prepare({ tool: 'system_ui_act', app: 'Sheet', id: '0', action: 'press' })).run(signal));
+      front = 2;
+      sys.switchTo('background');
+      await wait(30);
+      expect(ran.filter((e) => e.args[0] === 'focus').at(-1)?.args).toEqual(['focus', '13', '3']);
+    }
   });
 
   it('opens a web page in the person\'s own browser, not FriedLiver\'s, where app control can read it', async () => {

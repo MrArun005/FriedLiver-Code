@@ -3511,6 +3511,13 @@ function waitForControl(ms: number, signal: AbortSignal, reason = () => signal.r
   });
 }
 
+/** The mouse and keyboard are asked for again after this long without work in front. */
+const HANDS_OFF_AGAIN_MS = 5 * 60_000;
+/** How long a running step may take before the person's window is given back all the same. */
+const GIVE_BACK_MS = 3000;
+/** The steps of a plan that need the real mouse or keyboard. */
+const AT_THE_SCREEN = new Set<PlanStep['do']>(['keys', 'type', 'click', 'double_click', 'drag']);
+
 export class SystemControl {
   readonly platform: Platform | null;
   private readonly send: Runner;
@@ -3659,6 +3666,14 @@ export class SystemControl {
   /** When a step as a person last ran: the person's mouse and keys pause app control for a minute after it, as in "pause". */
   private personAt = Number.NEGATIVE_INFINITY;
   private personSteps = 0;
+  /** The person said "in the background" (switchTo): chats that work like a person stay back too, until they say "in front". */
+  private stayBack = false;
+  /** The window that was in front before FriedLiver began to work in front: the person's, given back when they ask for their screen. */
+  private theirs?: { id: number; pid: number };
+  /** That window being looked up, after "in front of me". */
+  private noting?: Promise<void>;
+  /** When the person was last asked to leave the mouse and keyboard alone, or worked in front after it. */
+  private handsOffAt = Number.NEGATIVE_INFINITY;
 
   /**
    * Stops app control at once: what is running in an app is cut off at its next safe point (a helper is stopped
@@ -3695,8 +3710,63 @@ export class SystemControl {
    * Inside a step run as a person would (asAPerson), "pause" whatever the setting says.
    */
   workMode(): WorkMode | undefined {
-    if (this.asPerson()) return 'pause';
-    return this.deps.whileIWork?.();
+    const set = this.deps.whileIWork?.();
+    if (this.asPerson()) return this.personMode();
+    return set;
+  }
+
+  /** How a chat that works like a person works now: in front, unless the person asked for the background. */
+  personMode(): WorkMode {
+    return this.stayBack && this.deps.whileIWork?.() !== 'pause' ? 'background' : 'pause';
+  }
+
+  /**
+   * "In front of me" or "in the background", said while a task may be under way (call it once whileIWork is saved). The
+   * task goes on where it is: the step that runs ends as it began, and the next one works the new way.
+   * - To the background: the person's mouse and keys no longer pause it, a pause they had just caused is over, and their
+   *   window comes back to the front, unless they went to another one themselves.
+   * - To the front: a step waiting for them to be idle goes now.
+   */
+  switchTo(mode: WorkMode): void {
+    this.stayBack = mode === 'background';
+    this.handsOffAt = mode === 'pause' ? Date.now() : Number.NEGATIVE_INFINITY;
+    if (mode === 'pause') {
+      // Which window is theirs, before the next step brings its app forward (guarded waits for this).
+      this.theirs = undefined;
+      this.noting = this.person.run(true, () => this.running(AbortSignal.timeout(3000))).then(() => {}, () => {});
+      return;
+    }
+    this.personAt = Number.NEGATIVE_INFINITY;
+    if (this.resumesByItself()) {
+      this.halted = undefined;
+      this.haltKind = undefined;
+      this.endResume(true);
+      this.deps.onResume?.('Resumed in the background, as the person asked.');
+    }
+    void this.giveBack().catch(() => {});
+  }
+
+  /** The window the person had in front comes back, once the step that runs has ended. Not on Windows, whose list does not say which is in front. */
+  private async giveBack(): Promise<void> {
+    const was = this.theirs;
+    this.theirs = undefined;
+    if (!was || this.platform === 'win') return;
+    const signal = new AbortController().signal;
+    for (const until = Date.now() + GIVE_BACK_MS; this.acting > 0 && Date.now() < until; ) await new Promise((r) => setTimeout(r, 50));
+    const { apps, windows } = await this.running(signal);
+    const front = windows[0];
+    // Only from a window FriedLiver worked in: any other in front is where the person went.
+    if (!this.stayBack || !front || front.id === was.id || ![...this.lastPid.values()].includes(front.pid) || !windows.some((w) => w.id === was.id && w.pid === was.pid)) return;
+    if (this.platform === 'linux') return void (await this.ui({ file: this.deps.uiHelper!, args: ['focus', String(was.pid), String(was.id)] }, signal));
+    const app = apps.find((a) => a.pid === was.pid);
+    if (app?.path) await this.checked({ file: MAC_BIN.open, args: ['-a', app.path] }, signal);
+  }
+
+  /** A task is about to act in front: whether to ask the person to leave the mouse and keyboard alone (once for a stretch of work). */
+  handsOff(): boolean {
+    const ask = Date.now() - this.handsOffAt > HANDS_OFF_AGAIN_MS;
+    this.handsOffAt = Date.now();
+    return ask;
   }
 
   /** Whether the code running now is a step run as a person would (asAPerson). */
@@ -3730,7 +3800,7 @@ export class SystemControl {
    */
   private pausesForPerson(): boolean {
     if (this.deps.whileIWork?.() === 'pause') return true;
-    return this.personSteps > 0 || Date.now() - this.personAt < 60_000;
+    return !this.stayBack && (this.personSteps > 0 || Date.now() - this.personAt < 60_000);
   }
 
   /** friedliver.system.autoResume, when the host gives it; without it, a take-over waits for the person ("ask"). */
@@ -3755,9 +3825,12 @@ export class SystemControl {
       const w = this.watching;
       return idleLeft({ now, ms, lastInput: this.lastInput, watchedSince: w?.since ?? now, ...(w?.ready !== undefined ? { readyAt: w.ready } : {}) });
     };
+    const back = this.workMode() === 'background';
     this.waitingIdle++;
     try {
       for (let wait = left(); wait > 0; wait = left()) {
+        // "In front of me", said meanwhile: that is the go-ahead.
+        if (back && this.workMode() === 'pause') return;
         if (signal.aborted) throw new Error('The agent stopped waiting.');
         if (this.unwatchable) throw new Error("FriedLiver can't tell when you are idle here. Choose “Go now” instead.");
         // No later than the moment it is due (it was a fixed 250 ms step, up to 250 ms late).
@@ -3878,6 +3951,7 @@ export class SystemControl {
     if (this.halted) throw new Error(`${this.halted} Nothing was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`);
     // Only in "pause" do the person's own mouse and keys stop an agent; in the background they are the person's.
     if (this.workMode() === 'pause') this.watchInput();
+    if (this.noting) this.noting = void (await this.noting);
     const stopper = this.stopper.signal;
     this.acting++;
     // Known of the window until the next step in any app.
@@ -3963,6 +4037,7 @@ export class SystemControl {
     w.idle = setTimeout(() => {
       if (this.watching !== w || this.acting > 0 || this.waitingIdle > 0 || this.resuming) return;
       this.watching = undefined;
+      this.theirs = undefined;
       w.stop();
     }, 60_000);
     w.idle.unref?.();
@@ -7505,6 +7580,8 @@ export class SystemControl {
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
     const value = await this.readRunning(signal);
     this.lastRunning = { at: Date.now(), value };
+    // Before it works in front: whose window is there (switchTo gives it back).
+    if (!this.theirs && value.windows[0] && this.workMode() === 'pause' && ![...this.lastPid.values()].includes(value.windows[0].pid)) this.theirs = { id: value.windows[0].id, pid: value.windows[0].pid };
     return value;
   }
 
@@ -7964,6 +8041,8 @@ export class SystemControl {
         this.authority.allow(now, 'plan');
         return '';
       };
+      /** Begun in front: the person may ask for the background on the way (switchTo). */
+      const inFront = this.workMode() === 'pause';
       /** The window the plan was made for closed while a step was checked (Save, in a Save box). */
       const at: { closed?: true } = {};
       for (let i = 0; i < call.steps.length; i++) {
@@ -8024,6 +8103,8 @@ export class SystemControl {
           if (missed) return `${stop(at.closed && missed.startsWith('the window it was in closed') ? missed : `waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await windowNow()}`;
           continue;
         }
+        // Their screen since: a step that needs the mouse or keyboard waits until they pause.
+        if (inFront && AT_THE_SCREEN.has(step.do) && this.workMode() === 'background') await this.idle(signal);
         // Named by what it is: the only one that fits, in the window as it is now. From here on it goes by its id, and is
         // weighed as if it were asked for alone.
         const byName = 'on' in step && !!step.on && !step.id;

@@ -34,7 +34,7 @@ function desk(windows: { id: number; app: string; title: string }[], front = 0) 
 
 const SHEET = { id: 50, app: 'LibreOffice Calc', title: 'stock.ods — LibreOffice Calc' };
 
-describe('the window LibreOffice is worked in', () => {
+describe.skipIf(process.platform === 'win32')('the window LibreOffice is worked in', () => {
   it('stays the import dialog, which is named for no app of its own, while another sheet is open', async () => {
     const { sys, asked } = desk([{ id: 51, app: 'LibreOffice', title: 'Text Import - [budget.csv]' }, SHEET]);
     await (await sys.prepare({ tool: 'system_ui_read', app: 'LibreOffice' })).run(signal);

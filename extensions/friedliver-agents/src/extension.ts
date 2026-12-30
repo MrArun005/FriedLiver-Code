@@ -43,7 +43,7 @@ import { draftFrom, homePath, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { HANDS_FREE_CONFIRM, handsFreeDetail, isUiTool } from './shared/system';
-import type { ModeChange } from './shared/instant';
+import { matchModeChange, type ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { MayaSession, assistantControl } from './host/mayaSession';
 import { ProjectRun, chatGPTLogin } from './host/projectRun';
@@ -58,7 +58,7 @@ import type { CrewMember } from './shared/workforce';
 import { SystemControl, sweepWindowShots, systemPlatform, systemSettings } from './host/system';
 import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
 import { cleanCardStyle } from './shared/cardStyle';
-import { cleanInstructions, INSTRUCTIONS_MAX } from './shared/appControlMode';
+import { HANDS_OFF, cleanInstructions, INSTRUCTIONS_MAX } from './shared/appControlMode';
 import { feedbackUrl, fromHistory } from './shared/feedback';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
@@ -478,6 +478,12 @@ export class Controller {
         paused: () => system.paused(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
+        personMode: () => system.personMode(),
+        inFront: () => {
+          if (!system.handsOff()) return;
+          this.voiceLink?.reply({ type: 'said', agent: 'Maya', text: HANDS_OFF });
+          void vscode.window.setStatusBarMessage(`$(device-desktop) ${HANDS_OFF}`, 10_000);
+        },
         onFullAuto: (run, still) => system.onFullAuto(run, still),
         hide: (text) => system.hide(text),
         idle: (signal) => system.idle(signal),
@@ -1247,6 +1253,12 @@ export class Controller {
         case 'send': {
           const extra = m.refs && (await this.editor?.referencesFor(m.chatId, m.refs));
           if (!extra && !m.text.trim() && !m.images.length) return;
+          // "In the background", "in front of me", typed while it works: done at once, never queued for the agent.
+          const how = !extra && !m.images.length && this.appControlOn() ? matchModeChange(m.text) : null;
+          if (how?.kind === 'whileIWork') {
+            await this.applyVoiceMode(how).then((said) => this.core.say(m.chatId, said), (err: unknown) => this.error(err));
+            return;
+          }
           void this.core.send(m.chatId, m.text, m.images, extra || undefined).catch((err: unknown) => this.error(err));
           return;
         }
@@ -3048,7 +3060,10 @@ export class Controller {
     }
     if (change.kind === 'whileIWork') {
       await set('whileIWork', change.to);
-      return change.to === 'pause' ? 'Working in front: I use the screen while I work, and you can take over any time.' : 'Working in the background: steps that need your mouse and keys wait until you pause.';
+      // What is under way goes over too, at its next step (SystemControl.switchTo).
+      this.systemControl?.switchTo(change.to);
+      if (change.to === 'pause') this.core.screenGiven();
+      return change.to === 'pause' ? HANDS_OFF : 'Back to the background: your screen is yours. When I need the mouse or keyboard, I wait until you pause.';
     }
     await set('showMeHow', change.on);
     return change.on ? 'Show me how is on: I point at each step on the screen, and you do it.' : 'Show me how is off: I do the steps myself again.';

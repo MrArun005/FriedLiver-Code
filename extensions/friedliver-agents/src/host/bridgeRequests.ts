@@ -70,6 +70,13 @@ export const ANSWER_YOURSELF =
 export const WENT_ON =
   '(FriedLiver: the agent that asked you went on by itself while you waited. Look at how things are now, repeat nothing it did, and finish soon.)';
 /** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
+/** A step that would act on something else than it was weighed for, thrown before it does anything. `nameOnly`: the same step, with nobody asked, in an app that goes by another name now. */
+class StepChanged extends Error {
+  constructor(readonly nameOnly: boolean) {
+    super('What this would act on changed after the user approved it. Ask again.');
+  }
+}
+
 export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
 /** What the tools need from the core. */
@@ -155,6 +162,10 @@ export interface SystemHost {
    * way and web pages in their own browser. For a chat voice started like a person (shared/likeAPerson.ts).
    */
   asAPerson?<T>(run: () => Promise<T>): Promise<T>;
+  /** How such a chat works now: in front, or in the background once the person asked for that (SystemControl.switchTo). */
+  personMode?(): WorkMode;
+  /** A task is about to act in front: the person is asked, once for a stretch of it, to leave the mouse and keyboard alone. */
+  inFront?(): void;
   /** After the person took over in "pause": whether app control resumes by itself once they are quiet (friedliver.system.autoResume). */
   resumesByItself?(): boolean;
   /** Waits for that: true once it resumed, false when it will not (kept paused, stopped, or the agent gave up). */
@@ -927,7 +938,17 @@ export class BridgeRequests {
     try {
       // A chat voice started like a person: the whole step (prepared, asked, run) as a person would, in front.
       const sys = this.host.system;
-      const plain = () => this.systemCall(id, caller, call, signal, info);
+      // Only the app's name is another now: weighed again as it is, and asked for if it asks now (a browser is named
+      // otherwise while its file dialog is in front; sky-107, 2026-12-30).
+      const plain = async () => {
+        for (let tries = 0; ; tries++) {
+          try {
+            return await this.systemCall(id, caller, call, signal, info);
+          } catch (err) {
+            if (!(err instanceof StepChanged) || !err.nameOnly || tries >= 2 || signal.aborted) throw err;
+          }
+        }
+      };
       // Full auto: what a step is, is told by FriedLiver itself; what went out with nobody asked is told in the chat.
       const step = () =>
         caller && this.onFullAuto(caller) && sys?.onFullAuto
@@ -997,8 +1018,8 @@ export class BridgeRequests {
       // Opening a page and searching on it also clicks and types.
       const off = searches ? (['system_ui_point', 'system_ui_type'] as const).find((t) => !s.tools[t]) : undefined;
       if (off) throw new Error(`The user turned off ${off} in FriedLiver's settings.`);
-      // Like a person: in front ("pause") for this chat only; the person's own setting stays as it is.
-      return caller?.likeAPerson ? { ...s, whileIWork: 'pause' as const } : s;
+      // Like a person: in front ("pause"), unless they asked for the background, for this chat only; the person's own setting stays as it is.
+      return caller?.likeAPerson ? { ...s, whileIWork: sys.personMode?.() ?? ('pause' as const) } : s;
     };
     const settings = on();
     // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.
@@ -1137,7 +1158,8 @@ export class BridgeRequests {
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
       };
       markTool(call, 'approval');
-      const answer = await this.approve(caller, item, auto, signal, grant, false, allowKey);
+      if (screen && !why?.replace(SCREEN_WORDS, '').trim() && !auto && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk) && mode === 'doit') this.forScreen.add(item.requestId);
+      const answer = await this.approve(caller, item, auto, signal, grant, false, allowKey).finally(() => this.forScreen.delete(item.requestId));
       markTool(call, 'answered');
       // That very card, and no other reason on it.
       if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
@@ -1167,6 +1189,7 @@ export class BridgeRequests {
     prepared.authorize?.(wanted ? 'asked' : kind === 'none' ? 'full-auto' : auto ? 'standing' : 'person');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
+    if (caller?.busy && settings.whileIWork === 'pause' && ((isUiTool(call.tool) && call.tool !== 'system_ui_read') || call.tool === 'system_open')) sys.inFront?.();
     let idled = false;
     if (idleFirst && sys.idle) {
       const chatId = caller?.id ?? id;
@@ -1233,7 +1256,7 @@ export class BridgeRequests {
     // checks it again once its app is in front (RunHooks.approved).
     const loose = waited || (answered && !!now.unfocused);
     const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
-    if (now.target !== prepared.target || !same || now.risk !== prepared.risk || now.kind !== prepared.kind) throw new Error('What this would act on changed after the user approved it. Ask again.');
+    if (now.target !== prepared.target || !same || now.risk !== prepared.risk || now.kind !== prepared.kind) throw new StepChanged(!!caller && !answered && same && now.risk === prepared.risk && now.kind === prepared.kind);
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
     // An app being opened is read as its own reads would be: in the person's mode for apps.
     const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
@@ -1431,6 +1454,13 @@ export class BridgeRequests {
     if ([...this.pending.values()].filter((p) => p.chatId === chatId).length >= MAX_WAITING_PER_CHAT) {
       throw new Error(`${MAX_WAITING_PER_CHAT} of your requests already wait for the user. Wait for their answers before asking again.`);
     }
+  }
+
+  /** Cards that ask for the mouse and keyboard, and for nothing else. */
+  private readonly forScreen = new Set<string>();
+  /** The person said "in front of me": that answers the cards that only waited for their screen. */
+  screenGiven(): void {
+    for (const id of [...this.forScreen]) this.answer(id, 'allow');
   }
 
   /** The user's answer from a chat view or a notification. */
