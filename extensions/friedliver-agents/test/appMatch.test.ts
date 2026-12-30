@@ -398,8 +398,8 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
 });
 
 it('one program under two of its own names is the same; one that only sounds like it is not', () => {
-  for (const [a, b] of [['Firefox', 'Firefox Web Browser'], ['Microsoft Edge', 'msedge'], ['Google Chrome', 'chrome']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(true);
-  for (const [a, b] of [['Firefox', 'Google Chrome'], ['Firefox', 'Firefox Developer Edition'], ['Notepad', 'Notepad++'], ['Mousepad', 'Mousepad Settings'], ['Kate', 'Kate']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(false);
+  for (const [a, b] of [['Firefox', 'Firefox Web Browser'], ['Microsoft Edge', 'msedge'], ['Google Chrome', 'chrome'], ['Gimp-2.10', 'GIMP']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(true);
+  for (const [a, b] of [['Firefox', 'Google Chrome'], ['Firefox', 'Firefox Developer Edition'], ['Notepad', 'Notepad++'], ['Mousepad', 'Mousepad Settings'], ['Kate', 'Kate'], ['Gimp-2.10', 'Gimp-3.0'], ['Gimp-2.10', 'Krita']]) expect(sameProgram(a, b), `${a} / ${b}`).toBe(false);
 });
 
 it('resolves Firefox ESR with an exact-name preference and no guess between editions', () => {

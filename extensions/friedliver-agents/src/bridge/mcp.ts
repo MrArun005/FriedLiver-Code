@@ -7,7 +7,7 @@
 // runtime itself; written out here, it holds next to nothing.
 import { readFileSync } from 'node:fs';
 import { AGENT_KEYS } from '../shared/model';
-import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { keysRefusal, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { FILE_ACTIONS, FILES_MAX, filesProblem, NEW_FILE_MAX } from '../shared/filesCall';
@@ -373,9 +373,18 @@ function asMeant(tool: string, args: unknown): unknown {
     return { ...rest, app };
   }
   if (tool === 'system_open' && typeof args.app === 'string' && typeof args.in === 'string' && args.app.trim().toLowerCase() === args.in.trim().toLowerCase() && (args.path !== undefined || args.url !== undefined)) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'app'));
-  if (tool === 'system_ui_plan' && Array.isArray(args.steps)) return { ...args, steps: args.steps.map(stepAsMeant) };
+  if (tool === 'system_ui_plan' && Array.isArray(args.steps)) return { ...args, steps: args.steps.map(stepAsMeant).flatMap(keysApart) };
   if (tool === 'system_screenshot_window' && args.window === 0 && args.app !== undefined) return Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'window'));
   return args;
+}
+
+/** Several keys in one step ("ctrl+Home right*2 down") as a step each, what is expected looked for after the last. Each is weighed as if it were sent alone. */
+export function keysApart(step: unknown): unknown[] {
+  if (!isObj(step) || step.do !== 'keys' || typeof step.keys !== 'string' || parseKeys(step.keys)) return [step];
+  const each = step.keys.trim().split(/[\s,]+/);
+  if (each.length < 2 || !each.every((k) => parseKeys(k))) return [step];
+  const { expect, ...rest } = step;
+  return each.map((keys, i) => ({ ...rest, keys, ...(expect !== undefined && i === each.length - 1 ? { expect } : {}) }));
 }
 
 function stepAsMeant(raw: unknown): unknown {
@@ -863,6 +872,11 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       let run = tool.name;
       const tabbed = tool.name === 'system_ui_type' && tools.some((t) => t.name === 'system_ui_plan') ? asPlan(args) : undefined;
       if (tabbed) [run, args] = ['system_ui_plan', tabbed];
+      // Several keys at once are a plan of them, as typed tabs are.
+      if (tool.name === 'system_ui_keys' && isObj(args) && tools.some((t) => t.name === 'system_ui_plan') && Object.keys(args).every((k) => ['app', 'keys', 'effect', 'observation'].includes(k))) {
+        const steps = keysApart({ do: 'keys', keys: args.keys, ...(args.effect === undefined ? {} : { effect: args.effect }) });
+        if (steps.length > 1) [run, args] = ['system_ui_plan', { app: args.app, steps }];
+      }
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(run, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];

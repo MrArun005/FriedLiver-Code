@@ -121,6 +121,12 @@ it still cannot read them, those chores are **skipped** (and say why), not faile
 they change without a new one. Scores of different versions are never compared (`report.ts` refuses): a checker put right
 is not an improvement of FriedLiver.
 
+`FRIEDLIVER_CHORES_CHAIN=1` closes nothing between chores: the agent goes on from what the last one left open, as in a person's day.
+The first run that way (30 Dec, 75 chores, Linux) got **73 of 75**, where the same chores with the apps closed for it got 75: `sky-110`
+was shown another chore's sheet when its own file was opened, and in `sky-028` the header was not bold though every step was said to be
+done. `clockSeconds` in the summary counts the time between chores too. `FRIEDLIVER_CHORES_THINKING=1` keeps what the agent said and
+the summary of its thinking at each step.
+
 The measured brain (`test/chores/claudeBrain.mjs`, with `FRIEDLIVER_CHORES_TRACE` a folder to write in) gives each chore
 one fresh session of one model, with FriedLiver's tools and, only for chores about files, a terminal. It writes every model
 step and tool call with its time and tokens. `npx tsx test/chores/report.ts old=DIR new=DIR` then says, for each version:

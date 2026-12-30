@@ -944,6 +944,8 @@ def pick_from_list(opener, value, pid):
     row = next((c for c, n in cells if n.casefold() == want), None)
     if row is None:
         some = [c for c, n in cells if n.casefold().startswith(want)] if want else []
+        # "greater than" for "is greater than": the only one, or the only one that ends so.
+        some = some or [c for c, n in cells if len(want) > 2 and n.casefold().endswith(' ' + want)]
         row = some[0] if len(some) == 1 else None
 
     def away():

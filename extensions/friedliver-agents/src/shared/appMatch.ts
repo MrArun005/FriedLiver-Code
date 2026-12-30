@@ -229,6 +229,9 @@ export const APP_KINDS: Record<string, { words: string; names: readonly string[]
 
 /** Whether two names are of one and the same program, by the names it is known to have ("Firefox Web Browser" is Firefox). Never a guess. */
 export function sameProgram(a: string, b: string): boolean {
+  // A window's own name may carry the version ("Gimp-2.10" is GIMP).
+  const bare = (n: string) => n.replace(/[- ]\d+(\.\d+)+$/, '');
+  if ((bare(a) !== a) !== (bare(b) !== b) && bare(a) && compact(bare(a)).toLowerCase() === compact(bare(b)).toLowerCase()) return true;
   const of = (n: string) => SAME.get(compact(appCore(n))) ?? SAME.get(compact(appWords(n)));
   const one = of(a);
   return one !== undefined && one === of(b);

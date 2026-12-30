@@ -116,6 +116,15 @@ describe("a page's drop-down", () => {
     await expect(sys.prepare({ tool: 'system_ui_act', app: 'Mousepad', id: '0.1', action: 'select' })).rejects.toThrow(/set_value with one of the choices .*“None”, “1 day before”.*Nothing was done/);
     expect(ui().some((e) => e.args[0] === 'act')).toBe(false);
   });
+  it('holds the choice that is chosen, where a step expects one', async () => {
+    const box = (chosen: string) => ({ id: '0.1', role: 'combo box', name: 'Alert', choices: [{ id: '0.1.0', name: 'None' }, { id: '0.1.1', name: '1 day before' }], chosen });
+    const run = async (chosen: string) => {
+      const { sys } = control((e) => (e.args[0] === 'read' ? { title: 'x', nodes: [{ id: '0', role: 'window', name: 'x' }, box(chosen)] } : { ok: true }));
+      return (await sys.prepare({ tool: 'system_ui_plan', app: 'Mousepad', steps: [{ do: 'wait', ms: 100, expect: { id: '0.1', value: '1 day before' } }] })).run(signal);
+    };
+    expect(await run('1 day before')).toContain('Done');
+    expect(await run('None')).toContain('holds “None”, not “1 day before”');
+  });
 });
 
 describe('a click by position on Linux says what it did', () => {

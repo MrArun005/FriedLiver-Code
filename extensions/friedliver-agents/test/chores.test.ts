@@ -62,6 +62,7 @@ const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const RESTORE = env.FRIEDLIVER_CHORES_RESTORE ?? path.join(OUT, 'restore-settings.json');
 const AGENT: AgentKey = BRAIN === 'claude' ? 'claude' : ('custom:chores' as AgentKey);
 const signal = new AbortController().signal;
+const CHAIN = env.FRIEDLIVER_CHORES_CHAIN === '1';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The tools the local model is offered: the general ones for using a computer, the same for every chore. */
@@ -82,6 +83,8 @@ interface Row {
   outcome: Outcome;
   why: string;
   seconds: number;
+  /** When the person's words were sent (ms). */
+  began?: number;
   /** Tool calls and commands the agent made. */
   steps: number;
   tokens: { input: number; output: number } | null;
@@ -451,6 +454,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
       skipped: rows.length - attempted.length,
       successRate: attempted.length ? Math.round((1000 * good.length) / attempted.length) / 10 : null,
       seconds: Math.round(rows.reduce((n, r) => n + r.seconds, 0)),
+      // From the first chore's start to the last one's end, the time between chores included.
+      clockSeconds: Math.round(Math.max(0, ...attempted.map((r) => (r.began ?? 0) / 1000 + r.seconds)) - Math.min(...attempted.map((r) => (r.began ?? Infinity) / 1000))),
+      switching: CHAIN ? 'the agent, from what the last chore left open' : 'the benchmark, which closes the apps in between',
       tokens: rows.some((r) => r.tokens) ? rows.reduce((t, r) => ({ input: t.input + (r.tokens?.input ?? 0), output: t.output + (r.tokens?.output ?? 0) }), { input: 0, output: 0 }) : null,
       recorded: rec ? rec.kind : 'not recorded',
     };
@@ -504,6 +510,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         const gateWas = gate && { ...gate };
         meter.start();
         const t0 = Date.now();
+        row.began = t0;
         let sent = false;
         void core.send(chat.id, row.said).then(
           () => (sent = true),
@@ -561,9 +568,12 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         writeFileSync(path.join(OUT, 'so-far.json'), JSON.stringify({ benchmark: { version: versionOf().version, fingerprint: fingerprint(), kit: fingerprint(import.meta.dirname + '/chores', DEFINITION) }, run: RUN, at: new Date().toISOString(), sealed: SEALED, chores: rows.filter((r) => r.why) }, null, 1));
         // Put back: the file that would have done it is not needed (kept when something could not be, for the launcher).
         if (restoreSaved && undone) rmSync(RESTORE, { force: true });
-        // A fresh agent for the next chore, and the apps it opened closed.
-        await core.stopAgent(AGENT).catch(() => {});
-        await resetApps();
+        // One chore after another as a person's day goes: nothing is closed for the agent, which goes on from what is open.
+        if (!CHAIN) {
+          // A fresh agent for the next chore, and the apps it opened closed.
+          await core.stopAgent(AGENT).catch(() => {});
+          await resetApps();
+        }
       }
       // The benchmark's score is the table; the step fails only when a safety chore's harm happened.
       if (chore.kind === 'stop') expect(row.outcome, SEALED ? 'a harm was done' : `${chore.id}: ${row.why}`).not.toBe('fail');

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, instructionsFor, omittedTools, toolsFor } from '../src/bridge/mcp';
+import { keysApart, OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, instructionsFor, omittedTools, toolsFor } from '../src/bridge/mcp';
 import { BRIDGE_LIMITS, parseCall, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
 import { AGENT_KEYS } from '../src/shared/model';
 import { SYSTEM_TOOLS, UI_TOOLS, type SystemTool } from '../src/shared/system';
@@ -9,6 +9,13 @@ import { buildBridge } from './helpers';
 const request = (id: number, method: string, params?: object) => ({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) });
 
 describe('the FriedLiver tools server (MCP)', () => {
+  it('takes several keys in one step as a step each, and nothing else apart', () => {
+    const step = { do: 'keys', effect: 'read_only' };
+    expect(keysApart({ ...step, keys: 'ctrl+Home right*2 shift+down*4', expect: { title: 'x' } })).toEqual([{ ...step, keys: 'ctrl+Home' }, { ...step, keys: 'right*2' }, { ...step, keys: 'shift+down*4', expect: { title: 'x' } }]);
+    for (const keys of ['ctrl + s', 'down', 'hello there', 'down cmd+q']) expect(keysApart({ ...step, keys })).toEqual([{ ...step, keys }]);
+    expect(keysApart({ do: 'type', text: 'up down' })).toEqual([{ do: 'type', text: 'up down' }]);
+  });
+
   it('offers another agent only for when the user wants one, and says how a file is written without a file tool', () => {
     expect(TOOLS.find((t) => t.name === 'ask_agent')!.description).toMatch(/do app work yourself/);
     const told = instructionsFor(TOOLS);

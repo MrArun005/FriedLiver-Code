@@ -8459,7 +8459,9 @@ export class SystemControl {
     if (want.id === undefined && want.role === undefined && want.name === undefined) return '';
     const hit = nodes.find((n) => (want.id === undefined || n.id === want.id) && (want.role === undefined || n.role === want.role) && (want.name === undefined || n.name === want.name));
     if (!hit) return `the window shows no ${checkWords({ ...want, value: undefined, title: undefined })}.`;
-    if (want.value !== undefined && (hit.value ?? '') !== plain(want.value, 300)) return `#${hit.id} holds “${hit.value ?? ''}”, not “${want.value}”.`;
+    // A page's drop-down holds the choice that is chosen, as a read of the window says it.
+    const holds = hit.value ?? hit.chosen ?? '';
+    if (want.value !== undefined && holds !== plain(want.value, 300)) return `#${hit.id} holds “${holds}”, not “${want.value}”.`;
     return '';
   }
 

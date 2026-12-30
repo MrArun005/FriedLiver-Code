@@ -78,9 +78,15 @@ export class Tally {
       Object.assign(s, { input: u.input_tokens ?? 0, output: Math.max(s.output, u.output_tokens ?? 0), cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 });
       for (const c of m.content ?? []) {
         if (c.type === 'text') this.words.push(c.text);
+        // Asked for (a report of every step): what it said and the thinking the program shows, by step.
+        if (process.env.FRIEDLIVER_CHORES_THINKING && (c.type === 'text' || c.type === 'thinking')) {
+          const words = String((c.type === 'text' ? c.text : c.thinking) ?? '');
+          if (words) (s[c.type === 'text' ? 'says' : 'thinks'] ??= []).push(words.slice(0, 4000));
+          if (c.type === 'thinking') s.thought = true;
+        }
         if (c.type !== 'tool_use') continue;
         s.tools++;
-        this.tools.set(c.id, { name: c.name.replace(/^mcp__friedliver__/, ''), at, ms: 0, chars: 0, error: false, input: JSON.stringify(c.input ?? {}).slice(0, Number(process.env.FRIEDLIVER_CHORES_SAID) || 400) });
+        this.tools.set(c.id, { step: this.steps.has(m.id) ? [...this.steps.keys()].indexOf(m.id) : this.steps.size, name: c.name.replace(/^mcp__friedliver__/, ''), at, ms: 0, chars: 0, error: false, input: JSON.stringify(c.input ?? {}).slice(0, Number(process.env.FRIEDLIVER_CHORES_SAID) || 400) });
       }
       this.steps.set(m.id, s);
       this.last = at;
@@ -147,7 +153,7 @@ export function joined(a, b, apart) {
     how: calls && shell ? 'hybrid' : calls ? 'native' : shell ? 'terminal' : 'none',
     usd: a.usd === null || b.usd === null ? null : a.usd + b.usd,
     steps: [...a.steps, ...b.steps],
-    tools: [...a.tools, ...b.tools.map((t) => ({ ...t, from: t.from + apart }))],
+    tools: [...a.tools, ...b.tools.map((t) => ({ ...t, step: t.step + a.steps.length, from: t.from + apart }))],
   };
 }
 
@@ -176,7 +182,7 @@ function agent() {
       '--disallowedTools', Object.keys(servers).flatMap((k) => ['open', 'snapshot', 'click', 'type', 'screenshot', 'console', 'back', 'reload'].map((b) => `mcp__${k}__browser_${b}`)).join(','),
       '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: servers }),
       '--append-system-prompt', policy(t),
-      '--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Read|Bash', hooks: [hook] }] } }),
+      '--settings', JSON.stringify({ ...(process.env.FRIEDLIVER_CHORES_THINKING ? { showThinkingSummaries: true } : {}), hooks: { PreToolUse: [{ matcher: 'Read|Bash', hooks: [hook] }] } }),
     ];
     const child = spawn('claude', args, { cwd: t.dir, env: { ...process.env, // Its sign-in and settings from the real home; the test desktop's home for all it runs (its Trash, its Desktop).
       ...(process.env.FRIEDLIVER_CHORES_CLAUDE_HOME ? { CLAUDE_CONFIG_DIR: path.join(process.env.FRIEDLIVER_CHORES_CLAUDE_HOME, '.claude') } : {}), ENABLE_TOOL_SEARCH: 'false' }, stdio: ['pipe', 'pipe', 'pipe'] });
