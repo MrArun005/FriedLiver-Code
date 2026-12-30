@@ -30,16 +30,49 @@
 	--vscode-shadow-xl: var(--fl-rim), var(--fl-elev-4);
 }
 
-/* ---- Attached editor and Agents panel (§0 principle 7): no gap, a hairline left and top, only the
-   top-left corner rounded. Not with Modern UI's floating cards, whose margins its layout code owns.
+/* ---- Partitions (§0 principle 7): the parts are attached, and one line of one strength runs between any two of
+   them, straight across the window. Under the title bar and over the status bar and the panel it is drawn inside
+   the part, so the layout does not move. Not with Modern UI's floating cards, whose margins its layout code owns.
    !important: the auxiliary bar paints its left border inline (auxiliaryBarPart.updateStyles). */
 
 .monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.editor,
 .monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.auxiliarybar {
 	margin: 0;
-	border-top: var(--fl-line) solid var(--fl-hairline) !important;
-	border-left: var(--fl-line) solid var(--fl-hairline) !important;
-	border-radius: var(--fl-r-box) 0 0 0;
+	border-left: var(--fl-line) solid var(--fl-border) !important;
+	border-radius: 0;
+}
+
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.titlebar::after,
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.statusbar::before {
+	content: '';
+	position: absolute;
+	inset: auto 0 0;
+	height: var(--fl-line);
+	background: var(--fl-border);
+	pointer-events: none;
+}
+
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.statusbar::before {
+	inset: 0 0 auto;
+}
+
+/* The Agents panel is one surface, in the tone of the chat it holds. */
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar,
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar > .title,
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar .pane > .pane-header {
+	background-color: var(--vscode-editor-background) !important;
+}
+
+/* Its one title reads as the side bar's does: no capitals, no underline. */
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar > .title > .composite-bar-container .action-item .action-label {
+	color: var(--fl-sel-fg) !important;
+	font-size: var(--fl-t-md);
+	font-weight: var(--fl-w-strong);
+	text-transform: none;
+}
+
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar > .title > .composite-bar-container .action-item:only-child .active-item-indicator {
+	display: none;
 }
 
 /* ---- Glass (§1.9): blur 24, saturate 160%, on every floating surface ------------------------ */
@@ -514,6 +547,14 @@
 	font-weight: var(--fl-w-strong);
 	font-variant-numeric: tabular-nums;
 	line-height: var(--fl-h-2xs);
+}
+
+/* At the item's corner, so the icon it counts for stays in sight. */
+.monaco-workbench:not(.hc-black):not(.hc-light).monaco-workbench .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .badge .badge-content {
+	box-sizing: border-box;
+	top: auto;
+	right: var(--fl-sp-1);
+	bottom: var(--fl-sp-half);
 }
 
 /* ---- Side bar §6.3: section heads 12/600, rows with the selection mark ---------------------- */
@@ -1259,7 +1300,7 @@
 
 /* The panel sits under a hairline (§6.7), drawn inside so the layout doesn't move. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.panel.bottom {
-	box-shadow: inset 0 var(--fl-line) 0 var(--fl-hairline);
+	box-shadow: inset 0 var(--fl-line) 0 var(--fl-border);
 }
 
 /* Settings rows (§6.14): title and description take column 1 (all the width that's left), the control column is

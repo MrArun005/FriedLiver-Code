@@ -92,13 +92,16 @@ describe('workbench/friedliver.css', () => {
     expect(ruleFor('.quick-input-list .quick-input-list-rows')).toMatchObject({ 'justify-content': 'center' });
   });
 
-  it('keeps the editor and Agents panel attached (W1)', () => {
+  it('keeps the editor and Agents panel attached, one line of one strength between any two parts (W1; the owner, 2026-12-30)', () => {
+    const attached = ':not(.floating-panels):not(.hc-black):not(.hc-light)';
     for (const part of ['.part.editor', '.part.auxiliarybar']) {
-      const rule = ruleFor(`:not(.floating-panels):not(.hc-black):not(.hc-light) ${part}`);
-      expect(rule, part).toMatchObject({ margin: '0', 'border-radius': 'var(--fl-r-box) 0 0 0' });
-      expect(rule['border-top'], part).toMatch(/var\(--fl-hairline\)/);
-      expect(rule['border-left'], part).toMatch(/var\(--fl-hairline\)/);
+      const rule = ruleFor(`${attached} ${part}`);
+      expect(rule, part).toMatchObject({ margin: '0', 'border-radius': '0' });
+      expect(rule['border-left'], part).toMatch(/var\(--fl-border\)/);
     }
+    for (const line of ['.part.titlebar::after', '.part.statusbar::before']) expect(ruleFor(`${attached} ${line}`), line).toMatchObject({ background: 'var(--fl-border)', height: 'var(--fl-line)' });
+    // The layout reads upstream's default before friedliver-theme's: on there, it showed floating gaps without lines.
+    expect(fs.readFileSync(path.resolve(__dirname, '..', 'patches', '0110-modern-workbench.patch'), 'utf8')).toMatch(/^-\t+'default': true,\r?\n\+\t+'default': false, \/\/ FriedLiver: attached parts/m);
   });
 
   it('gives settings words column 1 and the control a 220-320 column, switch rows too (W3)', () => {

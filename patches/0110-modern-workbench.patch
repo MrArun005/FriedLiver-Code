@@ -201,7 +201,7 @@ index b914743f..ed82cd88 100644
  	 * The type of the quick input.
  	 */
 diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
-index 75f9238f..7fce29fd 100644
+index 75f9238..841710e 100644
 --- a/src/vs/workbench/browser/layout.ts
 +++ b/src/vs/workbench/browser/layout.ts
 @@ -267,9 +267,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
@@ -217,6 +217,24 @@ index 75f9238f..7fce29fd 100644
  		}
  
  		return { top, quickPickTop };
+@@ -3025,7 +3025,7 @@ class LayoutStateModel extends Disposable {
+ 		const mainContainerDimension = configuration.mainContainerDimension;
+ 		LayoutStateKeys.SIDEBAR_SIZE.defaultValue = Math.min(300, mainContainerDimension.width / 4);
+ 		LayoutStateKeys.SIDEBAR_HIDDEN.defaultValue = workbenchState === WorkbenchState.EMPTY || auxiliaryBarForceMaximized === true;
+-		LayoutStateKeys.AUXILIARYBAR_SIZE.defaultValue = auxiliaryBarForceMaximized ? Math.max(300, mainContainerDimension.width / 2) : Math.min(300, mainContainerDimension.width / 4);
++		LayoutStateKeys.AUXILIARYBAR_SIZE.defaultValue = auxiliaryBarForceMaximized ? Math.max(300, mainContainerDimension.width / 2) : Math.min(380, mainContainerDimension.width * 0.3); // FriedLiver: room for the Agents panel's box and its answers
+ 		LayoutStateKeys.AUXILIARYBAR_HIDDEN.defaultValue = (() => {
+ 			if (isWeb && !this.environmentService.remoteAuthority) {
+ 				return true; // not required in web if unsupported
+@@ -3123,7 +3123,7 @@ class LayoutStateModel extends Disposable {
+ 		// Restrict auxiliary bar size in case of small window dimensions
+ 		if (this.isNew[StorageScope.WORKSPACE] && configuration.mainContainerDimension.width <= DEFAULT_WORKSPACE_WINDOW_DIMENSIONS.width) {
+ 			this.setInitializationValue(LayoutStateKeys.SIDEBAR_SIZE, Math.min(300, configuration.mainContainerDimension.width / 4));
+-			this.setInitializationValue(LayoutStateKeys.AUXILIARYBAR_SIZE, Math.min(300, configuration.mainContainerDimension.width / 4));
++			this.setInitializationValue(LayoutStateKeys.AUXILIARYBAR_SIZE, Math.min(380, configuration.mainContainerDimension.width * 0.3)); // FriedLiver
+ 		}
+ 	}
+ 
 diff --git a/src/vs/workbench/browser/parts/notifications/notificationsCenter.ts b/src/vs/workbench/browser/parts/notifications/notificationsCenter.ts
 index 38e72282..cb47599b 100644
 --- a/src/vs/workbench/browser/parts/notifications/notificationsCenter.ts
@@ -287,6 +305,21 @@ index 9250ef3f..b3e411a0 100644
  import { registerThemingParticipant } from '../../platform/theme/common/themeService.js';
  import { WORKBENCH_BACKGROUND, TITLE_BAR_ACTIVE_BACKGROUND } from '../common/theme.js';
  import { isWeb, isIOS } from '../../base/common/platform.js';
+diff --git a/src/vs/workbench/browser/workbench.contribution.ts b/src/vs/workbench/browser/workbench.contribution.ts
+index 75c746c..b8da032 100644
+--- a/src/vs/workbench/browser/workbench.contribution.ts
++++ b/src/vs/workbench/browser/workbench.contribution.ts
+@@ -833,9 +833,8 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
+ 			},
+ 			[LayoutSettings.MODERN_UI]: {
+ 				'type': 'boolean',
+-				'default': true,
++				'default': false, // FriedLiver: attached parts. The layout reads this before any extension's default (friedliver-theme's came too late: half floating, no lines)
+ 				'description': localize('modernUI', "Controls whether the Modern UI Update is enabled. When on, the side bars and bottom panel are shown as floating cards with rounded corners and gaps, and a set of refreshed workbench styles is applied, matching the Agents window design."),
+-				experiment: { mode: 'auto' },
+ 			},
+ 			[LayoutSettings.MODERN_UI_UPPERCASE_VIEW_HEADERS]: {
+ 				'type': 'boolean',
 diff --git a/src/vs/workbench/contrib/modernUI/electron-browser/frostedGlass.contribution.ts b/src/vs/workbench/contrib/modernUI/electron-browser/frostedGlass.contribution.ts
 index 8fbdb280..b0bc9879 100644
 --- a/src/vs/workbench/contrib/modernUI/electron-browser/frostedGlass.contribution.ts

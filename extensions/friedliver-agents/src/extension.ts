@@ -1200,9 +1200,11 @@ export class Controller {
           }
           return;
         }
-        case 'newChat':
-          await this.newChat(m.agent, surface.list ? undefined : surface);
+        case 'newChat': {
+          const chatId = await this.newChat(m.agent, surface.list ? undefined : surface);
+          if (chatId && m.text) void this.core.send(chatId, m.text, []).catch((err: unknown) => this.error(err));
           return;
+        }
         case 'crewCommand':
           return this.crewCommand(m.text, m.to);
         case 'crewAct': {

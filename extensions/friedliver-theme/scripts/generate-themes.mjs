@@ -205,7 +205,7 @@ export function buildTheme(source) {
     'activityBar.background': c.panel,
     'activityBar.foreground': c.text,
     'activityBar.inactiveForeground': c.muted,
-    'activityBar.activeBackground': c.raised,
+    'activityBar.activeBackground': NONE,
     'activityBar.activeBorder': c['text-2'],
     'activityBar.activeFocusBorder': c['accent-line'],
     'activityBar.border': NONE,

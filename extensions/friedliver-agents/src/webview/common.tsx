@@ -792,8 +792,6 @@ export function useHostImage(kind: HostImage, path: string, enabled = true): str
 /** Paths already asked for, so two cards of one file ask once. */
 const asked: Record<HostImage, Set<string>> = { imageSrc: new Set(), imageThumb: new Set() };
 
-export const useImageSrc = (path: string) => useHostImage('imageSrc', path);
-
 /** Calls `onVisible` once, when the element comes within a screen's reach (one observer for all). */
 const nearScreen = new Map<Element, () => void>();
 let observer: IntersectionObserver | undefined;

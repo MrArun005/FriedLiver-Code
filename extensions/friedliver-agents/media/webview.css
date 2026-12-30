@@ -4387,60 +4387,42 @@ button.jump-item[aria-current='true'] {
   color: var(--fg-2);
 }
 .empty {
-  padding: var(--sp-5) var(--gutter);
-  color: var(--fg-2);
-  text-align: start;
-}
-.empty-head {
   display: flex;
-  align-items: center;
-  gap: var(--sp-3);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-6) var(--gutter);
+  color: var(--fg-2);
 }
-.empty-head .empty-mark {
-  margin: 0;
+/* The start screen: one box, a little over the middle, wide enough to write in and no wider. */
+.start {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 640px;
+  margin: auto;
+  padding-bottom: 10vh;
+}
+.start .empty-mark {
+  margin: 0 auto;
 }
 .empty h2 {
-  margin: 0;
-  font-size: var(--t-title);
-  font-weight: 600;
+  margin: var(--sp-3) 0 var(--sp-5);
   color: var(--fg);
+  font-size: var(--t-hero);
+  font-weight: var(--w-medium);
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-wrap: balance;
 }
-/* The agent cards: across the width, one size, the glyphs on one line (a note doesn't push its card's up). */
-.pick {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: var(--sp-2);
-  margin: var(--sp-4) 0;
+.start > .hint {
+  margin: var(--sp-3) 0 0;
+  text-align: center;
 }
-button.pick-agent {
-  position: relative;
+.start-list {
+  display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 6px;
-  text-align: start;
-  /* Room at the bottom of every card for Demo's note, so it never sits on the name and the glyphs stay in line. */
-  padding: var(--sp-4) var(--sp-3) calc(var(--sp-2) + 1.3em);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  background: var(--input-bg);
-  color: var(--fg);
-}
-button.pick-agent:hover {
-  background: linear-gradient(var(--hover-bg), var(--hover-bg)), var(--input-bg);
-}
-.pick-agent .hint {
-  font-size: var(--t-85);
-}
-.pick-agent .pick-note {
-  position: absolute;
-  bottom: var(--sp-2);
-  left: var(--sp-3);
-  right: var(--sp-3);
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-top: var(--sp-4);
 }
 /* A fresh chat's first messages to pick from, over the composer. */
 .starters {
