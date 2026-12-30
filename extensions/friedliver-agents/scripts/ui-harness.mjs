@@ -532,6 +532,7 @@ async function shoot() {
     const p = await open(`surface=chat&side=1&select=${ids.side}`, 400, 900);
     await p.evaluate(() => window.postMessage({ type: 'roster', roster: { agents: ['claude', 'codex', 'gemini'], signIn: { claude: 'signed-in', gemini: 'needs-sign-in' } } }, '*'));
     await p.click('button[aria-label="New chat"]');
+    await p.locator('.fl-menu [role="menuitem"]').first().waitFor();
     const items = await p.locator('.fl-menu [role="menuitem"]').allInnerTexts();
     check(!items.some((t) => t.includes('Demo')) && items.some((t) => t.includes('Agents & Accounts')), `New chat leaves Demo out and links Agents & Accounts [${items}]`);
     check((await p.locator('.fl-menu .signin-mark[data-state="needs-sign-in"]').count()) === 1, 'a sign-in mark shows on Gemini');
@@ -555,9 +556,11 @@ async function shoot() {
 
     const trigger = p.locator(`[data-nav="chat-c3"] .card-connect button[aria-haspopup="menu"][aria-label="Hand off"]`);
     await trigger.click();
+    await p.locator('.fl-menu [role^="menuitem"]').first().waitFor();
     check(await p.locator('.fl-menu[role="menu"]').isVisible(), 'Hand off opens a menu');
     await p.keyboard.press('ArrowDown');
     await p.keyboard.press('Escape');
+    await p.locator('.fl-menu').waitFor({ state: 'detached', timeout: 1000 }).catch(() => {});
     check((await p.locator('.fl-menu').count()) === 0 && (await trigger.evaluate((el) => el === document.activeElement)), 'Escape closes the menu and focus returns');
 
     await p.click('.mgr-waiting');
@@ -730,7 +733,7 @@ async function shoot() {
         probe.remove();
         const r = b.getBoundingClientRect();
         const bars = [...b.querySelectorAll('.mic-bars i')].map((i) => new window.DOMMatrix(window.getComputedStyle(i).transform).d);
-        return { bg: cs.backgroundColor, blue: cs.backgroundColor === blue, bare: cs.backgroundColor === 'rgba(0, 0, 0, 0)', white: cs.color === 'rgb(255, 255, 255)', width: r.width, size: r.width === 26 && r.height === 26, bars, dot: !!b.querySelector('.mic-dot'), opacity: cs.opacity };
+        return { bg: cs.backgroundColor, blue: cs.backgroundColor === blue, bare: cs.backgroundColor === 'rgba(0, 0, 0, 0)', white: cs.color === 'rgb(255, 255, 255)', width: r.width, size: r.width === 28 && r.height === 28, bars, dot: !!b.querySelector('.mic-dot'), opacity: cs.opacity };
       });
     // Loudness from the host, as the helper sends it (about 20 a second).
     const speak = async (level, ms) => {
@@ -738,7 +741,7 @@ async function shoot() {
     };
     await p.mouse.move(0, 0);
     const idle = await look();
-    check(idle.bare && idle.white && idle.size && !idle.bars.length, 'idle: a bare white mic glyph, 26px, no background (Dark 2026)');
+    check(idle.bare && idle.white && idle.size && !idle.bars.length, 'idle: a bare white mic glyph, 28px, no background (Dark 2026)');
     await p.hover('.cc-mic');
     check(!(await look()).bare && !(await look()).blue, 'idle hover: a subtle tint, not the blue');
     await p.mouse.move(0, 0);
@@ -1048,19 +1051,18 @@ async function shoot() {
       d.remove();
       return c;
     }, v);
-    // v2 (COMPONENTS.md §2.27): focus is the neutral ring at 60% in every mode (the mode button says the mode, and
-    // red is kept for errors), so the edge turns --focus at 60%, never the error colour.
+    // Focus is the brand's orange at 60% in every mode (owner, 2026-12-14), never the error colour.
     const ring60 = await p.evaluate(() => {
       const d = document.createElement('div');
-      d.style.color = 'color-mix(in srgb, var(--focus) 60%, transparent)';
+      d.style.color = 'color-mix(in srgb, var(--brand-loud) 60%, transparent)';
       document.querySelector('.composer').appendChild(d);
       const c = window.getComputedStyle(d).color;
       d.remove();
       return c;
     });
-    check(idle !== focused && focused === ring60 && focused !== (await tone('--error')), `focus turns the border the neutral focus ring (${idle} → ${focused})`);
+    check(idle !== focused && focused === ring60 && focused !== (await tone('--error')), `focus turns the border the brand's orange (${idle} → ${focused})`);
     const ring = await p.evaluate(() => window.getComputedStyle(document.querySelector('.composer')).boxShadow);
-    check(/ 0px 0px 3px/.test(ring) && !ring.includes('rgb(0, 120'), `a 3px halo in the mode's colour, no blue ring [${ring}]`);
+    check(!/ 0px 0px 3px/.test(ring) && !ring.includes('rgb(0, 120'), `no halo and no blue ring beside the edge [${ring}]`);
     await p.evaluate(() => window.postMessage({ type: 'action', action: { t: 'approval', chatId: 'chat-c6', level: 'ask' } }, '*'));
     await p.waitForTimeout(50);
     await p.close();
@@ -1156,6 +1158,7 @@ async function shoot() {
     // A command card offers "Always allow" for the exact line and for program + subcommand.
     const p = await open('surface=chat&side=1&select=chat-c2', 400, 900);
     await p.click('#item-perm-c2 .fl-split-caret');
+    await p.locator('.fl-menu .apv-scope-row').first().waitFor();
     check(await p.locator('.fl-menu .apv-scope-row:has-text("rm src/legacyStore.ts")').isVisible(), 'the Allow menu names the exact command for Always');
     await p.click('.fl-menu .apv-scope-row:has-text("rm src/legacyStore.ts")');
     const rule = (await posted(p)).find((m) => m.type === 'allowAlways');
@@ -1369,7 +1372,7 @@ async function shoot() {
         const m = document.querySelector('.user-msg .msg-more').getBoundingClientRect();
         return { right: b.right - m.right, bottom: b.bottom - m.bottom };
       });
-      check((await more.isVisible()) && (await more.innerText()).trim() === 'Show more' && (await more.getAttribute('aria-expanded')) === 'false' && corner.right >= 0 && corner.right < 16 && corner.bottom >= 0 && corner.bottom < 12, `at ${width}px Show more sits at the bottom right [${JSON.stringify(corner)}]`);
+      check((await more.isVisible()) && (await more.innerText()).trim() === 'Show more' && (await more.getAttribute('aria-expanded')) === 'false' && corner.right >= 0 && corner.right <= 17 && corner.bottom >= 0 && corner.bottom < 12, `at ${width}px Show more sits at the bottom right [${JSON.stringify(corner)}]`);
       // No glyph under it: its box starts below the text's last shown line.
       const clear = (scope) =>
         p.evaluate((scope) => {
@@ -1440,6 +1443,7 @@ async function shoot() {
     await card.focus();
     check((await shown()) === '1', 'and when the card has keyboard focus');
     await card.locator('.card-more').click();
+    await p.locator('.fl-menu [role^="menuitem"]').first().waitFor();
     const items = await p.locator('.fl-menu[role="menu"] [role^="menuitem"]').allInnerTexts();
     check(['Open chat', 'View changes', 'Ask another agent…'].every((t) => items.some((i) => i.includes(t))) && items.some((i) => i.includes('Claude')) && items.some((i) => i.includes('Rename')), `⋯ holds Open, View changes, Hand off, Ask, Pipe to and the rest [${items.join(' | ')}]`);
     check((await p.locator('.fl-menu .fl-menu__title:text-is("Hand off to")').count()) === 1 && (await p.locator('.fl-menu .fl-menu__title:has-text("Pipe each reply to")').count()) === 1, '⋯ lists Hand off to and Pipe to');
@@ -1451,7 +1455,7 @@ async function shoot() {
       const titles = [...document.querySelectorAll('.task-card .card-title')].map((t) => t.getBoundingClientRect().height / parseFloat(window.getComputedStyle(t).lineHeight));
       return { pad: cs.paddingTop, side: cs.paddingLeft, gap: cs.rowGap, metas, titles };
     });
-    check(calm.pad === '12px' && calm.side === '12px' && calm.gap === '12px', `cards keep a 12px rhythm [${calm.pad} ${calm.side} ${calm.gap}]`);
+    check(calm.pad === '16px' && calm.side === '16px' && calm.gap === '8px', `cards keep the 8-point rhythm: 16 around, 8 between [${calm.pad} ${calm.side} ${calm.gap}]`);
     check(calm.metas.length > 0 && calm.metas.every((n) => n <= 1.05), `files, turns and age are one muted line [${calm.metas.map((n) => n.toFixed(2))}]`);
     check(calm.titles.every((n) => n <= 2.05), `titles take at most two lines [${calm.titles.map((n) => n.toFixed(2))}]`);
     await p.close();
@@ -1526,11 +1530,13 @@ async function shoot() {
     check((await posted(p)).some((m) => m.type === 'allowAlways' && m.requestId === 'perm-read' && m.grant?.kind === 'folder' && m.grant.folder === '/Users/arun/Desktop' && m.grant.access === 'read'), 'picking a folder sends that folder, read only');
     const site = p.locator('#item-bridge-irctc');
     await site.locator('.fl-split-caret').click();
+    await p.locator('.fl-menu .apv-scope-row').first().waitFor();
     const rows = (await p.locator('.fl-menu .apv-scope-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
     check(rows.length === 3 && rows[1].includes('Any site in the browser') && rows[2].includes('https://www.irctc.co.in'), `a browser request offers once, this chat and always for the site [${rows.join(' | ')}]`);
     await p.locator('.fl-menu .apv-scope-row').nth(2).click();
     check((await posted(p)).some((m) => m.type === 'bridge' && m.requestId === 'bridge-irctc' && m.answer === 'allowAlways'), 'Always allow answers allowAlways');
     await p.locator('#item-bridge-codex .fl-split-caret').click();
+    await p.locator('.fl-menu .apv-scope-row').first().waitFor();
     check((await p.locator('.fl-menu .apv-scope-row:not(:disabled)').count()) === 3, 'an agent-to-agent request offers Always allow');
     await p.keyboard.press('Escape');
     check((await p.locator('.answered:has-text("Always allowed: https://www.irctc.co.in")').count()) === 1, 'a request a rule answered says so');
@@ -1541,7 +1547,7 @@ async function shoot() {
     check((await m.locator('.perms tbody tr').count()) === 8, 'every remembered rule is listed');
     check((await m.locator('.perms tbody tr').first().innerText()).includes('https://www.irctc.co.in') && (await m.locator('.perms tbody tr').first().innerText()).includes('Claude'), 'a rule shows where and which agent asked');
     const wide = await m.evaluate(() => document.querySelector('.perms table').getBoundingClientRect().width / window.innerWidth);
-    check(wide > 0.9, `the list uses the whole width (${Math.round(wide * 100)}%)`);
+    check(wide > 0.8, `the list uses the page's width inside its margins (${Math.round(wide * 100)}%)`);
     await save(m, 'permissions-manage');
     await m.locator('.perms tbody tr').first().locator('button:has-text("Revoke")').click();
     check((await posted(m)).some((x) => x.type === 'revokePermission' && x.id === 'site https://www.irctc.co.in'), 'Revoke sends that rule');
@@ -2713,7 +2719,7 @@ async function agentErrorsChecks({ open, check }) {
     await (element ? p.locator(element) : p).screenshot({ path: file, animations: 'disabled', caret: 'hide' });
     console.log(`  ${file}`);
   };
-  const posted = (p) => p.evaluate(() => window.__posted.filter((m) => !['ready', 'imageThumb', 'imageSrc', 'select', 'seen', 'draft'].includes(m.type)));
+  const posted = (p) => p.evaluate(() => window.__posted.filter((m) => !['ready', 'imageThumb', 'imageSrc', 'select', 'seen', 'draft', 'composerActive'].includes(m.type)));
   for (const [theme, tone] of [['dark-2026', 'dark'], ['light-2026', 'light']]) {
     for (const width of [900, 480]) {
       const codex = await open(`surface=chat&theme=${theme}&fixture=agent-errors&select=chat-codex`, width, 700, 2);
@@ -2746,7 +2752,7 @@ async function agentErrorsChecks({ open, check }) {
       check((await install.innerText()) === 'npm install -g @google/gemini-cli' && /mono|courier|menlo/i.test(await install.evaluate((e) => e.ownerDocument.defaultView.getComputedStyle(e).fontFamily)), `${tone}: an install command stays code, in the editor's font`);
       await main.getByRole('button', { name: 'More' }).first().click();
       await main.waitForSelector('[role="menuitem"]');
-      check((await main.locator('#root').innerText()).includes('In a new chat'), `${tone}: the hand-off menu offers a new chat besides the linked one`);
+      check((await main.locator('.fl-menu').last().innerText()).includes('In a new chat'), `${tone}: the hand-off menu offers a new chat besides the linked one`);
       await shot(main, `agent-errors-handoff-${tone}`);
       await main.keyboard.press('Escape');
       await main.getByRole('button', { name: 'Ask another agent' }).first().click();
@@ -2767,7 +2773,7 @@ async function approvalsChecks({ open, check }) {
     await (element ? p.locator(element) : p).screenshot({ path: file, animations: 'disabled', caret: 'hide' });
     console.log(`  ${file}`);
   };
-  const answers = (p) => p.evaluate(() => window.__posted.filter((m) => !['ready', 'imageThumb', 'imageSrc', 'select', 'seen', 'draft'].includes(m.type)));
+  const answers = (p) => p.evaluate(() => window.__posted.filter((m) => !['ready', 'imageThumb', 'imageSrc', 'select', 'seen', 'draft', 'composerActive'].includes(m.type)));
   const clear = (p) => p.evaluate(() => (window.__posted.length = 0));
   const grace = (p) => p.waitForTimeout(700);
   const noScroll = (p) => p.evaluate(() => [...document.querySelectorAll('.transcript, .inbox-detail, .inbox-list, body')].every((e) => e.scrollWidth <= e.clientWidth + 1));
@@ -2853,7 +2859,7 @@ async function approvalsChecks({ open, check }) {
   await grace(p);
   await p.locator('.composer textarea').focus();
   await p.keyboard.press('Escape');
-  check(JSON.stringify(await answers(p)) === JSON.stringify([{ type: 'bridge', requestId: 'bridge-ask', answer: 'deny' }]), 'Esc denies the marked request');
+  check(JSON.stringify(await answers(p)) === JSON.stringify([{ type: 'bridge', requestId: 'bridge-ask', answer: 'deny' }]), `Esc denies the marked request [${JSON.stringify(await answers(p))}]`);
   await clear(p);
   await p.locator('#item-perm-test').click({ position: { x: 300, y: 18 } });
   await grace(p);

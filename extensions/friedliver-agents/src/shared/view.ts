@@ -666,7 +666,7 @@ export const openTab = (tabs: readonly string[], id: string): string[] => (tabs.
 export const closeTab = (tabs: readonly string[], id: string): string[] => tabs.filter((t) => t !== id);
 
 /** A tab's least width with its title (`full`), squeezed (`compact`), the open tab's (`open`); the gap between tabs. Mirrors --tab-*min in tokens.css. */
-export const TAB_MIN = { full: 112, compact: 88, open: 184, gap: 4, narrowOpen: 120 } as const;
+export const TAB_MIN = { full: 112, compact: 88, open: 184, gap: 4, narrowOpen: 104 } as const;
 export type TabFit = 'full' | 'compact' | 'icon';
 /**
  * How tabs fit a strip `width` wide: titles while each keeps its minimum, then squeezed, then marks only.
@@ -682,7 +682,7 @@ export function tabFit(width: number, count: number): TabFit {
  * Marks only (`fit` icon) in a strip `width` wide, `step` per mark, `total` tabs: how many marks show beside the
  * open tab, and the open tab's width (the rest). The open tab keeps TAB_MIN.open while that leaves room for
  * three marks; a side bar narrower than that (its default ~260-290px) gives the open tab less, down to
- * TAB_MIN.narrowOpen (a title of about 70 still), so the other open chats still show instead of the open
+ * TAB_MIN.narrowOpen (a title of about 50 still), so the other open chats still show instead of the open
  * tab alone. The rest scroll.
  */
 export function markWindow(width: number, step: number, total: number): { marks: number; openWidth: number } {

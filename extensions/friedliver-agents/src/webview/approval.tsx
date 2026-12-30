@@ -612,7 +612,7 @@ function BridgePreview({ item, a, state }: { item: Extract<Approvable, { kind: '
         <div className="apv-shares">
           {item.tool === 'read_chat' ? 'Reads' : 'Shares'}
           {a.shares.map((s) => (
-            <Pill key={s}>{s}</Pill>
+            <Pill key={s} className="fl-pill--fit">{s}</Pill>
           ))}
         </div>
       )}
