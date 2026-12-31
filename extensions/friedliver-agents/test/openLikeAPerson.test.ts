@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { barItemFor, firstHit, searchHitFor, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { barItemFor, firstHit, macBrowserOf, searchHitFor, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import type { WorkMode } from '../src/shared/appControlMode';
 
 const signal = new AbortController().signal;
@@ -195,17 +195,31 @@ describe('opening an app as a person does', () => {
     }
   });
 
-  it('running, in front or not: its icon in the Dock is pressed', async () => {
+  it('running, in front or not: Spotlight all the same, as a person opens it', async () => {
     for (const notesFront of [false, true]) {
       const c = control({ notesRunning: true, notesFront, byHand: true });
+      expect(await open(c)).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
+      expect(c.runs.some((r) => r.file === UI && r.args[0] === 'act')).toBe(false);
+      expect(c.opened()).toEqual([]);
+    }
+  });
+
+  it('running and not listed by Spotlight: its icon in the Dock is pressed', async () => {
+    for (const notesFront of [false, true]) {
+      const c = control({ notesRunning: true, notesFront, byHand: true, hits: ['Notes.txt'] });
       expect(await open(c)).toBe('Notes: Opened from its icon in the Dock, as a person would.');
       const pressed = c.runs.find((r) => r.file === UI && r.args[0] === 'act');
       expect(pressed?.args.slice(0, 4)).toEqual(['act', '650', '0.1', 'press']);
       // The Dock is never pinned as a window to work in: the press is not refused as "window gone".
       expect(pressed?.env?.FL_UI_WINDOW).toBeUndefined();
-      expect(c.runs.some((r) => r.file === SCREEN && r.args[0] === 'hotkey')).toBe(false);
+      expect(c.keys()).toEqual(['escape']);
       expect(c.opened()).toEqual([]);
     }
+  });
+
+  it('knows the browser macOS opens links with', () => {
+    expect(macBrowserOf(JSON.stringify([{ LSHandlerURLScheme: 'mailto', LSHandlerRoleAll: 'com.apple.mail' }, { LSHandlerURLScheme: 'https', LSHandlerRoleAll: 'com.google.chrome' }]))).toBe('Google Chrome');
+    for (const none of ['', '[]', 'no such key', '[{"LSHandlerURLScheme":"https","LSHandlerRoleAll":"org.unknown"}]']) expect(macBrowserOf(none)).toBe('Safari');
   });
 
   it('running but not in the Dock: Spotlight, as for one that is not running', async () => {
@@ -215,7 +229,7 @@ describe('opening an app as a person does', () => {
 
   it('when a step fails, search is closed and it is opened directly, saying why', async () => {
     const c = control({ notesRunning: false, byHand: true, failType: true });
-    expect(await open(c)).toMatch(/^Opened Notes\. \(Opened directly: the Dock or Spotlight did not work here \(.+\)\.\)$/);
+    expect(await open(c)).toMatch(/^Opened Notes\. \(Opened directly: Spotlight did not work here \(.+\)\.\)$/);
     expect(c.keys()).toEqual(['escape']);
     expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
   });

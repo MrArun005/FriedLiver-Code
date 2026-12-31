@@ -8,6 +8,7 @@ import { withDone } from './watchRun';
 import { JOBS_MAX, jobKey, matchJob, takeOver, type JobCommand, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { instantCall, instantSaid, matchInstant, matchModeChange, modeWithin, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
+import { matchOwn, type Own, type OwnDone } from '../shared/own';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, leftUndone, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import { stoppedLine, type EndedStep } from '../shared/stopped';
 import type { Route } from '../shared/workforce';
@@ -43,7 +44,7 @@ export interface VoiceStopListener {
 export interface VoiceCore {
   /** `noFolder`: with no folder open, the chat works in FriedLiver's own empty folder (a request is mostly about apps). */
   createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean; likeAPerson?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
-  chat(chatId: string): Pick<ChatView, 'busy' | 'archived' | 'label'> | undefined;
+  chat(chatId: string): (Pick<ChatView, 'busy' | 'archived' | 'label'> & { agent?: AgentKey }) | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
@@ -81,12 +82,16 @@ export interface VoiceRunDeps {
   core: VoiceCore;
   /** The agent a new voice chat uses. */
   agent(): AgentKey;
+  /** The agent the person chose for voice (friedliver.voice.agent), or undefined when they left it to FriedLiver. */
+  chosen?(): AgentKey | undefined;
   /**
    * "Use auto mode", "do it in front", "in the background", "I just want to see it on the screen" (shared/instant.ts
    * matchModeChange): the editor changes the setting, or asks for a click where it would ask less; the answer is said.
    * Without it, those words go to the agent.
    */
   mode?(change: ModeChange): Promise<string>;
+  /** What is asked of FriedLiver itself (shared/own.ts), done at once: returns the line said back. */
+  own?(own: Own): Promise<OwnDone>;
   /** The model a new voice chat starts on (friedliver.voice.model, shared/voiceModel.ts), or undefined for the agent's own.
    * Given the request's words, a request that needs thinking may keep the agent's own model (needsBrain). */
   model?(agent: AgentKey, text?: string): string | undefined;
@@ -306,6 +311,7 @@ export class VoiceRun {
       return this.work;
     }
     if (this.instantly(message)) return this.work;
+    message = this.withAgent(message);
     const actions = this.session.takeFor(message, this.now());
     // Its own words did something (sent, held, joined or stopped), not only a held request that went before it.
     if (this.session.tookWords && 'utterance' in message) {
@@ -315,6 +321,17 @@ export class VoiceRun {
     this.deps.listening?.(this.session.listening);
     this.schedule();
     return this.run(actions);
+  }
+
+  /** "Use Claude to open YouTube": the agent is chosen first, then what is left goes on as any other request. */
+  private withAgent(message: VoiceIn): VoiceIn {
+    if (message.type !== 'final' || message.to || !this.deps.own) return message;
+    const own = matchOwn(message.text);
+    if (own?.do !== 'agent' || !own.rest) return message;
+    this.work = this.work
+      .then(async () => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: (await this.deps.own!(own)).said }))
+      .catch((err: unknown) => this.deps.error?.(err));
+    return { ...message, text: own.rest };
   }
 
   /** Utterances the session already acted on: never an instant command as well. */
@@ -337,6 +354,21 @@ export class VoiceRun {
       if (!held) return;
       void this.run(this.session.release());
     };
+    // FriedLiver itself: the editor does it at once, never the agent.
+    const own = this.deps.own ? matchOwn(message.text, message.front) : null;
+    if (own && !(own.do === 'agent' && own.rest)) {
+      if (message.type === 'partial') return true;
+      first();
+      this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
+      this.deps.listening?.('');
+      this.queue(async () => {
+        const done = await this.deps.own!(own);
+        this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.said });
+        // What is left of it is on screen (a sign-in page): Maya's, as if the person had said it.
+        if (done.then) void this.take({ type: 'final', utterance: `${message.utterance}+`, seq: 0, text: done.then });
+      }, 'aside');
+      return true;
+    }
     // A change of mode: the editor's own, never the agent's.
     const change = this.deps.mode ? matchModeChange(message.text) : null;
     if (change) {
@@ -928,6 +960,12 @@ export class VoiceRun {
     // One chat: everything said goes to the voice chat while it goes on (current), never to an older chat by its words.
     let id = this.current();
     await this.go(id);
+    // Another agent was chosen while this chat works: it goes on (a "stop" still stops it), and this goes to the new one.
+    const before = id ? core.chat(id) : undefined;
+    if (id && before && this.otherAgent(before)) {
+      this.given.add(id);
+      id = undefined;
+    }
     if (!id) {
       const agent = this.deps.agent();
       const chat = await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.newChat(agent, action.text) });
@@ -967,7 +1005,7 @@ export class VoiceRun {
     const { core } = this.deps;
     for (let i = this.cards.length - 1; i >= 0; i--) {
       const chat = core.chat(this.cards[i].chatId);
-      if (!chat || chat.archived) this.cards.splice(i, 1);
+      if (!chat || chat.archived || (this.otherAgent(chat) && !chat.busy)) this.cards.splice(i, 1);
     }
     // "How's it going?" with no agent named: answered from the tasks, never sent to an agent as work.
     if (this.cards.length && isStatusQuestion(action.text)) {
@@ -1074,6 +1112,12 @@ export class VoiceRun {
     return false;
   }
 
+  /** Whether a chat is with another agent than the one the person chose (deps.chosen; nothing chosen fits any). */
+  private otherAgent(chat: { agent?: AgentKey }): boolean {
+    const chosen = this.deps.chosen?.();
+    return !!chosen && !!chat.agent && chat.agent !== chosen;
+  }
+
   private used(chatId: string): void {
     this.lastAt = this.now();
     this.deps.kept?.set({ chatId, at: this.lastAt });
@@ -1089,6 +1133,8 @@ export class VoiceRun {
     const id = this.chatId;
     const chat = id ? this.deps.core.chat(id) : undefined;
     if (!id || !chat || chat.archived) return (this.chatId = undefined);
+    // The person chose another agent since: what they say next is that one's, not the old chat's.
+    if (this.otherAgent(chat) && !chat.busy) return (this.chatId = undefined);
     if (chat.busy || this.now() - this.lastAt < VOICE_CONTINUE_MS || this.answering() === id) return id;
     return (this.chatId = undefined);
   }

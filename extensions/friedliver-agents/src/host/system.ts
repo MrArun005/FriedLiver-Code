@@ -67,6 +67,7 @@ import { PS_SCREEN, ScreenControl } from './screen';
 import { setLinuxControl } from './controlPlatform';
 import { isPasswordApp, isSettingsApp, searchKeys, settingsRisk, shellKey, SHELL_APPS, systemKeys } from '../shared/screenRisk';
 import { askedFile, isSaveNameField, matchApp, nameScore, notInstalledAnswer, savedInstead, savedNote, severalAnswer } from '../shared/appMatch';
+import { macPane } from '../shared/mac';
 
 /** What the Windows helper says after filling a Save dialog's file name (FlUi.SaveName). */
 type SaveAnswer = { chose?: boolean; entered?: boolean; drew?: boolean; save?: boolean; typeBefore?: unknown; type?: unknown; changed?: boolean; quoted?: boolean; folder?: unknown };
@@ -4972,6 +4973,17 @@ export class SystemControl {
           },
         });
         if ('app' in call) {
+          // "Wi-Fi settings": that page of System Settings, by its own address (shared/mac.ts), unless an app has the name.
+          const pane = p === 'mac' ? macPane(call.app) : undefined;
+          if (pane && !(await this.installedApps()).some((a) => a.name.toLowerCase() === call.app.trim().toLowerCase())) {
+            const host = 'System Settings';
+            return andRead(done(`app:${host}`, `${pane.name} in ${host}`, `Open ${pane.name} settings`, async (signal) => {
+              const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
+              await this.checked({ file: MAC_BIN.open, args: [pane.url] }, signal);
+              if (!this.openWaitMs()) return `Opened ${pane.name} settings.`;
+              return `Opened ${pane.name} settings. ${await this.openedApp(host, host, before, signal, '')}`;
+            }), host, host);
+          }
           const app = await this.installedApp(call.app);
           const store = storeAppId(app.path);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? this.hostable('openStoreApp', { id: store }, 20_000) : this.hostable('openPath', { path: app.path }, 20_000);
@@ -5067,9 +5079,12 @@ export class SystemControl {
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', browser.path, href]) : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
           return asked(andRead(done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
+            const byHand = p === 'mac' && this.openWaitMs() && this.byHand() ? await this.pageByHand(href, browser.name, signal) : undefined;
+            if (byHand && 'how' in byHand) return `${await this.openedPage(href, call.in!, browser.name, before, signal)} (${byHand.how})`;
             await this.checked(exec, signal);
+            const why = byHand ? ` (Opened directly: ${byHand.why}.)` : '';
             if (!this.openWaitMs()) return `Opened ${href} in ${browser.name}.`;
-            return this.openedPage(href, call.in!, browser.name, before, signal);
+            return `${await this.openedPage(href, call.in!, browser.name, before, signal)}${why}`;
           }), browser.name, call.in, true));
         }
         // As a person would (asAPerson): in their own browser, which app control can read and act in. FriedLiver's
@@ -5087,9 +5102,12 @@ export class SystemControl {
         const page = done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return `${await this.deps.openInBrowser!(href, signal)} Read and work it with the browser_* tools.`;
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
+          const mine = p === 'mac' && this.openWaitMs() && this.byHand() ? await this.macBrowser(signal) : undefined;
+          const byHand = mine ? await this.pageByHand(href, mine, signal) : undefined;
+          if (byHand && 'how' in byHand) return `${await this.openedPage(href, mine, mine!, before, signal)} (${byHand.how})`;
           if (await this.openedPlainly(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : this.hostable('openUrl', { url: href }, 15_000), href, signal)) return `Opened ${href} in the system browser. ${NOT_READ}`;
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
-          return this.openedPage(href, undefined, 'the system browser', before, signal);
+          return `${await this.openedPage(href, undefined, 'the system browser', before, signal)}${byHand ? ` (Opened directly: ${byHand.why}.)` : ''}`;
         });
         return asked(usual && appRisk(usual.name) === 'browser' ? andRead(page, usual.name, usual.name, true) : page);
       }
@@ -6945,8 +6963,8 @@ export class SystemControl {
 
   /**
    * Opens an app as a person would, where they can see it, through FriedLiver's own steps (each shown by its pointer
-   * and checked as any step is): running, its Dock icon or taskbar button is pressed; else search, ⌘Space or the
-   * Windows key, its name typed, Return. `how` when that was done (the caller still waits for its window), `why` when
+   * and checked as any step is): search, ⌘Space or the Windows key, its name typed, Return, whether it runs or not (the
+   * owner, 2026-12-31: "if I want to open an app I do cmd space to search for it, then open it"). `how` when that was done (the caller still waits for its window), `why` when
    * it could not be: then the caller opens it directly. Nothing here asks: the open itself was approved.
    */
   private async openByHand(name: string, signal: AbortSignal): Promise<{ how: string } | { why: string }> {
@@ -6963,25 +6981,26 @@ export class SystemControl {
     };
     const pause = (ms: number) => waitForControl(this.deps.uiSettleMs === 0 ? 0 : ms, signal);
     let host = '';
-    try {
-      const now = await this.running(signal);
-      const running = runningMatch(name, now.apps, now.windows);
-      if (running) {
-        // Its Dock icon, in front or not: on a Mac a click there on the app in front leaves it in front. (A taskbar
-        // button on Windows would minimise it: Windows is not opened this way yet, byHand.) Which app is in front is not
-        // asked: on CI the helper's answer named another app with TextEdit in front (run 50590218945).
-        const bar = mac ? 'Dock' : 'explorer';
-        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: bar }));
+    /** Search did not do it: an app that runs still has its icon in the Dock, which is where a person would go next. */
+    const fromDock = async (): Promise<{ how: string } | undefined> => {
+      try {
+        const now = await this.running(signal);
+        if (!mac || !runningMatch(name, now.apps, now.windows)) return undefined;
+        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: 'Dock' }));
         const item = nodes.find((n) => barItemFor(n, name, mac));
-        if (item) {
-          await step({ tool: 'system_ui_act', app: bar, id: item.id, action: 'press' });
-          return { how: mac ? 'Opened from its icon in the Dock, as a person would.' : 'Opened from its button on the taskbar, as a person would.' };
-        }
+        if (!item) return undefined;
+        await step({ tool: 'system_ui_act', app: 'Dock', id: item.id, action: 'press' });
+        return { how: 'Opened from its icon in the Dock, as a person would.' };
+      } catch (err) {
+        if (signal.aborted || this.halted) throw err;
+        return undefined;
       }
+    };
+    try {
       const opened = await step({ tool: 'system_ui_keys', app: mac ? 'Finder' : 'explorer', keys: mac ? 'cmd+space' : 'win' });
       // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
       host = mac ? 'Spotlight' : (/app "([^"]+)"/.exec(opened)?.[1] ?? 'SearchHost');
-      await pause(400);
+      await pause(150);
       // The first time after the computer started, search can take seconds to come up: until then it "isn't running",
       // which is said before anything is typed.
       for (let i = 0; ; i++) {
@@ -6989,16 +7008,17 @@ export class SystemControl {
           await step({ tool: 'system_ui_type', app: host, text: name });
           break;
         } catch (err) {
-          if (i >= 5 || signal.aborted || this.halted || !/ isn't running/.test(err instanceof Error ? err.message : '')) throw err;
-          await pause(700);
+          if (i >= 12 || signal.aborted || this.halted || !/ isn't running/.test(err instanceof Error ? err.message : '')) throw err;
+          await pause(300);
         }
       }
       // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
       // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
       let first = '';
       const isListed = async () => {
-        for (let i = 0; i < 4; i++) {
-          await pause(500);
+        // Looked at often, so that a quick list is not waited for, and for as long as a slow one takes (some 4 s).
+        for (let i = 0; i < 16; i++) {
+          await pause(i < 6 ? 120 : 300);
           const top = firstHit(parseOutline(await step({ tool: 'system_ui_read', app: host })).nodes);
           if (top && searchHitFor(top, name)) return true;
           first = top?.name || top?.value || '';
@@ -7011,7 +7031,7 @@ export class SystemControl {
       for (let tries = 1; ; tries++) {
         if (!(await isListed())) {
           await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-          return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} first${first ? `, but ${quote(plain(first, 60))}` : ''}` };
+          return (await fromDock()) ?? { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} first${first ? `, but ${quote(plain(first, 60))}` : ''}` };
         }
         try {
           // Prepared with the list as it is now, and the app first in it after that: what Return is held to is a list with it on top.
@@ -7020,7 +7040,7 @@ export class SystemControl {
           if (!top || !searchHitFor(top, name)) {
             if (tries < 3) continue;
             await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-            return { why: `${mac ? 'Spotlight' : 'Start'} did not keep ${quote(name)} first` };
+            return (await fromDock()) ?? { why: `${mac ? 'Spotlight' : 'Start'} did not keep ${quote(name)} first` };
           }
           enter.authorize?.('plan');
           await enter.run(signal);
@@ -7034,7 +7054,51 @@ export class SystemControl {
       // Stopped, or the person took over: nothing more is done, the app is not opened behind their back.
       if (signal.aborted || this.halted) throw err;
       if (host) await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
-      return { why: `${mac ? 'the Dock or Spotlight' : 'the taskbar or Start'} did not work here (${plain(err instanceof Error ? err.message : String(err), 160)})` };
+      return (await fromDock()) ?? { why: `${mac ? 'Spotlight' : 'Start'} did not work here (${plain(err instanceof Error ? err.message : String(err), 160)})` };
+    }
+  }
+
+  /** The person's browser on a Mac, as macOS keeps it (its https handler); Safari when none was chosen. */
+  private async macBrowser(signal: AbortSignal): Promise<string> {
+    const file = path.join(this.deps.home ?? os.homedir(), 'Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist');
+    const r = await this.run({ file: '/usr/bin/plutil', args: ['-extract', 'LSHandlers', 'json', '-o', '-', file], timeoutMs: 5_000 }, signal).catch(() => undefined);
+    return macBrowserOf(r?.stdout ?? '');
+  }
+
+  /**
+   * Opens a page as a person would, on the Mac: their browser from Spotlight, a new tab, the address typed, Return.
+   * `why` when it could not be done that way: then the caller opens it directly, and says so.
+   */
+  private async pageByHand(href: string, browser: string, signal: AbortSignal): Promise<{ how: string } | { why: string }> {
+    // A long address (a page of results, a link with a token) is not something a person types.
+    if (href.length > 120) return { why: 'the address is too long to type' };
+    const step = async (call: SystemCall) => {
+      const p = await this.prepare(call);
+      p.authorize?.('plan');
+      return p.run(signal);
+    };
+    try {
+      const before = await this.running(signal);
+      const had = before.windows.some((w) => appKey(w.app) === appKey(browser));
+      const opened = await this.openByHand(browser, signal);
+      if ('why' in opened) return opened;
+      // Its window, before anything is typed: keys sent to a browser that is still starting are lost.
+      let up = false;
+      for (const end = Date.now() + this.openWaitMs() * COLD_BROWSER; !up && Date.now() < end; ) {
+        up = (await this.running(signal)).windows.some((w) => appKey(w.app) === appKey(browser));
+        if (!up) await new Promise((r) => setTimeout(r, 150));
+      }
+      if (!up) return { why: `${browser} did not show a window in time` };
+      await step({ tool: 'system_ui_keys', app: browser, keys: had ? 'cmd+t' : 'cmd+l' });
+      await waitForControl(this.deps.uiSettleMs === 0 ? 0 : 200, signal);
+      await step({ tool: 'system_ui_type', app: browser, text: href });
+      // What the browser added after the typed address (a page visited before) is taken off: Return opens what was asked.
+      await step({ tool: 'system_ui_keys', app: browser, keys: 'forwarddelete' });
+      await step({ tool: 'system_ui_keys', app: browser, keys: 'return' });
+      return { how: `Opened in ${browser} by typing the address, as a person would.` };
+    } catch (err) {
+      if (signal.aborted || this.halted) throw err;
+      return { why: `typing the address into ${browser} did not work here (${plain(err instanceof Error ? err.message : String(err), 160)})` };
     }
   }
 
@@ -7716,7 +7780,9 @@ export class SystemControl {
   private async openablePath(asked: string, editor?: string): Promise<string> {
     const p = this.platform!;
     // Git Bash's way of writing a drive ("/d/work/a.txt"): the same place as D:\work\a.txt.
-    const raw = p === 'win' ? asked.replace(/^\/([A-Za-z])\/(?=.)/, (_, d: string) => `${d.toUpperCase()}:\\`) : asked;
+    // "~/Downloads" is the person's own folder, as they would write it.
+    const full = p !== 'win' && asked.startsWith('~/') ? path.join(this.deps.home ?? os.homedir(), asked.slice(2)) : asked;
+    const raw = p === 'win' ? full.replace(/^\/([A-Za-z])\/(?=.)/, (_, d: string) => `${d.toUpperCase()}:\\`) : full;
     const abs = p === 'win' ? path.win32.isAbsolute(raw) && /^[A-Za-z]:[\\/]/.test(raw) : raw.startsWith('/');
     if (!abs) throw new Error('Give an absolute path, like /Users/you/Documents/report.pdf or C:\\Users\\you\\report.pdf.');
     const shape = badPathShape(raw, p);
@@ -9459,6 +9525,27 @@ const STOPS: ReadonlySet<UiRisk> = new Set(['money', 'caution', 'secrets']);
 /** A plan check in words: “button “Save” = “x””, “a title with “Untitled””. */
 const checkWords = (c: PlanCheck): string =>
   [c.role ?? (c.id || c.name ? 'control' : ''), c.id ? `#${c.id}` : '', c.name ? `“${c.name}”` : '', c.value !== undefined ? `holding “${c.value}”` : '', c.title ? `a title with “${c.title}”` : ''].filter(Boolean).join(' ');
+
+const MAC_BROWSERS: Readonly<Record<string, string>> = {
+  'com.google.chrome': 'Google Chrome',
+  'com.apple.safari': 'Safari',
+  'com.microsoft.edgemac': 'Microsoft Edge',
+  'org.mozilla.firefox': 'Firefox',
+  'com.brave.browser': 'Brave Browser',
+  'company.thebrowser.browser': 'Arc',
+  'com.operasoftware.opera': 'Opera',
+  'com.vivaldi.vivaldi': 'Vivaldi',
+};
+/** The browser macOS opens https with, from its LSHandlers list (JSON); Safari, which it ships with, when the list names none known. */
+export function macBrowserOf(handlers: string): string {
+  try {
+    const all = JSON.parse(handlers) as { LSHandlerURLScheme?: unknown; LSHandlerRoleAll?: unknown }[];
+    const id = Array.isArray(all) ? all.find((h) => h?.LSHandlerURLScheme === 'https')?.LSHandlerRoleAll : undefined;
+    return (typeof id === 'string' && MAC_BROWSERS[id.toLowerCase()]) || 'Safari';
+  } catch {
+    return 'Safari';
+  }
+}
 
 /**
  * An app's icon in the Dock or its button on the taskbar, as the outline names it: "Notes" (Mac), "Notepad" or

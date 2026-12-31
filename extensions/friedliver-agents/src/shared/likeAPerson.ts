@@ -20,11 +20,30 @@ export function voiceModeOf(v: unknown): VoiceMode {
   return v === 'agent' ? 'agent' : 'likeAPerson';
 }
 
+/** What works with nothing to see on the screen: for the background only. */
+const UNSEEN: ReadonlySet<string> = new Set(['system_files', 'system_table', 'system_document', 'system_setting', 'system_shortcut', 'system_notify']);
+
 /** The FriedLiver tools a like-a-person chat keeps: the ones that work on the screen, and its progress notes. */
 export function screenTool(tool: string): boolean {
-  // Not system_files or system_table: they change files without showing how, and this mode is watched.
-  return (tool.startsWith('system_') && tool !== 'system_files' && tool !== 'system_table') || tool === 'task_checkpoint';
+  return tool.startsWith('system_') || tool === 'task_checkpoint' || MAYA_ONLY.includes(tool) || LOOK_UP.includes(tool);
 }
+
+/** Tools of hers alone: FriedLiver itself, and what she learned. No other chat is offered them, and none may use them. */
+export const MAYA_ONLY: readonly string[] = ['maya_friedliver', 'maya_learned'];
+/** Looking something up in FriedLiver's own browser: opening and reading, never pressing or typing there. */
+export const LOOK_UP: readonly string[] = ['browser_open', 'browser_snapshot', 'browser_back'];
+
+/**
+ * Whether a tool works with nothing to see: files, tables, documents and settings changed directly. The owner,
+ * 2026-12-31: "it should use the laptop like I use it", not "behind, like black magic", and "don't remove a thing, if I
+ * ask it to work in the background how will it do it?". So a like-a-person chat has them all, and uses these only while
+ * it works in the background (SystemControl.personMode).
+ */
+export const behindTheScenes = (tool: string): boolean => UNSEEN.has(tool);
+
+/** Said to the agent for one of those while it works in front. */
+export const inFrontRefusal = (tool: string): string =>
+  `FriedLiver did not run ${tool}: you are working in front of the person, who wants to see it done. Do it in the app itself (Finder or File Explorer, the spreadsheet or document app, System Settings) with system_open and system_ui_plan. ${tool} works once they ask for the background.`;
 
 /** Said to the agent for a FriedLiver tool that does not work on the screen (the index, the built-in browser, other chats, memory). */
 export function screenOnlyRefusal(tool: string): string {
@@ -52,11 +71,11 @@ export const OFF_SCREEN_KINDS: ReadonlySet<string> = new Set(['read', 'edit', 'd
  * checks the call itself (bridgeRequests.ts).
  */
 export function friedLiverScreenToolName(name: string | undefined, title?: string): boolean {
-  return [name, title].some((text) => !!text && /friedliver/i.test(text) && (text.match(/system_[a-z_]+|task_checkpoint/g) ?? []).some(screenTool));
+  return [name, title].some((text) => !!text && /friedliver/i.test(text) && (text.match(/system_[a-z_]+|task_checkpoint|maya_[a-z_]+|browser_[a-z_]+/g) ?? []).some(screenTool));
 }
 
 /** Whether a tool is one of the app-control tools of the server FriedLiver gives the chat, by its exact name; not one of another server called much the same. */
-export const ownAppTool = (name: string | undefined): boolean => !!name && /^mcp__friedliver__system_[a-z_]+$/.test(name);
+export const ownAppTool = (name: string | undefined): boolean => !!name && /^mcp__friedliver__(?:system_|maya_)[a-z_]+$/.test(name);
 
 /**
  * Whether a tool is FriedLiver's own: by its name; without one, by a title that names FriedLiver and a tool

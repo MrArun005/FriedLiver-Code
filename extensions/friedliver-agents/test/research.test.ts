@@ -170,8 +170,8 @@ describe('which chats it applies to', () => {
 describe('what the agent is told', () => {
   it('the like-a-person brief with the defaults is the same brief as before, with the search page after the docs', () => {
     expect(LIKE_A_PERSON_BRIEF).toBe(likeAPersonBrief());
-    expect(LIKE_A_PERSON_BRIEF).toMatch(/official documentation or the official site, the vendor's own domain first, with system_open/);
-    expect(LIKE_A_PERSON_BRIEF).toContain('If the official site does not have it, open the search page with system_open and its url: https://duckduckgo.com/?q=<your words>');
+    expect(LIKE_A_PERSON_BRIEF).toMatch(/official documentation or the official site, the vendor's own domain first, with browser_open/);
+    expect(LIKE_A_PERSON_BRIEF).toContain('If the official site does not have it, open the search page with browser_open and its url: https://duckduckgo.com/?q=<your words>');
     expect(LIKE_A_PERSON_BRIEF).toContain('https://duckduckgo.com/?q=freeze%20top%20row%20excel');
     expect(LIKE_A_PERSON_BRIEF).toContain(`"${SEARCHING} <your words>"`);
     expect(LIKE_A_PERSON_BRIEF).toContain('Read at most 3 pages for one question, each on screen: never fetch a page in the background.');
@@ -181,7 +181,7 @@ describe('what the agent is told', () => {
 
   it('follows the settings: the search page first, the page count, the address', () => {
     const steps = researchSteps(settings({ preferOfficialDocs: false, maxPages: 1, searchUrl: 'https://www.startpage.com/do/search?q=%s' }));
-    expect(steps).toContain('Open the search page with system_open and its url: https://www.startpage.com/do/search?q=<your words>');
+    expect(steps).toContain('Open the search page with browser_open and its url: https://www.startpage.com/do/search?q=<your words>');
     expect(steps).not.toContain("the vendor's own domain first");
     expect(steps).toContain('official documentation first among them');
     expect(steps).toContain('Read at most 1 page for one question');

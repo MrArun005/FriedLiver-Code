@@ -585,7 +585,8 @@ describe('changing the mode by voice', () => {
     for (const t of ['put the logo in the background', 'make the background blue', 'switch to the front page', 'go to the front desk notes', 'let me see the budget', 'I need my computer science notes']) expect(matchModeChange(t), t).toBeNull();
     expect(modeWithin('Open my budget in front of me.')).toEqual({ kind: 'whileIWork', to: 'pause' });
     expect(modeWithin('Sort the invoices in the background while I write')).toEqual({ kind: 'whileIWork', to: 'background' });
-    for (const t of ['put the logo in the background', 'play music in the background', 'the car in front of me is red']) expect(modeWithin(t), t).toBeNull();
+    for (const t of ['Rename my screenshots in the background', 'finish the report in bg', 'In the background, sort the invoices']) expect(modeWithin(t), t).toEqual({ kind: 'whileIWork', to: 'background' });
+    for (const t of ['put the logo in the background', 'play music in the background', 'make the text in the background', 'the car in front of me is red']) expect(modeWithin(t), t).toBeNull();
   });
 
   it('knows hands-free: one Allow for everything said', () => {

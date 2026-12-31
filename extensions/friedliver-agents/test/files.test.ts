@@ -8,7 +8,7 @@ import { planFiles, type FilesDeps } from '../src/host/files';
 import { unzipped, zipOf } from '../src/host/zip';
 import { SystemControl } from '../src/host/system';
 import { doitHarmless } from '../src/shared/system';
-import { screenTool } from '../src/shared/likeAPerson';
+import { behindTheScenes, screenTool } from '../src/shared/likeAPerson';
 import { parseFiles, type FilesCall } from '../src/shared/filesCall';
 
 const signal = new AbortController().signal;
@@ -114,7 +114,8 @@ describe('files and folders changed directly', () => {
     expect((await plan({ action: 'list', paths: [dir] })).target).not.toBe((await plan({ action: 'zip', paths: [a] })).target);
     await p.run(signal);
     expect(binned).toEqual([a]);
-    expect(screenTool('system_files')).toBe(false);
+    expect(screenTool('system_files')).toBe(true);
+    expect(behindTheScenes('system_files')).toBe(true);
   });
 
   it.runIf(!!process.env.CI && platform !== 'linux')('really goes to the bin of this computer', async () => {

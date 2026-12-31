@@ -246,6 +246,8 @@ export interface CliLine {
   command: string;
   /** What to do once it runs, for a CLI that signs in or out from inside. */
   then?: string;
+  /** The same by itself, in versions whose --help lists `has`: it opens the browser and ends once signed in. */
+  direct?: { command: string; has: RegExp };
 }
 
 export interface CliAccount {
@@ -272,7 +274,7 @@ export const CLI_ACCOUNTS: Record<VendorKey, CliAccount> = {
     note: 'The Gemini CLI itself: the same program FriedLiver runs in ACP mode.',
   },
   antigravity: {
-    signIn: { command: 'agy', then: 'Choose Google OAuth and finish in the browser, then type /quit.' },
+    signIn: { command: 'agy', then: 'Choose Google and finish in the browser, then type /quit.', direct: { command: 'agy login', has: /^\s*login\b/m } },
     signOut: { command: 'agy', then: 'Type /logout, which signs out and clears its saved tokens.' },
     note: 'Google’s Antigravity CLI. It has no ACP mode, so FriedLiver runs it through its own adapter with the same login. It can’t stop to ask, so Manual, Plan and /discuss are talk only (FriedLiver reads the project for it, in a deny-by-default sandbox); Edit automatically and Full auto run it in the project. macOS only for now.',
   },

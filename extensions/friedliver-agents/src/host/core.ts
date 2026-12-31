@@ -64,7 +64,7 @@ import { JobProofs, type ProvingStep } from './jobProofs';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
-import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName, ownAppTool } from '../shared/likeAPerson';
+import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName, MAYA_ONLY, ownAppTool } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -288,6 +288,10 @@ export interface CoreOptions {
   sharedRules?(agent?: AgentKey): Promise<Rules | undefined>;
   /** Appends to the project's memory for the remember tool; absent without a trusted folder. */
   remember?(fact: string): Promise<string>;
+  /** Maya's own chats: FriedLiver itself, what she keeps, and those notes for a new chat's brief (shared/learned.ts). */
+  mayaDoes?(command: string): Promise<string>;
+  learned?(task: string, steps: string): string;
+  learnedBrief?(): string | undefined;
   ui: CoreUi;
   log?(line: string): void;
   /** Where checkpoints are kept across windows (global storage); folders outside git need it. */
@@ -651,6 +655,12 @@ export class AgentCore {
       get remember() {
         return options.remember;
       },
+      get mayaDoes() {
+        return options.mayaDoes;
+      },
+      get learned() {
+        return options.learned;
+      },
       permissions: options.permissions,
     });
   }
@@ -801,7 +811,7 @@ export class AgentCore {
     // Set before the warm start below, so its session starts with Claude's off-screen tools disallowed (sessionMetaFor).
     // A typed chat that looks things up on screen or not at all is told how (shared/research.ts), and Claude's own web
     // tools are off for it too (sessionMetaFor); when it cannot be on screen here, the chat says so.
-    const brief = view.likeAPerson ? likeAPersonBrief(research.settings, researchOf(view)) : typedResearchBrief(research.settings, researchOf(view));
+    const brief = view.likeAPerson ? likeAPersonBrief(research.settings, researchOf(view), process.platform === 'darwin') + (this.options.learnedBrief?.() ? `\n\n${this.options.learnedBrief()}` : '') : typedResearchBrief(research.settings, researchOf(view));
     if (brief) this.preambles.set(chat.id, brief);
     if (how.notice) view.items = [...view.items, { kind: 'notice', tone: 'info', text: how.notice }];
     // Pickers and "/" show the agent's last known options and commands until its session answers.
@@ -2553,7 +2563,7 @@ export class AgentCore {
     const index = !!this.options.index && (this.options.indexEnabled?.() ?? true);
     const off = omittedTools({ platform, system: this.options.system?.settings(), index });
     if (chatId && !off.includes('system_document') && this.inFront(chatId)) off.push(IN_FRONT);
-    return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : off;
+    return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : [...off, ...MAYA_ONLY];
   }
 
   /**

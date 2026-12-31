@@ -5,6 +5,8 @@
 // long as the session lives, so fifteen chats are fifteen of these processes.
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
+import { LEARNED_LIMITS } from '../shared/learned';
+import { OWN_COMMANDS } from '../shared/ownSettings';
 import { readFileSync } from 'node:fs';
 import { AGENT_KEYS } from '../shared/model';
 import { keysRefusal, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, SETTING_NAMES, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
@@ -188,6 +190,29 @@ export const TOOLS = [
       type: 'object',
       properties: { fact: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.text, description: 'The fact, in one sentence.' } },
       required: ['fact'],
+    },
+  },
+  {
+    name: 'maya_friedliver',
+    title: 'Use FriedLiver itself',
+    description:
+      'Changes a setting of FriedLiver, opens a part of it, or signs an agent in or out. The person may say it any way they like: work out what they mean and pass the matching command, one a call. ' +
+      `Commands: ${OWN_COMMANDS.join('; ')}. The answer says what was done, what waits for the person on the screen, or what is left for you to do.`,
+    inputSchema: { type: 'object', properties: { command: { type: 'string', minLength: 1, maxLength: 200, description: 'One command, worded as in the list.' } }, required: ['command'] },
+  },
+  {
+    name: 'maya_learned',
+    title: 'Keep how it is done',
+    description:
+      'Keeps how you did something you first had to look up or work out, once you saw it work, so next time you do it straight away. One short general line: the app, then the menus, buttons or keys in order. ' +
+      'Never what was in the task: no names, messages, amounts, passwords or codes. Never asks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', minLength: 1, maxLength: LEARNED_LIMITS.task, description: 'What it does: "Freeze the top row in Excel".' },
+        steps: { type: 'string', minLength: 1, maxLength: LEARNED_LIMITS.steps, description: '"View > Freeze Panes > Freeze Top Row".' },
+      },
+      required: ['task', 'steps'],
     },
   },
   {
@@ -781,7 +806,8 @@ export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; s
 
 /**
  * The tools a chat voice started like a person is not offered either (shared/likeAPerson.ts): everything but the
- * system_* tools and task_checkpoint (the index, the built-in browser, other chats, memory). Asked for anyway, they are
+ * system_* tools, task_checkpoint, reading a page in FriedLiver's browser, and Maya's own two (the index, other chats,
+ * memory). Asked for anyway, they are
  * refused (bridgeRequests.ts).
  */
 export function offScreenTools(): string[] {

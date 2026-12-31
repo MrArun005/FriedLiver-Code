@@ -482,5 +482,5 @@ it.each(['401 unauthorized', 'offline'])('stops before submission on model start
   const session = new MayaSession({ ...deps, modelReady: async () => { throw new Error(reason); } });
   await session.take(prompts[0]);
   expect(deps.send).not.toHaveBeenCalled();
-  expect(replies).toEqual([{ type: 'error', message: reason === 'offline' ? expect.stringContaining('Codex ACP') : SIGN_IN }]);
+  expect(replies).toEqual([{ type: 'error', message: reason === 'offline' ? expect.stringContaining('Codex is installed') : SIGN_IN }]);
 });

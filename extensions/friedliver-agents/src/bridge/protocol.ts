@@ -46,6 +46,10 @@ export type BridgeCall =
   | { tool: 'send_to_chat'; chatId: string; message: string }
   | { tool: 'read_chat'; chatId: string; last?: number }
   | { tool: 'remember'; fact: string }
+  /** Maya's own chats: something in FriedLiver itself, in the words of shared/ownSettings.ts OWN_COMMANDS. */
+  | { tool: 'maya_friedliver'; command: string }
+  /** Maya's own chats: how something is done here, once it worked (shared/learned.ts). */
+  | { tool: 'maya_learned'; task: string; steps: string }
   /** Verified progress of the chat's task (model.ts Checkpoint), or `clear` for a new goal. Kept here; never asks. */
   | { tool: 'task_checkpoint'; done: string; evidence: string }
   | { tool: 'task_checkpoint'; clear: true }
@@ -200,6 +204,10 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       if (last !== undefined && !(Number.isInteger(last) && (last as number) >= 1 && (last as number) <= BRIDGE_LIMITS.last)) return null;
       return { tool, chatId: a.chat_id, ...(last !== undefined ? { last: last as number } : {}) };
     }
+    case 'maya_friedliver':
+      return short(a.command) && a.command.length <= 200 ? { tool, command: a.command } : null;
+    case 'maya_learned':
+      return short(a.task) && short(a.steps) ? { tool, task: a.task, steps: a.steps } : null;
     case 'remember':
       return text(a.fact) ? { tool, fact: a.fact } : null;
     case 'task_checkpoint': {

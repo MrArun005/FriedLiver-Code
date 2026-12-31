@@ -433,6 +433,25 @@ export class AccountsPage implements vscode.Disposable {
     });
   }
 
+  /**
+   * What the person asked of a setting by voice or in Maya's box (shared/ownSettings.ts), done as the page's own
+   * control does it, its question included. False where the page would refuse it, or it did not come to stand.
+   */
+  async apply(asked: AccountsMessage): Promise<boolean> {
+    const m = parseAccountsMessage(asked, shownAgents(this.showDemo()));
+    if (!m) return false;
+    await this.handle(m);
+    const v = this.view();
+    if (m.type === 'setPlain') return v.plain?.[m.key] === m.value;
+    if (m.type === 'setLinks') return v.links === m.mode;
+    if (m.type === 'setDoitOnlyListed') return !!v.system?.doitOnlyListedSites === m.value;
+    if (m.type === 'setSystem') {
+      const s = v.system;
+      return !!s && (m.key === 'enabled' || m.key === 'fullAutoAllowed' || m.key === 'handsFree' ? !!s[m.key] : s.tools[m.key]) === m.value;
+    }
+    return true;
+  }
+
   private async handle(m: AccountsMessage): Promise<void> {
     switch (m.type) {
       case 'ready':

@@ -264,6 +264,8 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         paused: () => agentSys.paused(),
         idle: (s) => agentSys.idle(s),
         resume: () => agentSys.resume(),
+        // Maya's own chat works in front of the person, as the app has it (extension.ts).
+        ...(MAYA ? { asAPerson: <T>(run: () => Promise<T>) => agentSys.asAPerson(run), personMode: () => agentSys.personMode() } : {}),
         audit: () => {},
         done: () => {},
       },

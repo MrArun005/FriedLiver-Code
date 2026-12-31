@@ -28,11 +28,12 @@ describe('the setting and what a like-a-person chat keeps', () => {
     expect(screenTool('system_ui_read')).toBe(true);
     expect(screenTool('system_open')).toBe(true);
     expect(screenTool('task_checkpoint')).toBe(true);
-    for (const t of ['index_search', 'browser_open', 'ask_agent', 'send_to_chat', 'read_chat', 'remember', 'list_chats']) expect(screenTool(t), t).toBe(false);
+    for (const t of ['index_search', 'browser_click', 'browser_type', 'ask_agent', 'send_to_chat', 'read_chat', 'remember', 'list_chats']) expect(screenTool(t), t).toBe(false);
     const off = offScreenTools();
-    expect(off).toEqual(expect.arrayContaining(['index_search', 'browser_open', 'ask_agent', 'remember']));
-    expect(off).toEqual(expect.arrayContaining(['system_files', 'system_table']));
-    expect(off.some((t) => (t.startsWith('system_') && t !== 'system_files' && t !== 'system_table') || t === 'task_checkpoint')).toBe(false);
+    expect(off).toEqual(expect.arrayContaining(['index_search', 'browser_click', 'ask_agent', 'remember']));
+    // Every system_* tool is kept: the ones with nothing to see are for the background (behindTheScenes).
+    expect(off.filter((t) => t.startsWith('system_'))).toEqual([]);
+    expect(off).not.toContain('task_checkpoint');
     // However an agent prefixes FriedLiver's tools, they are FriedLiver's; a tool of the same name elsewhere is not.
     // Without the agent's own card only those App control asks about itself, by the exact name.
     expect(ownAppTool('mcp__friedliver__system_ui_plan')).toBe(true);
@@ -58,7 +59,7 @@ describe('the setting and what a like-a-person chat keeps', () => {
   it('the brief says to stay on screen, how to look things up in the official docs, and the notes the orb shows', () => {
     expect(LIKE_A_PERSON_BRIEF).toMatch(/only through what is on the screen/);
     expect(LIKE_A_PERSON_BRIEF).toMatch(/Never use your own web search, web fetch, shell or terminal, file reading or writing, or sub-agents/);
-    expect(LIKE_A_PERSON_BRIEF).toMatch(/official documentation or the official site, the vendor's own domain first, with system_open/);
+    expect(LIKE_A_PERSON_BRIEF).toMatch(/official documentation or the official site, the vendor's own domain first, with browser_open/);
     expect(LIKE_A_PERSON_BRIEF).toContain('system_ui_read');
     expect(LIKE_A_PERSON_BRIEF).toContain(`"${LOOKING_UP} <site>"`);
     expect(LIKE_A_PERSON_BRIEF).toContain(`"${BACK_TO} <that step>"`);

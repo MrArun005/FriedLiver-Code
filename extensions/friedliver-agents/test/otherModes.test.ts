@@ -6,6 +6,7 @@
 // And on 2026-12-30, when the rule was merged with the faster acting layer: against that layer before the merge, the same two alone.
 // And later that day, when a text is read to 1,000 characters, not 160: compared line by line in all 28, one step alone differs,
 // "AWS EC2 terminate dialog", whose card shows more of the dialog's own sentence. As many cards as before.
+// And on 2026-12-31: no card differs in any of the 28; only what the agent is told with Do it about a sign-in (it goes on after the password).
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

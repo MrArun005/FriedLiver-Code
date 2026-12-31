@@ -61,7 +61,7 @@ const KINDS = {
   },
   permission: {
     step: /\b(allow|grant|authori[sz]e|approve|accept|permission|access|share with|invite|revoke|sign in|log in)\b/i,
-    asked: /\b(allow|grant|authori[sz]e|approve|accept|permission|access|sign in|log in|revoke)\b/i,
+    asked: /\b(allow|grant|authori[sz]e|approve|accept|permission|access|sign(?:ed)?[ -]?in|logg?(?:ed)?[ -]?in|revoke)\b/i,
     noun: 'change who can do what',
   },
 } as const;

@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import * as vscode from 'vscode';
 import { launchFor } from '@friedliver/main/agents/processes';
 import type { VendorAgentId } from '@friedliver/main/agents/registry';
@@ -24,6 +25,13 @@ import { agentFace, type AgentKey } from '../shared/model';
 import { KEY_ENV, VENDOR_AGENTS, messageOf, type AgentCore } from './core';
 import { plainText } from './notify';
 import { cliLineFor, installCommandFor } from './signin';
+
+/** The line, and the terminal closes if it went well; one that failed stays open, to be read. PowerShell 5 has no `&&`. */
+const closing = (line: string): string => (process.platform === 'win32' ? `${line}; if ($?) { exit }` : `${line} && exit`);
+
+/** What a CLI says it can do; '' when it cannot be asked. */
+const helpOf = (command: string): Promise<string> =>
+  new Promise((resolve) => execFile(command, ['--help'], { timeout: 5000, windowsHide: true }, (_err, out, err) => resolve(`${out ?? ''}\n${err ?? ''}`)));
 
 type Node = { agent: AgentKey } | { agent: AgentKey; method: NonNullable<AccountRecord['methods']>[number] } | { other: true } | { page: true };
 
@@ -380,6 +388,71 @@ export class Accounts implements vscode.TreeDataProvider<Node>, vscode.Disposabl
       void this.check(agent);
     });
     this.disposables.push(done);
+  }
+
+  /** Its install line in a terminal the person sees, which closes once it is through. Resolves when it closed, or after ten minutes. */
+  installNow(agent: VendorKey): Promise<void> {
+    const line = this.cliLine(agent, 'install');
+    if (!line) return Promise.resolve();
+    const terminal = vscode.window.createTerminal({ name: `Install ${agentFace(agent).name}`, cwd: this.cwd() });
+    terminal.show();
+    terminal.sendText(closing(line), true);
+    return new Promise((resolve) => {
+      const end = () => {
+        clearTimeout(late);
+        done.dispose();
+        resolve();
+      };
+      const late = setTimeout(end, 600_000);
+      const done = vscode.window.onDidCloseTerminal((t) => t === terminal && end());
+    });
+  }
+
+  /**
+   * "Sign in to Antigravity", said or typed: its own way in, started at once. A browser sign-in the agent offers, or
+   * its CLI's sign-in in a terminal the person sees, which opens the browser and closes once it is through; then the
+   * account is checked, so "signed in" is only ever what the agent itself said.
+   */
+  async startSignIn(agent: VendorKey): Promise<'already' | 'browser' | 'terminal' | 'choose' | 'missing' | 'none'> {
+    const now = await this.check(agent);
+    if (now?.status === 'signed-in') return 'already';
+    if (now?.status === 'not-installed') return 'missing';
+    const browser = now?.methods?.find((m) => m.kind === 'browser');
+    if (browser) {
+      void this.signIn(agent, browser.id);
+      return 'browser';
+    }
+    const line = CLI_ACCOUNTS[agent].signIn;
+    const own = now?.methods?.find((m) => m.kind === 'terminal' && !/console|api/i.test(`${m.id} ${m.name}`));
+    if (own) {
+      void this.signIn(agent, own.id);
+      return 'terminal';
+    }
+    if (!line) return 'none';
+    const direct = line.direct && (await helpOf(line.command)).match(line.direct.has) ? line.direct.command : undefined;
+    // A line that signs in and ends; one that asks inside first is left open for that.
+    const alone = direct ?? (line.then && agent !== 'copilot' ? undefined : line.command);
+    if (!alone) {
+      this.runInTerminal(agent, 'signIn');
+      return 'choose';
+    }
+    const label = agentFace(agent).name;
+    const terminal = vscode.window.createTerminal({ name: `${label} sign-in`, cwd: this.cwd() });
+    terminal.show();
+    terminal.sendText(closing(alone), true);
+    this.busy.set(agent, 'Signing in. Finish in your browser…');
+    this.fire(agent);
+    const done = vscode.window.onDidCloseTerminal(async (t) => {
+      if (t !== terminal) return;
+      done.dispose();
+      this.busy.delete(agent);
+      await this.core().stopAgent(agent);
+      const after = await this.check(agent);
+      if (after?.status === 'signed-in') void vscode.window.showInformationMessage(`Signed in to ${label}.`);
+      else void vscode.window.showWarningMessage(`${label} is not signed in yet.`);
+    });
+    this.disposables.push(done);
+    return 'terminal';
   }
 
   /** Runs the agent's own login (e.g. `claude-agent-acp --cli`) in a terminal the user can see. */

@@ -171,13 +171,15 @@ export function researchSteps(s: ResearchSettings, typed = false): string {
   const example = searchUrlFor(s.searchUrl, 'freeze top row excel');
   const read = typed
     ? "read the page with system_ui_read (or with browser_snapshot if it opened in FriedLiver's own browser)"
-    : 'read the page with system_ui_read';
+    : 'read the page with browser_snapshot';
+  // Maya's own chats look it up in FriedLiver's browser (the owner, 2026-12-31: "in the browser we have"), so the app she is stuck in stays as it is.
+  const open = typed ? 'system_open' : 'browser_open';
   const pages = `${s.maxPages} page${s.maxPages === 1 ? '' : 's'}`;
-  const search = `open the search page with system_open and its url: ${s.searchUrl.split('%s').join('<your words>')} with your words in plain language, URL-encoded (for example ${example}), and record task_checkpoint done "${SEARCHING} <your words>". Read the results on the page, then open the best ones`;
+  const search = `open the search page with ${open} and its url: ${s.searchUrl.split('%s').join('<your words>')} with your words in plain language, URL-encoded (for example ${example}), and record task_checkpoint done "${SEARCHING} <your words>". Read the results on the page, then open the best ones`;
   return [
     'When the person asks how to do something or why something happens and you are not certain, or when you are stuck on a step (it did not work twice, or you do not know how), look it up on screen instead of guessing or trying things again.',
     s.preferOfficialDocs
-      ? `First say in one short line what you are looking up and where. Open the official documentation or the official site, the vendor's own domain first, with system_open and its url: it opens in the person's browser (add \`in\` with a browser's name from system_apps to pick one). Use the site's own search there, and ${read}. If the official site does not have it, ${search}.`
+      ? `First say in one short line what you are looking up and where. Open the official documentation or the official site, the vendor's own domain first, with ${open} and its url: ${typed ? "it opens in the person's browser (add `in` with a browser's name from system_apps to pick one)" : "it opens in FriedLiver's own browser, beside your work (where that is not there, system_open and system_ui_read)"}. Use the site's own search there${typed ? '' : ' by its address'}, and ${read}. If the official site does not have it, ${search}.`
       : `First say in one short line what you are looking up. ${search[0].toUpperCase()}${search.slice(1)}, official documentation first among them; ${read}.`,
     `Read at most ${pages} for one question, each on screen: never fetch a page in the background.`,
     `Record it with task_checkpoint: once the page is open, done "${LOOKING_UP} <site>" with the step you were stuck on as the evidence; once you have the answer, done "${BACK_TO} <that step>" with what you learned and the page it is on as the evidence.`,

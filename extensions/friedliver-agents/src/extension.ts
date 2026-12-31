@@ -48,6 +48,7 @@ import { matchModeChange, type ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { MayaSession, assistantControl } from './host/mayaSession';
 import { ProjectRun, chatGPTLogin } from './host/projectRun';
+import { matchOwn, OWN_AGENT_NAMES, type Own, type OwnDone, type OwnShow } from './shared/own';
 import { VoiceLink } from './host/voiceLink';
 import { realMayaSystem } from './host/maya';
 import { MayaButton } from './host/mayaButton';
@@ -83,7 +84,9 @@ import { CardBeside } from './host/cardBeside';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
 import { attachSurface, post, type Script, type Surface } from './host/webviews';
-import { installedOrUnknown, isVendor, preselectAgents, rosterOf, shownAgents, type RuleFile, type RulesView } from './shared/accounts';
+import { installedOrUnknown, isVendor, modelChoices, preselectAgents, rosterOf, shownAgents, SIGN_IN_TEXT, unavailableOn, type RuleFile, type RulesView, type VendorKey } from './shared/accounts';
+import { allowsMore, pickChoice, signInRest } from './shared/ownSettings';
+import { learn, learnedBrief, learnedOf, learnedPage } from './shared/learned';
 import { discussLayoutOf, type DiscussLayout } from './shared/discussView';
 import { LIMITS, type Attachment, type ClaudeSession, type HostMessage, type TaskChoices, type WebviewMessage } from './shared/messages';
 import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
@@ -103,6 +106,25 @@ const linkMode = () => vscode.workspace.getConfiguration('friedliver.links').get
 /** The system browser, skipping FriedLiver's own link opener. */
 const openInSystemBrowser = (url: string) => vscode.env.openExternal(vscode.Uri.parse(url, true), { allowContributedOpeners: false });
 import { collectGallery, doneScope, type GalleryImage, type ImageStoreInfo, type OutsideImages } from './shared/gallery';
+
+/** The command behind each thing Maya shows in FriedLiver (shared/own.ts), and what she says. */
+const OWN_SHOWS: Record<OwnShow, [command: string, said: string]> = {
+  home: ['friedliver.welcome', 'What should we do?'],
+  tasks: ['friedliver.openTasks', 'Here are your tasks.'],
+  images: ['friedliver.showImages', 'Here are the images.'],
+  search: ['friedliver.search', 'What are you looking for?'],
+  waiting: ['friedliver.nextDecision', 'This is what waits for you.'],
+  agentView: ['friedliver.moveToCenter', 'Agent view.'],
+  codeView: ['friedliver.moveToSide', 'Code view.'],
+  sidebar: ['workbench.action.toggleSidebarVisibility', 'Done.'],
+  fullScreen: ['workbench.action.toggleFullScreen', 'Done.'],
+  terminal: ['workbench.action.terminal.focus', 'Here is the terminal.'],
+  browser: ['friedliver.openBrowser', 'Here is the browser.'],
+  updates: ['friedliver.checkForUpdates', 'Checking for updates.'],
+  zoomIn: ['workbench.action.zoomIn', 'Bigger.'],
+  zoomOut: ['workbench.action.zoomOut', 'Smaller.'],
+  zoomReset: ['workbench.action.zoomReset', 'Back to normal size.'],
+};
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 /** How long a message for a chat view (a composer's code reference, an item to reveal) waits for one to load. */
@@ -567,6 +589,12 @@ export class Controller {
         if (!folder || !vscode.workspace.isTrusted) return Promise.reject(new Error('This workspace is not trusted (or no folder is open), so FriedLiver keeps no project memory here.'));
         return remember(folder, fact);
       },
+      mayaDoes: (command) => this.mayaDoes(command),
+      learned: (task, steps) => {
+        void this.context.globalState.update(LEARNED, learn(learnedOf(this.context.globalState.get(LEARNED)), task, steps, Date.now()));
+        return 'Kept. You have it from the next chat on.';
+      },
+      learnedBrief: () => learnedBrief(learnedOf(this.context.globalState.get(LEARNED))),
       defaults: {
         get: (agent) => this.context.globalState.get<Partial<Record<AgentKey, AgentDefaults>>>(DEFAULTS_KEY)?.[agent],
         set: (agent, value) => {
@@ -768,6 +796,7 @@ export class Controller {
             if (of && of !== String(process.pid)) void vscode.window.showInformationMessage('That chat is in another FriedLiver window.');
             else this.showWaiting(q.get('id') ?? '');
           }
+          // '/front' (runOwn) only brings the window forward, which opening the link has done.
           else if (uri.path === '/setup') this.setupPage.show();
           else if (uri.path === '/history') this.accountsPage.show('history');
           else if (uri.path === '/feedback') void this.sendFeedback();
@@ -1337,6 +1366,12 @@ export class Controller {
         case 'send': {
           const extra = m.refs && (await this.editor?.referencesFor(m.chatId, m.refs));
           if (!extra && !m.text.trim() && !m.images.length) return;
+          // Typed in one of Maya's chats: what is asked of FriedLiver itself is done at once, as when it is said.
+          const own = !extra && !m.images.length && this.core.chat(m.chatId)?.likeAPerson ? matchOwn(m.text, 'FriedLiver') : null;
+          if (own) {
+            await this.typedOwn(m.chatId, own).catch((err: unknown) => this.error(err));
+            return;
+          }
           // "In the background", "in front of me", typed while it works: done at once, never queued for the agent.
           const how = !extra && !m.images.length && this.appControlOn() ? matchModeChange(m.text) : null;
           if (how?.kind === 'whileIWork') {
@@ -2955,6 +2990,8 @@ export class Controller {
     const run = new VoiceRun({
       core: this.core,
       agent: () => this.voiceAgent(),
+      chosen: () => this.chosenVoiceAgent(),
+      own: (own) => this.runOwn(own),
       // The quick model for what you say ("hands"); chats it hands work to keep their own ("brain").
       model: (agent, text) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent), text),
       started: (chatId) => this.voiceChatStarted(chatId),
@@ -2998,29 +3035,29 @@ export class Controller {
       reply: (m) => this.voiceLink?.reply(m),
       error: (err) => this.log.warn(`Meeting notes: ${messageOf(err)}`),
     });
-    const signedIn = async () => {
-      const config = this.agentConfig.codex;
-      return !this.accounts.savedSetup('codex') && (!config.command || config.command === 'codex-acp') && !config.args.length && await chatGPTLogin();
-    };
+    const signedIn = () => this.mayaSignedIn();
     const assistant = new MayaSession({
       timing: perfOn ? event => perfMark('maya:stage', event) : undefined,
       quick: {
-        create: async () => (await this.core.createChat('codex', {
+        create: async () => (await this.core.createChat(this.mayaAgent(), {
           title: 'Maya shortcuts', approval: 'ask', likeAPerson: true, noFolder: true, deferSession: true,
         })).id,
         invoke: (id, call, signal, said) => this.core.bridgeCall(id, call, signal, said),
         front: async (id, signal) => frontApp(await this.core.bridgeCall(id, { tool: 'system_apps' }, signal)),
       },
       signedIn,
+      agent: () => this.mayaAgent(),
+      own: (own) => this.runOwn(own),
+      mode: (change) => this.applyVoiceMode(change),
       modelReady: id => this.core.mayaModelReady(id),
       enabled: () => this.appControlOn(),
       create: async () => {
-        const chat = await this.core.createChat('codex', { noFolder: true, title: 'Maya Assistant', approval: 'ask', likeAPerson: true, messageFollows: true, deferSession: true });
+        const chat = await this.core.createChat(this.mayaAgent(), { noFolder: true, title: 'Maya Assistant', approval: 'ask', likeAPerson: true, messageFollows: true, deferSession: true });
         return chat.id;
       },
       available: id => {
         const chat = this.core.chat(id);
-        return !!chat && !chat.archived && !!chat.likeAPerson && chat.agent === 'codex';
+        return !!chat && !chat.archived && !!chat.likeAPerson;
       },
       send: (id, text) => this.core.send(id, text),
       follow: (id, text) => this.core.followUp(id, text),
@@ -3047,7 +3084,7 @@ export class Controller {
       root: () => vscode.workspace.isTrusted && vscode.workspace.workspaceFolders?.length === 1 ? this.folders()[0] : undefined,
       signedIn,
       create: async root => {
-        const chat = await this.core.createChat('codex', { cwd: root, title: 'Maya project task', approval: 'ask', messageFollows: true });
+        const chat = await this.core.createChat(this.mayaAgent(), { cwd: root, title: 'Maya project task', approval: 'ask', messageFollows: true });
         if (chat.cwd !== root) throw new Error('Project changed');
         void this.showChat(chat.id);
         return chat.id;
@@ -3254,6 +3291,185 @@ export class Controller {
     return controlPlatform() !== null && systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).enabled;
   }
 
+  /** The agent the person chose for voice (`friedliver.voice.agent`), or undefined on auto. */
+  private chosenVoiceAgent(): AgentKey | undefined {
+    const set = vscode.workspace.getConfiguration('friedliver.voice').get<string>('agent', 'auto');
+    return isAgentKey(set) ? set : undefined;
+  }
+
+  /** On auto, once Codex was found not signed in: Maya works with Claude, rather than refuse. */
+  private codexOut = false;
+
+  /** Maya's own chat: the agent the person chose; on auto Codex (what it began with), or Claude where Codex is not signed in. */
+  private mayaAgent(): AgentKey {
+    return this.chosenVoiceAgent() ?? (this.codexOut ? 'claude' : 'codex');
+  }
+
+  /** Whether that agent can start: ChatGPT's sign-in is asked of Codex itself; the others say so in their chat. */
+  private async mayaSignedIn(): Promise<boolean> {
+    const chosen = this.chosenVoiceAgent();
+    if (chosen && chosen !== 'codex') return true;
+    const config = this.agentConfig.codex;
+    const codex = !this.accounts.savedSetup('codex') && (!config.command || config.command === 'codex-acp') && !config.args.length && (await chatGPTLogin());
+    this.codexOut = !codex;
+    return codex || !chosen;
+  }
+
+  /** What was asked of FriedLiver itself, by voice or in Maya's box (shared/own.ts): done now, and what is said back. */
+  private async runOwn(own: Own): Promise<OwnDone> {
+    if (own.do === 'account') return this.ownAccount(own.what, own.agent);
+    return { said: await this.ownLine(own) };
+  }
+
+  /**
+   * The same, worked out by Maya's model from what the person said (maya_friedliver). What a click guards on the page is
+   * asked with a click here too, and so is any other setting that lets agents do more: this time a model chose it.
+   */
+  private async mayaDoes(command: string): Promise<string> {
+    const own = matchOwn(command, 'FriedLiver');
+    if (!own || own.do === 'agent' || own.do === 'stopAgents') throw new Error('FriedLiver has no such command. Use one worded as in the list of maya_friedliver, or tell the person where it is.');
+    if (own.do === 'set' && own.send.some(allowsMore)) {
+      this.comeForward();
+      const yes = await vscode.window.showWarningMessage(`Maya wants to change a setting: ${own.said}`, { modal: true, detail: 'It lets agents do more on this computer.' }, 'Allow');
+      if (yes !== 'Allow') throw new Error('The user did not allow it.');
+    }
+    const { said, then } = await this.runOwn(own);
+    return then ? `${said} ${then}` : said;
+  }
+
+  /** "Sign in to Antigravity": started here at once (its terminal, its browser page); Maya goes on in the browser. */
+  private async ownAccount(what: Extract<Own, { do: 'account' }>['what'], agent: VendorKey): Promise<OwnDone> {
+    const name = agentFace(agent).name;
+    this.comeForward();
+    this.accountsPage.show({ agent });
+    if (unavailableOn(agent, process.platform)) return { said: `${name} runs on a Mac only for now.` };
+    if (what === 'install') {
+      this.accounts.runInTerminal(agent, 'install');
+      return { said: `Installing ${name} in the terminal.` };
+    }
+    if (what === 'check') {
+      const now = await this.accounts.check(agent);
+      return { said: now ? `${name}: ${SIGN_IN_TEXT[now.status].toLowerCase()}.` : `I could not check ${name}.` };
+    }
+    if (what === 'signOut') {
+      if ((this.accounts.record(agent) ?? (await this.accounts.check(agent)))?.logout) void this.accounts.signOut(agent);
+      else this.accounts.runInTerminal(agent, 'signOut');
+      return { said: `Signing out of ${name}: say yes on the screen.` };
+    }
+    let how = await this.accounts.startSignIn(agent);
+    if (how === 'missing') {
+      // The whole way, as one piece of work: installed where the person sees it, then signed in.
+      this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: `${name} isn't installed yet. I'm installing it now, then I sign you in.` });
+      await this.accounts.installNow(agent);
+      how = await this.accounts.startSignIn(agent);
+    }
+    if (how === 'already') return { said: `You're signed in to ${name} already.` };
+    if (how === 'missing') return { said: `${name} did not install. The terminal says why.` };
+    if (how === 'none') return { said: `${name} signs in with a key. Press Add key there.` };
+    if (how === 'choose') return { said: `Choose Google in the terminal, then finish in your browser.` };
+    // Maya cannot think with the agent that is being signed in, nor with one that is not signed in itself.
+    const mind = this.mayaAgent();
+    const ready = mind !== agent && (this.accounts.record(mind)?.status === 'signed-in' || (await this.accounts.check(mind))?.status === 'signed-in');
+    if (!ready) return { said: `Finish signing in to ${name} in your browser.` };
+    return { said: `Signing in to ${name}.`, then: signInRest(name) };
+  }
+
+  /** FriedLiver in front, when what was asked for is there and it was asked from another app. */
+  private comeForward(): void {
+    if (!vscode.window.state.focused) void vscode.env.openExternal(vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: this.context.extension.id, path: '/front' })).then(undefined, () => {});
+  }
+
+  /** A setting as the Settings page sets it. One that asks on the screen first is not waited for. */
+  private async ownSet(own: Extract<Own, { do: 'set' }>): Promise<string> {
+    let ok = true;
+    const work = (async () => {
+      for (const m of own.send) ok = (await this.accountsPage.apply(m)) && ok;
+      return true;
+    })();
+    work.catch((err: unknown) => this.error(err));
+    const asks = !own.send.every((m) => m.type.startsWith('set') && m.type !== 'setKey');
+    if (asks) this.comeForward();
+    const settled = await Promise.race([work, new Promise<false>((r) => setTimeout(() => r(false), 1500))]);
+    if (asks) return own.said;
+    if (settled) return ok ? own.said : 'I left that as it was.';
+    this.comeForward();
+    return 'FriedLiver asks you about that on the screen.';
+  }
+
+  /** "Set Claude's model to Opus": the choice the agent offers by that name. */
+  private ownDefault(own: Extract<Own, { do: 'default' }>): string {
+    const name = agentFace(own.agent).name;
+    const what = own.key === 'model' ? 'model' : 'effort';
+    const { model, effort } = modelChoices(this.core.agentDefaults()[own.agent]);
+    const choices = (own.key === 'model' ? model : effort)?.choices ?? [];
+    if (!choices.length) return `I don't know what ${name} offers yet. Start one chat with it first.`;
+    const picked = pickChoice(choices, own.value);
+    if (!picked) return `${name} has no ${what} called ${own.value}. It has ${choices.slice(0, 6).map((c) => c.name).join(', ')}.`;
+    if (!this.core.setDefaultChoice(own.agent, own.key, picked.value)) return 'I left that as it was.';
+    return `${name} starts with ${picked.name} now.`;
+  }
+
+  private async ownLine(own: Exclude<Own, { do: 'account' }>): Promise<string> {
+    if (own.do === 'set') return this.ownSet(own);
+    if (own.do === 'default') return this.ownDefault(own);
+    if (own.do === 'learned') {
+      const notes = learnedOf(this.context.globalState.get(LEARNED));
+      this.comeForward();
+      if (own.what === 'show') {
+        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'markdown', content: learnedPage(notes) }));
+        return notes.length ? `I know how to do ${notes.length} thing${notes.length === 1 ? '' : 's'} by myself.` : 'Nothing yet.';
+      }
+      void vscode.window.showWarningMessage(`Forget the ${notes.length} things Maya learned?`, { modal: true }, 'Forget').then((yes) => (yes === 'Forget' ? this.context.globalState.update(LEARNED, []) : undefined));
+      return 'Say yes on the screen.';
+    }
+    if (own.do === 'agent') {
+      const name = OWN_AGENT_NAMES[own.agent];
+      if (this.chosenVoiceAgent() === own.agent) return own.rest ? `With ${name}.` : `I'm on ${name} already.`;
+      await vscode.workspace.getConfiguration('friedliver.voice').update('agent', own.agent, vscode.ConfigurationTarget.Global);
+      return own.rest ? `With ${name}.` : `${name} it is, from now on.`;
+    }
+    if (own.do === 'stopAgents') {
+      await this.core.stopAll();
+      return 'All agents are stopped.';
+    }
+    // Asked from another app: FriedLiver comes to the front, since what was asked for is there.
+    this.comeForward();
+    if (own.do === 'settings') {
+      this.accountsPage.show(own.section);
+      return 'Here are the settings.';
+    }
+    if (own.do === 'theme') {
+      await vscode.workspace.getConfiguration('workbench').update('colorTheme', own.to === 'dark' ? 'FriedLiver Dark' : 'FriedLiver Light', vscode.ConfigurationTarget.Global);
+      return own.to === 'dark' ? 'Dark it is.' : 'Light it is.';
+    }
+    if (own.do === 'archive') {
+      const chat = this.lastSelected ? this.core.chat(this.lastSelected) : undefined;
+      if (!chat || chat.archived) return 'No chat is open.';
+      this.core.archive(chat.id, true);
+      this.openWelcome();
+      return 'Archived. You find it under All tasks.';
+    }
+    const [command, said] = OWN_SHOWS[own.what];
+    await vscode.commands.executeCommand(command);
+    return said;
+  }
+
+  /** The same, typed in one of Maya's chats: another agent answers in a chat of its own, which opens. */
+  private async typedOwn(chatId: string, own: Own): Promise<void> {
+    const { said, then } = await this.runOwn(own);
+    if (then) {
+      this.core.say(chatId, said);
+      return void this.core.send(chatId, then).catch((err: unknown) => this.error(err));
+    }
+    if (own.do !== 'agent' || (this.core.chat(chatId)?.agent === own.agent && !own.rest)) return this.core.say(chatId, said);
+    if (this.core.chat(chatId)?.agent === own.agent) return void this.core.send(chatId, own.rest!).catch((err: unknown) => this.error(err));
+    const model = voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), own.agent, this.core.modelsOf(own.agent), own.rest);
+    const chat = await this.core.createChat(own.agent, { ...(own.rest ? { title: own.rest, messageFollows: true } : {}), noFolder: true, likeAPerson: true, ...(model ? { choices: { model } } : {}) });
+    await this.voiceChatStarted(chat.id);
+    await this.showChat(chat.id);
+    if (own.rest) void this.core.send(chat.id, own.rest).catch((err: unknown) => this.error(err));
+  }
+
   /** `friedliver.voice.agent`, or else the agent of the chat used last, or else Claude. */
   private voiceAgent(): AgentKey {
     const set = vscode.workspace.getConfiguration('friedliver.voice').get<string>('agent', 'auto');
@@ -3285,6 +3501,8 @@ export class Controller {
 /** Which steps of saved jobs the person said yes to: in the editor's secret storage, on this computer and out of every file (jobProofs.ts). */
 const JOB_PROOFS = 'friedliver.jobProofs';
 const SAVED_JOBS = 'friedliver.savedJobs';
+/** What Maya learned to do (globalState; shared/learned.ts). */
+const LEARNED = 'friedliver.learned';
 /** The chat voice goes on in (workspaceState): kept over a restart. */
 const VOICE_CHAT = 'friedliver.voice.chat';
 /** Where a task typed with no folder open waits for the folder (globalState). */

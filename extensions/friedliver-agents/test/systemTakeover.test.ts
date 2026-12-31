@@ -812,7 +812,7 @@ describe('a chat voice started like a person: in front, whatever the person\'s s
     const c = control({ mode: 'pause' });
     const person = bridgeOver(c.sys, 'Find how to freeze a row in Excel.', { chat: { likeAPerson: true } });
     await expect(person.requests.call(person.chat.id, { tool: 'index_search', query: 'freeze' }, signal)).rejects.toThrow(/^FriedLiver refused index_search: in this spoken request Maya works only on the screen/);
-    await expect(person.requests.call(person.chat.id, { tool: 'browser_open', url: 'https://support.microsoft.com' }, signal)).rejects.toThrow(/^FriedLiver refused browser_open/);
+    await expect(person.requests.call(person.chat.id, { tool: 'browser_click', text: 'Buy' }, signal)).rejects.toThrow(/^FriedLiver refused browser_click/);
     await expect(person.requests.call(person.chat.id, { tool: 'remember', fact: 'x' }, signal)).rejects.toThrow(/^FriedLiver refused remember/);
     await expect(person.requests.call(person.chat.id, { tool: 'task_checkpoint', done: 'Looking it up: support.microsoft.com', evidence: 'Stuck on: freezing the top row' }, signal)).resolves.toBe('Recorded (1 verified step in this task).');
     expect(person.cards()).toEqual([]);

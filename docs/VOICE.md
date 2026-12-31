@@ -1181,6 +1181,21 @@ Not measured on real speech: how often a recognizer ends a cut-off thought with 
 "Hi, please open YouTube." and then "The Sidemen channel." with a capital, which is not joined), and whether the
 waits are long enough for how people pause.
 
+## What needs no model
+
+Done at once, before anything goes to an agent:
+
+- **FriedLiver itself** (`src/shared/own.ts`): "use Claude" (also "use Claude to open YouTube": it stays the choice,
+  `friedliver.voice.agent`), "open settings", "dark mode", "code view", "all tasks", "new task", "archive this chat",
+  "stop all agents". Words that other apps have too count only when FriedLiver is in front or named. Nothing here
+  approves, rejects or pays; what clears something, or lets agents ask less, asks on the screen.
+- **Its settings and sign-ins** (`src/shared/ownSettings.ts`): every switch and choice of the Settings page, sent as the
+  page's own message. "Sign in to Antigravity" installs it if it is missing, runs its sign-in in a terminal you see,
+  goes through the browser page (you type the password) and checks the account at the end.
+- **The Mac** (`src/shared/mac.ts`): its settings pages ("Wi-Fi settings"), folders ("open downloads") and keys ("take a
+  screenshot"). The model is told the same with its brief, so it does not look for them.
+- **Any app** (`src/shared/instant.ts`): open, switch, scroll, tabs, zoom, keys, volume, windows, copy and paste.
+
 ## Maya uses the computer like you
 
 The owner, 2026-12-20: "I want Maya to use the computer like me. The AI model should just be a person who clicks, not
@@ -1191,9 +1206,15 @@ continue the task from where you felt stuck."
 
 - **`likeAPerson`** (the default): Maya uses the computer like you: only on screen, and looks things up in official
   docs in the browser. The chat works only with FriedLiver's `system_*` tools, where you can watch: it opens apps,
-  clicks, types and reads what is on screen. When it does not know how to do a step or needs a fact, it says in one
-  short line what it is looking up, opens the official documentation or site (the vendor's own domain first) in your
-  browser with `system_open`, uses the site's search, reads the page with `system_ui_read`, records with
+  clicks, types and reads what is on screen. On a Mac an app is opened with ⌘Space and
+  its name, and a page by typing its address into your browser. The tools that
+  work with nothing to see (`system_files`, `system_table`, `system_document`, `system_setting`, `system_shortcut`,
+  `system_notify`) are used only once you say "in the background".
+- **She works out what you mean.** Any wording for FriedLiver's own settings goes through `maya_friedliver`. What she
+  does not know she looks up in FriedLiver's own browser, and what worked she keeps (`maya_learned`): say "show what you
+  learned" or "forget what you learned". When it does not know how to do a step or needs a fact, it says in one
+  short line what it is looking up, opens the official documentation or site (the vendor's own domain first) in
+  FriedLiver's browser with `browser_open`, uses the site's search, reads the page with `browser_snapshot`, records with
   `task_checkpoint` "Looking it up: &lt;site&gt;" (with the step it was stuck on) and then "Back to: &lt;that step&gt;" (with
   what it learned), switches back to the app and goes on from that step.
 - **`agent`**: as before this setting: a spoken request works as a typed chat does, with the agent's own files,

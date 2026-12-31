@@ -32,7 +32,7 @@ import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
 import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } from '../shared/usageMeter';
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
-import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
+import { behindTheScenes, inFrontRefusal, screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
@@ -115,6 +115,9 @@ export interface ToolHost {
   browserTarget?(call: BrowserCall): Promise<BrowserTarget | { missing: string } | null>;
   /** Appends a fact to the project's memory (sharedRules.ts remember); absent when there is no trusted folder. */
   remember?(fact: string): Promise<string>;
+  /** Maya's own chats: a command to FriedLiver itself (extension.ts mayaDoes), and how something is done here, kept. */
+  mayaDoes?(command: string): Promise<string>;
+  learned?(task: string, steps: string): string;
   /** Whether read_chat skips the user's OK between chats a hand-off or consultation linked. Default no. */
   autoAllowLinkedReads?(): boolean;
   /** Full auto's hard limits (fullAutoGuards.ts): on unless the user's own settings turn them off. */
@@ -265,7 +268,7 @@ export interface SystemRecord {
 
 type Always = { grant: Grant; agent: string };
 
-type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { tool: 'list_agents' | 'list_chats' | 'remember' | 'task_checkpoint' }>;
+type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { tool: 'list_agents' | 'list_chats' | 'remember' | 'maya_friedliver' | 'maya_learned' | 'task_checkpoint' }>;
 
 type Answer = 'allowed' | 'denied' | 'timeout';
 
@@ -470,6 +473,12 @@ export class BridgeRequests {
     // Read-only and local to the project, like reading a file: no approval.
     if (isIndexCall(call)) return this.host.index ? this.host.index(call, chatId) : 'No project index in this editor. Search the files another way.';
     if (isBrowserCall(call)) return this.browser(caller, call, signal);
+    if (call.tool === 'maya_friedliver' || call.tool === 'maya_learned') {
+      if (!caller.likeAPerson) throw new Error(`${call.tool} is only for Maya's own chats.`);
+      if (call.tool === 'maya_learned') return this.host.learned?.(this.host.system?.hide?.(call.task) ?? call.task, this.host.system?.hide?.(call.steps) ?? call.steps) ?? 'Nothing is kept here.';
+      if (!this.host.mayaDoes) throw new Error('FriedLiver itself cannot be changed from here.');
+      return this.host.mayaDoes(call.command);
+    }
     if (call.tool === 'remember') return this.memory(caller, call.fact, signal);
     if (call.tool === 'task_checkpoint') return this.checkpoint(caller, call);
 
@@ -642,7 +651,9 @@ export class BridgeRequests {
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
     const careful = kind !== undefined ? always : !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
-    const allowed = (kind !== undefined && !always) || (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || (!careful && this.allowedChats.has(`${caller.id} browser`));
+    // Maya looking something up in FriedLiver's browser: a page opened to be read asks no more than the same page in the person's own.
+    const lookUp = !!caller.likeAPerson && !careful && (call.tool === 'browser_open' || call.tool === 'browser_back') && this.host.system?.settings().appControl === 'doit';
+    const allowed = (kind !== undefined && !always) || (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || lookUp || (!careful && this.allowedChats.has(`${caller.id} browser`));
     // The site it acts on: what "Always allow" remembers, and what browser.ts checks again just before acting.
     const origin = allowed || !this.host.permissions ? undefined : call.tool === 'browser_open' ? siteOrigin(call.url) : siteOrigin((await this.host.browserPage?.().catch(() => undefined))?.origin ?? '');
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
@@ -992,6 +1003,8 @@ export class BridgeRequests {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
     const log = (result: string) => this.host.system?.audit(auditLine({ at: Date.now(), agent, chat: caller?.id ?? id, call, result }));
     const info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {};
+    // In front of the person it is done where they can see it; in the background, the direct way.
+    if (caller?.likeAPerson && behindTheScenes(call.tool) && this.host.system?.personMode?.() === 'pause') throw new Error(inFrontRefusal(call.tool));
     const record = (ok: boolean, more: { error?: string; result?: string }) =>
       this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call: this.toKeep(call), target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
     try {

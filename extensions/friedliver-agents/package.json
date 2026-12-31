@@ -1575,7 +1575,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "On a Mac, open apps the way you would, where you can see it: click its icon in the Dock if it is running, else ⌘Space, type its name and press Return once Spotlight lists it. Off, on Windows and Linux (opened directly for now), or while agents work in the background (`#friedliver.system.whileIWork#`), an app is opened directly. If the visible way does not work, it is opened directly and the agent is told why."
+          "markdownDescription": "On a Mac, open apps the way you would, where you can see it: ⌘Space, type its name and press Return once Spotlight lists it (its icon in the Dock when Spotlight does not); and a page by typing its address into your browser. Off, on Windows and Linux (opened directly for now), or while agents work in the background (`#friedliver.system.whileIWork#`), an app is opened directly. If the visible way does not work, it is opened directly and the agent is told why."
         },
         "friedliver.system.autoResume": {
           "type": "string",

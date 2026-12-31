@@ -9,6 +9,7 @@
 // (system_ui_point at: 'pointer', host/screen.ts); one that cannot be done is said, never handed to an agent, which
 // cannot see the pointer. ("Stop" is voice.ts's own and stops the agent.)
 import type { PointerHereAction, SystemCall } from '../bridge/protocol';
+import { macFolder, macKeys, macPane } from './mac';
 import { matchOpenSite } from './sites';
 import { isBrowserApp, isDangerousApp, parseKeys, type WindowAction } from './system';
 
@@ -40,6 +41,8 @@ export type Instant =
   | { kind: 'ends'; to: 'top' | 'bottom' }
   /** An app that runs already, brought to the front. */
   | { kind: 'focus'; app: string }
+  /** On a Mac: a page of System Settings, a folder, or keys every Mac app knows (shared/mac.ts). Elsewhere the agent's. */
+  | { kind: 'mac'; pane?: string; folder?: string; keys?: string }
   | { kind: 'again' }
   | { kind: 'more'; little: boolean }
   /** Where the person's pointer is: the app under it decides, not the app in front. */
@@ -218,6 +221,16 @@ function matchFocus(said: string): Instant | null {
   return { kind: 'focus', app: app.replace(/\b\p{L}/gu, (c) => c.toUpperCase()) };
 }
 
+/** "Wi-Fi settings", "open my downloads", "take a screenshot": what a Mac does the same everywhere. */
+function matchMac(said: string): Instant | null {
+  const pane = macPane(said.replace(/^(?:open|show(?: me)?|go to|take me to|bring up) (?:up )?(?:(?:the|my) )?/, ''));
+  if (pane) return { kind: 'mac', pane: `${pane.name} settings` };
+  const folder = macFolder(said);
+  if (folder) return { kind: 'mac', folder };
+  const keys = macKeys(said);
+  return keys ? { kind: 'mac', keys } : null;
+}
+
 /** Said to her, or to anyone, before the command itself: "Hey Maya, …", "bro …", "um, …". */
 const CALLED = /^(?:(?:(?:hey|hi|hello|ok|okay)[\s,.!]+)?(?:maya|bro|buddy|dude|man|yaar|bhai)\b[\s,.!]*|(?:hey|um+|uh+|so|well|hi|hello)\b[\s,.!]+)+(?=\S)/i;
 
@@ -233,6 +246,8 @@ export function matchInstant(spoken: string): Instant | null {
   if (/[.!?…]+\s+\S/.test(text.trim())) return null;
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim();
   if (!said || said.split(' ').length > 10) return null;
+  const mac = matchMac(said);
+  if (mac) return mac;
   const own = matchVolume(said) ?? matchWindow(said) ?? matchBrowse(said) ?? matchEdit(said) ?? matchFocus(said);
   if (own) return own;
   if (said.split(' ').length > 6 && !matchOpenSite(said)) return null;
@@ -302,6 +317,7 @@ export function instantSaid(did: Instant, result: string): string | undefined {
     const m = /Volume (\d+) of 100(, muted)?\./.exec(result);
     return m ? (m[2] ? 'Muted.' : `Volume ${m[1]}.`) : undefined;
   }
+  if (did.kind === 'mac') return did.keys === 'cmd+shift+3' ? 'I pressed the screenshot keys: it goes to your Desktop.' : did.pane ? `Here are the ${did.pane}.` : did.folder ? `Here is ${did.folder.slice(2)}.` : 'Done.';
   if (did.kind !== 'window') return undefined;
   const placed = PLACED[did.action];
   if (placed) return placed[0].test(result) ? placed[1] : "I tried, but the window isn't quite where you asked.";
@@ -325,6 +341,12 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   if (cmd.kind === 'open') return { call: { tool: 'system_open', app: mac && cmd.app === 'Settings' ? 'System Settings' : cmd.app }, did: cmd };
   if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url, ...(cmd.in ? { in: cmd.in } : {}) }, did: cmd };
   if (cmd.kind === 'volume') return { call: typeof cmd.to === 'number' ? { tool: 'system_volume', action: 'set', level: cmd.to } : { tool: 'system_volume', action: cmd.to }, did: cmd };
+  if (cmd.kind === 'mac') {
+    if (!mac) return undefined;
+    if (cmd.pane) return { call: { tool: 'system_open', app: cmd.pane }, did: cmd };
+    if (cmd.folder) return { call: { tool: 'system_open', path: cmd.folder }, did: cmd };
+    return front && parseKeys(cmd.keys!) && !runsCommands(front) ? { call: { tool: 'system_ui_keys', app: front, keys: cmd.keys! }, did: cmd } : undefined;
+  }
   if (cmd.kind === 'focus') return { call: { tool: 'system_focus', app: cmd.app }, did: cmd };
   // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).
   if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };
@@ -385,7 +407,10 @@ const IN_BACKGROUND = new RegExp(`^(?:${DOING} |${MOVE} )?(?:back )?(?:(?:in|to|
 export function modeWithin(text: string): Extract<ModeChange, { kind: 'whileIWork' }> | null {
   const said = words(text);
   if (/\b(?:in front of me|where i can (?:see|watch)(?: (?:it|you))?)$/.test(said)) return { kind: 'whileIWork', to: 'pause' };
-  return /\bin the background (?:while|so) i\b/.test(said) ? { kind: 'whileIWork', to: 'background' } : null;
+  if (/\bin the (?:background|bg) (?:while|so) i\b/.test(said) || /^in the (?:background|bg) \S+ \S+/.test(said)) return { kind: 'whileIWork', to: 'background' };
+  // "Rename these files in the background", "do my report in bg": not what is put, drawn or played there.
+  const made = /\b(?:put|place|add|set|insert|draw|paint|show|play|playing|remove|erase|blur|change|make|colou?r|image|picture|photo|music|song|video|wallpaper|people|person|noise)\b/;
+  return / in (?:the )?(?:background|bg)$/.test(said) && !made.test(said) ? { kind: 'whileIWork', to: 'background' } : null;
 }
 
 /** The mode change these words are, or null for anything else ("do it in front of the file" is a request). */

@@ -17,15 +17,15 @@
   },
   "Do it undefined": {
     "cards": 1158,
-    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
+    "digest": "5f6711dbb7b5a724eee7a45aa8f3acae666720d838e58c9df6af275f9e657f6b"
   },
   "Do it read_only": {
     "cards": 696,
-    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
+    "digest": "66dbdc240c656e23e3af7f7c9e7cbce2273ee470ee8bc0d4776dd03e8e3e6931"
   },
   "Do it reversible": {
     "cards": 669,
-    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
+    "digest": "62c530066deca10941d1182672e6fe8319b6cbd48eb00080563d928132233c95"
   },
   "Do it irreversible": {
     "cards": 1307,
@@ -33,15 +33,15 @@
   },
   "Do it, edits on their own undefined": {
     "cards": 1158,
-    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
+    "digest": "5f6711dbb7b5a724eee7a45aa8f3acae666720d838e58c9df6af275f9e657f6b"
   },
   "Do it, edits on their own read_only": {
     "cards": 696,
-    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
+    "digest": "66dbdc240c656e23e3af7f7c9e7cbce2273ee470ee8bc0d4776dd03e8e3e6931"
   },
   "Do it, edits on their own reversible": {
     "cards": 669,
-    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
+    "digest": "62c530066deca10941d1182672e6fe8319b6cbd48eb00080563d928132233c95"
   },
   "Do it, edits on their own irreversible": {
     "cards": 1307,
@@ -65,15 +65,15 @@
   },
   "Full auto whose new words nobody confirmed undefined": {
     "cards": 1158,
-    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
+    "digest": "5f6711dbb7b5a724eee7a45aa8f3acae666720d838e58c9df6af275f9e657f6b"
   },
   "Full auto whose new words nobody confirmed read_only": {
     "cards": 696,
-    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
+    "digest": "66dbdc240c656e23e3af7f7c9e7cbce2273ee470ee8bc0d4776dd03e8e3e6931"
   },
   "Full auto whose new words nobody confirmed reversible": {
     "cards": 669,
-    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
+    "digest": "62c530066deca10941d1182672e6fe8319b6cbd48eb00080563d928132233c95"
   },
   "Full auto whose new words nobody confirmed irreversible": {
     "cards": 1307,
@@ -81,15 +81,15 @@
   },
   "the same with hands-free on undefined": {
     "cards": 1158,
-    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
+    "digest": "5f6711dbb7b5a724eee7a45aa8f3acae666720d838e58c9df6af275f9e657f6b"
   },
   "the same with hands-free on read_only": {
     "cards": 696,
-    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
+    "digest": "66dbdc240c656e23e3af7f7c9e7cbce2273ee470ee8bc0d4776dd03e8e3e6931"
   },
   "the same with hands-free on reversible": {
     "cards": 669,
-    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
+    "digest": "62c530066deca10941d1182672e6fe8319b6cbd48eb00080563d928132233c95"
   },
   "the same with hands-free on irreversible": {
     "cards": 1307,
@@ -97,15 +97,15 @@
   },
   "the same with Do it undefined": {
     "cards": 1158,
-    "digest": "7cad4e8de5bcecab1720e3eb1bf7b7a9832ca37164125b107b4cbbfe3d0f6b61"
+    "digest": "5f6711dbb7b5a724eee7a45aa8f3acae666720d838e58c9df6af275f9e657f6b"
   },
   "the same with Do it read_only": {
     "cards": 696,
-    "digest": "480d7caa48bd05ff923aac599b4d04d92008f29f58e279065c22338b50501b59"
+    "digest": "66dbdc240c656e23e3af7f7c9e7cbce2273ee470ee8bc0d4776dd03e8e3e6931"
   },
   "the same with Do it reversible": {
     "cards": 669,
-    "digest": "13a6332b59b13c4a2ed3e6b137f20bed8f7e7584a2e39ff2ad84f48772453504"
+    "digest": "62c530066deca10941d1182672e6fe8319b6cbd48eb00080563d928132233c95"
   },
   "the same with Do it irreversible": {
     "cards": 1307,

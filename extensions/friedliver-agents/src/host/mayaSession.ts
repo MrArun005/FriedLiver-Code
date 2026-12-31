@@ -7,9 +7,10 @@ import { verifiedReads, type ReadReceipt } from './verifiedRead';
 // All operations (including verification reads) still pass through AgentCore's permission gateway.
 import { matchQuick, quickRun, type QuickTask } from './quickTask';
 import { withDone } from './watchRun';
-import { matchInstant, instantCall, instantSaid, refused, type Instant } from '../shared/instant';
+import { matchInstant, instantCall, instantSaid, matchModeChange, modeWithin, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { BridgeCall } from '../bridge/protocol';
 import { isSpokenYes, type VoiceOut } from '../shared/voice';
+import { matchOwn, OWN_AGENT_NAMES, type Own, type OwnAgent, type OwnDone } from '../shared/own';
 
 export const SIGN_IN = 'Sign in again with codex login, choose ChatGPT, then repeat your request. Nothing will be retried automatically.';
 const authFailure = /unauthorized|invalid_grant|(?:refresh|access) token|sign in again|not authenticated|authentication required|401\b/i;
@@ -164,6 +165,12 @@ interface SessionDeps {
     front(id: string, signal: AbortSignal): Promise<string | undefined>;
   };
   signedIn(): Promise<boolean>;
+  /** The agent Maya works with now (friedliver.voice.agent); Codex when absent. A change begins a new chat. */
+  agent?(): string;
+  /** What is asked of FriedLiver itself (shared/own.ts), done at once: returns the line said back. */
+  own?(own: Own): Promise<OwnDone>;
+  /** "In the background", "in front of me" (shared/instant.ts): the editor changes it and the line is said. */
+  mode?(change: ModeChange): Promise<string>;
   enabled(): boolean;
   create(): Promise<string>;
   available(id: string): boolean;
@@ -181,6 +188,8 @@ export class MayaSession {
   private readonly owned = new Set<string>();
   private id?: string;
   private needsBrief = true;
+  /** The agent the chat was made with. */
+  private with = '';
   private used = 0;
   private epoch = 0;
   private revision = 0;
@@ -197,6 +206,16 @@ export class MayaSession {
   private answer = '';
   private since = 0;
   get busy(): boolean { return !!this.turn || this.queued > 0; }
+
+  private agentName(): string {
+    const agent = this.deps.agent?.() ?? 'codex';
+    return OWN_AGENT_NAMES[agent as OwnAgent] ?? agent;
+  }
+
+  /** How to sign in, for the agent that Maya works with. */
+  private signIn(): string {
+    return (this.deps.agent?.() ?? 'codex') === 'codex' ? SIGN_IN : `Sign in to ${this.agentName()} in FriedLiver's settings, then repeat your request. Nothing will be retried automatically.`;
+  }
 
   private say(text: string, remember = false): void {
     if (remember) this.answer = text;
@@ -231,11 +250,12 @@ export class MayaSession {
     const cmd = matchInstant(text);
     const last = this.previous;
     this.previous = undefined;
-    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'volume', 'window', 'browse', 'browser', 'edit', 'ends', 'focus', 'more', 'again'].includes(cmd.kind)) return false;
+    if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'volume', 'window', 'browse', 'browser', 'edit', 'ends', 'focus', 'more', 'again', 'mac', 'press', 'type'].includes(cmd.kind)) return false;
     const repeat = cmd.kind === 'again' || cmd.kind === 'more';
     if (repeat && !last) return false;
     // The volume is the computer's: no app has to be in front, for it or for its repeat.
-    const anywhere = (repeat ? last!.command : cmd).kind === 'volume';
+    const what = repeat ? last!.command : cmd;
+    const anywhere = what.kind === 'volume' || (what.kind === 'mac' && !what.keys);
     const stop = new AbortController();
     this.shortcut = stop;
     const { signal } = stop;
@@ -249,7 +269,7 @@ export class MayaSession {
       signal.throwIfAborted();
       const plan = instantCall(cmd, app, last?.command, process.platform === 'darwin');
       // "Go back" outside a browser, "copy" in a terminal: the model's, which can see what is there.
-      if (!plan && ['browse', 'edit', 'ends'].includes(cmd.kind) && app) return false;
+      if (!plan && (cmd.kind === 'mac' || (['browse', 'edit', 'ends', 'press', 'type'].includes(cmd.kind) && app))) return false;
       if (!plan || (repeat && (!last || (!anywhere && last.app !== app) || Date.now() - last.time > 60000))) {
         this.deps.reply({ type: 'error', message: 'Name the command again with the target app in front.' });
         return true;
@@ -268,7 +288,8 @@ export class MayaSession {
       this.say(instantSaid(plan.did, result) ?? (navigation || anywhere ? 'Sent the shortcut.' : 'Sent the request to open it.'), true);
     } catch (err) {
       // "Switch to" what does not run under that name: the model's, which can look. Not when the person said no.
-      if (cmd.kind === 'focus' && !signal.aborted && !refused(err instanceof Error ? err.message : String(err))) return false;
+      // "Open the reports", an app that is not here: the model's too, never a dead end.
+      if (['focus', 'open', 'mac'].includes(cmd.kind) && !signal.aborted && !refused(err instanceof Error ? err.message : String(err))) return false;
       if (!signal.aborted) this.deps.reply({ type: 'error', message: 'I could not confirm that command. Check the app and its permissions before retrying.' });
     } finally {
       if (this.shortcut === stop) this.shortcut = undefined;
@@ -283,7 +304,7 @@ export class MayaSession {
     return (call, signal, invoke) => turn.handle(call, signal, trace ? trace.wrap(invoke) : invoke);
   }
 
-  take(text: string, front?: string): Promise<void> {
+  async take(text: string, front?: string): Promise<void> {
     if (this.disposed || !text.trim()) return Promise.resolve();
     const control = assistantControl(text);
     if (control === 'stop') return this.stop();
@@ -308,6 +329,24 @@ export class MayaSession {
       this.say(answer, !repeat);
       return Promise.resolve();
     }
+    const own = this.deps.own ? matchOwn(text, front) : null;
+    if (own) {
+      this.previous = undefined;
+      const doing = this.deps.own!(own).then(
+        ({ said, then }) => {
+          if (!(own.do === 'agent' && own.rest) && !then && !this.busy) this.deps.reply({ type: 'done' });
+          this.say(said);
+          return then ? this.take(then) : undefined;
+        },
+        () => this.deps.reply({ type: 'error', message: 'I could not do that in FriedLiver.' }),
+      );
+      return own.do === 'agent' && own.rest ? doing.then(() => this.take(own.rest!, front)) : doing;
+    }
+    const change = this.deps.mode ? matchModeChange(text) : null;
+    if (change) return this.deps.mode!(change).then(said => { if (!this.busy) this.deps.reply({ type: 'done' }); this.say(said); }, () => this.deps.reply({ type: 'error', message: 'I could not change that.' }));
+    // "Rename these files in the background": how first, then the request.
+    const how = this.deps.mode ? modeWithin(text) : null;
+    if (how) await this.deps.mode!(how).catch(() => '');
     if (!this.busy) this.since = Date.now();
     this.queued++;
     const epoch = this.epoch;
@@ -328,19 +367,23 @@ export class MayaSession {
           return;
         }
         if (epoch !== this.epoch) return;
-        if (!await this.deps.signedIn()) throw new Error(SIGN_IN);
+        if (!await this.deps.signedIn()) throw new Error(this.signIn());
         if (epoch !== this.epoch) return;
         if (this.id && this.deps.waiting(this.id) && isSpokenYes(text)) {
           this.deps.reply({ type: 'said', agent: 'Maya', text: 'Review the permission card in FriedLiver. Voice cannot approve it.' });
           return;
         }
-        const fresh = !this.id || !this.deps.available(this.id) || (!this.turn && Date.now() - this.used > VOICE_CONTINUE_MS);
+        const fresh = !this.id || !this.deps.available(this.id) || (!this.turn && (Date.now() - this.used > VOICE_CONTINUE_MS || this.with !== (this.deps.agent?.() ?? 'codex')));
+        const agent = this.deps.agent?.() ?? 'codex';
         if (fresh) trace?.mark('creating');
         const id = fresh ? await this.deps.create() : this.id!;
         this.owned.add(id);
         if (epoch !== this.epoch) return;
         this.id = id;
-        if (fresh) this.needsBrief = true;
+        if (fresh) {
+          this.needsBrief = true;
+          this.with = agent;
+        }
         if (!this.turn && this.deps.modelReady) {
           const ready = await this.deps.modelReady(id);
           if (epoch !== this.epoch) return;
@@ -390,10 +433,10 @@ export class MayaSession {
           const problem = modelProblem(error) || (/^(?:Warning: Model metadata|\{.*"error"|The ')/i.test(answer) && modelProblem(answer));
           if (problem || /can't (?:run|use) the model/i.test(error)) {
             this.needsBrief = true;
-            this.deps.reply({ type: 'error', message: problem && problem.outdated ? 'Update Codex in FriedLiver, then repeat your request.' : MODEL_UNAVAILABLE });
+            this.deps.reply({ type: 'error', message: problem && problem.outdated ? `Update ${this.agentName()} in FriedLiver, then repeat your request.` : MODEL_UNAVAILABLE });
           } else if (error || !answer) {
             this.id = undefined;
-            this.deps.reply({ type: 'error', message: auth ? SIGN_IN : 'Maya could not complete the request. Check Codex ACP and the editor chat.' });
+            this.deps.reply({ type: 'error', message: auth ? this.signIn() : `Maya could not complete the request. Check ${this.agentName()} and the editor chat.` });
           } else {
             this.deps.reply({ type: 'done' });
             this.say(uncertain ? 'I could not verify the change. Check the app before retrying.' : answer.slice(0, 300), true);
@@ -404,7 +447,7 @@ export class MayaSession {
         if (epoch !== this.epoch) return;
         await this.stop(false);
         trace?.mark('finished');
-        this.deps.reply({ type: 'error', message: authFailure.test(String(e)) ? SIGN_IN : e instanceof Error && [SIGN_IN, 'Enable App Control in FriedLiver to use Maya Assistant.'].includes(e.message) ? e.message : 'Check that Codex ACP is installed and signed in.' });
+        this.deps.reply({ type: 'error', message: authFailure.test(String(e)) ? this.signIn() : e instanceof Error && [this.signIn(), 'Enable App Control in FriedLiver to use Maya Assistant.'].includes(e.message) ? e.message : `Check that ${this.agentName()} is installed and signed in.` });
       }
     };
     this.pending = this.pending.then(next, next).finally(() => { if (epoch === this.epoch) this.queued--; });

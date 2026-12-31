@@ -6,6 +6,7 @@ import { isSettingsApp } from './screenRisk';
 import { fullAutoMeans } from './session';
 import type { Effect } from './stepPolicy';
 import { BACK_TO, LOOKING_UP } from './likeAPerson';
+import { MAC_KNOWS } from './mac';
 import { DEFAULT_RESEARCH, likeAPersonOwnTools, NO_RESEARCH, researchSteps, type ResearchMode, type ResearchSettings } from './research';
 
 export const SYSTEM_TOOLS = [
@@ -280,11 +281,16 @@ export const HANDS_FREE_BRIEF = [
  * Companion's chip shows (likeAPerson.ts lookupChip). How it looks things up follows friedliver.research
  * (shared/research.ts): on screen by default; its own web tools with "agent"; not at all with "off".
  */
-export function likeAPersonBrief(research: ResearchSettings = DEFAULT_RESEARCH, mode: ResearchMode = 'onScreen'): string {
+export function likeAPersonBrief(research: ResearchSettings = DEFAULT_RESEARCH, mode: ResearchMode = 'onScreen', mac = false): string {
   return [
     'FriedLiver: this request was spoken to Maya, who uses this computer the way the person does, where they can watch.',
     "Do it only through what is on the screen, with FriedLiver's system_* tools (system_open, system_apps, system_window, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type). Whenever you know the next steps in an app, send them together with system_ui_plan: one call for many steps is far faster than one call each.",
     likeAPersonOwnTools(mode),
+    'Go by what the person means, not only by their words: speech is short, and heard wrongly at times. Work out the goal, make a plan, and do all of it. Never answer that you cannot before you have tried, looked in the menus and looked it up; when you did have to find out how, keep it with maya_learned once it worked.',
+    'FriedLiver itself (its settings, look, pages, agents and their sign-ins) is done with maya_friedliver, however it was asked.',
+    'Work as the person would: open an app with system_open (it searches for it as they do), go to a page by its address, use the menus, buttons and fields in the window, and change a setting in the settings app. The tools that work with nothing to see (system_files, system_document, system_table, system_setting, system_shortcut, system_notify) are for when the person asks for the background: then use them first, they are the fastest and leave the screen alone.',
+    ...(mac ? [MAC_KNOWS] : []),
+    'To sign in or log in somewhere: open the app or site, press its sign-in button and go through every step. Where it offers an account that is already signed in on this computer ("Continue with Google", a saved account), use that; when there are several accounts and the person named none, ask which. Never type a password: at a password, passkey or code, put the cursor in the field, ask the person in one sentence to fill it in, and when they say they have, go on to the end and check that the account is shown as signed in.',
     mode === 'onScreen'
       ? researchSteps(research)
       : mode === 'off'
