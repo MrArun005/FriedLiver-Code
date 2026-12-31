@@ -856,12 +856,15 @@ def main():
         while True:
             try:
                 ctx = res.resolve('uno:pipe,name=%s;urp;StarOffice.ComponentContext' % pipe)
-                break
+                # It answers a moment before it is whole.
+                desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
+                if desktop is not None:
+                    break
+                raise OSError('not whole yet')
             except Exception:
                 if time.time() > until:
                     raise Told('LibreOffice did not start.')
                 time.sleep(0.03)
-        desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
         notes = []
         if not req.get('out'):
             return {'holds': tell(desktop, req['in'])}
@@ -902,8 +905,17 @@ def main():
             except OSError:
                 pass
 
+def twice():
+    # A stumble that no step caused ('illegal object given!' as it started: CI run 52942240801). All of it is on copies.
+    try:
+        return main()
+    except Told:
+        raise
+    except Exception:
+        return main()
+
 try:
-    answer = main()
+    answer = twice()
 except Told as err:
     answer = {'error': str(err)}
 except Exception as err:
