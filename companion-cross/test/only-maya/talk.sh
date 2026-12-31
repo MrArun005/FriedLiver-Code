@@ -48,7 +48,7 @@ shot talk-1
 
 # Each started twice.
 engines=$(mains); maya; sleep 6
-ok "Maya started twice: one" '[ "$(pgrep -fc "^[^ ]*electron/dist/electron \. --no-sandbox$")" = 1 ]'
+ok "Maya started twice: one" '[ "$(pgrep -fa electron/dist/electron | grep -v -- --type= | wc -l)" = 1 ]'
 "$HOME/bin/friedliver" --behind-maya > /dev/null 2>&1 & sleep 8
 ok "FriedLiver started twice: one ($engines, $(mains)), and no window" '[ "$(mains)" = 1 ] && [ -z "$(window)" ]'
 one=$(newest)

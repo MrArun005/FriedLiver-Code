@@ -2008,7 +2008,7 @@ function voiceEvent(e) {
           return;
         }
       } else {
-        voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front, e.wordEndAt && Date.now() - e.wordEndAt));
+        sendWords(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front, e.wordEndAt && Date.now() - e.wordEndAt), !!String(voiceNow.words || '').trim());
         if (String(voiceNow.words || '').trim()) { sentAt = Date.now(); timing.heard(e.wordEndAt); }
       }
       // It began with the typed draft (voiceSwitch, the box's Talk instead, Ctrl+Alt+F): sent with it, the draft goes.
@@ -2116,6 +2116,11 @@ async function startBehind() {
 function editorMissing() {
   if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
   say('FriedLiver did not start: open it, then try again.', { sticky: true });
+}
+/** What was said, to FriedLiver. It may have been closed since she began to listen: `words` start it again and are held till then. */
+async function sendWords(line, words) {
+  if (!words || !voiceLink || voiceLink.open || voiceLink.starting) { voiceLink?.send(line); return; }
+  if ((await voiceLink.connect()) || startEditorForVoice()) voiceLink.send(line);
 }
 function startEditorForVoice() {
   const program = behindProgram();

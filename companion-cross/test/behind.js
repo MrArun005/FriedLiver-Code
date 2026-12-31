@@ -131,6 +131,16 @@ module.exports = (async () => {
   // main.js: only through the menu's own switch, and never a request again.
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(mainJs.includes('settings.behind !== false && settings.setupDone ? behind.find() : null'));
+  // Closed while she listened, FriedLiver is started again for what was said then, which waits for it; no words start nothing.
+  const from = mainJs.indexOf('async function sendWords(');
+  const link = (o) => ({ open: false, starting: false, sent: [], connect: async () => false, send(l) { this.sent.push(l); }, ...o });
+  const say = async (voiceLink, words = true) => { const ran = []; await new Function('voiceLink', 'startEditorForVoice', `${mainJs.slice(from, mainJs.indexOf('\n}', from) + 2)} return sendWords;`)(voiceLink, () => { ran.push('start'); return true; })('line', words); return [ran, voiceLink.sent]; };
+  assert.deepStrictEqual(await say(link({})), [['start'], ['line']]);
+  assert.deepStrictEqual(await say(link({ connect: async () => true })), [[], ['line']], 'another window took over');
+  assert.deepStrictEqual(await say(link({ open: true })), [[], ['line']]);
+  assert.deepStrictEqual(await say(link({ starting: true })), [[], ['line']]);
+  assert.deepStrictEqual(await say(link({}), false), [[], ['line']]);
+  assert.ok(mainJs.includes('sendWords(voice.wire.final('));
   assert.ok(mainJs.includes('{ behind: !!program, instead: program ? openInstead : null }') && mainJs.includes('const behindProgram = () => (behindFailed ? null'), 'and the way from before where it does not start');
   assert.ok(mainJs.includes('behindNow.heard(r);') && mainJs.includes('setTimeout(startBehind, 3000);'));
   console.log('FriedLiver behind Maya: ok');
