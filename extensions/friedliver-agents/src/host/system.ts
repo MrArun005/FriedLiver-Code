@@ -3161,6 +3161,8 @@ export interface RunHooks {
   failed?(why: string): void;
 }
 
+/** What was read or acted on went away meanwhile. */
+class ControlGone extends Error {}
 /** The control is not what the step was prepared from: nothing was done. */
 class ControlChanged extends Error {}
 
@@ -5810,7 +5812,18 @@ export class SystemControl {
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
     // Read inside one control (not the menu bar): its text whole, so a long report set into it can be checked back.
     const valueMax = from && !menus ? SYSTEM_LIMITS.uiReadValue : undefined;
-    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown; panel?: DialogWindow }>(this.uiExec(args, undefined, valueMax), signal);
+    const look = () => this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown; panel?: DialogWindow }>(this.uiExec(args, undefined, valueMax), signal);
+    // A window that changed while it was read (a splash that closed, a dialog that opened) is read anew, not given up on.
+    const again = async (tries: number): ReturnType<typeof look> => {
+      try {
+        return await look();
+      } catch (e) {
+        if (from || !tries || !(e instanceof ControlGone)) throw e;
+        await waitForControl(this.deps.uiSettleMs === 0 ? 0 : 150, signal);
+        return again(tries - 1);
+      }
+    };
+    let v = await again(3);
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
     // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again
     // until it is there, soon at first, for at most 1.4 s.
@@ -7409,7 +7422,7 @@ export class SystemControl {
     this.noteLook(this.execPids.get(exec), v);
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'changed') throw new ControlChanged('That control is not what it was when this was approved. Nothing was done.');
-    if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
+    if (v.error === 'gone') throw new ControlGone('That control is not there any more. Read the window again with system_ui_read.');
     if (v.error === 'window-gone') throw this.windowGone(exec, v);
     if (v.error === 'window-new') throw new Error(NEW_FOLDER);
     if (v.error === 'busy') throw new Error(BUSY_WINDOW);

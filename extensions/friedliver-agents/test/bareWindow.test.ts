@@ -7,7 +7,7 @@ import { decodePs } from './helpers/winWindow';
 const FRAME = [{ id: '0', role: 'window', name: 'Eclipse' }];
 const signal = new AbortController().signal;
 
-function app(thereAt: number) {
+function app(thereAt: number, goneUntil = 0) {
   let reads = 0;
   const sys = new SystemControl({
     platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, home: 'C:\\Users\\me', shotsBase: os.tmpdir(), appDirs: [], appControl: () => 'doit',
@@ -15,6 +15,7 @@ function app(thereAt: number) {
       const { script } = decodePs(e);
       if (!/\[FlUi\]::Read\(/.test(script)) return { code: 0, stdout: JSON.stringify([{ id: 602, name: 'Eclipse', title: 'Eclipse' }]), stderr: '' };
       reads++;
+      if (reads <= goneUntil) return { code: 0, stdout: JSON.stringify({ trusted: true, error: 'gone' }), stderr: '' };
       return { code: 0, stdout: JSON.stringify({ trusted: true, title: 'Eclipse', window: '7', nodes: reads < thereAt ? FRAME : [...FRAME, { id: '0.1', role: 'button', name: 'Run' }] }), stderr: '' };
     },
   });
@@ -35,3 +36,8 @@ it('is not held up again and again by an app that never shows any', async () => 
   await w.read();
   expect(w.reads()).toBe(n + 1);
 }, 15_000);
+
+it('reads a window again that changed while it was read', async () => {
+  expect(await app(1, 2).read()).toContain('button "Run"');
+  await expect(app(1, 9).read()).rejects.toThrow('not there any more');
+});
