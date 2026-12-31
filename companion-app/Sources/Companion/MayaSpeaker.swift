@@ -179,7 +179,13 @@ final class MayaSpeaker {
                     continue
                 }
                 let ids = MayaTokens.ids(piece.phonemes)
-                let made = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1)
+                // The pinned FP16 model gives no numbers for about one sentence in thirty, and does at a speed a little off:
+                // she stopped in the middle of her answer there (companion-cross/src/maya.js does the same).
+                var made: [Float]?
+                for speed: Float in [1, 0.97, 1.03, 0.94] where self.current(g) {
+                    made = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: speed)
+                    if made?.allSatisfy(\.isFinite) == true { break }
+                }
                 // Cut for the pieces beside it: not kept for another answer.
                 let trims = afterGreeting
                 let samples = MayaPause.trimmed(made ?? [], greeting: piece.greeting, afterGreeting: afterGreeting)

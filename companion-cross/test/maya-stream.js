@@ -36,6 +36,12 @@ module.exports = (async () => {
   m.sound = async () => Float32Array.of(NaN);
   await assert.rejects(m.say('Hello.'), /invalid audio/);
   assert.equal(m.recent.size, 0);
+  // A sentence the model gives no numbers for is made again a little off, and the rest of the answer is said.
+  const speeds = [];
+  m.sound = async (_, speed) => { speeds.push(speed); return Float32Array.of(speeds.length === 1 ? NaN : 0.5); };
+  const said = [];
+  await m.say(text, { onPiece: p => said.push(p.text) });
+  assert.deepEqual([said, speeds], [[intro, tail], [1, 0.97, 1]]);
   const { MayaHost } = require('../src/maya-host');
   const host = new MayaHost({ idleMs: 0, fork: () => ({ on() {}, postMessage() {}, kill() {} }) });
   const heard = [];

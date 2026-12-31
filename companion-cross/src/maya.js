@@ -139,6 +139,9 @@ async function fetchOne(f, final, { fetchImpl, onProgress }) {
  * is made, so the first sentence can play while the rest are made. Loads on first use; idleMs after the last use it
  * lets the model go.
  */
+/** Tried in turn until a sentence has sound: too little to be heard as slower or faster. */
+const OTHER_SPEEDS = [1, 0.97, 1.03, 0.94];
+
 class Maya {
   constructor({ dir, ort = null, idleMs = 5 * 60_000, threads = 0, lexicon = null } = {}) {
     this.dir = dir;
@@ -240,7 +243,14 @@ class Maya {
           await this.load();
           if (cancelled()) return;
         }
-        const made = hit || await this.sound(pieces[i].phonemes, speed);
+        let made = hit;
+        // The pinned FP16 model gives no numbers for about one sentence in thirty, and does at a speed a little off: she
+        // stopped in the middle of her answer there.
+        for (const off of made ? [] : OTHER_SPEEDS) {
+          made = await this.sound(pieces[i].phonemes, speed * off);
+          if (cancelled()) return;
+          if (made.every(Number.isFinite)) break;
+        }
         // The pieces play one right after the other: the pause between a greeting and the name is the silence left here.
         const samples = pieces[i].greeting ? trimmed(made, { tail: 100 }) : pieces[i - 1]?.greeting ? trimmed(made, { head: GREETING_MS - 100 }) : made;
         this.touch();
