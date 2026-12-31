@@ -15,7 +15,8 @@ cat "$from/SHA256SUMS.txt"
 printf '%s' "$SEALED_TO" | base64 --decode > "$work/to.pem"
 (umask 077 && openssl rand -hex 32 > "$work/key")
 # By the environment: Git Bash on Windows rewrites some paths inside arguments, "file:/tmp/…" among them.
-KEY=$(cat "$work/key") && export KEY
+# Without the line end, which on Windows is two characters, and one of them stayed in the password.
+KEY=$(tr -d '\r\n' < "$work/key") && export KEY
 tar -cf - -C "$from" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:KEY -out "$out/private.tar.enc"
 openssl pkeyutl -encrypt -pubin -inkey "$work/to.pem" -pkeyopt rsa_padding_mode:oaep -in "$work/key" -out "$out/private.key.enc"
 sums "$out"/private.*
