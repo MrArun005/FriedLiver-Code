@@ -1,4 +1,4 @@
-// Agents & Accounts: what each agent's card shows and what the page may ask
+// Settings (Agents & Accounts): its sections, what each agent's page shows and what the page may ask
 // for (docs/ACCOUNTS.md). Pure, so the host, the page and the tests agree.
 // Secrets never come here: a card says only whether a key is set.
 import type { LinkMode } from './links';
@@ -7,7 +7,8 @@ import { agentFace, allAgentKeys, CUSTOM_AGENT_ID, customAgents, isAgentKey, isB
 import { isUiMode, isWorkMode, type UiMode, type WorkMode } from './appControlMode';
 import { isSecondCheck, type SecondCheck } from './secondCheck';
 import { isSystemTool, type SystemSettingsView, type SystemTool } from './system';
-import { defaultChoices, offers, optionKey, type AgentDefaults, type SessionOption } from './session';
+import { defaultChoices, isApprovalLevel, offers, optionKey, type AgentDefaults, type ApprovalLevel, type SessionOption } from './session';
+import type { MayaState } from './maya';
 import { parseResearchChange, type ResearchChange, type ResearchView } from './research';
 
 export type SignInState = 'signed-in' | 'needs-sign-in' | 'not-installed' | 'error';
@@ -410,10 +411,62 @@ export interface AccountCard {
   unavailable?: string;
 }
 
+/** The settings page's sections, in the order of its list. */
+export const SETTINGS_SECTIONS = ['agents', 'computer', 'maya', 'rules', 'history', 'general'] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export const isSettingsSection = (v: unknown): v is SettingsSection => (SETTINGS_SECTIONS as readonly unknown[]).includes(v);
+
+/** Where the page is: a section, or in Agents one agent's own page or the form for a new one. */
+export interface SettingsPlace {
+  section: SettingsSection;
+  agent?: AgentKey;
+  form?: boolean;
+}
+
+/** The plain settings the page changes itself (friedliver.<key>, the user's own), and what each may be. */
+export interface PlainSettings {
+  'approvals.default': ApprovalLevel;
+  'voice.agent': 'auto' | 'claude' | 'codex' | 'gemini' | 'antigravity';
+  'voice.companion': boolean;
+  'maya.statusBar': boolean;
+  'notify.finished': boolean;
+  'notify.decisions': boolean;
+  'chat.fontSize': number;
+}
+export type PlainSetting = keyof PlainSettings;
+const isBool = (v: unknown) => typeof v === 'boolean';
+export const PLAIN_SETTINGS: Record<PlainSetting, (v: unknown) => boolean> = {
+  'approvals.default': isApprovalLevel,
+  'voice.agent': (v) => ['auto', 'claude', 'codex', 'gemini', 'antigravity'].includes(v as string),
+  'voice.companion': isBool,
+  'maya.statusBar': isBool,
+  'notify.finished': isBool,
+  'notify.decisions': isBool,
+  'chat.fontSize': (v) => typeof v === 'number' && v >= 10 && v <= 20,
+};
+
+/** What the page's buttons run: names only, the commands are the host's (accountsPage.ts). */
+export const PAGE_ACTIONS = ['tasks', 'theme', 'phone', 'updates', 'feedback', 'openMaya', 'spendLimit'] as const;
+export type PageAction = (typeof PAGE_ACTIONS)[number];
+
+/** The rules files the page may open, by name: the shared ones, an import, or an agent's own at the folder's root. */
+export const RULE_FILES = ['personal', 'project', 'memory', 'import', 'CLAUDE.md', 'AGENTS.md', 'GEMINI.md'] as const;
+export type RuleFile = (typeof RULE_FILES)[number];
+/** The most of the personal rules the page writes (RULES_CAP is what an agent gets). */
+export const PERSONAL_RULES_MAX = 100_000;
+
+/** The Rules section's files: your own rules' text, and the open folder's files that agents read. */
+export interface RulesView {
+  personal: string;
+  folder?: string;
+  /** Agents' own files that are at the folder's root. */
+  files: RuleFile[];
+}
+
 export interface AccountsView {
   cards: AccountCard[];
-  /** The card to scroll to; `n` grows each time the page is opened on one. */
-  focus?: { agent: AgentKey; n: number };
+  /** Where the page was last asked to open; `n` is new each time. */
+  place?: SettingsPlace & { n: number };
   /** Where links you click open. */
   links: LinkMode;
   /** "Mac & Windows control": the system_* tools' settings. */
@@ -422,8 +475,12 @@ export interface AccountsView {
   research?: ResearchView;
   /** The custom agents (names and marks only), so the page draws their marks. */
   custom?: CustomAgent[];
-  /** Grows each time "Add Agent…" opens the page on the form. */
-  form?: number;
+  plain?: PlainSettings;
+  /** Maya: whether she runs, the hold-to-talk keys, and what hands-free may pay, in words. */
+  maya?: { state: MayaState; shortcut: string; spend?: string };
+  /** The editor's colour theme and FriedLiver's version, for General. */
+  theme?: string;
+  version?: string;
 }
 
 /** Which way of signing in is in use, as well as FriedLiver can tell without asking the agent. */
@@ -477,11 +534,22 @@ export type AccountsMessage =
   | { type: 'editSearchUrl' }
   /** Shows the "FriedLiver: System Actions" log. */
   | { type: 'systemLog' }
-  /** Opens Set Up App Control, or the app control history. */
+  /** Opens the first-run setup. */
   | { type: 'systemSetup' }
-  | { type: 'systemHistory' }
-  /** Maya's menu (host/mayaButton.ts): open or get her, hands-free, its spending limit. */
-  | { type: 'maya' }
+  /** The section on screen: Rules and History are read only while they show. */
+  | { type: 'section'; section: SettingsSection }
+  /** One plain setting (the host asks before new chats may start on Full auto). */
+  | { [K in PlainSetting]: { type: 'setPlain'; key: K; value: PlainSettings[K] } }[PlainSetting]
+  | { type: 'run'; what: PageAction }
+  /** Opens a rules file in the editor, or takes the agents' own files into the project's rules. */
+  | { type: 'openRules'; file: RuleFile }
+  | { type: 'savePersonalRules'; text: string }
+  /** An "Always allow" taken back; all of them asks first. */
+  | { type: 'revokePermission'; id: string }
+  | { type: 'revokeAllPermissions' }
+  /** History: both ask first. */
+  | { type: 'undoAction' }
+  | { type: 'clearHistory' }
   /** Writes friedliver.agents.custom (user settings) from the form; `editing` is the id it had. */
   | { type: 'saveAgent'; draft: AgentDraft; editing?: string }
   /** Asks first; the agent's chats stay. */
@@ -501,7 +569,13 @@ const isWhat = (v: unknown): v is CliWhat => v === 'install' || v === 'signIn' |
 export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): AccountsMessage | null {
   if (!isObj(raw) || typeof raw.type !== 'string') return null;
   const m = raw;
-  if (m.type === 'ready' || m.type === 'systemLog' || m.type === 'systemSetup' || m.type === 'systemHistory' || m.type === 'maya') return { type: m.type };
+  if (m.type === 'ready' || m.type === 'systemLog' || m.type === 'systemSetup' || m.type === 'revokeAllPermissions' || m.type === 'undoAction' || m.type === 'clearHistory') return { type: m.type };
+  if (m.type === 'section') return isSettingsSection(m.section) ? { type: 'section', section: m.section } : null;
+  if (m.type === 'setPlain') return typeof m.key === 'string' && Object.hasOwn(PLAIN_SETTINGS, m.key) && PLAIN_SETTINGS[m.key as PlainSetting](m.value) ? ({ type: 'setPlain', key: m.key, value: m.value } as AccountsMessage) : null;
+  if (m.type === 'run') return (PAGE_ACTIONS as readonly unknown[]).includes(m.what) ? { type: 'run', what: m.what as PageAction } : null;
+  if (m.type === 'openRules') return (RULE_FILES as readonly unknown[]).includes(m.file) ? { type: 'openRules', file: m.file as RuleFile } : null;
+  if (m.type === 'savePersonalRules') return typeof m.text === 'string' && m.text.length <= PERSONAL_RULES_MAX ? { type: 'savePersonalRules', text: m.text } : null;
+  if (m.type === 'revokePermission') return typeof m.id === 'string' && m.id && m.id.length <= 5000 ? { type: 'revokePermission', id: m.id } : null;
   if (m.type === 'setLinks') return m.mode === 'builtin' || m.mode === 'external' ? { type: 'setLinks', mode: m.mode } : null;
   if (m.type === 'setAppControl') return isUiMode(m.mode) ? { type: 'setAppControl', mode: m.mode } : null;
   if (m.type === 'setDoitOnlyListed') return typeof m.value === 'boolean' ? { type: 'setDoitOnlyListed', value: m.value } : null;
@@ -540,7 +614,7 @@ export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): 
       return isVendor(agent) ? { type: 'clearKey', agent } : null;
     case 'terminal':
     case 'copy':
-      return agent !== 'demo' && isWhat(m.what) && (isVendor(agent) || m.what === 'install') ? { type: m.type, agent, what: m.what } : null;
+      return agent !== 'demo' && isWhat(m.what) && (isVendor(agent) || m.what === 'install') ? ({ type: m.type, agent, what: m.what } as AccountsMessage) : null;
     case 'setDefault':
       return (m.key === 'model' || m.key === 'thought_level') && typeof m.value === 'string' && m.value.length > 0 && m.value.length <= 256
         ? { type: 'setDefault', agent, key: m.key, value: m.value }

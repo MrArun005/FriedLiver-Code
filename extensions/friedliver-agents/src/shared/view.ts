@@ -1,5 +1,5 @@
-// Pure helpers for the agent views: search, sorting, badges, the agent map's
-// layout and the @-mention picker. No DOM here, so all of it is unit tested.
+// Pure helpers for the agent views: search, sorting, badges, who works for
+// whom and the @-mention picker. No DOM here, so all of it is unit tested.
 import {
   agentFace,
   allAgentKeys,
@@ -16,7 +16,6 @@ import {
   type BuiltinAgentKey,
   type AppState,
   type BridgeItem,
-  type ChatLink,
   type ChatStatus,
   type ChatView,
   type Decision,
@@ -601,6 +600,24 @@ export function cardModel(state: Pick<AppState, 'chats' | 'links'>, chat: ChatVi
 
 // ---- Fan-out groups ----
 
+export interface HelperRow {
+  id: string;
+  state: string;
+  text: string;
+  meta: string;
+  /** The chat to open, at `item` when it is one of its steps. */
+  chatId: string;
+  item?: string;
+}
+
+/** The chats this one asked, handed to or pipes to. */
+export function linkedRows(state: Pick<AppState, 'chats' | 'links'>, chat: ChatView): HelperRow[] {
+  return linkBadges(state, chat).flatMap((b) => {
+    const other = b.chatId ? state.chats.find((c) => c.id === b.chatId) : undefined;
+    return other ? [{ id: `${b.kind}:${other.id}:${b.text}`, state: statusOf(other), text: `${b.text.charAt(0).toUpperCase()}${b.text.slice(1)}`, meta: agentName(other.agent), chatId: other.id }] : [];
+  });
+}
+
 export function groupMembers(chats: ChatView[], group: string): ChatView[] {
   return chats
     .filter((c) => c.group === group && !c.archived)
@@ -652,7 +669,7 @@ export function recentChats(chats: ChatView[], activeId: string | undefined, n: 
 /** What a fresh chat suggests: a few first messages, by agent (the demo's are the words it knows). */
 export function starters(agent: AgentKey): string[] {
   if (agent === 'demo') return ['tour', 'project', 'help'];
-  return ['Write a shopping list and save it', 'What is on my calendar today?', 'Explain how this project works', 'Find a failing test and fix it'];
+  return ['Explain how this project works', 'Find a failing test and fix it', 'What is on my calendar today?'];
 }
 
 /** The editor tab of a chat panel: the topic of the chat it shows (VS Code cuts it) and whose face is its icon. */
@@ -740,15 +757,27 @@ export function statusGroups(chats: ChatView[], all = false): StatusGroup[] {
 /**
  * Open chats matching the query, grouped by status; starred ones first, in a group of their own.
  * With `tabs` (the strip, in order) the open tabs come first, archived ones too, and aren't listed again below.
+ * With `now`, what neither waits, works nor failed is grouped by the day it was last active: Today, Yesterday, Earlier.
  */
-export function switcherGroups(chats: ChatView[], query: string, tabs: readonly string[] = []): (StatusGroup | { status: 'starred' | 'tabs'; title: string; chats: ChatView[] })[] {
+export function switcherGroups(chats: ChatView[], query: string, tabs: readonly string[] = [], now?: number): (StatusGroup | { status: 'starred' | 'tabs' | 'day'; title: string; chats: ChatView[] })[] {
   const open = filterChats(tabs.flatMap((id) => chats.find((c) => c.id === id) ?? []), query);
   const shown = filterChats(openChats(chats), query).filter((c) => !tabs.includes(c.id));
   const starred = sortChats(shown.filter((c) => c.starred), { key: 'activity', dir: 'asc' });
   return [
     ...(open.length ? [{ status: 'tabs' as const, title: 'Open tabs', chats: open }] : []),
     ...(starred.length ? [{ status: 'starred' as const, title: 'Starred', chats: starred }] : []),
-    ...statusGroups(shown.filter((c) => !c.starred)),
+    ...(now === undefined ? statusGroups(shown.filter((c) => !c.starred)) : byDay(statusGroups(shown.filter((c) => !c.starred)), now)),
+  ];
+}
+
+function byDay(groups: StatusGroup[], now: number) {
+  const calm = (g: StatusGroup) => g.status === 'idle' || g.status === 'done';
+  const rest = sortChats(groups.filter(calm).flatMap((g) => g.chats), { key: 'activity', dir: 'asc' });
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  const day = (c: ChatView) => (c.lastActivity >= today ? 'Today' : c.lastActivity >= today - 86_400_000 ? 'Yesterday' : 'Earlier');
+  return [
+    ...groups.filter((g) => !calm(g)),
+    ...['Today', 'Yesterday', 'Earlier'].map((title) => ({ status: 'day' as const, title, chats: rest.filter((c) => day(c) === title) })).filter((g) => g.chats.length > 0),
   ];
 }
 
@@ -788,6 +817,48 @@ export function transcriptGroups(items: Item[]): TranscriptGroup[] {
   return out;
 }
 
+/** What an agent did on the way to its answer, folded to one line once the turn is over: "Worked for 4m 12s". */
+export interface WorkedGroup<G extends TranscriptGroup = TranscriptGroup> {
+  kind: 'worked';
+  groups: G[];
+  at: number;
+  ms?: number;
+}
+
+/**
+ * In each finished turn that ends in an answer, the steps, thoughts and in-between words before it become one fold.
+ * What a person decides on or acts on (requests, reviews, questions, plans, links, changes, errors) stays in sight, in its place.
+ * The turn still going (`busy`, the last one) shows everything.
+ */
+export function foldTurns<G extends TranscriptGroup>(groups: G[], busy: boolean): (G | WorkedGroup<G>)[] {
+  const out: (G | WorkedGroup<G>)[] = [];
+  const one = (g: G, kind: Item['kind']) => g.kind === 'one' && g.item.kind === kind;
+  for (let from = 0; from < groups.length; ) {
+    let to = from + 1;
+    while (to < groups.length && !one(groups[to], 'user')) to++;
+    const turn = groups.slice(from, to);
+    const answer = turn.findLastIndex((g) => one(g, 'agent'));
+    const before = turn.slice(0, Math.max(0, answer));
+    const work = before.filter((g) => g.kind !== 'one' || one(g, 'agent') || one(g, 'thought'));
+    if ((busy && to === groups.length) || !work.some((g) => g.kind !== 'one')) out.push(...turn);
+    else {
+      const asked = turn[0].kind === 'one' ? messageStamp(turn[0].item)?.at : undefined;
+      const last = turn[answer];
+      const said = last.kind === 'one' ? messageStamp(last.item) : undefined;
+      const end = said && (said.end ?? said.at);
+      const ms = asked !== undefined && end !== undefined && end > asked ? end - asked : work.reduce((n, g) => n + (g.kind === 'steps' ? g.items.reduce((sum, t) => sum + (t.ms ?? 0), 0) : 0), 0);
+      const fold: WorkedGroup<G> = { kind: 'worked', groups: work, at: work[0].at, ...(ms ? { ms } : {}) };
+      const folded = new Set(work);
+      for (const g of turn) {
+        if (g === work[0]) out.push(fold);
+        else if (!folded.has(g)) out.push(g);
+      }
+    }
+    from = to;
+  }
+  return out;
+}
+
 /** A step box's heading: "Used the browser · 4 steps · 7s". */
 export function stepsHeading(tools: ToolItem[]): string {
   const browser = tools.every((t) => /(^|__)browser_/.test(t.tool ?? t.title));
@@ -802,31 +873,6 @@ export function shortDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
-}
-
-// ---- The map's hover card ----
-
-export interface Box {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-/**
- * Where a hover card goes, in viewport pixels: beside the node (right, else
- * left) so it never covers the node's column, else above or below it; always
- * inside the viewport, shrunk to fit a narrow one.
- */
-export function tipPlace(node: Box, tip: { w: number; h: number }, view: { w: number; h: number }, gap = 12, margin = 4): { left: number; top: number; width: number; side: 'right' | 'left' | 'above' | 'below' } {
-  const width = Math.min(tip.w, view.w - 2 * margin);
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
-  const sideTop = clamp(node.top - 6, margin, view.h - tip.h - margin);
-  if (node.right + gap + width <= view.w - margin) return { left: node.right + gap, top: sideTop, width, side: 'right' };
-  if (node.left - gap - width >= margin) return { left: node.left - gap - width, top: sideTop, width, side: 'left' };
-  const left = clamp(node.left, margin, view.w - width - margin);
-  if (node.top - gap - tip.h >= margin) return { left, top: node.top - gap - tip.h, width, side: 'above' };
-  return { left, top: Math.max(margin, Math.min(node.bottom + gap, view.h - tip.h - margin)), width, side: 'below' };
 }
 
 // ---- @-mentions ----
@@ -940,471 +986,9 @@ export function mentionedAgent(text: string): AgentKey | null {
   return allMentionOptions().find((o) => o.words.includes(word))?.agent ?? null;
 }
 
-// ---- The agent map ----
-
-/** Sizes in CSS pixels; the map scrolls rather than zooms. */
-export const MAP = {
-  pad: 16,
-  youW: 84,
-  youH: 30,
-  trunkX: 58,
-  laneX: 84,
-  col0: 188,
-  nodeW: 232,
-  nodeH: 40,
-  gutter: 84,
-  row: 50,
-  laneHead: 30,
-  lanePad: 10,
-  laneGap: 10,
-  fileW: 188,
-  fileH: 40,
-  maxCol: 4,
-} as const;
-
-export interface MapNode {
-  chat: ChatView;
-  status: ChatStatus;
-  lane: AgentKey;
-  col: number;
-  x: number;
-  y: number;
-  /** Center line, where edges attach. */
-  cy: number;
-  title: string;
-}
-
-/** A subagent on the map: in its chat's lane, on the row under its parent, one column right. */
-export interface MapSub {
-  /** `chatId:toolCallId`. */
-  id: string;
-  chatId: string;
-  /** What its edge comes from: the chat (`chatId`) or the subagent that started it. */
-  parent: string;
-  item: string;
-  agent: AgentKey;
-  state: Subagent['state'];
-  title: string;
-  x: number;
-  y: number;
-  cy: number;
-  /** Of a Claude Code session from outside FriedLiver: `chatId` is `cc:<session id>`. */
-  outside?: boolean;
-}
-
-/** The "▸ N agents" chip on a node with helpers: open, its helpers are on the map; folded, it stands in for them. */
-export interface MapChip {
-  /** The node's id: a chat, `cc:<session id>`, or a subagent's `chatId:toolCallId`. */
-  id: string;
-  /** Its own helpers, one level down. */
-  count: number;
-  open: boolean;
-  /** Its right end and centre line, on the node's bottom edge, below the second line of text. */
-  x: number;
-  y: number;
-}
-
-/** A Claude Code session from outside FriedLiver that has subagents, drawn so they have a parent. */
-export interface MapOutside {
-  /** The session id. */
-  id: string;
-  title: string;
-  state: 'working' | 'done';
-  x: number;
-  y: number;
-  cy: number;
-}
-
-export interface MapLane {
-  /** The lane of Claude Code sessions from outside FriedLiver. */
-  outside?: boolean;
-  agent: AgentKey;
-  y: number;
-  h: number;
-  chats: number;
-  working: number;
-  needsYou: number;
-  /** Chats whose last turn failed. */
-  problem?: number;
-}
-
-export interface MapEdge {
-  id: string;
-  kind: LinkKind | 'subagent';
-  from: string;
-  to: string;
-  d: string;
-  label: string;
-  lx: number;
-  ly: number;
-  /** Messages are moving: a live pipe, or a consultant still answering. */
-  flowing: boolean;
-  by: ChatLink['by'];
-}
-
-export interface MapGroup {
-  id: string;
-  x: number;
-  y1: number;
-  y2: number;
-  /** Where the line from You joins the bracket. */
-  joinY: number;
-  members: number[];
-  size: number;
-}
-
-export interface MapConflict {
-  file: string;
-  chats: string[];
-  x: number;
-  y: number;
-  /** One line per chat that changed the file. */
-  lines: string[];
-}
-
-export interface MapColumn {
-  x: number;
-  title: string;
-}
-
-export interface MapLayout {
-  width: number;
-  height: number;
-  you: { x: number; y: number };
-  /** The line down from You and its branches to the chats you started. */
-  trunk: { x: number; y1: number; y2: number };
-  starts: string[];
-  columns: MapColumn[];
-  lanes: MapLane[];
-  nodes: MapNode[];
-  subs: MapSub[];
-  /** One per node with helpers that is on the map. */
-  chips: MapChip[];
-  /** Every node with helpers, on the map or folded away: what Expand all and Collapse all set. */
-  branches: string[];
-  outside: MapOutside[];
-  edges: MapEdge[];
-  groups: MapGroup[];
-  conflicts: MapConflict[];
-}
-
-/**
- * Everything mapLayout reads, as one string: states with equal keys lay out
- * the same, so the map is laid out again only when a chat starts, stops,
- * changes status or files, or a link changes, not on every streamed chunk.
- */
-export function mapKey(state: Pick<AppState, 'chats' | 'links'>, outside: ClaudeSession[] = [], now = 0): string {
-  return JSON.stringify([
-    mapSessions(outside).map((s) => [s.id, s.title, claudeColumn(s, now), claudeSubagents(s, now)]),
-    openChats(state.chats).map((c) => [c.id, c.agent, c.label, c.title, c.createdAt, c.origin, c.group, c.merged, c.busy, statusOf(c), c.files, subagents(c)]),
-    state.links,
-  ]);
-}
-
 /** The chats' names and titles, as one string, for parts that show other chats by name. */
 export function rosterKey(chats: ChatView[]): string {
   return JSON.stringify(chats.map((c) => [c.id, c.agent, c.label, c.title, c.archived]));
-}
-
-const COLUMN_TITLES_MAP = ['Started by you', '1 link away', '2 links away', '3 links away', '4 links away'];
-
-/**
- * Where everything on the agent map goes. Lanes run across, one per agent;
- * columns count links from a chat you started. Every chat has a row of its own,
- * so an edge can run along its source's row and turn only in the gutter before
- * its target's column: no line ever crosses a node. Deterministic: the same
- * state draws the same map.
- */
-/** Only outside sessions that launched subagents go on the map: the rest are on the board and the list. */
-const mapSessions = (outside: ClaudeSession[]) => outside.filter((s) => s.subagents.length && !s.archived);
-
-/**
- * `tree`: the branches you opened (true) or folded (false), by node id (see MapChip). A branch you never
- * touched opens while a subagent in it is working, and stays folded once they all finished.
- */
-export function mapLayout(state: Pick<AppState, 'chats' | 'links'>, outsideSessions: ClaudeSession[] = [], now = 0, tree: Readonly<Record<string, boolean>> = {}): MapLayout {
-  const M = MAP;
-  const chats = openChats(state.chats);
-  const byId = new Map(chats.map((c) => [c.id, c]));
-
-  // Columns: hops along `origin` back to a chat the user started.
-  const cols = new Map<string, number>();
-  const colOf = (c: ChatView, seen: Set<string> = new Set()): number => {
-    const known = cols.get(c.id);
-    if (known !== undefined) return known;
-    const parent = c.origin ? byId.get(c.origin.chatId) : undefined;
-    seen.add(c.id);
-    const col = parent && !seen.has(parent.id) ? Math.min(colOf(parent, seen) + 1, M.maxCol) : 0;
-    cols.set(c.id, col);
-    return col;
-  };
-  const rootOf = (c: ChatView): ChatView => {
-    const seen = new Set<string>();
-    let cur = c;
-    while (cur.origin && byId.has(cur.origin.chatId) && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      cur = byId.get(cur.origin.chatId)!;
-    }
-    return cur;
-  };
-  // Rows in a lane follow the flows they belong to, so related chats sit at like heights.
-  const groupStart = new Map<string, number>();
-  for (const c of chats) if (c.group) groupStart.set(c.group, Math.min(groupStart.get(c.group) ?? Infinity, c.createdAt));
-  const flow = (c: ChatView): [number, string] => {
-    const r = rootOf(c);
-    return r.group ? [groupStart.get(r.group)!, r.group] : [r.createdAt, r.id];
-  };
-  const order = (a: ChatView, b: ChatView) => {
-    const [fa, ka] = flow(a);
-    const [fb, kb] = flow(b);
-    return fa - fb || collator.compare(ka, kb) || colOf(a) - colOf(b) || a.createdAt - b.createdAt || collator.compare(a.id, b.id);
-  };
-
-  const colX = (col: number) => M.col0 + col * (M.nodeW + M.gutter);
-  const sessions = mapSessions(outsideSessions);
-  const subsOf = new Map<string, Subagent[]>([...chats.map((c) => [c.id, subagents(c)] as const), ...sessions.map((s) => [`cc:${s.id}`, claudeSubagents(s, now)] as const)]);
-  const branches = [...subsOf].flatMap(([id, list]) => (list.length ? [id, ...new Set(list.flatMap((x) => (x.parent ? [`${id}:${x.parent}`] : [])))] : []));
-  let maxCol = chats.reduce((m, c) => Math.max(m, colOf(c)), 0);
-
-  const lanes: MapLane[] = [];
-  const nodes: MapNode[] = [];
-  const subs: MapSub[] = [];
-  const chips: MapChip[] = [];
-  const working = (list: Subagent[], s: Subagent): boolean => s.state === 'working' || list.some((k) => k.parent === s.id && working(list, k));
-  // A node's helpers, one level down, each on the next row so its edge drops without crossing a node; then theirs, if open.
-  const grow = (key: string, chatId: string, parent: string | undefined, at: { x: number; y: number; col: number }, next: () => number, extra: { agent: AgentKey; outside?: true }) => {
-    const list = subsOf.get(chatId)!;
-    const kids = list.filter((x) => x.parent === parent);
-    if (!kids.length) return;
-    const open = tree[key] ?? kids.some((k) => working(list, k));
-    chips.push({ id: key, count: kids.length, open, x: at.x + M.nodeW - 12, y: at.y + M.nodeH + 1 });
-    if (!open) return;
-    const col = Math.min(at.col + 1, M.maxCol);
-    maxCol = Math.max(maxCol, col);
-    for (const sub of kids) {
-      const sy = next();
-      const id = `${chatId}:${sub.id}`;
-      subs.push({ id, chatId, parent: key, item: sub.id, ...extra, state: sub.state, title: clip(sub.title, 27), x: colX(col), y: sy, cy: sy + M.nodeH / 2 });
-      grow(id, chatId, sub.id, { x: colX(col), y: sy, col }, next, extra);
-    }
-  };
-
-  let y = M.pad + M.youH + 18;
-  for (const agent of new Set([...allAgentKeys(), ...chats.map((c) => c.agent)])) {
-    const inLane = chats.filter((c) => c.agent === agent).sort(order);
-    if (!inLane.length) continue;
-    const top = y;
-    let row = 0;
-    const next = () => top + M.laneHead + row++ * M.row;
-    for (const chat of inLane) {
-      const ny = next();
-      // A Full auto chat's badge sits in the title's corner, so its title stops short of it.
-      nodes.push({ chat, status: statusOf(chat), lane: agent, col: colOf(chat), x: colX(colOf(chat)), y: ny, cy: ny + M.nodeH / 2, title: clip(chat.title, chat.approval === 'full' ? 23 : 27) });
-      grow(chat.id, chat.id, undefined, { x: colX(colOf(chat)), y: ny, col: colOf(chat) }, next, { agent });
-    }
-    const h = M.laneHead + (row - 1) * M.row + M.nodeH + M.lanePad;
-    const lane = counts({ chats: inLane });
-    lanes.push({ agent, y: top, h, chats: inLane.length, working: lane.working, needsYou: lane.needsYou, problem: lane.problem });
-    y = top + h + M.laneGap;
-  }
-  const outside: MapOutside[] = [];
-  if (sessions.length) {
-    const top = y;
-    let row = 0;
-    const next = () => top + M.laneHead + row++ * M.row;
-    for (const s of sessions) {
-      const ny = next();
-      outside.push({ id: s.id, title: clip(s.title, 27), state: claudeColumn(s, now), x: colX(0), y: ny, cy: ny + M.nodeH / 2 });
-      grow(`cc:${s.id}`, `cc:${s.id}`, undefined, { x: colX(0), y: ny, col: 0 }, next, { agent: 'claude', outside: true });
-    }
-    const h = M.laneHead + (row - 1) * M.row + M.nodeH + M.lanePad;
-    lanes.push({ agent: 'claude', outside: true, y: top, h, chats: sessions.length, working: outside.filter((o) => o.state === 'working').length, needsYou: 0 });
-    y = top + h + M.laneGap;
-  }
-  const nodesRight = colX(maxCol) + M.nodeW;
-  const node = new Map(nodes.map((n) => [n.chat.id, n]));
-  const anchor = new Map<string, { x: number; cy: number }>([...nodes.map((n) => [n.chat.id, n] as const), ...outside.map((o) => [`cc:${o.id}`, o] as const), ...subs.map((n) => [n.id, n] as const)]);
-
-  // Links, plus an edge for any origin whose link is gone, so no chat floats.
-  const links: ChatLink[] = state.links.filter((l) => node.has(l.from) && node.has(l.to) && l.from !== l.to);
-  for (const c of chats) {
-    if (c.origin && node.has(c.origin.chatId) && !links.some((l) => l.from === c.origin!.chatId && l.to === c.id)) {
-      links.push({ id: `origin:${c.id}`, kind: c.origin.kind, from: c.origin.chatId, to: c.id, by: c.origin.by, createdAt: c.createdAt, active: true, count: 0 });
-    }
-  }
-
-  // Shared files go in a column of their own, near the chats that changed them.
-  const conflictList = fileConflicts({ chats }).filter((f) => f.chats.every((id) => node.has(id)));
-  const filesX = nodesRight + M.gutter;
-  const placed: { file: string; chats: string[]; y: number }[] = [];
-  const firstRow = nodes.length ? Math.min(...nodes.map((n) => n.y)) : y;
-  for (const f of conflictList
-    .map((f) => ({ ...f, want: f.chats.reduce((s, id) => s + node.get(id)!.cy, 0) / f.chats.length - M.fileH / 2 }))
-    .sort((a, b) => a.want - b.want || collator.compare(a.file, b.file))) {
-    const prev = placed.at(-1);
-    placed.push({ file: f.file, chats: f.chats, y: Math.max(f.want, firstRow, prev ? prev.y + M.fileH + 10 : -Infinity) });
-  }
-
-  // Ports: edges meeting one side of a node spread out, in the order of their other ends.
-  type Side = 'l' | 'r';
-  const ends = new Map<string, { id: string; other: number }[]>();
-  const attach = (key: string, id: string, other: number) => ends.set(key, [...(ends.get(key) ?? []), { id, other }]);
-  const routes = links.map((l) => {
-    const a = node.get(l.from)!;
-    const b = node.get(l.to)!;
-    const shape = b.col > a.col ? 'forward' : b.col === a.col ? 'loop' : 'back';
-    const fromSide: Side = shape === 'back' ? 'l' : 'r';
-    const toSide: Side = shape === 'forward' ? 'l' : 'r';
-    attach(`${a.chat.id}:${fromSide}`, l.id, b.cy);
-    attach(`${b.chat.id}:${toSide}`, l.id, a.cy);
-    return { l, a, b, shape, fromSide, toSide };
-  });
-  const conflictLines = placed.flatMap((f, fi) => f.chats.map((id) => ({ id: `file:${fi}:${id}`, chat: id, fi })));
-  for (const c of conflictLines) {
-    attach(`${c.chat}:r`, c.id, placed[c.fi].y + M.fileH / 2);
-    attach(`file:${c.fi}`, c.id, node.get(c.chat)!.cy);
-  }
-  const port = (key: string, id: string) => {
-    const list = [...(ends.get(key) ?? [])].sort((p, q) => p.other - q.other || collator.compare(p.id, q.id));
-    const at = list.findIndex((p) => p.id === id);
-    const step = Math.min(7, 26 / Math.max(1, list.length - 1));
-    return (at - (list.length - 1) / 2) * step;
-  };
-
-  const r = (n: number) => Math.round(n * 10) / 10;
-  const curve = (x0: number, y0: number, x1: number, y1: number) => {
-    const m = (x0 + x1) / 2;
-    return `C ${r(m)} ${r(y0)}, ${r(m)} ${r(y1)}, ${r(x1)} ${r(y1)}`;
-  };
-
-  const loops = new Map<number, number>();
-  const edges: MapEdge[] = routes.map(({ l, a, b, shape, fromSide, toSide }) => {
-    const ys = a.cy + port(`${a.chat.id}:${fromSide}`, l.id);
-    const yt = b.cy + port(`${b.chat.id}:${toSide}`, l.id);
-    let d: string;
-    let lx: number;
-    if (shape === 'forward') {
-      // Along the source's own row, then turn in the gutter before the target.
-      const xs = a.x + M.nodeW;
-      const gx = b.x - M.gutter;
-      d = `M ${r(xs)} ${r(ys)} ${gx > xs ? `L ${r(gx)} ${r(ys)} ` : ''}${curve(gx, ys, b.x, yt)}`;
-      lx = (gx + b.x) / 2;
-    } else if (shape === 'back') {
-      const xs = a.x;
-      const gx = b.x + M.nodeW + M.gutter;
-      d = `M ${r(xs)} ${r(ys)} ${xs > gx ? `L ${r(gx)} ${r(ys)} ` : ''}${curve(gx, ys, b.x + M.nodeW, yt)}`;
-      lx = (gx + b.x + M.nodeW) / 2;
-    } else {
-      // Same column: a loop out into the gutter on the right.
-      const n = loops.get(a.col) ?? 0;
-      loops.set(a.col, n + 1);
-      const xs = a.x + M.nodeW;
-      const k = Math.min(M.gutter - 14, 30 + n * 10);
-      d = `M ${r(xs)} ${r(ys)} C ${r(xs + k)} ${r(ys)}, ${r(xs + k)} ${r(yt)}, ${r(xs)} ${r(yt)}`;
-      lx = xs + k * 0.75;
-    }
-    const kind = l.kind === 'handoff' ? 'hand-off' : l.kind === 'consult' ? 'asks' : l.active ? 'pipe' : 'pipe · paused';
-    const verb = l.by === 'agent' ? `agent ${kind}` : kind;
-    return {
-      id: l.id,
-      kind: l.kind,
-      from: l.from,
-      to: l.to,
-      d,
-      label: l.count > 0 ? `${verb} · ${l.count}` : verb,
-      lx,
-      ly: (ys + yt) / 2,
-      flowing: l.kind === 'pipe' ? l.active : l.kind === 'consult' && b.chat.busy,
-      by: l.by,
-    };
-  });
-  for (const sub of subs) {
-    const a = anchor.get(sub.parent)!;
-    const xs = a.x + M.nodeW;
-    const gx = Math.max(xs, sub.x - M.gutter);
-    edges.push({
-      id: `sub:${sub.id}`,
-      kind: 'subagent',
-      from: sub.parent,
-      to: sub.id,
-      d: `M ${r(xs)} ${r(a.cy)} ${gx > xs ? `L ${r(gx)} ${r(a.cy)} ` : ''}${curve(gx, a.cy, sub.x, sub.cy)}`,
-      label: 'subagent',
-      lx: (gx + sub.x) / 2,
-      ly: (a.cy + sub.cy) / 2,
-      flowing: sub.state === 'working',
-      by: 'agent',
-    });
-  }
-  // Labels that would overlap step down until they don't.
-  const labels: MapEdge[] = [];
-  for (const e of [...edges].sort((p, q) => p.lx - q.lx || p.ly - q.ly)) {
-    while (labels.some((o) => Math.abs(o.lx - e.lx) < 64 && Math.abs(o.ly - e.ly) < 18)) e.ly += 18;
-    labels.push(e);
-  }
-
-  const conflicts: MapConflict[] = placed.map((f, fi) => {
-    const cy = f.y + M.fileH / 2;
-    return {
-      file: f.file,
-      chats: f.chats,
-      x: filesX,
-      y: f.y,
-      lines: f.chats.map((id) => {
-        const n = node.get(id)!;
-        const lineId = `file:${fi}:${id}`;
-        const ys = n.cy + port(`${id}:r`, lineId);
-        const yt = cy + port(`file:${fi}`, lineId);
-        const xs = n.x + M.nodeW;
-        const gx = filesX - M.gutter;
-        return `M ${r(xs)} ${r(ys)} ${gx > xs ? `L ${r(gx)} ${r(ys)} ` : ''}${curve(gx, ys, filesX, yt)}`;
-      }),
-    };
-  });
-
-  // Fan-out: one branch from You splits into the chats that got the same task.
-  const groupIds = [...new Set(nodes.flatMap((n) => (n.chat.group && n.col === 0 ? [n.chat.group] : [])))]
-    .map((id) => ({ id, members: nodes.filter((n) => n.chat.group === id && n.col === 0) }))
-    .filter((g) => g.members.length > 1)
-    .sort((p, q) => (groupStart.get(p.id) ?? 0) - (groupStart.get(q.id) ?? 0) || collator.compare(p.id, q.id));
-  const grouped = new Set(groupIds.flatMap((g) => g.members.map((n) => n.chat.id)));
-  const gaps = nodes.flatMap((n) => [n.y - (M.row - M.nodeH) / 2, n.y + M.nodeH + (M.row - M.nodeH) / 2]);
-  const groups: MapGroup[] = groupIds.map((g, gi) => {
-    const ys = g.members.map((n) => n.cy).sort((p, q) => p - q);
-    const y1 = ys[0];
-    const y2 = ys.at(-1)!;
-    const mid = (y1 + y2) / 2;
-    // Join between rows, so the branch never reads as one more chat's line.
-    const joinY = gaps.filter((v) => v > y1 && v < y2).sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid) || p - q)[0] ?? mid;
-    return { id: g.id, x: M.col0 - 26 - gi * 12, y1, y2, joinY, members: ys, size: g.members.length };
-  });
-
-  const starts = [
-    ...nodes.filter((n) => n.col === 0 && !grouped.has(n.chat.id)).map((n) => `M ${M.trunkX} ${r(n.cy)} H ${M.col0}`),
-    ...groups.flatMap((g) => [`M ${M.trunkX} ${r(g.joinY)} H ${g.x}`, ...g.members.map((my) => `M ${g.x} ${r(my)} H ${M.col0}`)]),
-  ];
-  const branchYs = [...nodes.filter((n) => n.col === 0 && !grouped.has(n.chat.id)).map((n) => n.cy), ...groups.map((g) => g.joinY)];
-
-  const columns: MapColumn[] = Array.from({ length: maxCol + 1 }, (_, c) => ({ x: colX(c), title: COLUMN_TITLES_MAP[c] }));
-  if (placed.length) columns.push({ x: filesX, title: 'Shared files' });
-
-  const contentBottom = Math.max(y - M.laneGap, ...placed.map((f) => f.y + M.fileH));
-  return {
-    width: (placed.length ? filesX + M.fileW : nodesRight + 40) + M.pad,
-    height: contentBottom + M.pad,
-    you: { x: M.pad, y: M.pad },
-    trunk: { x: M.trunkX, y1: M.pad + M.youH, y2: branchYs.length ? Math.max(...branchYs) : M.pad + M.youH },
-    starts,
-    columns,
-    lanes,
-    nodes,
-    subs,
-    chips,
-    branches,
-    outside,
-    edges,
-    groups,
-    conflicts,
-  };
 }
 
 // ---- The composer's controls redraw only when what they show changes, not per streamed chunk. ----

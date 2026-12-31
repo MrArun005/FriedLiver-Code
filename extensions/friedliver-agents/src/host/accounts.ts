@@ -141,10 +141,10 @@ export class Accounts implements vscode.TreeDataProvider<Node>, vscode.Disposabl
 
   getTreeItem(node: Node): vscode.TreeItem {
     if ('page' in node) {
-      const item = new vscode.TreeItem('Agents & Accounts…');
+      const item = new vscode.TreeItem('Settings…');
       item.description = 'sign-in, keys, models';
       item.iconPath = new vscode.ThemeIcon('account');
-      item.command = { command: 'friedliver.accounts', title: 'Agents & Accounts' };
+      item.command = { command: 'friedliver.accounts', title: 'Settings' };
       return item;
     }
     if ('other' in node) {

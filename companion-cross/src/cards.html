@@ -1,62 +1,41 @@
 <!doctype html>
+<html lang="en" class="clear">
 <meta charset="utf-8">
 <title>Companion Notifications</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'; img-src data:">
+<link rel="stylesheet" href="look.css">
 <style>
-  /* Held up over the character's head. The look of a macOS notification: a soft translucent card, the app's
-     icon, a bold title, a line of who and when, the message, and a reply field on the card itself. The newest
-     is the lowest, nearest the character, with a tail down to it. */
-  :root { color-scheme: light dark; --card: rgba(246, 246, 248, .94); --edge: rgba(0, 0, 0, .09); --fg: #1d1d1f; --dim: rgba(60, 60, 67, .72); --faint: rgba(60, 60, 67, .5); --field: rgba(118, 118, 128, .14); --field-on: #fff; --accent: #0a7aff; --hover: rgba(0, 0, 0, .06); --x: rgba(232, 232, 236, .98); }
-  @media (prefers-color-scheme: dark) { :root { --card: rgba(44, 44, 46, .94); --edge: rgba(255, 255, 255, .13); --fg: #f5f5f7; --dim: rgba(235, 235, 245, .68); --faint: rgba(235, 235, 245, .45); --field: rgba(118, 118, 128, .3); --field-on: rgba(28, 28, 30, .9); --accent: #0a84ff; --hover: rgba(255, 255, 255, .09); --x: rgba(72, 72, 74, .98); } }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  html, body { margin: 0; background: transparent; color: var(--fg); font: 13px/1.38 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", sans-serif; -webkit-user-select: none; overflow: hidden; }
-  #stack { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 16px; }
-  .card:last-child::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -6px; width: 13px; height: 13px; margin-left: -6px; background: var(--card); border-right: .5px solid var(--edge); border-bottom: .5px solid var(--edge); transform: rotate(45deg); border-radius: 0 0 3px 0; }
-  .card { position: relative; padding: 12px 14px 12px 12px; border-radius: 18px; background: var(--card); border: .5px solid var(--edge); box-shadow: 0 8px 28px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .14); animation: in .3s cubic-bezier(.2, .9, .25, 1); transform-origin: 50% 100%; }
-  @keyframes in { from { transform: translateY(18px) scale(.94); opacity: 0; } }
-  .card.out { transition: transform .2s ease-in, opacity .2s; transform: translateY(12px) scale(.96); opacity: 0; }
+  /* Held up over the character's head: who, when, the message, and what to do about it. The newest is the lowest,
+     nearest the character. */
+  #stack { display: flex; flex-direction: column; gap: 12px; }
+  .card { padding: 16px; animation: in .2s ease-out; }
+  @keyframes in { from { transform: translateY(8px); opacity: 0; } }
+  .card.out { transition: opacity .15s; opacity: 0; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } .card.out { transition: none; } }
-  .top { display: flex; gap: 10px; cursor: default; }
-  .icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: #d97757; display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
-  .icon svg { width: 24px; height: 24px; }
-  .needs .icon { background: #f5a524; }
-  .notes .icon { background: #ff3b30; }
-  .words { flex: 1; min-width: 0; }
-  .line1 { display: flex; align-items: baseline; gap: 8px; }
-  .title { flex: 1; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .line1 { display: flex; align-items: center; gap: 8px; }
+  .needs .line1::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--needs); }
+  .title { flex: 1; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .when { flex: none; font-size: 12px; color: var(--faint); }
-  .sub { font-size: 12.5px; color: var(--dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .body { margin-top: 2px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; cursor: pointer; }
+  .body { margin-top: 4px; color: var(--dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; cursor: pointer; }
   .card.open .body { -webkit-line-clamp: 14; }
-  /* Close, the way macOS shows it: a small round × at the corner, when the pointer is on the card. */
-  .x { position: absolute; left: -7px; top: -7px; width: 22px; height: 22px; padding: 0; border: .5px solid var(--edge); border-radius: 50%; background: var(--x); color: var(--dim); font: 600 13px/1 system-ui, sans-serif; cursor: pointer; opacity: 0; transition: opacity .12s; box-shadow: 0 1px 4px rgba(0, 0, 0, .2); }
-  .card:hover .x, .x:focus-visible { opacity: 1; }
-  .x:hover { color: var(--fg); }
-  .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-  .reply { flex: 1; min-width: 0; height: 30px; padding: 0 12px; border: .5px solid transparent; border-radius: 15px; background: var(--field); color: inherit; font: inherit; outline: none; -webkit-user-select: text; }
-  .reply::placeholder { color: var(--faint); }
-  .reply:focus { background: var(--field-on); border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
-  .send { flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff; font: 700 15px/1 system-ui, sans-serif; cursor: pointer; }
-  .send:disabled { opacity: .35; cursor: default; }
-  .btn { flex: none; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--field); color: inherit; font: inherit; cursor: pointer; }
-  .btn:hover { background: var(--hover); }
-  .btn.go { background: var(--accent); color: #fff; font-weight: 600; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .reply:focus-visible { outline: none; }
-  .note { margin-top: 6px; font-size: 12px; color: #e5484d; }
-  #more { align-self: center; padding: 5px 14px; border: .5px solid var(--edge); border-radius: 14px; background: var(--card); color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 3px 12px rgba(0, 0, 0, .2); }
-  #more:hover { color: var(--fg); }
+  /* Close takes the time's place when the pointer or the keyboard is on the card. */
+  .x.btn { position: absolute; right: 10px; top: 12px; height: 28px; width: 28px; min-width: 28px; opacity: 0; }
+  .card:is(:hover, :focus-within) .x { opacity: 1; }
+  .card:is(:hover, :focus-within) .when { visibility: hidden; }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .note { margin-top: 8px; font-size: 12px; color: var(--bad); }
+  #more { align-self: center; background: var(--card); box-shadow: var(--shadow); font-size: 12px; }
 </style>
-<div id="stack"></div>
+<div id="stack" class="room"></div>
 <script>
 const stack = document.getElementById('stack');
-// Claude Code's mark, drawn: a burst on its own colour.
-const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>';
+const X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+const UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 let view = { cards: [], more: 0 };
 const drafts = new Map(); // what you had typed on a card, kept when another arrives
 const opened = new Set();
 const notes = new Map();
+const replying = new Set(); // cards whose reply field is open
 
 function ago(at) {
   const s = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -64,6 +43,9 @@ function ago(at) {
   const m = Math.round(s / 60);
   return m < 60 ? `${m}m ago` : `${Math.round(m / 60)}h ago`;
 }
+
+/** Who and when, in one grey line; one that needs you says so. */
+function whenLine(c) { return `${c.kind === 'notes' ? 'Meeting notes' : c.kind === 'needs-you' ? 'Claude Code needs you' : 'Claude Code'}, ${ago(c.at)}`; }
 
 function fit() { requestAnimationFrame(() => window.cards.size(stack.offsetHeight)); }
 
@@ -77,7 +59,7 @@ function draw() {
   // Clear-all sits at the top, out of the way; the cards follow, oldest first, so the newest is nearest the character.
   if (view.more > 0 || view.cards.length > 1) {
     const more = document.createElement('button');
-    more.id = 'more';
+    more.id = 'more'; more.className = 'btn';
     more.textContent = view.more > 0 ? `${view.more} more · Clear all` : 'Clear all';
     more.addEventListener('click', () => window.cards.act(0, 'clear'));
     stack.append(more);
@@ -92,50 +74,41 @@ function draw() {
     el.setAttribute('aria-label', isNotes ? card.project : `Claude Code, ${card.project}`);
 
     const x = document.createElement('button');
-    x.className = 'x'; x.textContent = '×'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
+    x.className = 'btn icon x'; x.innerHTML = X; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
     x.addEventListener('click', () => leave(el, () => window.cards.act(card.id, 'dismiss')));
 
-    const top = document.createElement('div'); top.className = 'top';
-    const icon = document.createElement('div'); icon.className = 'icon'; icon.innerHTML = ICON;
-    const words = document.createElement('div'); words.className = 'words';
     const line1 = document.createElement('div'); line1.className = 'line1';
     const title = document.createElement('span'); title.className = 'title'; title.textContent = card.project;
-    const when = document.createElement('span'); when.className = 'when'; when.textContent = ago(card.at);
+    const when = document.createElement('span'); when.className = 'when'; when.textContent = whenLine(card);
     line1.append(title, when);
-    const sub = document.createElement('div'); sub.className = 'sub';
-    sub.textContent = isNotes ? 'FriedLiver · meeting notes' : card.kind === 'needs-you' ? 'Claude Code · needs you' : 'Claude Code · finished';
     const body = document.createElement('div'); body.className = 'body';
     body.textContent = opened.has(card.id) ? card.full : card.text;
     body.title = card.full.length > card.text.length ? 'Click to read more' : '';
     body.addEventListener('click', () => { if (opened.has(card.id)) opened.delete(card.id); else opened.add(card.id); draw(); });
-    words.append(line1, sub, body);
-    top.append(icon, words);
 
     const row = document.createElement('div'); row.className = 'row';
-    const show = document.createElement('button');
-    show.className = 'btn'; show.textContent = 'Show'; show.title = 'Bring its window forward';
+    const button = (cls, text) => Object.assign(document.createElement('button'), { className: `btn ${cls}`, textContent: text });
+    const show = button('go', 'Show'); show.title = 'Bring its window forward';
     show.addEventListener('click', () => window.cards.act(card.id, 'show'));
-    if (isNotes) {
-      // The notes are a file: the card opens it.
-      show.textContent = 'Open'; show.title = 'Open the notes'; show.classList.add('go');
-      const spacer = document.createElement('span'); spacer.style.flex = '1';
-      const later = document.createElement('button'); later.className = 'btn'; later.textContent = 'Later';
+    if (isNotes || card.kind === 'needs-you') {
+      // The notes are a file: the card opens it. Permission is given in Claude Code itself: the card takes you there.
+      if (isNotes) { show.textContent = 'Open'; show.title = 'Open the notes'; }
+      const later = button('', 'Later');
       later.addEventListener('click', () => leave(el, () => window.cards.act(card.id, 'dismiss')));
-      row.append(spacer, later, show);
-    } else if (card.kind === 'needs-you') {
-      // Permission is given in Claude Code itself: the card takes you there.
-      show.classList.add('go');
-      const spacer = document.createElement('span'); spacer.style.flex = '1';
-      const later = document.createElement('button'); later.className = 'btn'; later.textContent = 'Later';
-      later.addEventListener('click', () => leave(el, () => window.cards.act(card.id, 'dismiss')));
-      row.append(spacer, later, show);
+      row.append(show, later);
+    } else if (!replying.has(card.id) && !drafts.get(card.id)) {
+      show.className = 'btn soft';
+      const open = button('', 'Reply'); open.setAttribute('aria-label', `Reply to ${card.project}`);
+      open.addEventListener('click', () => { replying.add(card.id); window.cards.focus(); draw(); stack.querySelector(`.reply[data-id="${card.id}"]`).focus(); });
+      row.append(show, open);
     } else {
+      show.className = 'btn soft';
       const reply = document.createElement('input');
-      reply.className = 'reply'; reply.placeholder = `Reply to ${card.project}…`; reply.spellcheck = false; reply.dataset.id = card.id;
+      reply.className = 'field reply'; reply.placeholder = `Reply to ${card.project}…`; reply.spellcheck = false; reply.dataset.id = card.id;
       reply.setAttribute('aria-label', `Reply to ${card.project}`);
       reply.value = drafts.get(card.id) || '';
       const send = document.createElement('button');
-      send.className = 'send'; send.textContent = '↑'; send.title = 'Send'; send.setAttribute('aria-label', 'Send');
+      send.className = 'btn icon go'; send.innerHTML = UP; send.title = 'Send'; send.setAttribute('aria-label', 'Send');
       send.disabled = !reply.value.trim();
       const go = async () => {
         const text = reply.value;
@@ -150,13 +123,13 @@ function draw() {
       reply.addEventListener('input', () => { drafts.set(card.id, reply.value); send.disabled = !reply.value.trim(); });
       reply.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); }
-        if (e.key === 'Escape') { reply.blur(); }
+        if (e.key === 'Escape') { reply.blur(); if (!reply.value.trim()) { drafts.delete(card.id); replying.delete(card.id); draw(); } }
       });
       send.addEventListener('click', go);
       row.append(reply, send, show);
     }
 
-    el.append(x, top, row);
+    el.append(x, line1, body, row);
     if (notes.has(card.id)) { const n = document.createElement('div'); n.className = 'note'; n.setAttribute('role', 'alert'); n.textContent = notes.get(card.id); el.append(n); }
     stack.append(el);
   }
@@ -165,11 +138,11 @@ function draw() {
     if (again) { again.focus(); if (typeof caret === 'number') again.setSelectionRange(caret, caret); }
   }
   for (const id of [...drafts.keys()]) if (!view.cards.some((c) => c.id === id)) drafts.delete(id);
+  for (const id of [...replying]) if (!view.cards.some((c) => c.id === id)) replying.delete(id);
   fit();
 }
 
 window.cards.onCards((next) => { view = next; draw(); });
-window.cards.onTail((x) => stack.style.setProperty('--tail', `${Math.max(30, Math.min(360, x)) - 12}px`));
 window.cards.state().then((first) => { if (first) { view = first; draw(); } });
-setInterval(() => { for (const el of stack.querySelectorAll('.card')) { const c = view.cards.find((v) => String(v.id) === el.dataset.id); if (c) el.querySelector('.when').textContent = ago(c.at); } }, 20000);
+setInterval(() => { for (const el of stack.querySelectorAll('.card')) { const c = view.cards.find((v) => String(v.id) === el.dataset.id); if (c) el.querySelector('.when').textContent = whenLine(c); } }, 20000);
 </script>

@@ -1,21 +1,22 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Capture</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'">
+<link rel="stylesheet" href="look.css">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; -webkit-user-select: none; font: 13px system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; }
   #shot { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-user-drag: none; }
   /* The screen dims; the region dragged shows through at full light. */
   #box { position: absolute; display: none; outline: 1px solid #fff; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
   #dim { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
-  #hint { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); padding: 7px 12px; border-radius: 8px; background: rgba(20, 20, 20, .88); color: #fff; pointer-events: none; }
-  #size { position: absolute; display: none; padding: 2px 6px; border-radius: 4px; background: rgba(20, 20, 20, .88); color: #fff; font-size: 11px; pointer-events: none; }
+  #hint { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); padding: 8px 16px; border-radius: 18px; background: var(--bar); box-shadow: var(--shadow); pointer-events: none; }
+  #size { position: absolute; display: none; padding: 2px 6px; border-radius: 4px; background: var(--bar); font-size: 12px; line-height: 16px; pointer-events: none; }
 </style>
 <img id="shot" alt="">
 <div id="dim"></div>
 <div id="box"></div>
 <div id="size"></div>
-<div id="hint">Drag over what you want · Esc to cancel</div>
+<div id="hint">Drag over what you want, Esc to cancel</div>
 <script>
 const box = document.getElementById('box'), dim = document.getElementById('dim'), size = document.getElementById('size');
 let from = null, rect = null;

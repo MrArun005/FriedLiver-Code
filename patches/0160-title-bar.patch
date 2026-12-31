@@ -193,14 +193,14 @@ index 00000000..d9f684da
 +		this.element.style.display = n ? '' : 'none';
 +		this.countLabel.textContent = n === 1 ? localize('needsYou1', "1 needs you") : localize('needsYouN', "{0} need you", n);
 +		this.element.setAttribute('aria-label', n === 1
-+			? localize('needsYouAria1', "One agent needs you. Open the Agent Manager on Needs you.")
-+			: localize('needsYouAriaN', "{0} agents need you. Open the Agent Manager on Needs you.", n));
++			? localize('needsYouAria1', "One agent needs you. Open All tasks on Needs you.")
++			: localize('needsYouAriaN', "{0} agents need you. Open All tasks on Needs you.", n));
 +		this.updateTooltip();
 +	}
 +
 +	protected override getTooltip(): string | undefined {
 +		const n = this.count;
-+		return n === 1 ? localize('needsYouTip1', "1 agent needs you: open the Agent Manager") : localize('needsYouTipN', "{0} agents need you: open the Agent Manager", n);
++		return n === 1 ? localize('needsYouTip1', "1 agent needs you: open All tasks") : localize('needsYouTipN', "{0} agents need you: open All tasks", n);
 +	}
 +}
 diff --git a/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/browser/parts/titlebar/titlebarPart.ts

@@ -1,19 +1,10 @@
-import { memo, Fragment } from 'react';
+// All tasks: every chat as one plain row under where it stands (Needs you, Working, Problem, Done), with what it is
+// doing or did. The rest of a task is in its "…" menu and in the details that open under its row. The same window holds
+// New task, Needs you (inbox.tsx) and Images (gallery.tsx).
 import { createRoot } from 'react-dom/client';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { agentFace, age, fileConflicts, type AppState, type ChatStatus, type ChatView } from '../shared/model';
 import {
-  agentFace,
-  age,
-  decisions,
-  fileConflicts,
-  lastReply,
-  type AgentKey,
-  type AppState,
-  type ChatView,
-  type ChatStatus,
-} from '../shared/model';
-import {
-  STATUS_TITLES,
   agentName,
   ago,
   cardModel,
@@ -22,1116 +13,596 @@ import {
   conflictText,
   counts,
   defaultDir,
-  excerpt,
-  fanoutGroups,
-  foldSubs,
   filterChats,
   filterClaudeSessions,
-  keepPlan,
+  foldSubs,
   openChats,
-  withoutLinkedChats,
-  subagents,
   sortChats,
-  statusOf,
+  subagents,
   turnsOf,
   turnsText,
-  type Badge,
+  withoutLinkedChats,
   type CardLine,
   type CardModel,
-  type FanoutGroup,
-  type Progress,
   type Sort,
   type SortKey,
-  type Subagent,
+  linkedRows,
 } from '../shared/view';
-import type { ClaudeSession, TaskChoices } from '../shared/messages';
-import { Avatar, BrandMark, Button, Count, FilterPill, IconButton, MenuItem, MenuSep, Pill, Row as UiRow } from './ui';
-import { APPROVAL_HINTS, APPROVAL_LEVELS, APPROVAL_NAMES, formatTokens, reportedMode, totalSaved, usageTotalLines, usageTotals, type AgentDefaults, type ApprovalLevel } from '../shared/session';
-import { DOT_LABEL, Dot, Glyph, Icon, Kbd, LiveState, Popover, SignInMark, isTyping, radioKeys, scrollBehavior, send, useHost, useNow, usePersisted, useRoster, useSettledOrder } from './common';
-import { AskMenu, HandoffMenu, HandoffTargets, PipeMenu, PipeTargets } from './connect';
-import { AutoBadge, ModeBadge, TaskOptions, decisionId } from './controls';
-import { ApprovalCard } from './approval';
+import type { ClaudeSession } from '../shared/messages';
+import { formatTokens, reportedMode, totalSaved, usageTotalLines, usageTotals, type ApprovalLevel } from '../shared/session';
 import { approvalOf, type Approvable } from '../shared/approval';
-import { AgentMap } from './map';
-import { Gallery } from './gallery';
-import { Inbox } from './inbox';
-import { inbox } from '../shared/inbox';
-import { preselectAgents } from '../shared/accounts';
 import type { ImageStoreInfo, OutsideImages } from '../shared/gallery';
-import { chatName, chatTip } from '../shared/names';
+import { inbox } from '../shared/inbox';
+import { chatTip } from '../shared/names';
+import { DOT_LABEL, Dot, LiveState, Popover, isTyping, scrollBehavior, send, useHost, useNow, usePersisted, useSettledOrder } from './common';
+import { ApprovalCard } from './approval';
+import { Compare, ofGroup } from './compare';
+import { AskMenu, HandoffMenu, HandoffTargets, PipeMenu, PipeTargets } from './connect';
+import { decisionId } from './controls';
+import { Gallery } from './gallery';
+import { Linked, Subagents } from './helpers';
+import { Inbox } from './inbox';
+import { useComposer } from './newTask';
+import { HeadSearch, PageHead, PageTabs, focusSearch } from './page';
+import { Button, Icon, IconButton, MenuItem, MenuSep, MenuTitle } from './ui';
 
-type View = 'board' | 'list' | 'map' | 'images' | 'inbox';
-const VIEWS: { id: View; title: string; icon: 'tasks' | 'list' | 'map' | 'grid' | 'inbox' }[] = [
-  { id: 'board', title: 'Board', icon: 'tasks' },
-  { id: 'list', title: 'List', icon: 'list' },
-  { id: 'map', title: 'Map', icon: 'map' },
-  { id: 'images', title: 'Images', icon: 'grid' },
-  { id: 'inbox', title: 'Inbox', icon: 'inbox' },
+type View = 'list' | 'images' | 'inbox';
+
+/** Needs you, Working and Done always say something; Problem and Not started only when a task is in them. */
+const GROUPS: { id: ChatStatus; title: string }[] = [
+  { id: 'needs-you', title: 'Needs you' },
+  { id: 'working', title: 'Working' },
+  { id: 'error', title: 'Problem' },
+  { id: 'idle', title: 'Not started' },
+  { id: 'done', title: 'Done' },
 ];
 
-/** Problem and Idle show only when a chat is in them. */
-const COLUMNS: { id: ChatStatus; empty?: string }[] = [
-  { id: 'needs-you', empty: 'Nothing waits for you.' },
-  { id: 'working', empty: 'No agent is working.' },
-  { id: 'error' },
-  { id: 'idle' },
-  { id: 'done', empty: 'Finished tasks land here.' },
+const SORTS: { key: SortKey; title: string }[] = [
+  { key: 'activity', title: 'Latest activity' },
+  { key: 'age', title: 'When it started' },
+  { key: 'task', title: 'Name' },
+  { key: 'agent', title: 'Agent' },
+  { key: 'files', title: 'Files changed' },
 ];
 
 const open = (chatId: string) => send({ type: 'openChat', chatId });
-/** Opens the chat that launched a subagent, scrolled to its tool call. */
-const openSub = (chatId: string, item: string) => send({ type: 'openChat', chatId, item });
-const SUB_DOT = { working: 'working', done: 'done', failed: 'error', quiet: 'idle' } as const;
-const SUB_LABEL = { working: 'Working', done: 'Done', failed: 'Failed', quiet: 'Quiet' } as const;
-const toolCount = (n: number) => (n ? `${n} tool${n === 1 ? '' : 's'}` : '');
-
-/** A chat's subagents, as small cards under its own: not chats, so no composer and nothing to save. */
-function Subagents({ chat }: { chat: ChatView }) {
-  return <SubCards label={`Subagents of ${chat.title}`} subs={subagents(chat)} onOpen={(id) => openSub(chat.id, id)} />;
-}
-
-/** `onOpen` (optional): a FriedLiver chat's subagent opens its card in the chat; an outside session's has nowhere to go but resuming that session, so it is just shown. */
-function SubCards({ label, subs, onOpen }: { label: string; subs: Subagent[]; onOpen?(id: string): void }) {
-  const [open, setOpen] = useState(false);
-  if (!subs.length) return null;
-  // Running and failed ones show; the done ones fold into one row until opened.
-  const { live, done } = foldSubs(subs);
-  return (
-    <ul className="sub-cards" aria-label={label}>
-      {(open ? [...live, ...done] : live).map((s) => (
-        <li key={s.id}>
-          <UiRow
-            className={onOpen ? 'sub-card' : 'sub-card static'}
-            title={onOpen ? s.title : [s.title, s.note, s.about, s.last && `Last step: ${s.last}`].filter(Boolean).join('\n')}
-            meta={[SUB_LABEL[s.state], toolCount(s.tools)].filter(Boolean).join(' · ')}
-            onPress={onOpen && (() => onOpen(s.id))}
-          >
-            <Dot state={SUB_DOT[s.state]} /> {s.title}
-          </UiRow>
-        </li>
-      ))}
-      {done.length > 0 && (
-        <li>
-          <SubFold n={done.length} open={open} onToggle={() => setOpen(!open)} />
-        </li>
-      )}
-    </ul>
-  );
-}
-
-/** "34 done · show": the folded done subagents of one chat or session. */
-function SubFold({ n, open, onToggle }: { n: number; open: boolean; onToggle(): void }) {
-  return (
-    <UiRow className="sub-card sub-fold" expanded={open} label={`${n} done subagent${n === 1 ? '' : 's'}: ${open ? 'hide' : 'show'}`} onPress={onToggle}>
-      {n} done · {open ? 'hide' : 'show'}
-    </UiRow>
-  );
-}
-
-/** A chat's or session's subagents as rows under its own in the list, the done ones folded the same way. */
-function SubRows({ subs, onOpen, parent }: { subs: Subagent[]; onOpen?(id: string): void; parent: string }) {
-  const [open, setOpen] = useState(false);
-  const { live, done } = foldSubs(subs);
-  return (
-    <>
-      {(open ? [...live, ...done] : live).map((sub) => (
-        <tr
-          key={sub.id}
-          className={`sub-row${onOpen ? '' : ' static'}`}
-          data-status={SUB_DOT[sub.state]}
-          onClick={onOpen && ((e) => !(e.target as HTMLElement).closest('button') && onOpen(sub.id))}
-        >
-          <td className="c-status">
-            <span className="cell-status" title={sub.note}>
-              <Dot state={SUB_DOT[sub.state]} /> {SUB_LABEL[sub.state]}
-            </span>
-          </td>
-          <td className="c-agent">
-            <span className="hint">subagent</span>
-          </td>
-          <td className="c-task">
-            <div className="cell-title">
-              <span className="cell-title-text" title={[sub.title, sub.about, sub.last && `Last step: ${sub.last}`].filter(Boolean).join('\n')}>
-                ↳ {sub.title}
-              </span>
-            </div>
-          </td>
-          <td className="c-activity num" />
-          <td className="c-files num">{toolCount(sub.tools)}</td>
-          <td className="c-age num" />
-          <td className="c-act">
-            {onOpen && (
-              <IconButton icon="open" label={`Show ${sub.title} in ${parent}`} muted size="sm" title="Show in chat" onClick={() => onOpen(sub.id)} />
-            )}
-          </td>
-        </tr>
-      ))}
-      {done.length > 0 && (
-        <tr className="sub-row sub-fold-row">
-          <td className="c-status" />
-          <td className="c-agent" />
-          <td className="c-task">
-            <Button variant="link" className="sub-fold" aria-expanded={open} aria-label={`${done.length} done subagent${done.length === 1 ? '' : 's'} of ${parent}: ${open ? 'hide' : 'show'}`} onClick={() => setOpen(!open)}>
-              ↳ {done.length} done · {open ? 'hide' : 'show'}
-            </Button>
-          </td>
-          <td className="c-activity num" />
-          <td className="c-files num" />
-          <td className="c-age num" />
-          <td className="c-act" />
-        </tr>
-      )}
-    </>
-  );
-}
-
-
 const openClaude = (sessionId: string) => send({ type: 'openClaudeSession', sessionId });
-const OUTSIDE_TIP = 'Started outside FriedLiver (the claude CLI or the Claude Code extension). FriedLiver only reads it until you open it here.';
-const openTip = (col: 'working' | 'done') =>
-  col === 'working' ? 'Continue it in a FriedLiver chat. It is still running elsewhere: stop it there first, or the two will interleave.' : 'Continue it in a FriedLiver chat';
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const MORE = 'fl-btn fl-btn--quiet fl-btn--icon';
 
-/** A Claude Code session from outside FriedLiver: read-only, with its subagents under it. */
-function ClaudeCard({ session: s, now }: { session: ClaudeSession; now: number }) {
-  const col = claudeColumn(s, now);
-  return (
-    <>
-      <article className="fl-card task-card cc-card" data-status={col} aria-label={`Claude Code session: ${s.title}. ${DOT_LABEL[col]}`}>
-        <div className="card-top">
-          <Glyph agent="claude" />
-          <span className="fl-pill" data-tone="muted" title={OUTSIDE_TIP}>
-            {s.project ? `Claude Code · ${s.project}` : 'Claude Code'}
-          </span>
-          <span className="sep">·</span>
-          <span title="Last activity">{ago(s.lastActivity, now)}</span>
-        </div>
-        <h3 className="card-title">
-          <Button variant="text" title={s.title} onClick={() => openClaude(s.id)}>
-            {s.title}
-          </Button>
-        </h3>
-        <div className="card-state">
-          <Dot state={col} />
-          <span className="card-state-text">{col === 'working' ? 'Working outside FriedLiver' : 'Started outside FriedLiver'}</span>
-        </div>
-        <div className="card-meta">
-          <span className="meta-item">{plural(s.messages, 'message')}</span>
-        </div>
-        <div className="card-actions">
-          <span className="spacer" />
-          <Button size="sm" icon="open" title={s.chatId ? 'Open the FriedLiver chat that continues it' : openTip(col)} onClick={() => openClaude(s.id)}>
-            Open in FriedLiver
-          </Button>
-        </div>
-      </article>
-      <SubCards label={`Subagents of ${s.title}`} subs={claudeSubagents(s, now)} />
-    </>
-  );
-}
-
-/** The same sessions as a row and its subagents' rows, for the List. */
-function ClaudeRows({ session: s, now }: { session: ClaudeSession; now: number }) {
-  const col = claudeColumn(s, now);
-  return (
-    <>
-      <tr data-status={col} className="cc-row" onClick={(e) => !(e.target as HTMLElement).closest('button') && openClaude(s.id)}>
-        <td className="c-status">
-          <span className="cell-status">
-            <Dot state={col} /> {DOT_LABEL[col]}
-          </span>
-        </td>
-        <td className="c-agent">
-          <span className="fl-pill" data-tone="muted" title={OUTSIDE_TIP}>
-            {s.project ? `Claude Code · ${s.project}` : 'Claude Code'}
-          </span>
-        </td>
-        <td className="c-task">
-          <div className="cell-title">
-            <span className="cell-title-text" title={s.title}>
-              {s.title}
-            </span>
-          </div>
-        </td>
-        <td className="c-activity num">{ago(s.lastActivity, now)}</td>
-        <td className="c-files num">{plural(s.messages, 'message')}</td>
-        <td className="c-age num" />
-        <td className="c-act">
-          <IconButton icon="open" label={`Open ${s.title} in FriedLiver`} muted size="sm" title={openTip(col)} onClick={() => openClaude(s.id)} />
-        </td>
-      </tr>
-      <SubRows subs={claudeSubagents(s, now)} parent={s.title} />
-    </>
-  );
-}
-
-/** The Agent Manager: every chat as a task, by where it stands, in a list, or on a map of how they connect. */
-function Manager() {
-  const [defaults, setDefaults] = useState<Partial<Record<AgentKey, AgentDefaults>>>({});
+function Tasks() {
   const [startLevel, setStartLevel] = useState<ApprovalLevel>('ask');
   const [claude, setClaude] = useState<ClaudeSession[]>([]);
   const [outsideImages, setOutsideImages] = useState<OutsideImages[]>([]);
   const [imageStore, setImageStore] = useState<ImageStoreInfo>();
+  const composer = useComposer(startLevel);
   const { state } = useHost((m) => {
+    composer.on(m);
     if (m.type === 'claudeImages') setOutsideImages(m.sessions);
     if (m.type === 'imageStore') setImageStore(m.store);
-    if (m.type === 'snapshot' && m.defaults) setDefaults(m.defaults);
-    if (m.type === 'defaults') setDefaults(m.defaults);
     if ((m.type === 'snapshot' || m.type === 'defaults') && m.start) setStartLevel(m.start);
     if (m.type === 'claudeSessions') setClaude(m.sessions);
     if (m.type === 'showInbox') setView('inbox');
+    if (m.type === 'showImages') setView('images');
   });
   const now = useNow(15_000);
-  const [view, setView] = usePersisted<View>('view', 'board');
-  const [sort, setSort] = usePersisted<Sort>('sort', { key: 'status', dir: 'asc' });
+  // A board or a map kept from before is the list now.
+  const [saved, setSaved] = usePersisted<string>('view', 'list');
+  const view: View = saved === 'images' || saved === 'inbox' ? saved : 'list';
+  const setView = (next: View) => {
+    composer.setOpen(false);
+    setSaved(next);
+  };
+  const [savedSort, setSort] = usePersisted<Sort>('sort', {
+    key: 'activity',
+    dir: 'asc',
+  });
+  const sort: Sort = savedSort.key === 'status' ? { key: 'activity', dir: 'asc' } : savedSort;
   const [query, setQuery] = useState('');
-  const [focusId, setFocusId] = useState<string>();
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const search = useRef<HTMLInputElement>(null);
+  const [archive, setArchive] = useState(false);
+  const [comparing, setComparing] = useState<string>();
 
-  // A chat that only resumed an outside session shows in that session's card, not as an idle card of its own.
+  // A chat that only resumed an outside session shows as that session, not as an idle task of its own.
   const own = useMemo(() => withoutLinkedChats(state.chats, claude), [state, claude]);
   const shown = useMemo(() => filterChats(openChats(own), query), [own, query]);
-  const outside = useMemo(() => filterClaudeSessions(claude.filter((s) => !s.archived), query), [claude, query]);
+  const outside = useMemo(
+    () =>
+      filterClaudeSessions(
+        claude.filter((s) => !s.archived),
+        query,
+      ),
+    [claude, query],
+  );
   const oldOutside = useMemo(() => claude.filter((s) => s.archived), [claude]);
-  const shownState = useMemo<AppState>(() => ({ ...state, chats: own.filter((c) => c.archived || shown.includes(c)) }), [state, own, shown]);
-  const waiting = useMemo(() => decisions({ chats: openChats(state.chats) }), [state]);
-  const inboxCount = useMemo(() => inbox(state).entries.length, [state]);
-  // Esc leaves the Inbox for the view you came from.
-  const cameFrom = useRef<View>('board');
-  if (view !== 'inbox') cameFrom.current = view;
-  const tally = { ...counts({ ...state, chats: own }) };
-  const saved = totalSaved(own);
+  const waiting = useMemo(() => inbox(state).entries.length, [state]);
+  const archived = counts({ ...state, chats: own }).archived + oldOutside.length;
+  const tokens = totalSaved(own);
   const used = useMemo(() => usageTotals(own, now), [own, now]);
-  tally.archived += oldOutside.length;
+  const empty = !query && !shown.length && !outside.length;
+  // Nothing here yet: the page is the box a task starts from.
+  const composing = view === 'list' && (composer.open || empty);
+  // Esc leaves Needs you for the page you came from.
+  const cameFrom = useRef<View>('list');
+  if (view !== 'inbox') cameFrom.current = view;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      // The Inbox has its own keys (inbox.tsx): its digits pick answers, not views.
-      if (view === 'inbox' || t?.closest('.fl-menu') || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isTyping(t)) {
-        if (e.key === 'Escape' && t === search.current) {
-          setQuery('');
-          search.current?.blur();
-        }
-        return;
-      }
-      const onNav = !t || t === document.body || t.hasAttribute('data-nav');
+      // Needs you has its own keys (inbox.tsx): its digits pick answers, not pages.
+      if (view === 'inbox' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.fl-menu, [role="dialog"]')) return;
+      if (e.key === 'Escape' && composer.open) return composer.setOpen(false);
+      if (isTyping(t)) return;
+      const onRow = !t || t === document.body || t.hasAttribute('data-nav');
       if (e.key === '/') {
         e.preventDefault();
-        search.current?.focus();
-      } else if (e.key >= '1' && e.key <= String(VIEWS.length)) {
-        setView(VIEWS[Number(e.key) - 1].id);
-      } else if (view === 'images' || document.querySelector('.gallery-overlay')) {
-        // The gallery has its own keys.
-      } else if (e.key === 'j' || (onNav && e.key === 'ArrowDown')) {
+        focusSearch();
+      } else if (e.key === '1') setView('list');
+      else if (e.key === '2') setView('inbox');
+      else if (e.key === '3') setView('images');
+      else if (view === 'images' || composing) return;
+      else if (e.key === 'j' || (onRow && e.key === 'ArrowDown')) {
         e.preventDefault();
         move(1);
-      } else if (e.key === 'k' || (onNav && e.key === 'ArrowUp')) {
+      } else if (e.key === 'k' || (onRow && e.key === 'ArrowUp')) {
         e.preventDefault();
         move(-1);
-      } else if (onNav && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-        e.preventDefault();
-        moveColumn(e.key === 'ArrowRight' ? 1 : -1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-
-  const focusEl = (el: HTMLElement | undefined) => {
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: 'nearest' });
-  };
-  const holds = (el: HTMLElement) => el === document.activeElement || el.contains(document.activeElement);
   const move = (delta: number) => {
-    const all = [...document.querySelectorAll<HTMLElement>('#view [data-nav]')];
-    const at = all.findIndex(holds);
-    focusEl(all[at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + delta))]);
-  };
-  const moveColumn = (delta: number) => {
-    const cols = [...document.querySelectorAll<HTMLElement>('#view [data-column]')].map((c) => [...c.querySelectorAll<HTMLElement>('[data-nav]')]);
-    const ci = cols.findIndex((c) => c.some(holds));
-    if (ci < 0) return move(0);
-    const row = cols[ci].findIndex(holds);
-    for (let c = ci + delta; c >= 0 && c < cols.length; c += delta) {
-      if (cols[c].length) return focusEl(cols[c][Math.min(row, cols[c].length - 1)]);
-    }
+    const all = [...document.querySelectorAll<HTMLElement>('[data-nav]')];
+    const at = all.findIndex((el) => el.contains(document.activeElement));
+    const el = all[at < 0 ? 0 : Math.max(0, Math.min(all.length - 1, at + delta))];
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: 'nearest' });
   };
 
-  const nav = { focusId, onFocus: setFocusId };
+  const tabs = (at: 'tasks' | 'images') => (
+    <PageTabs
+      at={at}
+      onPage={(id) => {
+        // Agents is a window of its own; this one is back on its list when you return to it.
+        setView(id === 'images' ? 'images' : 'list');
+        return id !== 'agents';
+      }}
+    />
+  );
+  if (view === 'images') return <Gallery state={state} outside={outsideImages} now={now} store={imageStore} tabs={tabs('images')} />;
+  if (view === 'inbox') return <Inbox state={state} now={now} onClose={() => setView(cameFrom.current)} />;
   return (
     <LiveState.Provider value={state}>
-      <main className="manager">
-        <header className="mgr-head">
-          <div className="mgr-title">
-            <h1>Agent Manager</h1>
-            <div className="mgr-counts" aria-label="Tasks by status">
-              <span className="count-item">
-                <Dot state="needs-you" /> {tally.needsYou} need{tally.needsYou === 1 ? 's' : ''} you
-              </span>
-              <span className="count-item">
-                <Dot state="working" still={tally.working === 0} /> {tally.working} working
-              </span>
-              {tally.problem > 0 && (
-                <span className="count-item">
-                  <Dot state="error" /> {tally.problem} problem{tally.problem === 1 ? '' : 's'}
-                </span>
-              )}
-              <span className="count-item">
-                <Dot state="done" /> {tally.done} done
-              </span>
-              {saved > 0 && (
-                <span
-                  className="count-item"
-                  title="Estimated tokens FriedLiver's compact answers saved across these chats: index reads and diffs instead of whole files, page text instead of page dumps, smaller screenshots, compacted command output and hand-offs."
-                >
-                  <Icon name="bolt" /> ~{formatTokens(saved)} tokens saved
-                </span>
-              )}
-              {used.window.turns > 0 && (
-                <span className="count-item" title={usageTotalLines(used)}>
-                  <Icon name="gauge" /> {formatTokens(used.today.total)} tokens today
-                </span>
-              )}
-              {tally.archived > 0 && (
-                <Button
-                  variant="link"
-                  icon="history"
-                  className="count-item"
-                  onClick={() => {
-                    setHistoryOpen(true);
-                    requestAnimationFrame(() => document.getElementById('history')?.scrollIntoView({ block: 'start', behavior: scrollBehavior() }));
-                  }}
-                >
-                  {tally.archived} archived
-                </Button>
-              )}
-            </div>
-          </div>
-          <span className="spacer" />
-          {view === 'inbox' ? null : waiting.length > 0 ? (
-            <FilterPill size="md" tone="waiting" className="mgr-waiting" onPress={() => setView('inbox')} title="Open the Inbox (5)">
-              {waiting.length} decision{waiting.length === 1 ? '' : 's'} waiting
-            </FilterPill>
-          ) : (
-            <Pill size="md" tone="muted" icon="check">
-              Nothing waiting
-            </Pill>
+      <main className="page">
+        <PageHead tabs={tabs('tasks')} onBack={composer.open && !empty ? () => composer.setOpen(false) : undefined}>
+          {!composing && <HeadSearch value={query} onInput={setQuery} label="Search tasks" />}
+          <Popover label="All tasks: more" title="More" align="end" buttonClass={MORE} trigger={<Icon name="more" />}>
+            {(close) => (
+              <>
+                <MenuItem label="Needs you" end={waiting || undefined} kbd="2" onSelect={() => (close(false), setView('inbox'))} />
+                {archived > 0 && (
+                  <MenuItem
+                    label="Archived"
+                    end={archived}
+                    onSelect={() => {
+                      close(false);
+                      setArchive(true);
+                      requestAnimationFrame(() =>
+                        document.getElementById('archived')?.scrollIntoView({
+                          block: 'start',
+                          behavior: scrollBehavior(),
+                        }),
+                      );
+                    }}
+                  />
+                )}
+                <MenuSep />
+                <MenuTitle>Order</MenuTitle>
+                {SORTS.map((s) => (
+                  <MenuItem
+                    key={s.key}
+                    label={s.title}
+                    checked={sort.key === s.key}
+                    title={sort.key === s.key ? 'Turn the order around' : undefined}
+                    onSelect={() => (
+                      close(),
+                      setSort(
+                        sort.key === s.key
+                          ? {
+                              key: s.key,
+                              dir: sort.dir === 'asc' ? 'desc' : 'asc',
+                            }
+                          : { key: s.key, dir: defaultDir(s.key) },
+                      )
+                    )}
+                  />
+                ))}
+                {(tokens > 0 || used.window.turns > 0) && <MenuSep />}
+                {used.window.turns > 0 && (
+                  <p className="menu-fact" title={usageTotalLines(used)}>
+                    {formatTokens(used.today.total)} tokens today
+                  </p>
+                )}
+                {tokens > 0 && (
+                  <p
+                    className="menu-fact"
+                    title="Estimated tokens FriedLiver's compact answers saved across these chats: index reads and diffs instead of whole files, page text instead of page dumps, smaller screenshots, compacted command output and hand-offs."
+                  >
+                    About {formatTokens(tokens)} tokens saved
+                  </p>
+                )}
+              </>
+            )}
+          </Popover>
+          {!composing && (
+            <Button variant="primary" size="lg" onClick={() => composer.setOpen(true)}>
+              New task
+            </Button>
           )}
-          {view !== 'inbox' && (
-            <label className="search">
-              <Icon name="search" />
-              <input
-                ref={search}
-                type="search"
-                value={query}
-                placeholder={view === 'images' ? 'Search images, chats, agents' : 'Search tasks, agents, branches'}
-                aria-label={view === 'images' ? 'Search images' : 'Search tasks'}
-                onInput={(e) => setQuery(e.currentTarget.value)}
-              />
-              {!query && <Kbd>/</Kbd>}
-            </label>
-          )}
-          <div className="fl-seg seg views" role="tablist" aria-label="View">
-            {VIEWS.map((v, i) => (
-              <button
-                key={v.id}
-                role="tab"
-                className="fl-seg__item seg-item"
-                aria-selected={view === v.id}
-                aria-controls="view"
-                tabIndex={view === v.id ? 0 : -1}
-                title={`${v.title} (${i + 1})`}
-                onClick={() => setView(v.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                    e.preventDefault();
-                    const n = (i + (e.key === 'ArrowRight' ? 1 : VIEWS.length - 1)) % VIEWS.length;
-                    setView(VIEWS[n].id);
-                    (e.currentTarget.parentElement?.children[n] as HTMLElement | undefined)?.focus();
-                  }
-                }}
-              >
-                <Icon name={v.icon} /> {v.title}
-                {v.id === 'inbox' && inboxCount > 0 && <span className="seg-count"> · {inboxCount}</span>}
-              </button>
-            ))}
-          </div>
-        </header>
-
-        {view !== 'images' && view !== 'inbox' && <NewTask defaults={defaults} start={startLevel} />}
-
-        <div id="view" className="mgr-view" data-view={view} role="tabpanel" aria-label={VIEWS.find((v) => v.id === view)?.title}>
-          {view === 'images' && <Gallery state={state} outside={outsideImages} now={now} query={query} store={imageStore} />}
-          {view === 'inbox' && <Inbox state={state} now={now} onClose={() => setView(cameFrom.current)} />}
-          {view !== 'images' && view !== 'inbox' && query && shown.length === 0 && outside.length === 0 && <div className="empty-view">No task matches “{query}”.</div>}
-          {view !== 'images' && view !== 'inbox' && !query && shown.length === 0 && outside.length === 0 && (
-            <div className="empty-view">
-              <BrandMark size={40} className="empty-mark" />
-              <h2>{tally.archived ? 'No open tasks' : 'No tasks yet'}</h2>
-              <p className="hint">Describe a task above, pick one or more agents, press ↩.</p>
+        </PageHead>
+        <div className="page-body">
+          {composing && composer.page}
+          {!composing && (
+            <div className="page-col">
+              {query && !shown.length && !outside.length && <p className="page-empty">No task matches “{query}”.</p>}
+              <List state={state} chats={shown} outside={outside} now={now} sort={sort} onDecide={() => setView('inbox')} onCompare={setComparing} />
             </div>
           )}
-          {view === 'board' && <Board state={state} chats={shown} outside={outside} now={now} {...nav} />}
-          {view === 'list' && <List state={state} chats={shown} outside={outside} now={now} sort={sort} setSort={setSort} {...nav} />}
-          {view === 'map' && <AgentMap state={shownState} outside={outside} now={now} {...nav} />}
+          {archived > 0 && !composer.open && <Archived chats={own.filter((c) => c.archived)} outside={oldOutside} now={now} open={archive} setOpen={setArchive} />}
         </div>
-
-        {view !== 'images' && view !== 'inbox' && <History chats={own.filter((c) => c.archived)} outside={oldOutside} now={now} open={historyOpen} setOpen={setHistoryOpen} />}
+        {comparing && <Compare chats={state.chats} id={comparing} now={now} onClose={() => setComparing(undefined)} />}
       </main>
     </LiveState.Provider>
   );
 }
 
-function NewTask({ defaults, start: startLevel }: { defaults: Partial<Record<AgentKey, AgentDefaults>>; start: ApprovalLevel }) {
-  const roster = useRoster();
-  const shown = roster.agents;
-  const [saved, setSaved] = usePersisted<AgentKey[]>('agents', ['claude']);
-  // Until you pick, the choice leaves out agents the Accounts page found not installed (and hidden ones);
-  // an agent you pick yourself stays picked whatever its status.
-  const [touched, setTouched] = useState(false);
-  const kept = saved.filter((a) => shown.includes(a));
-  const agents: AgentKey[] = touched && kept.length ? kept : preselectAgents(roster, saved);
-  const setAgents = (next: AgentKey[]) => {
-    setTouched(true);
-    setSaved(next);
-  };
-  const [worktree, setWorktree] = useState<boolean | null>(null);
-  const [prompt, setPrompt] = useState('');
-  // Model and effort per agent, and how much the task may do without asking; Full auto is confirmed by the editor.
-  const [choices, setChoices] = useState<TaskChoices>({});
-  const [chosen, setApproval] = useState<ApprovalLevel>();
-  const approval = chosen ?? startLevel;
-  const several = agents.length > 1;
-  // On by default when several agents take the same task, so they can't clash.
-  const own = worktree ?? several;
-  const toggle = (a: AgentKey) => {
-    const next = agents.includes(a) ? agents.filter((x) => x !== a) : shown.filter((x) => x === a || agents.includes(x));
-    if (next.length) setAgents(next);
-  };
-  const start = () => {
-    const text = prompt.trim();
-    if (!text) return;
-    const picked = Object.fromEntries(Object.entries(choices).filter(([a]) => agents.includes(a as AgentKey))) as TaskChoices;
-    const extras = { ...(Object.keys(picked).length ? { choices: picked } : {}), ...(chosen ? { approval: chosen } : {}) };
-    send(several ? { type: 'fanout', agents, prompt: text, worktree: own, ...extras } : { type: 'createTask', agent: agents[0], prompt: text, worktree: own, ...extras });
-    setPrompt('');
-    setWorktree(null);
-    setApproval(undefined);
-  };
-  return (
-    <section className="new-task" aria-label="New task">
-      <textarea
-        value={prompt}
-        rows={prompt.includes('\n') ? 3 : 1}
-        placeholder={several ? `Describe a task for ${agents.length} agents to compare…` : 'Describe a task for an agent…'}
-        aria-label="Task description"
-        onInput={(e) => setPrompt(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          // Enter starts it, as in a chat; Shift+Enter adds a line.
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            start();
-          }
-        }}
-      />
-      <div className="new-bar">
-        <div className="agent-pick" role="group" aria-label="Agents">
-          {shown.map((a) => (
-            <button key={a} type="button" className="agent-option" aria-pressed={agents.includes(a)} onClick={() => toggle(a)}>
-              <Glyph agent={a} size="sm" /> {agentFace(a).name}
-              <SignInMark agent={a} />
-            </button>
-          ))}
-          <Button size="sm" variant="quiet" icon="plus" onClick={() => send({ type: 'addAgent' })} title="Agents & Accounts: add any ACP agent">
-            Add an agent…
-          </Button>
-        </div>
-        {several && <span className="hint">same task, {agents.length} agents</span>}
-        <TaskOptions agents={agents} defaults={defaults} choices={choices} onChange={(agent, key, value) => setChoices((c) => ({ ...c, [agent]: { ...c[agent], [key]: value } }))} />
-        <span className="spacer" />
-        <div className="fl-seg seg approval-seg" role="radiogroup" aria-label="Without asking" onKeyDown={radioKeys}>
-          {APPROVAL_LEVELS.map((l) => (
-            <button
-              key={l}
-              type="button"
-              role="radio"
-              className="fl-seg__item seg-item"
-              data-level={l}
-              aria-checked={approval === l}
-              tabIndex={approval === l ? 0 : -1}
-              title={`${APPROVAL_NAMES[l]}: ${APPROVAL_HINTS[l]}${l === 'full' ? '. Asks once to confirm.' : ''}`}
-              onClick={() => setApproval(l)}
-            >
-              {l === 'full' && <Icon name="bolt" />}
-              {APPROVAL_NAMES[l]}
-            </button>
-          ))}
-        </div>
-        <span className="new-go">
-          <label className="check" title="A separate git checkout on its own branch, so agents can't clash">
-            <input type="checkbox" checked={own} onChange={(e) => setWorktree(e.currentTarget.checked)} /> Own worktree
-          </label>
-          <Button variant="primary" kbd="⏎" disabled={!prompt.trim()} onClick={start}>
-            Start
-          </Button>
-        </span>
-      </div>
-    </section>
-  );
-}
-
-interface NavProps {
-  focusId?: string;
-  onFocus(id: string): void;
-}
-
 /** `chats` are the ones the search shows; `state` is everything, for links and shared files. */
-function Board({ state, chats, outside, now, focusId, onFocus }: { state: AppState; chats: ChatView[]; outside: ClaudeSession[]; now: number } & NavProps) {
-  const sorted = useSettledOrder(sortChats(chats, { key: 'activity', dir: 'asc' }), 'activity');
-  if (!chats.length && !outside.length) return null;
-  const groups = fanoutGroups(state).filter((g) => g.chats.some((c) => chats.includes(c)));
-  const conflicts = fileConflicts(state);
-  const models = new Map(chats.map((c) => [c.id, cardModel(state, c, now, conflicts)]));
-  const columns = COLUMNS.map((col) => ({
-    ...col,
-    cards: sorted.filter((c) => models.get(c.id)!.status === col.id),
-    outside: outside.filter((s) => claudeColumn(s, now) === col.id),
-  })).filter((col) => col.empty || col.cards.length > 0);
-  const first = chats.some((c) => c.id === focusId) ? focusId : columns.find((c) => c.cards.length)?.cards[0].id;
-  return (
-    <>
-      {groups.map((g) => (
-        <Compare key={g.id} group={g} now={now} />
-      ))}
-      <div className="columns" style={{ '--cols': columns.length }}>
-        {columns.map((col) => (
-          <section key={col.id} className="column" data-column={col.id} aria-label={STATUS_TITLES[col.id]}>
-            <h2 className="col-head">
-              <Dot state={col.id} still={col.cards.length === 0} />
-              {STATUS_TITLES[col.id]}
-              <Count n={col.cards.length + col.outside.length} loud={col.id === 'needs-you' && col.cards.length + col.outside.length > 0} />
-              {col.id === 'needs-you' && <span className="col-sub">{needsSummary(col.cards.map((c) => models.get(c.id)!))}</span>}
-            </h2>
-            {col.cards.length + col.outside.length === 0 && <div className="column-empty">{col.empty}</div>}
-            {col.cards.map((c) => (
-              <Fragment key={c.id}>
-                <Card chat={c} model={models.get(c.id)!} tabbable={c.id === first} onFocus={onFocus} />
-                <Subagents chat={c} />
-              </Fragment>
-            ))}
-            {col.outside.map((s) => (
-              <ClaudeCard key={s.id} session={s} now={now} />
-            ))}
-          </section>
-        ))}
-      </div>
-    </>
-  );
-}
-
-/** "2 questions · 1 approval": what the Needs-you column waits on, in words (§2.35). */
-function needsSummary(models: CardModel[]): string {
-  const kinds = models.flatMap((m) => (m.line.decision ? [m.line.decision.kind === 'question' ? 'question' : 'approval'] : []));
-  const n = (k: string) => kinds.filter((x) => x === k).length;
-  return [n('question') && `${n('question')} question${n('question') === 1 ? '' : 's'}`, n('approval') && `${n('approval')} approval${n('approval') === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
-}
-
-/** Inline answers to whatever the chat waits on: the approval card, compact; a question opens the chat. */
-function Decide({ chat, line }: { chat: ChatView; line: CardLine }) {
-  const d = line.decision;
-  const state = useContext(LiveState);
-  if (!d) return null;
-  if (d.kind === 'question') {
-    return (
-      <div className="actions">
-        <Button size="sm" onClick={() => open(chat.id)}>
-          Answer
-        </Button>
-      </div>
-    );
-  }
-  const item = chat.items.find((i): i is Approvable => decisionId(i) === d.id && i.kind !== 'question');
-  return item ? <ApprovalCard item={item} chat={chat} state={state} compact /> : null;
-}
-
-function Steps({ progress }: { progress: Progress }) {
-  return (
-    <div
-      className="seg-bar"
-      role="progressbar"
-      aria-label="Plan"
-      aria-valuemin={0}
-      aria-valuemax={progress.steps.length}
-      aria-valuenow={progress.done}
-      aria-valuetext={`${progress.done} of ${progress.steps.length} steps done`}
-    >
-      {progress.steps.map((s, i) => (
-        <i key={i} data-step={s} />
-      ))}
-    </div>
-  );
-}
-
-const BADGE_ICON = { pipe: 'pipe', consult: 'ask', group: 'compare', handoff: 'handoff', origin: 'link' } as const;
-
-function BadgeView({ badge }: { badge: Badge }) {
-  const go = () => {
-    if (badge.chatId) open(badge.chatId);
-    else if (badge.group) document.getElementById(`group-${badge.group}`)?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
-  };
-  return (
-    <FilterPill icon={BADGE_ICON[badge.kind]} className="badge" onPress={go} title={`${badge.tip ?? badge.text}: ${badge.chatId ? 'open that chat' : 'compare them'}`}>
-      {badge.text}
-    </FilterPill>
-  );
-}
-
-interface CardProps {
-  chat: ChatView;
-  model: CardModel;
-  tabbable: boolean;
-  onFocus(id: string): void;
-}
-
-/** A card draws again only when what it shows changed, not on every chunk its agent streams. */
-const Card = memo(CardView, (a: CardProps, b: CardProps) => a.model.key === b.model.key && a.tabbable === b.tabbable && a.onFocus === b.onFocus);
-
-function CardView({ chat, model, tabbable, onFocus }: CardProps) {
-  const { status, line, progress, badges, conflicts } = model;
-  const files = chat.files.length || chat.changedFiles;
-  const canMerge = !!chat.branch && !chat.merged && !chat.busy;
-  const archive = () => send({ type: 'archive', chatId: chat.id, archived: true });
-  return (
-    <article
-      className="fl-card fl-card--interactive task-card"
-      data-status={status}
-      data-tone={status === 'needs-you' ? 'waiting' : status === 'error' ? 'error' : undefined}
-      data-nav={chat.id}
-      tabIndex={tabbable ? 0 : -1}
-      aria-label={`${chatTip(chat)}. ${DOT_LABEL[status]}`}
-      onFocus={(e) => e.target === e.currentTarget && onFocus(chat.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) open(chat.id);
-      }}
-    >
-      <div className="card-top">
-        <Avatar agent={chat.agent} size="sm" working={chat.busy} />
-        <span className="card-who" title={chatTip(chat)}>
-          {agentName(chat.agent)}
-        </span>
-        <span className="spacer" />
-        <AutoBadge chat={chat} short />
-        {(reportedMode(chat.session)?.tone === 'full' || reportedMode(chat.session)?.tone === 'auto') && chat.approval !== 'full' && <ModeBadge session={chat.session} agent={chat.agent} />}
-        {chat.merged && <span className="fl-pill" data-tone="muted">merged</span>}
-        {/* Connections: out of sight until the card is hovered or has focus; ⋯ holds them too. */}
-        <span className="card-connect">
-          <HandoffMenu chat={chat} compact />
-          <AskMenu chat={chat} compact />
-          <PipeMenu chat={chat} compact />
-        </span>
-        <CardMore chat={chat} canMerge={canMerge} changes={files > 0 || !!chat.branch} archive={archive} />
-      </div>
-      <h3 className="card-title">
-        <Button variant="text" title={chat.title} onClick={() => open(chat.id)}>
-          {chat.title}
-        </Button>
-      </h3>
-      <div className="card-state" data-decision={line.decision ? '' : undefined}>
-        <Dot state={status} />
-        <span className="card-state-text">{line.text}</span>
-        {line.waiting > 1 && (
-          <Count n={`+${line.waiting - 1}`} loud label={`${line.waiting} decisions waiting`} />
-        )}
-      </div>
-      {line.code &&
-        (line.bridge ? (
-          <div className="card-quote">{line.code}</div>
-        ) : (
-          <code className="card-code">
-            {line.decision?.kind === 'command' && <span className="prompt">$ </span>}
-            {line.code}
-          </code>
-        ))}
-      <Decide chat={chat} line={line} />
-      {progress && <Steps progress={progress} />}
-      <div className="card-meta" title={`${files} file${files === 1 ? '' : 's'} · ${turnsText(chat)} · started ${model.age} ago`}>
-        {[files > 0 ? `${files} file${files === 1 ? '' : 's'}` : undefined, turnsOf(chat) > 0 ? turnsText(chat) : undefined, model.age].filter(Boolean).join(' · ')}
-      </div>
-      {(chat.branch || badges.length > 0 || conflicts.length > 0) && (
-        <div className="card-pills">
-          {chat.branch && (
-            <span className="fl-pill" data-tone="muted" title={`${chat.branch}\n${chat.cwd}`}>
-              <Icon name="branch" />
-              <span className="fl-pill__text">{chat.branch}</span>
-            </span>
-          )}
-          {conflicts.slice(0, 2).map((c) => (
-            <Pill key={c.file} tone="warn" icon="diff" className="badge conflict" title={`${conflictText(c)}\nChanged here and in ${c.others.map((o) => `${o.title} (${agentName(o.agent)})`).join(', ')}: they clash when merged`}>
-              {conflictText(c)}
-            </Pill>
-          ))}
-          {conflicts.length > 2 && <span className="fl-pill" data-tone="warn">+{conflicts.length - 2} more shared</span>}
-          {badges.map((b) => (
-            <BadgeView key={b.text} badge={b} />
-          ))}
-        </div>
-      )}
-      {/* The one primary action, when there is one: Stop while it runs, Merge when its branch is ready. */}
-      {(chat.busy || (canMerge && !line.decision)) && (
-        <div className="card-actions">
-          {chat.busy ? (
-            <Button variant="quiet-danger" size="sm" icon="stop" onClick={() => send({ type: 'stop', chatId: chat.id })}>
-              Stop
-            </Button>
-          ) : (
-            <Button size="sm" icon="merge" onClick={() => send({ type: 'merge', chatId: chat.id })}>
-              Merge
-            </Button>
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
-/** ⋯ on a card: open it, its changes, the connections (also on hover), and the rest. */
-function CardMore({ chat, canMerge, changes, archive }: { chat: ChatView; canMerge: boolean; changes: boolean; archive(): void }) {
-  // Ask needs its form: ⋯ opens the card's own Ask; where there is none (a list row), the chat, where @ asks.
-  const ask = () => {
-    const form = document.querySelector<HTMLButtonElement>(`[data-nav="${CSS.escape(chat.id)}"] .card-connect [aria-haspopup="dialog"]`);
-    if (form) form.click();
-    else open(chat.id);
-  };
-  return (
-    <Popover label={`More for ${chat.title}`} title="More" align="end" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted fl-btn--sm card-more" trigger={<Icon name="more" />}>
-      {(close) => (
-        <>
-          <MenuItem icon="open" label="Open chat" onSelect={() => (close(false), open(chat.id))} />
-          <MenuItem icon="diff" label="View changes" disabled={!changes} title={changes ? undefined : 'No changes yet'} onSelect={() => (close(), send({ type: 'viewChanges', chatId: chat.id }))} />
-          <MenuItem icon="ask" label="Ask another agent…" onSelect={() => (close(false), ask())} />
-          <MenuSep />
-          <HandoffTargets chat={chat} close={close} title="Hand off to" />
-          <MenuSep />
-          <PipeTargets chat={chat} close={close} />
-          <MenuSep />
-          <MenuItem icon="rename" label="Rename chat" onSelect={() => (close(), send({ type: 'renameChat', chatId: chat.id }))} />
-          {canMerge && <MenuItem icon="merge" label="Merge into main" onSelect={() => (close(), send({ type: 'merge', chatId: chat.id }))} />}
-          {chat.branch && !chat.busy && <MenuItem icon="trash" label="Delete worktree" tone="error" onSelect={() => (close(), send({ type: 'removeWorktree', chatId: chat.id }))} />}
-          <MenuItem icon="archive" label="Archive" onSelect={() => (close(false), archive())} />
-        </>
-      )}
-    </Popover>
-  );
-}
-
-/** One column per chat of a fan-out: how far each got, what it said, and keep the best. */
-function Compare({ group, now }: { group: FanoutGroup; now: number }) {
-  const [collapsed, setCollapsed] = usePersisted<boolean>(`compare:${group.id}`, false);
-  const keep = (id: string) => {
-    const plan = keepPlan(group, id);
-    if (plan.merge) send({ type: 'merge', chatId: plan.merge });
-    for (const other of plan.archive) send({ type: 'archive', chatId: other, archived: true });
-  };
-  return (
-    <section className="compare" id={`group-${group.id}`} aria-label={`Compare: ${group.title}`}>
-      <header className="compare-head">
-        <Icon name="compare" />
-        <h2>Compare</h2>
-        <span className="compare-title" title={group.title}>
-          {group.title}
-        </span>
-        <span className="hint">{group.chats.length} agents, same task</span>
-        <span className="spacer" />
-        <Button variant="quiet" size="sm" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
-          {collapsed ? 'Show' : 'Hide'}
-        </Button>
-      </header>
-      {!collapsed && (
-        <div className="compare-grid" style={{ gridTemplateColumns: `repeat(${group.chats.length}, minmax(0, 1fr))` }}>
-          {group.chats.map((c) => {
-            const status = statusOf(c);
-            const reply = excerpt(lastReply(c), 220);
-            return (
-              <article key={c.id} className="compare-col" data-status={status}>
-                <div className="compare-top">
-                  <Glyph agent={c.agent} size="sm" />
-                  <span className="compare-agent" title={chatTip(c)}>
-                    {agentName(c.agent)}
-                  </span>
-                  <span className="compare-topic">
-                    <Button variant="text" truncate title={c.title} onClick={() => open(c.id)}>
-                      {c.title}
-                    </Button>
-                  </span>
-                  <Dot state={status} />
-                  <span className="hint">{DOT_LABEL[status]}</span>
-                  <span className="spacer" />
-                  <span className="compare-stats">
-                    {turnsText(c)} · {c.files.length} file{c.files.length === 1 ? '' : 's'} · {ago(c.lastActivity, now)}
-                  </span>
-                </div>
-                <p className="compare-reply">{reply || <span className="hint">No reply yet.</span>}</p>
-                <div className="actions">
-                  <Button variant="quiet" size="sm" icon="diff" onClick={() => send({ type: 'viewChanges', chatId: c.id })}>
-                    Changes
-                  </Button>
-                  <span className="spacer" />
-                  <Button size="sm" icon="keep" disabled={c.busy} title={c.busy ? 'Still working' : c.branch ? 'Merge this one, archive the others' : 'Archive the others'} onClick={() => keep(c.id)}>
-                    Keep this one
-                  </Button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
-}
-
-const SORT_COLUMNS: { key: SortKey; title: string }[] = [
-  { key: 'status', title: 'Status' },
-  { key: 'agent', title: 'Agent' },
-  { key: 'task', title: 'Task' },
-  { key: 'activity', title: 'Activity' },
-  { key: 'files', title: 'Files' },
-  { key: 'age', title: 'Age' },
-];
-
-/** Every chat as a dense, sortable row: for fifteen agents and more. */
 function List({
   state,
   chats,
   outside,
   now,
   sort,
-  setSort,
-  focusId,
-  onFocus,
-}: { state: AppState; chats: ChatView[]; outside: ClaudeSession[]; now: number; sort: Sort; setSort(s: Sort): void } & NavProps) {
+  onDecide,
+  onCompare,
+}: {
+  state: AppState;
+  chats: ChatView[];
+  outside: ClaudeSession[];
+  now: number;
+  sort: Sort;
+  onDecide(): void;
+  onCompare(id: string): void;
+}) {
   const rows = useSettledOrder(sortChats(chats, sort), `${sort.key}:${sort.dir}`);
-  // Sorted by status, the rows fall into the same groups as the board, each under its header.
-  const grouped = sort.key === 'status';
-  const roving = rows.some((c) => c.id === focusId) ? focusId : rows[0]?.id;
-  if (!rows.length && !outside.length) return null;
+  const [focusId, setFocusId] = useState<string>();
+  const [details, setDetails] = useState<ReadonlySet<string>>(new Set());
+  const toggle = useRef((id: string) =>
+    setDetails((d) => {
+      const next = new Set(d);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    }),
+  ).current;
+  const compare = useRef(onCompare);
+  compare.current = onCompare;
+  const onGroup = useRef((id: string) => compare.current(id)).current;
   const conflicts = fileConflicts(state);
-  return (
-    <div className="table-wrap">
-      <table className="chat-table" data-grouped={grouped ? '' : undefined}>
-        <thead>
-          <tr>
-            {SORT_COLUMNS.map((col) => {
-              const on = sort.key === col.key;
-              return (
-                <th key={col.key} className={`c-${col.key}`} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined} scope="col">
-                  <button className="th-btn" onClick={() => setSort(on ? { key: col.key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key: col.key, dir: defaultDir(col.key) })}>
-                    {col.title}
-                    <span className="sort-mark" data-on={on ? sort.dir : undefined} aria-hidden="true">
-                      <Icon name="chevron" />
-                    </span>
-                  </button>
-                </th>
-              );
-            })}
-            <th className="c-act" scope="col">
-              <span className="sr">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((c, n) => (
-            <Fragment key={c.id}>
-              {grouped && (n === 0 || statusOf(rows[n - 1]) !== statusOf(c)) && (
-                <tr className="group-row">
-                  <th colSpan={SORT_COLUMNS.length + 1} scope="rowgroup">
-                    <Dot state={statusOf(c)} still />
-                    {STATUS_TITLES[statusOf(c)]}
-                    <span className="col-count">{rows.filter((r) => statusOf(r) === statusOf(c)).length}</span>
-                  </th>
-                </tr>
-              )}
-              <Row chat={c} model={cardModel(state, c, now, conflicts)} activity={ago(c.lastActivity, now)} tabbable={c.id === roving} onFocus={onFocus} />
-              <SubRows subs={subagents(c)} parent={chatName(c)} onOpen={(id) => openSub(c.id, id)} />
-            </Fragment>
-          ))}
-          {outside.map((s) => (
-            <ClaudeRows key={s.id} session={s} now={now} />
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+  const models = new Map(rows.map((c) => [c.id, cardModel(state, c, now, conflicts)]));
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    chats: rows.filter((c) => models.get(c.id)!.status === g.id),
+    outside: outside.filter((s) => claudeColumn(s, now) === g.id),
+  })).filter((g) => g.chats.length || g.outside.length);
+  const first = rows.some((c) => c.id === focusId) ? focusId : groups.find((g) => g.chats.length)?.chats[0].id;
+  return groups.map((g) => (
+    <section key={g.id} className="page-group" aria-labelledby={`g-${g.id}`} data-status={g.id}>
+      <header>
+        <h2 id={`g-${g.id}`}>{g.title}</h2>
+        {g.id === 'needs-you' && (
+          <Button variant="quiet" size="sm" title="One question at a time (2)" onClick={onDecide}>
+            Answer them
+          </Button>
+        )}
+      </header>
+      {g.chats.map((c) => {
+        const live = foldSubs(subagents(c)).live.length;
+        return (
+          <div key={c.id}>
+            <Row
+              chat={c}
+              model={models.get(c.id)!}
+              time={age(c.lastActivity, now)}
+              helpers={live ? plural(live, 'subagent') : undefined}
+              part={ofGroup(state.chats, c)}
+              tabbable={c.id === first}
+              expanded={details.has(c.id)}
+              onFocus={setFocusId}
+              onToggle={toggle}
+              onCompare={onGroup}
+            />
+            {details.has(c.id) && <Details state={state} chat={c} model={models.get(c.id)!} now={now} onCompare={onCompare} />}
+          </div>
+        );
+      })}
+      {g.outside.map((s) => (
+        <ClaudeRow key={s.id} session={s} now={now} expanded={details.has(s.id)} onToggle={toggle} />
+      ))}
+    </section>
+  ));
 }
 
-interface RowProps extends CardProps {
-  /** "3s ago". */
-  activity: string;
+interface RowProps {
+  chat: ChatView;
+  model: CardModel;
+  /** "3m". */
+  time: string;
+  /** "2 subagents", while they run. */
+  helpers?: string;
+  /** "1 of 3" of a task several agents do. */
+  part?: string;
+  tabbable: boolean;
+  expanded: boolean;
+  onFocus(id: string): void;
+  onToggle(id: string): void;
+  onCompare(id: string): void;
 }
 
-/** Like the cards: a row draws again only when what it shows changed. */
-const Row = memo(RowView, (a: RowProps, b: RowProps) => a.model.key === b.model.key && a.activity === b.activity && a.tabbable === b.tabbable && a.onFocus === b.onFocus);
+/** A row draws again only when what it shows changed, not on every chunk its agent streams. */
+const Row = memo(
+  RowView,
+  (a: RowProps, b: RowProps) =>
+    a.model.key === b.model.key && a.time === b.time && a.helpers === b.helpers && a.part === b.part && a.tabbable === b.tabbable && a.expanded === b.expanded && a.chat.approval === b.chat.approval,
+);
 
-function RowView({ chat: c, model, activity, tabbable, onFocus }: RowProps) {
-  const { status, line, conflicts, badges } = model;
+function RowView({ chat: c, model, time, helpers, part, tabbable, expanded, onFocus, onToggle, onCompare }: RowProps) {
+  const { status, line, conflicts } = model;
+  const words = [line.code ? `${line.text}: ${line.code}` : line.text, line.waiting > 1 && `and ${line.waiting - 1} more`, helpers].filter(Boolean).join(' · ');
   return (
-    <tr
+    <article
+      className="pr"
       data-status={status}
       data-nav={c.id}
       tabIndex={tabbable ? 0 : -1}
       aria-label={`${chatTip(c)}. ${DOT_LABEL[status]}`}
       onFocus={(e) => e.target === e.currentTarget && onFocus(c.id)}
-      onClick={(e) => !(e.target as HTMLElement).closest('button') && open(c.id)}
+      onClick={(e) => !(e.target as HTMLElement).closest('button, [role="menu"], [role="dialog"]') && e.currentTarget.contains(e.target as Node) && open(c.id)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) open(c.id);
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter') open(c.id);
+        if ((e.key === 'ArrowRight' && !expanded) || (e.key === 'ArrowLeft' && expanded)) onToggle(c.id);
       }}
     >
-      <td className="c-status">
-        <span className="cell-status">
-          <Dot state={status} /> {DOT_LABEL[status]}
+      <Dot state={status} />
+      <span className="pr-title" title={c.title}>
+        {c.title}
+      </span>
+      {c.approval === 'full' && (
+        <span className="pr-sign" role="img" aria-label="Full auto" title="Full auto (this chat's mode): its edits and commands go through without asking">
+          <Icon name="bolt" />
         </span>
-      </td>
-      <td className="c-agent">
-        <span className="cell-agent">
-          <Glyph agent={c.agent} size="sm" /> <span title={chatTip(c)}>{agentName(c.agent)}</span>
+      )}
+      {conflicts.length > 0 && (
+        <span className="pr-sign" role="img" aria-label={`${conflicts.length} shared with other chats`} title={conflicts.map(conflictText).join('\n')}>
+          <Icon name="diff" />
         </span>
-      </td>
-      <td className="c-task">
-        <div className="cell-title">
-          <span className="cell-title-text" title={c.title}>
-            {c.title}
-          </span>
-          {c.branch && (
-            <span className="fl-pill" data-tone="muted" title={c.branch}>
-              <Icon name="branch" />
-              <span className="fl-pill__text">{c.branch}</span>
-            </span>
-          )}
-        </div>
-        <div className="cell-line" data-decision={line.decision ? '' : undefined}>
-          <span className="cell-line-text">{line.code ? `${line.text}: ${line.code}` : line.text}</span>
-          {badges.map((b) => (
-            <span key={b.text} className="mini-badge" data-kind={b.kind} title={b.text}>
-              {b.text}
-            </span>
-          ))}
-        </div>
-      </td>
-      <td className="c-activity num">{activity}</td>
-      <td className="c-files num">
-        {c.files.length || '–'}
-        {conflicts.length > 0 && (
-          <span className="conflict-mark" role="img" title={conflicts.map(conflictText).join('\n')} aria-label={`${conflicts.length} shared with other chats`}>
-            <Icon name="diff" />
-          </span>
-        )}
-      </td>
-      <td className="c-age num">{model.age}</td>
-      <td className="c-act">
-        <RowDecision chat={c} line={line} />
-        <CardMore chat={c} canMerge={!!c.branch && !c.merged && !c.busy} changes={c.files.length > 0 || !!c.branch} archive={() => send({ type: 'archive', chatId: c.id, archived: true })} />
-      </td>
-    </tr>
+      )}
+      <span className="pr-line" title={words}>
+        {words}
+      </span>
+      {part && <span className="pr-quiet">{part}</span>}
+      <span className="pr-who" title={chatTip(c)}>
+        {agentName(c.agent)}
+      </span>
+      <time className="pr-time">{time}</time>
+      <span className="pr-acts">
+        <Answer chat={c} line={line} />
+        <IconButton icon="chevron" label={`Details of ${c.title}`} title={expanded ? 'Hide details' : 'Details'} className="pr-chevron" aria-expanded={expanded} onClick={() => onToggle(c.id)} />
+        <More chat={c} part={part} expanded={expanded} onToggle={onToggle} onCompare={onCompare} />
+      </span>
+    </article>
   );
 }
 
-/** The loud answer only; the rest is in the chat. */
-function RowDecision({ chat, line }: { chat: ChatView; line: CardLine }) {
+/** The one answer that is safe in a click from a row; anything careful is looked at first. */
+function Answer({ chat, line }: { chat: ChatView; line: CardLine }) {
   const d = line.decision;
   if (!d) {
     return chat.busy ? (
-      <Button variant="quiet-danger" icon="stop" size="sm" onClick={() => send({ type: 'stop', chatId: chat.id })}>
+      <Button variant="quiet" onClick={() => send({ type: 'stop', chatId: chat.id })}>
         Stop
       </Button>
     ) : null;
   }
-  if (d.kind === 'review') {
-    return (
-      <Button variant="secondary" size="sm" onClick={() => send({ type: 'review', reviewId: d.id, action: 'open' })}>
-        Review
-      </Button>
-    );
-  }
+  if (d.kind === 'review') return <Button onClick={() => send({ type: 'review', reviewId: d.id, action: 'open' })}>Review</Button>;
   // A careful request is allowed by holding on its card, never in one click from a row.
   const item = chat.items.find((i): i is Approvable => decisionId(i) === d.id && i.kind !== 'question');
-  if (item && approvalOf(item, chat).hold) {
-    return (
-      <Button variant="secondary" size="sm" onClick={() => open(chat.id)}>
-        Review
-      </Button>
-    );
-  }
-  if (d.kind === 'command') {
-    return (
-      <Button variant="secondary" icon="play" size="sm" onClick={() => send({ type: 'command', commandId: d.id, approve: true })}>
-        Run
-      </Button>
-    );
-  }
-  if (d.kind === 'bridge') {
-    return (
-      <Button variant="secondary" size="sm" onClick={() => send({ type: 'bridge', requestId: d.id, answer: 'allow' })}>
-        Allow
-      </Button>
-    );
-  }
+  if (item && approvalOf(item, chat).hold) return <Button onClick={() => open(chat.id)}>Review</Button>;
+  if (d.kind === 'command') return <Button onClick={() => send({ type: 'command', commandId: d.id, approve: true })}>Run</Button>;
+  if (d.kind === 'bridge') return <Button onClick={() => send({ type: 'bridge', requestId: d.id, answer: 'allow' })}>Allow</Button>;
+  return <Button onClick={() => open(chat.id)}>Answer</Button>;
+}
+
+const canMerge = (c: ChatView) => !!c.branch && !c.merged && !c.busy;
+const hasChanges = (c: ChatView) => c.files.length > 0 || !!c.changedFiles || !!c.branch;
+
+/** "…" on a row: open it, its changes, the connections, and the rest. */
+function More({ chat, part, expanded, onToggle, onCompare }: { chat: ChatView; part?: string } & Pick<RowProps, 'expanded' | 'onToggle' | 'onCompare'>) {
+  // Ask needs its form: the one in the row's details.
+  const ask = () => {
+    if (!expanded) onToggle(chat.id);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-details="${CSS.escape(chat.id)}"] [aria-haspopup="dialog"]`)?.click());
+  };
   return (
-    <Button variant="secondary" size="sm" onClick={() => open(chat.id)}>
-      Answer
-    </Button>
+    <Popover label={`More for ${chat.title}`} title="More" align="end" buttonClass={MORE} trigger={<Icon name="more" />}>
+      {(close) => (
+        <>
+          <MenuItem icon="open" label="Open chat" onSelect={() => (close(false), open(chat.id))} />
+          <MenuItem
+            icon="diff"
+            label="View changes"
+            disabled={!hasChanges(chat)}
+            title={hasChanges(chat) ? undefined : 'No changes yet'}
+            onSelect={() => (close(), send({ type: 'viewChanges', chatId: chat.id }))}
+          />
+          {part && chat.group && <MenuItem icon="compare" label="Compare and keep one…" onSelect={() => (close(false), onCompare(chat.group!))} />}
+          <MenuItem icon="ask" label="Ask another agent…" onSelect={() => (close(false), ask())} />
+          <MenuSep />
+          <HandoffTargets chat={chat} close={close} title="Hand off to" />
+          <MenuSep />
+          <PipeTargets chat={chat} close={close} />
+          <MenuSep />
+          {chat.busy && <MenuItem icon="stop" label="Stop" onSelect={() => (close(), send({ type: 'stop', chatId: chat.id }))} />}
+          <MenuItem icon="rename" label="Rename chat" onSelect={() => (close(), send({ type: 'renameChat', chatId: chat.id }))} />
+          {canMerge(chat) && <MenuItem icon="merge" label="Merge into main" onSelect={() => (close(), send({ type: 'merge', chatId: chat.id }))} />}
+          {chat.branch && !chat.busy && <MenuItem icon="trash" label="Delete worktree" tone="error" onSelect={() => (close(), send({ type: 'removeWorktree', chatId: chat.id }))} />}
+          <MenuItem icon="archive" label="Archive" onSelect={() => (close(false), send({ type: 'archive', chatId: chat.id, archived: true }))} />
+        </>
+      )}
+    </Popover>
+  );
+}
+
+/** What opens under a row: the request itself, how far it is, where it works, who works with it, and what you can do. */
+function Details({ state, chat: c, model, now, onCompare }: { state: AppState; chat: ChatView; model: CardModel; now: number; onCompare(id: string): void }) {
+  const { line, progress, conflicts } = model;
+  const live = useContext(LiveState);
+  const d = line.decision;
+  const item = d && c.items.find((i): i is Approvable => decisionId(i) === d.id && i.kind !== 'question');
+  const files = c.files.length || c.changedFiles;
+  const mode = c.approval === 'full' ? 'Full auto' : reportedMode(c.session)?.name;
+  const facts = [progress && `${progress.done} of ${progress.steps.length} steps done`, files > 0 && plural(files, 'file'), turnsOf(c) > 0 && turnsText(c), `started ${model.age} ago`, mode].filter(
+    Boolean,
+  );
+  return (
+    <div className="pr-more" data-details={c.id}>
+      {item && <ApprovalCard item={item} chat={c} state={live} />}
+      <p>{facts.join(' · ')}</p>
+      {c.branch && (
+        <p title={c.cwd}>
+          On branch <span className="mono">{c.branch}</span>
+          {c.merged && ', merged'}
+        </p>
+      )}
+      {conflicts.map((x) => (
+        <p key={x.file} title={`Changed here and in ${x.others.map((o) => `${o.title} (${agentName(o.agent)})`).join(', ')}: they clash when merged`}>
+          Shared file, {conflictText(x)}
+        </p>
+      ))}
+      <Subagents chat={c} subs={subagents(c)} now={now} />
+      <Linked rows={linkedRows(state, c)} />
+      <div className="pr-do">
+        {canMerge(c) && !d && <Button onClick={() => send({ type: 'merge', chatId: c.id })}>Merge</Button>}
+        {hasChanges(c) && (
+          <Button variant="quiet" onClick={() => send({ type: 'viewChanges', chatId: c.id })}>
+            Changes
+          </Button>
+        )}
+        {c.group && ofGroup(state.chats, c) && (
+          <Button variant="quiet" onClick={() => onCompare(c.group!)}>
+            Compare
+          </Button>
+        )}
+        <HandoffMenu chat={c} buttonClass="fl-btn fl-btn--quiet" />
+        <AskMenu chat={c} buttonClass="fl-btn fl-btn--quiet" />
+        <PipeMenu chat={c} buttonClass="fl-btn fl-btn--quiet" />
+      </div>
+    </div>
+  );
+}
+
+/** A Claude Code session from outside FriedLiver: read-only until you open it here, with its subagents in its details. */
+function ClaudeRow({ session: s, now, expanded, onToggle }: { session: ClaudeSession; now: number; expanded: boolean; onToggle(id: string): void }) {
+  const col = claudeColumn(s, now);
+  const subs = claudeSubagents(s, now);
+  const live = foldSubs(subs).live.length;
+  const where = `${col === 'working' ? 'Working' : 'Started'} outside FriedLiver${s.project ? `, in ${s.project}` : ''}`;
+  const tip = s.chatId
+    ? 'Open the FriedLiver chat that continues it'
+    : `Continue it in a FriedLiver chat${col === 'working' ? '. It is still running elsewhere: stop it there first, or the two will interleave.' : ''}`;
+  return (
+    <div>
+      <article
+        className="pr"
+        data-status={col}
+        data-nav={s.id}
+        tabIndex={-1}
+        aria-label={`Claude Code session: ${s.title}. ${DOT_LABEL[col]}`}
+        onClick={(e) => !(e.target as HTMLElement).closest('button') && openClaude(s.id)}
+        onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openClaude(s.id)}
+      >
+        <Dot state={col} />
+        <span className="pr-title" title={s.title}>
+          {s.title}
+        </span>
+        <span className="pr-line" title="The claude CLI or the Claude Code extension. FriedLiver only reads it until you open it here.">
+          {[where, live && plural(live, 'subagent')].filter(Boolean).join(' · ')}
+        </span>
+        <span className="pr-who">Claude Code</span>
+        <time className="pr-time">{age(s.lastActivity, now)}</time>
+        <span className="pr-acts">
+          <Button title={tip} onClick={() => openClaude(s.id)}>
+            Open here
+          </Button>
+          {subs.length > 0 && (
+            <IconButton icon="chevron" label={`Details of ${s.title}`} title={expanded ? 'Hide details' : 'Details'} className="pr-chevron" aria-expanded={expanded} onClick={() => onToggle(s.id)} />
+          )}
+        </span>
+      </article>
+      {expanded && (
+        <div className="pr-more">
+          <p>{plural(s.messages, 'message')}</p>
+          <Subagents session={s} subs={subs} now={now} />
+        </div>
+      )}
+    </div>
   );
 }
 
 /** Archived chats: kept for their history, out of the way. */
-function History({ chats, outside, now, open: isOpen, setOpen }: { chats: ChatView[]; outside: ClaudeSession[]; now: number; open: boolean; setOpen(v: boolean): void }) {
-  if (!chats.length && !outside.length) return null;
-  const sorted = sortChats(chats, { key: 'activity', dir: 'asc' });
+function Archived({ chats, outside, now, open: isOpen, setOpen }: { chats: ChatView[]; outside: ClaudeSession[]; now: number; open: boolean; setOpen(v: boolean): void }) {
   return (
-    <section className="history" id="history" aria-label="History">
-      <button className="history-toggle" aria-expanded={isOpen} aria-controls="history-list" onClick={() => setOpen(!isOpen)}>
-        <span className="chev" data-open={isOpen ? '' : undefined}>
-          <Icon name="chevron" />
-        </span>
-        History
-        <span className="col-count">{chats.length + outside.length} archived</span>
-      </button>
-      {isOpen && (
-        <ul className="history-list" id="history-list">
-          {sorted.map((c) => (
-            <li key={c.id} className="history-row">
-              <Glyph agent={c.agent} size="sm" />
-              <span className="history-label" title={chatTip(c)}>{agentName(c.agent)}</span>
-              <button className="title-btn history-title" title={c.title} onClick={() => open(c.id)}>
+    <section className="page-col page-group" id="archived" aria-label="Archived">
+      <header>
+        <Button variant="quiet" className="pr-chevron" iconEnd="chevron" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+          Archived · {chats.length + outside.length}
+        </Button>
+      </header>
+      {isOpen &&
+        sortChats(chats, { key: 'activity', dir: 'asc' }).map((c) => (
+          <article key={c.id} className="pr" aria-label={chatTip(c)} onClick={(e) => !(e.target as HTMLElement).closest('button') && open(c.id)}>
+            <span className="pr-title" title={c.title}>
+              <Button variant="text" truncate onClick={() => open(c.id)}>
                 {c.title}
-              </button>
-              <span className="hint num">{age(c.createdAt, now)}</span>
-              <Button variant="quiet" size="sm" icon="unarchive" onClick={() => send({ type: 'archive', chatId: c.id, archived: false })}>
+              </Button>
+            </span>
+            <span className="pr-line" />
+            <span className="pr-who">{agentFace(c.agent).name}</span>
+            <time className="pr-time">{age(c.createdAt, now)}</time>
+            <span className="pr-acts">
+              <Button variant="quiet" onClick={() => send({ type: 'archive', chatId: c.id, archived: false })}>
                 Unarchive
               </Button>
-              <Button variant="quiet-danger" size="sm" icon="trash" onClick={() => send({ type: 'removeChat', chatId: c.id })}>
+              <Button variant="quiet-danger" onClick={() => send({ type: 'removeChat', chatId: c.id })}>
                 Remove
               </Button>
-            </li>
-          ))}
-          {outside.map((s) => (
-            <li key={s.id} className="history-row">
-              <Glyph agent="claude" size="sm" />
-              <span className="fl-pill history-label" data-tone="muted" title={OUTSIDE_TIP}>
-                Claude Code
-              </span>
-              <button className="title-btn history-title" title={s.title} onClick={() => openClaude(s.id)}>
+            </span>
+          </article>
+        ))}
+      {isOpen &&
+        outside.map((s) => (
+          <article key={s.id} className="pr" aria-label={s.title} onClick={(e) => !(e.target as HTMLElement).closest('button') && openClaude(s.id)}>
+            <span className="pr-title" title={s.title}>
+              <Button variant="text" truncate onClick={() => openClaude(s.id)}>
                 {s.title}
-              </button>
-              <span className="hint num">{ago(s.lastActivity, now)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+              </Button>
+            </span>
+            <span className="pr-line">Outside FriedLiver, {ago(s.lastActivity, now)}</span>
+            <span className="pr-who">Claude Code</span>
+          </article>
+        ))}
     </section>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Manager />);
+createRoot(document.getElementById('root')!).render(<Tasks />);

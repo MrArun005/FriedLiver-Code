@@ -1,6 +1,6 @@
 // End-to-end check of a packaged FriedLiver build with the offline Demo agent: the chat
 // view, an @mention consultation, an agent asking another agent through the FriedLiver
-// tools (with the user's Allow), and the Agent Manager board and map. Screenshots go to
+// tools (with the user's Allow), and the All tasks list and the Agents page. Screenshots go to
 // <dir>; keep <dir> short, since the app's sockets live under it.
 //   xvfb-run -a node scripts/e2e-demo.mjs VSCode-linux-x64/friedliver /tmp/fle
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,19 +87,19 @@ await chat.getByText(/says:/).first().waitFor({ timeout: 60000 });
 await win.waitForTimeout(800);
 await shot('04-answer-after-allow');
 
-// 3. The Agent Manager: board, then the map of how the chats are connected.
-// From the command palette: in a narrow side bar the chat header folds its Agent Manager button into All chats.
+// 3. All tasks, then Agents: every running chat side by side.
+// From the command palette: in a narrow side bar the chat header folds its All tasks button into All chats.
 await win.keyboard.press('Control+Shift+P');
 await win.waitForTimeout(600);
-await win.keyboard.type('FriedLiver: Agent Manager');
+await win.keyboard.type('FriedLiver: All Tasks');
 await win.waitForTimeout(800);
 await win.keyboard.press('Enter');
 const tasks = await surface('tasks');
 await win.waitForTimeout(2500);
-await shot('05-manager-board');
-await tasks.getByRole('tab', { name: /Map/ }).first().click();
+await shot('05-all-tasks');
+await tasks.getByRole('button', { name: 'Agents', exact: true }).click();
 await win.waitForTimeout(1500);
-await shot('06-manager-map');
+await shot('06-agents');
 
 const state = await tasks.evaluate(() => document.body.innerText.slice(0, 400));
 console.log('manager text:', state.replace(/\s+/g, ' '));

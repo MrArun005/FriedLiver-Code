@@ -20,7 +20,7 @@ on:
         required: false
         default: 'windows,linux,mac'
       sealed_to:
-        description: 'A private build for one person: an RSA public key (PEM, base64 in one line). Mac only. The editor and Maya are checked on the runner and uploaded encrypted to that key, nothing in the clear'
+        description: 'A private build for one person: an RSA public key (PEM, base64 in one line). One platform: mac or windows. The editor and Maya are checked on the runner and uploaded encrypted to that key, nothing in the clear'
         required: false
         default: ''
       perf_bench:
@@ -259,6 +259,33 @@ jobs:
           scripts/bundle.sh
           codesign --verify --deep --strict --verbose=2 dist/Companion.app
           scripts/install-check.sh dist/Companion-macos.zip
+      # The same for Windows, as companion-cross.yml builds it (its desktop checks run there); both setups are installed and started.
+      - name: Maya, for a private build (Windows)
+        if: inputs.sealed_to && runner.os == 'Windows'
+        shell: bash
+        working-directory: companion-cross
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm ci
+          node test/run.js
+          node scripts/fetch-maya.js
+          scripts/build-whisper.sh
+          node scripts/copy-vc-runtime.js
+          npm run dist:win
+          node scripts/check-package.js dist
+          scripts/install-check.sh dist
+      - name: The setup installs and the app answers, for a private build (Windows)
+        if: inputs.sealed_to && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem installers -Filter 'FriedLiverUserSetup-*.exe')
+          if ($setup.Count -ne 1) { throw "$($setup.Count) setup files" }
+          $dir = Join-Path $env:RUNNER_TEMP 'friedliver-installed'
+          $p = Start-Process $setup[0].FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS=!runcode',"/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exited $($p.ExitCode)" }
+          & (Join-Path $dir 'bin/friedliver.cmd') --version
+          if ($LASTEXITCODE -ne 0) { throw 'the installed app did not answer' }
       - name: Remove the signing keychain (macOS)
         if: always() && runner.os == 'macOS'
         run: |
@@ -269,14 +296,17 @@ jobs:
       # Artifacts of a public repository can be downloaded by anybody who is signed in to GitHub: what is private goes up encrypted.
       - name: Check and seal the private build
         if: inputs.sealed_to
+        shell: bash
         env:
           SEALED_TO: ${{ inputs.sealed_to }}
         run: |
           set -euo pipefail
-          [ "$RUNNER_OS" = macOS ] || { echo "::error::a private build is made for the Mac only"; exit 1; }
+          mkdir -p sealed bundle
+          case "$RUNNER_OS" in
+          macOS)
           dmgs=(installers/FriedLiver-darwin-arm64-*.dmg)
           [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::${#dmgs[@]} .dmg files"; exit 1; }
-          mkdir "$RUNNER_TEMP/mnt" sealed bundle
+          mkdir "$RUNNER_TEMP/mnt"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "${dmgs[0]}"
           app=$(ls -d "$RUNNER_TEMP/mnt"/*.app | head -1)
           codesign --verify --deep --strict --verbose=2 "$app"
@@ -284,7 +314,11 @@ jobs:
           lipo -archs "$app"/Contents/MacOS/* | grep -q arm64
           hdiutil detach "$RUNNER_TEMP/mnt"
           cp "${dmgs[0]}" companion-app/dist/Companion-macos.zip bundle/
-          (cd bundle && shasum -a 256 ./* | tee SHA256SUMS.txt)
+          ;;
+          Windows) cp installers/FriedLiverUserSetup-*.exe companion-cross/dist/*.exe bundle/ ;;
+          *) echo "::error::a private build is made for the Mac or Windows"; exit 1 ;;
+          esac
+          (cd bundle && shasum -a 256 ./* > "$RUNNER_TEMP/sums" && mv "$RUNNER_TEMP/sums" SHA256SUMS.txt && cat SHA256SUMS.txt)
           printf '%s' "$SEALED_TO" | base64 --decode > "$RUNNER_TEMP/to.pem"
           (umask 077 && openssl rand -hex 32 > "$RUNNER_TEMP/key")
           tar -cf - -C bundle . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$RUNNER_TEMP/key" -out sealed/private.tar.enc

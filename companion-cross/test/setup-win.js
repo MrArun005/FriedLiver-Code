@@ -131,7 +131,7 @@ function regMic() {
     console.log('reg.exe says the microphone switches are', mic.vals, '→', mic.state);
     await sleep(2500);
     const shown = list();
-    assert.ok(shown.includes(mic.state === 'granted' ? '✓ On' : 'Off'), `the microphone row says ${mic.state} (${shown.filter((n) => /On|Off|Could not/.test(n)).join(', ')})`);
+    assert.ok(shown.includes(mic.state === 'granted' ? 'On' : 'Off'), `the microphone row says ${mic.state} (${shown.filter((n) => /On|Off|Could not/.test(n)).join(', ')})`);
     if (mic.state === 'missing') assert.ok(shown.includes('Open Microphone Settings'), 'with a button to the privacy page');
     assert.ok(shown.some((n) => n.includes('Windows protected your PC')), 'the SmartScreen note');
     picture('first-launch');

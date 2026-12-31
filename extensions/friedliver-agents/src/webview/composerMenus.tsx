@@ -254,7 +254,7 @@ export function ModesMenu({ chat, close }: MenuProps) {
           {now === m && <Icon name="check" size={16} />}
         </button>
       ))}
-      <p className="cc-menu-note hint">For this chat’s files and commands. What agents may do in your other apps (Careful or Do it) is App control, in Agents &amp; Accounts.</p>
+      <p className="cc-menu-note hint">For this chat’s files and commands. What agents may do in your other apps (Careful or Do it) is App control, in Settings.</p>
       <Divider />
       <EffortRow chat={chat} icon />
       {toggles.map((o) => (
@@ -457,7 +457,7 @@ export function AgentMap({ chat, linked, close }: { chat: ChatView; linked: Chat
           <span className="cc-map-actions">
             <IconButton
               icon="tasks"
-              label="Open Agent Manager"
+              label="Open All tasks"
               size="sm"
               muted
               className="cc-map-manager"
@@ -513,25 +513,23 @@ export const ComposerPills = memo(function ComposerPills({
   samples: number[];
   open: (m: ComposerMenu) => void;
 }) {
-  const { model, effort } = optionGroups(chat.session);
+  const model = modelLabel(optionGroups(chat.session).model);
+  // The model by name once one is picked; the agent's own default needs no word.
+  const named = model && !/^default\b/i.test(model) ? model : undefined;
   // A scan of the whole transcript: once per change of this chat, not per redraw.
   const subs = useMemo(() => subagents(chat), [chat]);
   const agents = subs.length + linked.length;
   const running = subs.filter((s) => s.state === 'working').length + linked.filter((c) => c.busy).length;
   return (
     <>
-      <button type="button" className="cc-icon-btn cc-slash-btn" aria-label="Commands" title="Commands (/)" onClick={() => open('slash')}>
-        <Icon name="slash" size={20} />
-      </button>
       {agents > 0 && (
         <button type="button" className="cc-pill cc-agents" title={`${running} running · open the agent map`} aria-label={`${agents} agent${agents === 1 ? '' : 's'}, ${running} running: open the agent map`} onClick={() => open('agents')}>
-          <Dot state={running ? 'working' : 'idle'} still />
-          {agents} agent{agents === 1 ? '' : 's'}
+          {running ? `${running} working` : `${agents} agent${agents === 1 ? '' : 's'}`}
         </button>
       )}
       <button type="button" className="cc-pill cc-model" title={usageTitle(chat, samples)} aria-label={`Model: ${usageTitle(chat, samples)}`} onClick={() => open('model')}>
-        <span className="cc-pill-text">{modelLabel(model) ?? (chat.session?.starting ? 'Starting…' : agentFace(chat.agent).name)}</span>
-        {effort && <span className="cc-pill-sub">{choiceName(effort)}</span>}
+        <span className="cc-pill-text">{agentFace(chat.agent).name}</span>
+        {named && <span className="cc-pill-sub">{named}</span>}
       </button>
     </>
   );
@@ -548,18 +546,12 @@ export const ModeButton = memo(function ModeButton({ chat, open }: { chat: ChatV
   if (override) {
     return (
       <button type="button" className="cc-mode" data-warn={override.tone} title={`${agent} is in ${override.name} — it won't ask. Click to change.`} aria-label={`Mode: ${override.name} (${agent}'s own mode, it won't ask)`} onClick={() => open('modes')}>
-        <span className="cc-icon-box">
-          <Icon name="bolt" size={18} />
-        </span>
         {override.name}
       </button>
     );
   }
   return (
     <button type="button" className="cc-mode" data-mode={m} title={`${MODE_NAMES[m]}: ${modeHint(m, agentFace(chat.agent).name)}. Shift+Tab switches.`} aria-label={`Mode: ${MODE_NAMES[m]}`} onClick={() => open('modes')}>
-      <span className="cc-icon-box">
-        <Icon name={MODE_ICONS[m]} size={18} />
-      </span>
       {m === 'edits' ? 'Edits' : MODE_NAMES[m]}
     </button>
   );

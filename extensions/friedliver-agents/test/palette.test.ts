@@ -99,14 +99,18 @@ describe('the design tokens keep WCAG contrast in the 2026 themes and the v2 Fri
       expect(contrast(resolve('var(--sel-fg)', vars), sel), 'selected text').toBeGreaterThanOrEqual(7);
       expect(contrast(sel, menu), 'the selected row stands off the menu').toBeGreaterThan(1.15);
       expect(sel.slice(0, 3), 'hover differs from selected').not.toEqual(hover.slice(0, 3));
-      // Status (QA F06, 2026-10-18): four distinct colours; needs-you is a blue, far from error red and the brand orange.
+      // Status (the owner's redesign, 2026-12-31): only two colours. What needs you is ember in FriedLiver's own themes (the theme's
+      // own info colour elsewhere), a problem is red, and the two are never the same; working and done are the quiet text
+      // grey, told apart by their shape (a turning ring, no dot at all).
       const st = (t: string) => resolve(`var(${t})`, vars);
       const [working, done, waiting, failed] = ['--status-working', '--status-done', '--status-waiting', '--status-failed'].map(st);
-      expect(new Set([working, done, waiting, failed].map((c) => c.slice(0, 3).join())).size, 'four distinct status colours').toBe(4);
-      expect(hueGap(waiting, failed), 'needs-you is not error red').toBeGreaterThanOrEqual(60);
-      expect(hueGap(waiting, hex('#d97757')), 'needs-you is not the brand orange').toBeGreaterThanOrEqual(60);
-      expect(hue(waiting), 'needs-you is a blue').toBeGreaterThanOrEqual(190);
-      expect(hue(waiting)).toBeLessThanOrEqual(230);
+      expect(new Set([working, waiting, failed].map((c) => c.slice(0, 3).join())).size, 'three distinct status colours').toBe(3);
+      expect(hueGap(waiting, failed), 'needs-you is not error red').toBeGreaterThanOrEqual(20);
+      for (const c of [working, done]) expect(c, 'working and done are quiet').toEqual(st('--fg-2'));
+      if (name.startsWith('friedliver')) {
+        expect(hue(waiting), 'needs-you is ember').toBeGreaterThanOrEqual(18);
+        expect(hue(waiting)).toBeLessThanOrEqual(35);
+      }
       // A dot is a graphic: 3:1 on the page (WCAG 1.4.11).
       for (const [n, c] of Object.entries({ working, done, waiting, failed })) expect(contrast(over(c, bg), bg), `${n} dot on the page`).toBeGreaterThanOrEqual(3);
       // Text on the loud decision fill (counts, the waiting badge).
@@ -121,15 +125,14 @@ describe('the design tokens keep WCAG contrast in the 2026 themes and the v2 Fri
         const tint = over([c[0], c[1], c[2], 0.14], menu);
         expect(contrast(text, tint), `${n} pill text on its tint`).toBeGreaterThanOrEqual(4.5);
       }
-      // The composer's mic at rest: a bare glyph on the message box, white in dark themes and the
-      // text colour in light ones (the body.vscode-light block). Listening: white on the brand blue.
-      const idle = resolve(name.includes('light') ? 'var(--fg)' : '#ffffff', vars);
+      // The composer's mic at rest: a bare quiet glyph on the message box. Listening: on the accent.
+      const idle = resolve('var(--mic-idle)', vars);
       expect(contrast(idle, surface('--input-bg')), 'idle mic glyph').toBeGreaterThanOrEqual(4.5);
       expect(contrast(resolve('var(--mic-fg)', vars), over(resolve('var(--mic-bg)', vars), surface('--input-bg'))), 'listening mic').toBeGreaterThanOrEqual(4.5);
     });
   }
 
-  it('the listening mic keeps white at 4.5:1 on its brand blue in five themes and with none; idle is white, or the text colour in light themes', () => {
+  it('the listening mic reads at 4.5:1 on the accent in five themes and with none; idle is the quiet text colour', () => {
     const json = (file: string) => JSON.parse(readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,(\s*[}\]])/g, '$1')).colors;
     const blackBlue = json(path.join(__dirname, '../../friedliver-theme/themes/friedliver-black-blue-color-theme.json'));
     const themes: Record<string, Record<string, string>> = {
@@ -137,19 +140,20 @@ describe('the design tokens keep WCAG contrast in the 2026 themes and the v2 Fri
       'Dark 2026': theme('dark-2026'),
       'Light 2026': theme('light-2026'),
       // VS Code's built-in Dark Modern and Light Modern (dark_modern.json, light_modern.json).
-      'Dark Modern': { '--vscode-button-background': '#0078D4' },
-      'Light Modern': { '--vscode-button-background': '#005FB8' },
+      'Dark Modern': { '--vscode-button-background': '#0078D4', '--vscode-button-foreground': '#FFFFFF' },
+      'Light Modern': { '--vscode-button-background': '#005FB8', '--vscode-button-foreground': '#FFFFFF' },
       none: {},
     };
     for (const [name, colors] of Object.entries(themes)) {
       const vars = { ...declarations(block()), ...colors };
       const back = resolve('var(--mic-bg)', vars);
       expect(contrast(resolve('var(--mic-fg)', vars), back), name).toBeGreaterThanOrEqual(4.5);
-      expect(back.slice(0, 3), `${name}: the brand blue`).toEqual(hex('#0078d4').slice(0, 3));
+      // The one accent, as every other primary (2026-12-31): no blue of its own.
+      expect(back, `${name}: the accent`).toEqual(resolve('var(--accent-bg)', vars));
     }
-    expect(declarations(block())['--mic-idle']).toBe('#fff');
+    expect(declarations(block())['--mic-idle']).toBe('var(--fg-2)');
     const light = css.slice(css.indexOf('body.vscode-light,'), css.indexOf('}', css.indexOf('body.vscode-light,')));
-    expect(declarations(light)['--mic-idle']).toBe('var(--fg)');
+    expect(declarations(light)['--mic-idle']).toBe('var(--fg-2)');
   });
 
   // Every text token a component in components.css draws on a fill of its own (a pill, a chip, a

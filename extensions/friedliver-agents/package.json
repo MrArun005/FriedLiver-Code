@@ -157,27 +157,27 @@
       },
       {
         "command": "friedliver.moveToCenter",
-        "title": "Move Agents to the Center",
+        "title": "Agent View: Chats and the Agent, Full Width",
         "category": "FriedLiver",
         "icon": "$(layout-centered)"
       },
       {
         "command": "friedliver.moveToSide",
-        "title": "Move Agents to the Side",
+        "title": "Code View: Files and Code, the Agent Beside Them",
         "category": "FriedLiver",
         "icon": "$(layout-sidebar-right)"
       },
       {
         "command": "friedliver.openTasks",
-        "title": "Agent Manager",
+        "title": "All Tasks",
         "category": "FriedLiver",
         "icon": "$(checklist)"
       },
       {
         "command": "friedliver.commandCenter",
-        "title": "Command Center",
+        "title": "Agents",
         "category": "FriedLiver",
-        "icon": "$(organization)"
+        "icon": "$(sparkle)"
       },
       {
         "command": "friedliver.welcome",
@@ -214,7 +214,7 @@
       },
       {
         "command": "friedliver.accounts",
-        "title": "Agents & Accounts",
+        "title": "Settings: Agents, Accounts, Maya",
         "category": "FriedLiver",
         "icon": "$(account)"
       },
@@ -463,6 +463,11 @@
           "group": "navigation@1"
         },
         {
+          "command": "friedliver.commandCenter",
+          "when": "view == friedliver.agents",
+          "group": "navigation@2"
+        },
+        {
           "command": "friedliver.openTasks",
           "when": "view == friedliver.agents",
           "group": "1_more@1"
@@ -549,6 +554,16 @@
           "command": "friedliver.openBrowser",
           "when": "activeEditor != 'workbench.editor.browser'",
           "group": "navigation@91"
+        },
+        {
+          "command": "friedliver.moveToSide",
+          "when": "activeWebviewPanelId == 'friedliver.chatPanel' || activeWebviewPanelId == 'friedliver.welcome'",
+          "group": "navigation@92"
+        },
+        {
+          "command": "friedliver.moveToCenter",
+          "when": "activeEditor && activeWebviewPanelId != 'friedliver.chatPanel' && activeWebviewPanelId != 'friedliver.welcome'",
+          "group": "navigation@92"
         }
       ],
       "commandPalette": [
@@ -810,7 +825,7 @@
         "friedliver.chat.fontFamily": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Font for the chat, the Agent Manager and the other FriedLiver views. Empty uses the editor's chat font (the system font). Takes effect when a view next opens."
+          "markdownDescription": "Font for the chat, All tasks and the other FriedLiver views. Empty uses the editor's chat font (the system font). Takes effect when a view next opens."
         },
         "friedliver.chat.liveWriting": {
           "type": "string",
@@ -1100,7 +1115,7 @@
           "type": "array",
           "default": [],
           "maxItems": 16,
-          "markdownDescription": "More agents: any program that speaks ACP on stdin/stdout. Each shows up like the built-in ones (pickers, `@id`, Agents & Accounts, models, approvals, `/discuss`). Read from user settings only, never from a workspace. Put API keys in your shell environment rather than here.",
+          "markdownDescription": "More agents: any program that speaks ACP on stdin/stdout. Each shows up like the built-in ones (pickers, `@id`, Settings, models, approvals, `/discuss`). Read from user settings only, never from a workspace. Put API keys in your shell environment rather than here.",
           "items": {
             "type": "object",
             "required": [
@@ -1167,7 +1182,7 @@
             "Web links open in your system browser. Hold Cmd/Ctrl in a chat to use FriedLiver's browser."
           ],
           "default": "builtin",
-          "markdownDescription": "Where web links you click open: in a chat, the Agent Manager and Images, and (through the editor's link openers) in Markdown previews, hovers, the editor and the terminal. Per-site choices you made in `#workbench.externalUriOpeners#` still win."
+          "markdownDescription": "Where web links you click open: in a chat, All tasks and Images, and (through the editor's link openers) in Markdown previews, hovers, the editor and the terminal. Per-site choices you made in `#workbench.externalUriOpeners#` still win."
         },
         "friedliver.maxRunningAgents": {
           "type": "integer",
@@ -1267,7 +1282,7 @@
         "friedliver.showClaudeCodeSessions": {
           "type": "boolean",
           "default": true,
-          "description": "Show this folder's Claude Code sessions started outside FriedLiver (the claude CLI, the Claude Code extension) in the Agent Manager, read from ~/.claude/projects. FriedLiver only reads them."
+          "description": "Show this folder's Claude Code sessions started outside FriedLiver (the claude CLI, the Claude Code extension) in All tasks, read from ~/.claude/projects. FriedLiver only reads them."
         },
         "friedliver.images.storageLimitMB": {
           "type": "integer",
@@ -1513,7 +1528,7 @@
           },
           "default": [],
           "scope": "machine",
-          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). The sites (`example.com`; subdomains count too) where **Do it** may press vaguely named web buttons when `#friedliver.system.doitOnlyListedSites#` is on. Edited on Agents & Accounts → Mac & Windows control. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). The sites (`example.com`; subdomains count too) where **Do it** may press vaguely named web buttons when `#friedliver.system.doitOnlyListedSites#` is on. Edited on Settings → Mac & Windows control. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1888,7 +1903,7 @@
           {
             "id": "signIn",
             "title": "Sign in to Claude, Codex or Gemini",
-            "description": "**Agents & Accounts** has a card per agent: install it, sign in with its own login (Google, ChatGPT, Claude) or an API key kept in the editor's secret storage (Gemini also takes Vertex AI), see which account is in use, sign out, and pick the model and effort new chats start with. Your logins stay with the company that runs each agent. Prefer another agent extension, such as Claude Code or Cline? Get it from the gallery as it is.\n[Open Agents & Accounts](command:friedliver.accounts)\n[Get Another Agent Extension](command:friedliver.otherAgents)",
+            "description": "**Settings** has a card per agent: install it, sign in with its own login (Google, ChatGPT, Claude) or an API key kept in the editor's secret storage (Gemini also takes Vertex AI), see which account is in use, sign out, and pick the model and effort new chats start with. Your logins stay with the company that runs each agent. Prefer another agent extension, such as Claude Code or Cline? Get it from the gallery as it is.\n[Open Settings](command:friedliver.accounts)\n[Get Another Agent Extension](command:friedliver.otherAgents)",
             "media": {
               "svg": "media/walkthrough/sign-in.svg",
               "altText": "The Agents accounts list: one agent signed in, one not installed, one waiting for sign-in."
@@ -1901,10 +1916,10 @@
           {
             "id": "agentManager",
             "title": "Run a task on several agents",
-            "description": "The Agent Manager sends one task to several agents at once and sorts their work into Needs you, Working and Done.\n[Open the Agent Manager](command:friedliver.openTasks)",
+            "description": "New task sends one task to several agents at once. All tasks sorts their work into Needs you, Working and Done.\n[Open All tasks](command:friedliver.openTasks)",
             "media": {
               "svg": "media/walkthrough/agent-manager.svg",
-              "altText": "The Agent Manager board with one task sent to three agents."
+              "altText": "All tasks with one task sent to three agents."
             },
             "completionEvents": [
               "onCommand:friedliver.openTasks"

@@ -6,7 +6,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import type { VendorAgentId } from '@friedliver/main/agents/registry';
 import { Accounts } from './host/accounts';
-import { ACCOUNTS_PANEL, AccountsPage, userSettingObject } from './host/accountsPage';
+import { ACCOUNTS_PANEL, AccountsPage } from './host/accountsPage';
 import { execFile } from 'node:child_process';
 import { activateRestricted } from './restricted';
 import { BrowserPanel } from './host/browser';
@@ -29,7 +29,7 @@ import { imagePreview, imageThumb, workerScaler } from './host/imageAccess';
 import { ImageStore, sweepOld, type Copy, type GalleryRef, type Limits } from './host/imageStore';
 import { commandNotice, plainText } from './host/notify';
 import { insideRoots } from './host/paths';
-import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
+import { ensureFile, IMPORT_SOURCES, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, readPersonalRules, remember, writePersonalRules } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
 import { cardAsk } from './shared/companionFeed';
@@ -38,7 +38,7 @@ import { toastButtons } from './shared/toastButtons';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
-import { AGENT_TITLES, MAYA, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
+import { AGENT_TITLES, MAYA, parseChoices, SETUP_AGENTS } from './shared/firstRun';
 import { draftFrom, homePath, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
@@ -80,10 +80,10 @@ import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions
 import { CardBeside } from './host/cardBeside';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
-import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Surface } from './host/webviews';
-import { installedOrUnknown, isVendor, preselectAgents, rosterOf, shownAgents } from './shared/accounts';
+import { attachSurface, post, type Script, type Surface } from './host/webviews';
+import { installedOrUnknown, isVendor, preselectAgents, rosterOf, shownAgents, type RuleFile, type RulesView } from './shared/accounts';
 import { discussLayoutOf, type DiscussLayout } from './shared/discussView';
-import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type HostMessage, type TaskChoices, type WebviewMessage } from './shared/messages';
+import { LIMITS, type Attachment, type ClaudeSession, type HostMessage, type TaskChoices, type WebviewMessage } from './shared/messages';
 import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
@@ -142,7 +142,8 @@ async function revealOnFirstStart(context: vscode.ExtensionContext): Promise<voi
   const store = fork && vscode.workspace.workspaceFolders ? context.workspaceState : context.globalState;
   if (store.get<boolean>('friedliver.revealed')) return;
   await store.update('friedliver.revealed', true);
-  await vscode.commands.executeCommand('workbench.view.extension.friedliver');
+  // With no folder the page to start from fills the window: beside it, the side bar with the chats, not a second box to type in.
+  await vscode.commands.executeCommand(fork && !vscode.workspace.workspaceFolders ? 'workbench.view.extension.friedliver-chats' : 'workbench.view.extension.friedliver');
   // Opening the container takes focus; give it back to the file being edited.
   if (vscode.window.activeTextEditor) await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
 }
@@ -157,7 +158,7 @@ export class Controller {
   readonly core: AgentCore;
   readonly reviews: ReviewUi;
   readonly accounts: Accounts;
-  /** Agents & Accounts (host/accountsPage.ts). */
+  /** Settings (host/accountsPage.ts). */
   readonly accountsPage: AccountsPage;
   /** Chats an inline edit owns: their reviews and prompts are refused, never shown. */
   private readonly inlineChats = new Set<string>();
@@ -168,7 +169,7 @@ export class Controller {
   private readonly systemLog = vscode.window.createOutputChannel('FriedLiver: System Actions');
   /** Mac & Windows control, for the Stop command (and the overlay's Stop pill). */
   private systemControl?: SystemControl;
-  /** Set Up App Control (host/setupPage.ts), the action history and its page (host/historyPage.ts). */
+  /** Set Up App Control (host/setupPage.ts), the action history and what its section in Settings does (host/historyPage.ts). */
   private readonly setupPage: SetupPage;
   private readonly actionHistory: ActionHistory;
   private readonly historyPage: HistoryPage;
@@ -183,8 +184,8 @@ export class Controller {
   private projectIndex?: ProjectIndexHost;
   private readonly autoItem = vscode.window.createStatusBarItem('friedliver.fullAuto', vscode.StatusBarAlignment.Right, 101);
   private shownStatus?: string;
-  /** Open Decision Inbox ran while the Agent Manager was loading. */
-  private inboxWanted = false;
+  /** Open Decision Inbox ran while All tasks was loading. */
+  private taskPageWanted?: 'showInbox' | 'showImages';
   private agentsView?: vscode.WebviewView;
   /** Chats in the editor area: each its own editor tab. */
   private readonly chatTabs = new ChatTabs<vscode.WebviewPanel>((chatId, column, preserveFocus) => {
@@ -195,7 +196,7 @@ export class Controller {
     this.adoptPanel(panel, 'chat', chatId);
   });
   private tasksPanel?: vscode.WebviewPanel;
-  /** The Command Center: the named agents at a glance (docs/WORKFORCE.md). */
+  /** The Agents page: the named agents at a glance (docs/WORKFORCE.md). */
   private commandPanel?: vscode.WebviewPanel;
   /** The one real screen, mouse and keyboard: every agent's screen steps take turns, in every FriedLiver window (desktopLock.ts, machineLock.ts). */
   private readonly desktop = new DesktopLock({ machine: new MachineLock(), spokenTo: () => this.voiceRun?.spokenTo() });
@@ -232,7 +233,6 @@ export class Controller {
   private readonly customSecrets: CustomSecrets;
   /** Remembered "Always allow" answers: the user's own storage (global for websites and agent tools, this workspace's for folders and commands). */
   readonly permissions: Permissions;
-  private permissionsPanel?: { panel: vscode.WebviewPanel; ready: boolean };
   private readonly asked = new Set<string>();
   /** Decisions with a notification of their own still open; later ones are counted in one summary. */
   private readonly toasts = new Set<string>();
@@ -355,7 +355,7 @@ export class Controller {
       home: os.homedir(),
       // The app itself and its data (settings, extensions' storage, these rules): an agent never gets to change FriedLiver without asking.
       sensitive: [appBundle(vscode.env.appRoot), userDataDir(context.globalStorageUri.fsPath)],
-      onChange: () => this.postPermissions(),
+      onChange: () => void this.accountsPage?.refreshShown(),
     });
     perfMark('ctor:accounts+permissions');
     const noFolderCwd = path.join(context.globalStorageUri.fsPath, 'no-folder');
@@ -419,9 +419,9 @@ export class Controller {
     this.systemControl = system;
     perfMark('ctor:pointer+system');
     this.setupPage = new SetupPage(context.extensionUri, context.globalState, this.setupHost(system));
-    this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.historyPage?.refresh());
-    this.historyPage = new HistoryPage(context.extensionUri, this.actionHistory, system, (line) => this.systemLog.appendLine(line));
-    context.subscriptions.push(this.setupPage, this.historyPage);
+    this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.accountsPage?.refreshShown());
+    this.historyPage = new HistoryPage(this.actionHistory, system, (line) => this.systemLog.appendLine(line));
+    context.subscriptions.push(this.setupPage);
     // A spoken "stop" (voiceRun.ts) also ends an agent's acting in other apps, like the Stop command. The next request
     // the person makes is theirs to run: a halt that spoken stop left (and nothing else did since) ends with it, so its
     // first step in an app does not wait on a card no one is in front of to answer.
@@ -453,6 +453,13 @@ export class Controller {
       configs: () => this.customConfig,
       secrets: this.customSecrets,
       clientVersion: String(context.extension.packageJSON.version ?? '0.0.0'),
+    }, {
+      maya: () => this.mayaButton?.state() ?? 'missing',
+      permissions: this.permissions,
+      history: this.historyPage,
+      rules: () => this.rulesView(),
+      openRules: (file) => (file === 'import' ? this.importRules() : this.openRuleFile(file === 'personal' ? undefined : file === 'project' ? PROJECT_RULES : file === 'memory' ? PROJECT_MEMORY : file)),
+      savePersonalRules: (text) => writePersonalRules(this.context.globalStorageUri.fsPath, text),
     });
     this.core = new AgentCore({
       mayaGuard: id => this.mayaSession?.guard(id),
@@ -614,7 +621,7 @@ export class Controller {
     this.statusItem.command = 'friedliver.openInbox';
     this.statusItem.color = new vscode.ThemeColor('friedliver.decision');
     this.workingItem.name = 'FriedLiver agents working';
-    this.workingItem.command = 'friedliver.openTasks';
+    this.workingItem.command = 'friedliver.commandCenter';
     this.autoItem.name = 'FriedLiver Full auto';
     this.autoItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   }
@@ -668,7 +675,7 @@ export class Controller {
     });
     context.subscriptions.push(this.remote);
     perfMark('start:remote');
-    // What FriedLiver's compact answers saved, per chat, for the usage tooltip and the Agent Manager.
+    // What FriedLiver's compact answers saved, per chat, for the usage tooltip and All tasks.
     const saved = (chatId: string, naive: number, sent: number) => this.core.noteTokens(chatId, { naive, sent });
     this.projectIndex!.onSaved = saved;
     this.browser.onSaved = saved;
@@ -734,7 +741,7 @@ export class Controller {
     command('friedliver.system.showLog', () => this.systemLog.show(true));
     command('friedliver.system.stop', () => this.systemControl?.stop('Stopped by the person (the Stop command).'));
     command('friedliver.system.setup', () => this.setupPage.show());
-    command('friedliver.system.history', () => this.historyPage.show());
+    command('friedliver.system.history', () => this.accountsPage.show('history'));
     command('friedliver.system.editInstructions', () => this.editAppControlInstructions());
     command('friedliver.sendFeedback', () => this.sendFeedback());
     command('friedliver.system.undo', () => this.historyPage.undo());
@@ -751,7 +758,7 @@ export class Controller {
             else this.showWaiting(q.get('id') ?? '');
           }
           else if (uri.path === '/setup') this.setupPage.show();
-          else if (uri.path === '/history') this.historyPage.show();
+          else if (uri.path === '/history') this.accountsPage.show('history');
           else if (uri.path === '/feedback') void this.sendFeedback();
         },
       }),
@@ -790,7 +797,7 @@ export class Controller {
     command('friedliver.commandCenter', () => this.openCommandCenter());
     // `{ draft }`: what was typed in the built-in Agents window, which patch 0230 sends here instead of opening it.
     command('friedliver.welcome', (opts?: unknown) => this.openWelcome(draftFrom(opts)));
-    // The title bar's Needs-you pill (§2.33) opens the Agent Manager, where Needs you is the first column.
+    // The title bar's Needs-you pill (§2.33) opens All tasks, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
     // The first start on a Mac or PC: until the setup is finished, it opens once by itself in an empty window; with a
     // file open it never takes the editor away, and a status bar entry offers it instead.
@@ -826,11 +833,11 @@ export class Controller {
     command('friedliver.review.reject', (reviewId?: unknown) => {
       if (!this.reviews.reject(typeof reviewId === 'string' ? reviewId : undefined)) void vscode.window.showInformationMessage('No agent edit is waiting here.');
     });
-    command('friedliver.accounts', (agent?: unknown) => this.accountsPage.show(isAgentKey(agent) ? agent : undefined));
-    command('friedliver.addAgent', () => this.accountsPage.showForm());
+    command('friedliver.accounts', (agent?: unknown) => this.accountsPage.show(isAgentKey(agent) ? { agent } : 'agents'));
+    command('friedliver.addAgent', () => this.accountsPage.show({ form: true }));
     command('friedliver.accounts.check', (node?: { agent?: unknown }) => {
       if (isAgentKey(node?.agent)) void this.accounts.check(node.agent);
-      else this.accountsPage.show();
+      else this.accountsPage.show('agents');
     });
     command('friedliver.signIn', (agent: unknown, methodId: unknown) => {
       if (isAgentKey(agent) && typeof methodId === 'string') void this.accounts.signIn(agent, methodId);
@@ -838,8 +845,8 @@ export class Controller {
     command('friedliver.setApiKey', (node?: { agent?: unknown }) => this.accounts.setKey(VENDOR_AGENTS.find((a) => a === node?.agent)));
     command('friedliver.stopAgents', () => this.core.stopAll());
     command('friedliver.otherAgents', () => this.otherAgents());
-    command('friedliver.managePermissions', () => this.managePermissions());
-    command('friedliver.rules.open', () => this.openRules());
+    command('friedliver.managePermissions', () => this.accountsPage.show('rules'));
+    command('friedliver.rules.open', () => this.accountsPage.show('rules'));
     command('friedliver.rules.openMemory', () => this.openRuleFile(PROJECT_MEMORY));
     command('friedliver.rules.import', () => this.importRules());
     command('friedliver.review.acceptAll', (chatId?: unknown) => this.decideAll(typeof chatId === 'string' ? chatId : undefined, 'accept'));
@@ -884,20 +891,11 @@ export class Controller {
     await vscode.window.showTextDocument(vscode.Uri.file(file));
   }
 
-  /** Rules every agent follows: the project's, the user's own, and the project memory. */
-  private async openRules(): Promise<void> {
-    const pick = await vscode.window.showQuickPick(
-      [
-        { label: 'Project rules', description: PROJECT_RULES, rel: PROJECT_RULES as string | undefined },
-        { label: 'Personal rules', description: 'yours, in every project', rel: undefined },
-        { label: 'Project memory', description: PROJECT_MEMORY, rel: PROJECT_MEMORY },
-        { label: 'Import from CLAUDE.md / AGENTS.md / GEMINI.md', description: 'into ' + PROJECT_RULES, rel: 'import' },
-      ],
-      { title: 'Shared rules for Claude, Codex and Gemini' },
-    );
-    if (!pick) return;
-    if (pick.rel === 'import') return this.importRules();
-    await this.openRuleFile(pick.rel);
+  /** Settings, Rules: the person's own rules, and the folder's files agents read (their own only where they are). */
+  private async rulesView(): Promise<RulesView> {
+    const folder = this.folders()[0];
+    const own = folder ? IMPORT_SOURCES.filter((f) => existsSync(path.join(folder, f))) : [];
+    return { personal: await readPersonalRules(this.context.globalStorageUri.fsPath), ...(folder ? { folder: path.basename(folder) } : {}), files: own as RuleFile[] };
   }
 
   private async importRules(): Promise<void> {
@@ -1178,7 +1176,7 @@ export class Controller {
   }
 
   /**
-   * Open on a notification, a card or the Agent Manager: the chat in the chat tab, opening one when
+   * Open on a notification, a card or All tasks: the chat in the chat tab, opening one when
    * there is none (or in the side Agents view when that is on screen instead). Selected before any
    * view opens, so a view that loads gets it in its snapshot, and the item to reveal is sent again
    * once it's ready. Never throws: its callers are notification buttons that can't show an error.
@@ -1249,9 +1247,9 @@ export class Controller {
             roster: this.roster(),
             discussLayout: this.discussLayout(),
           });
-          if (surface.kind === 'tasks' && this.inboxWanted) {
-            this.inboxWanted = false;
-            post(surface, { type: 'showInbox' });
+          if (surface.kind === 'tasks' && this.taskPageWanted) {
+            post(surface, { type: this.taskPageWanted });
+            this.taskPageWanted = undefined;
           }
           if (surface.kind === 'tasks' || surface.kind === 'images') {
             if (this.claudeImages.length) post(surface, { type: 'claudeImages', sessions: this.claudeImages });
@@ -1474,6 +1472,15 @@ export class Controller {
         case 'openInbox':
           this.openInbox();
           return;
+        case 'openImages':
+          this.openTaskPage('showImages');
+          return;
+        case 'openAgents':
+          this.openCommandCenter();
+          return;
+        case 'maya':
+          await vscode.commands.executeCommand('friedliver.maya.menu');
+          return;
         case 'openTasks':
           this.openTasks();
           return;
@@ -1532,7 +1539,7 @@ export class Controller {
           this.core.star(m.chatId, m.starred);
           return;
         case 'openRules':
-          void this.openRules();
+          this.accountsPage.show('rules');
           return;
         case 'showLog':
           this.log.show(true);
@@ -1576,11 +1583,7 @@ export class Controller {
           await this.core.allowAlways(m.requestId !== undefined ? { requestId: m.requestId } : { commandId: m.commandId! }, m.grant);
           return;
         case 'managePermissions':
-          this.managePermissions();
-          return;
-        case 'revokePermission':
-        case 'revokeAllPermissions':
-          await this.permissionMessage(m);
+          this.accountsPage.show('rules');
           return;
         case 'reviewAll':
           this.decideAll(m.chatId, m.action);
@@ -1610,10 +1613,10 @@ export class Controller {
           await this.otherAgents();
           return;
         case 'addAgent':
-          this.accountsPage.showForm();
+          this.accountsPage.show({ form: true });
           return;
         case 'openAccounts':
-          this.accountsPage.show(m.agent);
+          this.accountsPage.show(m.agent ? { agent: m.agent } : 'agents');
           return;
         case 'answerQuestion':
           this.core.answerQuestion(m.requestId, m.action, m.values);
@@ -1703,7 +1706,7 @@ export class Controller {
         if (isVendor(action.agent)) await this.accounts.setKey(action.agent);
         return;
       case 'accounts':
-        this.accountsPage.show(action.agent);
+        this.accountsPage.show({ agent: action.agent });
         return;
       case 'install': {
         // FriedLiver's own install line for that agent, typed but not run: the user reads it and
@@ -1741,7 +1744,7 @@ export class Controller {
           { title: 'New chat with…' },
         );
     if (picked && !picked.agent) {
-      this.accountsPage.showForm();
+      this.accountsPage.show({ form: true });
       return undefined;
     }
     const chosen = picked?.agent;
@@ -1759,10 +1762,15 @@ export class Controller {
     }
   }
 
-  /** The chat (the current one, else the latest open one, else a new one) in its editor tab. */
+  /**
+   * The agent view: the chats in the side bar, and the chat (the current one, else the latest open one) over the full
+   * width; the page to start from while there is none. With a `column`, only the chat moves there.
+   */
   async moveToCenter(column?: vscode.ViewColumn, chatId = this.lastSelected): Promise<void> {
-    const id = (chatId && this.core.chat(chatId) ? chatId : undefined) ?? this.core.snapshot.chats.find((c) => !c.archived)?.id ?? (await this.newChat());
+    if (!column) await vscode.commands.executeCommand('workbench.view.extension.friedliver-chats');
+    const id = (chatId && this.core.chat(chatId) ? chatId : undefined) ?? this.core.snapshot.chats.find((c) => !c.archived)?.id;
     if (id) this.chatTabs.open(id, column);
+    else await vscode.commands.executeCommand('friedliver.welcome');
     await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
   }
 
@@ -1780,20 +1788,28 @@ export class Controller {
     }
   }
 
+  /** The code view: the files, the code, and the agent in its panel beside them. */
   async moveToSide(): Promise<void> {
     for (const p of this.chatTabs.all()) p.dispose();
+    const start = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.endsWith('friedliver.welcome'));
+    if (start.length) await vscode.window.tabGroups.close(start);
+    if (vscode.workspace.workspaceFolders) await vscode.commands.executeCommand('workbench.view.explorer');
     await vscode.commands.executeCommand('friedliver.agents.focus');
   }
 
-  /** Open Decision Inbox: the Agent Manager on its Inbox; a Manager still loading turns to it once ready. */
+  /** Open Decision Inbox: All tasks on its Inbox; a Manager still loading turns to it once ready. */
   openInbox(): void {
-    const live = [...this.surfaces].find((s) => s.kind === 'tasks' && s.ready && s.visible());
-    this.openTasks();
-    if (live) post(live, { type: 'showInbox' });
-    else this.inboxWanted = true;
+    this.openTaskPage('showInbox');
   }
 
-  /** While you look at the Agent Manager, a diff an agent opens goes beside it, unfocused, instead of covering it. */
+  private openTaskPage(type: 'showInbox' | 'showImages'): void {
+    const live = [...this.surfaces].find((s) => s.kind === 'tasks' && s.ready && s.visible());
+    this.openTasks();
+    if (live) post(live, { type });
+    else this.taskPageWanted = type;
+  }
+
+  /** While you look at All tasks, a diff an agent opens goes beside it, unfocused, instead of covering it. */
   private besideManager(): ReviewPlacement | undefined {
     return this.tasksPanel?.active ? { viewColumn: vscode.ViewColumn.Beside, focus: false } : undefined;
   }
@@ -1813,7 +1829,7 @@ export class Controller {
       }
       return;
     }
-    const panel = vscode.window.createWebviewPanel('friedliver.welcome', 'Welcome', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
+    const panel = vscode.window.createWebviewPanel('friedliver.welcome', 'New task', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
     this.adoptPanel(panel, 'welcome');
   }
 
@@ -1852,17 +1868,17 @@ export class Controller {
     });
   }
 
-  /** The Command Center: the named agents, what each does, and what waits for you (docs/WORKFORCE.md). */
+  /** The Agents page: the named agents, what each does, and what waits for you (docs/WORKFORCE.md). */
   openCommandCenter(): void {
     if (this.commandPanel) {
       this.commandPanel.reveal();
       return;
     }
-    const panel = vscode.window.createWebviewPanel('friedliver.command', 'Command Center', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
+    const panel = vscode.window.createWebviewPanel('friedliver.command', 'Agents', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
     this.adoptPanel(panel, 'command');
   }
 
-  /** The named agents, to every Command Center; `said` answers the command just given. */
+  /** The named agents, to every Agents page; `said` answers the command just given. */
   private postCrew(said?: string): void {
     const surfaces = [...this.surfaces].filter((s) => s.kind === 'command');
     if (!surfaces.length || !this.workforce) return;
@@ -1880,7 +1896,7 @@ export class Controller {
     for (const s of surfaces) post(s, message);
   }
 
-  /** A command typed in the Command Center: to the agent it names, else to the one picked beside the box. */
+  /** A command typed on the Agents page: to the agent it names, else to the one picked beside the box. */
   private async crewCommand(text: string, to?: string): Promise<void> {
     const wf = this.workforce;
     const picked = to ? wf.get(to) : undefined;
@@ -1907,7 +1923,7 @@ export class Controller {
       this.tasksPanel.reveal();
       return;
     }
-    const panel = vscode.window.createWebviewPanel('friedliver.tasks', 'Agent Manager', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
+    const panel = vscode.window.createWebviewPanel('friedliver.tasks', 'All tasks', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
     this.adoptPanel(panel, 'tasks');
   }
 
@@ -2106,7 +2122,7 @@ export class Controller {
 
   /**
    * Whether the user can see this chat's question right now: the window has
-   * focus and a visible chat view shows that chat, or the Agent Manager is up.
+   * focus and a visible chat view shows that chat, or All tasks is up.
    * Then the card on screen is enough and no notification pops up.
    */
   private onScreen(chatId?: string): boolean {
@@ -2185,7 +2201,7 @@ export class Controller {
   }
 
   /** On every approval toast: the remembered "Always allow" answers, to look over or revoke. */
-  private readonly manageButton = { title: 'Manage', run: () => this.managePermissions() };
+  private readonly manageButton = { title: 'Manage', run: () => this.accountsPage.show('rules') };
 
   private askBridge(ask: { chatId: string; requestId: string; title: string; detail?: string; always?: string; careful?: boolean; once?: boolean }): void {
     if (isExternal(ask.chatId)) {
@@ -2201,7 +2217,7 @@ export class Controller {
       const titles = toastButtons(Object.keys(buttons).map((title) => ({ title }))).map((b) => b.title);
       void vscode.window.showWarningMessage(`${plainText(ask.title)}: ${plainText(ask.detail ?? '')}`, ...titles).then((picked) => {
         const answer = picked ? buttons[picked] : undefined;
-        if (answer === 'manage') this.managePermissions();
+        if (answer === 'manage') this.accountsPage.show('rules');
         else if (answer) this.core.answerBridge(ask.requestId, answer);
       });
       return;
@@ -2405,50 +2421,6 @@ export class Controller {
       this.fileList = { at: Date.now(), files: Promise.resolve(files) };
     }
     return this.fileList.files;
-  }
-
-  /** "FriedLiver: Manage Permissions": every remembered "Always allow", to revoke. */
-  managePermissions(): void {
-    if (this.permissionsPanel) {
-      this.permissionsPanel.panel.reveal();
-      return;
-    }
-    const panel = vscode.window.createWebviewPanel('friedliver.permissions', 'Permissions', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
-    this.permissionsPanel = { panel, ready: false };
-    panel.webview.options = webviewOptions(this.context.extensionUri);
-    panel.webview.html = webviewHtml(panel.webview, this.context.extensionUri, 'permissions', 'Permissions');
-    const sub = panel.webview.onDidReceiveMessage((raw: unknown) => {
-      const m = parseWebviewMessage(raw);
-      if (m) void this.permissionMessage(m);
-    });
-    panel.onDidDispose(() => {
-      sub.dispose();
-      this.permissionsPanel = undefined;
-    });
-  }
-
-  private async permissionMessage(m: WebviewMessage): Promise<void> {
-    if (m.type === 'ready' && this.permissionsPanel) {
-      this.permissionsPanel.ready = true;
-      this.postPermissions();
-    } else if (m.type === 'revokePermission') {
-      this.permissions.revoke(m.id);
-    } else if (m.type === 'revokeAllPermissions') {
-      const n = this.permissions.list().length;
-      if (!n) return;
-      const ok = await vscode.window.showWarningMessage(
-        `Revoke all ${n} remembered permission${n === 1 ? '' : 's'}?`,
-        { modal: true, detail: 'Agents ask again before using these websites, folders, commands and tools.' },
-        'Revoke all',
-      );
-      if (ok === 'Revoke all') this.permissions.revokeAll();
-    }
-  }
-
-  private postPermissions(): void {
-    if (!this.permissionsPanel?.ready) return;
-    const message: HostMessage = { type: 'permissions', rules: this.permissions.list() };
-    void this.permissionsPanel.panel.webview.postMessage(message).then(undefined, () => {});
   }
 
   private roster() {
@@ -2815,16 +2787,15 @@ export class Controller {
     context.subscriptions.push(item, { dispose: () => clearInterval(hide) });
   }
 
-  /** What the setup reads and writes: the user's own settings, Agents & Accounts, the shared setup with the Companion, the try-it. */
+  /** What the setup reads and writes: the user's own settings, the Settings page, the shared setup with the Companion, the try-it. */
   private setupHost(system: SystemControl): SetupHost {
     const sys = () => vscode.workspace.getConfiguration('friedliver.system');
-    // The user's own values only: a mode counts as chosen once the tools that act in apps are on.
+    const own = (key: 'appControl' | 'whileIWork') => sys().inspect<unknown>(key)?.globalValue;
+    // The user's own values only.
     const load = async () => {
       const agent = vscode.workspace.getConfiguration('friedliver.voice').inspect<unknown>('agent')?.globalValue;
       const shared = await readSharedSetup();
-      const mode = sys().inspect<unknown>('appControl')?.globalValue;
-      const work = sys().inspect<unknown>('whileIWork')?.globalValue;
-      return { choices: parseChoices({ agent, character: shared?.character, mode: this.uiToolsOn() ? mode : undefined, work }) };
+      return { choices: parseChoices({ agent, character: shared?.character, mode: own('appControl'), work: own('whileIWork') }) };
     };
     return {
       agents: () =>
@@ -2834,8 +2805,8 @@ export class Controller {
         }),
       onAgentsChanged: this.accounts.onDidUpdate,
       checkAgent: async (agent) => void (await this.accounts.check(agent)),
-      // The person signs in themselves, on the agent's card in Agents & Accounts: never from here.
-      signIn: (agent) => this.accountsPage.show(agent),
+      // The person signs in themselves, on the agent's card in Settings: never from here.
+      signIn: (agent) => this.accountsPage.show({ agent }),
       load,
       apply: async (c) => {
         if (c.agent) await vscode.workspace.getConfiguration('friedliver.voice').update('agent', c.agent, vscode.ConfigurationTarget.Global);
@@ -2844,18 +2815,15 @@ export class Controller {
           // "Hey Maya". Her name goes too, for a Companion from before she was the only one (it takes it as its wake word).
           await writeSharedSetup({ character: c.character, wake: true, at: Date.now(), by: 'editor', name: MAYA }).catch((err) => this.log.warn(`Setup: couldn't share the wake word with the Companion: ${messageOf(err)}`));
         }
-        if (c.mode) {
-          await this.accountsPage.setAppControl(c.mode);
-          // Choosing a mode turns app control on: the tools that act inside apps, which are off until the user says so.
-          if (sys().inspect<unknown>('appControl')?.globalValue === c.mode) {
-            const tools = { ...userSettingObject(sys().inspect<unknown>('tools')?.globalValue), ...Object.fromEntries(SETUP_TOOLS.map((t) => [t, true])) };
-            await sys().update('tools', tools, vscode.ConfigurationTarget.Global);
-            if (sys().inspect<unknown>('enabled')?.globalValue === false) await sys().update('enabled', true, vscode.ConfigurationTarget.Global);
-          }
-        }
-        if (c.work) await this.accountsPage.setWhileIWork(c.work);
         const saved = await load();
         return { ...(c.character ? { character: c.character } : {}), ...saved.choices };
+      },
+      // Finish starts app control on Do it, in the background (the owner's choice; the last step says so): only what the
+      // person never chose themselves. What always asks (paying, deleting for good, passwords) is the same in Do it.
+      startDefaults: async () => {
+        if (own('appControl') === undefined) await sys().update('appControl', 'doit', vscode.ConfigurationTarget.Global);
+        if (own('whileIWork') === undefined) await sys().update('whileIWork', 'background', vscode.ConfigurationTarget.Global);
+        this.log.info(`Setup finished: app control ${String(own('appControl'))}, ${String(own('whileIWork'))}.`);
       },
       tryIt: async (progress) => {
         const platform = system.platform;
@@ -2872,11 +2840,6 @@ export class Controller {
         if (process.platform === 'darwin') execFile('/usr/bin/open', ['-R', appBundle(vscode.env.appRoot)], () => undefined);
       },
     };
-  }
-
-  /** Whether the user turned the tools that act inside apps on (all of them read and act: the setup's "on"). */
-  private uiToolsOn(): boolean {
-    return systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).tools.system_ui_act;
   }
 
   // ---- Voice from the Companion ----
@@ -3234,7 +3197,7 @@ const VOICE_CHAT = 'friedliver.voice.chat';
 /** Where a task typed with no folder open waits for the folder (globalState). */
 const PENDING_TASK = 'friedliver.pendingTask';
 
-/** The last item of the host's agent pickers: Agents & Accounts on its "Add an agent" form. */
+/** The last item of the host's agent pickers: Settings on its "Add an agent" form. */
 export const ADD_AGENT_PICK: vscode.QuickPickItem = { label: '$(add) Add an agent…', description: 'any ACP agent' };
 
 /** media/agent-<this>.svg: a built-in agent's own, or a custom agent's glyph (scripts/agent-icons.mjs). */

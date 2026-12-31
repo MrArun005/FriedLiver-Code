@@ -26,7 +26,9 @@ const END = '/* ---- Banners above the composer';
 // agent works (chat.tsx) no longer says it always waits for the turn to end. Styles unchanged, so the hash is the same.
 // 2026-12-30: the owner's five rules for the whole app (hierarchy, 8-point grid, four font sizes, layered glass, ambient
 // light): its sizes and spaces moved to the new tokens, and focus is its edge alone, with no halo. DOM and controls unchanged.
-const APPROVED = '5ed03ba6b20fe29b04e8a987bd0a545dd755339fa890f51b6c3c35bd5b708d68';
+// 2026-12-31: owner-approved redesign ("the design is good do the changes"): one + for adding and commands, the agent's
+// name and the mode as plain words, the mic beside Send, quiet neutrals and one thin edge.
+const APPROVED = '0bb4f06ced88830211bef48b2b5f0d3a801196a0faa9287c70732833722e3247';
 
 describe('approved composer', () => {
   it('keeps its styles', () => {

@@ -58,6 +58,11 @@ export function Button({ variant, size, icon, iconEnd, kbd, loading, block, trun
   );
 }
 
+/** A plain row or line of words that is one press (a place to go, a file, a fold): its class draws it. */
+export function PlainButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...props} />;
+}
+
 /** A square button with one icon; its label is the tooltip and the accessible name. Quiet unless told. */
 export function IconButton({
   icon,
@@ -292,6 +297,7 @@ export function ChoiceRow({
   selected,
   label,
   desc,
+  end,
   kbd,
   onPick,
   action,
@@ -302,6 +308,8 @@ export function ChoiceRow({
   selected: boolean;
   label: ReactNode;
   desc?: ReactNode;
+  /** A small word at the row's end: its state. */
+  end?: ReactNode;
   kbd?: string;
   onPick(): void;
   /** Not a choice but an action in the list ("Other…" in a multi-select): a plain button, no dot. */
@@ -324,6 +332,7 @@ export function ChoiceRow({
         <span>{label}</span>
         {desc && <span className="fl-radio__desc">{desc}</span>}
       </span>
+      {end && <span className="fl-radio__desc fl-radio__key">{end}</span>}
       {kbd && <Keycaps keys={kbd} className="fl-radio__key" />}
     </button>
   );
@@ -384,24 +393,30 @@ export function selectTrigger(value: ReactNode, placeholder = 'Choose…') {
 }
 
 /**
- * The Ask box (§2.36): the Welcome hero's one input, 52 tall, with an icon and the primary action inside at
- * its end (`children`). Enter submits.
+ * The one box to write in (New task, "tell it what to do instead"): the words, then a row with the page's own quiet
+ * pickers (`children`) and the round send. Enter sends; Shift+Enter is a new line.
  */
-export function AskBox({ value, onInput, onSubmit, placeholder, label, hero, children }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; /** The page's one place to start: taller, rounder, lit. */ hero?: boolean; children?: ReactNode }) {
+export function AskBox({ value, onInput, onSubmit, placeholder, label, send = 'Send', rows = 2, children, ref, ...rest }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; /** What the round button does. */ send?: string; rows?: number; children?: ReactNode; ref?: Ref<HTMLTextAreaElement> } & Pick<TextareaHTMLAttributes<HTMLTextAreaElement>, 'autoFocus' | 'disabled' | 'maxLength'>) {
   return (
-    <label className={hero ? 'fl-ask fl-ask--hero' : 'fl-ask'}>
-      <input
+    <div className="fl-ask">
+      <textarea
+        {...rest}
+        ref={ref}
+        rows={rows}
         value={value}
         placeholder={placeholder}
         aria-label={label}
         onInput={(e) => onInput(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+          if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
           e.preventDefault();
           onSubmit();
         }}
       />
-      {children}
-    </label>
+      <div className="fl-ask__foot">
+        {children}
+        <IconButton icon="up" variant="primary" size="lg" round className="fl-ask__send" label={send} disabled={rest.disabled || !value.trim()} onClick={onSubmit} />
+      </div>
+    </div>
   );
 }

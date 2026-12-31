@@ -119,12 +119,10 @@ try {
       if (w === 1200) await axe(p, '01', null);
       await p.close();
     }
-    const t = await open(`surface=tasks&${D}&empty=1&view=board`, 1200, 800);
-    await shot(t, '01-empty-manager-board-1200');
+    const t = await open(`surface=tasks&${D}&empty=1`, 1200, 800);
+    await shot(t, '01-empty-tasks-1200');
     await t.keyboard.press('2');
-    await shot(t, '01-empty-manager-list-1200');
-    await t.keyboard.press('3');
-    await shot(t, '01-empty-manager-map-1200');
+    await shot(t, '01-empty-needs-you-1200');
     await t.close();
     const l = await open(`surface=chat&${D}&empty=1&list=1`, 300, 800);
     await shot(l, '01-empty-chats-list-300');
@@ -492,46 +490,41 @@ try {
     await sm.close();
   }
 
-  // ---------- 12 Agent Manager ----------
+  // ---------- 12 All tasks and Agents ----------
   if (want('12')) {
     for (const w of [1200, 640]) {
-      for (const view of ['board', 'list', 'map']) {
-        const p = await open(`surface=tasks&${D}&view=${view}`, w, 900);
-        await shot(p, `12-manager-${view}-${w}`);
-        note('12', `page h-scroll ${view}@${w}`, await hScroll(p));
-        if (view === 'board') {
-          note('12', `board spills @${w}`, await spills(p, '.columns'));
-          const card = p.locator('.task-card').nth(1);
-          await card.hover();
-          await p.waitForTimeout(250);
-          await shot(p, `12-board-card-hover-${w}`);
-          const more = card.locator('button[aria-label*="More"], .card-top button').last();
-          if (await more.count()) {
-            await more.click();
-            await shot(p, `12-board-card-more-menu-${w}`);
-            await p.keyboard.press('Escape');
-          }
-          if (w === 1200) {
-            await axe(p, '12', null);
-            await p.keyboard.press('Escape');
-            await p.mouse.click(5, 5);
-            await focusAudit(p, '12-board', 30);
-          }
+      for (const [name, surface] of [['tasks', 'tasks'], ['agents', 'command']]) {
+        const p = await open(`surface=${surface}&${D}`, w, 900);
+        await shot(p, `12-${name}-${w}`);
+        note('12', `page h-scroll ${name}@${w}`, await hScroll(p));
+        note('12', `${name} spills @${w}`, await spills(p, '.page-col'));
+        if (name === 'tasks') {
+          const row = p.locator('.pr[data-nav]').nth(1);
+          await row.hover();
+          await shot(p, `12-row-hover-${w}`);
+          await row.locator('button[aria-haspopup="menu"]').last().click();
+          await shot(p, `12-row-menu-${w}`);
+          await p.keyboard.press('Escape');
+          await row.locator('.pr-chevron').click();
+          await shot(p, `12-row-details-${w}`);
         }
-        if (view === 'map' && w === 1200) {
-          await p.hover('[data-nav="chat-x3"]').catch(() => {});
-          await shot(p, '12-map-hover-1200');
+        if (w === 1200) {
+          await axe(p, '12', null);
+          await focusAudit(p, `12-${name}`, 30);
         }
         await p.close();
       }
     }
     // Compare
-    const c = await open(`surface=tasks&${D}&view=board`, 1200, 900);
-    await c.locator('.compare').scrollIntoViewIfNeeded();
+    const c = await open(`surface=tasks&${D}`, 1200, 900);
+    const run = c.locator('.pr', { hasText: '1 of 3' }).first();
+    await run.hover();
+    await run.locator('button[aria-haspopup="menu"]').last().click();
+    await c.getByRole('menuitem', { name: /Compare/ }).click();
     await shot(c, '12-compare-1200', { element: '.compare' });
     await c.close();
-    const l = await open('surface=tasks&theme=light-2026&view=board', 1200, 900);
-    await shot(l, '12-manager-board-light-1200');
+    const l = await open('surface=tasks&theme=light-2026', 1200, 900);
+    await shot(l, '12-tasks-light-1200');
     await l.close();
   }
 

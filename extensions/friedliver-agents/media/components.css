@@ -245,6 +245,19 @@
   display: flex;
   width: 100%;
 }
+/* A list of places (Settings): the row you are on is filled. */
+.fl-nav > .fl-btn {
+  flex: none;
+  justify-content: flex-start;
+  border-color: transparent;
+  --btn-px: var(--sp-2);
+}
+/* High contrast has no fills: there the border says it. */
+.fl-nav > .fl-btn[aria-current='page'] {
+  border-color: var(--ctl-border);
+  --btn-bg: var(--sel-bg);
+  --btn-fg: var(--sel-fg);
+}
 /* The one key action on a surface: the accent and its own ink, a top-edge sheen over a contact shadow.
    "brand" was v1's send fill; v2 removes it, so it draws as the primary (the send is the primary's colour). */
 .fl-btn--primary,
@@ -680,15 +693,6 @@ button.fl-pill:focus-visible {
   background: var(--pill-hover);
 }
 
-/* The agent map's pill (svg, webview.css .map-group): pressed as a node's "▸ N agents" branch toggle. */
-.map-branch:hover .group-pill {
-  stroke: var(--fg);
-}
-.map-branch:focus-visible .group-pill {
-  stroke: var(--focus);
-  stroke-width: 2;
-}
-
 /* ---- Count (§2.6): 16 tall, pill, 600 tabular; loud is needs-you only; it bumps once when it changes ---- */
 
 .fl-count {
@@ -977,6 +981,19 @@ body[data-platform='windows'] .fl-toggle:not(.fl-toggle--touch) {
   margin-left: auto;
   align-self: center;
 }
+/* Tile: one large choice of a few (the setup's agents); the fill alone says which. */
+.fl-radio--tile {
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: var(--h-tile);
+  padding: 0 var(--sp-4);
+}
+.fl-radio--tile[data-on]::before {
+  display: none;
+}
+.fl-radio--tile > .fl-radio__dot {
+  margin-top: 0;
+}
 .fl-radio:hover {
   background: var(--hover-bg);
   outline: var(--hover-outline);
@@ -1171,6 +1188,19 @@ textarea.fl-input {
 .fl-select:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* Quiet: a setting's value in a row of its own; no box until the pointer is on it. */
+.fl-select--quiet {
+  min-width: 0;
+  border-color: var(--ctl-border);
+  background: transparent;
+  color: var(--fg-2);
+}
+.fl-select--quiet:hover:not(:disabled) {
+  border-color: var(--ctl-border);
+  background: var(--ghost-hover);
+  color: var(--fg);
 }
 
 /* ---- Menu / Popover (§2.13): glass, --r-float 12, rim + elevation 3; rows inset 6, --r-row 6 (concentric);
@@ -1548,11 +1578,6 @@ textarea.fl-input {
 .fl-card[data-focus] {
   border-color: var(--fg-2);
   background: color-mix(in srgb, var(--sel-fg) 7%, var(--input-bg));
-}
-/* v3: a decision waiting on you carries the needs-you bar on its leading edge: the one card in the
-   transcript that is about you, told apart from replies and steps without a second colour. */
-.apv.fl-card[data-focus] {
-  box-shadow: var(--rim), var(--zone-needs-bar);
 }
 .fl-card--ghost[data-focus] {
   background: color-mix(in srgb, var(--sel-fg) 7%, transparent);
@@ -3158,7 +3183,7 @@ button.fl-row,
 }
 
 /* ---- Status mark (§2.23; .fl-dot kept as the class): a 12px shape per state, its colour a second channel.
-   needs you ◉ a bullseye · working ◠ an open arc that turns · done ✓ · failed ⊗ · idle ○ a hollow ring. ---- */
+   needs you ● a filled dot · working ◠ an open arc that turns · done ✓ · failed ⊗ · idle ○ a hollow ring. ---- */
 
 .fl-dot,
 .fl-status {
@@ -3179,12 +3204,11 @@ button.fl-row,
 }
 :is(.fl-dot, .fl-status)[data-state='needs-you'] {
   --dot-c: var(--status-waiting);
-  border-width: 2px;
-  background: radial-gradient(circle, var(--dot-c) 0 2px, transparent 2.5px);
+  border: 0;
+  background: radial-gradient(circle, var(--dot-c) 0 4px, transparent 4.5px);
 }
 :is(.fl-dot, .fl-status)[data-state='working'] {
   --dot-c: var(--status-working);
-  border-width: 2px;
   border-right-color: transparent;
   animation: spin 1s linear infinite;
 }
@@ -3374,47 +3398,86 @@ button.fl-row,
   color: var(--brand);
 }
 
-/* ---- Ask box (§2.36): the Welcome hero's input, 52 tall, r12, the field edge, rim + elevation 1; a primary
-   "Start ⏎" inside at its end. Full width of its row (owner: use the whole screen). ---- */
+/* ---- Ask box: the one box to write in on a page (New task, "tell it what to do instead"): the words, then a row of
+   quiet pickers with the round send at its end ---- */
 
 .fl-ask {
   display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: 52px;
-  padding: 0 var(--sp-2) 0 var(--sp-4);
-  border: var(--line) solid var(--field-border);
-  border-radius: var(--r-12);
-  background: var(--input-bg);
-  box-shadow: var(--rim), var(--elev-1);
-  color: var(--fg-2);
-  cursor: text;
+  flex-direction: column;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  border: var(--line) solid var(--zone-prompt-edge);
+  border-radius: var(--r-box);
+  background: var(--zone-prompt-bg);
+  box-shadow: var(--zone-prompt-lift);
 }
 .fl-ask:focus-within {
-  border-color: var(--focus);
-  box-shadow: var(--rim), var(--elev-1), var(--focus-halo);
+  border-color: var(--zone-prompt-edge-focus);
 }
-.fl-ask > .icon {
-  flex: none;
-  width: var(--i-lg);
-  height: var(--i-lg);
-}
-.fl-ask > input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
+.fl-ask > textarea {
+  min-height: calc(2lh + var(--sp-2));
+  max-height: 40vh;
+  padding: var(--sp-1) 0;
   border: 0;
   background: transparent;
   color: var(--sel-fg);
   font: inherit;
   font-size: var(--t-body);
+  line-height: 1.5;
+  resize: none;
   outline: none;
-  /* A placeholder longer than a narrow box ends in an ellipsis, not mid-word. */
-  text-overflow: ellipsis;
+  field-sizing: content;
 }
-.fl-ask > input::placeholder {
-  color: var(--placeholder);
+.fl-ask > textarea[rows='1'] {
+  min-height: calc(1lh + var(--sp-2));
+}
+.fl-ask__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-half);
+  min-height: var(--h-lg);
+  margin-left: calc(-1 * var(--sp-2));
+}
+.fl-ask__send {
+  margin-left: auto;
+}
+.fl-ask__send.fl-btn:disabled {
+  --btn-bg: var(--pill-bg);
+  --btn-fg: var(--fg-2);
+  opacity: 1;
+}
+/* The pickers read as words: a field's box around each would make a form of it. */
+.fl-ask .fl-select {
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--t-body);
+}
+.fl-ask .fl-select:is(:hover, [aria-expanded='true']) {
+  background: var(--ghost-hover);
+  color: var(--fg);
+}
+.fl-ask .fl-select > .icon {
+  display: none;
+}
+
+/* A request on a whole page (Needs you, a running agent's tile): flat on it, no card in a card, its key answer the
+   page's primary button. */
+.page :is(.inbox-main, .tile) > .apv.fl-card {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.page :is(.inbox-main, .tile) > .apv .fl-btn--primary {
+  --btn-bg: var(--primary-bg);
+  --btn-bg-hover: var(--accent-hover);
+  --btn-bg-active: var(--accent-press);
+  --btn-fg: var(--primary-fg);
+}
+.page :is(.inbox-main, .tile) > .apv .fl-btn--primary .fl-kbd {
+  color: inherit;
 }
 
 /* ---- Banner (§2.26): inline, full width, --r-box; a tone tints it 8% ---- */
@@ -3462,23 +3525,8 @@ button.fl-row,
   }
 }
 
-/* ==== Composer (§2.27): the owner-approved reference, frozen. ====
-   Its input, mic, +, /, agents and model pills, mode button and send define the Button (md 26, r5),
-   IconButton, Pill (18, pill radius) and Input looks above. It keeps its cc-* names; change it only
-   with the owner's sign-off, and change the components above to match. */
+/* ==== Composer (§2.27): approved by the owner (2026-12-31 redesign). Change it only with the owner's sign-off. ==== */
 
-/* ---- Around the composer, not of it. The composer's own section below is approved as it stands and frozen
-   (test/composer-frozen.test.ts); these add no look to its controls. A pill's pointer area is the footer row's
-   height, drawn nowhere. The hint line gives way before the pills beside it, and under 640px of composer its
-   second half goes whole before the first is cut. ---- */
-button.cc-pill {
-  position: relative;
-}
-button.cc-pill::after {
-  content: '';
-  position: absolute;
-  inset: calc(-1 * var(--sp-1)) 0;
-}
 .composer-hint {
   flex: 0 1000 auto;
 }
@@ -3496,33 +3544,24 @@ button.cc-pill::after {
   flex: none;
   padding: 0 var(--gutter) var(--sp-4);
 }
-/* The whole chat width, on the transcript's gutters (owner, 2026-10-20: use the whole screen). */
+/* The message box stands on the reading column. */
 .composer-col {
   position: relative;
+  max-width: var(--w-prose);
+  margin: 0 auto;
 }
 .composer {
   container-type: inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
-  /* v3 prompt zone: the brightest surface on the page, with an edge you can see and a lift over the
-     transcript, so the one place you type is never mistaken for a message or a card. */
   background: var(--zone-prompt-bg);
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-block);
-  box-shadow: var(--rim), var(--zone-prompt-lift);
-}
-/* v2 (§2.27, owner-authorised restyle): the send is the one accent in every mode (the mode button says the
-   mode); focus is the neutral ring at 60% with its halo. */
-/* Bold v3 (owner, 2026-12-14): rounder, and focus is the brand's orange, as on the Welcome page's Ask box. */
-.composer {
-  --mode: var(--brand-loud);
-  --mode-send: var(--send-bg);
-  --mode-send-fg: var(--send-fg);
+  border-radius: var(--r-14);
+  box-shadow: var(--zone-prompt-lift);
 }
 .composer:focus-within {
-  border-color: color-mix(in srgb, var(--mode) 60%, transparent);
-  box-shadow: var(--rim), var(--zone-prompt-lift);
+  border-color: var(--zone-prompt-edge-focus);
 }
 /* Attachments and code references, above the message: one row that scrolls, fading at its edge. */
 .cc-chips {
@@ -3627,7 +3666,7 @@ button.cc-chip-remove:hover {
   /* Eight lines, then it scrolls inside; never more than a quarter of the panel. */
   max-height: min(calc(8lh + 20px), 25vh);
   field-sizing: content;
-  padding: var(--sp-2) var(--sp-10) var(--sp-2) var(--sp-4);
+  padding: var(--sp-4) var(--sp-4) var(--sp-2);
   border: 0;
   border-radius: var(--r-14);
   background: transparent;
@@ -3638,27 +3677,7 @@ button.cc-chip-remove:hover {
   resize: none;
   outline: none;
 }
-button.cc-mic {
-  position: absolute;
-  top: 5px;
-  right: 0;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  margin-right: var(--sp-1);
-  border-radius: var(--r-5);
-  color: var(--mic-fg);
-  background: var(--mic-bg);
-}
-button.cc-mic:hover {
-  color: var(--mic-fg);
-  background: var(--mic-hover);
-}
-button.cc-mic .icon {
-  width: 16px;
-  height: 16px;
-}
-/* The footer: +, /, pills; the mode and send at the right end. */
+/* The footer: +, the agent, the mode; the mic and send at the right end. */
 .composer-bar {
   position: relative;
   z-index: var(--z-footer);
@@ -3666,15 +3685,15 @@ button.cc-mic .icon {
   align-items: center;
   gap: var(--sp-half);
   min-width: 0;
-  padding: var(--sp-1);
+  padding: 0 var(--sp-2) var(--sp-2);
   border-top: 0;
   color: var(--fg-2);
 }
 button.cc-icon-btn {
   flex: none;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--r-ctl);
   color: var(--fg-2);
   transition: background-color var(--dur-out) var(--ease-out);
@@ -3686,22 +3705,20 @@ button.cc-icon-btn:hover:not(:disabled),
 button.cc-icon-btn[aria-expanded='true'] {
   background: var(--ghost-hover);
 }
-button.cc-pill {
+button.cc-pill,
+button.cc-mode {
   flex: 0 1 auto;
   min-width: 0;
-  height: 20px;
-  margin-left: var(--sp-1);
+  gap: var(--sp-1);
+  height: 32px;
   padding: 0 var(--sp-2);
-  border-radius: var(--r-pill);
-  background: var(--pill-bg);
-  color: var(--fg);
-  font-size: var(--t-small);
-  font-weight: var(--w-medium);
-  line-height: 18px;
+  border-radius: var(--r-ctl);
+  color: var(--fg-2);
   white-space: nowrap;
 }
 button.cc-pill:hover {
-  background: var(--pill-hover);
+  color: var(--fg);
+  background: var(--ghost-hover);
 }
 button.cc-agents {
   flex: none;
@@ -3731,21 +3748,6 @@ button.cc-agents .dot {
   font-size: var(--t-small);
   color: var(--fg-2);
 }
-button.cc-mode {
-  flex: none;
-  height: 28px;
-  gap: 0;
-  padding: 0 var(--sp-2) 0 0;
-  border-radius: var(--r-ctl);
-  color: var(--fg);
-  white-space: nowrap;
-}
-.cc-icon-box {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-}
 button.cc-mode:hover,
 button.cc-mode[aria-expanded='true'],
 .composer[data-menu='modes'] button.cc-mode {
@@ -3758,13 +3760,12 @@ button.cc-mode[data-warn] {
 button.send-btn {
   flex: none;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   margin-left: var(--sp-1);
   border-radius: var(--r-round);
-  color: var(--mode-send-fg);
-  background: var(--mode-send);
-  box-shadow: var(--sheen), var(--elev-1);
+  color: var(--send-fg);
+  background: var(--send-bg);
   transition: transform var(--dur-pop) var(--spring-pop);
 }
 button.send-btn:hover:not(:disabled) {
@@ -3791,10 +3792,6 @@ button.send-btn:disabled {
 }
 /* Narrow: labels go before anything overlaps (the controls keep their tooltips). */
 @container (max-width: 420px) {
-  button.cc-mode {
-    padding: 0;
-    font-size: 0;
-  }
   .composer-hint {
     display: none;
   }
@@ -3853,8 +3850,7 @@ button.send-btn:disabled {
   animation: var(--fade-banner);
 }
 .banner-text {
-  margin-left: var(--sp-2);
-  font-weight: 700;
+  margin-left: var(--sp-1);
   color: var(--fg);
 }
 .banner a {
@@ -4195,9 +4191,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 }
 
 /* ==== The composer's mic (feat/mic-visualizer) ====
-   A bare glyph at rest; listening, it grows into a blue pill, [mic | level bars], white on blue.
-   Outside the frozen composer section (which stays byte for byte as approved) and one class more
-   specific than its button.cc-mic, so these win. */
+   A bare glyph at rest; listening, it grows into a filled pill, [mic | level bars]. */
 .composer button.cc-mic {
   color: var(--mic-idle);
   background: none;
@@ -4212,9 +4206,6 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   padding: 0 var(--sp-2) 0 var(--sp-1);
   color: var(--mic-fg);
   background: var(--mic-bg);
-}
-.cc-input:has(button.cc-mic[data-state='listening']) textarea {
-  padding-right: 76px;
 }
 .mic-bars {
   display: inline-flex;
@@ -4319,7 +4310,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
     border-left: 3px solid Highlight;
   }
   .composer:focus-within,
-  .new-task:focus-within {
+  .fl-ask:focus-within {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
@@ -4336,307 +4327,24 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   }
 }
 
-/* ---- Bold (v3): the label, the display line, the hero Ask box and the coloured block ---- */
-
-.fl-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  color: var(--fg-2);
-  font-size: var(--t-small);
-  font-weight: var(--w-medium);
-  letter-spacing: var(--track-label);
-  line-height: var(--lh-tight);
-  font-variant-numeric: tabular-nums;
-}
-.fl-mega {
-  margin: 0;
-  color: var(--sel-fg);
-  font-size: var(--t-display);
-  font-weight: var(--w-heavy);
-  letter-spacing: var(--track-mega);
-  line-height: var(--lh-mega);
-}
-
-.fl-ask--hero {
-  height: var(--h-ask);
-  padding: 0 var(--sp-4) 0 var(--sp-6);
-  border-color: var(--ctl-border);
-  border-radius: var(--r-block);
-  box-shadow: var(--rim), var(--ask-glow);
-}
-.fl-ask--hero:focus-within {
-  border-color: var(--brand-loud);
-  box-shadow: var(--rim), var(--ask-glow-focus);
-}
-.fl-ask--hero > input {
-  font-size: var(--t-title);
-}
-/* Nothing typed yet: the button waits in the block's own grey, and takes its colour when there is something to start. */
-.fl-ask--hero > .fl-btn:disabled {
-  --btn-bg: var(--pill-bg);
-  --btn-fg: var(--fg-2);
-  opacity: 1;
-}
-.fl-ask--hero > .fl-btn {
-  --btn-bg: var(--brand-loud);
-  --btn-bg-hover: color-mix(in srgb, var(--brand-loud) 88%, #ffffff);
-  --btn-bg-active: color-mix(in srgb, var(--brand-loud) 88%, #000000);
-  --btn-fg: #ffffff;
-  height: var(--sp-12);
-  padding: 0 var(--sp-4);
-  border-radius: var(--r-pill);
-  font-size: var(--t-title);
-  font-weight: var(--w-bold);
-}
-
-/* A block is one solid colour. Inside it the text tokens are the block's own, so whatever is placed in it
-   (rows, avatars, progress, buttons) reads on that colour without knowing which block it is in. */
-.fl-block {
-  --block-bg: var(--block-calm);
-  --block-well: var(--block-calm-well);
-  --block-well-hover: var(--block-calm-well-hover);
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding: var(--sp-6);
-  border-radius: var(--r-block);
-  background: var(--block-bg);
-  color: var(--fg);
-}
-.fl-block--needs,
-.fl-block--calm {
-  box-shadow: inset 0 0 0 var(--line) var(--hairline), var(--card-lift);
-}
-
-/* A surface of its own inside a block (a whole approval card in the Command Center's Needs you): the page's text
-   tokens again, so the card reads as it does anywhere else, on its own background, in every theme. */
-.fl-block__surface {
-  --fg: var(--vscode-foreground, #e9e9e9);
-  --fg-2: var(--vscode-descriptionForeground, #adadad);
-  --sel-fg: var(--vscode-list-activeSelectionForeground, #fbfbfb);
-  --focus: rgb(from var(--focus-border) r g b / 1);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  color: var(--fg);
-}
-body:is(.vscode-high-contrast, .vscode-high-contrast-light) .fl-block__surface {
-  --focus: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, #f38518));
-}
-.fl-block--work {
-  --status-done: var(--block-work-fg);
-  --block-bg: var(--block-work);
-  --block-well: var(--block-work-well);
-  --block-well-hover: var(--block-work-well-hover);
-  --fg: var(--block-work-fg);
-  --sel-fg: var(--block-work-fg);
-  --fg-2: var(--block-work-dim);
-  --focus: var(--block-work-fg);
-}
-.fl-block__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-4);
-}
-/* The page has one headline; a block's name is a title (§0.0). */
-.fl-block__title {
-  margin: 0;
-  color: var(--sel-fg);
-  font-size: var(--t-title);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-title);
-  line-height: var(--lh-tight);
-}
-.fl-block__sub {
-  margin: var(--sp-6) 0 var(--sp-2);
-}
-.fl-block__note {
-  margin: 0;
-  color: var(--fg-2);
-  font-size: var(--t-body);
-}
-.fl-block__item {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  width: 100%;
-  min-height: var(--h-tile);
-  padding: var(--sp-2) var(--sp-4);
-  border: 0;
-  border-radius: var(--r-tile);
-  background: var(--block-well);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-.fl-block__item + .fl-block__item {
-  margin-top: var(--sp-2);
-}
-button.fl-block__item {
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-button.fl-block__item:hover {
-  background: var(--block-well-hover);
-}
-.fl-block__item:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.fl-block__item--slim {
-  min-height: var(--h-xl);
-  background: transparent;
-}
-.fl-block__item--slim + .fl-block__item--slim {
-  margin-top: 0;
-}
-/* On a coloured block an agent's logo sits on its own dark chip; a puck's ring would only muddy the colour. */
-.fl-block:is(.fl-block--needs, .fl-block--work) .fl-avatar:not(.fl-block__surface *) {
-  --av: 36px;
-  border-radius: 28%;
-  background: var(--block-chip);
-  outline: 0;
-}
-.fl-block--calm .fl-block__item > .fl-avatar,
-.fl-block--calm .fl-block__item .fl-avatar {
-  --av: 36px;
-  border-radius: 28%;
-}
-.fl-block--work .fl-progress {
-  background: var(--block-work-well-hover);
-  outline: 0;
-}
-.fl-block--work .fl-progress > i {
-  background: var(--block-work-fg);
-}
-@media (forced-colors: active) {
-  .fl-block {
-    border: 1px solid CanvasText;
-  }
-}
-
-/* Edits that wait on you: a bar over the composer, its answer the one blue thing in it. */
+/* Edits that wait on you: a bar over the composer. */
 .banner.edits-bar {
   padding: var(--sp-2) var(--sp-4);
 }
-.edits-bar .fl-btn:first-child {
-  --btn-bg: var(--block-needs);
-  --btn-bg-hover: color-mix(in srgb, var(--block-needs) 88%, #ffffff);
-  --btn-bg-active: color-mix(in srgb, var(--block-needs) 88%, #000000);
-  --btn-fg: var(--block-needs-fg);
-  border-color: transparent;
-}
 
-/* ---- Bold v3: the chat ---- */
-
-/* On a wide page the agent stands on a tile beside the chat's name, and the status is a solid pill. */
-@container chat-head (min-width: 720px) {
-  .chat-head-row > .fl-avatar {
-    --av: 44px;
-    border-radius: 28%;
-    background: var(--block-chip);
-    box-shadow: var(--card-lift);
-  }
-  .chat-head {
-    padding-top: var(--sp-4);
-    padding-bottom: var(--sp-2);
-  }
-  .chat-head-row {
-    gap: var(--sp-4);
-  }
-}
-.chat-head .status-pill.fl-pill {
-  --pill-h: var(--h-sm);
-  --pill-px: var(--sp-2);
-  font-weight: var(--w-bold);
-}
-
-/* A request is a rounder card; the one that is up next has the needs-you blue on its edge, and its key
-   action is the blue too: on this card, and nowhere else in the transcript. */
+/* The request the keys act on: an edge a little stronger than the others'. */
 .apv.fl-card {
   border-radius: var(--r-14);
 }
 .apv.fl-card[data-focus] {
-  border: var(--line) solid color-mix(in srgb, var(--decision) 60%, transparent);
+  border-color: var(--zone-prompt-edge-focus);
   background: var(--input-bg);
-  box-shadow: var(--rim), var(--elev-2);
 }
-.apv[data-focus] .fl-btn--primary {
-  --btn-bg: var(--block-needs);
-  --btn-bg-hover: color-mix(in srgb, var(--block-needs) 88%, #ffffff);
-  --btn-bg-active: color-mix(in srgb, var(--block-needs) 88%, #000000);
-  --btn-fg: var(--block-needs-fg);
-}
-.apv[data-focus] .fl-btn--primary .fl-kbd {
-  color: var(--block-needs-fg);
-}
-
-/* ---- Bold v3: the strip of chats is a row of pills; the open one is raised ---- */
-.switcher .fl-tab {
-  border-radius: var(--r-pill);
-}
+/* The open chat's tab in the strip. */
 .switcher .fl-tab[aria-selected='true'] {
   background: var(--tab-on);
-  box-shadow: var(--card-lift);
-  font-weight: var(--w-strong);
 }
 
-/* ---- Name mark (the Command Center's named agents, docs/WORKFORCE.md): an initial on a hue tile ---- */
-.fl-namemark {
-  --nm: var(--h-md);
-  --hue: var(--hue-claude);
-  position: relative;
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: var(--nm);
-  height: var(--nm);
-  border-radius: var(--r-tile);
-  background: color-mix(in srgb, var(--hue) 18%, var(--input-bg));
-  color: var(--hue);
-  font-size: var(--t-body);
-  font-weight: var(--w-heavy);
-  line-height: 1;
-  outline: var(--line) solid color-mix(in srgb, var(--hue) 35%, transparent);
-  outline-offset: -1px;
-}
-.fl-namemark--lg {
-  --nm: var(--h-xl);
-  font-size: var(--t-title);
-}
-.fl-namemark[data-hue='1'] {
-  --hue: var(--hue-codex);
-}
-.fl-namemark[data-hue='2'] {
-  --hue: var(--hue-gemini);
-}
-.fl-namemark[data-hue='3'] {
-  --hue: var(--hue-demo);
-}
-.fl-namemark[data-working]::after {
-  content: '';
-  position: absolute;
-  inset: calc(var(--line) * -3);
-  border-radius: inherit;
-  outline: var(--line) solid var(--status-working);
-  animation: fl-namemark-pulse var(--dur-slow) var(--ease-in-out) infinite alternate;
-}
-@keyframes fl-namemark-pulse {
-  from {
-    opacity: 0.35;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fl-namemark[data-working]::after {
-    animation: none;
-  }
-}
 /* Another chat waits on you: three lines at most, so what it wants shows in a narrow side bar; Show opens that chat. */
 .elsewhere-bar {
   flex-wrap: nowrap;
@@ -4648,5 +4356,71 @@ button.fl-block__item:hover {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
-  font-weight: 600;
+}
+
+/* ---- Plain rows (PlainButton): a place to go, a fold, a changed file ---- */
+
+.all-chats .search {
+  height: var(--h-lg);
+  margin: 0;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-row);
+  background: none;
+  color: var(--fg-2);
+  text-align: left;
+}
+.all-chats .search:hover,
+.all-chats .search:focus-within {
+  background: var(--hover-bg);
+  color: var(--fg);
+}
+.all-chats .search .icon {
+  width: var(--i-md);
+  height: var(--i-md);
+}
+.all-chats .search input {
+  color: var(--fg);
+  font-size: var(--t-body);
+}
+/* How many work, beside Agents. */
+.nav-count {
+  color: var(--fg-2);
+  font-size: var(--t-small);
+}
+button.changes-file {
+  gap: var(--sp-4);
+  min-height: var(--h-lg);
+  margin: 0 calc(var(--sp-2) * -1);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-ctl);
+  text-align: left;
+}
+button.changes-file:hover {
+  background: var(--hover-bg);
+}
+/* A place to go, over and under the list. */
+button.nav-row,
+button.nav-row:hover,
+.pick-row.chat-item {
+  margin: 0;
+  min-height: var(--h-lg);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-row);
+  color: var(--fg-2);
+}
+/* What the agent did before it answered, folded to one line. */
+button.worked {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0;
+  padding: var(--sp-1) 0;
+  color: var(--fg-2);
+}
+button.worked:hover {
+  color: var(--fg);
+}
+button.worked .icon {
+  transition: transform var(--dur-fast) var(--ease-out);
 }

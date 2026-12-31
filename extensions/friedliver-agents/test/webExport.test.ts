@@ -24,7 +24,7 @@ describe('the static UI site', () => {
     const pages = [...script.matchAll(/\['([\w-]+)', '[^']+', '[^']+', '([^']+)'\]/g)].map((m) => ({ file: m[1], query: m[2] }));
     expect(pages.length).toBeGreaterThanOrEqual(15);
     expect(new Set(pages.map((p) => p.file)).size).toBe(pages.length);
-    for (const { query } of pages) expect(new URLSearchParams(query).get('surface')).toMatch(/^(tasks|chat|images|permissions|accounts|welcome)$/);
+    for (const { query } of pages) expect(new URLSearchParams(query).get('surface')).toMatch(/^(tasks|command|chat|images|permissions|accounts|welcome)$/);
   });
 
   it("moves the fixture's times to the viewer's clock and answers the Images view without a host", () => {

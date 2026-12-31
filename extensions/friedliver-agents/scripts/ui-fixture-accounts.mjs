@@ -18,7 +18,9 @@ const CLI = {
   },
 };
 
-export function accountsFixture(now = Date.now()) {
+export const rulesFixture = () => ({ personal: 'Use British spelling.\nRun the tests before you say it is done.\n', folder: 'shop-web', files: ['CLAUDE.md', 'AGENTS.md'] });
+
+export function accountsFixture(now = Date.now(), platform = 'mac') {
   const cards = [
     {
       agent: 'claude',
@@ -137,7 +139,11 @@ export function accountsFixture(now = Date.now()) {
       },
     },
   ];
-  const tools = ['system_open', 'system_apps', 'system_focus', 'system_shortcut', 'system_clipboard_read', 'system_clipboard_write', 'system_notify', 'system_volume', 'system_screenshot_window'];
-  const system = { supported: true, platform: 'mac', enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'background', secondCheck: 'rules', doitOnlyListedSites: true, doitSites: ['mail.google.com', 'shop.example.com'], tools: Object.fromEntries(tools.map((t) => [t, t !== 'system_volume'])) };
-  return { cards, links: 'builtin', system, custom: [{ key: 'custom:qwen', id: 'qwen', name: 'Qwen Code', install: 'npm install -g @qwen-code/qwen-code', signIn: 'Run qwen in a terminal and type /auth.', glyph: 'terminal' }] };
+  const os = { mac: 'mac', linux: 'other' }[platform] ?? 'win';
+  const tools = ['system_open', 'system_apps', 'system_focus', 'system_shortcut', 'system_clipboard_read', 'system_clipboard_write', 'system_notify', 'system_volume', 'system_screenshot_window', 'system_screen', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_save', 'system_ui_annotate', 'system_window', 'system_ui_say', 'system_files', 'system_setting', 'system_table', 'system_document'];
+  const system = { supported: os !== 'other', platform: os, enabled: true, fullAutoAllowed: false, handsFree: false, appControl: 'doit', whileIWork: 'background', secondCheck: 'rules', doitOnlyListedSites: true, doitSites: ['mail.google.com', 'shop.example.com'], tools: Object.fromEntries(tools.map((t) => [t, t !== 'system_volume'])) };
+  const research = { mode: 'onScreen', typedChats: false, searchUrl: 'https://duckduckgo.com/?q=%s', preferOfficialDocs: true, maxPages: 3, appControl: os !== 'other' };
+  const plain = { 'approvals.default': 'full', 'voice.agent': 'claude', 'voice.companion': true, 'maya.statusBar': true, 'notify.finished': true, 'notify.decisions': true, 'chat.fontSize': 13 };
+  const maya = { state: 'running', shortcut: os === 'mac' ? '⌥Space' : 'Ctrl+Alt+Space' };
+  return { cards, links: 'builtin', system, research, plain, maya, theme: 'FriedLiver Dark', version: '0.9.0', custom: [{ key: 'custom:qwen', id: 'qwen', name: 'Qwen Code', install: 'npm install -g @qwen-code/qwen-code', signIn: 'Run qwen in a terminal and type /auth.', glyph: 'terminal' }] };
 }

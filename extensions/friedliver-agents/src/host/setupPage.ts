@@ -15,7 +15,7 @@ export const SETUP_FINISHED_KEY = 'friedliver.setup.finished';
 const RECHECK_MS = 2000;
 
 /** What the editor gives the setup (extension.ts): settings, Agents & Accounts, the try-it task. */
-export interface SetupHost extends Pick<FlowDeps, 'agents' | 'checkAgent' | 'signIn' | 'apply' | 'tryIt' | 'reveal'> {
+export interface SetupHost extends Pick<FlowDeps, 'agents' | 'checkAgent' | 'signIn' | 'apply' | 'startDefaults' | 'tryIt' | 'reveal'> {
   /** The choices already saved (the user's own settings, the shared character). */
   load(): Promise<{ choices: SetupChoices }>;
   /** Fires when the agents' sign-in changes, so the tiles follow. */
@@ -27,11 +27,10 @@ export interface SetupHost extends Pick<FlowDeps, 'agents' | 'checkAgent' | 'sig
 }
 
 /**
- * "Set Up App Control", the first-run setup: pick an agent, a character (its name is the wake word), how much agents
- * do before they ask, what they do while you work, the OS permissions (each granted or missing, a button to the exact
- * System Settings pane, asked again every two seconds while visible and when the editor gets the focus back), then a
- * harmless try-it task. Opened from the command, Agents & Accounts, the Companion
- * (friedliver://friedliver.friedliver-agents/setup), and by itself once, until it is finished.
+ * "Set Up FriedLiver", the first-run setup, in three steps: pick an agent; the OS permissions (each on or not, a
+ * button to the exact System Settings pane, asked again every two seconds while visible and when the editor gets the
+ * focus back); a harmless try-it task. Finish starts app control (firstRun.ts START). Opened from the command,
+ * Settings, the Companion (friedliver://friedliver.friedliver-agents/setup), and by itself once, until it is finished.
  */
 export class SetupPage implements vscode.Disposable {
   private panel?: vscode.WebviewPanel;
@@ -60,7 +59,7 @@ export class SetupPage implements vscode.Disposable {
       void this.refresh();
       return;
     }
-    this.adopt(vscode.window.createWebviewPanel(SETUP_PANEL, 'Set Up App Control', vscode.ViewColumn.Active, { retainContextWhenHidden: true }));
+    this.adopt(vscode.window.createWebviewPanel(SETUP_PANEL, 'Set Up FriedLiver', vscode.ViewColumn.Active, { retainContextWhenHidden: true }));
   }
 
   /** By itself, once (the first start, or the first use of app control), and never after it was finished. */
@@ -86,7 +85,7 @@ export class SetupPage implements vscode.Disposable {
     this.panel = panel;
     panel.iconPath = vscode.Uri.joinPath(this.extensionUri, 'media', 'agents.svg');
     panel.webview.options = webviewOptions(this.extensionUri);
-    panel.webview.html = webviewHtml(panel.webview, this.extensionUri, 'setup', 'Set Up App Control');
+    panel.webview.html = webviewHtml(panel.webview, this.extensionUri, 'setup', 'Set Up FriedLiver');
     const host = this.host;
     const flow = new SetupFlow({
       check: async () => {
@@ -99,6 +98,7 @@ export class SetupPage implements vscode.Disposable {
       signIn: (a) => host?.signIn(a),
       load: async () => ({ ...((await host?.load()) ?? { choices: {} }), finished: this.finished }),
       apply: (c) => host?.apply(c) ?? Promise.resolve(c),
+      startDefaults: () => host?.startDefaults() ?? Promise.resolve(),
       finish: async () => {
         await this.state.update(SETUP_FINISHED_KEY, true);
         await this.state.update(SETUP_SHOWN_KEY, true);

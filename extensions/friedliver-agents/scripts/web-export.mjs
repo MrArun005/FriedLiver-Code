@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global fetch -- Node 18+ has it; the eslint config predates it for scripts */
 // FriedLiver's agent UI as a static website: every webview surface (chat, Agent Manager, inbox, /discuss,
-// Welcome, Agents & Accounts, permissions) in FriedLiver Dark and Light, rendered from the UI harness's
+// Welcome, Settings) in FriedLiver Dark and Light, rendered from the UI harness's
 // fixtures (ui-harness.mjs), with a gallery page linking them. Not shipped with the extension; it is how the
 // design is looked at and reviewed in a browser (and deployed to Vercel, see vercel.json at the repo root).
 //
@@ -30,14 +30,14 @@ export const PAGES = [
   ['discuss', '/discuss: split', 'Chat', 'surface=chat&fixture=discuss&select=chat-split'],
   ['discuss-running', '/discuss: running', 'Chat', 'surface=chat&fixture=discuss&select=chat-main'],
   ['agent-errors', 'Agent errors', 'Chat', 'surface=chat&fixture=agent-errors'],
-  ['manager-board', 'Agent Manager: board', 'Agent Manager', 'surface=tasks&view=board'],
-  ['manager-list', 'Agent Manager: list', 'Agent Manager', 'surface=tasks&view=list'],
-  ['manager-map', 'Agent Manager: map', 'Agent Manager', 'surface=tasks&view=map'],
-  ['inbox', 'Decision inbox', 'Agent Manager', 'surface=tasks&fixture=inbox&view=inbox'],
+  ['tasks', 'All tasks', 'Tasks', 'surface=tasks'],
+  ['agents', 'Agents', 'Tasks', 'surface=command'],
+  ['images', 'Images', 'Tasks', 'surface=tasks&fixture=images&view=images'],
+  ['inbox', 'Needs you', 'Tasks', 'surface=tasks&fixture=inbox&view=inbox'],
   ['welcome', 'Welcome', 'Pages', 'surface=welcome'],
   ['welcome-first', 'Welcome, first run', 'Pages', 'surface=welcome&empty=1&firstRun=1'],
-  ['accounts', 'Agents & Accounts', 'Pages', 'surface=accounts'],
-  ['permissions', 'Manage permissions', 'Pages', 'surface=permissions&fixture=permissions'],
+  ['accounts', 'Settings', 'Pages', 'surface=accounts'],
+  ['permissions', 'Manage permissions', 'Pages', 'surface=accounts&section=rules'],
 ];
 const THEMES = [
   ['dark', 'Dark'],

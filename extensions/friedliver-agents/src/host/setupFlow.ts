@@ -15,8 +15,10 @@ export interface FlowDeps {
   signIn(agent: SetupAgent): void;
   /** The choices already saved (the user's own settings and the shared character), and whether setup was finished. */
   load(): Promise<{ choices: SetupChoices; finished: boolean }>;
-  /** Saves choices; returns what is saved now (the person may say no to Do it's confirmation). */
+  /** Saves choices; returns what is saved now. */
   apply(choices: SetupChoices): Promise<SetupChoices>;
+  /** Finish, where app control works: starts it as START says, never over a choice the person made before. */
+  startDefaults(): Promise<void>;
   /** Setup done: never opened by itself again. */
   finish(): Promise<void>;
   tryIt(progress: (s: TryState) => void): Promise<TryState>;
@@ -36,9 +38,6 @@ export interface FlowDeps {
   close(): void;
   now(): number;
 }
-
-/** Choices recommended before the person picks: Careful first, and in the background. */
-const RECOMMENDED: SetupChoices = { mode: 'careful', work: 'background' };
 
 export class SetupFlow {
   private steps: FlowStep[] | null = null;
@@ -128,6 +127,7 @@ export class SetupFlow {
         return;
       case 'finish':
         await this.savePending();
+        if (this.view.platform !== 'other' || this.view.linuxControl) await this.deps.startDefaults();
         await this.deps.finish();
         this.finished = true;
         this.deps.close();
@@ -147,8 +147,6 @@ export class SetupFlow {
     this.choices = choices;
     this.pending = {};
     if (!choices.agent) this.pending.agent = suggestAgent(this.deps.agents());
-    if (!choices.mode) this.pending.mode = RECOMMENDED.mode;
-    if (!choices.work) this.pending.work = RECOMMENDED.work;
     // Nobody chose the helper's look yet: the default one. She is Maya whatever the look.
     if (!choices.character) this.pending.character = DEFAULT_CHARACTER;
     this.step = firstStep(this.steps, choices, finished);

@@ -25,6 +25,8 @@ import {
   parseFlowMessage,
   parseSharedSetup,
   sharedSetupText,
+  START,
+  startLine,
   stepsFor,
   suggestAgent,
   TRY_LINE,
@@ -46,7 +48,7 @@ describe('the steps', () => {
   it('a Mac or PC gets every step; the permissions step only while something is missing or unknown', () => {
     expect(stepsFor('mac', mac({ ...ALL_MAC, accessibility: 'missing' }))).toEqual([...FLOW_STEPS]);
     expect(stepsFor('mac', mac({ ...ALL_MAC, speech: 'unknown' }))).toContain('permissions');
-    expect(stepsFor('mac', mac(ALL_MAC))).toEqual(['agent', 'mode', 'work', 'try']);
+    expect(stepsFor('mac', mac(ALL_MAC))).toEqual(['agent', 'try']);
     expect(stepsFor('win', setupRows('win', { uia: 'granted', microphone: 'granted' }))).not.toContain('permissions');
     expect(stepsFor('win', setupRows('win', { uia: 'granted', microphone: 'missing' }))).toContain('permissions');
     // Linux: app control and voice aren't there yet, so only the agent.
@@ -56,8 +58,6 @@ describe('the steps', () => {
   it('Continue needs the step’s choice; permissions need Accessibility (Mac) or UI Automation answering (Windows), not the microphone', () => {
     expect(canContinue('agent', {}, []).ok).toBe(false);
     expect(canContinue('agent', { agent: 'codex' }, []).ok).toBe(true);
-    expect(canContinue('mode', {}, []).ok).toBe(false);
-    expect(canContinue('work', { work: 'pause' }, []).ok).toBe(true);
     expect(canContinue('permissions', {}, mac({ ...ALL_MAC, accessibility: 'missing' })).ok).toBe(false);
     expect(canContinue('permissions', {}, mac({ ...ALL_MAC, microphone: 'missing', speech: 'missing', screen: 'missing' })).ok).toBe(true);
     expect(canContinue('permissions', {}, setupRows('win', { uia: 'missing', microphone: 'granted' })).ok).toBe(false);
@@ -94,7 +94,10 @@ describe('the drag hint (Mac: FriedLiver not in the list yet)', () => {
 
 describe('the page’s messages', () => {
   it('names from fixed lists only, never a URL, a path or a command', () => {
-    expect(parseFlowMessage({ type: 'choose', choices: { agent: 'claude', character: 'owl', mode: 'doit', work: 'pause' } })).toEqual({ type: 'choose', choices: { agent: 'claude', character: 'owl', mode: 'doit', work: 'pause' } });
+    expect(parseFlowMessage({ type: 'choose', choices: { agent: 'claude', character: 'owl', mode: 'doit', work: 'pause' } })).toEqual({ type: 'choose', choices: { agent: 'claude', character: 'owl' } });
+    // How much agents do before they ask is never the page's to send: Finish starts it, and Settings asks before Do it.
+    expect(parseFlowMessage({ type: 'choose', choices: { mode: 'doit', work: 'background' } })).toBeNull();
+    expect(parseFlowMessage({ type: 'startDefaults' })).toBeNull();
     expect(parseFlowMessage({ type: 'choose', choices: { agent: 'rm -rf /', character: '../../x', mode: 'yolo' } })).toBeNull();
     expect(parseFlowMessage({ type: 'choose', choices: { character: 'owl', extra: 'x' } })).toEqual({ type: 'choose', choices: { character: 'owl' } });
     expect(parseFlowMessage({ type: 'open', key: 'x-apple.systempreferences:com.apple.preference.security' })).toBeNull();
@@ -199,6 +202,12 @@ function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[
       Object.assign(saved, kept);
       return { ...saved };
     },
+    // As the host's (setupPage.ts): only what was never chosen.
+    startDefaults: async () => {
+      calls.push('startDefaults');
+      saved.mode ??= START.mode;
+      saved.work ??= START.work;
+    },
     finish: async () => void calls.push('finish'),
     tryIt: async (progress) => {
       progress({ status: 'running', steps: [{ what: 'Opened TextEdit', ok: true }] });
@@ -231,15 +240,15 @@ function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[
 }
 
 describe('the flow', () => {
-  it('opens on the agent, with the signed-in agent, Careful, the background and Maya suggested (not saved until moving on)', async () => {
+  it('opens on the agent, with the signed-in agent and Maya suggested (not saved until moving on)', async () => {
     const h = harness();
     await h.flow.handle({ type: 'ready' });
     expect(h.last().step).toBe('agent');
-    expect(h.last().choices).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER });
+    expect(h.last().choices).toEqual({ agent: 'codex', character: DEFAULT_CHARACTER });
     expect(h.calls.filter((c) => c.startsWith('apply'))).toEqual([]);
-    await h.flow.handle({ type: 'go', step: 'mode' });
-    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER });
-    expect(h.last().step).toBe('mode');
+    await h.flow.handle({ type: 'go', step: 'try' });
+    expect(h.saved).toEqual({ agent: 'codex', character: DEFAULT_CHARACTER });
+    expect(h.last().step).toBe('try');
   });
 
   it('someone who chose a look before keeps it; she is Maya whatever it is', async () => {
@@ -268,21 +277,21 @@ describe('the flow', () => {
   it('Continue moves the page at once, and saves the suggestions after', async () => {
     const h = harness();
     await h.flow.handle({ type: 'ready' });
-    await h.flow.handle({ type: 'go', step: 'mode' });
-    expect(h.drawn.find((d) => d.step === 'mode')?.saved).toEqual({});
-    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER });
-    expect(h.last().step).toBe('mode');
+    await h.flow.handle({ type: 'go', step: 'try' });
+    expect(h.drawn.find((d) => d.step === 'try')?.saved).toEqual({});
+    expect(h.saved).toEqual({ agent: 'codex', character: DEFAULT_CHARACTER });
+    expect(h.last().step).toBe('try');
   });
 
   it('cannot skip ahead past a step that needs a choice; back always works', async () => {
-    const h = harness({ saved: { agent: 'claude' }, refuse: { mode: 'careful' } });
+    const h = harness({ refuse: { agent: 'codex' } });
     await h.flow.handle({ type: 'ready' });
     expect(h.last().step).toBe('agent');
-    // Careful not kept (refused here): the page goes back to the step that needs it.
+    // The agent not kept (refused here): the page goes back to the step that needs it.
     await h.flow.handle({ type: 'go', step: 'try' });
-    expect(h.last().step).toBe('mode');
-    await h.flow.handle({ type: 'choose', choices: { mode: 'doit' } });
-    expect(h.saved.mode).toBe('doit');
+    expect(h.last().step).toBe('agent');
+    await h.flow.handle({ type: 'choose', choices: { agent: 'claude' } });
+    expect(h.saved.agent).toBe('claude');
     await h.flow.handle({ type: 'go', step: 'try' });
     // Permissions may be skipped ("Not now"): it goes on to try it even with Accessibility missing.
     expect(h.last().step).toBe('try');
@@ -290,11 +299,41 @@ describe('the flow', () => {
     expect(h.last().step).toBe('agent');
   });
 
-  it('Do it refused at its confirmation stays unpicked', async () => {
-    const h = harness({ saved: { agent: 'claude', character: 'fox', mode: 'careful' }, refuse: { mode: 'doit' } });
+  it('Finish, and only Finish, starts "Do it" and the background for someone who never chose', async () => {
+    const h = harness();
     await h.flow.handle({ type: 'ready' });
-    await h.flow.handle({ type: 'choose', choices: { mode: 'doit' } });
-    expect(h.last().choices.mode).toBe('careful');
+    await h.flow.handle({ type: 'go', step: 'try' });
+    await h.flow.handle({ type: 'try' });
+    expect(h.saved).not.toHaveProperty('mode');
+    expect(h.saved).not.toHaveProperty('work');
+    // Closed without finishing: nothing is turned on.
+    const closed = harness();
+    await closed.flow.handle({ type: 'ready' });
+    await closed.flow.handle({ type: 'close' });
+    expect(closed.calls).toEqual(['close']);
+    await h.flow.handle({ type: 'finish' });
+    expect(h.saved).toMatchObject({ mode: 'doit', work: 'background' });
+  });
+
+  it('Finish never changes what the person chose before, and the page says what it leaves on', async () => {
+    const h = harness({ saved: { agent: 'claude', character: 'fox', mode: 'careful', work: 'pause' } });
+    await h.flow.handle({ type: 'ready' });
+    await h.flow.handle({ type: 'finish' });
+    expect(h.saved).toMatchObject({ mode: 'careful', work: 'pause' });
+    expect(startLine({})).toBe('Maya works in the background and asks before paying. You can change both in Settings.');
+    expect(startLine({ mode: 'careful', work: 'pause' })).toBe('Maya pauses when you use your mouse or keys and asks before each app. You can change both in Settings.');
+    // The host writes a setting only where the person has none.
+    const host = readFileSync(path.join(__dirname, '..', 'src/extension.ts'), 'utf8');
+    expect(host).toMatch(/if \(own\('appControl'\) === undefined\) await sys\(\)\.update\('appControl', 'doit'/);
+    expect(host).toMatch(/if \(own\('whileIWork'\) === undefined\) await sys\(\)\.update\('whileIWork', 'background'/);
+  });
+
+  it('Linux without app control: Finish turns nothing on', async () => {
+    const h = harness({ platform: 'other', rows: [] });
+    await h.flow.handle({ type: 'ready' });
+    await h.flow.handle({ type: 'finish' });
+    expect(h.calls).not.toContain('startDefaults');
+    expect(h.calls.slice(-2)).toEqual(['finish', 'close']);
   });
 
   it('permissions: skipped when all granted; otherwise each row follows the OS, ticks when granted, and keeps its step', async () => {
@@ -342,7 +381,7 @@ describe('the flow', () => {
     h.flow.voiceHeard('open TextEdit and type hello');
     expect(h.last().try.voiceHeard).toBe('open TextEdit and type hello');
     await h.flow.handle({ type: 'finish' });
-    expect(h.calls.slice(-2)).toEqual(['finish', 'close']);
+    expect(h.calls.slice(-3)).toEqual(['startDefaults', 'finish', 'close']);
   });
 
   it('opened again after it was finished: from the first step', async () => {

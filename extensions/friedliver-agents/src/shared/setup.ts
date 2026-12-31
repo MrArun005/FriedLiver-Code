@@ -3,6 +3,10 @@
 // tests agree on the rows, the panes and the messages.
 
 export type SetupPlatform = 'mac' | 'win' | 'other';
+
+/** What this computer is called in FriedLiver's own words: "Mac", "PC", else "computer". Takes either spelling of the platform. */
+export const computerWord = (platform: string | undefined): string => (platform === 'mac' ? 'Mac' : platform === 'win' || platform === 'windows' ? 'PC' : 'computer');
+
 export type PermissionKey = 'accessibility' | 'screen' | 'microphone' | 'speech' | 'uia';
 /** granted / missing as the OS says; unknown when it could not be asked; none when nothing has to be granted. */
 export type PermissionState = 'granted' | 'missing' | 'unknown' | 'none';
@@ -41,11 +45,11 @@ export const SETTINGS_PANES: Partial<Record<SetupPlatform, Partial<Record<Permis
 };
 
 const WORDS: Record<PermissionKey, { name: string; why: string }> = {
-  accessibility: { name: 'Accessibility', why: "Read and use the controls in another app's window (system_ui_*)." },
-  screen: { name: 'Screen Recording', why: 'Window titles in the app list, and window screenshots for the pointer tools.' },
-  microphone: { name: 'Microphone', why: 'Dictation in the composer and the Companion’s voice.' },
-  speech: { name: 'Speech Recognition', why: 'Turns what you say into text, on this Mac.' },
-  uia: { name: 'UI Automation', why: 'Reading and using other apps’ controls. Windows asks for nothing: checked by reading the taskbar, which changes nothing.' },
+  accessibility: { name: 'Accessibility', why: 'To click and type in your apps' },
+  screen: { name: 'Screen Recording', why: 'To see the window it works in' },
+  microphone: { name: 'Microphone', why: 'To hear you. Typing works without it' },
+  speech: { name: 'Speech Recognition', why: 'To turn what you say into text, on this Mac. Typing works without it' },
+  uia: { name: 'Your apps', why: 'To click and type in them. Windows asks for nothing' },
 };
 
 /** Which rows each system shows, in order. */

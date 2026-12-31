@@ -1143,7 +1143,7 @@ let voiceFinishing = null;
 let voicePanel = null;
 let voicePanelHeight = 170;
 let activeVoiceShortcut = null;
-const VOICE_WIDTH = 372;
+const VOICE_WIDTH = 392;
 
 function registerVoiceShortcut() {
   if (activeVoiceShortcut) { globalShortcut.unregister(activeVoiceShortcut); activeVoiceShortcut = null; }
@@ -2793,8 +2793,8 @@ function askNotesConsent() {
   if (consentWin && !consentWin.isDestroyed()) { consentWin.focus(); return Promise.resolve(false); }
   return new Promise((resolve) => {
     consentWin = new BrowserWindow({
-      width: 440, height: 250, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
-      title: notes.CONSENT.title, show: false, autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#26262a' : '#f7f7f8',
+      width: 440, height: 270, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
+      title: notes.CONSENT.title, show: false, autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#161617' : '#ffffff',
       webPreferences: { preload: path.join(__dirname, 'preload-consent.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     harden(consentWin);
@@ -2972,17 +2972,18 @@ function addNotesCard(id, file, title) {
   showCards(true);
 }
 
-// The red dot that says it is listening: always on top, beside the character, and stopping is one click on it.
-const BADGE_W = 230, BADGE_H = 40;
+// The dot that says it is listening: always on top, beside the character, and stopping is one click on it.
+// The window is the pill (280 × 44) with the room the page leaves around it for its shadow (look.css .room).
+const BADGE_W = 312, BADGE_H = 76, BADGE_SIDE = 16, BADGE_MID = 26;
 function placeNotesBadge() {
   if (!notesBadge || notesBadge.isDestroyed() || !characterWin) return;
   const win = characterWin.getBounds();
   const area = screen.getDisplayMatching(win).workArea;
   const pet = petBox ? { x: win.x + petBox.x, y: win.y + petBox.y, w: petBox.width, h: petBox.height } : { x: area.x + area.width - 120, y: area.y + area.height - 110, w: 100, h: 100 };
-  let x = Math.round(pet.x - BADGE_W - 6);
-  if (x < area.x + 4) x = Math.round(pet.x + pet.w + 6);
+  let x = Math.round(pet.x - BADGE_W + BADGE_SIDE - 6);
+  if (x < area.x + 4 - BADGE_SIDE) x = Math.round(pet.x + pet.w - BADGE_SIDE + 6);
   x = Math.max(area.x + 4, Math.min(area.x + area.width - BADGE_W - 4, x));
-  const y = Math.max(area.y + 4, Math.min(area.y + area.height - BADGE_H - 4, Math.round(pet.y + pet.h / 2 - BADGE_H / 2)));
+  const y = Math.max(area.y + 4, Math.min(area.y + area.height - BADGE_H - 4, Math.round(pet.y + pet.h / 2 - BADGE_MID)));
   notesBadge.setBounds({ x, y, width: BADGE_W, height: BADGE_H });
 }
 function notesBadgeState() {
@@ -2993,7 +2994,7 @@ function notesBadgeUpdate() { if (notesBadge && !notesBadge.isDestroyed()) notes
 function showNotesBadge() {
   if (notesBadge && !notesBadge.isDestroyed()) { placeNotesBadge(); notesBadge.showInactive(); notesBadgeUpdate(); return; }
   notesBadge = new BrowserWindow({
-    width: BADGE_W, height: BADGE_H, x: 0, y: 0, frame: false, transparent: false, backgroundColor: '#1c1c1e', hasShadow: true, resizable: false, minimizable: false, maximizable: false,
+    width: BADGE_W, height: BADGE_H, x: 0, y: 0, frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false,
     fullscreenable: false, closable: false, skipTaskbar: false, alwaysOnTop: true, show: false, focusable: false, title: 'Companion is taking notes',
     webPreferences: { preload: path.join(__dirname, 'preload-notes.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
@@ -3064,7 +3065,7 @@ ipcMain.on('hot', (e, rects, stage, pet) => {
 ipcMain.on('hold', (e, on) => { if (fromCharacter(e)) hot.held = !!on; });
 // The character's own menu is drawn: a panel beside it, in the hand of its notifications. (The tray keeps the
 // system's menu, with the same things in the same order.)
-const MENU_WIDTH = 296;
+const MENU_WIDTH = 312;
 let menuWin = null;
 let menuNow = { items: [], handlers: new Map(), open: null };
 let menuShownAt = 0;

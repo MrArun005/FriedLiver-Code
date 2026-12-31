@@ -1,0 +1,55 @@
+/* The look of Maya's own windows, in one place: neutral greys, one accent (the ink button), ember only for
+   "needs you" and a recording. Dark, and light with the system. The pages lay themselves out; colours are only here. */
+@font-face { font-family: Geist; src: url(fonts/geist-latin-ext-wght-normal.woff2) format('woff2'); font-weight: 100 900;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: Geist; src: url(fonts/geist-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+:root {
+  color-scheme: light dark;
+  --page: #ffffff; --card: #ffffff; --bar: rgba(255, 255, 255, .96);
+  --fill: #f0f0f1; --fill-hi: #e6e6e9; --line: #e2e2e5; --edge: rgba(0, 0, 0, .1);
+  --text: #18181a; --dim: #55555b; --faint: #6b6b72;
+  --ink: #18181a; --on-ink: #ffffff; --needs: #b4500f; --bad: #b93838;
+  /* Reaches 16 px to the sides and 28 below: what .room leaves free, so no window cuts it at any scale. */
+  --shadow: 0 0 0 1px var(--edge), 0 12px 28px -12px rgba(0, 0, 0, .3);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #161617; --card: #1e1e20; --bar: rgba(22, 22, 23, .94);
+    --fill: #2a2a2d; --fill-hi: #333337; --line: #2c2c2f; --edge: rgba(255, 255, 255, .09);
+    --text: #ededef; --dim: #a9a9af; --faint: #8b8b92;
+    --ink: #f2f2f3; --on-ink: #111112; --needs: #f58a4b; --bad: #f86970;
+    --shadow: 0 0 0 1px var(--edge), 0 12px 28px -12px rgba(0, 0, 0, .55);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; color: var(--text); font: 13px/20px Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-user-select: none; }
+/* A see-through window: only its card shows, with room around it for the shadow. */
+html.clear { background: transparent; overflow: hidden; }
+html.framed, html.framed body { background: var(--page); }
+.room { padding: 4px 16px 28px; }
+.card { position: relative; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); }
+h1 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 500; }
+p { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .45; }
+/* Buttons: ghost, unless it is the one primary (go) or a quiet filled one (soft). Icons alone are square. */
+.btn { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; min-width: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); font-size: 13px; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.btn.soft { background: var(--fill); color: var(--text); font-weight: 500; }
+.btn.soft:hover:not(:disabled) { background: var(--fill-hi); }
+.btn.go { padding: 0 14px; background: var(--ink); color: var(--on-ink); font-weight: 500; }
+.btn.go:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 90%, var(--card)); color: var(--on-ink); }
+.btn.icon { width: 32px; padding: 0; }
+.btn svg, .line { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.field { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--fill); outline: none; -webkit-user-select: text; }
+.field:focus { box-shadow: inset 0 0 0 1px var(--faint); }
+::placeholder { color: var(--faint); opacity: 1; }
+:focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }
+.field:focus-visible { outline: none; }
+/* The voice, drawn: five bars that follow the microphone. */
+.bars { display: flex; align-items: center; gap: 2px; height: 20px; }
+.bars i { width: 3px; border-radius: 1.5px; background: currentColor; }
+@media (forced-colors: active) { .card, .btn, .field { border: 1px solid; } }

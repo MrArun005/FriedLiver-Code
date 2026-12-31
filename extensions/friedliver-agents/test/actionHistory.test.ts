@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { ActionHistory, HISTORY_KEY } from '../src/host/actionHistory';
 import type { SystemRecord } from '../src/host/bridgeRequests';
-import { callSecrets, cannotUndo, filterRows, HISTORY_MAX, parseHistoryMessage, scrubbed, stillFrom } from '../src/shared/actionHistory';
+import { parseAccountsMessage } from '../src/shared/accounts';
+import { callSecrets, cannotUndo, filterRows, HISTORY_MAX, scrubbed, stillFrom } from '../src/shared/actionHistory';
 import { fileMenuUndo, findUndoItem, restorableValue } from '../src/shared/appUndo';
 
 const store = () => {
@@ -85,8 +86,9 @@ describe('what the history keeps and shows', () => {
     expect(cannotUndo('caution', 'Press button “Empty Trash”')).toBe(true);
     expect(cannotUndo('caution', 'Press button “Close”')).toBe(false);
     expect(cannotUndo('none', 'Press Send')).toBe(false);
-    expect(parseHistoryMessage({ type: 'undo' })).toEqual({ type: 'undo' });
-    expect(parseHistoryMessage({ type: 'open', url: 'x' })).toBeNull();
+    expect(parseAccountsMessage({ type: 'undoAction', id: 'h1' }, [])).toEqual({ type: 'undoAction' });
+    expect(parseAccountsMessage({ type: 'clearHistory' }, [])).toEqual({ type: 'clearHistory' });
+    expect(parseAccountsMessage({ type: 'open', url: 'x' }, [])).toBeNull();
   });
 });
 

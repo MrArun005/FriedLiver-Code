@@ -152,19 +152,7 @@ export function Avatar({ agent, size, mark = true, working }: { agent: AgentKey;
   );
 }
 
-/** An agent's mark as an <svg>; `box` places it inside another SVG (the map). */
-/**
- * A named agent's mark (the Command Center, docs/WORKFORCE.md): its initial on a tile in one of the agent hues, chosen
- * by its place among the named agents so neighbours differ. `working` rings it, as Avatar does.
- */
-export function NameMark({ name, hue, size, working }: { name: string; hue: number; size?: 'md' | 'lg'; working?: boolean }) {
-  return (
-    <span className={cx('fl-namemark', size === 'lg' && 'fl-namemark--lg')} data-hue={String(hue % 4)} data-working={working ? '' : undefined} aria-hidden="true">
-      {(name.trim()[0] ?? '?').toUpperCase()}
-    </span>
-  );
-}
-
+/** An agent's mark as an <svg>; `box` places it inside another SVG. */
 export function MarkSvg({ agent, box, glyph }: { agent: string; box?: { x: number; y: number; size: number }; glyph?: AgentGlyph }) {
   const m = glyph ? GLYPHS[glyph] : markFor(agent);
   const at = box ? { x: box.x, y: box.y, width: box.size, height: box.size } : {};
@@ -198,54 +186,6 @@ export function AgentMark({ agent }: { agent: string }) {
 export const Spinner = ({ size, label = 'Working' }: { size?: 'sm' | 'md' | 'lg'; label?: string }) => (
   <span className={cx('fl-spinner', size && size !== 'md' && `fl-spinner--${size}`)} role="status" aria-label={label} />
 );
-
-/** A small quiet label: what a thing is, or a count beside it. */
-export const Eyebrow = ({ children }: { children: ReactNode }) => <span className="fl-eyebrow">{children}</span>;
-
-/** The page's one headline. */
-export const Mega = ({ children }: { children: string }) => <h1 className="fl-mega">{children}</h1>;
-
-/** A block: its name, a count at the end, and what is in it. `needs` waits for you. */
-export function Block({ tone, label, meta, title, children }: { tone: 'needs' | 'work' | 'calm'; label: string; meta?: ReactNode; title: string; children?: ReactNode }) {
-  return (
-    <section className={`fl-block fl-block--${tone}`} aria-label={label}>
-      <header className="fl-block__head">
-        <h2 className="fl-block__title">{title}</h2>
-        {meta !== undefined && <Eyebrow>{meta}</Eyebrow>}
-      </header>
-      {children}
-    </section>
-  );
-}
-
-/** A second label inside a block, over a further list. */
-export const BlockSub = ({ children }: { children: ReactNode }) => (
-  <h3 className="fl-eyebrow fl-block__sub">{children}</h3>
-);
-
-/** A line of plain words in a block: what it says when it has nothing to list. */
-/** Whole cards inside a block (approval cards in Needs you): they keep the page's colours, not the block's. */
-export const BlockSurface = ({ children, label }: { children: ReactNode; label?: string }) => (
-  <div className="fl-block__surface" role={label ? 'group' : undefined} aria-label={label}>
-    {children}
-  </div>
-);
-
-export const BlockNote = ({ children }: { children: ReactNode }) => <p className="fl-block__note">{children}</p>;
-
-/** One thing in a block. With `onPress` the whole tile is the button; without, it holds its own. */
-export function BlockItem({ onPress, label, title, slim, children }: { onPress?: () => void; label?: string; title?: string; slim?: boolean; children: ReactNode }) {
-  const cls = cx('fl-block__item', slim && 'fl-block__item--slim');
-  return onPress ? (
-    <button type="button" className={cls} aria-label={label} title={title} onClick={onPress}>
-      {children}
-    </button>
-  ) : (
-    <div className={cls} title={title}>
-      {children}
-    </div>
-  );
-}
 
 /** Done of total; no `value` is indeterminate. */
 export function Progress({ value, max = 1, label }: { value?: number; max?: number; label: string }) {

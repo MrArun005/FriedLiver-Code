@@ -7,6 +7,8 @@ const path = require('path');
 const vm = require('vm');
 
 const page = fs.readFileSync(path.join(__dirname, '..', 'src', 'island.html'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'look.css'), 'utf8'); // the shared look, colours included
+assert.ok(page.includes('<link rel="stylesheet" href="look.css">'));
 const block = page.match(/\/\* island-logic \*\/([\s\S]*?)\/\* \/island-logic \*\//);
 assert.ok(block, 'the page keeps its decisions in one block');
 // Nothing of the page in it: it runs with no document and no window. Its answers are plain data, copied into this
@@ -112,7 +114,7 @@ assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced
   assert.ok(L.look(ready, back).box);
   assert.strictEqual(back.draft, '');
   assert.ok(page.includes("$('orb').addEventListener('mousemove', () => { if (drag) return; const r = L.move(ui); if (r.ui !== ui) run(r); });"));
-  assert.ok(page.includes("run(L.hover(ui, true, id === 'cap'))"), 'the chip does not reopen it');
+  assert.ok(page.includes("run(L.hover(ui, true, !$('chip').contains(document.elementFromPoint(e.clientX, e.clientY))));"), 'the chip does not reopen it');
 
   // Enter: sent once; not while composing; nothing for nothing.
   ui = L.input(typing.ui, ' open the repo ').ui;
@@ -252,9 +254,11 @@ assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced
   assert.ok(h.cls.includes('hearing') && h.cls.includes('stops'));
   assert.strictEqual(L.look(S('hearing', { level: 4 }), ui0).level, 1);
   assert.ok(/\.hearing \.bars i \{ scale: 1 calc\(\.4 \+ \.6 \* var\(--level, 0\) \* var\(--w, \.7\)\);/.test(page), 'each bar is scaled by the level');
-  assert.ok(page.includes("$('orb').style.setProperty('--level', String(v.level));"));
-  // Working, waiting and paused differ in colour and words; done is mint, then gone.
-  assert.deepStrictEqual(['working', 'waiting', 'paused', 'done', 'hearing', 'ready'].map((m) => L.look(S(m), ui0).dot), ['#f4f4f5', '#f59e0b', '#a1a1aa', '#89efcf', '#3b82f6', '#8b8d93']);
+  assert.ok(page.includes("$('lead').style.setProperty('--level', String(v.level));"));
+  // Working, waiting and paused each have a mark and words of their own; done says so, then is gone.
+  assert.deepStrictEqual(['working', 'waiting', 'paused'].map((m) => ['work', 'waiting', 'paused'].filter((c) => L.look(S(m), ui0).cls.includes(c)).join()), ['work', 'waiting', 'paused']);
+  for (const mark of ['.work #spin { display: block;', '.waiting #who { display: flex;', '.paused #lead::after {']) assert.ok(page.includes(mark), mark);
+  assert.ok(/#who::before \{[^}]*var\(--needs\)/.test(page), 'ember is for what needs you');
   assert.strictEqual(L.look(S('done'), ui0).text, 'Done');
   assert.strictEqual(L.look(S('done', { note: 'Done. The PDF is open.' }), ui0).text, 'Done. The PDF is open.', 'her answer, when there is one');
   assert.strictEqual(L.look(S('working', { note: 'Got it' }), ui0).text, 'Working on it', 'busy: what she is doing wins');
@@ -271,29 +275,30 @@ assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced
   assert.ok(page.includes("$('chip').tabIndex = v.opens ? 0 : -1;"), 'the chip takes the keyboard only when it opens something');
   assert.ok(/\$\('chip'\)\.addEventListener\('keydown', \(e\) => \{ if \(e\.key === 'Enter' \|\| e\.key === ' '\)/.test(page), 'Enter or Space on the chip');
   assert.ok(page.includes('.xshow #x, #x:focus-visible { opacity: 1; }'), 'the × shows when it has the keyboard');
-  assert.ok(page.includes(':focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }'));
+  assert.ok(css.includes(':focus-visible { outline: 2px solid var(--dim); outline-offset: 1px; }'));
 }
 
-// ---- Light and dark desktops: the text is read on dark glass over either (WCAG AA, 4.5:1 for small text) ----
+// ---- Light and dark desktops: the text is read on the bar over either, in both looks (WCAG AA, 4.5:1 for small text) ----
 {
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const over = (top, a, under) => top.map((c, i) => c * a + under[i] * (1 - a));
   const lum = (rgb) => { const [r, g, b] = rgb.map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-  // The values in the page, so a change of colour is a change here.
-  for (const v of ['--glass: rgba(24, 25, 29, .78)', '--text: #f1f1f3', 'background: #1c1e23', '#ask::placeholder { color: #bec2ca; }', '.waiting #act { color: #ffca75; }', 'background: #89efcf; color: #132c24;']) assert.ok(page.includes(v), v);
-  const act = page.match(/#act \{[^}]*\}/)[0];
-  assert.ok(act.includes('color: #89efcf;') && !/background/.test(act), 'the act word sits on the glass itself (no fill of its own)');
-  const glass = [24, 25, 29];
-  for (const [name, desk] of [['white desktop', [255, 255, 255]], ['black desktop', [0, 0, 0]]]) {
-    const chip = over(glass, 0.78, desk);
-    for (const [what, fg, bg] of [['chip text', hex('#f1f1f3'), chip], ['act (mint)', hex('#89efcf'), chip], ['act (amber)', hex('#ffca75'), chip]]) {
-      assert.ok(ratio(fg, bg) >= 4.5, `${what} on a ${name}: ${ratio(fg, bg).toFixed(2)}:1`);
-    }
+  // The values of the shared look itself; the page has no colour of its own.
+  assert.ok(!/#[0-9a-f]{3,8}\b(?=[^{}]*;)|rgba?\(/i.test(page.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '')), 'colours live in look.css');
+  const [light, dark] = [css.slice(0, css.indexOf('@media (prefers-color-scheme: dark)')), css.slice(css.indexOf('@media (prefers-color-scheme: dark)'))];
+  for (const [look, values] of [['light', light], ['dark', dark]]) {
+    const v = (name) => hex(values.match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1]);
+    const [, r, g, b, a] = values.match(/--bar: rgba\((\d+), (\d+), (\d+), ([\d.]+)\);/).map(Number);
+    const pairs = [['white desktop', [255, 255, 255]], ['black desktop', [0, 0, 0]]].flatMap(([name, desk]) => {
+      const bar = over([r, g, b], a, desk);
+      return [[`text on a ${name}`, v('text'), bar], [`who asks on a ${name}`, v('dim'), bar]];
+    });
+    // The box, the act's button and the send button are opaque: the desktop does not change them.
+    pairs.push(['typed text', v('text'), v('card')], ['the placeholder', v('faint'), v('card')], ['small grey text', v('faint'), v('page')], ['a quiet button', v('text'), v('fill')], ['the primary button', v('on-ink'), v('ink')], ['an error', v('bad'), v('card')]);
+    for (const [what, fg, bg] of pairs) assert.ok(ratio(fg, bg) >= 4.5, `${look}: ${what}: ${ratio(fg, bg).toFixed(2)}:1`);
+    assert.ok(ratio(v('needs'), v('card')) >= 3, 'the dot, as a graphic');
   }
-  // The box and the send button are opaque: the desktop does not change them.
-  assert.ok(ratio(hex('#ffffff'), hex('#1c1e23')) >= 4.5 && ratio(hex('#bec2ca'), hex('#1c1e23')) >= 4.5, 'typed text and the placeholder');
-  assert.ok(ratio(hex('#132c24'), hex('#89efcf')) >= 4.5, 'the send arrow');
 }
 
 console.log('Maya at the top, the page: ok');

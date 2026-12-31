@@ -1,19 +1,29 @@
 // The Agents, Chats and Images views in Restricted Mode (src/restricted.ts): why nothing starts, and a Trust button.
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { RESTRICTED, type RestrictedMessage } from '../shared/restricted';
-import { BrandMark, Button } from './ui';
+import { RESTRICTED, whyIn, type RestrictedMessage } from '../shared/restricted';
+import { Button } from './ui';
 
 declare function acquireVsCodeApi(): { postMessage(m: unknown): void };
 const vscode = acquireVsCodeApi();
 const post = (m: RestrictedMessage) => vscode.postMessage(m);
 
 export function RestrictedPage() {
+  const [folder, setFolder] = useState<string>();
+  useEffect(() => {
+    const listener = (e: MessageEvent) => {
+      const m = e.data as { type?: string; name?: unknown };
+      if (m?.type === 'folder' && typeof m.name === 'string') setFolder(m.name);
+    };
+    window.addEventListener('message', listener);
+    post({ type: 'ready' });
+    return () => window.removeEventListener('message', listener);
+  }, []);
   return (
     <main className="restricted" data-restricted="">
-      <BrandMark size={40} className="empty-mark" />
       <h2>{RESTRICTED.title}</h2>
-      <p className="hint">{RESTRICTED.why}</p>
-      <p className="hint">{RESTRICTED.careful}</p>
+      <p>{whyIn(folder)}</p>
+      <p>{RESTRICTED.careful}</p>
       <div className="restricted-actions">
         <Button variant="primary" onClick={() => post({ type: 'trust' })}>
           {RESTRICTED.trust}
@@ -26,8 +36,4 @@ export function RestrictedPage() {
   );
 }
 
-const root = document.getElementById('root');
-if (root && document.body.dataset.surface === 'restricted') {
-  createRoot(root).render(<RestrictedPage />);
-  post({ type: 'ready' });
-}
+createRoot(document.getElementById('root')!).render(<RestrictedPage />);

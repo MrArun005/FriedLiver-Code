@@ -94,12 +94,11 @@ describe('workbench/friedliver.css', () => {
 
   it('keeps the editor and Agents panel attached, one line of one strength between any two parts (W1; the owner, 2026-12-30)', () => {
     const attached = ':not(.floating-panels):not(.hc-black):not(.hc-light)';
-    for (const part of ['.part.editor', '.part.auxiliarybar']) {
-      const rule = ruleFor(`${attached} ${part}`);
-      expect(rule, part).toMatchObject({ margin: '0', 'border-radius': '0' });
-      expect(rule['border-left'], part).toMatch(/var\(--fl-border\)/);
-    }
-    for (const line of ['.part.titlebar::after', '.part.statusbar::before']) expect(ruleFor(`${attached} ${line}`), line).toMatchObject({ background: 'var(--fl-border)', height: 'var(--fl-line)' });
+    for (const part of ['.part.editor', '.part.auxiliarybar']) expect(ruleFor(`${attached} ${part}`), part).toMatchObject({ margin: '0' });
+    expect(ruleFor(`${attached} .part.auxiliarybar`)['border-left']).toMatch(/var\(--fl-border\)/);
+    // The redesign the owner approved (2026-12-31): one surface on the dark frame, its line drawn over it (no layout shift), round beside the side bar.
+    expect(ruleFor(`${attached} .part.editor`)).toMatchObject({ 'border-top-left-radius': 'var(--fl-r-12)' });
+    expect(ruleFor(`${attached} .part.editor::after`)).toMatchObject({ border: '0 solid var(--fl-border)', 'border-top-width': 'var(--fl-line)', 'border-left-width': 'var(--fl-line)', 'pointer-events': 'none' });
     // The layout reads upstream's default before friedliver-theme's: on there, it showed floating gaps without lines.
     expect(fs.readFileSync(path.resolve(__dirname, '..', 'patches', '0110-modern-workbench.patch'), 'utf8')).toMatch(/^-\t+'default': true,\r?\n\+\t+'default': false, \/\/ FriedLiver: attached parts/m);
   });

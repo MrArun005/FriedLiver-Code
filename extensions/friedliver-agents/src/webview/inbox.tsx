@@ -1,44 +1,36 @@
-// The Decision Inbox, the Agent Manager's fifth view: every request any agent waits on as one
-// keyboard queue in risk lanes (Careful, Review, Routine), the oldest first in each, each row naming
-// its chat; beside it the request's own card and "Or tell … instead".
-// The logic is shared/inbox.ts; every answer is a message the chat's own cards send.
+// Needs you: every request any agent waits on, one at a time. The list on the left (the riskiest first, then the
+// oldest), one decision on the right: the question in plain words, what it is about, the exact command or change in the
+// request's own card (approval.tsx: the same answers, risks and hold to allow as in the chat), and "or tell it what to
+// do instead". The logic is shared/inbox.ts; every key it answers to is in the tooltips.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  InboxSelection,
-  KEY_GRACE_MS,
-  answered,
-  batchable,
-  browserOrigin,
-  confirmKey,
-  entryActions,
-  inbox,
-  inboxKey,
-  type InboxEntry,
-  type InboxKind,
-} from '../shared/inbox';
+import { InboxSelection, KEY_GRACE_MS, answered, batchable, browserOrigin, confirmKey, entryActions, inbox, inboxKey, type InboxEntry } from '../shared/inbox';
 import type { WebviewMessage } from '../shared/messages';
-import { agentFace, age, cardChatTitle, formatDuration, type AppState, type ChatView } from '../shared/model';
+import { agentFace, age, basename, cardChatTitle, formatDuration, type AppState, type ChatView } from '../shared/model';
+import { approvalOf, type Approvable } from '../shared/approval';
 import { oneClickQuestion, recommended } from '../shared/questions';
-import { Glyph, Icon, Markdown, isTyping, ownKey, send, type IconName } from './common';
+import { Markdown, isTyping, ownKey, send } from './common';
 import { ApprovalCard, cardKeys } from './approval';
 import { chatTip } from '../shared/names';
-import { Button, ChoiceRow, Pill, Textarea } from './ui';
-
-const KIND: Record<InboxKind, { icon: IconName; label: string }> = {
-  command: { icon: 'terminal', label: 'Run a command' },
-  edit: { icon: 'diff', label: 'Change files' },
-  review: { icon: 'diff', label: 'Review an edit' },
-  browser: { icon: 'globe', label: 'Act in the browser' },
-  agent: { icon: 'handoff', label: 'Reach another agent' },
-  memory: { icon: 'plan', label: 'Remember a fact' },
-  question: { icon: 'ask', label: 'Answer a question' },
-  permission: { icon: 'shield', label: 'Allow a tool' },
-};
+import { PageHead } from './page';
+import { AskBox, Button, ChoiceRow, Row as PlainRow } from './ui';
 
 /** How long an answered row takes to fold away. */
 const LEAVE_MS = 200;
 
 const openAt = (e: { chatId: string; id: string }) => send({ type: 'openChat', chatId: e.chatId, item: e.id });
+
+/** The request as one plain question: "Delete the old build folder?", "Run this command?", "Edit cart.ts?". */
+export function ask(item: InboxEntry['item'], chat: ChatView, state: AppState, title: string): string {
+  if (item.kind === 'question') return title.replace(/^Answer: /, '');
+  if (item.kind === 'bridge' && item.money && item.moneyLine) return `${item.moneyLine.replace(/[.?]$/, '')}?`;
+  const a = approvalOf(item, chat, state);
+  if (!a.verb) return `${a.target.replace(/[.?]$/, '')}?`;
+  if (a.verb === 'Run' && a.mono) return 'Run this command?';
+  return `${a.verb} ${a.mono && !/^https?:|^[\w-]+(\.[\w-]+)+(\/|$)/.test(a.target) ? basename(a.target) : a.target}?`;
+}
+
+/** What a routine request runs, whole: its card is one sentence. */
+const line = (item: Approvable) => (item.kind === 'command' ? item.commandLine : item.kind === 'permission' ? item.detail?.command?.line : undefined);
 
 export function Inbox({ state, now, onClose }: { state: AppState; now: number; onClose(): void }) {
   const box = useMemo(() => inbox(state), [state]);
@@ -124,57 +116,75 @@ export function Inbox({ state, now, onClose }: { state: AppState; now: number; o
     };
   });
 
-  if (!box.entries.length && !leaving.length) return <Empty history={history} chats={chats} now={now} />;
+  if (!box.entries.length && !leaving.length)
+    return (
+      <main className="page">
+        <PageHead title="Needs you" onBack={onClose} />
+        <Empty history={history} chats={chats} now={now} />
+      </main>
+    );
 
   // The lanes, with the rows still folding away kept where they were.
   const lanes = (['careful', 'review', 'routine'] as const)
-    .map((tone) => ({ tone, rows: [...box.entries, ...leaving].filter((r) => r.risk === tone).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)) }))
+    .map((tone) => ({
+      tone,
+      rows: [...box.entries, ...leaving].filter((r) => r.risk === tone).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)),
+    }))
     .filter((l) => l.rows.length);
   return (
-    <div className="inbox">
-      <div className="inbox-list" ref={list} role="listbox" aria-label="Waiting for you" aria-activedescendant={selected ? `inbox-${selected.id}` : undefined} tabIndex={0}>
-        {lanes.map((lane) => {
-          const waiting = lane.rows.filter((r) => !leaving.includes(r)).length;
-          return (
-            <div key={lane.tone} role="group" aria-label={LANE[lane.tone]} className="inbox-lane" data-tone={lane.tone}>
-              <div className="inbox-lane-head" aria-hidden="true">
-                <span className="inbox-lane-dot" />
-                {LANE[lane.tone]}
-                {waiting > 0 && <span className="col-count">{waiting}</span>}
-              </div>
+    <main className="page">
+      <PageHead title="Needs you" note={`${box.entries.length} waiting`} onBack={onClose} />
+      <div className="inbox">
+        <div
+          className="inbox-list"
+          ref={list}
+          role="listbox"
+          aria-label="Waiting for you"
+          title="J and K move, O opens the chat"
+          aria-activedescendant={selected ? `inbox-${selected.id}` : undefined}
+          tabIndex={0}
+        >
+          {lanes.map((lane) => (
+            <div key={lane.tone} role="group" aria-label={LANE[lane.tone]}>
               {lane.rows.map((e) => {
                 const chat = chats.get(e.chatId);
-                return chat ? <Row key={e.id} entry={e} chat={chat} now={now} on={e.id === selected?.id} leaving={leaving.includes(e)} onPick={() => choose(e.id)} /> : null;
+                return chat ? (
+                  <Row key={e.id} entry={e} chat={chat} text={ask(e.item, chat, state, e.title)} now={now} on={e.id === selected?.id} leaving={leaving.includes(e)} onPick={() => choose(e.id)} />
+                ) : null;
               })}
             </div>
-          );
-        })}
+          ))}
+        </div>
+        {selected && chats.get(selected.chatId) && (
+          <Detail
+            key={selected.id}
+            entry={selected}
+            chat={chats.get(selected.chatId)!}
+            state={state}
+            now={now}
+            same={same}
+            confirming={confirming}
+            reply={reply}
+            onBatch={() => setConfirm({ ids: same.map((x) => x.id), at: Date.now() })}
+            onCancel={() => setConfirm(null)}
+            onAnswerAll={(answer) => {
+              sendAll(confirming.flatMap((x) => entryActions(x)[answer] ?? []));
+              setConfirm(null);
+            }}
+          />
+        )}
       </div>
-      {selected && chats.get(selected.chatId) && (
-        <Detail
-          key={selected.id}
-          entry={selected}
-          chat={chats.get(selected.chatId)!}
-          state={state}
-          now={now}
-          same={same}
-          confirming={confirming}
-          reply={reply}
-          onBatch={() => setConfirm({ ids: same.map((x) => x.id), at: Date.now() })}
-          onCancel={() => setConfirm(null)}
-          onAnswerAll={(answer) => {
-            sendAll(confirming.flatMap((x) => entryActions(x)[answer] ?? []));
-            setConfirm(null);
-          }}
-        />
-      )}
-    </div>
+    </main>
   );
 }
 
-const LANE: Record<InboxEntry['risk'], string> = { careful: 'Careful', review: 'Review', routine: 'Routine' };
+const LANE: Record<InboxEntry['risk'], string> = {
+  careful: 'Careful',
+  review: 'Review',
+  routine: 'Routine',
+};
 
-function Row({ entry: e, chat, now, on, leaving, onPick }: { entry: InboxEntry; chat: ChatView; now: number; on: boolean; leaving: boolean; onPick(): void }) {
+function Row({ entry: e, chat, text, now, on, leaving, onPick }: { entry: InboxEntry; chat: ChatView; text: string; now: number; on: boolean; leaving: boolean; onPick(): void }) {
   return (
     <div
       id={`inbox-${e.id}`}
@@ -186,13 +196,9 @@ function Row({ entry: e, chat, now, on, leaving, onPick }: { entry: InboxEntry; 
       title={`${e.title}\n${chatTip(chat)}`}
       onMouseDown={(ev) => (ev.preventDefault(), !leaving && onPick())}
     >
-      <Glyph agent={chat.agent} size="sm" />
-      <span className="inbox-kind" title={KIND[e.kind].label}>
-        <Icon name={KIND[e.kind].icon} size={14} />
-      </span>
-      <span className="inbox-title">{e.title}</span>
+      <span className="inbox-title">{text}</span>
+      {e.at !== undefined && <time className="inbox-age">{age(e.at, now)}</time>}
       <span className="inbox-chat">{cardChatTitle(e.item, chat)}</span>
-      {e.at !== undefined && <span className="inbox-age">{age(e.at, now)}</span>}
     </div>
   );
 }
@@ -216,77 +222,56 @@ interface DetailProps {
   onAnswerAll(answer: 'allow' | 'deny'): void;
 }
 
-/** The request's card (the same one the chat shows), and beside it "Or tell … instead". */
 function Detail({ entry: e, chat, state, now, same, confirming, reply, onBatch, onCancel, onAnswerAll }: DetailProps) {
   const i = e.item;
   const left = timeLeft(e, now);
+  const a = i.kind === 'question' ? undefined : approvalOf(i, chat, state);
+  const routine = i.kind !== 'question' && a?.risk.tone === 'routine' ? line(i) : undefined;
   return (
-    <section className="inbox-detail" aria-label={`${KIND[e.kind].label}: ${e.title}`} aria-live="polite">
-      <header className="inbox-detail-head">
-        <span className="inbox-kind" data-tone={e.risk}>
-          <Icon name={KIND[e.kind].icon} size={16} />
-        </span>
-        <h2 className="inbox-detail-title">{e.title}</h2>
-        <span className="spacer" />
-        <Button variant="quiet" iconEnd="open" className="inbox-open" title="See it in its chat (o)" onClick={() => openAt(e)}>
-          Open in chat
-        </Button>
-      </header>
-      <div className="inbox-meta">
-        <Glyph agent={chat.agent} size="sm" />
-        <span title={chatTip(chat)}>{agentFace(chat.agent).name}</span>
-        <span className="sep">·</span>
-        <span className="inbox-meta-topic" title={cardChatTitle(e.item, chat)}>
-          {cardChatTitle(e.item, chat)}
-        </span>
-        {e.at !== undefined && (
-          <>
-            <span className="sep">·</span>
-            <span>waiting {age(e.at, now)}</span>
-          </>
-        )}
-        {left && (
-          <>
-            <span className="sep">·</span>
+    <section className="inbox-detail" aria-label={e.title} aria-live="polite">
+      <div className="inbox-main">
+        <h2>{ask(i, chat, state, e.title)}</h2>
+        <p className="inbox-about">
+          <span title={chatTip(chat)}>{agentFace(chat.agent).name}</span> asks in{' '}
+          <Button variant="link" muted title="See it in its chat (O)" onClick={() => openAt(e)}>
+            {cardChatTitle(i, chat)}
+          </Button>
+          {a?.where && `, ${a.where}`}
+          {e.at !== undefined && `, waiting ${age(e.at, now)}`}
+          {left && (
             <span className="inbox-timeout" title={`Refused on its own after ${formatDuration(e.timeoutAt! - (e.at ?? 0))} without an answer`}>
-              {left}
+              , {left}
             </span>
-          </>
-        )}
-      </div>
-      <div className="inbox-body">
-        <div className="inbox-main">
-          {i.kind === 'question' ? <QuestionWhat entry={e} /> : <ApprovalCard item={i} chat={chat} state={state} on />}
-          {confirming.length >= 2 ? (
-            <Confirm entries={confirming} state={state} now={now} onAnswer={onAnswerAll} onCancel={onCancel} />
-          ) : (
-            same.length >= 2 && (
-              <div className="apv-batch">
-                <Icon name="layers" size={14} />
-                <span className="apv-batch-text">
-                  <b>
-                    {same.length - 1} more routine request{same.length === 2 ? '' : 's'}
-                  </b>{' '}
-                  · the same in {new Set(same.map((x) => x.chatId)).size} chats
-                </span>
-                <Button size="sm" kbd="⇧⏎" onClick={onBatch}>
-                  Allow all {same.length}
-                </Button>
-              </div>
-            )
           )}
-        </div>
+          .
+        </p>
+        {a && (
+          <p className="inbox-risk" data-tone={a.risk.tone}>
+            {a.risk.label}.
+          </p>
+        )}
+        {routine && <pre className="code inbox-code">{routine}</pre>}
+        {i.kind === 'question' ? <QuestionWhat entry={e} /> : <ApprovalCard item={i} chat={chat} state={state} on />}
+        {confirming.length >= 2 ? (
+          <Confirm entries={confirming} state={state} now={now} onAnswer={onAnswerAll} onCancel={onCancel} />
+        ) : (
+          same.length >= 2 && (
+            <Button variant="quiet" className="inbox-all" title="Shift+Enter" onClick={onBatch}>
+              Allow all {same.length} like this, in {new Set(same.map((x) => x.chatId)).size} chats
+            </Button>
+          )
+        )}
         {i.kind !== 'question' && <Reply entry={e} chat={chat} box={reply} />}
       </div>
-      <Keys entry={e} confirming={confirming.length >= 2} batch={same.length >= 2} />
     </section>
   );
 }
 
-/** "Or tell Claude instead": denies the request and sends the message to its chat. */
+/** "Or tell Claude what to do instead": denies the request and sends the message to its chat. */
 function Reply({ entry, chat, box }: { entry: InboxEntry; chat: ChatView; box: { current: HTMLTextAreaElement | null } }) {
   const [text, setText] = useState('');
   const deny = entryActions(entry).deny;
+  const words = `Or tell ${agentFace(chat.agent).name} what to do instead`;
   const go = () => {
     const t = text.trim();
     if (!t) return;
@@ -295,35 +280,19 @@ function Reply({ entry, chat, box }: { entry: InboxEntry; chat: ChatView; box: {
     setText('');
   };
   return (
-    <section className="inbox-reply" aria-label={`Or tell ${agentFace(chat.agent).name} instead`}>
-      <label className="inbox-reply-label" htmlFor={`reply-${entry.id}`}>
-        Or tell {agentFace(chat.agent).name} instead
-      </label>
-      <Textarea
-        id={`reply-${entry.id}`}
-        ref={box}
-        rows={3}
-        value={text}
-        maxLength={10_000}
-        placeholder="What to do instead… (denies and sends)"
-        onInput={(e) => setText(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            go();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-        }}
-      />
-      <Button disabled={!text.trim()} kbd="⌘⏎" onClick={go}>
-        Send and deny
-      </Button>
-    </section>
+    <div
+      className="inbox-reply"
+      title="R"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        (e.target as HTMLElement).blur();
+      }}
+    >
+      <AskBox ref={box} rows={1} value={text} maxLength={10_000} onInput={setText} onSubmit={go} label={words} placeholder={words} send="Deny and send this" />
+    </div>
   );
 }
-
 
 function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
   const i = e.item;
@@ -332,10 +301,8 @@ function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
   const field = oneClickQuestion(i.fields);
   const options = (field?.options ?? []).map((o) => ({ o, ...recommended(o.title) })).sort((a, b) => Number(b.recommended) - Number(a.recommended));
   return (
-    <div className="fl-card apv inbox-question">
-      <div className="q-question">
-        <Markdown text={i.message} />
-      </div>
+    <div className="inbox-question">
+      {i.message.length > 80 && <Markdown text={i.message} />}
       {field ? (
         <div className="q-options" role="listbox" aria-label={field.title}>
           {options.map(({ o, label, recommended: rec }, n) => (
@@ -343,34 +310,24 @@ function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
               key={o.value}
               className="q-opt"
               selected={false}
+              title={n < 9 ? String(n + 1) : undefined}
               onPick={() => send(actions.choices[n].message)}
-              label={
-                <>
-                  {label}{' '}
-                  {rec && (
-                    <Pill tone="info" className="q-rec">
-                      Recommended
-                    </Pill>
-                  )}
-                </>
-              }
+              label={rec ? `${label} (recommended)` : label}
               desc={o.description}
-              kbd={n < 9 ? String(n + 1) : undefined}
             />
           ))}
         </div>
       ) : (
-        <div className="hint">
+        <p className="hint">
           {i.fields.length} question{i.fields.length === 1 ? '' : 's'} to answer in the chat: {i.fields.map((f) => f.title).join(', ')}.
-        </div>
+        </p>
       )}
-      <div className="q-foot">
-        <span className="spacer" />
-        <Button variant="quiet" kbd="Esc" onClick={() => actions.deny && send(actions.deny)}>
-          Skip
-        </Button>
-        <Button kbd="⏎" onClick={() => openAt(e)}>
+      <div className="inbox-do">
+        <Button variant={field ? 'secondary' : 'primary'} size="lg" title="Enter" onClick={() => openAt(e)}>
           Answer in the chat
+        </Button>
+        <Button variant="quiet" size="lg" title="Esc" onClick={() => actions.deny && send(actions.deny)}>
+          Skip
         </Button>
       </div>
     </div>
@@ -381,108 +338,57 @@ function QuestionWhat({ entry: e }: { entry: InboxEntry }) {
 function Confirm({ entries, state, now, onAnswer, onCancel }: { entries: InboxEntry[]; state: AppState; now: number; onAnswer(a: 'allow' | 'deny'): void; onCancel(): void }) {
   return (
     <div className="inbox-confirm" role="group" aria-label={`Answer ${entries.length} identical requests`}>
-      <div className="inbox-confirm-head">Allow these {entries.length} identical routine requests, once each?</div>
-      <ul className="inbox-confirm-list">
+      <h3>Allow these {entries.length} identical routine requests, once each?</h3>
+      <ul>
         {entries.map((e) => {
           const chat = state.chats.find((c) => c.id === e.chatId);
-          const where = e.item.kind === 'command' ? e.item.cwd : e.item.kind === 'permission' ? (e.item.detail?.command?.cwd ?? chat?.cwd) : e.item.kind === 'bridge' ? browserOrigin(e.item) : undefined;
+          const where =
+            e.item.kind === 'command' ? e.item.cwd : e.item.kind === 'permission' ? (e.item.detail?.command?.cwd ?? chat?.cwd) : e.item.kind === 'bridge' ? browserOrigin(e.item) : undefined;
           return (
-            <li key={e.id}>
-              {chat && <Glyph agent={chat.agent} size="sm" />}
-              <span className="inbox-confirm-chat" title={chat ? chatTip(chat) : undefined}>
-                {chat ? `${agentFace(chat.agent).name} · ${cardChatTitle(e.item, chat)}` : e.chatId}
-              </span>
-              {where && <span className="hint mono inbox-confirm-where">{where}</span>}
-              {e.at !== undefined && <span className="inbox-age">{age(e.at, now)}</span>}
+            <li key={e.id} title={chat ? chatTip(chat) : undefined}>
+              {chat ? `${agentFace(chat.agent).name}, ${cardChatTitle(e.item, chat)}` : e.chatId}
+              {where && <span className="mono">{where}</span>}
+              {e.at !== undefined && <time>{age(e.at, now)}</time>}
             </li>
           );
         })}
       </ul>
-      <div className="inbox-confirm-actions">
-        <Button variant="quiet" kbd="Esc" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button variant="quiet" kbd="d" onClick={() => onAnswer('deny')}>
-          Deny all {entries.length}
-        </Button>
-        <Button variant="brand" kbd="⏎" onClick={() => onAnswer('allow')}>
+      <div className="inbox-do">
+        <Button variant="primary" title="Enter" onClick={() => onAnswer('allow')}>
           Allow all {entries.length} once
         </Button>
+        <Button title="D" onClick={() => onAnswer('deny')}>
+          Deny all {entries.length}
+        </Button>
+        <Button variant="quiet" title="Esc" onClick={onCancel}>
+          Cancel
+        </Button>
       </div>
-    </div>
-  );
-}
-
-/** One short line of hints, in place of a legend. */
-function Keys({ entry, confirming, batch }: { entry: InboxEntry; confirming: boolean; batch: boolean }) {
-  const question = entry.item.kind === 'question';
-  const parts: [string[], string][] = confirming
-    ? [
-        [['⏎'], 'allow all'],
-        [['d'], 'deny all'],
-        [['Esc'], 'back'],
-      ]
-    : [
-        [['J', 'K'], 'move'],
-        [['⏎'], question ? 'answer in chat' : entry.risk === 'careful' ? 'hold to allow' : entry.kind === 'review' ? 'open diff' : 'allow'],
-        [['Esc'], question ? 'skip' : 'deny'],
-        ...(question ? [] : ([[['Tab'], 'scope'], [['R'], 'reply']] as [string[], string][])),
-        ...(batch ? ([[['⇧⏎'], 'allow all']] as [string[], string][]) : []),
-        [['O'], 'open in chat'],
-      ];
-  return (
-    <div className="inbox-keys" aria-hidden="true">
-      {parts.map(([keys, what], x) => (
-        <span key={x} className="inbox-key">
-          {keys.map((k) => (
-            <kbd key={k}>{k}</kbd>
-          ))}{' '}
-          {what}
-        </span>
-      ))}
     </div>
   );
 }
 
 function Empty({ history, chats, now }: { history: ReturnType<typeof answered>; chats: Map<string, ChatView>; now: number }) {
   return (
-    <div className="inbox-empty">
-      <div className="inbox-empty-head">
-        <Icon name="check" size={20} />
-        <div>
+    <div className="page-body">
+      <div className="page-col">
+        <div className="page-empty">
           <h2>Nothing waits for you</h2>
-          <p className="hint">Commands, edits, browser actions, questions and requests between agents land here, from every chat, oldest first.</p>
+          <p>Commands, edits, questions and requests between agents land here, from every chat.</p>
         </div>
-      </div>
-      <section className="inbox-history" aria-label="Answered lately">
-        <h3>Answered lately</h3>
-        {history.length ? (
-          <ul>
-            {history.map((h) => {
-              const chat = chats.get(h.chatId);
-              return (
-                <li key={h.id}>
-                  <button type="button" className="inbox-history-row" title="Show it in its chat" onClick={() => openAt(h)}>
-                    <span className="inbox-outcome" data-allowed={h.allowed ? '' : undefined}>
-                      <Icon name={h.allowed ? 'check' : 'close'} size={14} />
-                    </span>
-                    {chat && <Glyph agent={chat.agent} size="sm" />}
-                    <span className="inbox-kind">
-                      <Icon name={KIND[h.kind].icon} size={14} />
-                    </span>
-                    <span className="inbox-title">{h.title}</span>
-                    <span className="inbox-history-outcome">{h.outcome}</span>
-                    <span className="inbox-history-topic">{chat?.title}</span>
-                    {h.at !== undefined && <span className="inbox-age">{age(h.at, now)}</span>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="hint">Nothing answered yet. Answers can't be undone from here; this is history only.</p>
+        {history.length > 0 && (
+          <section className="page-group" aria-label="Answered lately">
+            <header>
+              <h2>Answered lately</h2>
+            </header>
+            {history.map((h) => (
+              <PlainRow key={h.id} className="pr" title="Show it in its chat" meta={[h.outcome, h.at !== undefined && age(h.at, now)].filter(Boolean).join(' · ')} onPress={() => openAt(h)}>
+                <span className="pr-title">{h.title}</span> <span className="pr-quiet">{chats.get(h.chatId)?.title}</span>
+              </PlainRow>
+            ))}
+          </section>
         )}
-      </section>
+      </div>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import type { DictationUpdate } from './dictation';
 import type { DiscussLayout } from './discussView';
 import type { ImageStoreInfo, OutsideImages } from './gallery';
 import { linkTarget } from './links';
-import { cleanGrant, isGrant, type Grant, type Remembered } from './permissions';
+import { cleanGrant, isGrant, type Grant } from './permissions';
 import { isApprovalLevel, type AgentDefaults, type ApprovalLevel } from './session';
 import { typeable } from './steps';
 import type { SubagentDetail } from './subagentDetail';
@@ -88,6 +88,12 @@ export type WebviewMessage =
   | { type: 'openRecent'; index: number }
   /** The Agent Manager on its Inbox: everything any agent waits on. */
   | { type: 'openInbox' }
+  /** The images from every chat, in the task window. */
+  | { type: 'openImages' }
+  /** The Agents page: every agent running now, side by side, and the named ones. */
+  | { type: 'openAgents' }
+  /** Maya's menu: open or get her, hands-free, her spending limit. */
+  | { type: 'maya' }
   // Connections between chats and agents.
   /** Continue this chat with another agent: in the chat it handed off to before, or with `fresh` a new one. */
   | { type: 'handoff'; chatId: string; agent: AgentKey; fresh?: boolean }
@@ -130,10 +136,8 @@ export type WebviewMessage =
   | { type: 'allowAlways'; requestId?: string; commandId?: string; grant: Grant }
   /** Stop a routine request's auto-allow countdown. */
   | { type: 'stopAuto'; id: string }
-  /** Manage Permissions: open it, revoke one remembered "Always allow", or all of them. */
+  /** Opens Settings, Rules: every remembered "Always allow". */
   | { type: 'managePermissions' }
-  | { type: 'revokePermission'; id: string }
-  | { type: 'revokeAllPermissions' }
   | { type: 'reviewAll'; chatId: string; action: 'accept' | 'reject' }
   /** A queued message: drop it, send it now into the running turn, or (an agent that can't take that) stop the turn and send it. */
   | { type: 'unqueue'; chatId: string; id: string }
@@ -167,8 +171,6 @@ export type HostMessage =
   /** `defaults` (optional): each agent's last known options and the user's last choices. */
   | { type: 'snapshot'; state: AppState; selected?: string; now: number; defaults?: Partial<Record<AgentKey, AgentDefaults>>; /** The level a new task starts on. */ start?: ApprovalLevel; roster?: AgentRoster; discussLayout?: DiscussLayout }
   | { type: 'defaults'; defaults: Partial<Record<AgentKey, AgentDefaults>>; start?: ApprovalLevel }
-  /** Manage Permissions: every remembered "Always allow". */
-  | { type: 'permissions'; rules: Remembered[] }
   | { type: 'action'; action: Action }
   /** Several actions in order; the host batches them when agents stream fast. */
   | { type: 'actions'; actions: Action[] }
@@ -199,6 +201,7 @@ export type HostMessage =
   | { type: 'discussLayout'; layout: DiscussLayout }
   /** The Agent Manager turns to its Inbox (FriedLiver: Open Decision Inbox). */
   | { type: 'showInbox' }
+  | { type: 'showImages' }
   /** The Welcome page's recent folders, newest first (the webview answers with an index, never a path). */
   | { type: 'recent'; items: RecentFolder[] }
   /** A task was started with no folder open: the Welcome page keeps the words and offers Open folder. */
@@ -365,6 +368,9 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'openTasks':
     case 'cloneRepo':
     case 'openInbox':
+    case 'openImages':
+    case 'openAgents':
+    case 'maya':
     case 'otherAgents':
     case 'addAgent':
     case 'micSettings':
@@ -405,10 +411,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return m.requestId !== undefined ? { type: 'allowAlways', requestId: m.requestId as string, grant } : { type: 'allowAlways', commandId: m.commandId as string, grant };
     }
     case 'managePermissions':
-    case 'revokeAllPermissions':
       return { type: m.type };
-    case 'revokePermission':
-      return str(m.id, 5000) && m.id ? { type: 'revokePermission', id: m.id } : null;
     case 'stopAuto':
       return id(m.id) ? { type: 'stopAuto', id: m.id } : null;
     case 'reviewAll':

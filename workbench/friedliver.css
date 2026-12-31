@@ -30,30 +30,50 @@
 	--vscode-shadow-xl: var(--fl-rim), var(--fl-elev-4);
 }
 
-/* ---- Partitions (§0 principle 7): the parts are attached, and one line of one strength runs between any two of
-   them, straight across the window. Under the title bar and over the status bar and the panel it is drawn inside
-   the part, so the layout does not move. Not with Modern UI's floating cards, whose margins its layout code owns.
+/* ---- Partitions (§0 principle 7; the owner's redesign, 2026-12-31): the frame (title bar, rail, side bar, status
+   bar) is one dark tone and what you work on is one surface on it, told apart by its tone, one thin line and a
+   round corner beside the side bar. The parts stay attached: the line is drawn over the surface, so the layout
+   does not move. Not with Modern UI's floating cards, whose margins its layout code owns.
    !important: the auxiliary bar paints its left border inline (auxiliaryBarPart.updateStyles). */
 
 .monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.editor,
 .monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.auxiliarybar {
 	margin: 0;
-	border-left: var(--fl-line) solid var(--fl-border) !important;
 	border-radius: 0;
 }
 
-.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.titlebar::after,
-.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.statusbar::before {
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.auxiliarybar {
+	border-left: var(--fl-line) solid var(--fl-border) !important;
+}
+
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.editor {
+	border-top-left-radius: var(--fl-r-12);
+	overflow: hidden;
+}
+
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.editor::after,
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.auxiliarybar::after {
 	content: '';
 	position: absolute;
-	inset: auto 0 0;
-	height: var(--fl-line);
-	background: var(--fl-border);
+	z-index: 11;
+	inset: 0;
+	border: 0 solid var(--fl-border);
+	border-top-width: var(--fl-line);
 	pointer-events: none;
 }
 
-.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.statusbar::before {
-	inset: 0 0 auto;
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.editor::after {
+	border-left-width: var(--fl-line);
+	border-top-left-radius: inherit;
+}
+
+.monaco-workbench:not(.floating-panels):not(.hc-black):not(.hc-light) .part.panel.bottom {
+	box-shadow: inset var(--fl-line) 0 0 var(--fl-border);
+}
+
+/* An empty editor is quiet: the few keys to start with, no picture. */
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .letterpress {
+	display: none;
 }
 
 /* The Agents panel is one surface, in the tone of the chat it holds. */
@@ -407,6 +427,16 @@
 	-webkit-app-region: drag;
 }
 
+/* The project's name stands at the start; upstream's app icon beside it says nothing more. */
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.titlebar .window-appicon {
+	display: none;
+}
+
+/* Upstream's button for its own agents window: Agents has its place in the side bar and the Agents panel. */
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.titlebar .open-in-agents-titlebar-widget {
+	display: none;
+}
+
 /* The command center: a 26 pill, "Go to file, run a command, ask an agent", the keycap at the end. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.titlebar > .titlebar-container > .titlebar-center > .window-title > .command-center .action-item.command-center-center {
 	width: min(calc(var(--fl-w-palette) - 3 * var(--fl-h-xl)), 36vw);
@@ -507,31 +537,6 @@
 	font-size: var(--fl-i-lg) !important;
 }
 
-/* The selection mark: a 3x16 sel-fg pill flush at the rail's start edge (the same on Windows). */
-.monaco-workbench:not(.hc-black):not(.hc-light) .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .active-item-indicator::after {
-	content: '';
-	position: absolute;
-	top: 50%;
-	left: 0;
-	width: calc(var(--fl-sp-1) - var(--fl-line));
-	height: var(--fl-sp-4);
-	border-radius: 0 var(--fl-r-pill) var(--fl-r-pill) 0;
-	background-color: var(--fl-sel-fg);
-	transform: translateY(-50%);
-	pointer-events: none;
-}
-
-/* Modern UI insets the item box from the rail edge; keep the pill on the edge. */
-.monaco-workbench.modern-ui:not(.hc-black):not(.hc-light) .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .active-item-indicator::after {
-	left: calc(-1 * (var(--activity-bar-width) - var(--activity-bar-action-height) + var(--fl-sp-1)) / 2);
-}
-
-.monaco-workbench:not(.hc-black):not(.hc-light) .activitybar.right > .content :not(.monaco-menu) > .monaco-action-bar .action-item.checked .active-item-indicator::after {
-	left: auto;
-	right: 0;
-	border-radius: var(--fl-r-pill) 0 0 var(--fl-r-pill);
-}
-
 .monaco-workbench:not(.modern-ui):not(.hc-black):not(.hc-light) .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item .action-label {
 	border-radius: var(--fl-r-8);
 }
@@ -557,7 +562,7 @@
 	bottom: var(--fl-sp-half);
 }
 
-/* ---- Side bar §6.3: section heads 12/600, rows with the selection mark ---------------------- */
+/* ---- Side bar §6.3: section heads 12/600, rows ---------------------------------------- */
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.sidebar > .title > .title-label h2,
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.auxiliarybar > .title > .title-label h2 {
@@ -589,21 +594,6 @@
 	left: var(--fl-sp-1);
 	right: var(--fl-sp-1);
 	width: auto;
-}
-
-/* The selection mark §2.37: a straight 3x12 sel-fg pill at a selected tree row's leading edge. */
-.monaco-workbench:not(.hc-black):not(.hc-light) .monaco-pane-view .pane-body .monaco-list .monaco-list-row.selected::after,
-.monaco-workbench:not(.hc-black):not(.hc-light) .settings-editor .settings-toc-container .monaco-list .monaco-list-row.selected::after {
-	content: '';
-	position: absolute;
-	top: 50%;
-	left: 0;
-	width: calc(var(--fl-sp-1) - var(--fl-line));
-	height: var(--fl-sp-2);
-	border-radius: var(--fl-r-pill);
-	background-color: var(--fl-sel-fg);
-	transform: translateY(-50%);
-	pointer-events: none;
 }
 
 /* ---- Editor tabs §6.4: pills 24 (Modern UI's pill height), r-ctl. No line above the active tab, in any theme (owner, 2026-10-21). */
@@ -741,6 +731,11 @@
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.statusbar {
 	font-size: var(--fl-t-small);
 	font-variant-numeric: tabular-nums;
+}
+
+/* Copilot is not part of FriedLiver (patch 0010): its status has nothing to say here. */
+.monaco-workbench:not(.hc-black):not(.hc-light) .part.statusbar .statusbar-item[id='chat.statusBarEntry'] {
+	display: none;
 }
 
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.statusbar > .items-container > .statusbar-item:not(.compact-left):not(.compact-right) > .statusbar-item-label {

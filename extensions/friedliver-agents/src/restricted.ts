@@ -18,7 +18,8 @@ export function activateRestricted(context: vscode.ExtensionContext): void {
           view.webview.html = webviewHtml(view.webview, context.extensionUri, 'restricted', RESTRICTED.title);
           view.webview.onDidReceiveMessage((raw: unknown) => {
             const m = parseRestrictedMessage(raw);
-            if (m && m.type !== 'ready') run(m.type);
+            if (m?.type === 'ready') void view.webview.postMessage({ type: 'folder', name: vscode.workspace.workspaceFolders?.[0]?.name });
+            else if (m) run(m.type);
           });
         },
       }),
@@ -31,7 +32,7 @@ export function activateRestricted(context: vscode.ExtensionContext): void {
   for (const { command } of commands) {
     context.subscriptions.push(
       vscode.commands.registerCommand(command, async () => {
-        const pick = await vscode.window.showInformationMessage(`${RESTRICTED.title}. ${RESTRICTED.why}`, RESTRICTED.trust);
+        const pick = await vscode.window.showInformationMessage(`${RESTRICTED.title} ${RESTRICTED.why}`, RESTRICTED.trust);
         if (pick) run('trust');
       }),
     );

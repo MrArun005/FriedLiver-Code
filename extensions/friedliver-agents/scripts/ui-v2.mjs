@@ -43,7 +43,7 @@ const SCREENS = [
   { name: 'chat-steps', q: 'surface=chat&fixture=steps' },
   { name: 'approvals', q: 'surface=chat&fixture=approvals', narrow: true },
   { name: 'manager', q: 'surface=tasks', mock: 'manager', narrow: true, win: true },
-  { name: 'list', q: 'surface=tasks&view=list' },
+  { name: 'agents', q: 'surface=command' },
   { name: 'inbox', q: 'surface=tasks&fixture=inbox&view=inbox' },
   { name: 'discuss', q: 'surface=chat&fixture=discuss&select=chat-split', mock: 'discuss', narrow: true, win: true },
   { name: 'discuss-running', q: 'surface=chat&fixture=discuss&select=chat-main' },

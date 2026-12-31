@@ -68,7 +68,7 @@ const IDLE = opts.scenario === 'idle';
 const WITHOUT = IDLE && opts['without-agents'];
 const N = Math.max(1, Number(opts.agents));
 const PHASE_MS = Number(opts.phase) * 1000;
-// Long enough that every agent still works through both phases.
+// Long enough that every agent still works through it.
 const BUSY_S = Number(opts.seconds ?? Math.ceil((2 * PHASE_MS) / 1000 + N * 2 + 30));
 const SETTLE_MS = Number(opts.settle) * 1000;
 const INSPECT_PORT = 9339;
@@ -652,19 +652,6 @@ const workingBoard = await workingCount();
 await win.screenshot({ path: `${dir}/board.png` });
 await win.locator('.part.sidebar, .part.auxiliarybar').filter({ has: win.locator('iframe, webview') }).first().screenshot({ path: `${dir}/chat.png` }).catch(() => {});
 
-// Map.
-await tasks.getByRole('tab', { name: /Map/ }).click();
-await focusNotes();
-if (opts.profile) await startProfiles();
-mark('map');
-const mapMetrics = await rendererMetrics();
-const typingMap = await typeUntil(marks.map + PHASE_MS);
-mark('map end');
-const mapRates = metricRates(mapMetrics, await rendererMetrics(), (marks['map end'] - marks.map) / 1000);
-if (opts.profile) await stopProfiles('map');
-const workingMap = await workingCount();
-await win.screenshot({ path: `${dir}/map.png` });
-
 // Until every agent is done, then let it settle.
 const doneBy = Date.now() + BUSY_S * 1000 + 60_000;
 while (Date.now() < doneBy && (await workingCount()) > 0) await sleep(1000);
@@ -707,7 +694,7 @@ const quantile = (xs, q) => {
 const dist = (xs) => ({ n: xs.length, median: quantile(xs, 0.5), p95: quantile(xs, 0.95), max: xs.length ? round(Math.max(...xs)) : null });
 const kinds = allKinds();
 
-const running = within(marks.board, marks['map end']);
+const running = within(marks.board, marks['board end']);
 const settled = within(marks.settle, marks.end);
 const memory = {
   avg: mb(avg(running.map((s) => s.total))),
@@ -729,7 +716,7 @@ const longIn = (field, from, to) =>
     }),
   );
 const lagIn = (page, from, to) => dist(pages[page].lags.filter(([t]) => t >= from && t <= to).map(([, l]) => l));
-const phases = { board: [marks.board, marks['board end']], map: [marks.map, marks['map end']] };
+const phases = { board: [marks.board, marks['board end']] };
 const perPhase = (fn) => Object.fromEntries(Object.entries(phases).map(([name, [from, to]]) => [name, fn(from, to)]));
 
 const summary = {
@@ -739,16 +726,16 @@ const summary = {
   startupMs: ready - launched,
   busySeconds: BUSY_S,
   phaseSeconds: PHASE_MS / 1000,
-  allWorking: { board: workingBoard, map: workingMap },
+  allWorking: { board: workingBoard },
   rampSeconds: round((marks['all sent'] - marks.start) / 1000),
   memoryMB: memory,
   cpuPercent: { ...perPhase(cpuIn), settled: cpuIn(marks.settle, marks.end) },
   longTasks: perPhase((from, to) => longIn('longTasks', from, to)),
   longAnimationFrames: perPhase((from, to) => longIn('longFrames', from, to)),
   /** Main thread of each renderer, per second: busy, script, layout and style ms, and how many layouts and style passes. */
-  rendererPerSecond: { board: boardRates, map: mapRates },
-  inputLatencyMs: { board: dist(typingBoard), map: dist(typingMap) },
-  viewLagMs: { chat: lagIn('chat', marks.board, marks['map end']), board: lagIn('tasks', marks.board, marks['board end']) },
+  rendererPerSecond: { board: boardRates },
+  inputLatencyMs: { board: dist(typingBoard) },
+  viewLagMs: { chat: lagIn('chat', marks.board, marks['board end']), board: lagIn('tasks', marks.board, marks['board end']) },
   processes: { count: processCount, kinds: Object.fromEntries([...new Set(seenKinds.values())].map((k) => [k, [...seenKinds.values()].filter((v) => v === k).length])) },
   savedStateKB: stateFile,
   ...(opts.profile ? { profiles: profileReport } : {}),

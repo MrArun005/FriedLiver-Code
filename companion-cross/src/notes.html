@@ -1,34 +1,35 @@
 <!doctype html>
+<html lang="en" class="clear">
 <meta charset="utf-8">
 <title>Companion is taking notes</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'">
+<link rel="stylesheet" href="look.css">
 <style>
-  /* Beside the character while it takes notes of a call: a red dot, how long, and Stop. It stays on top and comes
+  /* Beside the character while it takes notes of a call: an ember dot, how long, and Stop. It stays on top and comes
      back if hidden; one click anywhere on it stops. */
-  :root { color-scheme: light dark; --bg: #1c1c1e; --fg: #fff; --dim: rgba(235, 235, 245, .7); --red: #ff3b30; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 600 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", sans-serif; -webkit-user-select: none; overflow: hidden; cursor: pointer; }
-  #pill { display: flex; align-items: center; gap: 9px; height: 100%; padding: 0 6px 0 12px; border: 1.5px solid var(--red); }
-  #dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 0 rgba(255, 59, 48, .6); animation: pulse 1.6s ease-in-out infinite; }
-  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 59, 48, 0); opacity: .75; } }
-  #label { flex: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  #stop { flex: none; height: 26px; padding: 0 11px; border: 0; border-radius: 13px; background: var(--red); color: #fff; font: inherit; cursor: pointer; }
-  #stop:disabled { opacity: .55; }
-  :focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+  #pill { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 6px 0 16px; border-radius: 22px; font-size: 14px; cursor: pointer; }
+  #dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  #label { flex: 1; white-space: nowrap; }
+  #time { font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  #stop { border-radius: 16px; }
   @media (prefers-reduced-motion: reduce) { #dot { animation: none; } }
 </style>
-<div id="pill" role="status" aria-live="polite" title="Click to stop taking notes">
+<div class="room"><div id="pill" class="card" role="status" aria-live="polite" title="Click to stop taking notes">
   <span id="dot" aria-hidden="true"></span>
-  <span id="label">Taking notes · 00:00</span>
-  <button id="stop" type="button">Stop</button>
-</div>
+  <span id="label">Taking notes</span>
+  <span id="time" aria-live="off">00:00</span>
+  <button id="stop" type="button" class="btn icon soft" aria-label="Stop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8z"/></svg></button>
+</div></div>
 <script>
   const label = document.getElementById('label');
   const stop = document.getElementById('stop');
   const pill = document.getElementById('pill');
   function show(s) {
     if (!s) return;
-    label.textContent = s.stopping ? 'Stopping…' : s.label;
+    const [what, time] = s.label.split(' · ');
+    label.textContent = s.stopping ? 'Stopping…' : what;
+    document.getElementById('time').textContent = s.stopping ? '' : time || '';
     stop.disabled = !!s.stopping;
     pill.title = `${s.label}${s.others === false ? ' (only your side: the PC sound can’t be heard)' : ''}${s.you === false ? ' (only the others’ side: no microphone)' : ''}. Click to stop.`;
   }

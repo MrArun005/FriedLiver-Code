@@ -2,6 +2,7 @@ import type * as acp from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
 import { applyDiffs, proposedFile } from '../src/host/proposals';
 import { diffLines, diffPreview } from '../src/shared/diff';
+import { parseAccountsMessage } from '../src/shared/accounts';
 import { parseWebviewMessage } from '../src/shared/messages';
 import { EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared/model';
 import { isRule, matchesRule, ruleCandidates, ruleSafe } from '../src/shared/rules';
@@ -266,8 +267,10 @@ describe('messages for the session controls', () => {
     expect(parseWebviewMessage({ type: 'allowAlways', requestId: 'perm-1', grant: { kind: 'site', origin: 'file://' } })).toBeNull();
     expect(parseWebviewMessage({ type: 'allowAlways', requestId: 'perm-1', grant: { kind: 'folder', folder: 'Desktop', access: 'read' } })).toBeNull();
     expect(parseWebviewMessage({ type: 'bridge', requestId: 'bridge-1', answer: 'allowAlways' })).toMatchObject({ answer: 'allowAlways' });
-    expect(parseWebviewMessage({ type: 'revokePermission', id: 'site https://www.irctc.co.in' })).toEqual({ type: 'revokePermission', id: 'site https://www.irctc.co.in' });
-    expect(parseWebviewMessage({ type: 'revokeAllPermissions', extra: true })).toEqual({ type: 'revokeAllPermissions' });
+    // Taking a rule back is Settings, Rules only: a chat cannot.
+    expect(parseWebviewMessage({ type: 'revokePermission', id: 'site https://www.irctc.co.in' })).toBeNull();
+    expect(parseAccountsMessage({ type: 'revokePermission', id: 'site https://www.irctc.co.in' }, [])).toEqual({ type: 'revokePermission', id: 'site https://www.irctc.co.in' });
+    expect(parseAccountsMessage({ type: 'revokeAllPermissions', extra: true }, [])).toEqual({ type: 'revokeAllPermissions' });
     expect(parseWebviewMessage({ type: 'createTask', agent: 'demo', prompt: 'x', worktree: false, choices: { demo: { model: 'demo-small' } }, approval: 'edits' })).toMatchObject({ choices: { demo: { model: 'demo-small' } }, approval: 'edits' });
     expect(parseWebviewMessage({ type: 'createTask', agent: 'demo', prompt: 'x', worktree: false, choices: { nobody: {} } })).toBeNull();
     expect(parseWebviewMessage({ type: 'copy', text: '' })).toBeNull();
@@ -288,7 +291,7 @@ describe('the Full auto confirmation (finding FL-39)', () => {
   it('with the setting on it says what still asks, what no longer does, and what that can cost (the owner, 2026-12-30)', async () => {
     for (const w of ['spends money', 'deletes what you did not ask for', 'deleting and replacing things in apps', 'creating accounts', 'one-time codes', 'sending messages', 'giving access', 'the wrong person', 'trick the agent', 'cannot be brought back', 'Passwords are never filled in']) expect(fullAutoMeans(true)).toContain(w);
     const { readFileSync } = await import('node:fs');
-    for (const file of ['src/extension.ts', 'src/webview/accounts.tsx']) expect(readFileSync(file, 'utf8'), file).toMatch(/fullAutoMeans\(true\)/);
+    for (const file of ['src/extension.ts', 'src/webview/settings.tsx']) expect(readFileSync(file, 'utf8'), file).toMatch(/fullAutoMeans\(true\)/);
     // The setting's page asks with those same words.
     expect(readFileSync('src/host/accountsPage.ts', 'utf8')).toMatch(/executeCommand\('friedliver\.system\.confirmFullAuto'\)\) !== true/);
     const { contributes } = JSON.parse(readFileSync('package.json', 'utf8')) as { contributes: { configuration: { properties?: Record<string, { markdownDescription?: string }> }[] | { properties: Record<string, { markdownDescription?: string }> } } };

@@ -1,24 +1,22 @@
 <!doctype html>
+<html lang="en" class="framed">
 <meta charset="utf-8">
 <title>Set Up Companion</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'">
+<link rel="stylesheet" href="look.css">
 <style>
-  :root { color-scheme: light dark; --bg: #f5f5f7; --card: #fff; --fg: #1d1d1f; --dim: #6e6e73; --line: rgba(0, 0, 0, .12); --accent: #0a64d6; --ok: #1f8a3b; --warn: #b25000; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --card: #2c2c2e; --fg: #f5f5f7; --dim: #a1a1a6; --line: rgba(255, 255, 255, .14); --accent: #4c9bff; --ok: #4cc46b; --warn: #ff9f43; } }
-  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, "Segoe UI", sans-serif; }
-  main { padding: 18px 22px; }
-  h1 { margin: 0 0 4px; font-size: 18px; font-weight: 650; }
-  h2 { margin: 16px 0 6px; font-size: 13px; font-weight: 650; }
-  p { margin: 0 0 8px; color: var(--dim); }
-  .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); margin-top: 6px; }
+  main { padding: 24px; }
+  h1 { font-size: 20px; line-height: 28px; }
+  h2 { margin: 20px 0 4px; font-size: 13px; line-height: 20px; font-weight: 500; }
+  p, small { color: var(--dim); }
+  small { font-size: 12px; line-height: 18px; }
+  .row { display: flex; align-items: center; gap: 12px; }
   .row .grow { flex: 1; }
-  .state[data-state="granted"] { color: var(--ok); }
-  .state[data-state="missing"] { color: var(--warn); }
-  button.main, button.plain { padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: inherit; font: inherit; cursor: pointer; }
-  button.main { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-  [hidden] { display: none !important; }
+  .row strong { font-weight: 400; }
+  .state { color: var(--dim); }
+  .state[data-state="missing"] { color: var(--needs); }
+  input[type="checkbox"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+  footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 </style>
 <main>
   <h1>Set up your Companion</h1>
@@ -29,8 +27,8 @@
 
   <section id="mic-section" hidden>
     <h2>Microphone</h2>
-    <div class="row"><span class="grow"><strong>Microphone</strong> <span class="state" id="mic-state" data-state="unknown">Checking…</span><br><small>Optional: typing works without it. Windows’ privacy switch for desktop apps must be on to talk.</small></span>
-      <button class="plain" id="mic-open" hidden>Open Microphone Settings</button></div>
+    <div class="row"><span class="grow"><span class="state" id="mic-state" data-state="unknown">Checking…</span><br><small>Optional: typing works without it. Windows’ privacy switch for desktop apps must be on to talk.</small></span>
+      <button class="btn soft" id="mic-open" hidden>Open Microphone Settings</button></div>
   </section>
 
   <section id="smartscreen" hidden>
@@ -41,8 +39,8 @@
   <h2>Then, in FriedLiver</h2>
   <p>FriedLiver’s own setup picks the agent your requests go to (you sign in to it yourself), how much it does in your apps before asking, the permissions, and a quick try.</p>
   <footer>
-    <button class="plain" id="editor">Continue in FriedLiver</button>
-    <button class="main" id="done">Done</button>
+    <button class="btn" id="editor">Continue in FriedLiver</button>
+    <button class="btn go" id="done">Done</button>
   </footer>
 </main>
 <script>
@@ -59,7 +57,7 @@
     else if (v.note) { const n = $('wake-note'); n.dataset.base = n.dataset.base || n.textContent; n.textContent = `${n.dataset.base} ${v.note}`; }
     $('mic-section').hidden = v.mic === 'none';
     $('mic-state').dataset.state = v.mic;
-    $('mic-state').textContent = v.mic === 'granted' ? '✓ On' : v.mic === 'missing' ? 'Off' : 'Could not check';
+    $('mic-state').textContent = v.mic === 'granted' ? 'On' : v.mic === 'missing' ? 'Off' : 'Could not check';
     $('mic-open').hidden = v.mic !== 'missing';
     $('smartscreen').hidden = v.platform !== 'win32';
     $('editor').hidden = v.platform === 'linux';

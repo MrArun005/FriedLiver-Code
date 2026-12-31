@@ -8,7 +8,8 @@ import { readyToAct, type PermissionRow, type SetupPlatform } from './setup';
 
 /** The steps, in order. "permissions" is left out when the OS has already granted all of them. */
 // No character step (owner, 2026-12-19): Maya is there from the start, under DEFAULT_CHARACTER's look.
-export const FLOW_STEPS = ['agent', 'mode', 'work', 'permissions', 'try'] as const;
+// Nor what agents do before they ask, or while you work (owner, 2026-12-31): Finish starts both (START), Settings changes them.
+export const FLOW_STEPS = ['agent', 'permissions', 'try'] as const;
 export type FlowStep = (typeof FLOW_STEPS)[number];
 export const isFlowStep = (v: unknown): v is FlowStep => (FLOW_STEPS as readonly unknown[]).includes(v);
 
@@ -50,10 +51,18 @@ export interface SetupChoices {
   agent?: SetupAgent;
   /** The helper's look (never a name). */
   character?: CharacterId;
-  /** friedliver.system.appControl: Careful is recommended first. */
+  /** friedliver.system.appControl and .whileIWork as the person set them before; the setup does not ask. */
   mode?: UiMode;
-  /** friedliver.system.whileIWork. */
   work?: WorkMode;
+}
+
+/** How app control starts when the setup is finished and the person never chose. */
+export const START: { mode: UiMode; work: WorkMode } = { mode: 'doit', work: 'background' };
+/** What Finish leaves on, in one line, with where to change it. */
+export function startLine(choices: SetupChoices): string {
+  const work = (choices.work ?? START.work) === 'pause' ? 'pauses when you use your mouse or keys' : 'works in the background';
+  const asks = (choices.mode ?? START.mode) === 'careful' ? 'asks before each app' : 'asks before paying';
+  return `${MAYA} ${work} and ${asks}. You can change both in Settings.`;
 }
 
 /** An agent's tile: whether it is installed and signed in, as Agents & Accounts last found it. */
@@ -115,10 +124,6 @@ export function canContinue(step: FlowStep, choices: SetupChoices, rows: Permiss
   switch (step) {
     case 'agent':
       return choices.agent ? { ok: true } : { ok: false, why: 'Pick the agent your voice requests go to.' };
-    case 'mode':
-      return choices.mode ? { ok: true } : { ok: false, why: 'Pick how much agents do before they ask.' };
-    case 'work':
-      return choices.work ? { ok: true } : { ok: false, why: 'Pick what agents do while you use the computer.' };
     case 'permissions':
       return readyToAct(rows) ? { ok: true } : { ok: false, why: 'Apps can’t be used until the missing permission is on. You can skip this and come back.' };
     case 'try':
@@ -161,13 +166,6 @@ export function dragHints(platform: SetupPlatform, rows: PermissionRow[], opened
   if (platform !== 'mac') return [];
   return rows.filter((r) => DRAGGABLE.includes(r.key) && r.state === 'missing' && opened[r.key] !== undefined && now - opened[r.key] >= DRAG_HINT_MS).map((r) => r.key);
 }
-
-/**
- * The tools that act inside apps (off until the user turns them on) which choosing a mode turns on: reading and using
- * controls, keys, the pointer and typing, plans, notes on screen and replies there, arranging windows. Not
- * system_screen (pictures of the whole screen), which stays the person's own choice in Agents & Accounts.
- */
-export const SETUP_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window'] as const;
 
 /** The try-it task's line: typed into a new, unsaved document. */
 export const TRY_LINE = 'Hello from FriedLiver: app control works.';
@@ -221,7 +219,9 @@ export function parseFlowMessage(raw: unknown): FlowMessage | null {
     case 'go':
       return isFlowStep(m.step) ? { type: 'go', step: m.step } : null;
     case 'choose': {
-      const choices = parseChoices(m.choices);
+      // The agent and the look only: how much agents do before they ask is Settings', where Do it is confirmed.
+      const { agent, character } = parseChoices(m.choices);
+      const choices = { ...(agent ? { agent } : {}), ...(character ? { character } : {}) };
       return Object.keys(choices).length ? { type: 'choose', choices } : null;
     }
     case 'open':

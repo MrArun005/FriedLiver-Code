@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseMention, reduce, type AppState, type ChatLink, type ChatView, type Item } from '../src/shared/model';
 import {
-  MAP,
   MENTION_OPTIONS,
   applyMention,
   cardLine,
@@ -15,8 +14,7 @@ import {
   filterChats,
   keepPlan,
   linkBadges,
-  mapKey,
-  mapLayout,
+  linkedRows,
   mentionOptions,
   mentionQuery,
   mentionedAgent,
@@ -39,7 +37,7 @@ import {
   panelTitle,
   statusGroups,
   switcherGroups,
-  tipPlace,
+  foldTurns,
   stepsHeading,
   shortDuration,
   subagentAnswer,
@@ -103,16 +101,15 @@ describe('search and sorting', () => {
     expect(counts(state([...chats, chat('x', { archived: true, items: [said, waiting] })]))).toEqual({ needsYou: 1, working: 1, problem: 0, done: 3, archived: 1, decisions: 1 });
   });
 
-  it('counts a failed chat as a problem, not as needing you, the same in the header, the map and the Inbox', () => {
+  it('counts a failed chat as a problem, not as needing you, the same in the header, the list and the Inbox', () => {
     const failed = chat('f', { items: [said, { kind: 'notice', tone: 'error', text: 'Claude isn’t installed.' }], turns: 1 });
     const s = state([failed]);
     expect(needsYou(failed)).toBe(false);
     expect(counts(s)).toMatchObject({ needsYou: 0, problem: 1, decisions: 0 });
-    const lane = mapLayout(s).lanes[0];
-    expect(lane).toMatchObject({ needsYou: 0, problem: 1 });
+    expect(statusGroups(s.chats).map((g) => g.status)).toEqual(['error']);
     const asks = state([chat('w', { items: [said, waiting] })]);
     expect(counts(asks)).toMatchObject({ needsYou: 1, decisions: 1 });
-    expect(mapLayout(asks).lanes[0].needsYou).toBe(1);
+    expect(statusGroups(asks.chats).map((g) => g.status)).toEqual(['needs-you']);
   });
 
   it('counts the turns the agent answered, not the turns that ended', () => {
@@ -250,6 +247,13 @@ describe('the chat switcher', () => {
     const starred = switcherGroups(chats.map((c) => (c.id === 'c2' ? { ...c, starred: true } : c)), '');
     expect(starred.map((g) => [g.title, g.chats.length])).toEqual([['Starred', 1], ['Needs you', 3], ['Working', 3], ['Done', 1]]);
   });
+
+  it('in the side bar, sorts what is finished by day, newest first; what needs you or works stays on top', () => {
+    const now = new Date(2026, 5, 10, 15).getTime();
+    const h = 3_600_000;
+    const list = [chat('old', { items: [said], lastActivity: now - 60 * h }), chat('b', { items: [said], lastActivity: now - 5 * h }), chat('a', { items: [said], lastActivity: now - h }), chat('y', { items: [said], lastActivity: now - 20 * h }), chat('w', { items: [said], busy: true, lastActivity: now - 80 * h }), chat('n', { items: [said, waiting], lastActivity: now - 90 * h })];
+    expect(switcherGroups(list, '', [], now).map((g) => [g.title, g.chats.map((c) => c.id)])).toEqual([['Needs you', ['n']], ['Working', ['w']], ['Today', ['a', 'b']], ['Yesterday', ['y']], ['Earlier', ['old']]]);
+  });
 });
 
 describe('@-mentions', () => {
@@ -302,25 +306,24 @@ describe('subagents', () => {
     const subs = subagents(chat('p', { busy: true, items }));
     expect(foldSubs(subs)).toEqual({ live: [subs[0], subs[2]], done: [subs[1]] });
   });
+});
 
-  it('draws each subagent on the map under its chat, with an edge from the chat', () => {
-    const map = mapLayout(state([chat('p', { busy: true, items }), chat('q', { createdAt: 1 })]));
-    expect(map.subs.map((n) => [n.id, n.chatId, n.state])).toEqual([
-      ['p:t1', 'p', 'working'],
-      ['p:t2', 'p', 'done'],
-      ['p:t3', 'p', 'failed'],
-    ]);
-    const p = map.nodes.find((n) => n.chat.id === 'p')!;
-    const q = map.nodes.find((n) => n.chat.id === 'q')!;
-    expect(map.subs.every((n) => n.y > p.y && n.y < q.y && n.x > p.x)).toBe(true);
-    const e = map.edges.filter((x) => x.kind === 'subagent');
-    expect(e.map((x) => [x.from, x.to])).toEqual([
-      ['p', 'p:t1'],
-      ['p', 'p:t2'],
-      ['p', 'p:t3'],
-    ]);
-    expect(e[0].d.startsWith(`M ${p.x + MAP.nodeW} `)).toBe(true);
-    expect(mapKey(state([chat('p', { busy: true, items })]))).not.toBe(mapKey(state([chat('p', { items })])));
+describe('finished turns', () => {
+  const user = (id: string, at: number): Item => ({ kind: 'user', id, text: 'Do it', images: [], at }) as unknown as Item;
+  const says = (id: string, at?: number): Item => ({ kind: 'agent', id, text: 'Words', ...(at ? { at } : {}) }) as unknown as Item;
+  const tool = (id: string): Item => ({ kind: 'tool', id, title: 'Read', status: 'completed', locations: [], tool: 'Read', ms: 2000 });
+  const kinds = (items: Item[], busy = false) => foldTurns(transcriptGroups(items), busy).map((g) => (g.kind === 'one' ? (g.item as { id?: string }).id : g.kind));
+
+  it('folds the steps and the words between them into one line before the answer', () => {
+    expect(kinds([user('u', 1000), says('mid'), tool('t1'), says('end', 9000)])).toEqual(['u', 'worked', 'end']);
+  });
+  it('shows everything of the turn still going, and of a turn with no answer or no steps', () => {
+    expect(kinds([user('u', 1000), tool('t1'), says('end', 9000)], true)).toEqual(['u', 'steps', 'end']);
+    expect(kinds([user('u', 1000), tool('t1')])).toEqual(['u', 'steps']);
+    expect(kinds([user('u', 1000), says('a'), says('end')])).toEqual(kinds([user('u', 1000), says('a'), says('end')], true));
+  });
+  it('never folds away what waits on the person', () => {
+    expect(kinds([user('u', 1000), tool('t1'), waiting, tool('t2'), says('end', 9000)])).toEqual(['u', 'worked', (waiting as { id?: string }).id, 'end']);
   });
 });
 
@@ -351,171 +354,15 @@ describe('subagents inline', () => {
     expect(subagentAnswer({ kind: 'tool', id: 'a', title: 'x', locations: [], out: [{ t: 'text', text: 'Found 3 bugs.' }] })).toBe('Found 3 bugs.');
     expect(subagentAnswer({ kind: 'tool', id: 'a', title: 'x', locations: [] })).toBeUndefined();
   });
-
-  it("draws an outside Claude Code session's subagents under it, and leaves sessions without subagents off the map", () => {
-    const outside = [
-      { id: 'cc1', cwd: '/w', title: 'Fan out three reviewers', lastActivity: 10_000, messages: 4, subagents: [{ id: 'x1', title: 'Review A' }, { id: 'x2', title: 'Review B', end: 'done' as const }] },
-      { id: 'cc2', cwd: '/w', title: 'IDE identification question', lastActivity: 10_000, messages: 2, subagents: [] },
-    ];
-    const map = mapLayout(state([chat('p', { items: [said] })]), outside, 20_000);
-    expect(map.outside.map((n) => [n.id, n.state])).toEqual([['cc1', 'working']]);
-    expect(map.subs.filter((n) => n.outside).map((n) => [n.id, n.chatId, n.state])).toEqual([
-      ['cc:cc1:x1', 'cc:cc1', 'working'],
-      ['cc:cc1:x2', 'cc:cc1', 'done'],
-    ]);
-    expect(map.edges.filter((e) => e.kind === 'subagent').map((e) => [e.from, e.to])).toEqual([
-      ['cc:cc1', 'cc:cc1:x1'],
-      ['cc:cc1', 'cc:cc1:x2'],
-    ]);
-    expect(mapLayout(state([chat('p', { items: [said] })]), outside, 20_000, { 'cc:cc1': false }).subs).toEqual([]);
-    expect(map.lanes.at(-1)).toMatchObject({ agent: 'claude', outside: true, chats: 1 });
-    expect(mapKey(state([]), outside, 20_000)).not.toBe(mapKey(state([]), [], 20_000));
-  });
 });
 
-describe('the map as a tree', () => {
-  const task = (id: string, status: string, parent?: string): Item => ({ kind: 'tool', id, title: `Job ${id}`, status, locations: [], tool: 'Task', ...(parent ? { parent } : {}) });
-  // p finished: a started b, b started c; d on its own. q is working: w started x, both running.
-  const p = chat('p', { createdAt: 0, items: [said, task('a', 'completed'), task('b', 'completed', 'a'), task('c', 'completed', 'b'), task('d', 'completed')] });
-  const q = chat('q', { createdAt: 1, busy: true, items: [said, task('w', 'in_progress'), task('x', 'in_progress', 'w')] });
-  const s = state([p, q]);
-  const shown = (m: ReturnType<typeof mapLayout>) => m.subs.map((n) => n.id);
-  const chips = (m: ReturnType<typeof mapLayout>) => m.chips.map((c) => [c.id, c.count, c.open]);
-
-  it('nests a subagent under the subagent that started it', () => {
-    expect(subagents(p).map((x) => [x.id, x.parent])).toEqual([['a', undefined], ['b', 'a'], ['c', 'b'], ['d', undefined]]);
-  });
-
-  it('shows chats only, a chip on each node with helpers; a branch with work running opens itself, a finished one stays folded', () => {
-    const m = mapLayout(s);
-    expect(m.nodes.map((n) => n.chat.id)).toEqual(['p', 'q']);
-    expect(shown(m)).toEqual(['q:w', 'q:x']);
-    expect(chips(m)).toEqual([['p', 2, false], ['q', 1, true], ['q:w', 1, true]]);
-    expect(m.branches).toEqual(['p', 'p:a', 'p:b', 'q', 'q:w']);
-  });
-
-  it('opens one level at a time, each nested helper with its own chip, a column further right', () => {
-    const one = mapLayout(s, [], 0, { p: true });
-    expect(shown(one)).toEqual(['p:a', 'p:d', 'q:w', 'q:x']);
-    expect(chips(one).slice(0, 2)).toEqual([['p', 2, true], ['p:a', 1, false]]);
-    const all = mapLayout(s, [], 0, { p: true, 'p:a': true, 'p:b': true });
-    expect(shown(all)).toEqual(['p:a', 'p:b', 'p:c', 'p:d', 'q:w', 'q:x']);
-    const at = (id: string) => all.subs.find((n) => n.id === id)!;
-    expect(at('p:a').x < at('p:b').x && at('p:b').x < at('p:c').x && at('p:d').x === at('p:a').x).toBe(true);
-    expect(all.subs.every((n, i, l) => i === 0 || n.y > l[i - 1].y)).toBe(true);
-  });
-
-  it('keeps a branch you folded folded, even with work running in it', () => {
-    const m = mapLayout(s, [], 0, { q: false });
-    expect(shown(m)).toEqual([]);
-    expect(chips(m)).toEqual([['p', 2, false], ['q', 1, false]]);
-    expect(shown(mapLayout(s, [], 0, { 'q:w': false }))).toEqual(['q:w']);
-  });
-
-  it('draws edges only between nodes on the map: a folded chip stands in for its subtree', () => {
-    for (const tree of [{}, { p: true }, { p: true, 'p:a': true }, { q: false }] as Record<string, boolean>[]) {
-      const m = mapLayout(s, [], 0, tree);
-      const visible = new Set([...m.nodes.map((n) => n.chat.id), ...m.subs.map((n) => n.id)]);
-      const e = m.edges.filter((x) => x.kind === 'subagent');
-      expect(e.every((x) => visible.has(x.from) && visible.has(x.to))).toBe(true);
-      expect(e.length).toBe(m.subs.length);
-    }
-    const nested = mapLayout(s, [], 0, { p: true, 'p:a': true }).edges.filter((x) => x.kind === 'subagent');
-    expect(nested.map((x) => [x.from, x.to])).toContainEqual(['p:a', 'p:b']);
-  });
-
-  it('lays out the same after a reload: the choices are plain data, kept by node id', () => {
-    const tree = { p: true, 'p:a': true, q: false };
-    expect(mapLayout(s, [], 0, JSON.parse(JSON.stringify(tree)))).toEqual(mapLayout(s, [], 0, tree));
-    // Expand all / Collapse all set every branch, hidden ones included.
-    const all = Object.fromEntries(mapLayout(s).branches.map((id) => [id, true]));
-    expect(shown(mapLayout(s, [], 0, all))).toEqual(['p:a', 'p:b', 'p:c', 'p:d', 'q:w', 'q:x']);
-    const none = Object.fromEntries(mapLayout(s).branches.map((id) => [id, false]));
-    expect(shown(mapLayout(s, [], 0, none))).toEqual([]);
-  });
-});
-
-describe('the agent map', () => {
-  const s = state(
-    [
-      chat('c1', { label: 'Claude 1', createdAt: 1, busy: true, items: [said], files: ['src/format.ts'] }),
-      chat('c2', { label: 'Claude 2', createdAt: 2, group: 'g' }),
-      chat('x1', { agent: 'codex', label: 'Codex 1', createdAt: 3, group: 'g', files: ['src/format.ts'] }),
-      chat('g1', { agent: 'gemini', label: 'Gemini 1', createdAt: 4, group: 'g' }),
-      chat('g2', { agent: 'gemini', label: 'Gemini 2', createdAt: 5, busy: true, origin: { kind: 'consult', chatId: 'c1', by: 'agent' } }),
-      chat('x2', { agent: 'codex', label: 'Codex 2', createdAt: 6, origin: { kind: 'handoff', chatId: 'g2', by: 'user' } }),
-      chat('c3', { label: 'Claude 3', createdAt: 7 }),
-      chat('old', { label: 'Claude 4', archived: true, origin: { kind: 'handoff', chatId: 'c1', by: 'user' } }),
-    ],
-    [link({ id: 'k', from: 'c1', to: 'g2' }), link({ id: 'p', kind: 'pipe', from: 'c3', to: 'c1', count: 4 }), link({ id: 'gone', from: 'c1', to: 'old' })],
-  );
-  const map = mapLayout(s);
-  const at = (id: string) => map.nodes.find((n) => n.chat.id === id)!;
-
-  it('puts open chats in agent lanes and link columns, one row each', () => {
-    expect(map.nodes.map((n) => n.chat.id).sort()).toEqual(['c1', 'c2', 'c3', 'g1', 'g2', 'x1', 'x2']);
-    expect(map.lanes.map((l) => [l.agent, l.chats, l.working])).toEqual([
-      ['claude', 3, 1],
-      ['codex', 2, 0],
-      ['gemini', 2, 1],
-    ]);
-    expect([at('c1').col, at('g2').col, at('x2').col, at('c3').col]).toEqual([0, 1, 2, 0]);
-    expect(new Set(map.nodes.map((n) => n.y)).size).toBe(map.nodes.length);
-    for (const n of map.nodes) {
-      const lane = map.lanes.find((l) => l.agent === n.lane)!;
-      expect(n.y).toBeGreaterThanOrEqual(lane.y);
-      expect(n.y + MAP.nodeH).toBeLessThanOrEqual(lane.y + lane.h);
-    }
-    expect(map.columns.map((c) => c.title)).toEqual(['Started by you', '1 link away', '2 links away', 'Shared files']);
-  });
-
-  it('draws links between open chats, plus a missing origin link', () => {
-    expect(map.edges.map((e) => [e.id, e.kind, e.flowing]).sort()).toEqual([
-      ['k', 'consult', true],
-      ['origin:x2', 'handoff', false],
-      ['p', 'pipe', true],
-    ]);
-    expect(map.edges.find((e) => e.id === 'p')!.label).toBe('pipe · 4');
-    // Forward edges leave the source's right side and enter the target's left side.
-    const k = map.edges.find((e) => e.id === 'k')!;
-    expect(k.d.startsWith(`M ${at('c1').x + MAP.nodeW} `)).toBe(true);
-    expect(k.d.endsWith(`${at('g2').x} ${at('g2').cy}`)).toBe(true);
-  });
-
-  it('brackets the fan-out group and branches You to every chat you started', () => {
-    expect(map.groups).toHaveLength(1);
-    const g = map.groups[0];
-    expect(g.size).toBe(3);
-    expect(g.members).toEqual([at('c2').cy, at('x1').cy, at('g1').cy].sort((a, b) => a - b));
-    expect(map.nodes.some((n) => n.cy === g.joinY)).toBe(false);
-    // c1 and c3 directly, the group through its bracket (one branch plus three ticks).
-    expect(map.starts).toHaveLength(2 + 1 + 3);
-    expect(map.trunk.y2).toBeGreaterThan(map.trunk.y1);
-  });
-
-  it('adds a shared-file node to the right of every chat that touched it', () => {
-    expect(map.conflicts).toHaveLength(1);
-    const f = map.conflicts[0];
-    expect(f).toMatchObject({ file: 'src/format.ts', chats: ['c1', 'x1'] });
-    expect(f.lines).toHaveLength(2);
-    expect(Math.min(...map.nodes.map((n) => f.x - n.x))).toBeGreaterThan(MAP.nodeW);
-    expect(map.width).toBeGreaterThanOrEqual(f.x + MAP.fileW);
-    expect(map.height).toBeGreaterThan(Math.max(...map.nodes.map((n) => n.y + MAP.nodeH)));
-  });
-
-  it('is deterministic and handles an empty state', () => {
-    expect(mapLayout(s)).toEqual(map);
-    const empty = mapLayout(state([]));
-    expect(empty.nodes).toEqual([]);
-    expect(empty.width).toBeGreaterThan(0);
-  });
-
-  it('keeps twenty chats in their lanes without overlap', () => {
-    const many = state(Array.from({ length: 20 }, (_, i) => chat(`n${i}`, { agent: (['claude', 'codex', 'gemini', 'demo'] as const)[i % 4], createdAt: i })));
-    const m = mapLayout(many);
-    const sorted = [...m.nodes].sort((a, b) => a.y - b.y);
-    for (let i = 1; i < sorted.length; i++) expect(sorted[i].y - sorted[i - 1].y).toBeGreaterThanOrEqual(MAP.nodeH);
-    expect(m.lanes).toHaveLength(4);
+describe('who works for whom', () => {
+  it('lists the chats a chat asked or handed to, each as its own chat and status', () => {
+    const s = state([chat('a', { title: 'Ship it' }), chat('b', { agent: 'codex', title: 'Review it', busy: true }), chat('c')], [link({ id: 'k', from: 'a', to: 'b' })]);
+    expect(linkedRows(s, s.chats[0])).toEqual([expect.objectContaining({ chatId: 'b', state: 'working', meta: 'Codex', text: expect.stringContaining('Review it') })]);
+    expect(linkedRows(s, s.chats[2])).toEqual([]);
+    // A chat that is gone leaves no row to open.
+    expect(linkedRows({ ...s, chats: [s.chats[0]] }, s.chats[0])).toEqual([]);
   });
 });
 
@@ -546,18 +393,6 @@ describe('what views draw again', () => {
     expect(key(s, 61_000)).not.toBe(base);
     expect(key(reduce(s, { t: 'unlink', linkId: 'k' }))).not.toBe(base);
     expect(key({ ...s, chats: [s.chats[0], { ...s.chats[1], label: 'Claude 9' }] })).not.toBe(base);
-  });
-
-  it('lays the map out again only when something it shows changes', () => {
-    const base = mapKey(s);
-    expect(mapKey(chunk(s))).toBe(base);
-    expect(mapKey(reduce(s, { t: 'busy', chatId: 'a', busy: false }))).not.toBe(base);
-    expect(mapKey(reduce(s, { t: 'files', chatId: 'b', files: ['src/b.ts'] }))).not.toBe(base);
-    expect(mapKey(reduce(s, { t: 'title', chatId: 'b', title: 'Other' }))).not.toBe(base);
-    expect(mapKey(reduce(s, { t: 'linkPatch', linkId: 'k', patch: { count: 2 } }))).not.toBe(base);
-    // The same drawing: nodes differ only in the chat object they carry.
-    const drawn = (st: AppState) => ({ ...mapLayout(st), nodes: mapLayout(st).nodes.map(({ chat: c, ...n }) => ({ ...n, id: c.id })) });
-    expect(drawn(chunk(s))).toEqual(drawn(s));
   });
 
   it('moves cards and rows at most once a second, but shows new chats and another sort at once', () => {
@@ -659,27 +494,6 @@ describe('status groups', () => {
   it('leaves out empty groups unless asked to keep them', () => {
     expect(statusGroups([chats[0]]).map((g) => g.status)).toEqual(['done']);
     expect(statusGroups([chats[0]], true).map((g) => g.status)).toEqual(['needs-you', 'working', 'error', 'idle', 'done']);
-  });
-});
-
-describe('map hover card placement', () => {
-  const view = { w: 1000, h: 600 };
-  const tip = { w: 288, h: 160 };
-  const at = (left: number, top: number) => ({ left, top, right: left + 200, bottom: top + 44 });
-  it('sits to the right of the node when it fits', () => {
-    expect(tipPlace(at(100, 100), tip, view)).toEqual({ left: 312, top: 94, width: 288, side: 'right' });
-  });
-  it('flips to the left near the right edge', () => {
-    expect(tipPlace(at(700, 100), tip, view)).toMatchObject({ left: 400, side: 'left' });
-  });
-  it('goes above when neither side fits, and stays inside the viewport', () => {
-    const narrow = { w: 400, h: 600 };
-    expect(tipPlace(at(100, 300), tip, narrow)).toEqual({ left: 100, top: 128, width: 288, side: 'above' });
-    expect(tipPlace(at(100, 50), tip, narrow)).toEqual({ left: 100, top: 106, width: 288, side: 'below' });
-  });
-  it('never runs off the bottom or past a tiny viewport', () => {
-    expect(tipPlace(at(100, 560), tip, view).top).toBe(600 - 160 - 4);
-    expect(tipPlace(at(0, 0), tip, { w: 200, h: 100 })).toMatchObject({ left: 4, width: 192 });
   });
 });
 

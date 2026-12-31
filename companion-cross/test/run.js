@@ -1450,8 +1450,8 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   // Where it was kept must still count as on a screen next time (main.js islandBounds: its middle on one).
   const kept = island.clampTo({ x: -500, y: -50 }, area);
   assert.ok(kept.x + island.WIDTH / 2 >= area.x && kept.y >= area.y);
-  // The window holds the orb (6 + 26), the gap and the box (6 + 34), and the chip under it (6 + 19): 97 px.
-  assert.ok(island.HEIGHT >= 6 + 26 + 6 + 34 + 6 + 19, 'the chip fits under the open box');
+  // The window holds a two-line request that needs you (6 + 164), the gap and the box (6 + 44), and the shadow (28).
+  assert.ok(island.HEIGHT >= 6 + 164 + 6 + 44 + 28 && island.WIDTH >= island.BOX + 2 * 16, 'the box fits under the tallest card, with its shadow');
   // main.js: the page is told whether a send was taken; the drag keeps it on screen; Linux is cut to shape; Ctrl+Alt+T
   // with only the orb opens its box.
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');

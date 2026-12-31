@@ -19,10 +19,10 @@ import type { WebviewMessage } from '../shared/messages';
 import { agentFace, type AppState, type ChatView } from '../shared/model';
 import { siteOrigin } from '../shared/permissions';
 import { relativePath } from '../shared/view';
-import { CopyButton, Glyph, Icon, Markdown, Popover, send, useNow, type IconName } from './common';
+import { CopyButton, Glyph, Icon, Markdown, Popover, send, useNow } from './common';
 import { DiffView } from './controls';
 import { chatTip } from '../shared/names';
-import { Button, Countdown as Drain, FileRef, Kbd, MenuItem, MenuSep, MenuTitle, Pill, Segmented, SplitButton, cx, type Variant } from './ui';
+import { Button, Countdown as Drain, FileRef, MenuItem, MenuSep, MenuTitle, Pill, Segmented, SplitButton, cx, type Variant } from './ui';
 
 /** What the decision keys do to a request on screen, by its id: set while it is shown. */
 export interface CardKeys {
@@ -51,14 +51,6 @@ function diffMessage(item: Approvable): WebviewMessage | undefined {
   if (item.kind === 'review') return { type: 'review', reviewId: item.reviewId, action: 'open' };
   const f = item.kind === 'permission' ? item.detail?.files?.find((x) => x.full) : undefined;
   return f && item.kind === 'permission' ? { type: 'permissionDiff', requestId: item.requestId, path: f.path } : undefined;
-}
-
-function kindIcon(item: Approvable): IconName {
-  if (item.kind === 'command' || (item.kind === 'permission' && item.detail?.command)) return 'terminal';
-  if (item.kind === 'review' || (item.kind === 'permission' && item.detail?.files?.length)) return 'file';
-  if (item.kind === 'permission') return item.detail?.plan ? 'plan' : item.detail?.url ? 'globe' : 'shield';
-  if ('browser' in item.target) return item.tool === 'browser_click' || item.tool === 'browser_type' ? 'pointer' : item.tool === 'browser_download' ? 'file' : 'globe';
-  return 'memory' in item.target ? 'plan' : 'handoff';
 }
 
 export interface ApprovalCardProps {
@@ -130,9 +122,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
     return () => void (cardKeys.get(a.id) === k && cardKeys.delete(a.id));
   }, [a.id]);
 
-  const what = <What a={a} item={item} chat={chat} withChip={a.risk.tone !== 'routine' || !!compact} />;
+  const what = <What a={a} item={item} withChip={a.risk.tone !== 'routine' || !!compact} />;
   const deny = a.deny && (
-    <Button variant="quiet" kbd="Esc" onClick={() => send(a.deny!)}>
+    <Button variant="quiet" title="Esc" onClick={() => send(a.deny!)}>
       {item.kind === 'review' ? 'Reject' : 'Deny'}
     </Button>
   );
@@ -148,10 +140,10 @@ export function ApprovalCard(props: ApprovalCardProps) {
           <span className="apv-act">
             {autoAt ? (
               <>
-                <Button variant="quiet" kbd="Esc" onClick={stopAuto}>
+                <Button variant="quiet" title="Esc" onClick={stopAuto}>
                   Stop
                 </Button>
-                <Button variant={primary} kbd="⏎" onClick={() => allowRef.current('once')}>
+                <Button variant={primary} title="Enter" onClick={() => allowRef.current('once')}>
                   Allow now
                 </Button>
               </>
@@ -159,7 +151,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
               <>
                 <ScopeToken a={a} item={item} chat={chat} scope={current} setScope={setScope} />
                 {deny}
-                <Button variant={primary} kbd="⏎" onClick={() => allowRef.current()}>
+                <Button variant={primary} title="Enter" onClick={() => allowRef.current()}>
                   {a.yes}
                 </Button>
               </>
@@ -178,9 +170,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
   const act = (
     <span className="apv-act">
       {a.hold && (
-        <Pill icon="lock" title={a.risk.lock} className="apv-once">
-          once only
-        </Pill>
+        <span title={a.risk.lock} className="apv-once">
+          Allowed once only
+        </span>
       )}
       {a.others.length > 0 && (
         <Popover label="Other answers" title="The agent's other answers" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted" align="end" trigger={<Icon name="more" />}>
@@ -193,6 +185,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
             <Button
               variant="danger"
               className="fl-btn--hold"
+              title="Hold the button, or hold Enter"
               data-holding={holding ? '' : undefined}
               aria-label={`Press and hold to ${a.yes.toLowerCase()}`}
               onPointerDown={(e) => e.button === 0 && start()}
@@ -207,16 +200,14 @@ export function ApprovalCard(props: ApprovalCardProps) {
               }}
               onKeyUp={(e) => (e.key === 'Enter' || e.key === ' ') && release()}
             >
-              <span>
-                Hold <Kbd inline>⏎</Kbd> to {a.yes.toLowerCase()}
-              </span>
+              <span>Hold to {a.yes.toLowerCase()}</span>
             </Button>
           )
         : a.allow.once &&
           (offered.length ? (
             <SplitAllow a={a} item={item} chat={chat} tone={primary} scope={current} allow={(s, g) => allowRef.current(s, g)} />
           ) : (
-            <Button variant={primary} kbd="⏎" onClick={() => allowRef.current('once')}>
+            <Button variant={primary} title="Enter" onClick={() => allowRef.current('once')}>
               {primaryLabel(a, 'once')}
             </Button>
           ))}
@@ -252,33 +243,20 @@ export function ApprovalCard(props: ApprovalCardProps) {
   );
 }
 
-const KIND_NAME: Partial<Record<IconName, string>> = { terminal: 'a command', file: 'a file change', plan: 'a plan', globe: 'a site', shield: 'a permission', pointer: 'a page action', handoff: 'a message to another chat' };
-
-/** The needs-you mark, who, the verb, the target in mono, where, and the risk pill at the end (or, on a routine row, its words). */
-function What({ a, item, chat, withChip }: { a: Approval; item: Approvable; chat: ChatView; withChip: boolean }) {
+/** The verb, the target in mono, where, and what it risks at the end. */
+function What({ a, item, withChip }: { a: Approval; item: Approvable; withChip: boolean }) {
   const full = item.kind === 'command' ? item.commandLine : item.kind === 'permission' ? (item.detail?.command?.line ?? item.title) : a.target;
-  const targetAgent = item.kind === 'bridge' && 'agent' in item.target ? item.target.agent : undefined;
   return (
     <span className="apv-what">
-      <span className="apv-kind" title={`Needs you · ${KIND_NAME[kindIcon(item)] ?? 'a request'}`}>
-        <span className="fl-dot" data-state="needs-you" role="img" aria-label="needs you" />
-      </span>
-      <Glyph agent={chat.agent} size="sm" />
-      {targetAgent && (
-        <>
-          <Icon name="chevron" size={12} />
-          <Glyph agent={targetAgent} size="sm" />
-        </>
-      )}
       {a.verb && <span className="apv-verb">{a.verb}</span>}
       <span className={`apv-tg${a.mono ? ' mono' : ''}`} title={full}>
         {a.target}
       </span>
       {a.where && <span className="apv-wh">{a.where}</span>}
       {withChip ? (
-        <Pill className="fl-pill--fit" tone={a.risk.tone} dot={!(a.risk.lock && a.risk.tone !== 'careful')} icon={a.risk.lock && a.risk.tone !== 'careful' ? 'lock' : undefined} title={a.risk.lock}>
+        <span className="apv-risk" data-tone={a.risk.tone} title={a.risk.lock}>
           {a.risk.label}
-        </Pill>
+        </span>
       ) : (
         <span className="apv-label">· {a.risk.label.toLowerCase()}</span>
       )}
@@ -298,7 +276,7 @@ function SplitAllow({ a, item, chat, tone, scope, allow }: { a: Approval; item: 
   return (
     <SplitButton
       variant={tone}
-      kbd="⏎"
+      title="Enter"
       onClick={() => allow(scope)}
       menu={(triggerClass) => (
         <Popover label="Allow" title="Once, for this chat or always (Tab picks the default)" buttonClass={cx(triggerClass, 'fl-split-caret')} align="end" trigger={<Icon name="chevronDown" />}>
@@ -410,7 +388,7 @@ function Batch({ a, batch }: { a: Approval; batch: NonNullable<ApprovalCardProps
         </b>{' '}
         · <code>{a.target}</code> in {batch.chats} chat{batch.chats === 1 ? '' : 's'}
       </span>
-      <Button size="sm" kbd="⇧⏎" onClick={() => batch.messages.forEach(send)}>
+      <Button size="sm" title="Shift+Enter" onClick={() => batch.messages.forEach(send)}>
         Allow all {batch.count}
       </Button>
     </div>
@@ -476,7 +454,7 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
               <span className="plus">+{item.added}</span> <span className="minus">−{item.removed}</span>
             </span>
             <span className="spacer" />
-            <Button variant="quiet" size="sm" kbd="⌘D" onClick={() => send({ type: 'review', reviewId: item.reviewId, action: 'open' })}>
+            <Button variant="quiet" size="sm" title="Cmd/Ctrl+D" onClick={() => send({ type: 'review', reviewId: item.reviewId, action: 'open' })}>
               Open the diff
             </Button>
           </div>
@@ -531,7 +509,7 @@ function MiniDiff({ file, chat, open: startOpen, diff, requestId }: { file: Prop
         </span>
         <span className="spacer" />
         {file.full && (
-          <Button variant="quiet" size="sm" kbd={diff ? "⌘D" : undefined} title="The whole file with this change, read-only" onClick={() => send(diff ?? { type: 'permissionDiff', requestId, path: file.path })}>
+          <Button variant="quiet" size="sm" title="The whole file with this change, read-only" onClick={() => send(diff ?? { type: 'permissionDiff', requestId, path: file.path })}>
             Full diff
           </Button>
         )}

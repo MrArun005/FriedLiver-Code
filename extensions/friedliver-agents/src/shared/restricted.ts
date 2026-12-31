@@ -3,11 +3,11 @@
 // Pure: the host (src/restricted.ts), the page (src/webview/restricted.tsx) and the tests agree on the words.
 
 export const RESTRICTED = {
-  title: 'Trust this folder to use agents',
-  why: 'This folder is open in Restricted Mode. Agents read, edit and run commands in it, so FriedLiver doesn’t start them here until you trust it.',
-  careful: 'Trust it only if you know where it came from: a repository can hold instructions written for an agent.',
-  trust: 'Trust this folder…',
-  other: 'Open another folder…',
+  title: 'Do you trust this folder?',
+  why: 'Agents can’t run code in it until you say so.',
+  careful: 'Say yes only if you know where it came from: a folder can hold instructions written for an agent.',
+  trust: 'Trust it',
+  other: 'Open another folder',
 } as const;
 
 /** What the page may ask: the editor's own trust dialog, or another folder. Nothing else is accepted. */
@@ -21,3 +21,6 @@ export function parseRestrictedMessage(raw: unknown): RestrictedMessage | null {
 
 /** The editor commands they map to: VS Code's own Workspace Trust editor and Open Folder. */
 export const RESTRICTED_COMMANDS = { trust: 'workbench.trust.manage', openFolder: 'workbench.action.files.openFolder' } as const;
+
+/** `why` with the folder's name (the host answers `ready` with it). */
+export const whyIn = (folder?: string): string => (folder ? RESTRICTED.why.replace('in it', `in ${folder}`) : RESTRICTED.why);

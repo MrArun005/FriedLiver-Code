@@ -5,6 +5,7 @@ import {
   activeMethod,
   isVendor,
   modelChoices,
+  PLAIN_SETTINGS,
   parseAccountsMessage,
   shownAgents,
   unavailableOn,
@@ -13,8 +14,18 @@ import {
   type AccountsMessage,
   type AccountsView,
   type KeyView,
+  type PageAction,
+  type PlainSetting,
+  type PlainSettings,
+  type RuleFile,
+  type RulesView,
+  type SettingsPlace,
+  type SettingsSection,
   type VendorKey,
 } from '../shared/accounts';
+import type { HistoryView } from '../shared/actionHistory';
+import { talkShortcut, type MayaState } from '../shared/maya';
+import type { Remembered } from '../shared/permissions';
 import { draftToEntry, entryToDraft, splitArgs, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors } from '../shared/agentForm';
 import { agentFace, customAgent, customAgents, type AgentKey } from '../shared/model';
 import { testAgentConnection, withEntry, withoutEntry, type CustomAgentConfig, type CustomSecrets } from './customAgents';
@@ -29,15 +40,21 @@ import { controlPlatform, systemSettings } from './system';
 import { cleanSites, siteHost } from '../shared/doitSites';
 import { webviewHtml, webviewOptions } from './webviews';
 import { userSetting } from './settings';
+import { spendLimitOf } from '../shared/spendLimit';
 import { DEFAULT_SEARCH_URL, researchSettingsOf, searchUrlProblem, type ResearchChange, type ResearchView } from '../shared/research';
 
 export const ACCOUNTS_PANEL = 'friedliver.accountsPanel';
+/** The tab's name: not just "Settings", which is the editor's own. */
+const TITLE = 'FriedLiver Settings';
 
 type HostToPage =
   | { type: 'accounts'; view: AccountsView }
   | { type: 'agentSaved'; ok: true; id: string }
   | { type: 'agentSaved'; ok: false; errors: DraftErrors }
-  | { type: 'agentTest'; result: AgentTestResult };
+  | { type: 'agentTest'; result: AgentTestResult }
+  | { type: 'rules'; view: RulesView }
+  | { type: 'permissions'; rules: Remembered[] }
+  | { type: 'history'; view: HistoryView };
 
 /** What the page needs for custom agents: the host's list (with commands), their secrets, and the client's version. */
 export interface CustomAgentsHost {
@@ -46,8 +63,31 @@ export interface CustomAgentsHost {
   clientVersion: string;
 }
 
+/** What the sections beside Agents show and do (extension.ts). */
+export interface SettingsHost {
+  maya(): MayaState;
+  permissions: { list(): Remembered[]; revoke(id: string): void; revokeAll(): void };
+  history: { history: { view(): Promise<HistoryView> }; undo(): Promise<void>; clear(): Promise<void> };
+  rules(): Promise<RulesView>;
+  openRules(file: RuleFile): Promise<void>;
+  savePersonalRules(text: string): Promise<void>;
+}
+
+/** The page's buttons: the commands they run, fixed here. */
+const ACTIONS: Record<PageAction, string> = {
+  tasks: 'friedliver.openTasks',
+  theme: 'workbench.action.selectTheme',
+  phone: 'friedliver.remote.open',
+  updates: 'friedliver.checkForUpdates',
+  feedback: 'friedliver.sendFeedback',
+  openMaya: 'friedliver.maya.open',
+  spendLimit: 'friedliver.system.handsFreeSpendLimit',
+};
+/** While History shows: pictures leave the temp store by themselves, so it is read again and "picture deleted" shows. */
+const HISTORY_MS = 30_000;
+
 /**
- * Agents & Accounts: one card per agent with its sign-in, its keys, its CLI's
+ * Settings (FriedLiver: Agents & Accounts): one section at a time; Agents has a row per agent, and its own page with its sign-in, its keys, its CLI's
  * own login and the model and effort its new chats start with. Shows what is
  * already known (accounts.ts); only the user's Check, Refresh, sign-in or
  * sign-out starts an agent. Messages from the page are checked
@@ -56,8 +96,10 @@ export interface CustomAgentsHost {
 export class AccountsPage implements vscode.Disposable {
   private panel?: vscode.WebviewPanel;
   private ready = false;
-  private focus?: { agent: AgentKey; n: number };
-  private form = 0;
+  private place?: SettingsPlace & { n: number };
+  /** The section on screen, as the page said. */
+  private shown?: SettingsSection;
+  private timer?: ReturnType<typeof setInterval>;
   private readonly disposables: vscode.Disposable[] = [];
 
   constructor(
@@ -67,31 +109,24 @@ export class AccountsPage implements vscode.Disposable {
     private readonly showDemo: () => boolean,
     private readonly log: (line: string) => void,
     private readonly custom?: CustomAgentsHost,
+    private readonly settings?: SettingsHost,
   ) {
     this.disposables.push(
       accounts.onDidUpdate(() => this.refresh()),
-      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.links.openIn') && this.refresh()),
-      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.system') && this.refresh()),
-      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.research') && this.refresh()),
+      vscode.workspace.onDidChangeConfiguration((e) => ['friedliver', 'workbench.colorTheme'].some((k) => e.affectsConfiguration(k)) && this.refresh()),
     );
   }
 
-  /** Opens the page, or brings it forward, on the agent's card when given. */
-  show(agent?: AgentKey): void {
-    this.focus = agent ? { agent, n: (this.focus?.n ?? 0) + 1 } : this.focus;
+  /** Opens the page, or brings it forward, on a section, or on the agent's own page. */
+  show(at?: SettingsSection | { agent: AgentKey } | { form: true }): void {
+    // Date.now(): a page the editor restored may remember a place from before the window was reloaded.
+    if (at) this.place = { ...(typeof at === 'string' ? { section: at } : { section: 'agents', ...at }), n: Math.max(Date.now(), (this.place?.n ?? 0) + 1) };
     if (this.panel) {
       this.panel.reveal();
       this.refresh();
       return;
     }
-    this.adopt(vscode.window.createWebviewPanel(ACCOUNTS_PANEL, 'Agents & Accounts', vscode.ViewColumn.Active, { retainContextWhenHidden: false }));
-  }
-
-  /** Opens the page on the "Add an agent" form (FriedLiver: Add Agent…, "Add an agent…" in the pickers). */
-  showForm(): void {
-    this.form++;
-    this.show();
-    this.refresh();
+    this.adopt(vscode.window.createWebviewPanel(ACCOUNTS_PANEL, TITLE, vscode.ViewColumn.Active, { retainContextWhenHidden: false }));
   }
 
   /** A panel the editor restored after a reload, or one just made. */
@@ -100,24 +135,38 @@ export class AccountsPage implements vscode.Disposable {
     this.ready = false;
     panel.iconPath = vscode.Uri.joinPath(this.extensionUri, 'media', 'agents.svg');
     panel.webview.options = webviewOptions(this.extensionUri);
-    panel.webview.html = webviewHtml(panel.webview, this.extensionUri, 'accounts', 'Agents & Accounts');
+    panel.webview.html = webviewHtml(panel.webview, this.extensionUri, 'accounts', TITLE);
     const sub = panel.webview.onDidReceiveMessage((raw: unknown) => {
       const m = parseAccountsMessage(raw, shownAgents(this.showDemo()));
       if (!m) {
-        this.log('Ignored a malformed message from the Agents & Accounts page.');
+        this.log('Ignored a malformed message from the settings page.');
         return;
       }
       void this.handle(m).catch((err: unknown) => void vscode.window.showErrorMessage(plainText(messageOf(err))));
     });
     panel.onDidDispose(() => {
       sub.dispose();
-      if (this.panel === panel) this.panel = undefined;
+      if (this.panel !== panel) return;
+      this.panel = undefined;
+      clearInterval(this.timer);
+      this.timer = undefined;
     });
+    this.timer ??= setInterval(() => this.shown === 'history' && this.panel?.visible && void this.refreshShown(), HISTORY_MS);
   }
 
   /** Draws the page again: a record, a key, a default or a setting changed. */
   refresh(): void {
     if (this.panel && this.ready) this.post({ type: 'accounts', view: this.view() });
+  }
+
+  /** What Rules and History read (files, pictures): sent only while that section shows. */
+  async refreshShown(): Promise<void> {
+    if (!this.panel || !this.ready || !this.settings) return;
+    if (this.shown === 'history') this.post({ type: 'history', view: await this.settings.history.history.view() });
+    if (this.shown === 'rules') {
+      this.post({ type: 'permissions', rules: this.settings.permissions.list() });
+      this.post({ type: 'rules', view: await this.settings.rules() });
+    }
   }
 
   view(): AccountsView {
@@ -148,7 +197,51 @@ export class AccountsPage implements vscode.Disposable {
     });
     const links = vscode.workspace.getConfiguration('friedliver.links').get('openIn') === 'external' ? 'external' : 'builtin';
     const custom = customAgents();
-    return { cards, links, system: this.systemView(), research: this.researchView(), ...(this.focus ? { focus: this.focus } : {}), ...(custom.length ? { custom: [...custom] } : {}), ...(this.form ? { form: this.form } : {}) };
+    return {
+      cards,
+      links,
+      system: this.systemView(),
+      research: this.researchView(),
+      plain: this.plainView(),
+      theme: vscode.workspace.getConfiguration('workbench').get<string>('colorTheme', ''),
+      ...(this.settings ? { maya: this.mayaView(this.settings.maya()) } : {}),
+      ...(this.custom ? { version: this.custom.clientVersion } : {}),
+      ...(this.place ? { place: this.place } : {}),
+      ...(custom.length ? { custom: [...custom] } : {}),
+    };
+  }
+
+  /** The user's own values, or the defaults: never a workspace's. */
+  private plainView(): PlainSettings {
+    const config = vscode.workspace.getConfiguration('friedliver');
+    const of = (key: PlainSetting) => {
+      const i = config.inspect<unknown>(key);
+      const value = userSetting(i).value;
+      return [key, PLAIN_SETTINGS[key](value) ? value : i?.defaultValue];
+    };
+    return Object.fromEntries((Object.keys(PLAIN_SETTINGS) as PlainSetting[]).map(of)) as unknown as PlainSettings;
+  }
+
+  private mayaView(state: MayaState): AccountsView['maya'] {
+    const spend = spendLimitOf(vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>('handsFreeSpend')?.globalValue);
+    return { state, shortcut: talkShortcut(process.platform), ...(spend ? { spend: `${spend.currency} ${spend.perPurchase} a purchase, ${spend.currency} ${spend.perDay} a day` } : {}) };
+  }
+
+  /** One plain setting in the user's own settings; new chats on Full auto need its one yes, as everywhere else. */
+  private async setPlain(key: PlainSetting, value: unknown): Promise<void> {
+    if (key === 'approvals.default' && value === 'full' && (await vscode.commands.executeCommand('friedliver.system.confirmFullAuto')) !== true) return this.refresh();
+    await vscode.workspace.getConfiguration('friedliver').update(key, value, vscode.ConfigurationTarget.Global);
+  }
+
+  private async revokeAll(): Promise<void> {
+    const n = this.settings?.permissions.list().length;
+    if (!n) return;
+    const ok = await vscode.window.showWarningMessage(
+      `Revoke all ${n} remembered permission${n === 1 ? '' : 's'}?`,
+      { modal: true, detail: 'Agents ask again before using these websites, folders, commands and tools.' },
+      'Revoke all',
+    );
+    if (ok === 'Revoke all') this.settings!.permissions.revokeAll();
   }
 
   /** A custom agent's settings for the form's Edit; its secret variables by name only. */
@@ -252,7 +345,7 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   /** friedliver.system.appControl in the user's own settings; "Do it" asks first, as Full auto does. */
-  async setAppControl(mode: UiMode): Promise<void> {
+  private async setAppControl(mode: UiMode): Promise<void> {
     if (mode === 'doit') {
       const ok = await vscode.window.showWarningMessage(
         'Let agents finish tasks in your apps without asking at each step?',
@@ -270,7 +363,7 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   /** friedliver.system.whileIWork in the user's own settings; going back to the background from "pause" asks first. */
-  async setWhileIWork(mode: WorkMode): Promise<void> {
+  private async setWhileIWork(mode: WorkMode): Promise<void> {
     const config = vscode.workspace.getConfiguration('friedliver.system');
     if (mode === 'background' && config.inspect<unknown>('whileIWork')?.globalValue === 'pause') {
       const ok = await vscode.window.showWarningMessage(
@@ -327,8 +420,34 @@ export class AccountsPage implements vscode.Disposable {
     switch (m.type) {
       case 'ready':
         this.ready = true;
+        this.shown = undefined;
         this.refresh();
         return;
+      case 'section':
+        this.shown = m.section;
+        return this.refreshShown();
+      case 'setPlain':
+        return this.setPlain(m.key, m.value);
+      case 'run':
+        await vscode.commands.executeCommand(ACTIONS[m.what]);
+        return;
+      case 'openRules':
+        await this.settings?.openRules(m.file);
+        return this.refreshShown();
+      case 'savePersonalRules':
+        await this.settings?.savePersonalRules(m.text);
+        return;
+      case 'revokePermission':
+        this.settings?.permissions.revoke(m.id);
+        return;
+      case 'revokeAllPermissions':
+        return this.revokeAll();
+      case 'undoAction':
+        await this.settings?.history.undo();
+        return this.refreshShown();
+      case 'clearHistory':
+        await this.settings?.history.clear();
+        return this.refreshShown();
       case 'setLinks':
         await vscode.workspace.getConfiguration('friedliver.links').update('openIn', m.mode, vscode.ConfigurationTarget.Global);
         return;
@@ -364,12 +483,6 @@ export class AccountsPage implements vscode.Disposable {
         return;
       case 'systemSetup':
         await vscode.commands.executeCommand('friedliver.system.setup');
-        return;
-      case 'systemHistory':
-        await vscode.commands.executeCommand('friedliver.system.history');
-        return;
-      case 'maya':
-        await vscode.commands.executeCommand('friedliver.maya.menu');
         return;
       case 'check':
         await this.accounts.check(m.agent);
@@ -472,6 +585,7 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   dispose(): void {
+    clearInterval(this.timer);
     this.panel?.dispose();
     for (const d of this.disposables) d.dispose();
   }

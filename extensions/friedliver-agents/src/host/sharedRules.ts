@@ -96,6 +96,13 @@ export async function ensureFile(base: string, rel: string): Promise<string> {
   return safePath(base, rel);
 }
 
+/** The person's own rules as the settings page shows and saves them. */
+export const readPersonalRules = (dir: string): Promise<string> => readSafe(dir, PERSONAL_FILE);
+export async function writePersonalRules(dir: string, text: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeSafe(dir, PERSONAL_FILE, text, false);
+}
+
 /** The file at the folder's root each agent reads by itself every session. */
 export const NATIVE_RULES: Record<string, string> = { claude: 'CLAUDE.md', codex: 'AGENTS.md', gemini: 'GEMINI.md', antigravity: 'GEMINI.md' };
 

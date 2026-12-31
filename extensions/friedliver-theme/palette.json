@@ -160,6 +160,7 @@
         "identifier": "oklch(0.255 0.012 60)"
       },
       "overrides": {
+        "modernActivityBarItem.activeBackground": "oklch(0.92 0 0)",
         "list.activeSelectionForeground": "oklch(0.17 0 0)",
         "quickInputList.focusForeground": "oklch(0.17 0 0)",
         "menu.selectionForeground": "oklch(0.17 0 0)",
@@ -192,7 +193,7 @@
         "tab.activeBorder": "#00000000",
         "tab.unfocusedActiveBorder": "#00000000",
         "panel.background": "#ffffff",
-        "input.placeholderForeground": "oklch(0.56 0 0)",
+        "input.placeholderForeground": "oklch(0.54 0 0)",
         "disabledForeground": "oklch(0.56 0 0)",
         "editorLineNumber.foreground": "oklch(0.56 0 0)",
         "editorLineNumber.activeForeground": "oklch(0.255 0 0)",

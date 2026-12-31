@@ -88,10 +88,3 @@ export function stillFrom(result: string): string | undefined {
 export function filterRows<T extends Pick<HistoryEntry, 'chatId' | 'app'>>(rows: T[], chatId: string, app: string): T[] {
   return rows.filter((r) => (!chatId || r.chatId === chatId) && (!app || r.app === app));
 }
-
-export type HistoryMessage = { type: 'ready' } | { type: 'undo' } | { type: 'clear' } | { type: 'log' };
-export function parseHistoryMessage(raw: unknown): HistoryMessage | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const t = (raw as { type?: unknown }).type;
-  return t === 'ready' || t === 'undo' || t === 'clear' || t === 'log' ? { type: t } : null;
-}

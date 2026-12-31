@@ -1,29 +1,30 @@
-// Set Up App Control and App Control History as the host would send them (setupPage.ts, historyPage.ts). Only the
-// UI harness uses it: ?surface=setup[&platform=windows|linux][&granted=1][&step=agent|character|mode|work|permissions|try]
-// [&try=passed|failed|running][&drag=1][&voice=1] (the first-run setup's view, host/setupFlow.ts) and ?surface=history.
+// The first-run setup and Settings, History as the host would send them (setupPage.ts, accountsPage.ts). Only the
+// UI harness uses it: ?surface=setup[&platform=windows|linux][&granted=1][&step=agent|permissions|try]
+// [&try=passed|failed|running][&drag=1][&voice=1] (the first-run setup's view, host/setupFlow.ts) and ?surface=accounts&section=history.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+const VOICE = 'To hear you. Typing works without it';
 const ROWS = {
   mac: [
-    { key: 'accessibility', name: 'Accessibility', why: "Read and use the controls in another app's window (system_ui_*).", state: 'missing', pane: true },
-    { key: 'screen', name: 'Screen Recording', why: 'Window titles in the app list, and window screenshots for the pointer tools.', state: 'granted', pane: true },
-    { key: 'microphone', name: 'Microphone', why: 'Dictation in the composer and the Companion’s voice.', state: 'granted', pane: true },
-    { key: 'speech', name: 'Speech Recognition', why: 'Turns what you say into text, on this Mac.', state: 'missing', pane: true },
+    { key: 'accessibility', name: 'Accessibility', why: 'To click and type in your apps', state: 'missing', pane: true },
+    { key: 'screen', name: 'Screen Recording', why: 'To see the window it works in', state: 'granted', pane: true },
+    { key: 'microphone', name: 'Microphone', why: VOICE, state: 'granted', pane: true },
+    { key: 'speech', name: 'Speech Recognition', why: 'To turn what you say into text, on this Mac. Typing works without it', state: 'missing', pane: true },
   ],
   win: [
-    { key: 'uia', name: 'UI Automation', why: 'Reading and using other apps’ controls. Windows asks for nothing here.', state: 'none', pane: false },
-    { key: 'microphone', name: 'Microphone', why: 'Dictation in the composer and the Companion’s voice.', state: 'missing', pane: true },
+    { key: 'uia', name: 'Your apps', why: 'To click and type in them. Windows asks for nothing', state: 'none', pane: false },
+    { key: 'microphone', name: 'Microphone', why: VOICE, state: 'missing', pane: true },
   ],
 };
 
 export function setupFixture(now, platform = 'mac', granted = false, more = {}) {
   const p = platform === 'windows' ? 'win' : platform === 'linux' ? 'other' : 'mac';
   const rows = (ROWS[p] ?? []).map((r) => (granted && r.state === 'missing' ? { ...r, state: 'granted' } : r)).map((r) => (r.key === 'uia' ? { ...r, state: 'granted' } : r));
-  const steps = p === 'other' ? ['agent'] : ['agent', 'mode', 'work', 'permissions', 'try'];
+  const steps = p === 'other' ? ['agent'] : ['agent', 'permissions', 'try'];
   const step = steps.includes(more.step) ? more.step : steps[0];
   const tries = {
     passed: { status: 'passed', app: p === 'win' ? 'Notepad' : 'TextEdit', steps: [{ what: `Opened ${p === 'win' ? 'Notepad' : 'TextEdit'}`, ok: true }, { what: 'Made a new document', ok: true }, { what: 'Filled in “Hello from FriedLiver: app control works.”', ok: true }, { what: `Read it back from ${p === 'win' ? 'Notepad' : 'TextEdit'}`, ok: true }] },
@@ -34,7 +35,7 @@ export function setupFixture(now, platform = 'mac', granted = false, more = {}) 
     platform: p,
     steps,
     step,
-    choices: step === 'agent' ? { agent: 'claude', mode: 'careful', work: 'background', character: 'jas', maya: true } : { agent: 'claude', character: 'jas', maya: true, mode: 'careful', work: 'background' },
+    choices: { agent: 'claude', character: 'jas' },
     agents: [
       { key: 'claude', name: 'Claude', state: 'signed-in', available: true },
       { key: 'codex', name: 'Codex', state: 'needs-sign-in', available: true },
@@ -59,9 +60,9 @@ export function historyFixture(now) {
       e(2, { summary: 'Press button “Send” in Mail', risk: 'send', by: 'you', final: true, ok: false, error: 'The user did not allow this. Carry on without it, or ask the user about it in your reply.' }),
       e(3, { tool: 'system_screenshot_window', summary: 'Screenshot Safari', app: 'Safari', risk: 'browser', by: 'you', picture: { url: `data:image/png;base64,${shot}` } }),
       e(4, { tool: 'system_ui_point', summary: 'Click button “Continue” at (412, 88) in Safari', app: 'Safari', risk: 'browser', picture: 'deleted' }),
-      e(14, { tool: 'system_screenshot_window', summary: 'Screenshot Numbers', app: 'Numbers', chatId: 'chat-c2', chat: 'Q3 budget', by: 'you', picture: 'deleted' }),
-      e(15, { tool: 'system_ui_type', summary: 'Type 42 characters in Numbers', app: 'Numbers', chatId: 'chat-c2', chat: 'Q3 budget', by: 'auto', undone: true }),
-      e(16, { tool: 'system_ui_act', summary: 'Press button “Pay £49.00” in Safari', app: 'Safari', risk: 'money', by: 'you', final: true }),
+      e(60 * 26, { tool: 'system_screenshot_window', summary: 'Screenshot Numbers', app: 'Numbers', chatId: 'chat-c2', chat: 'Q3 budget', by: 'you', picture: 'deleted' }),
+      e(60 * 27, { tool: 'system_ui_type', summary: 'Type 42 characters in Numbers', app: 'Numbers', chatId: 'chat-c2', chat: 'Q3 budget', by: 'auto', undone: true }),
+      e(60 * 28, { tool: 'system_ui_act', summary: 'Press button “Pay £49.00” in Safari', app: 'Safari', risk: 'money', by: 'you', final: true }),
     ],
   };
 }

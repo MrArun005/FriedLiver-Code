@@ -1,155 +1,136 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="clear">
 <meta charset="utf-8">
 <title>Maya</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'">
+<link rel="stylesheet" href="look.css">
 <style>
-  /* Maya at the top (island.js): a compact voice control at the top centre. Resting, it is only the waveform. Click it
-     and she listens; hover it or Tab to it and a type box opens under it; while she listens or works the orb
-     is a stop square; the × at its top left ends it at once. A chip under it says what she is doing, and only when
-     there is something to say. Everything outside these lets clicks through to the app below. */
-  :root {
-    color-scheme: dark;
-    --glass: rgba(24, 25, 29, .78); --glass-hi: rgba(255, 255, 255, .14); --edge: rgba(255, 255, 255, .10);
-    --text: #f1f1f3; --dim: #b4b4bb; --blue: #3b82f6; --blue-hi: #93c5fd; --red: #e5484d;
-    --shadow: 0 6px 18px rgba(0, 0, 0, .45), 0 1px 4px rgba(0, 0, 0, .25);
-  }
-  :root[data-theme="light"] { --glass: rgba(250, 250, 252, .82); --glass-hi: rgba(255, 255, 255, .9); --edge: rgba(0, 0, 0, .10); --text: #17171a; --dim: #55555c; --shadow: 0 10px 30px rgba(0, 0, 0, .18), 0 2px 6px rgba(0, 0, 0, .10); }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; -webkit-user-select: none;
-    font: 500 13px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); }
-  body { display: flex; justify-content: center; align-items: flex-start; padding-top: 6px; }
-  #ui { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; }
+  /* Maya at the top (island.js): one bar at the top centre. Resting, it is only the voice mark. Click it and she
+     listens; hover it or Tab to it and a type box opens under it. While she listens or works the bar says so, with Stop
+     at its end; a task that needs you makes it a card. The × beside it (in the bar while she is busy) ends it at once.
+     Everything outside these lets clicks through to the app below. */
+  body { height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding-top: 6px; }
+  #ui { position: relative; display: flex; flex-direction: column; align-items: center; }
+  /* Linux cuts the window close to the bar (shapeNow), so there it has no wide shadow. */
+  :root.cut { --shadow: 0 0 0 1px var(--edge); }
 
-  #cap { position: relative; display: flex; align-items: center; }
-  #orbwrap { position: relative; width: 54px; height: 26px; flex: none; }
-  #orb {
-    position: absolute; inset: 0; padding: 0; border: 1px solid #ffffff30; border-radius: 10px;
-    display: grid; place-items: center; cursor: pointer; touch-action: none;
-    color: #f5f7f8; background: linear-gradient(#292c31, #141518);
-    box-shadow: 0 1px 2px #0004, 0 3px 7px #0002;
-    transition: transform .12s, background .15s;
-  }
-  #orb:hover { background: #303339; }
-  #orb:active { transform: scale(.94); }
+  #cap { position: relative; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 2px; border-radius: 16px; background: var(--bar); box-shadow: var(--shadow); font-size: 14px; }
+  .busy #cap { width: 360px; height: 44px; padding: 0 6px 0 16px; border-radius: 22px; }
+  #lead { display: grid; place-items: center; flex: none; width: 44px; height: 28px; }
+  .busy #lead { width: auto; margin-right: 8px; touch-action: none; }
+  /* At rest the button is the voice mark itself; busy, it is Stop, last in the bar. */
+  #orb { position: absolute; left: 2px; top: 2px; display: grid; place-items: center; width: 44px; height: 28px; padding: 0; border: 0; border-radius: 14px; background: transparent; touch-action: none; }
+  #orb:hover { background: var(--fill); }
+  .busy #orb { position: static; order: 9; flex: none; width: 32px; height: 32px; border-radius: 16px; background: var(--fill); }
+  .busy #orb:hover { background: var(--fill-hi); }
 
   /* The voice mark gives way to the available action on hover or keyboard focus. While she hears you, each bar
      follows the microphone's level (--level, 0..1) on top of its own pulse. */
-  .bars { display: flex; gap: 2.5px; align-items: center; }
-  .bars i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; }
-  .bars i:nth-child(2) { height: 10px; --delay: -.28s; --w: .85; }
-  .bars i:nth-child(3) { height: 14px; --delay: -.12s; --w: 1; }
-  .bars i:nth-child(4) { height: 9px; --delay: -.36s; --w: .8; }
+  .bars i { height: 6px; }
+  .bars i:nth-child(2) { height: 11px; --delay: -.28s; --w: .85; }
+  .bars i:nth-child(3) { height: 16px; --delay: -.12s; --w: 1; }
+  .bars i:nth-child(4) { height: 10px; --delay: -.36s; --w: .8; }
   .bars i:last-child { --delay: -.18s; }
-  .listen .bars { color: #89efcf; }
   .listen .bars i { animation: voice .68s ease-in-out infinite; animation-delay: var(--delay, 0s); }
   .hearing .bars i { scale: 1 calc(.4 + .6 * var(--level, 0) * var(--w, .7)); transition: scale .1s linear; }
-  .done .bars { color: #89efcf; }
   @keyframes voice { 50% { transform: scaleY(.45); } }
-  #play, #sq { display: none; }
-  #play { width: 16px; height: 16px; }
-  #sq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
-  #orb:is(:hover, :focus-visible) .bars, .stops:not(.listen) .bars, .dim .bars { display: none; }
-  body:not(.stops) #orb:is(:hover, :focus-visible) #play, .dim #play { display: block; }
-  .stops:not(.listen) #sq, .stops.listen #orb:is(:hover, :focus-visible) #sq { display: block; }
+  #play, #sq, #spin { display: none; }
+  #play { width: 14px; height: 14px; fill: currentColor; }
+  body:not(.busy):has(#orb:is(:hover, :focus-visible)) .bars, .dim .bars, .work .bars, .waiting .bars, .paused .bars { display: none; }
+  body:not(.stops) #orb:is(:hover, :focus-visible) #play, .dim #play, .busy:not(.stops) #play { display: block; }
+  .stops #sq { display: block; }
   .dim #play { opacity: .65; }
+  .work #spin { display: block; width: 14px; height: 14px; color: var(--dim); animation: turn 1s linear infinite; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+  .paused #lead::after { content: ""; box-sizing: border-box; width: 10px; height: 10px; border: solid var(--dim); border-width: 0 3px; }
 
-  /* A short travelling line leaves the stop target clear. */
-  #progress { position: absolute; bottom: 3px; left: 12px; right: 12px; height: 2px;
-    pointer-events: none; border-radius: 2px; overflow: hidden; }
-  .work #progress { background: #ffffff20; }
-  .work #progress::before { content: ""; display: block; width: 40%; height: 100%; border-radius: inherit;
-    background: #89efcf; animation: travel 1.1s ease-in-out infinite alternate; }
-  @keyframes travel { to { transform: translateX(150%); } }
-  .work #sq { transform: translateY(-1px); }
-  .waiting #orb { color: #ffca75; border-color: currentColor; }
-  .paused #sq { background: transparent; border: 1.5px solid #c4c6ca; }
+  /* What she is doing, in the bar; what a click on it does, when it does something. */
+  #chip { display: none; align-items: center; gap: 8px; flex: 1; min-width: 0; max-width: 300px; border-radius: 8px; }
+  .chip #chip { display: flex; }
+  body:not(.busy) #chip { padding-right: 8px; }
+  #label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dim #label::first-letter { text-transform: uppercase; }
+  .opens #chip { cursor: pointer; }
+  #who, #act { display: none; }
+  .acts #act { display: block; flex: none; padding: 0 12px; border-radius: 8px; font-size: 13px; line-height: 28px; font-weight: 500; background: var(--fill); }
+  .opens #chip:hover #act { background: var(--fill-hi); }
 
-  /* The × at the top left: on hover, keyboard focus, typing or a running session; red under the pointer. */
-  #x { position: absolute; top: -4px; left: -4px; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--edge); padding: 0;
-    display: grid; place-items: center; background: rgba(40, 41, 46, .92); color: #e4e4e7; cursor: pointer; opacity: 0; z-index: 2;
-    box-shadow: 0 1px 5px rgba(0, 0, 0, .4); transition: opacity .15s, background .15s, color .15s; }
-  .xshow #x, #x:focus-visible { opacity: 1; }
-  /* The microphone, always there at the top right: green while it hears, struck through while muted. One click. */
-  #mute { position: absolute; top: -5px; right: -5px; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--edge); padding: 0;
-    display: none; place-items: center; background: rgba(40, 41, 46, .95); color: #b4b4bb; cursor: pointer; z-index: 2; box-shadow: 0 1px 5px rgba(0, 0, 0, .4); }
-  .mic #mute { display: grid; }
-  .micopen #mute { color: #89efcf; }
-  .micmuted #mute { background: var(--red); border-color: var(--red); color: #fff; }
+  /* The microphone, there whenever she has one: struck through while muted, faint while closed. One click. */
+  #cap .btn { width: 28px; min-width: 28px; height: 28px; border-radius: 14px; }
+  #mute.btn { display: none; color: var(--faint); }
+  .mic #mute.btn { display: inline-flex; }
+  .micopen #mute.btn { color: var(--dim); }
+  #mute.btn:hover { color: var(--text); }
   #mute line { display: none; }
-  .micmuted #mute line { display: block; }
-  #x:hover { background: var(--red); border-color: var(--red); color: #fff; }
+  .micmuted #mute line { display: inline; }
+  .busy #mute { order: 8; }
+  /* The ×: beside the resting bar, inside it while she is busy; on hover, keyboard focus or typing. */
+  #x.btn { position: absolute; left: calc(100% + 6px); top: 2px; background: var(--bar); box-shadow: 0 0 0 1px var(--edge); opacity: 0; pointer-events: none; }
+  .xshow #x, #x:focus-visible { opacity: 1; }
+  .xshow #x.btn { opacity: 1; pointer-events: auto; }
+  .busy:not(.over, .typing) #x.btn:not(:focus-visible) { opacity: 0; pointer-events: none; left: 0; }
+  .busy:not(.waiting):is(.over, .typing) #x.btn, .busy:not(.waiting) #x.btn:focus-visible { position: static; order: 7; background: transparent; box-shadow: none; }
 
-  /* The type box under the orb: it fades in (180 ms) and collapses at once (Escape, ×, a send, a request that needs
+  /* A task that needs you: who, what, and the way to it. The answer itself is given in FriedLiver. */
+  .waiting #cap { flex-wrap: wrap; align-items: flex-start; height: auto; min-height: 134px; padding: 18px; }
+  .waiting #lead { display: none; }
+  .waiting #chip { flex: 1 0 100%; max-width: none; flex-direction: column; align-items: flex-start; gap: 0; }
+  .waiting #who { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 2px; font-size: 13px; color: var(--dim); }
+  #who::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--needs); }
+  .waiting #label { flex: none; max-width: 100%; margin-bottom: 14px; font-size: 20px; line-height: 28px; font-weight: 500; letter-spacing: -.015em;
+    white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .waiting #act { padding: 0 14px; line-height: 36px; background: var(--ink); color: var(--on-ink); }
+  .waiting.opens #chip:hover #act { background: color-mix(in srgb, var(--ink) 90%, var(--card)); }
+  .waiting :is(#orb, #mute.btn, #x.btn) { position: absolute; left: auto; top: auto; bottom: 20px; }
+  .waiting #orb { right: 18px; }
+  .waiting #mute.btn { right: 54px; bottom: 22px; }
+  .waiting.busy #x.btn { left: auto; right: 86px; bottom: 22px; background: transparent; box-shadow: none; }
+
+  /* The type box under the bar: it fades in (180 ms) and collapses at once (Escape, ×, a send, a request that needs
      you); its ::before bridges the gap, so moving from the voice button into the field keeps it open. Hidden, it is
      not laid out: it takes no clicks and no keyboard. */
   #box {
     position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
-    display: none; align-items: center; gap: 4px; width: 244px; height: 34px; padding: 4px 5px 4px 9px;
-    background: #1c1e23; border-radius: 17px; box-shadow: inset 0 0 0 1px #ffffff30, 0 2px 6px #0003;
+    display: none; align-items: center; gap: 4px; width: 360px; height: 44px; padding: 0 6px 0 16px;
+    background: var(--card); border-radius: 22px; box-shadow: var(--shadow);
   }
   #box::before { content: ""; position: absolute; inset: -6px 0 100%; }
   .boxed #box { display: flex; animation: reveal .18s ease-out; }
   @keyframes reveal { from { opacity: 0; transform: translate(-50%, -4px); } }
-  .typing #box { box-shadow: inset 0 0 0 1px #89efcf99, 0 2px 6px #0003; }
-  #ask { flex: 1; min-width: 0; padding: 0 5px; height: 100%; border: 0; background: transparent;
-    color: #fff; caret-color: #89efcf; font: inherit; font-size: 12px; outline: none; }
-  #ask::placeholder { color: #bec2ca; }
-  #send { display: grid; width: 24px; height: 24px; flex: none; border: 0; border-radius: 50%;
-    background: #89efcf; color: #132c24; place-items: center; cursor: pointer; padding: 0; }
-  #ask:placeholder-shown + #send, .sending #send { background: #383b42; color: #b1b5bd; }
+  #ask { flex: 1; min-width: 0; padding: 0; height: 100%; border: 0; background: transparent; font-size: 14px; outline: none; -webkit-user-select: text; }
+  #cap #send { width: 32px; height: 32px; border-radius: 16px; }
+  #ask:placeholder-shown + #send, .sending #send { background: var(--fill); color: var(--faint); }
   .sending #send { cursor: progress; }
 
-  /* The chip under it (under the box while the box is open): a dot in the state's colour, what she is doing, and
-     what a click does when it does something. */
-  #chip { display: flex; align-items: center; gap: 5px; max-width: 280px; padding: 3px 9px; border-radius: 999px; font-size: 11px;
-    background: var(--glass); box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 0 1px var(--edge), var(--shadow); backdrop-filter: blur(22px) saturate(160%);
-    opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .2s; pointer-events: none; }
-  #chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chip #chip { opacity: 1; transform: none; }
-  .boxed #chip { transform: translateY(36px); }
-  .boxed.chip #chip { transform: translateY(40px); }
-  .chip.opens #chip { pointer-events: auto; cursor: pointer; }
-  /* No fill of its own: on the glass over a white desktop, amber keeps 4.5:1 only on the glass itself. */
-  #act { display: none; flex: none; margin-left: 1px; padding: 1px 6px; border-radius: 999px; font-weight: 600;
-    color: #89efcf; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
-  .waiting #act { color: #ffca75; }
-  .acts #act { display: block; }
-  /* The microphone is open for "stop" and "wait" (ears.js). */
-  #ears { display: none; flex: none; width: 9px; height: 12px; color: #89efcf; }
+  #say, #ears { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #ears { display: none; }
   .ears #ears { display: block; }
-  #dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--dot, #8b8d93); }
-  #say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  :focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
-    #cap, #orb, #chip, #x, #box, .bars i { transition: none !important; }
-    #box, .work #progress::before, .bars i { animation: none !important; }
+    #cap, #chip, .bars i { transition: none !important; }
+    #box, #spin, .bars i { animation: none !important; }
   }
+  @media (forced-colors: active) { #cap, #box { border: 1px solid; } }
 </style>
 <div id="ui">
   <div id="cap">
-    <div id="orbwrap">
-      <button id="orb" aria-label="Start Maya">
-        <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-        <span id="sq" aria-hidden="true"></span>
-        <svg id="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z" fill="#f4f4f5"/></svg>
-        <span id="progress" aria-hidden="true"></span>
-      </button>
-    </div>
+    <span id="lead" aria-hidden="true">
+      <span class="bars"><i></i><i></i><i></i><i></i><i></i></span>
+      <svg id="spin" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 1.5a4.5 4.5 0 1 0 4.5 4.5" opacity=".25"/><path d="M6 1.5a4.5 4.5 0 0 1 4.5 4.5"/></svg>
+    </span>
+    <button id="orb" aria-label="Start Maya">
+      <svg id="sq" class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8z"/></svg>
+      <svg id="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
+    </button>
+    <div id="chip"><span id="who"></span><span id="label">Maya</span><span id="ears" role="img"></span><span id="act"></span></div>
+    <button id="mute" class="btn icon" aria-label="Mute the microphone">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v3"/><line x1="4" y1="4" x2="20" y2="20"/></svg>
+    </button>
+    <button id="x" class="btn icon" aria-label="Close: stop Maya now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
     <form id="box" autocomplete="off">
       <input id="ask" aria-label="Type to Maya" placeholder="Ask Maya…" maxlength="2000">
-      <button id="send" type="submit" aria-label="Send">
-        <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
+      <button id="send" class="btn icon go" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
     </form>
-    <button id="mute" aria-label="Mute the microphone">
-      <svg width="10" height="11" viewBox="0 0 12 16" aria-hidden="true"><path d="M6 1a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 6 1ZM1.5 7.5a4.5 4.5 0 0 0 9 0M6 12v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="1" y1="1.5" x2="11" y2="14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    </button>
-    <button id="x" aria-label="Close: stop Maya now">
-      <svg width="7" height="7" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-    </button>
   </div>
-  <div id="chip"><i id="dot"></i><span id="label">Maya</span><svg id="ears" viewBox="0 0 12 16" role="img"><path d="M6 1a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 6 1ZM1.5 7.5a4.5 4.5 0 0 0 9 0M6 12v3M3.5 15h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><b id="act"></b></div>
   <div id="say" role="status" aria-live="polite"></div>
 </div>
 <script>
@@ -163,8 +144,6 @@ const IslandLogic = (() => {
   const LEAVE_MS = 180;
   /** A second Escape within this stops her, as × does. */
   const ESC_MS = 600;
-  // The state's dot: listening blue, talking light blue, working white, needs you amber, paused grey, done mint, off red.
-  const DOT = { hearing: '#3b82f6', speaking: '#60a5fa', working: '#f4f4f5', waiting: '#f59e0b', paused: '#a1a1aa', done: '#89efcf', muted: '#71717a', off: '#e5484d', ready: '#8b8d93' };
   const isBusy = (mode) => BUSY.includes(mode);
   const fresh = () => ({ over: false, focus: false, typing: false, dismissed: false, draft: '', sending: false, escAt: 0 });
 
@@ -198,7 +177,6 @@ const IslandLogic = (() => {
       sound === 'none' ? '' : 'mic', sound === 'open' ? 'micopen' : '', sound === 'muted' ? 'micmuted' : ''].filter(Boolean);
     return {
       cls, text, act, opens, box, stops, busy,
-      dot: DOT[m] || DOT.ready,
       level: s ? Math.max(0, Math.min(1, Number(s.level) || 0)) : 0,
       orbLabel: stops ? 'Stop Maya' : ui.typing ? 'Talk instead' : (s && s.micLabel) || 'Start Maya',
       // Ready, the orb's tooltip says how to start her (her name, or a click).
@@ -312,7 +290,7 @@ const IslandLogic = (() => {
     return d === ui.draft ? { ui, fx: [] } : { ui: { ...ui, draft: d }, fx: ['fill'] };
   }
 
-  return { BUSY, LEAVE_MS, ESC_MS, DOT, isBusy, fresh, look, hover, move, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith, shared };
+  return { BUSY, LEAVE_MS, ESC_MS, isBusy, fresh, look, hover, move, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith, shared };
 })();
 /* /island-logic */
 
@@ -326,15 +304,19 @@ const IslandLogic = (() => {
   function render() {
     const v = L.look(s, ui);
     document.body.className = v.cls.join(' ');
-    $('label').textContent = s ? v.text : 'Maya';
+    // A request that needs you: who asks on its own line, over what is asked.
+    const [, who, ask] = (s && s.mode === 'waiting' && /^(.+? needs you): (.+)$/s.exec(v.text)) || [];
+    $('who').textContent = who || 'Needs you';
+    // Her words as they are heard need no quotes in the bar.
+    $('label').textContent = !s ? 'Maya' : ask || (s.mode === 'hearing' && s.words) || v.text;
+    $('chip').title = v.text;
     $('act').textContent = v.act;
     if (v.earsLabel) $('ears').setAttribute('aria-label', v.earsLabel); else $('ears').removeAttribute('aria-label');
-    $('chip').style.setProperty('--dot', v.dot);
     $('chip').setAttribute('aria-hidden', v.text ? 'false' : 'true');
     $('chip').tabIndex = v.opens ? 0 : -1;
     if (v.opens) { $('chip').setAttribute('role', 'button'); $('chip').setAttribute('aria-label', v.chipLabel); }
     else { $('chip').removeAttribute('role'); $('chip').removeAttribute('aria-label'); }
-    $('orb').style.setProperty('--level', String(v.level));
+    $('lead').style.setProperty('--level', String(v.level));
     $('orb').ariaLabel = v.orbLabel;
     $('orb').title = v.orbTitle;
     $('mute').ariaLabel = $('mute').title = v.muteLabel;
@@ -376,15 +358,9 @@ const IslandLogic = (() => {
   window.island.onDraft((draft) => { known = draft; run(L.shared(ui, draft)); });
 
   // Over the orb, the box or the chip: their clicks are their own; anywhere else in this window they go through.
-  for (const id of ['cap', 'chip']) {
-    $(id).addEventListener('mouseenter', () => { clearTimeout(timers.leave); run(L.hover(ui, true, id === 'cap')); });
-    $(id).addEventListener('mouseleave', (e) => {
-      if (drag) return;
-      // From the orb into the box (or back): still on the control.
-      if (e.relatedTarget && ($('cap').contains(e.relatedTarget) || $('chip').contains(e.relatedTarget))) return;
-      run(L.hover(ui, false));
-    });
-  }
+  // Coming onto what she says (the chip) does not reopen a box that was collapsed; the rest of the bar does.
+  $('cap').addEventListener('mouseenter', (e) => { clearTimeout(timers.leave); run(L.hover(ui, true, !$('chip').contains(document.elementFromPoint(e.clientX, e.clientY)))); });
+  $('cap').addEventListener('mouseleave', () => { if (!drag) run(L.hover(ui, false)); });
   // After Escape, × or a send the pointer can still be on the orb: a fresh move there opens the box again.
   $('orb').addEventListener('mousemove', () => { if (drag) return; const r = L.move(ui); if (r.ui !== ui) run(r); });
   // Only the keyboard on the orb (Tab) opens the box; a click that focuses it does not.
@@ -406,28 +382,33 @@ const IslandLogic = (() => {
   // A click on the see-through part while typing: as a click elsewhere, the box closes (the draft stays).
   document.addEventListener('pointerdown', (e) => { if (e.target === document.body || e.target === $('ui') || e.target === document.documentElement) run(L.away(ui)); });
 
-  // Drag the orb to move Maya anywhere; a press that does not move is a click.
+  // Drag the orb, or the mark at the start of the bar, to move Maya anywhere; a press on the orb that does not move is a click.
   let drag = null, dragged = false;
-  $('orb').addEventListener('pointerdown', (e) => {
+  const grab = (e) => {
     if (e.button !== 0) return;
     drag = { x: e.screenX, y: e.screenY, id: e.pointerId };
     dragged = false;
-    $('orb').setPointerCapture(e.pointerId);
-  });
-  $('orb').addEventListener('pointermove', (e) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const pull = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.screenX - drag.x, dy = e.screenY - drag.y;
     if (!dragged && Math.hypot(dx, dy) < 5) return;
     dragged = true;
     window.island.drag(dx, dy);
-  });
+  };
   const endDrag = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     drag = null;
     if (dragged) window.island.dragEnd();
+    if (e.currentTarget !== $('orb')) dragged = false; // no click follows it
   };
-  $('orb').addEventListener('pointerup', endDrag);
-  $('orb').addEventListener('pointercancel', endDrag);
+  for (const el of [$('orb'), $('lead')]) {
+    el.addEventListener('pointerdown', grab);
+    el.addEventListener('pointermove', pull);
+    el.addEventListener('pointerup', endDrag);
+    el.addEventListener('pointercancel', endDrag);
+  }
   $('orb').addEventListener('click', (e) => {
     if (dragged) { dragged = false; e.preventDefault(); return; }
     run(L.orb(ui, s));
@@ -439,12 +420,13 @@ const IslandLogic = (() => {
   $('chip').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(L.chip(ui, s)); } });
 
   // Linux: a window that ignores the mouse hears nothing there, so main.js cuts the window to these parts instead.
+  if (navigator.platform.startsWith('Linux')) document.documentElement.classList.add('cut');
   let shapeLast = '';
   function shapeSoon() { cancelAnimationFrame(timers.shape); timers.shape = requestAnimationFrame(shapeNow); }
   function shapeNow() {
     const v = L.look(s, ui);
     const r = (el, pad, up = 0) => { const b = el.getBoundingClientRect(); return { x: Math.floor(b.left - pad), y: Math.floor(b.top - pad - up), width: Math.ceil(b.width + 2 * pad), height: Math.ceil(b.height + 2 * pad + up) }; };
-    const rects = [r($('orbwrap'), 6), ...(v.box ? [r($('box'), 2, 6)] : []), ...(v.text ? [r($('chip'), 2)] : [])];
+    const rects = [r($('cap'), 2), ...(v.box ? [r($('box'), 2, 6)] : []), ...(v.cls.includes('xshow') && !v.busy ? [r($('x'), 2)] : [])];
     const key = JSON.stringify(rects);
     if (key !== shapeLast) { shapeLast = key; window.island.shape(rects); }
   }

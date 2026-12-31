@@ -295,16 +295,11 @@ BLOCKS.F06 = async () => {
   check((await bg(c, '.cc-map-children .fl-dot[data-state="working"]')) === W, 'a running agent in the agent map is the working colour');
   check((await c.locator('.cc-map-children .fl-dot[data-state="done"]').count()) > 0 && (await bg(c, '.cc-map-children .fl-dot[data-state="done"]')) === D, 'a finished agent in the agent map is the done colour');
   await c.close();
-  // Agent Manager: header counts and columns.
-  const m = await open('surface=tasks&theme=dark-2026&view=board', 1440, 900);
-  const W2 = await tone(m, '--status-working'), D2 = await tone(m, '--status-done'), N2 = await tone(m, '--status-waiting');
-  check((await bg(m, '.mgr-counts .fl-dot[data-state="working"]')) === W2 && (await bg(m, '.mgr-counts .fl-dot[data-state="done"]')) === D2 && (await bg(m, '.mgr-counts .fl-dot[data-state="needs-you"]')) === N2, 'the Manager counts use the same palette (working ≠ done)');
-  check((await bg(m, '.seg-bar i[data-step="working"]')) !== (await bg(m, '.seg-bar i[data-step="done"]')), 'a plan’s step in progress differs from its done steps');
+  // All tasks: a working row is the working colour; what is done is grey, so only what waits for you stands out.
+  const m = await open('surface=tasks&theme=dark-2026', 1440, 900);
+  const mark = (state) => m.locator(`.pr .fl-dot[data-state="${state}"]`).first().evaluate((e) => window.getComputedStyle(e).getPropertyValue('--dot-c').trim());
+  check((await mark('done')) !== (await mark('needs-you')) && (await mark('working')) !== (await mark('needs-you')), 'on All tasks what needs you has a colour of its own');
   await m.close();
-  const map = await open('surface=tasks&theme=dark-2026&view=map', 1440, 900);
-  const fill = await map.locator('.node-dot[data-state="working"]').first().evaluate((el) => window.getComputedStyle(el).fill);
-  check(fill === (await tone(map, '--status-working')), 'a working chat on the map is the working colour');
-  await map.close();
 };
 
 // ---- F07: one command list: the / button and a typed / show the same commands, FriedLiver's first ----
@@ -440,12 +435,13 @@ BLOCKS.F13 = async () => {
       return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: window.innerHeight, scrolls: m.scrollHeight > m.clientHeight + 1 };
     });
   for (const [w, h] of [[1200, 900], [640, 520]]) {
-    const p = await open('surface=tasks&theme=dark-2026&view=board', w, h);
-    const card = p.locator('.task-card').nth(1);
-    await card.hover();
-    await card.locator('button[aria-label*="More"], .card-top button').last().click();
+    const p = await open('surface=tasks&theme=dark-2026', w, h);
+    const row = p.locator('.pr[data-nav]').nth(1);
+    await row.hover();
+    await row.locator('button[aria-haspopup="menu"]').last().click();
+    await p.locator('.fl-menu').waitFor();
     const r = await inside(p);
-    check(r.top >= 0 && r.bottom <= r.h, `board card ⋯ menu fits ${w}×${h} [${JSON.stringify(r)}]`);
+    check(r.top >= 0 && r.bottom <= r.h, `a row's ⋯ menu fits ${w}×${h} [${JSON.stringify(r)}]`);
     await p.close();
   }
   const p = await open('surface=chat&theme=dark-2026&select=chat-c5', 640, 520);
@@ -459,34 +455,23 @@ BLOCKS.F13 = async () => {
   await p.close();
 };
 
-// ---- F14: list group headers breathe; at 640 the task column gets the room ----
+// ---- F14: at 640 a task's name keeps the room, and what it does goes under it ----
 BLOCKS.F14 = async () => {
-  for (const w of [1200, 640]) {
-    const p = await open('surface=tasks&theme=dark-2026&view=list', w, 900);
-    const gap = await p.locator('.group-row .col-count').first().evaluate((c) => {
-      const r = document.createRange();
-      r.selectNodeContents(c.previousSibling);
-      return Math.round(c.getBoundingClientRect().left - r.getBoundingClientRect().right);
-    });
-    check(gap >= 6, `at ${w}px the count sits apart from its group name [${gap}px]`);
-    if (w === 640) {
-      const task = await p.locator('thead .c-task').evaluate((t) => Math.round(t.getBoundingClientRect().width));
-      check(task >= 200, `at 640px the task column is wide enough to read [${task}px]`);
-    }
-    await p.close();
-  }
+  const p = await open('surface=tasks&theme=dark-2026', 600, 900);
+  const rows = await p.locator('.pr[data-nav]').evaluateAll((rs) => rs.map((r) => ({ name: Math.round(r.querySelector('.pr-title').getBoundingClientRect().width), under: r.querySelector('.pr-line').getBoundingClientRect().top > r.querySelector('.pr-title').getBoundingClientRect().top })));
+  check(rows.length > 0 && rows.every((r) => r.name >= 200 && r.under), `narrow: names are wide enough to read, the line is under them [${JSON.stringify(rows.slice(0, 3))}]`);
+  await p.close();
 };
 
 // ---- F15: one set of mode names (the composer's) and one name for rewinding ----
 BLOCKS.F15 = async () => {
-  for (const w of [1200, 640]) {
-    const p = await open('surface=tasks&theme=dark-2026&view=board', w, 900);
-    const seg = (await p.locator('.approval-seg [role="radio"]').allInnerTexts()).map((t) => t.trim());
-    check(JSON.stringify(seg) === JSON.stringify(['Manual', 'Edit automatically', 'Full auto']), `at ${w}px the Manager's levels use the composer's names [${seg.join(' | ')}]`);
-    const spill = await p.locator('.approval-seg').evaluate((s) => s.scrollWidth > s.clientWidth + 1 || [...s.children].some((c) => c.scrollWidth > c.clientWidth + 1));
-    check(!spill, `at ${w}px the names fit their buttons`);
-    await p.close();
-  }
+  const t = await open('surface=tasks&theme=dark-2026', 1200, 900);
+  await t.getByRole('button', { name: 'New task' }).click();
+  await t.click('.pick-level');
+  await t.locator('.fl-menu .fl-menu__label').first().waitFor();
+  const levels = (await t.locator('.fl-menu .fl-menu__label').allInnerTexts()).map((x) => x.trim());
+  check(['Manual', 'Edit automatically', 'Full auto'].every((l) => levels.includes(l)), `a new task's levels use the composer's names [${levels.join(' | ')}]`);
+  await t.close();
   const p = await open('surface=chat&theme=dark-2026&select=chat-c5', 1200, 800);
   await p.click('.chat-head-actions button[aria-label^="More"]');
   const more = await p.locator('.fl-menu [role="menuitem"]').allInnerTexts();
@@ -500,15 +485,17 @@ BLOCKS.F15 = async () => {
   await p.close();
 };
 
-// ---- F16: the Manager's model/effort pickers are our menus; the Light search box is visible ----
+// ---- F16: a new task's model/effort pickers are our menus; the Light search box is visible ----
 BLOCKS.F16 = async () => {
-  const p = await open('surface=tasks&theme=dark-2026&view=board', 1200, 900);
-  check(!(await p.locator('select').count()), 'no native <select> on the Manager');
-  const pick = p.locator('.task-options button[aria-haspopup="menu"]').first();
+  const p = await open('surface=tasks&theme=dark-2026', 1200, 900);
+  await p.getByRole('button', { name: 'New task' }).click();
+  check(!(await p.locator('select').count()), 'no native <select> on New task');
+  const pick = p.locator('.new-task button[aria-label^="Claude Model"]');
   check((await pick.count()) === 1, 'the model picker is a menu button');
   if (await pick.count()) {
     await pick.click();
     const items = p.locator('.fl-menu [role="menuitemradio"]');
+    await items.first().waitFor();
     check((await items.count()) > 1 && (await p.locator('.fl-menu [role="menuitemradio"][aria-checked="true"]').count()) === 1, 'it lists the choices with the current one checked');
     const want = (await items.nth(1).locator('.fl-menu__label').innerText()).trim();
     await items.nth(1).click();
@@ -516,8 +503,9 @@ BLOCKS.F16 = async () => {
     check(label === want && !(await items.count()), `the button shows the new choice [${label}]`);
   }
   await p.close();
-  const l = await open('surface=tasks&theme=light-2026&view=board', 1200, 900);
-  const look = await l.locator('.mgr-head .search').evaluate((s) => {
+  const l = await open('surface=tasks&theme=light-2026', 1200, 900);
+  await l.keyboard.press('/');
+  const look = await l.locator('.page-find input').evaluate((s) => {
     const cs = window.getComputedStyle(s);
     const page = window.getComputedStyle(document.body).backgroundColor;
     return { bg: cs.backgroundColor, page, border: cs.borderTopWidth + ' ' + cs.borderTopColor };
@@ -644,29 +632,6 @@ BLOCKS.F26 = async () => {
   await p.close();
 };
 
-// ---- F24: a clamped quote on a card shows no sliver of the line after its last ----
-BLOCKS.F24 = async () => {
-  const p = await open('surface=tasks&theme=dark-2026&view=board', 1200, 900);
-  const slivers = await p.locator('.card-quote').evaluateAll((qs) =>
-    qs.map((q) => {
-      const box = q.getBoundingClientRect();
-      const cs = window.getComputedStyle(q);
-      const clipBottom = box.bottom - parseFloat(cs.borderBottomWidth);
-      const contentBottom = clipBottom - parseFloat(cs.paddingBottom);
-      const w = document.createTreeWalker(q, NodeFilter.SHOW_TEXT);
-      let bad = 0;
-      for (let n = w.nextNode(); n; n = w.nextNode()) {
-        const r = document.createRange();
-        r.selectNodeContents(n);
-        for (const t of r.getClientRects()) if (t.top < clipBottom - 0.5 && t.bottom > contentBottom + 0.5) bad++;
-      }
-      return bad;
-    }),
-  );
-  check(slivers.length > 0 && slivers.every((n) => n === 0), `card quotes clip on a line boundary [${slivers.join(',')}]`);
-  await p.close();
-};
-
 // ---- F23: a command card says the command once, and Always allow reads as a link, not a 4th option ----
 BLOCKS.F23 = async () => {
   const p = await open('surface=chat&theme=dark-2026&select=chat-c2', 1200, 800);
@@ -704,42 +669,19 @@ const bigSession = (now) => ({
 });
 BLOCKS.SUB = async () => {
   const sessions = (p) => p.evaluate((ss) => window.postMessage({ type: 'claudeSessions', sessions: ss }, '*'), [bigSession(Date.now())]);
-  {
-    const p = await open('surface=tasks&theme=dark-2026&view=board', 1200, 900);
-    await sessions(p);
-    const list = p.locator('.sub-cards[aria-label="Subagents of Audit every package"]');
-    await list.waitFor();
-    const cards = () => list.locator('.sub-card:not(.sub-fold)').count();
-    const fold = list.locator('.sub-fold');
-    check((await cards()) === 4 && (await fold.innerText()).includes('34 done · show'), `board: 4 running/failed cards, then "34 done · show" [${await cards()}]`);
-    await fold.click();
-    check((await cards()) === 38 && (await fold.innerText()).includes('hide') && (await fold.getAttribute('aria-expanded')) === 'true', 'board: it opens to all 38');
-    await p.close();
-  }
-  {
-    const p = await open('surface=tasks&theme=dark-2026&view=list', 1200, 900);
-    await sessions(p);
-    await p.locator('.cc-row').first().waitFor();
-    const rows = () => p.locator('.sub-row:not(.sub-fold-row)').count();
-    const fold = p.locator('.sub-fold-row .sub-fold');
-    check((await rows()) >= 4 && (await fold.innerText()).includes('34 done · show'), `list: running/failed rows, then one "34 done · show" row [${await rows()}]`);
-    const before = await rows();
-    await fold.click();
-    check((await rows()) === before + 34, 'list: it opens to every done row');
-    await p.close();
-  }
-  {
-    const p = await open('surface=tasks&theme=dark-2026&view=map', 1200, 900);
-    await sessions(p);
-    const fold = p.locator('.map-fold').last();
-    await fold.waitFor();
-    const subs = () => p.locator('.map-sub[data-status]').count();
-    const before = await subs();
-    check((await fold.textContent()).includes('34 done · show'), `map: the done ones are one node with a count [${await fold.textContent()}]`);
-    await fold.click();
-    check((await subs()) === before + 34, `map: it opens to every done node [${before} → ${await subs()}]`);
-    await p.close();
-  }
+  const p = await open('surface=tasks&theme=dark-2026', 1200, 900);
+  await sessions(p);
+  const row = p.locator('.pr', { hasText: 'Audit every package' }).first();
+  await row.hover();
+  await row.locator('.pr-chevron').click();
+  const list = p.locator('.helpers[aria-label="Subagents"]').last();
+  await list.waitFor();
+  const rows = () => list.locator('.fl-row').count();
+  const fold = list.locator('.fl-row').last();
+  check((await rows()) === 5 && (await fold.innerText()).includes('34 done'), `4 running/failed rows, then one "34 done" row [${await rows()}]`);
+  await fold.click();
+  check((await rows()) === 39 && (await fold.getAttribute('aria-expanded')) === 'true', 'it opens to all 38');
+  await p.close();
 };
 
 // ---- CLICK (owner bug, v1.142.0-4): a click on any decision option acts at once, on the card clicked ----
@@ -930,35 +872,26 @@ BLOCKS.HANDOFF = async () => {
   await p.close();
 };
 
-// ---- ACCOUNTS: Agents & Accounts (from main's 150040f) on the design tokens, in both 2026 themes ----
+// ---- ACCOUNTS: Settings on the design tokens, in both 2026 themes ----
 BLOCKS.ACCOUNTS = async () => {
   const review = path.join(os.homedir(), 'code/FriedLiver-Code-design/review');
   for (const theme of ['dark', 'light']) {
-    for (const width of [1200, 640]) {
-      const p = await open(`surface=accounts&theme=${theme}-2026`, width, 1000);
-      await p.waitForSelector('.acct-card');
-      const m = await p.evaluate(() => {
-        const page = document.querySelector('.acct-page');
-        const card = document.querySelector('.acct-card');
-        const cs = (e) => window.getComputedStyle(e);
-        const root = cs(document.documentElement);
-        const h3 = document.querySelector('.acct-block h3');
-        return {
-          gutter: parseFloat(cs(page).paddingLeft),
-          want: parseFloat(root.getPropertyValue('--gutter')),
-          fullWidth: Math.round(card.getBoundingClientRect().width) === Math.round(page.clientWidth - 2 * parseFloat(cs(page).paddingLeft)),
-          radius: cs(card).borderTopLeftRadius,
-          letterSpacing: h3 ? cs(h3).letterSpacing : 'normal',
-          upper: h3 ? cs(h3).textTransform : 'none',
-          selects: document.querySelectorAll('select').length,
-        };
-      });
-      check(m.gutter === m.want && m.fullWidth, `${theme} ${width}px: the page uses the whole width with the chat's gutter [${JSON.stringify(m)}]`);
-      check(m.radius === '8px' && m.letterSpacing === 'normal' && m.upper === 'none' && !m.selects, `${theme} ${width}px: cards r8, headings without letter-spacing or capitals, no native selects`);
-      const v = await axe(p, '.acct-page');
-      if (v) check(!v.some((x) => /serious|critical/.test(x)), `${theme} ${width}px: axe finds nothing serious [${v.join(', ')}]`);
-      if (width === 1200) await p.screenshot({ path: path.join(review, `accounts-${theme}.png`), fullPage: false });
-      await p.close();
+    for (const width of [1200, 640, 400]) {
+      for (const section of ['agents', 'computer', 'maya', 'rules', 'history', 'general']) {
+        const p = await open(`surface=accounts&section=${section}&theme=${theme}-2026`, width, 1000);
+        await p.waitForSelector('.set-column h1');
+        const m = await p.evaluate(() => {
+          const col = document.querySelector('.set-column');
+          const main = document.querySelector('.set-main');
+          const nav = document.querySelector('.set-nav [aria-current="page"]').getBoundingClientRect();
+          return { column: col.getBoundingClientRect().width, over: main.scrollWidth - main.clientWidth, current: nav.left >= 0 && nav.right <= window.innerWidth, selects: document.querySelectorAll('select').length };
+        });
+        check(m.column <= 640 && m.over <= 0 && m.current && !m.selects, `${theme} ${width}px ${section}: one column, nothing past it, its name in view, no native selects [${JSON.stringify(m)}]`);
+        const v = await axe(p, '.set-page');
+        if (v) check(!v.some((x) => /serious|critical/.test(x)), `${theme} ${width}px ${section}: axe finds nothing serious [${v.join(', ')}]`);
+        if (width === 1200 && section === 'agents') await p.screenshot({ path: path.join(review, `accounts-${theme}.png`), fullPage: false });
+        await p.close();
+      }
     }
   }
 };
@@ -1128,59 +1061,34 @@ BLOCKS.LINKS = async () => {
   const after = (await posted(p)).slice(before);
   check(!after.some((m) => m.type === 'openLink') && p.url().startsWith('http://127.0.0.1'), `javascript: and data: links open nothing [${JSON.stringify(after)}]`);
   await p.close();
-  // The Accounts page: "Open links in" as a two-way choice.
-  const a = await open('surface=accounts&theme=dark-2026', 1200, 900);
-  const seg = a.locator('.acct-links [role="radio"]');
-  check((await seg.allInnerTexts()).join('|') === 'FriedLiver browser|System browser' && (await a.locator('.acct-links [aria-checked="true"]').innerText()) === 'FriedLiver browser', 'Agents & Accounts shows where links open');
-  await seg.nth(1).click();
-  check((await posted(a)).some((m) => m.type === 'setLinks' && m.mode === 'external'), 'choosing System browser sets it');
+  // Settings, General: "Open links in".
+  const a = await open('surface=accounts&section=general&theme=dark-2026', 1200, 900);
+  const links = a.getByRole('button', { name: /Open links in/ });
+  check((await links.innerText()).includes('FriedLiver'), 'Settings shows where links open');
+  await links.click();
+  await a.locator('.fl-menu [role="menuitemradio"][data-value="external"]').click();
+  check((await posted(a)).some((m) => m.type === 'setLinks' && m.mode === 'external'), 'choosing the system browser sets it');
   await a.close();
 };
 
-// ---- DETAIL: the map's detail panel stays in view wherever you scrolled; a bottom sheet when narrow ----
+// ---- DETAIL: a subagent's detail opens right under its row, one at a time ----
 BLOCKS.DETAIL = async () => {
   for (const width of [1200, 640]) {
-    const p = await open('surface=tasks&theme=dark-2026&view=map', width, 800);
+    const p = await open('surface=tasks&theme=dark-2026', width, 800);
     await p.evaluate((ss) => window.postMessage({ type: 'claudeSessions', sessions: ss }, '*'), [bigSession(Date.now())]);
-    await p.locator('.map-fold').last().waitFor();
-    await p.locator('.map-fold').last().click();
-    await p.waitForTimeout(150);
-    // Scroll to the bottom, then pick the last agent.
-    await p.evaluate(() => {
-      const m = document.querySelector('.manager');
-      m.scrollTop = m.scrollHeight;
-    });
-    // SVG takes the attribute in lower case: with "tabIndex" the nodes were never focusable.
-    check(await p.locator('.map-sub').first().evaluate((g) => g.getAttribute('tabindex') === '0' && (g.focus(), document.activeElement === g)), 'map nodes take keyboard focus');
-    const last = p.locator('.map-sub:not(.map-fold)').last();
-    const name = (await last.getAttribute('aria-label')).replace('Subagent: ', '');
-    await last.click();
-    const panel = p.locator('.map-detail');
-    await panel.waitFor();
-    await p.waitForTimeout(300);
-    const r = await panel.evaluate((el) => {
-      const b = el.getBoundingClientRect();
-      return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: window.innerHeight, w: Math.round(b.width), vw: window.innerWidth, pos: window.getComputedStyle(el).position, radius: window.getComputedStyle(el).borderTopLeftRadius };
-    });
-    const shown = await panel.locator('.tip-title').innerText();
-    check(r.top >= 0 && r.top < r.h && shown === name, `at ${width}px the panel is in view and shows the agent clicked at the bottom [${JSON.stringify(r)} ${shown}]`);
-    if (width === 640) check(r.pos === 'fixed' && r.bottom === r.h && r.w === r.vw && r.radius === '12px' && (await panel.locator('.sheet-handle').count()) === 1, `at 640px it is a bottom sheet with a handle [${JSON.stringify(r)}]`);
-    else check(r.pos === 'sticky' && r.bottom <= r.h, `at 1200px it sticks in the right column [${r.pos}]`);
-    check(await p.evaluate(() => !!document.activeElement?.closest('.map-detail')), 'focus moves into it');
-    // Another agent updates it in place; the page doesn't jump.
-    const prev = p.locator('.map-sub:not(.map-fold)').nth(-2);
-    // Above the sheet when narrow.
-    await prev.evaluate((el) => el.scrollIntoView({ block: 'start' }));
-    const scroll = await p.evaluate(() => document.querySelector('.manager').scrollTop);
-    const prevName = (await prev.getAttribute('aria-label')).replace('Subagent: ', '');
-    await prev.click({ force: true });
-    const now2 = { title: await panel.locator('.tip-title').innerText(), scroll: await p.evaluate(() => document.querySelector('.manager').scrollTop) };
-    check(now2.title === prevName && Math.abs(now2.scroll - scroll) < 2, `picking another agent updates it in place [${now2.title} vs ${prevName}; ${scroll} -> ${now2.scroll}]`);
-    await p.screenshot({ path: path.join(os.homedir(), `code/FriedLiver-Code-design/review/detail-${width === 640 ? 'sheet-640' : 'panel-1200'}.png`) }).catch(() => {});
-    await p.keyboard.press('Escape');
-    await p.waitForTimeout(100);
-    const back = await p.evaluate(() => document.activeElement?.getAttribute('aria-label'));
-    check(!(await p.locator('.map-detail').count()) && back === `Subagent: ${prevName}`, `Esc closes it and focus goes back to the agent [${back}]`);
+    const row = p.locator('.pr', { hasText: 'Audit every package' }).first();
+    await row.hover();
+    await row.locator('.pr-chevron').click();
+    const subs = p.locator('.helpers[aria-label="Subagents"]').last().locator('.fl-row');
+    await subs.last().click();
+    for (const n of [-1, -2]) {
+      // The fold row is the last; the agents are above it.
+      const at = subs.nth((await subs.count()) + n - 1);
+      await at.focus();
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(150);
+      check((await p.locator('.sub-detail').count()) === 1 && (await at.getAttribute('aria-expanded')) === 'true' && (await at.evaluate((el) => el === document.activeElement)), `at ${width}px a subagent opens under its row, by keyboard, and closes the other`);
+    }
     await p.close();
   }
 };

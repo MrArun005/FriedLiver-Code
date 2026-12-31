@@ -8,12 +8,12 @@
 //   node scripts/ui-harness.mjs --serve      build and serve on http://localhost:5178 to look around
 //        [--no-build] [--out dir] [--port n] [--themes black-blue,light-blue]
 //
-// Pages: /?surface=tasks|chat|images|accounts&theme=black-blue&side=1&select=<chat id>&view=board|list|map&empty=1
+// Pages: /?surface=tasks|chat|images|accounts&theme=black-blue&side=1&select=<chat id>&view=list|images|inbox&empty=1
 //        &focus=<agent> (Agents & Accounts opened on that card, ui-fixture-accounts.mjs)
 //        &fixture=steps (a Claude chat with long heredoc commands and a plain-text summary, ui-fixture-steps.mjs)
 //        &fixture=subagents (a Claude chat with three subagents, and outside Claude Code sessions, ui-fixture-subagents.mjs)
 //        &fixture=reference (the session in the Claude Code reference screenshots, ui-fixture-reference.mjs)
-//        &fixture=permissions (approvals offering "Always allow", and ?surface=permissions: Manage Permissions, ui-fixture-permissions.mjs)
+//        &fixture=permissions (approvals offering "Always allow", and Settings' Rules, ui-fixture-permissions.mjs)
 //        &theme=dark-2026|light-2026 (the owner's theme, test/fixtures/theme-*-2026.css)
 //        &fixture=images (the design work's real images, ui-fixture-images.mjs; thumbnails through the host's own code)
 //        &fixture=approvals[&countdown=1] (approvals at every weight: routine, review, careful; ui-fixture-approvals.mjs)
@@ -60,7 +60,7 @@ import { referenceFixture } from './ui-fixture-reference.mjs';
 import { permissionsFixture } from './ui-fixture-permissions.mjs';
 import { IMAGE_ROOTS, exists, imagesFixture } from './ui-fixture-images.mjs';
 import { createRequire } from 'node:module';
-import { accountsFixture } from './ui-fixture-accounts.mjs';
+import { accountsFixture, rulesFixture } from './ui-fixture-accounts.mjs';
 import { historyFixture, setupFixture } from './ui-fixture-app-control.mjs';
 import { inboxFixture } from './ui-fixture-inbox.mjs';
 import { commandFixture } from './ui-fixture-command.mjs';
@@ -188,7 +188,7 @@ function withTabs(state, n) {
 }
 
 function page(params) {
-  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome', 'setup', 'history', 'command', 'restricted'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
+  const surface = ['tasks', 'chat', 'images', 'accounts', 'welcome', 'setup', 'command', 'restricted'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
   const theme = readTheme(params.get('theme') ?? 'black-blue');
   const side = params.get('side') === '1';
   const background = side ? theme.colors['sideBar.background'] : theme.colors['editor.background'];
@@ -213,7 +213,7 @@ function page(params) {
               ? inboxFixture(Date.now(), { answered: params.get('fixture') === 'inbox-empty' })
             : surface === 'command'
               ? commandFixture(Date.now())
-            : params.get('fixture') === 'permissions' || surface === 'permissions'
+            : params.get('fixture') === 'permissions'
               ? permissionsFixture(Date.now())
               : params.get('fixture') === 'images'
                 ? imagesData
@@ -221,14 +221,18 @@ function page(params) {
   const focus = params.get('focus');
   // &tabs=N: N open tabs (more chats, realistic titles, every agent), for the tab strip at real widths.
   const openTabs = params.get('tabs') ? withTabs(data.state, Number(params.get('tabs'))) : null;
-  // Agents & Accounts gets its page view instead of a snapshot.
+  // Settings gets its page view instead of a snapshot: &section=agents|computer|maya|rules|history|general, &focus=<agent>, &form=1.
+  const section = params.get('section');
+  const place = focus ? { section: 'agents', agent: focus } : params.get('form') ? { section: 'agents', form: true } : section ? { section } : null;
+  const settings = surface === 'accounts' ? accountsFixture(Date.now(), params.get('platform') ?? 'mac') : null;
+  const sections = settings ? { rules: [{ type: 'permissions', rules: permissionsFixture(Date.now()).rules }, { type: 'rules', view: rulesFixture() }], history: [{ type: 'history', view: historyFixture(Date.now()) }] } : null;
   const snapshot =
     surface === 'setup'
       ? { type: 'flow', view: setupFixture(Date.now(), params.get('platform') ?? 'mac', params.get('granted') === '1', { step: params.get('step'), try: params.get('try'), drag: params.get('drag') === '1', voice: params.get('voice') === '1' }) }
-      : surface === 'history'
-        ? { type: 'history', view: historyFixture(Date.now()) }
-        : surface === 'accounts'
-      ? { type: 'accounts', view: { ...accountsFixture(Date.now()), ...(params.get('platform') === 'linux' ? { system: { ...accountsFixture(Date.now()).system, supported: false, platform: 'other', enabled: true } } : {}), ...(focus ? { focus: { agent: focus, n: 1 } } : {}), ...(params.get('form') ? { form: 1 } : {}) } }
+      : surface === 'restricted'
+        ? { type: 'folder', name: 'shop-web' }
+        : settings
+          ? { type: 'accounts', view: { ...settings, ...(place ? { place: { ...place, n: 1 } } : {}) } }
       : { type: 'snapshot', state: data.state, selected: params.get('select') ?? undefined, now: Date.now(), defaults: data.defaults, ...(params.get('discussLayout') ? { discussLayout: params.get('discussLayout') } : {}) };
   // textSize: a tab's saved text size, as vscode.setState would have kept it.
   const savedEntries = [['view', params.get('view')], ['textSize', params.get('textSize') && Number(params.get('textSize'))], ['imagesTab', params.get('imagesTab')], ['openTabs', openTabs]].filter(([, v]) => v);
@@ -239,7 +243,7 @@ function page(params) {
     let saved = ${JSON.stringify(saved ?? null)};
     const snapshot = ${JSON.stringify(snapshot).replace(/</g, '\\u003c')};
     const claude = ${JSON.stringify(data.claude ?? null).replace(/</g, '\\u003c')};
-    const rules = ${JSON.stringify(data.rules ?? null).replace(/</g, '\\u003c')};
+    const sections = ${JSON.stringify(sections).replace(/</g, '\\u003c')};
     const outside = ${JSON.stringify(data.outside ?? null).replace(/</g, '\\u003c')};
     const details = ${JSON.stringify(data.details ?? null).replace(/</g, '\\u003c')};
     const crew = ${JSON.stringify(data.crew ?? null).replace(/</g, '\\u003c')};
@@ -247,7 +251,7 @@ function page(params) {
       postMessage(m) {
         window.__posted.push(m);
         if (m && m.type === 'ready') setTimeout(() => window.postMessage(snapshot, '*'), 0);
-        // The Command Center's named agents (?surface=command), as the host sends them after the snapshot.
+        // The Agents page's named agents (?surface=command), as the host sends them after the snapshot.
         if (m && m.type === 'ready' && crew) setTimeout(() => window.postMessage(crew, '*'), 0);
         // Images: the harness answers as the host would (real files through the host's code); a drawn stand-in for made-up paths; paths with "outside" are refused.
         if (m && (m.type === 'imageSrc' || m.type === 'imageThumb')) {
@@ -278,9 +282,9 @@ function page(params) {
         // An outside subagent's detail, as the host sends it while the sheet follows its transcript.
         if (m && m.type === 'watchSubagent' && m.id && details && details[m.id]) setTimeout(() => window.postMessage({ type: 'subagentDetail', detail: details[m.id] }, '*'), 0);
         if (m && m.type === 'ready' && claude) setTimeout(() => window.postMessage({ type: 'claudeSessions', sessions: claude }, '*'), 0);
-        // Manage Permissions: the host sends the remembered rules, and the list again after a revoke.
-        if (m && m.type === 'ready' && rules) setTimeout(() => window.postMessage({ type: 'permissions', rules }, '*'), 0);
-        if (m && m.type === 'revokePermission' && rules) setTimeout(() => window.postMessage({ type: 'permissions', rules: rules.filter((r) => r.id !== m.id) }, '*'), 0);
+        // Settings: Rules and History as the host reads them when their section shows, and the grants again after a revoke.
+        if (m && m.type === 'section' && sections && sections[m.section]) for (const x of sections[m.section]) setTimeout(() => window.postMessage(x, '*'), 0);
+        if (m && m.type === 'revokePermission' && sections) setTimeout(() => window.postMessage({ type: 'permissions', rules: sections.rules[0].rules.filter((r) => r.id !== m.id) }, '*'), 0);
       },
       getState: () => saved ?? undefined,
       setState: (s) => { saved = s; },
@@ -341,7 +345,7 @@ await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${port}`;
 
 if (opts.serve) {
-  console.log(`Serving ${base}/?surface=tasks  (also ?surface=chat&side=1&select=chat-c1, &theme=light-blue, &view=map)`);
+  console.log(`Serving ${base}/?surface=tasks  (also ?surface=chat&side=1&select=chat-c1, &theme=light-blue, &view=inbox)`);
 } else {
   try {
     await shoot();
@@ -353,7 +357,7 @@ if (opts.serve) {
 // ---- Checks and screenshots ----
 
 /**
- * --only agents-config: Agents & Accounts' "Add an agent" form (filled in, tested) and a custom agent's card, and
+ * --only agents-config: Settings' "Add an agent" form (filled in, tested) and a custom agent's page, and
  * "Add an agent…" in the chat's pickers, Dark and Light 2026 at 1440: screenshots to
  * ~/code/FriedLiver-Code-design/review/agents-config/.
  */
@@ -376,9 +380,9 @@ async function agentsConfigChecks({ open, check, posted }) {
     await p.fill('#agent-form input.mono[placeholder="qwen"]', 'qwen');
     await p.fill('#agent-form input[placeholder="--acp"]', '--acp');
     await p.click('#agent-form >> text=Add a variable');
-    await p.fill('#agent-form .acct-env input[aria-label="Variable name"]', 'DASHSCOPE_API_KEY');
-    await p.fill('#agent-form .acct-env input[type="password"], #agent-form .acct-env input.grow', 'sk-test-123');
-    check(await p.isVisible('#agent-form .acct-env .acct-tag'), `${theme}: a key-looking variable is marked secret`);
+    await p.fill('#agent-form .set-env input[aria-label="Variable name"]', 'DASHSCOPE_API_KEY');
+    await p.fill('#agent-form .set-env input[type="password"], #agent-form .set-env input.grow', 'sk-test-123');
+    check(await p.isVisible('#agent-form .set-env [data-secret]'), `${theme}: a key-looking variable is marked secret`);
     await p.click('#agent-form >> text=Test connection');
     await p.waitForSelector('#agent-form >> text=answered over ACP');
     await shot(p, `form-1440-${theme}`, { fullPage: true });
@@ -388,7 +392,7 @@ async function agentsConfigChecks({ open, check, posted }) {
     await p.close();
     const c = await open(`surface=accounts&theme=${theme}&focus=custom:qwen`, 1440, 900);
     await shot(c, `custom-card-1440-${theme}`, { element: '#card-custom\\:qwen' });
-    await c.click('#card-custom\\:qwen >> text=Edit');
+    await c.locator('#card-custom\\:qwen').getByRole('button', { name: 'Edit', exact: true }).click();
     check((await c.inputValue('#agent-form input.mono[placeholder="qwen"]')) === 'qwen', `${theme}: Edit opens the form on the agent`);
     await shot(c, `edit-1440-${theme}`, { fullPage: true });
     await c.close();
@@ -444,18 +448,9 @@ async function shoot() {
 
   for (const theme of opts.themes.split(',')) {
     console.log(`${theme}:`);
-    for (const view of ['board', 'list', 'map']) {
-      const p = await open(`surface=tasks&theme=${theme}&view=${view}`, 1440, 900);
-      await save(p, `manager-${view}-${theme}`);
-      if (view === 'map' && theme === 'black-blue') {
-        // The whole diagram: a viewport tall enough that nothing scrolls.
-        const tall = await p.evaluate(() => document.querySelector('.map-canvas').getBoundingClientRect().bottom + 40);
-        await p.setViewportSize({ width: 1440, height: Math.ceil(tall) });
-        await save(p, `manager-map-full-${theme}`, { element: '.map-scroll' });
-        await p.setViewportSize({ width: 1440, height: 900 });
-        await p.hover(`[data-nav="${ids.center}"]`);
-        await save(p, `manager-map-hover-${theme}`);
-      }
+    for (const [page, query] of [['tasks', 'surface=tasks'], ['agents', 'surface=command']]) {
+      const p = await open(`${query}&theme=${theme}`, 1440, 900);
+      await save(p, `${page}-${theme}`);
       await p.close();
     }
     const side = await open(`surface=chat&theme=${theme}&side=1&select=${ids.side}`, 400, 900);
@@ -503,28 +498,44 @@ async function shoot() {
 
   console.log('checks:');
   {
-    // Agents & Accounts: each button asks the host by agent and id only, never with a command or a key.
+    // Settings: each button asks the host by agent and id only, never with a command or a key.
+    const last = async (p) => JSON.stringify((await posted(p)).filter((m) => m.type !== 'section').at(-1));
     const p = await open('surface=accounts&focus=gemini', 900, 700);
     await p.waitForTimeout(50);
-    check(await p.evaluate(() => document.activeElement?.id === 'card-gemini'), 'opened on a card, the page focuses it');
-    check((await p.locator('.acct-card[id^="card-"]').count()) === 5, 'a card per agent: Demo when shown, and the custom agent');
-    const codex = p.locator('#card-codex');
-    check((await codex.locator('.acct-status').innerText()).includes('Needs sign-in'), 'Codex says it needs a sign-in');
-    await codex.locator('button:has-text("ChatGPT")').click();
-    check(JSON.stringify((await posted(p)).at(-1)) === JSON.stringify({ type: 'signIn', agent: 'codex', methodId: 'chat-gpt' }), 'a sign-in method posts its id');
-    await codex.locator('.acct-key button:has-text("Set…")').click();
-    check(JSON.stringify((await posted(p)).at(-1)) === JSON.stringify({ type: 'setKey', agent: 'codex', setup: 'apiKey' }), 'Set… asks the host for the key');
-    await codex.locator('.acct-cli button:has-text("Run in terminal")').click();
-    check(JSON.stringify((await posted(p)).at(-1)) === JSON.stringify({ type: 'terminal', agent: 'codex', what: 'signIn' }), 'Run in terminal names the line, not the command');
+    check(await p.evaluate(() => document.activeElement?.id === 'card-gemini'), "opened on an agent, its page has the focus");
     const gemini = p.locator('#card-gemini');
-    check((await gemini.locator('.acct-key[data-active]').innerText()).includes('GEMINI_API_KEY: set'), 'a saved key shows only as set');
+    check((await gemini.locator('[data-key][data-active]').innerText()).includes('GEMINI_API_KEY: set'), 'a saved key shows only as set');
     check(!(await p.content()).includes('sk-'), 'no key text on the page');
     check(!(await p.locator('select').count()), 'defaults use our menu, not a native select');
-    await gemini.locator('.acct-choice button.fl-select').first().click();
+    await gemini.locator('button.fl-select').first().click();
     await p.locator('.fl-menu [role="menuitemradio"][data-value="large"]').click();
-    check(JSON.stringify((await posted(p)).at(-1)) === JSON.stringify({ type: 'setDefault', agent: 'gemini', key: 'model', value: 'large' }), 'picking a default model posts setDefault');
-    await p.locator('#card-claude button:has-text("Sign out of Claude")').click();
-    check(JSON.stringify((await posted(p)).at(-1)) === JSON.stringify({ type: 'signOut', agent: 'claude' }), 'Sign out posts signOut');
+    check((await last(p)) === JSON.stringify({ type: 'setDefault', agent: 'gemini', key: 'model', value: 'large' }), 'picking a default model posts setDefault');
+    await p.click('.set-nav [data-section="agents"]');
+    check((await p.locator('.set-column [data-agent]').count()) === 5, 'a row per agent: Demo when shown, and the custom agent');
+    const codex = p.locator('[data-agent="codex"]');
+    check((await codex.innerText()).includes('Needs sign-in'), 'Codex says it needs a sign-in');
+    await codex.getByRole('button', { name: 'Manage Codex' }).click();
+    const page = p.locator('#card-codex');
+    await page.getByRole('button', { name: 'Sign in with ChatGPT' }).click();
+    check((await last(p)) === JSON.stringify({ type: 'signIn', agent: 'codex', methodId: 'chat-gpt' }), 'a sign-in method posts its id');
+    await page.locator('[data-key="apiKey"] button').click();
+    check((await last(p)) === JSON.stringify({ type: 'setKey', agent: 'codex', setup: 'apiKey' }), 'Set asks the host for the key');
+    await page.locator('.set-more > summary').first().click();
+    await page.locator('.set-line button:has-text("Run in terminal")').click();
+    check((await last(p)) === JSON.stringify({ type: 'terminal', agent: 'codex', what: 'signIn' }), 'Run in terminal names the line, not the command');
+    await p.click('.set-back button');
+    await p.getByRole('button', { name: 'Manage Claude' }).click();
+    await p.locator('#card-claude').getByRole('button', { name: 'Sign out', exact: true }).click();
+    check((await last(p)) === JSON.stringify({ type: 'signOut', agent: 'claude' }), 'Sign out posts signOut');
+    // Every section by its name, one at a time; the host hears which one shows.
+    for (const section of ['computer', 'maya', 'rules', 'history', 'general']) {
+      await p.click(`.set-nav [data-section="${section}"]`);
+      await p.waitForTimeout(50);
+      check((await p.locator('.set-column h1').count()) === 1 && (await posted(p)).some((m) => m.type === 'section' && m.section === section), `Settings shows ${section}`);
+      await save(p, `settings-${section}`);
+    }
+    await p.click('text=Back to tasks');
+    check((await last(p)) === JSON.stringify({ type: 'run', what: 'tasks' }), 'Back to tasks goes back');
     await p.close();
   }
   {
@@ -541,20 +552,36 @@ async function shoot() {
     await p.close();
   }
   {
-    const p = await open('surface=tasks&view=board', 1440, 900);
+    // An old window's saved view (the board, the map) opens the list.
+    for (const view of ['board', 'map']) {
+      const q = await open(`surface=tasks&view=${view}`, 1440, 900);
+      check(await q.locator('[data-nav="chat-c1"]').isVisible(), `a saved ${view} view opens All tasks`);
+      await q.close();
+    }
+    const p = await open('surface=tasks', 1440, 900);
+    await p.getByRole('button', { name: 'New task' }).click();
     await p.fill('.new-task textarea', 'Make the reports page load faster');
-    await p.click('.agent-option:has-text("Codex")');
-    await p.click('.agent-option:has-text("Gemini")');
-    check(await p.isChecked('.new-task input[type="checkbox"]'), 'own worktree turns on for several agents');
+    await p.click('.pick-agents');
+    await p.getByRole('menuitemcheckbox', { name: 'Codex' }).click();
+    await p.getByRole('menuitemcheckbox', { name: 'Gemini' }).click();
+    check((await p.getByRole('menuitemcheckbox', { name: /Own worktree/ }).getAttribute('aria-checked')) === 'true', 'own worktree turns on for several agents');
+    await p.keyboard.press('Escape');
+    check((await p.locator('.new-note').innerText()).includes('each in its own copy'), 'the box says each agent gets its own copy');
     await p.press('.new-task textarea', 'Control+Enter');
     const fan = (await posted(p)).find((m) => m.type === 'fanout');
     check(fan?.agents.join() === 'claude,codex,gemini' && fan.worktree === true, 'Ctrl+Enter with three agents sends a fan-out');
 
-    await p.click(`[data-nav="chat-c1"] .fl-split-caret`);
+    // Everything a card offered: in the row's details, its menu, and one quick answer.
+    const row = (id) => p.locator(`[data-nav="${id}"]`);
+    await row('chat-c1').hover();
+    await row('chat-c1').locator('.pr-chevron').click();
+    await p.click('.pr-more .fl-split-caret');
     await p.click('.fl-menu .apv-scope-row:has-text("For this chat")');
-    check((await posted(p)).some((m) => m.type === 'bridge' && m.requestId === 'bridge-c1' && m.answer === 'allowChat'), 'a bridge request is answered from its card, for this chat from the Allow menu');
+    check((await posted(p)).some((m) => m.type === 'bridge' && m.requestId === 'bridge-c1' && m.answer === 'allowChat'), 'a bridge request is answered from its row, for this chat from the Allow menu');
 
-    const trigger = p.locator(`[data-nav="chat-c3"] .card-connect button[aria-haspopup="menu"][aria-label="Hand off"]`);
+    await row('chat-c3').hover();
+    await row('chat-c3').locator('.pr-chevron').click();
+    const trigger = p.locator('.pr-more button[aria-haspopup="menu"]:has-text("Hand off")').last();
     await trigger.click();
     await p.locator('.fl-menu [role^="menuitem"]').first().waitFor();
     check(await p.locator('.fl-menu[role="menu"]').isVisible(), 'Hand off opens a menu');
@@ -563,23 +590,22 @@ async function shoot() {
     await p.locator('.fl-menu').waitFor({ state: 'detached', timeout: 1000 }).catch(() => {});
     check((await p.locator('.fl-menu').count()) === 0 && (await trigger.evaluate((el) => el === document.activeElement)), 'Escape closes the menu and focus returns');
 
-    await p.click('.mgr-waiting');
-    check((await p.locator('.inbox').count()) === 1, 'the decisions pill opens the Inbox');
-    // In the Inbox its digits pick answers and Esc says no: the Board tab goes back to the board.
-    await p.getByRole('tab', { name: /Board/ }).click();
-    await p.locator('[data-nav="chat-c1"]').focus();
+    await p.getByRole('button', { name: 'Answer them' }).click();
+    check((await p.locator('.inbox').count()) === 1, 'Answer them opens Needs you');
+    await p.getByRole('button', { name: 'Back' }).click();
+    await row('chat-c1').focus();
     await p.keyboard.press('j');
-    check(await p.evaluate(() => document.activeElement?.getAttribute('data-nav') === 'chat-x1'), 'j moves to the next card');
-    await p.keyboard.press('3');
-    check(await p.locator('svg.map').isVisible(), '3 shows the map');
-    await p.keyboard.press('2');
-    check(await p.locator('.chat-table').isVisible(), '2 shows the list');
-    await p.click('th.c-files .th-btn');
-    check((await p.locator('.chat-table tbody tr').first().getAttribute('data-nav')) === 'chat-c2', 'the list sorts by files');
+    check(await p.evaluate(() => document.activeElement?.getAttribute('data-nav') === 'chat-x1'), 'j moves to the next row');
     await p.keyboard.press('/');
     await p.keyboard.type('gemini');
-    check((await p.locator('.chat-table tbody tr').count()) === 4, 'search filters by agent');
+    check((await p.locator('.pr[data-nav]').count()) === 4, 'search filters by agent');
     await p.close();
+    for (const [name, type] of [['Agents', 'openAgents']]) {
+      const q = await open('surface=tasks', 1440, 900);
+      await q.locator('.page-nav').getByRole('button', { name }).click();
+      check((await posted(q)).some((m) => m.type === type), `${name} in the header opens it`);
+      await q.close();
+    }
   }
   {
     const p = await open(`surface=chat&side=1&select=${ids.side}`, 400, 900);
@@ -1168,19 +1194,18 @@ async function shoot() {
   }
   {
     // A new task takes each agent's model and effort and an approval level.
-    const p = await open('surface=tasks&view=board', 1440, 900);
-    check(await p.locator('[data-nav="chat-c6"] .auto-badge').isVisible(), 'a Full auto task shows its badge');
-    await p.click('.approval-seg [data-level="edits"]');
-    await p.click('.task-options button[aria-label^="Claude Model"]');
+    const p = await open('surface=tasks', 1440, 900);
+    check((await p.locator('[data-nav="chat-c6"] .pr-sign').count()) >= 1, 'a Full auto task is marked');
+    await p.getByRole('button', { name: 'New task' }).click();
+    await p.click('.pick-level');
+    await p.locator('.fl-menu [data-value="edits"]').click();
+    await p.click('.new-task button[aria-label^="Claude Model"]');
     await p.click('.fl-menu [role="menuitemradio"][data-value="small"]');
     await p.fill('.new-task textarea', 'Tidy the README');
     await p.press('.new-task textarea', 'Enter');
     const task = (await posted(p)).find((m) => m.type === 'createTask');
     check(task?.approval === 'edits' && task.choices?.claude?.model === 'small', 'a new task carries its model and approval level');
     await p.close();
-    const map = await open('surface=tasks&view=map', 1440, 900);
-    check(await map.locator('[data-nav="chat-c6"] .node-auto').count() === 1, 'the map marks a Full auto chat');
-    await map.close();
   }
 
   {
@@ -1422,53 +1447,32 @@ async function shoot() {
     }
   }
   {
-    // Board polish: one tidy action row (the primary action, connections on hover or focus, ⋯ for the rest);
-    // other chats by their topic, never "Claude 1"; calm cards (12px rhythm, one meta line, titles at most two lines).
-    const p = await open('surface=tasks&theme=dark-2026&view=board', 1440, 900);
-    const rows = await p.evaluate(() =>
-      [...document.querySelectorAll('.task-card .card-actions')].map((a) => {
-        const mids = [...a.querySelectorAll('button')].filter((b) => b.offsetWidth).map((b) => b.getBoundingClientRect()).map((r) => r.top + r.height / 2);
-        return { spread: Math.max(...mids) - Math.min(...mids), h: a.getBoundingClientRect().height };
-      }),
-    );
-    check(rows.length > 0 && rows.every((r) => r.spread <= 4 && r.h <= 30), `every card's actions are one row [${rows.map((r) => Math.round(r.h)).join(', ')}]`);
-    const card = p.locator('[data-nav="chat-g1"]');
-    // After the .15s fade.
-    const shown = async () => (await p.waitForTimeout(250), card.locator('.card-connect').evaluate((el) => window.getComputedStyle(el).opacity));
+    // A row's actions wait out of sight and show on hover and keyboard focus; the menu holds the rest; other chats go by
+    // their topic, never "Claude 1".
+    const p = await open('surface=tasks&theme=dark-2026', 1440, 900);
+    const row = p.locator('[data-nav="chat-g1"]');
+    const shown = async () => (await p.waitForTimeout(100), row.locator('.pr-acts').evaluate((el) => window.getComputedStyle(el).opacity));
     await p.mouse.move(0, 0);
-    check((await shown()) === '0', 'Hand off, Ask and Pipe to wait out of sight');
-    await card.hover();
+    check((await shown()) === '0', "a row's actions wait out of sight");
+    await row.hover();
     check((await shown()) === '1', 'they show on hover');
     await p.mouse.move(0, 0);
-    await card.focus();
-    check((await shown()) === '1', 'and when the card has keyboard focus');
-    await card.locator('.card-more').click();
+    await row.focus();
+    check((await shown()) === '1', 'and when the row has keyboard focus');
+    await row.locator('button[aria-haspopup="menu"]').last().click();
     await p.locator('.fl-menu [role^="menuitem"]').first().waitFor();
     const items = await p.locator('.fl-menu[role="menu"] [role^="menuitem"]').allInnerTexts();
     check(['Open chat', 'View changes', 'Ask another agent…'].every((t) => items.some((i) => i.includes(t))) && items.some((i) => i.includes('Claude')) && items.some((i) => i.includes('Rename')), `⋯ holds Open, View changes, Hand off, Ask, Pipe to and the rest [${items.join(' | ')}]`);
     check((await p.locator('.fl-menu .fl-menu__title:text-is("Hand off to")').count()) === 1 && (await p.locator('.fl-menu .fl-menu__title:has-text("Pipe each reply to")').count()) === 1, '⋯ lists Hand off to and Pipe to');
     await p.keyboard.press('Escape');
-    const calm = await p.evaluate(() => {
-      const c = document.querySelector('.task-card');
-      const cs = window.getComputedStyle(c);
-      const metas = [...document.querySelectorAll('.task-card .card-meta')].map((m) => m.getBoundingClientRect().height / parseFloat(window.getComputedStyle(m).lineHeight));
-      const titles = [...document.querySelectorAll('.task-card .card-title')].map((t) => t.getBoundingClientRect().height / parseFloat(window.getComputedStyle(t).lineHeight));
-      return { pad: cs.paddingTop, side: cs.paddingLeft, gap: cs.rowGap, metas, titles };
-    });
-    check(calm.pad === '16px' && calm.side === '16px' && calm.gap === '8px', `cards keep the 8-point rhythm: 16 around, 8 between [${calm.pad} ${calm.side} ${calm.gap}]`);
-    check(calm.metas.length > 0 && calm.metas.every((n) => n <= 1.05), `files, turns and age are one muted line [${calm.metas.map((n) => n.toFixed(2))}]`);
-    check(calm.titles.every((n) => n <= 2.05), `titles take at most two lines [${calm.titles.map((n) => n.toFixed(2))}]`);
+    const heights = await p.locator('.pr[data-nav]').evaluateAll((rs) => rs.map((r) => Math.round(r.getBoundingClientRect().height)));
+    check(heights.length > 0 && heights.every((h) => h === 48), `every row is 48 high [${heights}]`);
+    const labels = await p.evaluate(() => document.querySelector('.page').innerText.match(/\b(Claude|Codex|Gemini|Demo) \d+\b/g) ?? []);
+    check(labels.length === 0, `All tasks names chats by topic, never by label [${labels.slice(0, 5)}]`);
     await p.close();
-    for (const view of ['board', 'list', 'map']) {
-      const q = await open(`surface=tasks&theme=dark-2026&view=${view}`, 1440, 900);
-      if (view === 'map') await q.hover('[data-nav="chat-c1"]');
-      const labels = await q.evaluate(() => document.querySelector('.manager').innerText.match(/\b(Claude|Codex|Gemini|Demo) \d+\b/g) ?? []);
-      check(labels.length === 0, `the ${view} names chats by topic, never by label [${labels.slice(0, 5)}]`);
-      await q.close();
-    }
   }
   {
-    // Nothing spills out of a card, list row or map node, at any card width: pills shrink, wrap or cut with an ellipsis.
+    // Nothing spills out of a row or a running agent's tile at any width: text cuts with an ellipsis or wraps.
     // Measured with animations paused: a working status ring spins, and a rotated square's bounding box is up to
     // 41% wider than the square, which read as a 1-2px spill on some frames and not others.
     const spills = (p, container) =>
@@ -1490,29 +1494,11 @@ async function shoot() {
         freeze.remove();
         return out;
       }, container);
-    for (const width of [280, 360, 480]) {
-      const board = await open('surface=tasks&theme=dark-2026&view=board', 1440, 900);
-      await board.addStyleTag({ content: `.columns { grid-template-columns: repeat(var(--cols, 3), ${width}px) !important; }` });
-      const bad = await spills(board, '.task-card');
-      check(bad.length === 0, `board cards ${width}px wide: nothing spills out [${bad.slice(0, 4).join('; ')}]`);
-      await board.close();
-      // The list and the map at a viewport as narrow as the card.
-      for (const view of ['list', 'map']) {
-        const q = await open(`surface=tasks&theme=dark-2026&view=${view}`, width + 400, 900);
-        const sel = view === 'list' ? '.chat-table td' : '.map-node';
-        const out = view === 'list' ? await spills(q, sel) : await q.evaluate(() => {
-          const out = [];
-          for (const node of document.querySelectorAll('.map-node')) {
-            const box = node.querySelector('.box')?.getBoundingClientRect();
-            if (!box) continue;
-            for (const t of node.querySelectorAll('text')) {
-              const e = t.getBoundingClientRect();
-              if (e.width && (e.left < box.left - 0.5 || e.right > box.right + 0.5)) out.push(`${t.textContent} by ${Math.round(Math.max(box.left - e.left, e.right - box.right))}px`);
-            }
-          }
-          return out;
-        });
-        check(out.length === 0, `${view} at ${width + 400}px: nothing spills out of its ${view === 'list' ? 'cells' : 'nodes'} [${out.slice(0, 4).join('; ')}]`);
+    for (const width of [320, 400, 640, 1000]) {
+      for (const [page, sel] of [['tasks', '.pr'], ['command', 'article.pr, .tile']]) {
+        const q = await open(`surface=${page}&theme=dark-2026`, width, 900);
+        const out = await spills(q, sel);
+        check(out.length === 0, `${page} at ${width}px: nothing spills out [${out.slice(0, 4).join('; ')}]`);
         await q.close();
       }
     }
@@ -1542,18 +1528,20 @@ async function shoot() {
     check((await p.locator('.answered:has-text("Always allowed: https://www.irctc.co.in")').count()) === 1, 'a request a rule answered says so');
     await p.close();
 
-    const m = await open('surface=permissions', 1200, 820);
-    check((await m.locator('.perms-group h2').allInnerTexts()).map((t) => t.replace(/\s*\d+$/, '')).join(',') === 'Websites,Folders,Commands,Agent tools,Mac & Windows control', 'Manage Permissions groups websites, folders, commands, agent tools and Mac & Windows control');
-    check((await m.locator('.perms tbody tr').count()) === 8, 'every remembered rule is listed');
-    check((await m.locator('.perms tbody tr').first().innerText()).includes('https://www.irctc.co.in') && (await m.locator('.perms tbody tr').first().innerText()).includes('Claude'), 'a rule shows where and which agent asked');
-    const wide = await m.evaluate(() => document.querySelector('.perms table').getBoundingClientRect().width / window.innerWidth);
-    check(wide > 0.8, `the list uses the page's width inside its margins (${Math.round(wide * 100)}%)`);
+    const m = await open('surface=accounts&section=rules', 1200, 820);
+    const grants = m.locator('.set-column [data-grant]');
+    await grants.first().waitFor();
+    const heads = (await m.locator('.set-column h2').allInnerTexts()).map((t) => t.trim());
+    check(['Websites', 'Folders', 'Commands', 'Agent tools'].every((h) => heads.includes(h)), `Rules groups what may run without asking [${heads}]`);
+    check((await grants.count()) === 8, 'every remembered rule is listed');
+    const site1 = m.locator('[data-grant="site https://www.irctc.co.in"]');
+    check((await site1.innerText()).includes('https://www.irctc.co.in') && (await site1.innerText()).includes('Claude'), 'a rule shows where and which agent asked');
     await save(m, 'permissions-manage');
-    await m.locator('.perms tbody tr').first().locator('button:has-text("Revoke")').click();
-    check((await posted(m)).some((x) => x.type === 'revokePermission' && x.id === 'site https://www.irctc.co.in'), 'Revoke sends that rule');
-    await m.waitForFunction(() => document.querySelectorAll('.perms tbody tr').length === 7);
-    await m.locator('button:has-text("Revoke all")').click();
-    check((await posted(m)).some((x) => x.type === 'revokeAllPermissions'), 'Revoke all asks the host');
+    await site1.getByRole('button').click();
+    check((await posted(m)).some((x) => x.type === 'revokePermission' && x.id === 'site https://www.irctc.co.in'), 'Remove sends that rule');
+    await m.waitForFunction(() => document.querySelectorAll('.set-column [data-grant]').length === 7);
+    await m.locator('button:has-text("Remove everything always allowed")').click();
+    check((await posted(m)).some((x) => x.type === 'revokeAllPermissions'), 'Remove everything asks the host');
     await m.close();
   }
   {
@@ -1651,17 +1639,17 @@ async function imagesChecks({ open, check, posted }) {
   };
 
   for (const width of [1200, 640]) {
-    // The Agent Manager's Images tab: the gallery with the whole width.
+    // The Images page: the gallery with the whole width, under the task each image came from.
     const p = await open('surface=tasks&theme=dark-2026&view=images&fixture=images', width, 900);
     await p.waitForSelector('.gallery-card');
     await settle(p);
-    const tabs = await p.locator('.gallery-tabs button.tab').allInnerTexts();
-    check(tabs.length === chats.length + 1 && tabs[0].replace(/\s+/g, ' ').trim() === `All ${all.length}`, `${width}: All first with every image counted (${tabs[0]?.replace(/\s+/g, ' ')})`);
-    check(
-      chats.every((c, n) => tabs[n + 1].includes(c.title) && tabs[n + 1].trim().endsWith(String(c.count))),
-      `${width}: a tab per chat with images, newest first, with its topic and count`,
-    );
-    check((await p.locator('.gallery-tabs button.tab .fl-mark[data-agent="codex"]').count()) === 1, `${width}: each chat tab has its agent's glyph`);
+    const heads = await p.locator('.page-group h2').allInnerTexts();
+    check(heads.join('|') === chats.map((c) => c.title).join('|'), `${width}: a group per task with images, the newest first`);
+    await p.click('.gallery-filter');
+    await p.locator('.fl-menu [role^="menuitem"]').first().waitFor();
+    const picks = await p.locator('.fl-menu [role^="menuitem"]').allInnerTexts();
+    check(picks[0].replace(/\s+/g, ' ').trim() === `Every task ${all.length}` && chats.every((c) => picks.some((t) => t.includes(c.title) && t.trim().endsWith(String(c.count)))), `${width}: the filter lists every task with its count`);
+    await p.keyboard.press('Escape');
     const cards = await p.locator('.gallery-card').count();
     const asked = await thumbs(p);
     check(cards === all.length && asked > 0 && asked < cards / 2, `${width}: only cards near the screen ask for thumbnails (${asked} of ${cards})`);
@@ -1669,54 +1657,54 @@ async function imagesChecks({ open, check, posted }) {
     check(natural.length > 0 && natural.every((n) => n <= 320), `${width}: thumbnails come at most 320px (${Math.max(...natural)}px largest)`);
     const layout = await p.evaluate(() => {
       const grid = document.querySelector('.gallery-grid').getBoundingClientRect();
-      const items = [...document.querySelectorAll('.gallery-item')].slice(0, 12).map((e) => e.getBoundingClientRect());
+      const items = [...document.querySelectorAll('.gallery-item')].slice(0, 40).map((e) => e.getBoundingClientRect());
       const cols = new Set(items.map((r) => Math.round(r.left))).size;
       const right = Math.max(...items.map((r) => r.right));
       return { cols, slack: Math.round(grid.right - right), page: document.scrollingElement.scrollWidth - window.innerWidth };
     });
-    check(layout.cols >= (width === 1200 ? 6 : 3) && layout.slack <= 2 && layout.page <= 0, `${width}: the grid fills the width (${layout.cols} columns, ${layout.slack}px left over, no sideways scroll)`);
+    check(layout.cols >= (width === 1200 ? 4 : 2) && layout.slack <= 10 && layout.page <= 0, `${width}: the grid fills the width (${layout.cols} columns, ${layout.slack}px left over, no sideways scroll)`);
     const spill = await p.evaluate(() =>
       [...document.querySelectorAll('.gallery-card')].slice(0, 40).flatMap((c) => {
         const box = c.getBoundingClientRect();
-        return [...c.querySelectorAll('.gallery-title, .gallery-meta, .gallery-chat')].filter((el) => el.getBoundingClientRect().right > box.right + 0.5).map((el) => el.textContent);
+        return [...c.querySelectorAll('.gallery-title, .gallery-time')].filter((el) => el.getBoundingClientRect().right > box.right + 0.5).map((el) => el.textContent);
       }),
     );
-    check(spill.length === 0, `${width}: titles and meta stay inside their cards [${spill.slice(0, 3).join('; ')}]`);
+    check(spill.length === 0, `${width}: titles and times stay inside their cards [${spill.slice(0, 3).join('; ')}]`);
     const firstTitle = await p.locator('.gallery-card .gallery-title').first().innerText();
     check(firstTitle === all[0].title, `${width}: newest first (${firstTitle})`);
     if (width === 1200) await shotTo(p, 'images-all');
     else await shotTo(p, 'images-all-640');
 
     // Scrolling down asks for more.
-    await p.evaluate(() => document.querySelector('.manager').scrollTo(0, 2400));
+    await p.evaluate(() => document.querySelector('.page-body').scrollTo(0, 2400));
     await p.waitForTimeout(300);
     check((await thumbs(p)) > asked, `${width}: scrolling down loads the next thumbnails (${await thumbs(p)})`);
-    await p.evaluate(() => document.querySelector('.manager').scrollTo(0, 0));
+    await p.evaluate(() => document.querySelector('.page-body').scrollTo(0, 0));
 
     if (width === 1200) {
       // Filters and search.
-      await p.click('button.filter-chip:has-text("Screenshot")');
-      const metas = await p.locator('.gallery-card .gallery-meta').allInnerTexts();
-      check(metas.length === all.filter((i) => i.source === 'screenshot').length && metas.every((m) => m.startsWith('Screenshot')), `the Screenshot chip shows screenshots only (${metas.length})`);
-      await p.click('button.filter-chip:has-text("Created by tool")');
-      check((await p.locator('.gallery-card').count()) === all.filter((i) => i.source === 'screenshot' || i.source === 'created').length, 'two chips show both sources');
-      await p.click('button.filter-chip[aria-pressed="true"] >> nth=0');
-      await p.click('button.filter-chip[aria-pressed="true"]');
-      await p.fill('.mgr-head .search input', 'modes menu');
+      const pick = async (name) => (await p.click('.gallery-filter'), await p.locator('.fl-menu [role^="menuitem"]', { hasText: name }).click(), await p.keyboard.press('Escape'));
+      await pick('Screenshot');
+      check((await p.locator('.gallery-card').count()) === all.filter((i) => i.source === 'screenshot').length, 'Screenshot shows screenshots only');
+      await pick('Created by tool');
+      check((await p.locator('.gallery-card').count()) === all.filter((i) => i.source === 'screenshot' || i.source === 'created').length, 'two kinds show both');
+      await pick('Screenshot');
+      await pick('Created by tool');
+      await p.getByRole('button', { name: 'Search images' }).click();
+      await p.fill('.page-find input', 'modes menu');
       const found = await p.locator('.gallery-card .gallery-title').allInnerTexts();
       const expected = filterGallery(all, chats, { sources: [], query: 'modes menu' }).map((i) => i.title);
-      check(found.length > 0 && found.join('|') === expected.join('|'), `search narrows the grid by title, file name and chat (${found.length}: ${found.slice(0, 3).join(', ')})`);
-      await p.fill('.mgr-head .search input', 'zzz-nothing');
-      check((await p.locator('.gallery-empty').innerText()).includes('No image matches'), 'a search with no match says so');
-      await p.fill('.mgr-head .search input', '');
+      check(found.length > 0 && [...found].sort().join('|') === [...expected].sort().join('|'), `search narrows the grid by title, file name and chat (${found.length}: ${found.slice(0, 3).join(', ')})`);
+      await p.fill('.page-find input', 'zzz-nothing');
+      check((await p.locator('.page-empty').innerText()).includes('No image matches'), 'a search with no match says so');
 
       // Name-only cards: an SVG, a file outside the allowed folders.
-      await p.fill('.mgr-head .search input', 'agents.svg');
+      await p.fill('.page-find input', 'agents.svg');
       check((await p.locator('.gallery-thumb[data-state="name"] .gallery-ext').innerText()) === 'SVG', 'an SVG shows as its name only');
-      await p.fill('.mgr-head .search input', 'outside secret');
+      await p.fill('.page-find input', 'outside secret');
       await p.waitForSelector('.gallery-thumb[data-state="name"]');
       check((await p.locator('.gallery-thumb img').count()) === 0, 'a file outside the allowed folders shows no picture');
-      await p.fill('.mgr-head .search input', '');
+      await p.fill('.page-find input', '');
 
     }
     await p.close();
@@ -1731,10 +1719,9 @@ async function imagesChecks({ open, check, posted }) {
       (f) => window.postMessage({ type: 'action', action: { t: 'items', chatId: 'chat-measure', at: Date.now(), items: [{ kind: 'tool', id: 'live-1', title: 'Read live.png', toolKind: 'read', status: 'completed', locations: [f.replace('tabs-close', 'images-all')], startedAt: Date.now() }] } }, '*'),
       file,
     );
-    await p.waitForFunction((n) => document.querySelector('.gallery-tabs button.tab .tab-count')?.textContent === String(n), all.length + 1);
+    await p.waitForFunction((n) => document.querySelectorAll('.gallery-card').length === n, all.length + 1);
     check((await p.locator('.gallery-card .gallery-title').first().innerText()) === 'Images all', 'a newly read image appears first, live');
-    check((await p.locator('.gallery-tabs button.tab:has-text("Annotate the reference") .tab-count').innerText()) === String(chats.find((c) => c.id === 'chat-measure').count + 1), 'its chat’s count goes up');
-    check((await p.locator('.gallery-tabs button.tab').nth(1).innerText()).includes('Annotate the reference'), 'its chat’s tab moves to the front');
+    check((await p.locator('.page-group h2').first().innerText()).includes('Annotate the reference'), 'its task moves to the front');
     await p.close();
   }
 
@@ -1744,8 +1731,7 @@ async function imagesChecks({ open, check, posted }) {
     await p.waitForSelector('.gallery-card');
     await settle(p);
     const mine = all.filter((i) => i.chatId === 'chat-review');
-    check((await p.locator('.gallery-card').count()) === mine.length, `${width}: a chat’s tab shows its images only (${mine.length})`);
-    check((await p.locator('.gallery-card .gallery-chat').count()) === 0, `${width}: inside a chat's tab the cards don't repeat the chat`);
+    check((await p.locator('.gallery-card').count()) === mine.length, `${width}: picking a task shows its images only (${mine.length})`);
     await shotTo(p, width === 1200 ? 'images-tab' : 'images-tab-640');
 
     await p.locator('.gallery-card').nth(1).click();
@@ -1794,16 +1780,12 @@ async function imagesChecks({ open, check, posted }) {
     const MB = 1024 * 1024;
     const pinnedKeys = all.slice(1, 3).map((i) => i.key);
     await store({ used: 212 * MB, cap: 1024 * MB, pinned: pinnedKeys, hidden: [] });
-    await p.waitForSelector('.gallery-used');
-    check((await p.locator('.gallery-used-text').innerText()) === '212 MB of 1 GB', `${width}: the bar shows the space the copies use`);
+    await p.click('.gallery-filter');
+    check((await p.locator('.gallery-used').innerText()).includes('212 MB of 1 GB used'), `${width}: the filter menu shows the space the copies use`);
     check((await p.locator('.gallery-used .fl-progress').getAttribute('aria-valuenow')) === String(212 * MB), `${width}: with a meter`);
+    await p.keyboard.press('Escape');
     check((await p.locator('.gallery-pin[aria-pressed="true"]').count()) === 2, `${width}: pinned images show a pressed star`);
-    const bar = await p.evaluate(() => {
-      const b = document.querySelector('.gallery-bar').getBoundingClientRect();
-      const s = document.querySelector('.gallery-store').getBoundingClientRect();
-      return { inside: s.right <= b.right + 0.5 && s.left >= b.left - 0.5, page: document.scrollingElement.scrollWidth - window.innerWidth };
-    });
-    check(bar.inside && bar.page <= 0, `${width}: the store group stays in the bar, no sideways scroll`);
+    check(await p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth), `${width}: no sideways scroll`);
     await settle(p);
     await p.locator('.gallery-item').nth(4).hover();
     if (width === 1200) await shotTo(p, 'images-store');
@@ -1815,13 +1797,13 @@ async function imagesChecks({ open, check, posted }) {
       await p.locator('.gallery-item').nth(1).locator('.gallery-pin').click();
       check((await posted(p)).some((m) => m.type === 'imagePin' && m.key === all[1].key && m.pinned === false), 'a pressed star unpins');
 
-      // Done looking on All: every unpinned image; the host answers with them hidden.
-      await p.click('button:has-text("Done looking")');
-      check(JSON.stringify((await posted(p)).filter((m) => m.type === 'imagesDone').at(-1)) === JSON.stringify({ type: 'imagesDone' }), 'Done looking on All covers every chat');
+      // Done looking on every task: every unpinned image; the host answers with them hidden.
+      await p.click('.gallery-filter');
+      await p.getByRole('menuitem', { name: /Done looking/ }).click();
+      check(JSON.stringify((await posted(p)).filter((m) => m.type === 'imagesDone').at(-1)) === JSON.stringify({ type: 'imagesDone' }), 'Done looking on every task covers every chat');
       await store({ used: 9 * MB, cap: 1024 * MB, pinned: pinnedKeys, hidden: all.filter((i) => !pinnedKeys.includes(i.key)).map((i) => i.key) });
       await p.waitForFunction((n) => document.querySelectorAll('.gallery-card').length === n, pinnedKeys.length);
       check((await p.locator('.fl-toast').innerText()).includes(`Done looking at ${all.length - 2} images`), 'a toast says how many, with Undo');
-      check((await p.locator('.gallery-tabs button.tab').first().innerText()).replace(/\s+/g, ' ').trim() === 'All 2', 'only the pinned images are left');
       await shotTo(p, 'images-done-toast');
       await p.keyboard.press('Meta+z');
       check((await posted(p)).some((m) => m.type === 'imagesUndo') && (await p.locator('.fl-toast').count()) === 0, '⌘Z while the toast shows undoes');
@@ -1830,7 +1812,8 @@ async function imagesChecks({ open, check, posted }) {
       await p.waitForFunction((n) => document.querySelectorAll('.gallery-card').length === n, all.length);
 
       // One chat's tab, by keyboard; the toast runs out and commits.
-      await p.click('.gallery-tabs button.tab:has-text("Compare the composer")');
+      await p.click('.gallery-filter');
+      await p.locator('.fl-menu [role^="menuitem"]', { hasText: 'Compare the composer' }).click();
       await p.keyboard.press('Meta+Shift+Backspace');
       check(JSON.stringify((await posted(p)).filter((m) => m.type === 'imagesDone').at(-1)) === JSON.stringify({ type: 'imagesDone', chatId: 'chat-review' }), '⇧⌘⌫ is Done looking for the open chat');
       await p.waitForFunction(() => window.__posted.some((m) => m.type === 'imagesCommit'), null, { timeout: 12_000 });
@@ -1860,7 +1843,8 @@ async function imagesChecks({ open, check, posted }) {
     await p.waitForSelector('.gallery-card');
     const cols = await p.evaluate(() => new Set([...document.querySelectorAll('.gallery-item')].slice(0, 6).map((e) => Math.round(e.getBoundingClientRect().left))).size);
     check(cols === 1 || cols === 2, `the side view fits ${cols} column(s) at 300px`);
-    await p.fill('.gallery-search input', 'pair');
+    await p.getByRole('button', { name: 'Search images' }).click();
+    await p.fill('.page-find input', 'pair');
     check((await p.locator('.gallery-card').count()) === all.filter((i) => /pair/i.test(i.title) || /pair/i.test(i.path ?? '')).length, 'the side view searches by name');
     check(await p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth), 'no sideways scroll at 300px');
     await p.close();
@@ -1894,7 +1878,9 @@ async function labelChecks({ open, check }) {
   // The fixtures keep numbered labels, as an older version saved them: none may reach the screen.
   const chats = fixture().state.chats.map((c) => c.id);
   const pages = [
-    ...['board', 'list', 'map', 'inbox'].map((v) => `surface=tasks&theme=dark-2026&view=${v}`),
+    'surface=tasks&theme=dark-2026',
+    'surface=tasks&theme=dark-2026&view=inbox',
+    'surface=command&theme=dark-2026',
     'surface=tasks&theme=dark-2026&view=images&fixture=images',
     'surface=tasks&theme=dark-2026&view=inbox&fixture=inbox',
     'surface=chat&theme=dark-2026&side=1&list=1&fixture=inbox',
@@ -2067,25 +2053,24 @@ async function subagentDetailChecks({ open, check, posted }) {
   fs.mkdirSync(out, { recursive: true });
   for (const [state, title] of [['working', 'Fix token waste findings'], ['done', 'Audit the token waste']]) {
     for (const [width, height] of [[870, 900], [1440, 900]]) {
-      const p = await open('surface=tasks&theme=dark-2026&view=map', width, height, 2);
+      const p = await open('surface=tasks&theme=dark-2026&empty=1', width, height, 2);
       await p.evaluate((s) => window.postMessage({ type: 'claudeSessions', sessions: [s] }, '*'), fx.session);
-      // The outside session's lane is the last: its fold of done agents.
-      // The map is a tree now: a done agent shows without unfolding (a fold, where one is drawn, is opened).
-      if (state === 'done' && (await p.locator('.map-fold').count())) await p.locator('.map-fold').last().click();
-      const node = p.locator(`.map-sub[aria-label="Subagent: ${title}"]`);
-      await node.waitFor();
+      const session = p.locator('.pr', { hasText: fx.session.title }).first();
+      await session.hover();
+      await session.locator('.pr-chevron').click();
+      if (state === 'done') await p.locator('.helpers .fl-row', { hasText: /done subagent/ }).click();
+      const node = p.locator('.helpers .fl-row', { hasText: title }).first();
       await node.click();
-      await p.locator('.map-detail').waitFor();
+      await p.locator('.sub-detail').waitFor();
       await p.waitForFunction(() => window.__posted.some((m) => m.type === 'watchSubagent' && m.id), null, { timeout: 2000 }).catch(() => {});
       const asked =(await posted(p)).find((m) => m.type === 'watchSubagent' && m.id);
       if (after) check(asked?.sessionId === fx.session.id && !!fx.details[asked.id], `${state} at ${width}: opening it follows its transcript [${JSON.stringify(asked ?? (await posted(p)))}]`);
       const detail = fx.details[asked?.id ?? fx.session.subagents.find((s) => s.title === title).id];
       await p.evaluate((d) => window.postMessage({ type: 'subagentDetail', detail: d }, '*'), detail);
-      // Scrolled to the very bottom (Playwright brought the node into view), the sticky panel rides up with its column.
-      await p.evaluate(() => document.querySelector('.map-detail').scrollIntoView({ block: 'nearest' }));
+      await p.evaluate(() => document.querySelector('.sub-detail').scrollIntoView({ block: 'nearest' }));
       await p.waitForTimeout(400);
       if (after) {
-        const r = await p.locator('.map-detail').evaluate((el) => {
+        const r = await p.locator('.sub-detail').evaluate((el) => {
           const tl = el.querySelector('.sd-timeline');
           return {
             brief: el.querySelector('.sd-brief')?.textContent ?? '',
@@ -2114,14 +2099,14 @@ async function subagentDetailChecks({ open, check, posted }) {
             [detail, last],
           );
           await p.waitForTimeout(200);
-          const live = await p.locator('.map-detail').evaluate((el) => ({ note: [...el.querySelectorAll('.sd-note')].map((n) => n.textContent).at(-1), steps: el.querySelectorAll('.sd-timeline .tl-step').length }));
+          const live = await p.locator('.sub-detail').evaluate((el) => ({ note: [...el.querySelectorAll('.sd-note')].map((n) => n.textContent).at(-1), steps: el.querySelectorAll('.sd-timeline .tl-step').length }));
           check(!!live.note?.includes('All green') && live.steps === r.steps, `${state}: a live update adds to the timeline in place [${JSON.stringify(live)}]`);
         }
       }
       await p.screenshot({ path: path.join(out, `subagent-${state}-${width}-${opts['shot-tag']}.png`), animations: 'disabled', caret: 'hide' });
-      await p.keyboard.press('Escape');
+      await node.click();
       await p.waitForFunction(() => window.__posted.some((m) => m.type === 'watchSubagent' && !m.id), null, { timeout: 2000 }).catch(() => {});
-      if (after) check((await posted(p)).some((m) => m.type === 'watchSubagent' && !m.id) && !(await p.locator('.map-detail').count()), `${state} at ${width}: Esc closes it and it stops following`);
+      if (after) check((await posted(p)).some((m) => m.type === 'watchSubagent' && !m.id) && !(await p.locator('.sub-detail').count()), `${state} at ${width}: its row closes it and it stops following`);
       await p.close();
     }
   }
@@ -2162,17 +2147,17 @@ function overflowFixture(now) {
 }
 
 /** Run in the page: what escapes its box inside each element `sel` matches, and whether the page scrolls sideways.
-    A box may scroll sideways only when that is its job (the map's canvas, code blocks, diffs, tables). */
+    A box may scroll sideways only when that is its job (code blocks, diffs, tables). */
 function overflowProbe(sel) {
   // Animations paused while measuring: a spinning status ring's box is up to 41% wider than the ring.
   const freeze = document.createElement('style');
   freeze.textContent = '*, *::before, *::after { animation-play-state: paused !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; animation-duration: 0s !important; }';
   document.head.appendChild(freeze);
-  const SCROLLERS = '.map-scroll, pre, .diff, table';
+  const SCROLLERS = 'pre, .diff, table';
   const vw = window.innerWidth;
   const name = (el) => el.tagName.toLowerCase() + [...el.classList].slice(0, 2).map((c) => `.${c}`).join('');
   const bad = [];
-  const mgr = document.querySelector('.manager');
+  const mgr = document.querySelector('.page-body');
   const page = document.scrollingElement.scrollWidth > vw || (!!mgr && mgr.scrollWidth > mgr.clientWidth + 1);
   for (const root of document.querySelectorAll(sel)) {
     for (const el of [root, ...root.querySelectorAll('*')]) {
@@ -2207,51 +2192,8 @@ function overflowProbe(sel) {
   return { page, bad: [...new Set(bad)] };
 }
 
-/** Run in the page: the open sheet stuck at the top and with the page scrolled to its end is inside the window,
-    its close button showing, and everything in it reachable (each region that scrolls shows its last line; nothing cut). */
-function sheetProbe() {
-  const d = document.querySelector('.map-detail');
-  const mgr = document.querySelector('.manager');
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const name = (el) => el.tagName.toLowerCase() + [...el.classList].slice(0, 2).map((c) => `.${c}`).join('');
-  const inside = (r, b) => r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1;
-  const win = { top: 0, left: 0, right: vw, bottom: vh };
-  const bad = [];
-  if (!d) return ['no sheet'];
-  for (const at of ['stuck', 'end']) {
-    if (at === 'stuck') mgr.scrollTop += d.getBoundingClientRect().top - 12;
-    else mgr.scrollTop = mgr.scrollHeight;
-    const r = d.getBoundingClientRect();
-    if (!inside(r, win)) bad.push(`${at}: sheet ${Math.round(r.top)}..${Math.round(r.bottom)} of ${vh}`);
-    const close = d.querySelector('[aria-label="Close"]')?.getBoundingClientRect();
-    if (!close || !inside(close, win) || !inside(close, r)) bad.push(`${at}: close button out of view`);
-  }
-  const box = d.getBoundingClientRect();
-  for (const el of [d, ...d.querySelectorAll('*')]) {
-    const cs = window.getComputedStyle(el);
-    if (cs.display === 'none' || el.closest('pre, .sd-brief:not([data-open])')) continue;
-    const over = el.scrollHeight - el.clientHeight;
-    if (over <= 2 || el.clientHeight === 0) continue;
-    if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') {
-      // A region that scrolls inside one that scrolls (the timeline in the one-column panel) is scrolled to first, and
-      // must then fit whole in it: else its end needs two scrolls at once.
-      const outer = [...d.querySelectorAll('*')].find((o) => o !== el && o.contains(el) && /auto|scroll/.test(window.getComputedStyle(o).overflowY) && o.scrollHeight > o.clientHeight + 2);
-      if (outer) outer.scrollTop += el.getBoundingClientRect().top - outer.getBoundingClientRect().top;
-      el.scrollTop = el.scrollHeight;
-      const r = el.getBoundingClientRect();
-      if (!inside(r, outer?.getBoundingClientRect() ?? box) || !inside(r, box) || !inside(r, win)) bad.push(`${name(el)} (scrolls) not inside ${outer ? name(outer) : 'the sheet'}: ${Math.round(r.top)}..${Math.round(r.bottom)}`);
-      const last = el.lastElementChild?.getBoundingClientRect();
-      if (last && last.height && last.bottom > r.bottom + 2) bad.push(`${name(el)}: its end can't be scrolled to`);
-    } else if ((cs.overflowY === 'hidden' || cs.overflowY === 'clip') && cs.webkitLineClamp === 'none' && cs.textOverflow !== 'ellipsis') {
-      bad.push(`${name(el)} cut ${over}px at the bottom`);
-    }
-  }
-  return bad;
-}
-
-/** Every way to open an agent's details in the Agent Manager, with very long content, at each width and height, in
-    Dark and Light 2026: nothing wider than its box, no sideways page, a sheet that is all in reach. */
+/** The rows, the running agents' tiles and every kind of subagent's details, with very long content, at each width and height, in
+    Dark and Light 2026: nothing wider than its box, no sideways page. */
 async function managerOverflowChecks({ open, check }) {
   const out = path.join(os.homedir(), 'code/FriedLiver-Code-design/review/manager-overflow');
   fs.mkdirSync(out, { recursive: true });
@@ -2265,45 +2207,32 @@ async function managerOverflowChecks({ open, check }) {
       for (const height of [600, 800]) {
         const at = `${width}×${height} ${theme}`;
         const shot = height === 600 && [480, 900, 1440].includes(width);
-        for (const view of ['board', 'list']) {
-          const p = await open(`surface=tasks&theme=${theme}&view=${view}&fixture=overflow`, width, height);
+        for (const page of ['tasks', 'command']) {
+          const p = await open(`surface=${page}&theme=${theme}&fixture=overflow`, width, height);
           await p.waitForTimeout(150);
-          verdict(`${view} ${at}`, await p.evaluate(overflowProbe, '.manager'));
-          if (shot && theme === 'dark-2026') {
-            // On a card with a shared file: its pill is the one that ran off the card.
-            await p.evaluate(() => document.querySelector('.badge.conflict')?.scrollIntoView({ block: 'center' }));
-            await shoot(p, `${view}-${width}-${theme}`);
-          }
+          verdict(`${page} ${at}`, await p.evaluate(overflowProbe, '.page'));
+          if (shot && theme === 'dark-2026') await shoot(p, `${page}-${width}-${theme}`);
           await p.close();
         }
-        const p = await open(`surface=tasks&theme=${theme}&view=map&fixture=overflow`, width, height, shot ? 2 : 1);
-        await p.waitForSelector('.map-sub');
-        verdict(`map ${at}`, await p.evaluate(overflowProbe, '.manager'));
-        // A chat's hover card.
-        await p.locator('.map-node[data-nav="chat-pay"]').hover();
-        await p.waitForSelector('.map-tip');
-        verdict(`a chat's hover card, ${at}`, await p.evaluate(overflowProbe, '.map-tip'));
-        await p.mouse.move(0, 0);
-        const sheets = [
-          ['chat-subagent', p.locator('.map-sub[aria-label^="Subagent: Security review"]')],
-          ['outside-working', p.locator(`.map-sub[aria-label^="Subagent: ${working.title.slice(0, 20)}"]`)],
-          ['outside-done', p.locator(`.map-sub[aria-label^="Subagent: ${done.title.slice(0, 20)}"]`)],
-        ];
-        for (const [kind, node] of sheets) {
-          if (kind === 'outside-done' && (await p.locator('.map-fold').count())) await p.locator('.map-fold').last().click();
+        const p = await open(`surface=tasks&theme=${theme}&fixture=overflow`, width, height, shot ? 2 : 1);
+        const details = async (row) => {
+          await row.hover();
+          await row.locator('.pr-chevron').click();
+        };
+        await details(p.locator('.pr[data-nav="chat-pay"]'));
+        await details(p.locator('.pr', { hasText: fx.claude[0].title.slice(0, 20) }).first());
+        for (const more of await p.locator('.helpers .fl-row', { hasText: /done subagent/ }).all()) await more.click();
+        verdict(`rows' details, ${at}`, await p.evaluate(overflowProbe, '.page'));
+        for (const [kind, title] of [['chat-subagent', 'Security review'], ['outside-working', working.title.slice(0, 20)], ['outside-done', done.title.slice(0, 20)]]) {
+          const node = p.locator('.helpers .fl-row', { hasText: title }).first();
           await node.click();
-          await p.waitForSelector('.map-detail');
+          await p.waitForSelector('.sub-detail');
           if (kind !== 'chat-subagent') await p.waitForSelector('.sd-timeline .tl-step');
-          // The narrow sheet slides up: measured where it comes to rest.
-          await p.evaluate(() => Promise.all(document.querySelector('.map-detail').getAnimations().map((a) => a.finished)));
           await p.waitForTimeout(100);
-          verdict(`${kind} sheet ${at}`, await p.evaluate(overflowProbe, '.map-detail'));
-          const reach = await p.evaluate(sheetProbe);
-          check(!reach.length, `${kind} sheet ${at} is all in reach${reach.length ? `: ${reach.slice(0, 6).join('; ')}` : ''}`);
+          verdict(`${kind} detail ${at}`, await p.evaluate(overflowProbe, '.sub-detail'));
           if (shot) await shoot(p, `${kind}-${width}-${theme}`);
-          await p.keyboard.press('Escape');
-          await p.waitForSelector('.map-detail', { state: 'detached' });
-          await p.evaluate(() => (document.querySelector('.manager').scrollTop = 0));
+          await node.click();
+          await p.waitForSelector('.sub-detail', { state: 'detached' });
         }
         await p.close();
       }
@@ -2354,28 +2283,31 @@ async function gutterChecks({ open, check }) {
 
 // ---- The Decision Inbox ----
 
-/** The Command Center (docs/WORKFORCE.md), Dark and Light 2026, wide and narrow: screenshots command-{1280,640}-{dark,light}.png to --out. */
+/** The Agents page (docs/WORKFORCE.md), Dark and Light 2026, wide and narrow: screenshots command-{1280,640}-{dark,light}.png to --out. */
 async function commandChecks({ open, check, posted }) {
   const out = opts.out;
   fs.mkdirSync(out, { recursive: true });
   for (const [theme, tone] of [['dark-2026', 'dark'], ['light-2026', 'light']]) {
     for (const [width, height] of [[1280, 1000], [640, 1400]]) {
       const p = await open(`surface=command&theme=${theme}`, width, height, 2);
-      await p.waitForSelector('.cc-card');
+      await p.waitForSelector('.tile');
       await p.waitForTimeout(300);
-      check((await p.locator('article.cc-card[data-state]').count()) === 4, `${width} ${tone}: a card for each of the four named agents`);
+      check((await p.locator('article.pr[data-state]').count()) === 4, `${width} ${tone}: a row for each of the four named agents`);
       check((await p.locator('[aria-label="Pilot: Waiting for the screen"]').count()) === 1, `${width} ${tone}: Pilot waits for the screen`);
       check((await p.getByText('Waiting for the screen (Forge is using it)').count()) >= 1, `${width} ${tone}: and says Forge is using it`);
-      check((await p.getByText('Forge is using the screen').count()) === 1, `${width} ${tone}: the screen's holder on top`);
-      check((await p.locator('section[aria-label="Pending approval (1)"]').count()) === 1, `${width} ${tone}: Pending approval (1)`);
+      check((await p.getByText('Forge is using the screen').count()) === 1, `${width} ${tone}: the screen's holder over the agents`);
+      check((await p.locator('.tile').count()) === 3 && (await p.locator('.tile').first().getAttribute('data-status')) === 'needs-you', `${width} ${tone}: a tile for each running chat, the one that needs you first`);
+      check((await p.locator('.tile .apv').count()) === 1, `${width} ${tone}: and its request is answered there`);
       check(await p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth), `${width} ${tone}: no sideways scroll`);
       const file = path.join(out, `command-${width}-${tone}.png`);
       await p.screenshot({ path: file, fullPage: true, animations: 'disabled', caret: 'hide' });
       console.log(`  ${file}`);
       if (width === 1280 && tone === 'dark') {
+        await p.locator('[aria-label="Forge: Working"]').hover();
         await p.locator('[aria-label="Stop Forge"]').click();
+        await p.locator('[aria-label="Pilot: Waiting for the screen"]').hover();
         await p.locator('[aria-label="Pause Pilot"]').click();
-        await p.locator('input[aria-label="Command"]').fill('Scout, compare pdfkit with pdf-lib');
+        await p.locator('textarea[aria-label="Command"]').fill('Scout, compare pdfkit with pdf-lib');
         await p.keyboard.press('Enter');
         const sent = await posted(p);
         check(sent.some((m) => m.type === 'crewAct' && m.id === 'crew-forge' && m.act === 'stop'), 'Stop sends a stop for Forge only');
@@ -2405,11 +2337,10 @@ async function inboxChecks({ open, check }) {
 
   for (const [theme, tone] of [['dark-2026', 'dark'], ['light-2026', 'light']]) {
     for (const [width, height] of [[1200, 800], [640, 900]]) {
-      const p = await open(`surface=tasks&theme=${theme}&view=board&fixture=inbox`, width, height, 2);
-      const tab = p.locator('.views button.seg-item').nth(4);
-      check((await tab.innerText()).replace(/\s+/g, ' ').trim() === 'Inbox · 10', `${width} ${tone}: the view switch says Inbox · 10`);
-      await p.keyboard.press('5');
+      const p = await open(`surface=tasks&theme=${theme}&fixture=inbox`, width, height, 2);
+      await p.keyboard.press('2');
       await p.waitForSelector('.inbox-row');
+      check((await waitingText(p)) === '10 waiting', `${width} ${tone}: the header says 10 waiting`);
       await grace(p);
       check(await p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth), `${width} ${tone}: no sideways scroll`);
       await shot(p, `inbox-${width}-${tone}`);
@@ -2430,14 +2361,14 @@ async function inboxChecks({ open, check }) {
   }
 
   const p = await open('surface=tasks&theme=dark-2026&view=list&fixture=inbox', 1200, 800);
-  await p.keyboard.press('5');
+  await p.keyboard.press('2');
   await p.waitForSelector('.inbox-row');
   check(JSON.stringify(await p.evaluate(() => [...document.querySelectorAll('.inbox-row')].map((r) => r.dataset.id))) === JSON.stringify(order), 'careful, review, routine; the oldest first in each lane');
-  check(JSON.stringify(await p.locator('.inbox-lane').evaluateAll((l) => l.map((x) => x.dataset.tone))) === JSON.stringify(['careful', 'review', 'routine']), 'each lane is headed by its risk');
-  check((await p.locator(`.inbox-row[data-id="${ids.first}"] .fl-avatar[data-agent="claude"]`).count()) === 1 && (await p.locator('.inbox-row .inbox-kind').count()) === 10 && (await p.locator(`.inbox-row[data-id="${ids.first}"] .inbox-age`).innerText()) === '7m', 'a row has its agent glyph, kind icon and age');
+  check(JSON.stringify(await p.locator('.inbox-list [role="group"]').evaluateAll((l) => l.map((x) => x.getAttribute('aria-label')))) === JSON.stringify(['Careful', 'Review', 'Routine']), 'each lane is named by its risk');
+  check((await p.locator(`.inbox-row[data-id="${ids.first}"] .inbox-title`).innerText()) === 'Run this command?' && (await p.locator(`.inbox-row[data-id="${ids.first}"] .inbox-age`).innerText()) === '7m', 'a row has its question and age');
   check((await p.locator(`.inbox-row[data-id="${ids.first}"] .inbox-chat`).innerText()) === 'Fix formatCents for negative amounts', 'a row names its chat');
   check((await sel(p)) === 'bridge-c-click', 'the first in the careful lane is selected');
-  check((await p.locator('.mgr-head .search').count()) === 0 && (await p.locator('.new-task').count()) === 0, 'the Inbox has the room: no search, no new task');
+  check((await p.locator('.page-find').count()) === 0 && (await p.locator('.new-task').count()) === 0, 'the Inbox has the room: no search, no new task');
 
   // Grace: an answer key right after moving does nothing; after it, it answers the request on screen.
   await grace(p);
@@ -2454,7 +2385,7 @@ async function inboxChecks({ open, check }) {
   await host(p, { t: 'items', chatId: 'chat-c', items: [{ kind: 'permission', requestId: 'perm-new', title: 'Read .env', toolKind: 'read', options: [{ optionId: 'y', name: 'Yes', kind: 'allow_once' }, { optionId: 'n', name: 'No', kind: 'reject_once' }] }], at: Date.now() - 3_600_000 });
   await p.waitForSelector('.inbox-row[data-id="perm-new"]');
   check((await sel(p)) === ids.edit, 'a new arrival never takes the selection');
-  check((await tabText(p)) === 'Inbox · 11', 'the count follows live');
+  check((await waitingText(p)) === '11 waiting', 'the count follows live');
 
   // Answered: the row folds away, and the selection goes to the first still waiting, with a fresh grace period.
   await clear(p);
@@ -2471,7 +2402,7 @@ async function inboxChecks({ open, check }) {
   await grace(p);
   await clear(p);
   await p.keyboard.press('Shift+Enter');
-  const listed = await p.locator('.inbox-confirm-list li').allInnerTexts();
+  const listed = await p.locator('.inbox-confirm li').allInnerTexts();
   check(listed.length === 3 && listed.every((t) => t.includes('/Users/arun/code/shop')) && !listed.some((t) => t.includes('packages/api')), 'the confirmation lists the three identical requests, not the one in another folder');
   await p.keyboard.press('Enter');
   check((await answers(p)).length === 0, 'Enter right after the confirmation opens does nothing (grace)');
@@ -2489,7 +2420,7 @@ async function inboxChecks({ open, check }) {
   check((await p.locator('.inbox-confirm').count()) === 0, 'the confirmation closes once answered');
 
   await p.locator(`.inbox-row[data-id="${ids.elsewhere}"]`).click();
-  check((await p.locator('.inbox-detail .apv-batch').count()) === 0, 'the same command in another folder is never batched');
+  check((await p.locator('.inbox-all').count()) === 0, 'the same command in another folder is never batched');
   await p.locator(`.inbox-row[data-id="${ids.click}"]`).click();
   check((await p.locator('.inbox-detail .apv-site').innerText()).includes('staging.shop.test'), 'a browser action shows its site');
   check((await p.locator('.inbox-detail .apv[data-risk="careful"] .fl-btn--hold').count()) === 1, 'a payment click is careful: hold to allow');
@@ -2524,14 +2455,14 @@ async function inboxChecks({ open, check }) {
   check(JSON.stringify(await answers(p)) === JSON.stringify([{ type: 'answerQuestion', requestId: ids.question, action: 'decline' }]), 'Esc says no (skips a question)');
   await p.evaluate(() => window.postMessage({ type: 'showInbox' }, '*'));
   await p.waitForSelector('.inbox');
-  check(true, 'Open Decision Inbox turns the Manager to its Inbox');
+  check(true, 'Open Decision Inbox shows Needs you');
   await p.close();
 
   for (const tone of ['dark', 'light']) {
     const e = await open(`surface=tasks&theme=${tone}-2026&view=inbox&fixture=inbox-empty`, 1200, 800, 2);
-    await e.waitForSelector('.inbox-empty');
-    check((await e.locator('.inbox-empty h2').innerText()) === 'Nothing waits for you', `${tone}: empty, it says nothing waits`);
-    const rows = await e.locator('.inbox-history-row').allInnerTexts();
+    await e.waitForSelector('.page-empty');
+    check((await e.locator('.page-empty h2').innerText()) === 'Nothing waits for you', `${tone}: empty, it says nothing waits`);
+    const rows = await e.locator('.page-group .fl-row').allInnerTexts();
     check(rows.length === 8 && rows[0].includes('No') && rows[1].includes('Accepted') && rows.some((r) => r.includes('Denied')), `${tone}: and lists what was answered lately, newest first`);
     await shot(e, `inbox-empty-1200-${tone}`);
     await e.close();
@@ -2546,8 +2477,8 @@ async function inboxChecks({ open, check }) {
   await side.close();
 }
 
-function tabText(p) {
-  return p.locator('.views button.seg-item').nth(4).innerText().then((t) => t.replace(/\s+/g, ' ').trim());
+function waitingText(p) {
+  return p.locator('.page-note').innerText();
 }
 
 function sharedGallery() {
@@ -2811,6 +2742,7 @@ async function approvalsChecks({ open, check }) {
   // The Allow menu names each rule; picking one allows with it.
   await clear(p);
   await p.locator('#item-perm-edit .fl-split-caret').click();
+  await p.waitForSelector('.fl-menu .apv-scope-row');
   const rows = await p.locator('.fl-menu .apv-scope-row').allInnerTexts();
   check(rows.length === 3 && rows[0].startsWith('Once') && rows[1].includes('For this chat') && rows[2].includes('~/code/shop/src'), `the menu: Once, For this chat, Always with the exact rule [${rows.map((r) => r.replace(/\s+/g, ' ')).join(' | ')}]`);
   await p.locator('.fl-menu .apv-scope-row').nth(2).click();
@@ -2893,8 +2825,8 @@ async function approvalsChecks({ open, check }) {
   const ib = await open('surface=tasks&theme=dark-2026&view=inbox&fixture=approvals', 1200, 900);
   await ib.waitForSelector('.inbox-row');
   await grace(ib);
-  check(JSON.stringify(await ib.locator('.inbox-lane-head').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+\d+$/, '').trim()))) === JSON.stringify(['Careful', 'Review', 'Routine']), 'the Inbox groups by Careful, Review, Routine');
-  check((await ib.locator('.inbox-lane[data-tone="careful"] .inbox-row').count()) === 3 && (await ib.locator('.inbox-lane[data-tone="routine"] .inbox-row').count()) === 3, 'three careful, three routine');
+  check(JSON.stringify(await ib.locator('.inbox-list [role="group"]').evaluateAll((l) => l.map((x) => x.getAttribute('aria-label')))) === JSON.stringify(['Careful', 'Review', 'Routine']), 'the Inbox groups by Careful, Review, Routine');
+  check((await ib.locator('[role="group"][aria-label="Careful"] .inbox-row').count()) === 3 && (await ib.locator('[role="group"][aria-label="Routine"] .inbox-row').count()) === 3, 'three careful, three routine');
   check((await ib.locator('.inbox-row').first().locator('.inbox-chat').innerText()) === 'Fix formatCents for negative amounts', 'each row names its chat');
   check((await ib.locator('.inbox-detail .apv[data-risk="careful"] .fl-btn--hold').count()) === 1, 'the detail is the same card, holding for careful');
   await clear(ib);
@@ -2916,7 +2848,7 @@ async function approvalsChecks({ open, check }) {
   await grace(ib);
   await clear(ib);
   await ib.keyboard.press('Shift+Enter');
-  check((await ib.locator('.inbox-confirm-list li').count()) === 3, 'Shift+Enter on a routine request asks to allow all three identical ones');
+  check((await ib.locator('.inbox-confirm li').count()) === 3, 'Shift+Enter on a routine request asks to allow all three identical ones');
   await ib.keyboard.press('Escape');
   await ib.locator('.inbox-row[data-id="perm-edit"]').click();
   await grace(ib);
@@ -2940,7 +2872,7 @@ async function firstRunChecks({ open, check }) {
   };
   const posted = (p) => p.evaluate(() => window.__posted.filter((m) => m.type !== 'ready'));
   const pages = [
-    ['mac', 'agent', ''], ['mac', 'mode', ''], ['mac', 'work', ''], ['mac', 'permissions', '&drag=1'], ['mac', 'permissions', '&granted=1'],
+    ['mac', 'agent', ''], ['mac', 'permissions', '&drag=1'], ['mac', 'permissions', '&granted=1'],
     ['mac', 'try', ''], ['mac', 'try', '&try=passed&voice=1'], ['mac', 'try', '&try=failed'],
     ['windows', 'permissions', ''], ['windows', 'try', '&try=passed'], ['linux', 'agent', ''],
   ];
@@ -2951,33 +2883,31 @@ async function firstRunChecks({ open, check }) {
         const p = await open(`surface=setup&theme=${theme}&platform=${platform}&step=${step}${extra}`, width, 760, 1);
         const text = await p.locator('#root').innerText();
         const tag = `${platform}-${step}${extra ? `-${extra.replace(/&|=1|try=/g, '').replace(/=/g, '-')}` : ''}-${width}-${tone}`;
-        check(text.includes('Set up FriedLiver'), `${tag}: the page shows`);
+        check(await p.locator('#setup-step').isVisible(), `${tag}: the page shows`);
         const scroll = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         check(scroll <= 1, `${tag}: nothing wider than the page (${scroll}px)`);
         await shot(p, `first-run-${tag}`);
         if (width === 900 && tone === 'dark') {
-          if (platform === 'linux') check(!(await p.locator('.setup-stepper').count()) && /App control works here \(Linux\)|App control is not on here: on Linux it needs/.test(text), 'Linux: the agent only, and why');
+          if (platform === 'linux') check(!/\d of \d/.test(text) && /App control works here|is not on here: on Linux it needs/.test(text), 'Linux: the agent only, and why');
           if (step === 'agent' && platform === 'mac') {
             await p.locator('[data-agent="codex"]').click();
             check((await posted(p)).some((m) => m.type === 'choose' && m.choices?.agent === 'codex'), 'picking an agent sends its name');
-            check(text.includes('never signs in for you') || text.includes('is signed in'), 'sign-in is the person’s own');
-            check(text.includes('Hi, I’m Maya, your deputy') && !/Companion/.test(text), 'Maya says who she is, and the page never names the Companion');
+            check(text.includes('1 of 3') && !/Companion/.test(text), 'three steps, and the page never names the Companion');
             await p.locator('[data-next]').click();
-            check((await posted(p)).some((m) => m.type === 'go' && m.step === 'mode'), 'Continue goes from the agent to app control: no character to pick');
+            check((await posted(p)).some((m) => m.type === 'go' && m.step === 'permissions'), 'Continue goes from the agent to the permissions: no mode or character to pick');
           }
-          if (step === 'mode') check(text.includes('Careful (recommended to start)') && /Money, caution .* still ask every time/.test(text) && text.includes('passwords are never typed'), 'Do it is explained: money, caution and secrets always ask');
           if (step === 'permissions' && platform === 'mac' && extra === '&drag=1') {
             check((await p.locator('[data-drag="accessibility"]').count()) === 1, 'a missing row whose pane was opened shows the drag hint');
             await p.getByRole('button', { name: 'Show FriedLiver in Finder' }).click();
-            await p.locator('[data-perm="accessibility"]').getByRole('button', { name: 'Open Settings' }).click();
+            await p.locator('[data-perm="accessibility"]').getByRole('button', { name: 'Turn on Accessibility' }).click();
             const sent = await posted(p);
-            check(sent.some((m) => m.type === 'reveal') && sent.some((m) => m.type === 'open' && m.key === 'accessibility'), 'reveal and Open Settings send names only');
+            check(sent.some((m) => m.type === 'reveal') && sent.some((m) => m.type === 'open' && m.key === 'accessibility'), 'reveal and Turn on send names only');
             check(sent.every((m) => !JSON.stringify(m).includes('x-apple') && !JSON.stringify(m).includes('/')), 'no URL or path leaves the page');
-            check(text.includes('optional: typing works without it'), 'the microphone is optional');
+            check(text.includes('Typing works without it'), 'the microphone is optional');
             check(text.includes('Not now'), 'permissions can be skipped');
           }
-          if (step === 'permissions' && extra === '&granted=1') check((await p.locator('[data-perm][data-active]').count()) === 4 && text.includes('Ready to use apps'), 'granted rows tick');
-          if (platform === 'windows' && step === 'permissions') check(text.includes('UI Automation') && (await p.locator('[data-note="smartscreen"]').count()) === 1, 'Windows: the UI Automation self-test and the SmartScreen note');
+          if (step === 'permissions' && extra === '&granted=1') check((await p.locator('[data-perm][data-active]').count()) === 4 && !text.includes('Turn on'), 'granted rows tick');
+          if (platform === 'windows' && step === 'permissions') check(text.includes('Let FriedLiver use your PC') && (await p.locator('[data-perm]').count()) === 2 && (await p.locator('[data-note="smartscreen"]').count()) === 1, 'Windows: its two rows only, and the SmartScreen note');
           if (step === 'try' && !extra) {
             await p.getByRole('button', { name: 'Try it', exact: true }).click();
             check((await posted(p)).some((m) => m.type === 'try'), 'Try it asks the host');
@@ -2985,6 +2915,7 @@ async function firstRunChecks({ open, check }) {
           if (step === 'try' && extra.includes('passed')) check((await p.locator('[data-try="passed"]').count()) === 1 && (await p.locator('.setup-steps li[data-ok]').count()) === 4, 'a passed try shows each step ticked');
           if (step === 'try' && extra.includes('voice')) check((await p.locator('[data-voice="heard"]').count()) === 1, 'a voice request heard is ticked');
           if (step === 'try') {
+            check((await p.locator('[data-start]').innerText()) === 'Maya works in the background and asks before paying. You can change both in Settings.', 'it says what Finish leaves on, and where to change it');
             await p.locator('[data-finish]').click();
             check((await posted(p)).some((m) => m.type === 'finish'), 'Finish on the last step');
           }
@@ -3018,13 +2949,13 @@ async function newUserChecks({ open, check }) {
     for (const width of [320, 900]) {
       const p = await open(`surface=restricted&theme=${theme}&platform=linux&side=1`, width, 640);
       const text = await p.locator('#root').innerText();
-      check(text.includes('Trust this folder to use agents') && /Restricted Mode/.test(text) && /read, edit and run commands/.test(text), `${tone} ${width}: Restricted Mode says what and why`);
-      check(await p.getByRole('button', { name: 'Trust this folder…' }).isVisible(), `${tone} ${width}: a Trust button`);
+      check(text.includes('Do you trust this folder?') && text.includes('can’t run code in shop-web until you say so') && text.includes('Say yes only if you know where it came from'), `${tone} ${width}: Restricted Mode says what and why`);
+      check(await p.getByRole('button', { name: 'Trust it' }).isVisible(), `${tone} ${width}: a Trust button`);
       const box = await p.locator('main').boundingBox();
       check(!!box && box.height > 120, `${tone} ${width}: the view is not empty`);
       await shot(p, `restricted-${width}-${tone}`);
-      await p.getByRole('button', { name: 'Trust this folder…' }).click();
-      await p.getByRole('button', { name: 'Open another folder…' }).click();
+      await p.getByRole('button', { name: 'Trust it' }).click();
+      await p.getByRole('button', { name: 'Open another folder' }).click();
       check(JSON.stringify((await p.evaluate(() => window.__posted)).map((m) => m.type)) === JSON.stringify(['ready', 'trust', 'openFolder']), `${tone} ${width}: Trust asks the editor's own trust dialog, nothing else`);
       await p.close();
     }
@@ -3034,7 +2965,7 @@ async function newUserChecks({ open, check }) {
       const p = await open(`surface=welcome&theme=${theme}&empty=1&firstRun=1&platform=linux`, 1100, 820);
       await p.evaluate(() => window.postMessage({ type: 'roster', roster: { agents: ['claude', 'codex', 'gemini'], signIn: { claude: 'not-installed', codex: 'not-installed', gemini: 'not-installed' } } }, '*'));
       await p.evaluate(() => window.postMessage({ type: 'draft', text: 'add a dark mode toggle to settings' }, '*'));
-      const box = p.locator('.wl-ask-row textarea, .wl-ask-row [contenteditable], .wl-ask-row input').first();
+      const box = p.getByRole('textbox', { name: 'Describe a task' });
       await p.waitForTimeout(100);
       check((await box.inputValue()) === 'add a dark mode toggle to settings', `${tone}: the draft from the Agents window is in the box`);
       await p.keyboard.press('Enter');
@@ -3083,16 +3014,15 @@ async function newUserChecks({ open, check }) {
       await p.close();
     }
 
-    // 4. Mac & Windows control on Linux: off and greyed, "Mac & Windows only"; and the wording of the two ideas.
+    // 4. Settings, Your computer on Linux without the helper: off and greyed, with why; and what still asks.
     {
-      const p = await open(`surface=accounts&theme=${theme}&platform=linux`, 1000, 900);
-      const card = p.locator('section[aria-labelledby="sys-title"]');
-      await card.scrollIntoViewIfNeeded();
-      const sw = card.getByRole('switch', { name: 'Mac & Windows control' });
+      const p = await open(`surface=accounts&section=computer&theme=${theme}&platform=linux`, 1000, 900);
+      const card = p.locator('.set-column');
+      const sw = card.getByRole('switch', { name: 'Use my apps' });
       check((await sw.getAttribute('aria-checked')) === 'false' && (await sw.isDisabled()), `${tone}: on Linux the switch is off and greyed out`);
-      check((await card.locator('[data-unsupported]').innerText()).includes('Mac & Windows only'), `${tone}: and says Mac & Windows only`);
+      check((await card.locator('[data-unsupported]').innerText()).includes('Not on here yet'), `${tone}: and says why`);
       const text = await card.innerText();
-      check(text.includes('App control: inside your other apps') && text.includes('Separate from a chat’s mode (Manual, Edit automatically, Full auto)') && text.includes('Chats in Full auto may use your computer without asking'), `${tone}: app control and chat modes are told apart`);
+      check(text.includes('How much it does alone in your apps') && /Paying\s+Every payment/.test(text), `${tone}: app control is said to be about other apps, and paying always asks`);
       check((await card.getByRole('switch').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-checked') === 'true').length)) === 0, `${tone}: no switch there shows on`);
       await p.screenshot({ path: path.join(out, `new-user-system-linux-${tone}.png`), fullPage: true, animations: 'disabled' });
       console.log(`  ${path.join(out, `new-user-system-linux-${tone}.png`)}`);

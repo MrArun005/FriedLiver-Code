@@ -1,19 +1,19 @@
-// Maya at the top: a small orange orb at the top centre of the main screen, always there while the Companion runs.
+// Maya at the top: a small bar at the top centre of the main screen, always there while the Companion runs.
 // It shows what Maya is doing (waiting for her name, listening, talking, working, a task that needs you or is paused,
 // muted) and has three buttons: Listen (talk now, no name needed; again to send), Stop (she stops talking, stops
 // listening, and every task voice started stops, as saying "stop" does) and End session (Stop, and she no longer
-// listens for her name until you click her). Resting, it is only the orb; a type box opens under it on hover or
-// keyboard focus, and a chip says what she is doing when there is something to say (island.html). Its see-through
+// listens for her name until you click her). Resting, it is only the voice mark; a type box opens under it on hover
+// or keyboard focus, and the bar says what she is doing when there is something to say (island.html). Its see-through
 // edges let clicks through to the app below (setIgnoreMouseEvents in main.js; on Linux, setShape).
 
 /**
- * The window: wide enough for the type box under the orb, tall enough for the status chip under the box (a task
- * that needs you stays in sight while you type). See-through but for those, it lets clicks through (main.js).
+ * The window: wide enough for the bar and its shadow, tall enough for a two-line request that needs you with the type
+ * box and its shadow under it (6 + 164 + 6 + 44 + 28). See-through but for those, it lets clicks through (main.js).
  */
-const WIDTH = 300;
-const HEIGHT = 106;
-/** The type box's width (island.html #box): the window may go past a screen's side by its see-through margin. */
-const BOX = 244;
+const WIDTH = 400;
+const HEIGHT = 248;
+/** The width of the bar and the type box (island.html #cap, #box): the window may go past a screen's side by its see-through margin. */
+const BOX = 360;
 /** From the top of the work area: clear of the screen's edge, over the title bars rather than inside them. */
 const TOP = 4;
 

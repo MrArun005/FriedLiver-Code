@@ -1,4 +1,4 @@
-import { memo, Fragment } from 'react';
+import { memo, Fragment, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { DiscussionCard } from './discussion';
@@ -29,6 +29,7 @@ import {
   type Item,
   type LinkItem,
   type ReviewItem,
+  age,
 } from '../shared/model';
 import {
   commandLabel,
@@ -50,9 +51,9 @@ import {
   slashAction,
   slashMenu,
   switcherGroups,
-  ago,
   starters,
-  switcherMeta,
+  foldTurns,
+  shortDuration,
   transcriptGroups,
   statusOf,
   needsYou,
@@ -65,7 +66,7 @@ import { applyFile, hashQuery, nextInCycle, slashOptions, slashQuery } from '../
 import { questionGroups } from '../shared/questions';
 import { inbox } from '../shared/inbox';
 import { foldApprovals } from '../shared/steps';
-import { AddAgentItem, ClampedText, CopyButton, itemKey, useNow, useTabStrip, DOT_LABEL, Dot, Glyph, Icon, ImageThumb, LiveState, Markdown, Popover, SignInMark, basename, isTyping, ownKey, OpenImage, scrollBehavior, send, useAgentDefaults, useHost, usePersisted, useRoster, useWidth } from './common';
+import { AddAgentItem, ClampedText, CopyButton, itemKey, useNow, useTabStrip, DOT_LABEL, Dot, Glyph, Icon, LiveState, Markdown, Popover, SignInMark, basename, isTyping, ownKey, OpenImage, scrollBehavior, send, useAgentDefaults, useHost, usePersisted, useRoster, useWidth } from './common';
 import { Viewer } from './viewer';
 import { ContextRail } from './contextRail';
 
@@ -85,14 +86,14 @@ function composerActive(): void {
   send({ type: 'composerActive' });
 }
 import { AskMenu, HandoffTargets, PipeTargets } from './connect';
-import { AutoBadge, syncDecisionTarget, usageSamples, EditsBar, PermissionCard, QuestionCard, QueueList, WaitingCard, decisionKey, decisionKeyUp, decisionTarget } from './controls';
+import { syncDecisionTarget, usageSamples, EditsBar, PermissionCard, QuestionCard, QueueList, WaitingCard, decisionKey, decisionKeyUp, decisionTarget } from './controls';
 import { Steps } from './steps';
 import { TextSize } from './textSize';
 import { chatImages } from '../shared/stepImages';
 import { RunningAgents, SubagentCard } from './subagents';
 import { AgentMap, AttachmentChip, ComposerPills, ModeButton, ModelMenu, ModesMenu, SlashMenu, currentMode, type ComposerMenu } from './composerMenus';
 import { RefChip, RefList, refsOf, sameRef } from './refs';
-import { AgentMark, Avatar, BrandMark, Banner, Button, Card, CardHead, ChipButton, FileRef, IconButton, MenuItem, MenuRow, Pill, Tab, Timestamp, Toast, ToastRegion } from './ui';
+import { AgentMark, Banner, Button, Card, CardHead, ChipButton, IconButton, PlainButton, type IconName, MenuItem, MenuRow, Tab, Timestamp, Toast, ToastRegion } from './ui';
 import { MAX_TOASTS, TOAST_SECONDS, addToasts, isToastNotice, standingError, type NoticeItem } from '../shared/toasts';
 import { agentOverride } from '../shared/session';
 
@@ -137,11 +138,11 @@ function App() {
     }
   });
   // The tabs, as a browser keeps them: the chats opened in this window, in the order they were opened.
-  // Closing one takes only the tab away; the chat goes on, in the Chats list and the Agent Manager.
+  // Closing one takes only the tab away; the chat goes on, in the Chats list and All tasks.
   // A window from before this kept no tabs: the recent chats it showed become its tabs.
   const [saved, setTabs] = usePersisted<string[] | null>('openTabs', null);
   const tabs = (saved ?? (state.chats.length ? recentChats(state.chats, selected, 6).map((c) => c.id) : [])).filter((id) => state.chats.some((c) => c.id === id));
-  // Opening a chat (a new one, or from the list, a notification, a card, the Agent Manager) adds its tab at the end.
+  // Opening a chat (a new one, or from the list, a notification, a card, All tasks) adds its tab at the end.
   useEffect(() => {
     if (SINGLE) return;
     if (selected && state.chats.some((c) => c.id === selected) && !tabs.includes(selected)) setTabs(openTab(tabs, selected));
@@ -213,8 +214,9 @@ function App() {
     );
   }
 
-  // A wide chat page (an editor tab) gets the context rail (§2.34); a side bar keeps the one column.
-  const rail = width >= RAIL_MIN;
+  // A wide chat page (an editor tab) can show its details beside it (§2.34), closed until asked for; a side bar keeps the one column.
+  const [railOpen, setRailOpen] = usePersisted('details', false);
+  const rail = railOpen && width >= RAIL_MIN;
   // The image viewer: the open chat's images, transcript order, opened on the one clicked; focus goes back to it on close.
   const gallery = viewer && chat ? chatGallery(chat, state.images) : [];
   const viewerAt = gallery.findIndex((g) => g.path === viewer?.path);
@@ -242,7 +244,7 @@ function App() {
         <div className="chat-main">
         {chat ? (
           <>
-            <ChatHeader chat={chat} state={state} onSelect={select} onShowErrors={toasts.reopen} onBack={SINGLE || strip ? undefined : () => close(chat.id)} />
+            <ChatHeader chat={chat} state={state} onSelect={select} onShowErrors={toasts.reopen} onBack={SINGLE || strip ? undefined : () => close(chat.id)} railOpen={rail} onRail={width >= RAIL_MIN ? () => setRailOpen(!railOpen) : undefined} />
             <div className="chat-body" data-rail={rail ? '' : undefined}>
             <main className="chat-col">
             <Transcript
@@ -376,28 +378,22 @@ function Switcher({ state, active, onSelect, tabs, onClose }: { state: AppState;
             onClose={() => onClose(c.id)}
             closeTitle={`Close tab (${shortcut} · Delete)`}
           >
-            <AgentMark agent={c.agent} />
+            {fit === 'icon' && c.id !== active && <AgentMark agent={c.agent} />}
             <span className="fl-tab__label tab-title">{c.title}</span>
-            <AutoBadge chat={c} short />
-            <Dot state={statusOf(c)} />
+            {(needsYou(c) || c.busy) && <Dot state={statusOf(c)} />}
           </Tab>
         ))}
       </div>
       <Popover
         kind="dialog"
         label="All chats"
-        title="All chats"
+        title={`All chats · ${open.length}`}
         align="end"
-        buttonClass="fl-btn fl-btn--quiet fl-btn--sm all-btn"
+        buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted all-btn"
         trigger={
           <>
-            <Icon name="grid" />
-            <span className="all-count">{open.length}</span>
-            {needs > 0 && (
-              <span className="count loud" aria-label={`${needs} need you`}>
-                {needs}
-              </span>
-            )}
+            <Icon name="list" />
+            {needs > 0 && <Dot state="needs-you" still />}
           </>
         }
       >
@@ -434,13 +430,23 @@ function Switcher({ state, active, onSelect, tabs, onClose }: { state: AppState;
               ))}
               <div className="fl-menu__sep" role="separator" />
               <AddAgentItem close={close} />
-              <MenuItem icon="key" label="Agents &amp; Accounts…" onSelect={() => (close(false), send({ type: 'openAccounts' }))} />
+              <MenuItem icon="key" label="Settings…" onSelect={() => (close(false), send({ type: 'openAccounts' }))} />
             </>
           );
         }}
       </Popover>
-      <IconButton icon="tasks" label="Agent Manager" muted title="Agent Manager" className="manager-btn" onClick={() => send({ type: 'openTasks' })} />
-    </nav>
+      </nav>
+  );
+}
+
+/** A place to go, over or under the list of chats: an icon, a word, and a mark when something there waits. */
+function NavRow({ icon, label, title, end, className, onClick }: { icon: IconName; label: string; title: string; end?: ReactNode; className?: string; onClick(): void }) {
+  return (
+    <PlainButton className={`pick-row nav-row${className ? ` ${className}` : ''}`} title={title} onClick={onClick}>
+      <Icon name={icon} />
+      <span className="grow">{label}</span>
+      {end}
+    </PlainButton>
   );
 }
 
@@ -449,30 +455,25 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
   const [at, setAt] = useState(0);
   const listId = useId();
   const now = useNow(10_000);
-  const groups = switcherGroups(state.chats, query, tabs);
+  const groups = switcherGroups(state.chats, query, tabs, now);
   const flat = groups.flatMap((g) => g.chats);
   const current = flat[Math.min(at, flat.length - 1)];
-  const archived = state.chats.filter((c) => c.archived).length;
   const waiting = useMemo(() => inbox(state).entries.length, [state]);
+  const working = openChats(state.chats).filter((c) => c.busy).length;
   useEffect(() => {
     if (current) document.getElementById(`${listId}-${current.id}`)?.scrollIntoView({ block: 'nearest' });
   }, [current?.id]);
   return (
     <div className="all-chats">
-      <Button variant="primary" className="new-chat" onClick={() => send({ type: 'newChat', agent: newAgent ?? 'claude' })} title="New chat">
-        <span>
-          <Icon name="plus" /> New chat
-        </span>
-        <kbd>{IS_MAC ? '⌘N' : 'Ctrl+N'}</kbd>
-      </Button>
+      <NavRow icon="plus" label="New task" title={`New task (${IS_MAC ? '⌘N' : 'Ctrl+N'})`} className="new-chat" onClick={() => send({ type: 'newChat', agent: newAgent ?? 'claude' })} />
       <label className="search">
         <Icon name="search" />
         <input
           type="search"
           aria-controls={listId}
           aria-activedescendant={current ? `${listId}-${current.id}` : undefined}
-          aria-label="Search chats"
-          placeholder="Search chats…"
+          aria-label="Search tasks"
+          placeholder="Search"
           value={query}
           onInput={(e) => {
             setQuery(e.currentTarget.value);
@@ -490,13 +491,14 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
           }}
         />
       </label>
+      <NavRow icon="list" label="All tasks" end={waiting ? <Dot state="needs-you" still /> : undefined} className="all-tasks" title={waiting ? `All tasks · ${waiting} waiting for you` : 'All tasks'} onClick={() => send({ type: waiting ? 'openInbox' : 'openTasks' })} />
+      <NavRow icon="agents" label="Agents" end={working ? <span className="nav-count">{working} working</span> : undefined} title="Agents: who is running now, side by side" onClick={() => send({ type: 'openAgents' })} />
+      <NavRow icon="center" label="Images" title="Images from every chat" onClick={() => send({ type: 'openImages' })} />
       <div className="all-list" id={listId} role="listbox" aria-label="Chats">
         {groups.map((g) => (
           <div key={g.status} role="group" aria-label={g.title}>
             <div className="pop-group" aria-hidden="true">
-              {g.status === 'tabs' ? <Icon name="layers" /> : g.status === 'starred' ? <Icon name="star" /> : <Dot state={g.status} still />}
               {g.title}
-              <span className="col-count">{g.chats.length}</span>
             </div>
             {g.chats.map((c) => (
               <div
@@ -509,14 +511,12 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
                 onClick={() => onPick(c.id)}
                 onMouseMove={() => setAt(flat.indexOf(c))}
               >
-                <AgentMark agent={c.agent} />
                 <span className="chat-item-text">
-                  <span className="pick-title" title={`${chatTip(c)} · ${switcherMeta(c, now)}`}>
+                  <span className="pick-title" title={`${chatTip(c)} · ${DOT_LABEL[statusOf(c)]}`}>
                     {c.title}
                   </span>
                 </span>
-                {g.status === 'tabs' && <Dot state={statusOf(c)} still={statusOf(c) !== 'working'} />}
-                <span className="chat-item-time">{ago(c.lastActivity, now)}</span>
+                <span className="chat-item-time">{needsYou(c) || c.busy || statusOf(c) === 'error' ? <Dot state={statusOf(c)} /> : age(c.lastActivity, now)}</span>
                 <span className="chat-item-more" onClick={(e) => e.stopPropagation()}>
                   <Popover label={`More for ${c.title}`} title="More" align="end" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted fl-btn--sm" trigger={<Icon name="more" />}>
                     {(close) => (
@@ -544,23 +544,20 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
         {!flat.length && <div className="pop-empty">{query ? 'No chat matches.' : 'No open chats.'}</div>}
       </div>
       <div className="pop-foot">
-        <Button variant="quiet" size="sm" icon="inbox" className="inbox-entry" data-waiting={waiting ? '' : undefined} title={`Everything any agent waits on (${IS_MAC ? '⇧⌘I' : 'Ctrl+Alt+Shift+I'})`} onClick={() => send({ type: 'openInbox' })}>
-          Inbox{waiting ? ` · ${waiting}` : ''}
-        </Button>
-        <Button variant="quiet" icon="tasks" size="sm" onClick={() => send({ type: 'openTasks' })}>
-          Agent Manager
-        </Button>
-        <span className="spacer" />
-        {archived > 0 && <span className="hint">{archived} archived</span>}
+        <NavRow icon="mic" label="Maya" title="Maya: open her, hands-free, spending limit" onClick={() => send({ type: 'maya' })} />
+        <IconButton icon="sliders" label="Settings" muted title="Settings" onClick={() => send({ type: 'openAccounts' })} />
       </div>
     </div>
   );
 }
 
+/** What the person calls this computer. */
+const COMPUTER = MAC ? 'Mac' : document.body.dataset.platform === 'windows' ? 'PC' : 'computer';
 const IS_MAC = /Mac/.test(navigator.platform);
 
 /** The open chat: who and what, its connections, and the actions that join it to other agents. */
-function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: ChatView; state: AppState; onSelect: Select; onShowErrors(): void; /** To the start screen, when no tab's × is there to do it. */ onBack?(): void }) {
+function ChatHeader({ chat, state, onSelect, onShowErrors, onBack, railOpen, onRail }: { chat: ChatView; state: AppState; onSelect: Select; onShowErrors(): void; /** To the start screen, when no tab's × is there to do it. */ onBack?(): void; /** The details column, on a page wide enough for it. */ railOpen?: boolean; onRail?(): void }) {
+  const openImage = useContext(OpenImage);
   const errors = useMemo(() => chat.items.filter(isToastNotice).length, [chat.items]);
   const status = statusOf(chat);
   const discussing = discussingLabel(chat.items);
@@ -576,69 +573,30 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: Cha
         <div className="chat-head-text">
           <div className="chat-head-row">
             {onBack && <IconButton icon="back" label="All chats" muted title="All chats" className="chat-back" onClick={onBack} />}
-            <Avatar agent={chat.agent} working={chat.busy} />
             <h1 className="chat-head-h">
               <button className="chat-head-title" title={`${chatTip(chat)} · click to rename`} onClick={() => send({ type: 'renameChat', chatId: chat.id })}>
                 {chat.title}
               </button>
             </h1>
-            {chat.branch && (
-              <span className="fl-pill branch-chip" data-tone="muted" title={`${chat.branch}\n${chat.cwd}`}>
-                <Icon name="branch" />
-                <span className="fl-pill__text">{chat.branch}</span>
-              </span>
-            )}
-            {chat.merged && <span className="fl-pill" data-tone="muted">merged</span>}
-            {chat.session?.rules?.length ? (
-              <Popover
-                label="Shared rules this session got"
-                buttonClass="fl-pill rules-chip"
-                trigger={<span className="fl-pill__text">Rules · {chat.session.rules.length} file{chat.session.rules.length === 1 ? '' : 's'}</span>}
-              >
-                {(close) => (
-                  <>
-                    <div className="fl-menu__title" aria-hidden="true">Shared rules this session got</div>
-                    {chat.session!.rules!.map((path) => (
-                      <MenuRow
-                        key={path}
-                        title={path}
-                        onClick={() => {
-                          close(false);
-                          send({ type: 'openFile', path });
-                        }}
-                      >
-                        <Icon name="file" />
-                        <span className="grow ellipsis">{basename(path)}</span>
-                        <span className="hint ellipsis">{path.slice(0, -basename(path).length - 1)}</span>
-                      </MenuRow>
-                    ))}
-                  </>
-                )}
-              </Popover>
-            ) : null}
+            <span className="chat-head-where" title={[chat.cwd, chat.branch, chat.merged && 'merged'].filter(Boolean).join('\n')}>
+              {basename(chat.cwd)}
+            </span>
           </div>
         </div>
-        {images.length > 0 && (
-          <Popover label="Images in this chat" title="Images in this chat" kind="dialog" align="end" buttonClass="fl-pill fl-pill--md images-pill" trigger={<span className="fl-pill__text">Images · {images.length}</span>}>
-            {() => (
-              <div className="image-strip">
-                {images.map((img) => (
-                  <ImageThumb key={img.path} path={img.path} title={img.title} />
-                ))}
-              </div>
-            )}
-          </Popover>
+        {(status === 'needs-you' || status === 'error' || discussing || (chat.session?.starting && status === 'idle')) && (
+          <span className="chat-status" title={statusWords}>
+            <Dot state={status} still={status !== 'working'} />
+            <span className="status-words">{statusWords}</span>
+          </span>
         )}
-        <Pill className="status-pill" tone={status === 'needs-you' ? 'waiting' : 'muted'} title={statusWords}>
-          <Dot state={status} still={status !== 'working'} />
-          <span className="status-words">{statusWords}</span>
-        </Pill>
         <div className="chat-head-actions">
           <AskMenu chat={chat} compact />
-          <IconButton icon="star" label={chat.starred ? 'Unstar' : 'Star'} muted title={chat.starred ? 'Unstar' : 'Star: keep it at the top of the list'} aria-pressed={!!chat.starred} onClick={() => send({ type: 'star', chatId: chat.id, starred: !chat.starred })} />
           <Popover label={`More for ${chat.title}`} title="More" align="end" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted" trigger={<Icon name="more" />}>
             {(close) => (
               <>
+                <MenuItem icon="star" label={chat.starred ? 'Unstar' : 'Star'} onSelect={() => (close(), send({ type: 'star', chatId: chat.id, starred: !chat.starred }))} />
+                {images.length > 0 && <MenuItem icon="center" label={`Images · ${images.length}`} onSelect={() => (close(), openImage?.(images[0].path, document.body))} />}
+                <div className="fl-menu__sep" role="separator" />
                 <HandoffTargets chat={chat} close={close} title="Hand off to" />
                 <PipeTargets chat={chat} close={close} />
                 <div className="fl-menu__sep" role="separator" />
@@ -659,6 +617,7 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: Cha
               </>
             )}
           </Popover>
+          {onRail && <IconButton icon="sideR" label="Details" muted title={railOpen ? 'Hide details' : 'Show details'} aria-pressed={!!railOpen} onClick={onRail} />}
         </div>
       </header>
       {chat.origin && parent && (
@@ -680,7 +639,7 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack }: { chat: Cha
               key={b.text}
               className="badge"
               icon={b.kind === 'pipe' ? 'pipe' : b.kind === 'consult' ? 'ask' : b.kind === 'group' ? 'compare' : 'handoff'}
-              title={b.chatId ? 'Open that chat' : 'Compare in the Agent Manager'}
+              title={b.chatId ? 'Open that chat' : 'Compare in All tasks'}
               onPress={() => (b.chatId ? onSelect(b.chatId) : send({ type: 'openTasks' }))}
               onRemove={b.linkId ? () => send({ type: 'unlink', linkId: b.linkId! }) : undefined}
               removeLabel={`Stop: ${b.text}`}
@@ -758,7 +717,7 @@ function Empty({ chats, onSelect }: { chats: ChatView[]; onSelect: Select }) {
   const [text, setText] = useState('');
   const [sent, setSent] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
-  const recent = recentChats(chats, undefined, 5).sort((a, b) => b.lastActivity - a.lastActivity);
+  const recent = recentChats(chats, undefined, 4).sort((a, b) => b.lastActivity - a.lastActivity);
   const signedIn = agents.find((a) => signIn[a] === 'signed-in');
   const agent = agents.find((a) => a === chosen) ?? signedIn ?? agents[0] ?? 'claude';
   useEffect(() => area.current?.focus(), []);
@@ -776,7 +735,6 @@ function Empty({ chats, onSelect }: { chats: ChatView[]; onSelect: Select }) {
   return (
     <div className="empty">
       <div className="start">
-        <BrandMark size={32} className="empty-mark" />
         <h2>What should we do?</h2>
         <div className="composer">
           <div className="cc-input">
@@ -785,7 +743,7 @@ function Empty({ chats, onSelect }: { chats: ChatView[]; onSelect: Select }) {
               value={text}
               rows={2}
               aria-label={`Ask ${agentFace(agent).name}`}
-              placeholder="Build, fix, or do something on this computer…"
+              placeholder={`Build something, or do something on this ${COMPUTER}`}
               onInput={(e) => setText(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -801,7 +759,7 @@ function Empty({ chats, onSelect }: { chats: ChatView[]; onSelect: Select }) {
               buttonClass="fl-btn fl-btn--quiet fl-btn--sm"
               trigger={
                 <>
-                  <AgentMark agent={agent} /> {agentFace(agent).name} <Icon name="chevron" size={12} />
+                  {agentFace(agent).name}
                 </>
               }
             >
@@ -812,29 +770,28 @@ function Empty({ chats, onSelect }: { chats: ChatView[]; onSelect: Select }) {
                   ))}
                   <div className="fl-menu__sep" role="separator" />
                   <AddAgentItem close={close} />
-                  <MenuItem icon="key" label="Agents &amp; Accounts…" onSelect={() => (close(false), send({ type: 'openAccounts' }))} />
+                  <MenuItem icon="key" label="Settings…" onSelect={() => (close(false), send({ type: 'openAccounts' }))} />
                 </>
               )}
             </Popover>
             <span className="spacer" />
-            <IconButton icon="up" label="Send" variant="brand" round onClick={start} disabled={sent || !text.trim()} />
+            <IconButton icon="up" label="Send" variant="primary" round onClick={start} disabled={sent || !text.trim()} />
           </div>
         </div>
         {!signedIn && (
           <p className="hint">
-            Not signed in yet?{' '}
             <Button variant="link" onClick={() => send({ type: 'openAccounts' })}>
-              Agents &amp; Accounts
-            </Button>
+              Sign in to an agent
+            </Button>{' '}
+            to start.
           </p>
         )}
         {recent.length > 0 ? (
           <section className="start-list" aria-label="Reopen a chat">
             {recent.map((c) => (
               <button key={c.id} type="button" className="pick-row reopen-row" data-chat={c.id} title={chatTip(c)} onClick={() => onSelect(c.id)}>
-                <Glyph agent={c.agent} size="sm" />
                 <span className="pick-title">{c.title}</span>
-                <span className="pick-label">{switcherMeta(c, now)}</span>
+                <span className="pick-label">{age(c.lastActivity, now)}</span>
               </button>
             ))}
           </section>
@@ -887,9 +844,9 @@ function revealIds(i: Item): string[] {
  * that list or the message in view changes, not on every word the agent writes or every lot of earlier
  * messages scrolled in.
  */
-const JumpList = memo(function JumpList({ asks, current, rail, onShow }: { asks: { key: string; text: string; label: string }[]; current: string; rail: boolean; onShow(key: string): void }) {
+const JumpList = memo(function JumpList({ asks, current, onShow }: { asks: { key: string; text: string; label: string }[]; current: string; onShow(key: string): void }) {
   return (
-    <nav className="jump-list" aria-label="In this chat" data-rail={rail ? '' : undefined}>
+    <nav className="jump-list" aria-label="In this chat">
       <b>In this chat</b>
       {asks.map((a) => (
         <button key={a.key} className="jump-item" title={a.text} aria-current={current === `msg-${a.key}` ? 'true' : undefined} onClick={() => onShow(a.key)}>
@@ -948,7 +905,8 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
     });
   }, [items]);
   const shownFrom = Math.max(0, groups.length - limit);
-  const shown = shownFrom ? groups.slice(shownFrom) : groups;
+  const shown = useMemo(() => foldTurns(shownFrom ? groups.slice(shownFrom) : groups, chat.busy), [groups, shownFrom, chat.busy]);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   // Keep the reading position when earlier groups come in above it.
   const anchor = useRef<{ height: number; top: number } | null>(null);
   useLayoutEffect(() => {
@@ -994,10 +952,15 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
       setLimit(groups.length - at + 10);
       return;
     }
+    const fold = shown.find((g) => g.kind === 'worked' && at >= 0 && g.groups.includes(groups[at]));
+    if (fold?.kind === 'worked' && !unfolded.has(fold.groups[0].key)) {
+      setUnfolded(new Set([...unfolded, fold.groups[0].key]));
+      return;
+    }
     const el = document.getElementById(`item-${reveal.id}`);
     el?.scrollIntoView({ block: 'center' });
     el?.querySelector<HTMLButtonElement>('button')?.focus();
-  }, [reveal, shownFrom]);
+  }, [reveal, shownFrom, unfolded]);
   const lastChanges = items.map((i) => i.kind).lastIndexOf('changes');
   const waiting = new Set(chat.items.flatMap((i) => (i.kind === 'permission' && !i.answer && i.toolCallId ? [i.toolCallId] : [])));
   const waitingKey = [...waiting].join('\n');
@@ -1005,40 +968,40 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
 
   const asks = useMemo(() => groups.flatMap((g) => (g.kind === 'one' && g.item.kind === 'user' && g.item.text.trim() ? [{ key: g.key, text: g.item.text, at: g.at, label: clip(g.item.text, 60) }] : [])), [groups]);
   const jump = asks.length >= 2;
-  // The message whose turn you are reading, once it has scrolled out of view: its copy sticks at the top.
-  // An IntersectionObserver tells which messages have gone above the view; nothing reads boxes on scroll.
-  const [past, setPast] = useState<string | undefined>();
-  useEffect(() => {
-    const root = box.current;
-    if (!root) return;
-    const above = new Map<string, boolean>();
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) above.set(e.target.id.slice(4), !e.isIntersecting && e.boundingClientRect.bottom <= (e.rootBounds?.top ?? 0) + 1);
-        const ids = [...root.querySelectorAll<HTMLElement>('.user-msg')].map((m) => m.id.slice(4));
-        setPast(ids.filter((id) => above.get(id)).at(-1));
-      },
-      { root },
-    );
-    for (const m of root.querySelectorAll('.user-msg')) io.observe(m);
-    return () => io.disconnect();
-  }, [asks.length, shownFrom, chat.id]);
-  const pastText = past === undefined ? undefined : asks.find((a) => a.key === past)?.text;
   const seen = useInView(box, jump ? asks.filter((a) => a.at >= (groups[shownFrom]?.at ?? 0)).map((a) => `msg-${a.key}`) : []);
   // The jump list keeps one handler for the chat's life, so it redraws only when its messages or the one in view change.
   const showNow = useRef<(key: string) => void>(() => {});
   const jumpTo = useCallback((key: string) => showNow.current(key), []);
-  const show = (key: string, expand?: boolean) => {
-    const go = () => (expand ? openMessage(key) : scrollToMessage(key));
-    if (document.getElementById(`msg-${key}`)) go();
+  const show = (key: string) => {
+    if (document.getElementById(`msg-${key}`)) scrollToMessage(key);
     else {
       setLimit(groups.length);
-      requestAnimationFrame(go);
+      requestAnimationFrame(() => scrollToMessage(key));
     }
   };
   showNow.current = show;
+  const draw = (g: (typeof groups)[number]) =>
+    g.kind === 'subagent' ? (
+      <SubagentCard key={g.key} chat={chat} item={g.item} steps={g.steps} />
+    ) : g.kind === 'steps' ? (
+      <Steps key={g.key} tools={g.items} approvals={approvals} waiting={waiting} waitingKey={waitingKey} busy={chat.busy} chatId={chat.id} cwd={chat.cwd} />
+    ) : (
+      <TranscriptItem
+        key={g.key}
+        item={g.item}
+        chat={chat}
+        state={state}
+        roster={roster}
+        conflicts={conflicts}
+        conflictKey={conflictKey}
+        onSelect={onSelect}
+        canUndo={g.at === lastChanges && !chat.busy}
+        live={chat.busy && g.at === items.length - 1}
+        msgKey={g.key}
+      />
+    );
   return (
-    <div className="transcript-wrap" data-jump={jump && !rail ? "" : undefined}>
+    <div className="transcript-wrap">
     <div
       className="transcript"
       ref={box}
@@ -1051,27 +1014,19 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
       }}
     >
       {shownFrom > 0 && <div ref={more} className="transcript-more" aria-hidden="true" />}
-      {shown.map((g) =>
-        g.kind === 'subagent' ? (
-          <SubagentCard key={g.key} chat={chat} item={g.item} steps={g.steps} />
-        ) : g.kind === 'steps' ? (
-          <Steps key={g.key} tools={g.items} approvals={approvals} waiting={waiting} waitingKey={waitingKey} busy={chat.busy} chatId={chat.id} cwd={chat.cwd} />
-        ) : (
-          <TranscriptItem
-            key={g.key}
-            item={g.item}
-            chat={chat}
-            state={state}
-            roster={roster}
-            conflicts={conflicts}
-            conflictKey={conflictKey}
-            onSelect={onSelect}
-            canUndo={g.at === lastChanges && !chat.busy}
-            live={chat.busy && g.at === items.length - 1}
-            msgKey={g.key}
-          />
-        ),
-      )}
+      {shown.map((g) => {
+        if (g.kind !== 'worked') return draw(g);
+        const key = g.groups[0].key;
+        const open = unfolded.has(key);
+        return (
+          <Fragment key={`worked-${key}`}>
+            <PlainButton className="worked" aria-expanded={open} onClick={() => setUnfolded(open ? new Set([...unfolded].filter((k) => k !== key)) : new Set([...unfolded, key]))}>
+              {g.ms ? `Worked for ${shortDuration(g.ms)}` : 'What it did'} <Icon name="forward" size={12} />
+            </PlainButton>
+            {open && g.groups.map(draw)}
+          </Fragment>
+        );
+      })}
       <QueueList chat={chat} />
       <WorkingRow chat={chat} waiting={waitingNow} />
       {/* Read out what matters, not every streamed word. */}
@@ -1079,18 +1034,7 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
         {waitingNow ? `${agentName(chat.agent)} needs your decision` : chat.busy ? '' : turnsOf(chat) ? `${agentName(chat.agent)} finished` : ''}
       </div>
     </div>
-      {pastText && (
-        <div className="sticky-prompt" aria-label="Your message for this turn">
-          <div className="bubble">
-            <ClampedText text={pastText} onMore={() => show(past!, true)} />
-          </div>
-        </div>
-      )}
-      {jump &&
-        (() => {
-          const nav = <JumpList asks={asks} current={seen ?? `msg-${asks[0].key}`} rail={!!railSlot} onShow={jumpTo} />;
-          return railSlot ? createPortal(nav, railSlot) : rail ? null : nav;
-        })()}
+      {jump && railSlot && createPortal(<JumpList asks={asks} current={seen ?? `msg-${asks[0].key}`} onShow={jumpTo} />, railSlot)}
     </div>
   );
 }
@@ -1098,13 +1042,6 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
 /** Puts your message at the top of the transcript. */
 function scrollToMessage(key: string) {
   document.getElementById(`msg-${key}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-}
-
-/** Scrolls to your message and opens it in full there (the sticky copy never grows). */
-function openMessage(key: string) {
-  const msg = document.getElementById(`msg-${key}`);
-  msg?.querySelector('.bubble-text')?.dispatchEvent(new CustomEvent('expand'));
-  msg?.scrollIntoView({ block: 'start' });
 }
 
 /** The id, of `ids`, of the topmost element showing in `root`: the message you're reading. */
@@ -1134,6 +1071,27 @@ function useInView(root: { current: HTMLElement | null }, ids: string[]): string
     return () => io.disconnect();
   }, [key]);
   return seen;
+}
+
+/** The lines each file of a turn's changes gained and lost, from the edits accepted in that turn. */
+function editCounts(chat: ChatView, changes: Extract<Item, { kind: 'changes' }>): Map<string, { added: number; removed: number }> {
+  const counts = new Map<string, { added: number; removed: number }>();
+  const at = chat.items.indexOf(changes);
+  for (let i = at - 1; i >= 0 && chat.items[i].kind !== 'changes'; i--) {
+    const r = chat.items[i];
+    if (r.kind !== 'review' || r.state !== 'accepted') continue;
+    const file = changes.files.find((f) => f === r.path || relativePath(f, chat.cwd) === relativePath(r.path, chat.cwd));
+    if (!file) continue;
+    const n = counts.get(file) ?? { added: 0, removed: 0 };
+    counts.set(file, { added: n.added + r.added, removed: n.removed + r.removed });
+  }
+  return counts;
+}
+
+/** A changed file's folder within the project, "src/money/", to stand before its name. */
+function shortDir(file: string, cwd: string): string {
+  const dir = file.slice(0, file.length - basename(file).length);
+  return dir.startsWith(cwd) ? dir.slice(cwd.length).replace(/^[\\/]/, '') : dir;
 }
 
 const PLAN_STATE: Record<string, string> = { completed: 'done', in_progress: 'working', pending: 'next' };
@@ -1274,29 +1232,38 @@ function ItemView({ item, chat, state, conflicts, onSelect, canUndo, live, msgKe
           </Banner>
         </div>
       );
-    case 'changes':
+    case 'changes': {
+      const counts = editCounts(chat, item);
       return (
         <Card size="sm" className="msg-card changes" data-muted={item.undone ? '' : undefined}>
-          <CardHead icon="diff" title={item.undone ? 'Turn undone' : `Changed ${item.files.length} file${item.files.length === 1 ? '' : 's'}`} />
-          <div className="files">
+          <CardHead title={item.undone ? 'Turn undone' : `${item.files.length} file${item.files.length === 1 ? '' : 's'} changed`}>
+            {!item.undone && (
+              <span className="changes-acts">
+                {canUndo && (
+                  <Button variant="quiet" title="Undo this turn" onClick={() => send({ type: 'undo', chatId: chat.id, turnId: item.turnId })}>
+                    Undo
+                  </Button>
+                )}
+                <Button variant={canUndo ? 'primary' : 'secondary'} title="See every change" onClick={() => send({ type: 'viewChanges', chatId: chat.id })}>
+                  Review
+                </Button>
+              </span>
+            )}
+          </CardHead>
+          <div className="changes-files">
             {item.files.map((f) => (
-              <FileRef key={f} path={f} onOpen={() => send({ type: 'openFile', path: f })} />
+              <PlainButton key={f} className="changes-file" title={f} onClick={() => send({ type: 'openFile', path: f })}>
+                <span className="changes-name">
+                  <span className="changes-dir">{shortDir(f, chat.cwd)}</span>
+                  {basename(f)}
+                </span>
+                {counts.has(f) && <Stats item={counts.get(f)!} />}
+              </PlainButton>
             ))}
           </div>
-          {!item.undone && (
-            <div className="fl-card__foot" data-start="">
-              {canUndo && (
-                <Button size="sm" icon="undo" onClick={() => send({ type: 'undo', chatId: chat.id, turnId: item.turnId })}>
-                  Undo this turn
-                </Button>
-              )}
-              <Button variant="quiet" size="sm" icon="diff" onClick={() => send({ type: 'viewChanges', chatId: chat.id })}>
-                Changes
-              </Button>
-            </div>
-          )}
         </Card>
       );
+    }
     case 'link':
       return <LinkView item={item} chat={chat} state={state} onSelect={onSelect} />;
     case 'bridge':
@@ -1339,12 +1306,10 @@ function LinkView({ item, chat, state, onSelect }: { item: LinkItem; chat: ChatV
     <section className="link-card" data-role={item.role} aria-label={head} data-stamp="">
       <div className="link-head">
         <Icon name={LINK_ICON[item.role]} />
-        <Glyph agent={item.agent} size="sm" />
         <span className="link-title" title={other ? chatTip(other) : agentName(item.agent)}>
           {head}
         </span>
-        {item.role.startsWith('piped') && <span className="fl-pill" data-tone="muted">pipe</span>}
-        {item.by === 'agent' && <span className="fl-pill" data-tone="muted">by agent</span>}
+        {item.by === 'agent' && <span className="link-by">by the agent</span>}
         <span className="spacer" />
         <Timestamp stamp={messageStamp(item)} />
         {other && other.id !== chat.id && (
@@ -1393,7 +1358,7 @@ function BridgeView({ item, chat, state }: { item: BridgeItem; chat: ChatView; s
   return <WaitingCard item={item} chat={chat} state={state} />;
 }
 
-function Stats({ item }: { item: ReviewItem }) {
+function Stats({ item }: { item: { added: number; removed: number } }) {
   return (
     <span className="stats">
       <span className="plus">+{item.added}</span> <span className="minus">−{item.removed}</span>
@@ -1808,9 +1773,6 @@ function Composer({
                 {line}
               </button>
             ))}
-            <p className="starter-keys hint">
-              <kbd>@</kbd> an agent or file · <kbd>/</kbd> commands · <kbd>{IS_MAC ? '⇧Tab' : 'Shift+Tab'}</kbd> switches mode
-            </p>
           </div>
         )}
         <div className="banners" ref={bannersRef}>
@@ -1964,7 +1926,7 @@ function Composer({
               aria-autocomplete="list"
               aria-controls={picking ? listId : undefined}
               aria-activedescendant={picking && picked ? `${listId}-${picked.key}` : undefined}
-              placeholder={chat.session?.starting && !chat.busy ? 'Starting…' : 'Message…'}
+              placeholder={chat.session?.starting && !chat.busy ? 'Starting…' : chat.items.length ? 'Ask for a change' : `Build something, or do something on this ${COMPUTER}`}
               onInput={(e) => {
                 // Typing takes the box back from the mic.
                 if (spoken.current) {
@@ -2046,20 +2008,6 @@ function Composer({
                 }
               }}
             />
-            {MAC && (
-              <button
-                type="button"
-                className="cc-mic mic-btn"
-                data-state={mic === 'idle' ? undefined : mic}
-                aria-pressed={mic !== 'idle'}
-                aria-label={mic === 'idle' ? 'Dictate' : 'Stop dictating'}
-                title={mic === 'listening' ? 'Listening… click to stop' : mic === 'stopping' ? 'Finishing…' : 'Dictate'}
-                onClick={() => dictate(mic === 'idle')}
-              >
-                <Icon name="mic" />
-                {mic === 'listening' && <MicVisualizer level={level} />}
-              </button>
-            )}
           </div>
           {openMenu === 'model' && <ModelMenu chat={chat} close={closeMenu} />}
           {openMenu === 'modes' && <ModesMenu chat={chat} close={closeMenu} />}
@@ -2073,10 +2021,11 @@ function Composer({
             />
           )}
           <div className="composer-bar">
-            <button type="button" className="cc-icon-btn attach-btn" aria-label="Attach images" title="Attach images" onClick={() => send({ type: 'attach', chatId: chat.id })}>
-              <Icon name="plus" size={20} />
+            <button type="button" className="cc-icon-btn cc-slash-btn" aria-label="Add, and commands" title="Attach, mention a file, or run a command (/)" onClick={() => setMenu('slash')}>
+              <Icon name="plus" size={18} />
             </button>
             <ComposerPills chat={chat} linked={linked} samples={samples} open={setMenu} />
+            <ModeButton chat={chat} open={setMenu} />
             {asking && (
               <span className="composer-hint composer-agent">
                 <Glyph agent={asking} size="sm" /> {agentFace(asking).name} · reply comes back here
@@ -2084,7 +2033,20 @@ function Composer({
             )}
             {hint && <span className="composer-hint">{hint}</span>}
             <span className="spacer" />
-            <ModeButton chat={chat} open={setMenu} />
+            {MAC && (
+              <button
+                type="button"
+                className="cc-icon-btn cc-mic mic-btn"
+                data-state={mic === 'idle' ? undefined : mic}
+                aria-pressed={mic !== 'idle'}
+                aria-label={mic === 'idle' ? 'Dictate' : 'Stop dictating'}
+                title={mic === 'listening' ? 'Listening… click to stop' : mic === 'stopping' ? 'Finishing…' : 'Dictate'}
+                onClick={() => dictate(mic === 'idle')}
+              >
+                <Icon name="mic" />
+                {mic === 'listening' && <MicVisualizer level={level} />}
+              </button>
+            )}
             <button
               className="primary send-btn"
               onClick={stopping ? () => send({ type: 'stop', chatId: chat.id }) : submit}

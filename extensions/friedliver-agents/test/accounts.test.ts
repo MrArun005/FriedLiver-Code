@@ -17,6 +17,7 @@ import {
   modelChoices,
   noteAccount,
   parseAccountsMessage,
+  PERSONAL_RULES_MAX,
   rosterOf,
   setupComplete,
   setupEnv,
@@ -413,5 +414,43 @@ describe('preselected agents for a new task', () => {
     expect(agentMissing({ agent: 'claude', items: [notice, { kind: 'agent', text: 'hi' }], session: undefined })).toBe(false);
     expect(agentMissing({ agent: 'claude', items: [], session: undefined }, 'signed-in')).toBe(false);
     expect(agentMissing({ agent: 'demo', items: [notice], session: undefined }, 'not-installed')).toBe(false);
+  });
+});
+
+describe('Settings: one section at a time (shared/accounts.ts)', () => {
+  const parse = (raw: unknown) => parseAccountsMessage(raw, []);
+  const same = (raw: unknown) => expect(parse(raw)).toEqual(raw);
+
+  it('names a section, an action and a rules file from fixed lists', () => {
+    for (const section of ['agents', 'computer', 'maya', 'rules', 'history', 'general']) same({ type: 'section', section });
+    expect(parse({ type: 'section', section: 'billing' })).toBeNull();
+    for (const what of ['tasks', 'theme', 'phone', 'updates', 'feedback', 'openMaya', 'spendLimit']) same({ type: 'run', what });
+    expect(parse({ type: 'run', what: 'workbench.action.quit' })).toBeNull();
+    for (const file of ['personal', 'project', 'memory', 'import', 'CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) same({ type: 'openRules', file });
+    expect(parse({ type: 'openRules', file: '../../.ssh/id_rsa' })).toBeNull();
+    expect(parse({ type: 'openRules', file: '/etc/passwd' })).toBeNull();
+  });
+
+  it('takes only the plain settings, each with a value of its own kind', () => {
+    same({ type: 'setPlain', key: 'approvals.default', value: 'ask' });
+    same({ type: 'setPlain', key: 'notify.finished', value: false });
+    same({ type: 'setPlain', key: 'chat.fontSize', value: 15 });
+    for (const bad of [
+      { key: 'approvals.default', value: 'yolo' },
+      { key: 'notify.finished', value: 'no' },
+      { key: 'chat.fontSize', value: 900 },
+      // Those that decide what is asked have messages (and a confirmation) of their own.
+      { key: 'system.handsFree', value: true },
+      { key: 'system.fullAutoAllowed', value: true },
+      { key: 'system.appControl', value: 'doit' },
+    ])
+      expect(parse({ type: 'setPlain', ...bad }), JSON.stringify(bad)).toBeNull();
+  });
+
+  it('saves your rules as text, up to their limit', () => {
+    same({ type: 'savePersonalRules', text: 'Use British spelling.' });
+    same({ type: 'savePersonalRules', text: '' });
+    expect(parse({ type: 'savePersonalRules', text: 'x'.repeat(PERSONAL_RULES_MAX + 1) })).toBeNull();
+    expect(parse({ type: 'savePersonalRules', text: 7 })).toBeNull();
   });
 });
