@@ -793,6 +793,7 @@ public static class FlUi {
         } finally { Unlisten(); }
       }
       string last = ReadOnce(pid, from, menus, depthLimit, nodeLimit);
+      if (settleMs <= 0 && from == "-") last = Awake(pid, last, menus, depthLimit, nodeLimit);
       while (settleMs > 0 && DateTime.UtcNow < until) {
         System.Threading.Thread.Sleep(120);
         string now = ReadOnce(pid, from, menus, depthLimit, nodeLimit);
@@ -801,6 +802,26 @@ public static class FlUi {
       }
       return last;
     } catch (Exception x) { return Failed(x); }
+  }
+
+  /// Chromium's windows (Chrome, and VS Code, Slack, Spotify, …) name their controls only once somebody asks, a moment
+  /// later: a first read that finds next to none is read again until the list has stopped growing, 2.5 s at most. Once
+  /// a window: one that really is that empty costs its later reads nothing.
+  const int Asleep = 16;
+  static readonly Dictionary<long, bool> awake = new Dictionary<long, bool>();
+  static int readNodes;
+  static string Awake(int pid, string last, bool menus, int depthLimit, int nodeLimit) {
+    if (readNodes >= Asleep) return last;
+    var h = Handle(Window(pid));
+    if (h == IntPtr.Zero || awake.ContainsKey(h.ToInt64()) || ClassOf(h) != "Chrome_WidgetWin_1") return last;
+    awake[h.ToInt64()] = true;
+    int first = readNodes, before = readNodes;
+    for (var end = DateTime.UtcNow.AddMilliseconds(2500); DateTime.UtcNow < end; before = readNodes) {
+      System.Threading.Thread.Sleep(200);
+      last = ReadOnce(pid, "-", menus, depthLimit, nodeLimit);
+      if (readNodes > first && readNodes == before) break;
+    }
+    return last;
   }
 
   /// When the app last said something changed (ticks): a structure change, a name, value or enabled state, the focus,
@@ -859,6 +880,7 @@ public static class FlUi {
       var pops = Popups(pid, window);
       for (int i = 0; i < pops.Count; i++) Walk(pops[i], (i + 2).ToString(CultureInfo.InvariantCulture), 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
     }
+    readNodes = nodes.Count;
     long which = Followed != 0 ? Followed : Pin != 0 ? Pin : Handle(window).ToInt64();
     var all = new List<string>();
     foreach (var h in TopWindows(pid)) if (!PopupWindow(h)) all.Add(h.ToInt64().ToString(CultureInfo.InvariantCulture));
