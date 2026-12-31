@@ -161,4 +161,9 @@ describe('Add an agent and New chat from anywhere: contributions', () => {
     // Cmd/Ctrl+N stays New chat inside chats.
     expect(contributes.keybindings.find((k: { command: string; key: string }) => k.command === 'friedliver.newChat' && k.key === 'ctrl+n')).toBeDefined();
   });
+
+  it('goes back to the start page: New task in the side bar, and Cmd/Ctrl+N in a task', () => {
+    expect(parseWebviewMessage({ type: 'home' })).toEqual({ type: 'home' });
+    expect(contributes.keybindings.find((k: { command: string }) => k.command === 'friedliver.welcome')).toMatchObject({ key: 'ctrl+n', mac: 'cmd+n', when: expect.stringContaining("activeWebviewPanelId == 'friedliver.chatPanel'") });
+  });
 });

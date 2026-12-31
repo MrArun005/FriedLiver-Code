@@ -137,7 +137,7 @@ index 538acd34..3cb5834f 100644
  		// No-op: Zen mode not supported in this layout
  	}
 diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
-index 841710ee..e3d8bf50 100644
+index 841710ee..4e3843d9 100644
 --- a/src/vs/workbench/browser/layout.ts
 +++ b/src/vs/workbench/browser/layout.ts
 @@ -3,7 +3,8 @@
@@ -353,7 +353,7 @@ index 841710ee..e3d8bf50 100644
 +			this.mainContainer.classList.toggle('fl-inset', inset > 0);
 +			this.mainContainer.classList.toggle('fl-inset-bottom', below > 0);
 +			// The Agent view without its list keeps a strip at the left for the side bar's button.
-+			const strip = above > 0 && this.agentView && !this.isVisible(Parts.SIDEBAR_PART) && this.getSideBarPosition() === Position.LEFT ? 52 : 0;
++			const strip = above > 0 && this.agentView && !this.isVisible(Parts.SIDEBAR_PART) && this.getSideBarPosition() === Position.LEFT ? (isMacintosh ? 84 : 52) : 0; // as wide as the rail
 +			this.mainContainer.classList.toggle('fl-strip', strip > 0);
 +			this.workbenchGrid.layout(this._mainContainerDimension.width - inset - strip, this._mainContainerDimension.height - below - above, above, strip);
  			this.initialized = true;
@@ -415,10 +415,10 @@ index 841710ee..e3d8bf50 100644
  
 diff --git a/src/vs/workbench/browser/media/frameless.css b/src/vs/workbench/browser/media/frameless.css
 new file mode 100644
-index 00000000..293b51c2
+index 00000000..27570552
 --- /dev/null
 +++ b/src/vs/workbench/browser/media/frameless.css
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,180 @@
 +/*---------------------------------------------------------------------------------------------
 + *  Copyright (c) Microsoft Corporation. All rights reserved.
 + *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -511,11 +511,12 @@ index 00000000..293b51c2
 +/* macOS has its three buttons there: beside them over the list, under them over the rail. */
 +.monaco-workbench.fl-has-side-toggle.mac > .fl-side-toggle.codicon {
 +	top: 48px;
++	left: 26px;
 +}
 +
 +.monaco-workbench.fl-has-side-toggle.mac.fl-agent-view:not(.fl-strip) > .fl-side-toggle.codicon {
 +	top: 8px;
-+	left: 80px;
++	left: 84px;
 +}
 +
 +.monaco-workbench.fl-frameless.fl-strip > .monaco-grid-view {
@@ -526,6 +527,14 @@ index 00000000..293b51c2
 +	width: 52px;
 +}
 +
++.monaco-workbench.fl-frameless.mac.fl-strip > .monaco-grid-view {
++	left: 84px;
++}
++
++.monaco-workbench.fl-frameless.mac.fl-agent-view.fl-strip > .fl-drag-list {
++	width: 84px;
++}
++
 +/* The first icon of the rail is under the frame's 48px, where the side bar's button is (macOS: its own, then that one). */
 +.monaco-workbench.fl-frameless .part.activitybar > .content {
 +	box-sizing: border-box;
@@ -533,7 +542,7 @@ index 00000000..293b51c2
 +}
 +
 +.monaco-workbench.fl-frameless.fl-has-side-toggle.mac .part.activitybar > .content {
-+	padding-top: 76px;
++	padding-top: 82px;
 +}
 +
 +.monaco-workbench.fl-frameless .part.activitybar > .content > .menubar {
@@ -617,10 +626,18 @@ index 05922169..eeac4633 100644
  		} else {
  			titleSize = Dimension.None;
 diff --git a/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts b/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
-index ee331113..28c65ff6 100644
+index ee331113..70f5f553 100644
 --- a/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
 +++ b/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
-@@ -44,10 +44,10 @@ import { IHostService } from '../../../services/host/browser/host.js';
+@@ -20,6 +20,7 @@ import { addDisposableListener, append, EventType, isAncestor, $, clearNode, Dim
+ import { assertReturnsDefined } from '../../../../base/common/types.js';
+ import { CustomMenubarControl } from '../titlebar/menubarControl.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
++import { isMacintosh } from '../../../../base/common/platform.js';
+ import { getMenuBarVisibility, MenuSettings } from '../../../../platform/window/common/window.js';
+ import { IAction, Separator, SubmenuAction, toAction } from '../../../../base/common/actions.js';
+ import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
+@@ -44,10 +45,10 @@ import { IHostService } from '../../../services/host/browser/host.js';
  
  export class ActivitybarPart extends Part {
  
@@ -629,11 +646,11 @@ index ee331113..28c65ff6 100644
  	static readonly COMPACT_ACTION_HEIGHT = 28;
  
 -	static readonly ACTIVITYBAR_WIDTH = 48;
-+	static readonly ACTIVITYBAR_WIDTH = 52;
++	static readonly ACTIVITYBAR_WIDTH = isMacintosh ? 84 : 52; // FriedLiver: macOS has the window's three buttons over it
  	static readonly COMPACT_ACTIVITYBAR_WIDTH = 36;
  
  	/** Narrower dimensions used when the floating panels (Modern UI) experiment is enabled. */
-@@ -90,7 +90,7 @@ export class ActivitybarPart extends Part {
+@@ -90,7 +91,7 @@ export class ActivitybarPart extends Part {
  	 */
  	static readonly FLOATING_BORDER = 1;
  
@@ -642,7 +659,7 @@ index ee331113..28c65ff6 100644
  	static readonly placeholderViewContainersKey = 'workbench.activity.placeholderViewlets';
  	static readonly viewContainersWorkspaceStateKey = 'workbench.activity.viewletsWorkspaceState';
  
-@@ -593,7 +593,7 @@ export class ActivityBarCompositeBar extends PaneCompositeBar {
+@@ -593,7 +594,7 @@ export class ActivityBarCompositeBar extends PaneCompositeBar {
  
  		if (this.menuBarContainer) {
  			if (this.options.orientation === ActionsOrientation.VERTICAL) {
@@ -987,7 +1004,7 @@ index fd4af39d..e6da3099 100644
  		this._cachedWebViewThemeData = undefined;
  		this._onThemeDataChanged.fire();
 diff --git a/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts
-index 9fd23700..5a81d49c 100644
+index 9fd23700..aaf2d954 100644
 --- a/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts
 +++ b/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts
 @@ -17,7 +17,8 @@ import { IActionViewItemService } from '../../../../platform/actions/browser/act
@@ -1000,7 +1017,7 @@ index 9fd23700..5a81d49c 100644
  import { INativeHostService } from '../../../../platform/native/common/native.js';
  import { hasNativeTitlebar, useWindowControlsOverlay, DEFAULT_CUSTOM_TITLEBAR_HEIGHT, hasNativeMenu } from '../../../../platform/window/common/window.js';
  import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
-@@ -254,7 +255,15 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
+@@ -254,7 +255,16 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
  
  		// Part container
  		if (this.element) {
@@ -1011,13 +1028,14 @@ index 9fd23700..5a81d49c 100644
 +					targetWindowId: getWindowId(getWindow(this.element)),
 +					backgroundColor: '#00000000',
 +					foregroundColor: this.getColor(TITLE_BAR_ACTIVE_FOREGROUND) || undefined,
-+					height: 48
++					height: 48,
++					horizontalInset: 12 // macOS: the three in the middle of the rail
 +				});
 +			} else if (useWindowControlsOverlay(this.configurationService)) {
  				if (
  					!this.cachedWindowControlStyles ||
  					this.cachedWindowControlStyles.bgColor !== this.element.style.backgroundColor ||
-@@ -270,10 +279,14 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
+@@ -270,10 +280,14 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
  		}
  	}
  

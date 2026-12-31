@@ -99,6 +99,8 @@ export type WebviewMessage =
   | { type: 'talk' }
   /** Search over tasks, files and things to do. */
   | { type: 'search' }
+  /** The start page: “New task” in the side bar. */
+  | { type: 'home' }
   // Connections between chats and agents.
   /** Continue this chat with another agent: in the chat it handed off to before, or with `fresh` a new one. */
   | { type: 'handoff'; chatId: string; agent: AgentKey; fresh?: boolean }
@@ -387,6 +389,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'composerActive':
     case 'moveToCenter':
     case 'openTasks':
+    case 'home':
     case 'cloneRepo':
     case 'openInbox':
     case 'openImages':

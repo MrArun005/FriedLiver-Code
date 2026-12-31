@@ -640,7 +640,13 @@
         "command": "friedliver.newChat",
         "key": "ctrl+n",
         "mac": "cmd+n",
-        "when": "focusedView == 'friedliver.agents' || activeWebviewPanelId == 'friedliver.chatPanel'"
+        "when": "focusedView == 'friedliver.agents'"
+      },
+      {
+        "command": "friedliver.welcome",
+        "key": "ctrl+n",
+        "mac": "cmd+n",
+        "when": "activeWebviewPanelId == 'friedliver.chatPanel' || focusedView == 'friedliver.chats'"
       },
       {
         "command": "friedliver.newChat",

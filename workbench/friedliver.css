@@ -1554,6 +1554,19 @@
 	font-size: calc(var(--fl-i-md) + var(--fl-sp-half)) !important;
 }
 
+/* macOS: the rail is wide enough for the window's three buttons; its own stay square, in the middle. */
+.monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light).mac.fl-frameless.fl-has-side-toggle:not(.fl-agent-view):not(.nosidebar)::before {
+	left: calc(var(--fl-sp-12) + var(--fl-sp-8) + var(--fl-sp-1) - var(--fl-line));
+}
+
+.monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light).mac:not(.modern-ui) .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .action-item .active-item-indicator {
+	inset: var(--fl-sp-half) var(--fl-sp-6);
+}
+
+.monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light).mac:not(.modern-ui) .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .badge .badge-content {
+	right: calc(var(--fl-sp-6) + var(--fl-sp-1) + var(--fl-sp-half));
+}
+
 /* The files: rows 8 from the sides, each name in the middle of its row, quiet chevrons. */
 .monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .part.sidebar .monaco-pane-view .pane-body .monaco-list-row {
 	left: var(--fl-sp-2);

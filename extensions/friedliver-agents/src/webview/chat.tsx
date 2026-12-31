@@ -497,7 +497,7 @@ function AllChats({ state, active, around, onPick, newAgent, tabs }: { state: Ap
   }, [current?.id]);
   return (
     <div className="all-chats">
-      <NavRow icon="plus" label="New task" title={`New task (${IS_MAC ? '⌘N' : 'Ctrl+N'})`} className="new-chat" here={around?.page === 'home'} onClick={() => send({ type: 'newChat', agent: newAgent ?? 'claude' })} />
+      <NavRow icon="plus" label="New task" title={`New task (${IS_MAC ? '⌘N' : 'Ctrl+N'})`} className="new-chat" here={around?.page === 'home'} onClick={() => send(around ? { type: 'home' } : { type: 'newChat', agent: newAgent ?? 'claude' })} />
       {around && <NavRow icon="search" label="Search" title="Search tasks and files, or say what to do" onClick={() => send({ type: 'search' })} />}
       {!around && <label className="search">
         <Icon name="search" />

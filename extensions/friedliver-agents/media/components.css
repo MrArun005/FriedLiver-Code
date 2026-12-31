@@ -13,6 +13,10 @@
 * {
   box-sizing: border-box;
 }
+/* The editor's page sets scrollbar-color, which brings the system's bar with its arrows on Windows and Linux. */
+* {
+  scrollbar-color: auto;
+}
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;

@@ -1528,6 +1528,8 @@ export class Controller {
         case 'talk':
           await vscode.commands.executeCommand('friedliver.maya.open');
           return;
+        case 'home':
+          return this.openWelcome();
         case 'search':
           await vscode.commands.executeCommand('friedliver.search');
           return;
