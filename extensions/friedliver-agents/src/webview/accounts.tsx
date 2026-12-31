@@ -118,8 +118,8 @@ function Page() {
 
 const LEVELS: { value: ApprovalLevel; label: string }[] = [
   { value: 'full', label: 'Full auto' },
-  { value: 'edits', label: 'Edit automatically' },
-  { value: 'ask', label: 'Manual' },
+  { value: 'edits', label: 'Edits files' },
+  { value: 'ask', label: 'Asks first' },
 ];
 
 function Agents({ view, go }: { view: AccountsView; go(to: SettingsPlace): void }) {
@@ -150,7 +150,7 @@ function Agents({ view, go }: { view: AccountsView; go(to: SettingsPlace): void 
       {level && (
         <>
           <h2>New tasks</h2>
-          <SetRow label="How much it does alone in the project" desc={level === 'full' ? `${APPROVAL_HINTS.full}. Paying always asks` : APPROVAL_HINTS[level]}>
+          <SetRow label="How much it does alone" desc={level === 'full' ? 'Asks only before paying' : APPROVAL_HINTS[level]}>
             <Pick label="New tasks start on" value={level} onPick={(value) => send({ type: 'setPlain', key: 'approvals.default', value })} options={LEVELS} />
           </SetRow>
         </>

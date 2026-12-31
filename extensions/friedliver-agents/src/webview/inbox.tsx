@@ -4,15 +4,16 @@
 // do instead". The logic is shared/inbox.ts; every key it answers to is in the tooltips.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { InboxSelection, KEY_GRACE_MS, answered, batchable, browserOrigin, confirmKey, entryActions, inbox, inboxKey, type InboxEntry } from '../shared/inbox';
-import type { WebviewMessage } from '../shared/messages';
-import { agentFace, age, basename, cardChatTitle, formatDuration, type AppState, type ChatView } from '../shared/model';
-import { approvalOf, type Approvable } from '../shared/approval';
+import type { Attachment, HostMessage, WebviewMessage } from '../shared/messages';
+import { agentFace, doer, age, cardChatTitle, type AppState, type ChatView } from '../shared/model';
+import { approvalOf, approvalQuestion, type Approvable } from '../shared/approval';
 import { oneClickQuestion, recommended } from '../shared/questions';
 import { Markdown, isTyping, ownKey, send } from './common';
 import { ApprovalCard, cardKeys } from './approval';
 import { chatTip } from '../shared/names';
+import { APPROVAL_NAMES } from '../shared/session';
 import { PageHead } from './page';
-import { AskBox, Button, ChoiceRow, Row as PlainRow } from './ui';
+import { AskBox, Button, ChoiceRow, IconButton, Row as PlainRow } from './ui';
 
 /** How long an answered row takes to fold away. */
 const LEAVE_MS = 200;
@@ -22,11 +23,7 @@ const openAt = (e: { chatId: string; id: string }) => send({ type: 'openChat', c
 /** The request as one plain question: "Delete the old build folder?", "Run this command?", "Edit cart.ts?". */
 export function ask(item: InboxEntry['item'], chat: ChatView, state: AppState, title: string): string {
   if (item.kind === 'question') return title.replace(/^Answer: /, '');
-  if (item.kind === 'bridge' && item.money && item.moneyLine) return `${item.moneyLine.replace(/[.?]$/, '')}?`;
-  const a = approvalOf(item, chat, state);
-  if (!a.verb) return `${a.target.replace(/[.?]$/, '')}?`;
-  if (a.verb === 'Run' && a.mono) return 'Run this command?';
-  return `${a.verb} ${a.mono && !/^https?:|^[\w-]+(\.[\w-]+)+(\/|$)/.test(a.target) ? basename(a.target) : a.target}?`;
+  return approvalQuestion(item, approvalOf(item, chat, state));
 }
 
 /** What a routine request runs, whole: its card is one sentence. */
@@ -133,7 +130,7 @@ export function Inbox({ state, now, onClose }: { state: AppState; now: number; o
     .filter((l) => l.rows.length);
   return (
     <main className="page">
-      <PageHead title="Needs you" note={`${box.entries.length} waiting`} onBack={onClose} />
+      <PageHead title="Needs you" note={`${box.entries.length} waiting`} />
       <div className="inbox">
         <div
           className="inbox-list"
@@ -203,6 +200,14 @@ function Row({ entry: e, chat, text, now, on, leaving, onPick }: { entry: InboxE
   );
 }
 
+/** What the agent said just before it asked: the reason, in its own words. */
+function lastWords(chat: ChatView): string | undefined {
+  const said = chat.items.findLast((i) => i.kind === 'user' || i.kind === 'agent');
+  if (said?.kind !== 'agent') return undefined;
+  const text = said.text.trim().split(/\n\s*\n/).at(-1)!.replace(/[*_`#>]/g, '').trim();
+  return text.length > 320 ? `${text.slice(0, 319)}…` : text || undefined;
+}
+
 function timeLeft(e: InboxEntry, now: number): string | undefined {
   if (e.timeoutAt === undefined) return undefined;
   const left = e.timeoutAt - now;
@@ -226,30 +231,16 @@ function Detail({ entry: e, chat, state, now, same, confirming, reply, onBatch, 
   const i = e.item;
   const left = timeLeft(e, now);
   const a = i.kind === 'question' ? undefined : approvalOf(i, chat, state);
+  const why = lastWords(chat);
   const routine = i.kind !== 'question' && a?.risk.tone === 'routine' ? line(i) : undefined;
   return (
     <section className="inbox-detail" aria-label={e.title} aria-live="polite">
       <div className="inbox-main">
         <h2>{ask(i, chat, state, e.title)}</h2>
-        <p className="inbox-about">
-          <span title={chatTip(chat)}>{agentFace(chat.agent).name}</span> asks in{' '}
-          <Button variant="link" muted title="See it in its chat (O)" onClick={() => openAt(e)}>
-            {cardChatTitle(i, chat)}
-          </Button>
-          {a?.where && `, ${a.where}`}
-          {e.at !== undefined && `, waiting ${age(e.at, now)}`}
-          {left && (
-            <span className="inbox-timeout" title={`Refused on its own after ${formatDuration(e.timeoutAt! - (e.at ?? 0))} without an answer`}>
-              , {left}
-            </span>
-          )}
-          .
+        <p className="inbox-about" title={[a?.where, e.at !== undefined && `Waiting ${age(e.at, now)}`, left].filter(Boolean).join(', ')}>
+          {why ?? `${doer(chat)} asks in ${cardChatTitle(i, chat)}.`}
+          {e.timeoutAt !== undefined && e.timeoutAt - now < 120_000 && ` It ${left}.`}
         </p>
-        {a && (
-          <p className="inbox-risk" data-tone={a.risk.tone}>
-            {a.risk.label}.
-          </p>
-        )}
         {routine && <pre className="code inbox-code">{routine}</pre>}
         {i.kind === 'question' ? <QuestionWhat entry={e} /> : <ApprovalCard item={i} chat={chat} state={state} on />}
         {confirming.length >= 2 ? (
@@ -270,14 +261,21 @@ function Detail({ entry: e, chat, state, now, same, confirming, reply, onBatch, 
 /** "Or tell Claude what to do instead": denies the request and sends the message to its chat. */
 function Reply({ entry, chat, box }: { entry: InboxEntry; chat: ChatView; box: { current: HTMLTextAreaElement | null } }) {
   const [text, setText] = useState('');
+  const [images, setImages] = useState<Attachment[]>([]);
+  useEffect(() => {
+    const on = (e: MessageEvent<HostMessage>) => e.data?.type === 'attached' && !e.data.chatId && setImages(e.data.images);
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, []);
   const deny = entryActions(entry).deny;
-  const words = `Or tell ${agentFace(chat.agent).name} what to do instead`;
+  const words = `Or tell ${doer(chat)} what to do instead`;
   const go = () => {
     const t = text.trim();
     if (!t) return;
     if (deny) send(deny);
-    send({ type: 'send', chatId: chat.id, text: t, images: [] });
+    send({ type: 'send', chatId: chat.id, text: t, images });
     setText('');
+    setImages([]);
   };
   return (
     <div
@@ -289,7 +287,13 @@ function Reply({ entry, chat, box }: { entry: InboxEntry; chat: ChatView; box: {
         (e.target as HTMLElement).blur();
       }}
     >
-      <AskBox ref={box} rows={1} value={text} maxLength={10_000} onInput={setText} onSubmit={go} label={words} placeholder={words} send="Deny and send this" />
+      <AskBox ref={box} rows={1} value={text} maxLength={10_000} onInput={setText} onSubmit={go} label={words} placeholder={words} send="Deny and send this">
+        <IconButton icon="plus" label="Add pictures" title={images.length ? `${images.length} added` : 'Add pictures'} aria-pressed={images.length > 0} muted onClick={() => send({ type: 'attach' })} />
+        <span className="inbox-who">{agentFace(chat.agent).name}</span>
+        <span className="inbox-who">{APPROVAL_NAMES[chat.approval ?? 'ask']}</span>
+        <span className="spacer" />
+        <IconButton icon="mic" label="Talk to Maya" title="Talk to Maya" muted onClick={() => send({ type: 'talk' })} />
+      </AskBox>
     </div>
   );
 }

@@ -342,7 +342,7 @@ describe('the core with an agent that needs sign-in (the Demo agent standing in)
     expect((await core.checkAccount('gemini')).status).toBe('needs-sign-in');
   });
 
-  it('a chat that needs a sign-in offers "Sign in to Gemini" and records it', async () => {
+  it('a chat that needs a sign-in offers "Sign in" and records it', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'fl-acct-'));
     const seen: Partial<AccountRecord>[] = [];
     const core = makeCore(dir, {
@@ -353,7 +353,7 @@ describe('the core with an agent that needs sign-in (the Demo agent standing in)
     await core.send(chat.id, 'hello', []).catch(() => {});
     await waitFor(() => core.chat(chat.id)!.items.some((i) => i.kind === 'notice' && i.tone === 'error'));
     const notice = core.chat(chat.id)!.items.find((i) => i.kind === 'notice' && i.tone === 'error');
-    expect(notice?.kind === 'notice' && notice.actions?.[0]).toEqual({ label: 'Sign in to Gemini', do: 'accounts', agent: 'gemini' });
+    expect(notice?.kind === 'notice' && notice.actions?.[0]).toEqual({ label: 'Sign in', do: 'accounts', agent: 'gemini' });
     expect(seen.some((p) => p.status === 'needs-sign-in' && p.methods?.[0]?.id === 'fake-login')).toBe(true);
   });
 

@@ -13,12 +13,10 @@ const actions: Action[] = [
 ];
 
 describe('what each webview is sent', () => {
-  it('sends the Images view and the Agent Manager everything, a chat only your images', () => {
-    expect(stateFor('images', start)).toBe(start);
+  it('sends the Agent Manager everything, a chat only your images', () => {
     expect(stateFor('tasks', start)).toBe(start);
     expect(stateFor('chat', start).images.map((i) => i.id)).toEqual(['y1']);
     expect(stateFor('chat', { ...start, images: [image('y1', 'you')] }).images).toHaveLength(1);
-    expect(actionsFor('images', actions)).toBe(actions);
     expect(actionsFor('tasks', actions)).toBe(actions);
     expect(actionsFor('chat', actions).map((a) => a.t)).toEqual(['title', 'image', 'restore']);
     const noImages: Action[] = [{ t: 'title', chatId: 'chat-1', title: 'x' }];
@@ -26,7 +24,7 @@ describe('what each webview is sent', () => {
   });
 
   it('keeps each webview at its share of the host state as the actions fold', () => {
-    for (const kind of ['chat', 'tasks', 'images'] as SurfaceKind[]) {
+    for (const kind of ['chat', 'tasks'] as SurfaceKind[]) {
       const host = actions.reduce(reduce, start);
       const view = actionsFor(kind, actions).reduce(reduce, stateFor(kind, start));
       expect(view, kind).toEqual(stateFor(kind, host));
@@ -46,7 +44,6 @@ describe('whether a chat is on screen', () => {
   it('does not count a hidden view, another chat, or the Images view', () => {
     expect(showsChat(surface('chat', { selected: 'chat-1', visible: false }), 'chat-1')).toBe(false);
     expect(showsChat(surface('chat', { selected: 'chat-2' }), 'chat-1')).toBe(false);
-    expect(showsChat(surface('images'), 'chat-1')).toBe(false);
   });
 
   it('never counts the side bar chat list, which shows no chat (it hid the "finished" notification)', () => {

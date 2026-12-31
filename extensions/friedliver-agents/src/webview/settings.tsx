@@ -77,8 +77,13 @@ export function More({ label = 'More', children }: { label?: string; children: R
 
 // ---- Your computer: what agents do outside the editor (friedliver.system.*, friedliver.research.*) ----
 
-/** The actions people ask about; the rest are under More. */
-const MAIN_TOOLS: SystemTool[] = ['system_open', 'system_ui_read', 'system_ui_act', 'system_files', 'system_clipboard_read', 'system_clipboard_write', 'system_screenshot_window', 'system_screen'];
+/** What people ask about, a switch each over the actions it stands for; every action alone is under More. */
+const ALLOWED: { label: string; tools: SystemTool[] }[] = [
+  { label: 'Open apps, files and links', tools: ['system_open'] },
+  { label: 'Read and change the clipboard', tools: ['system_clipboard_read', 'system_clipboard_write'] },
+  { label: 'Look at the screen', tools: ['system_ui_read', 'system_screenshot_window', 'system_screen'] },
+  { label: 'Move, copy and rename files', tools: ['system_files'] },
+];
 
 export function ComputerSection({ s, r, spend }: { s: SystemSettingsView; r?: ResearchView; spend?: string }) {
   const on = s.supported && s.enabled;
@@ -104,45 +109,43 @@ export function ComputerSection({ s, r, spend }: { s: SystemSettingsView; r?: Re
             : 'Not available here.'}
         </p>
       )}
-      <SwitchRow label="Use my apps" desc="Open, read, click and type in other apps" on={on} disabled={!s.supported} onChange={(value) => send({ type: 'setSystem', key: 'enabled', value })} />
-      <SetRow label="How much it does alone in your apps" desc={s.appControl === 'doit' ? 'Finishes the task. Stops for money, for anything that can’t be taken back, and for passwords' : 'Asks before each app, and before anything that sends, deletes or pays'}>
-        <Pick
-          label="App control"
-          value={s.appControl}
-          disabled={!on}
-          onPick={(mode) => send({ type: 'setAppControl', mode })}
-          options={[
-            { value: 'doit', label: 'Do it' },
-            { value: 'careful', label: 'Careful' },
-          ]}
-        />
-      </SetRow>
-      <SetRow label="While you work" desc={s.whileIWork === 'pause' ? 'Your mouse or keyboard pauses it at once. Esc twice stops it' : 'Your screen, pointer and focus stay yours. A step that needs them asks first'}>
-        <Pick
-          label="While you work"
-          value={s.whileIWork}
-          disabled={!on}
-          onPick={(mode) => send({ type: 'setWhileIWork', mode })}
-          options={[
-            { value: 'background', label: 'In the background' },
-            { value: 'pause', label: 'Pause when I use it' },
-          ]}
-        />
-      </SetRow>
-      <SetRow label="Permissions" desc={`What this ${COMPUTER === 'computer' ? 'computer' : COMPUTER} lets FriedLiver do`}>
-        <Button variant="quiet" onClick={() => send({ type: 'systemSetup' })}>
-          Check
-        </Button>
-      </SetRow>
+      <SwitchRow label="Use my apps" desc="Click, type and read in other apps" on={on} disabled={!s.supported} onChange={(value) => send({ type: 'setSystem', key: 'enabled', value })} />
+      <SwitchRow
+        label="Work in the background"
+        desc={s.whileIWork === 'pause' ? 'Off: it works in front of you. Your mouse or keyboard pauses it at once' : 'Your screen, pointer and focus stay yours'}
+        on={on && s.whileIWork !== 'pause'}
+        disabled={!on}
+        onChange={(background) => send({ type: 'setWhileIWork', mode: background ? 'background' : 'pause' })}
+      />
       <h2>Always asks</h2>
       <SetRow label="Paying" desc={spend && s.handsFree ? `Every payment over your spending limit, ${spend}` : 'Every payment, every time'}>
         <span className="set-value">Always</span>
       </SetRow>
       <h2>Allowed</h2>
-      {MAIN_TOOLS.map(tool)}
+      {ALLOWED.map(({ label, tools }) => {
+        const here = tools.filter((t) => !missing.has(t));
+        return <SwitchRow key={label} label={label} on={on && here.length > 0 && here.every((t) => s.tools[t])} disabled={!on || !here.length} onChange={(value) => here.forEach((key) => send({ type: 'setSystem', key, value }))} />;
+      })}
       <More>
-        <h2>More actions</h2>
-        {SYSTEM_TOOLS.filter((t) => !MAIN_TOOLS.includes(t)).map(tool)}
+        <SetRow label="How much it does alone in your apps" desc={s.appControl === 'doit' ? 'Finishes the task. Stops for money, for anything that can’t be taken back, and for passwords' : 'Asks before each app, and before anything that sends, deletes or pays'}>
+          <Pick
+            label="App control"
+            value={s.appControl}
+            disabled={!on}
+            onPick={(mode) => send({ type: 'setAppControl', mode })}
+            options={[
+              { value: 'doit', label: 'Do it' },
+              { value: 'careful', label: 'Careful' },
+            ]}
+          />
+        </SetRow>
+        <SetRow label="Permissions" desc={`What this ${COMPUTER === 'computer' ? 'computer' : COMPUTER} lets FriedLiver do`}>
+          <Button variant="quiet" onClick={() => send({ type: 'systemSetup' })}>
+            Check
+          </Button>
+        </SetRow>
+        <h2>Each action</h2>
+        {SYSTEM_TOOLS.map(tool)}
         <h2>Checks</h2>
         <SetRow
           label="Second check"
@@ -259,34 +262,39 @@ export function MayaSection({ view }: { view: AccountsView }) {
   return (
     <>
       <h1>Maya</h1>
-      <p className="set-lead">You talk, she passes it to your agents.</p>
-      <SetRow label="Maya" desc={maya.state === 'running' ? 'Running' : maya.state === 'installed' ? 'Installed' : 'Not installed'} data-maya={maya.state}>
-        {maya.state !== 'running' && (
+      {maya.state !== 'running' && (
+        <SetRow label="Maya" desc={maya.state === 'installed' ? 'Not running' : 'Not installed'} data-maya={maya.state}>
           <Button onClick={() => run('openMaya')}>{maya.state === 'installed' ? 'Open' : 'Get Maya'}</Button>
-        )}
-      </SetRow>
-      <SwitchRow label="Take spoken requests" desc="What you say to her starts work in this window" on={plain['voice.companion']} onChange={(v) => setPlain('voice.companion', v)} />
+        </SetRow>
+      )}
+      <SwitchRow label="Listen to Maya" desc={`What you say to her starts work here. Heard on this ${COMPUTER} only`} on={plain['voice.companion']} onChange={(v) => setPlain('voice.companion', v)} />
       <SetRow label="Who does what you say">
         <Pick label="Who does what you say" value={plain['voice.agent']} onPick={(v) => setPlain('voice.agent', v)} options={VOICE_AGENTS.filter((a) => a.value !== 'antigravity' || COMPUTER === 'Mac' || plain['voice.agent'] === 'antigravity')} />
       </SetRow>
       <SetRow label="Shortcut" desc="Hold to talk">
         <span className="set-value">{maya.shortcut}</span>
       </SetRow>
-      <SwitchRow label="Show Maya in the status bar" on={plain['maya.statusBar']} onChange={(v) => setPlain('maya.statusBar', v)} />
+      <SetRow label="Voice and look" desc="Her voice, notes in calls and saved passwords are in her own menu">
+        <Button variant="quiet" onClick={() => run('openMaya')}>
+          Open
+        </Button>
+      </SetRow>
       <h2>Hands-free</h2>
       <SwitchRow
         label="Say it, it is done"
-        desc="One yes, here or by saying “Maya, allow always”. Paying, deleting or overwriting, apps that hold secrets, steps you never asked for and reading the clipboard still ask"
+        desc="She does it without asking first. Paying, deleting and passwords still ask"
         on={canAct && !!system?.handsFree}
         disabled={!canAct}
         onChange={(value) => send({ type: 'setSystem', key: 'handsFree', value })}
       />
-      <SetRow label="Spending limit" desc={maya.spend ? `${maya.spend}. Only with hands-free on, and only what you asked to buy` : 'None: every payment asks'}>
+      <SetRow label="Spending limit" desc={maya.spend ? `${maya.spend}, for what you asked to buy` : 'None: every payment asks'}>
         <Button variant="quiet" onClick={() => run('spendLimit')}>
           {maya.spend ? 'Change' : 'Set'}
         </Button>
       </SetRow>
-      <p className="set-note">Her voice, her look, “Hey Maya”, notes and passwords are in her own menu.</p>
+      <More>
+        <SwitchRow label="Show Maya in the status bar" on={plain['maya.statusBar']} onChange={(v) => setPlain('maya.statusBar', v)} />
+      </More>
     </>
   );
 }
@@ -302,15 +310,15 @@ export function GeneralSection({ view }: { view: AccountsView }) {
   return (
     <>
       <h1>General</h1>
-      <SetRow label="Look" desc={view.theme}>
-        <Button variant="quiet" onClick={() => run('theme')}>
-          Change
+      <SetRow label="Look">
+        <Button variant="quiet" iconEnd="chevronDown" title="Change" onClick={() => run('theme')}>
+          {view.theme}
         </Button>
       </SetRow>
-      <SetRow label="Text size" desc="For chats you open from now on">
+      <SetRow label="Text size">
         <Pick label="Text size" value={String(size)} onPick={(v) => setPlain('chat.fontSize', Number(v))} options={[...new Set([...SIZES, size])].sort((a, b) => a - b).map((n) => ({ value: String(n), label: n === 13 ? 'Normal' : String(n) }))} />
       </SetRow>
-      <SetRow label="Open links in" desc={`Hold ${COMPUTER === 'Mac' ? '⌘' : 'Ctrl'} to open one the other way`}>
+      <SetRow label="Open links in">
         <Pick
           label="Open links in"
           value={view.links}

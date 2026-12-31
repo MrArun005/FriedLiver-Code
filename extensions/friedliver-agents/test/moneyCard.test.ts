@@ -1,7 +1,6 @@
 // The disguised-payment card (owner, 2026-12-16): a vaguely named "Continue" judged as money by the words around it
-// ("Order total ₹2,499"), in app control and in the built-in browser, is the same red press-and-hold card as an
-// explicit Pay. Drawn by React on a page of its own: its look, and that a click, a
-// tap of Enter or a let-go-early hold allows nothing; only the full hold does.
+// ("Order total ₹2,499"), in app control and in the built-in browser, is the same card as an explicit Pay.
+// Drawn by React on a page of its own: its look, and what pays: a click on "Pay", or Enter held; nothing else.
 import { act, createElement as h } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOLD_MS } from '../src/shared/hold';
@@ -41,44 +40,34 @@ const allowed = () => posted.filter((m) => (m as { type?: string; answer?: strin
 
 describe('the disguised-payment card', () => {
   for (const [name, item] of Object.entries(CASES))
-    it(`${name}: red, careful, one hold button, nothing that allows another way`, async () => {
+    it(`${name}: careful, one answer that pays, nothing that allows it for longer`, async () => {
       const { root, section, hold } = await draw(item);
       expect(section.getAttribute('data-tone')).toBe('careful');
       expect(section.getAttribute('data-risk')).toBe('careful');
       expect(hold).toHaveLength(1);
-      expect(hold[0].getAttribute('class')).toContain('fl-btn--danger');
-      expect(hold[0].getAttribute('aria-label')).toBe('Press and hold to allow');
-      expect(root.text()).toContain('Places an order or pays');
-      expect(root.text()).toContain('once only');
-      // No "Allow" button that allows on a click, no "Go now" or "When I'm idle".
-      expect(root.all('fl-btn--primary')).toHaveLength(0);
+      expect(hold[0].textContent).toBe('Pay');
+      expect(root.text()).toContain('Don’t pay');
+      expect(root.all('apv-q')[0].textContent).toBe('Make this payment?');
+      expect(root.all('fl-btn--primary')).toHaveLength(1);
       expect(root.text()).not.toMatch(/Go now|When I.m idle|for this chat|Always allow/);
       root.close();
     });
 
-  it('a click, a tap of Enter or Space, or a hold let go early allows nothing; the full hold allows once', async () => {
+  // The owner's design (2026-12-31): paying is one plain click on "Pay …"; the keyboard, which can answer by accident, still holds.
+  it('a click meant for what was there a moment ago, a tap of Enter or Space, or a key let go early pays nothing', async () => {
     for (const item of Object.values(CASES)) {
       posted.length = 0;
       const { root, hold } = await draw(item);
       const b = hold[0];
-      // A click: down and straight up.
-      fire(b, 'pointerdown');
-      fire(b, 'pointerup');
       fire(b, 'click');
       act(() => void vi.advanceTimersByTime(HOLD_MS * 2));
-      // Enter and Space, tapped.
       for (const key of ['Enter', ' ']) {
         fire(b, 'keydown', { key });
         fire(b, 'keyup', { key });
         act(() => void vi.advanceTimersByTime(HOLD_MS * 2));
       }
-      // Held, but let go at 90%, or the pointer left the button.
-      fire(b, 'pointerdown');
-      act(() => void vi.advanceTimersByTime(HOLD_MS * 0.9));
-      fire(b, 'pointerup');
       fire(b, 'keydown', { key: 'Enter' });
       act(() => void vi.advanceTimersByTime(HOLD_MS * 0.9));
-      fire(b, 'pointerleave');
       fire(b, 'keyup', { key: 'Enter' });
       act(() => void vi.advanceTimersByTime(HOLD_MS * 2));
       // A held key's auto-repeat does not restart or finish it.
@@ -88,10 +77,21 @@ describe('the disguised-payment card', () => {
       fire(b, 'keyup', { key: 'Enter' });
       act(() => void vi.advanceTimersByTime(HOLD_MS * 2));
       expect(allowed()).toEqual([]);
-      // Held to the end: allowed, once.
-      fire(b, 'pointerdown');
-      expect(b.getAttribute('data-holding')).toBe('');
-      act(() => void vi.advanceTimersByTime(HOLD_MS));
+      root.close();
+    }
+  });
+
+  it('a click on "Pay" pays once; so does Enter held to the end', async () => {
+    for (const how of ['click', 'keys']) {
+      posted.length = 0;
+      const { root, hold } = await draw(Object.values(CASES)[0]);
+      act(() => void vi.advanceTimersByTime(5000));
+      if (how === 'click') fire(hold[0], 'click');
+      else {
+        fire(hold[0], 'keydown', { key: 'Enter' });
+        expect(hold[0].getAttribute('data-holding')).toBe('');
+        act(() => void vi.advanceTimersByTime(HOLD_MS));
+      }
       expect(allowed()).toEqual([{ type: 'bridge', requestId: 'r1', answer: 'allow' }]);
       root.close();
     }
@@ -122,24 +122,17 @@ describe('the money card\'s first line: "<button words> · <price> · <site or m
     expect(moneySummary({ label: '', around: 'Amount due INR 1,250', site: 'pay.example.com' })).toBe('this button · INR 1,250 · pay.example.com');
   });
 
-  it('on the card: the line first, the reason, the page\'s words only behind "Details"', async () => {
+  it('on the card: the question is the line, what else is known in rows, and none of the page\'s words', async () => {
     const page = 'Click button “Book on EaseMyTrip” on www.kayak.co.in on a page that says “EaseMyTrip ₹9,028 Economy Free cancellation …”';
     for (const item of [
       bridge({ text: page, money: true, moneyLine: 'Book · ₹9,028 · EaseMyTrip', guard: 'This spends money: asked every time, in every mode.', always: 'https://www.kayak.co.in' }),
       bridge({ tool: 'system_ui_act', target: { system: 'Google Chrome' }, text: page, money: true, moneyLine: 'Book · ₹9,028 · EaseMyTrip', guard: 'This spends money: you decide.' }),
     ]) {
       const { root } = await draw(item);
-      const line = root.all('apv-money');
-      expect(line).toHaveLength(1);
-      expect(line[0].textContent).toBe('Book · ₹9,028 · EaseMyTrip');
-      const body = root.all('apv-bd')[0].textContent;
-      expect(body.indexOf('Book · ₹9,028 · EaseMyTrip')).toBeLessThan(body.indexOf('This spends money'));
-      // The full text only inside the disclosure, never as the title.
-      const details = root.all('apv-details');
-      expect(details).toHaveLength(1);
-      expect(details[0].localName).toBe('details');
-      expect(details[0].textContent).toBe(`Details${page}`);
-      expect(root.text().split(page)).toHaveLength(2);
+      expect(root.all('apv-q')[0].textContent).toBe('Book · ₹9,028?');
+      expect(root.all('apv-facts')[0].textContent).toContain('EaseMyTrip');
+      expect(root.all('apv-facts')[0].textContent).toMatch(/kayak\.co\.in|Google Chrome/);
+      expect(root.text()).not.toContain('Free cancellation');
       root.close();
     }
   });

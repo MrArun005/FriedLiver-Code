@@ -23,9 +23,8 @@ export function RestrictedPage() {
     <main className="restricted" data-restricted="">
       <h2>{RESTRICTED.title}</h2>
       <p>{whyIn(folder)}</p>
-      <p>{RESTRICTED.careful}</p>
       <div className="restricted-actions">
-        <Button variant="primary" onClick={() => post({ type: 'trust' })}>
+        <Button variant="primary" title={RESTRICTED.careful} onClick={() => post({ type: 'trust' })}>
           {RESTRICTED.trust}
         </Button>
         <Button variant="quiet" onClick={() => post({ type: 'openFolder' })}>

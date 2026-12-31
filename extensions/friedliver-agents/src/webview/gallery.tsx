@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IMAGE_SOURCES,
   SOURCE_LABEL,
@@ -16,7 +16,7 @@ import {
 import { age, type AppState } from '../shared/model';
 import { Icon, Popover, isTyping, send, useNearScreen, usePersisted } from './common';
 import { Viewer, useSrc } from './viewer';
-import { HeadSearch, PageHead, PageTabs, focusSearch } from './page';
+import { HeadSearch, PageHead, focusSearch } from './page';
 import { Button, IconButton, MenuItem, MenuSep, MenuTitle, Progress, Toast, ToastRegion, keyText } from './ui';
 
 const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
@@ -27,8 +27,6 @@ interface Props {
   state: AppState;
   outside: readonly OutsideImages[];
   now: number;
-  /** The way to the other pages, from the window it is in. */
-  tabs?: ReactNode;
   /** The host's copies: space used, pinned and hidden images. */
   store?: ImageStoreInfo;
 }
@@ -37,7 +35,7 @@ interface Props {
  * Every image an agent read, took or made, and every image you attached, under the task it came from, newest first:
  * one filter (a task, how it came), a search, thumbnails loaded as they near the screen, and a large preview.
  */
-export function Gallery({ state, outside, now, tabs, store }: Props) {
+export function Gallery({ state, outside, now, store }: Props) {
   const { images, chats } = useMemo(() => {
     // Images you were done looking at are gone from every tab.
     const hidden = new Set(store?.hidden);
@@ -136,7 +134,7 @@ export function Gallery({ state, outside, now, tabs, store }: Props) {
   const filter = tab ? chatOf.get(tab)!.title : sources.length ? sources.map((s) => SOURCE_LABEL[s]).join(', ') : 'Every task';
   return (
     <main className="page gallery">
-      <PageHead tabs={tabs ?? <PageTabs at="images" />}>
+      <PageHead title="Images">
         {images.length > 0 && (
           <>
             <Popover

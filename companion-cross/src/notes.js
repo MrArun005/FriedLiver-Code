@@ -9,8 +9,8 @@ const path = require('path');
 
 /** The words of the one-time sheet before the first notes. */
 const CONSENT = {
-  title: 'Before you take notes of a call',
-  text: "Others in the call can't see FriedLiver is listening. Many places require you to tell them. Tell them before you start.",
+  title: 'Tell them you’re taking notes',
+  text: 'The others can’t see it, and many places require it. Maya hears both sides on this computer and keeps only the text.',
   ok: "I'll tell them",
   cancel: 'Cancel',
 };

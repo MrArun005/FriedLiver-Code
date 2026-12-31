@@ -104,6 +104,53 @@ export function diffPreview(before: string | null | undefined, after: string | n
   return { added, removed, lines, more };
 }
 
+/** A changed line with its number in the file: the old one for a line that went, else the new one. */
+export interface NumberedLine extends DiffLine {
+  n: number;
+  /** Unchanged lines were left out above it. */
+  gap?: true;
+}
+
+export interface FileChanges {
+  path: string;
+  added: number;
+  removed: number;
+  lines: NumberedLine[];
+  /** Changed lines left out of `lines`. */
+  more: number;
+}
+
+/** A file's changes to read in place: each change with its context, numbered, `max` lines at most. */
+export function numberedChanges(path: string, before: string | null | undefined, after: string | null | undefined, context = 3, max = 600): FileChanges {
+  let [was, is] = [0, 0];
+  const all = diffLines(before, after).map((l) => {
+    if (l.op !== '+') was++;
+    if (l.op !== '-') is++;
+    return { ...l, n: l.op === '-' ? was : is };
+  });
+  const near = new Uint8Array(all.length);
+  let [added, removed] = [0, 0];
+  all.forEach((l, i) => {
+    if (l.op === ' ') return;
+    if (l.op === '+') added++;
+    else removed++;
+    near.fill(1, Math.max(0, i - context), i + context + 1);
+  });
+  const lines: NumberedLine[] = [];
+  let more = 0;
+  let last = -1;
+  all.forEach((l, i) => {
+    if (!near[i]) return;
+    if (lines.length >= max) {
+      if (l.op !== ' ') more++;
+      return;
+    }
+    lines.push({ ...l, text: l.text.length > MAX_LINE ? `${l.text.slice(0, MAX_LINE)}…` : l.text, ...(last >= 0 && i > last + 1 ? { gap: true as const } : {}) });
+    last = i;
+  });
+  return { path, added, removed, lines, more };
+}
+
 /**
  * A unified diff (hunks with `context` lines around each change) by Myers' O((N+M)·D) algorithm, so
  * a few edits in a big file cost little. Null when more than `maxEdits` lines changed: a rewrite,

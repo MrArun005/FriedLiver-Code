@@ -105,14 +105,6 @@ function PermissionsStep({ view }: { view: FlowView }) {
           )}
         </SetRow>
       ))}
-      {!view.rows.every(isOn) && (
-        <p className="set-note">
-          Checked again every two seconds.{' '}
-          <Button variant="link" muted onClick={() => post({ type: 'recheck' })}>
-            Check now
-          </Button>
-        </p>
-      )}
       {view.platform === 'win' && (
         <p className="set-note" data-note="smartscreen">
           If Windows said “Windows protected your PC” when you installed: FriedLiver is not signed by Microsoft yet. It asks once.

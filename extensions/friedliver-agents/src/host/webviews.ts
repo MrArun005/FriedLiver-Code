@@ -15,7 +15,7 @@ export const STYLESHEETS = ['fonts.css', 'tokens.css', 'webview.css', 'component
 export function platformName(platform: NodeJS.Platform = process.platform): 'mac' | 'windows' | 'linux' {
   return platform === 'darwin' ? 'mac' : platform === 'win32' ? 'windows' : 'linux';
 }
-export type Script = 'chat' | 'tasks' | 'images' | 'welcome' | 'command';
+export type Script = 'chat' | 'tasks' | 'welcome' | 'command';
 
 /** One webview showing agent state: the side view, the center chat, the task board or images. */
 export interface Surface {
@@ -40,7 +40,7 @@ export function webviewOptions(extensionUri: vscode.Uri): vscode.WebviewOptions 
 }
 
 /** Strict CSP: nonce scripts, no remote content, images only from data: URIs and the extension. */
-export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, script: Script | 'accounts' | 'setup' | 'restricted', title: string, list = false, chatId?: string): string {
+export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, script: Script | 'accounts' | 'setup' | 'restricted', title: string, list = false, chatId?: string, single = false): string {
   const nonce = randomBytes(16).toString('base64');
   const chat = vscode.workspace.getConfiguration('friedliver.chat');
   const media = (file: string) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', file)).toString();
@@ -60,7 +60,7 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, s
 ${STYLESHEETS.map((f) => `<link rel="stylesheet" href="${media(f)}">`).join('\n')}
 <title>${escapeHtml(title)}</title>
 </head>
-<body data-surface="${script}"${list ? ' data-view="list"' : ''}${chatId ? ` data-chat="${escapeHtml(chatId)}"` : ''} data-platform="${platformName()}" data-font="${escapeHtml(chat.get<string>('fontFamily', ''))}" data-accent="${escapeHtml(chat.get<string>('accentColor', '#D97757'))}" data-font-size="${escapeHtml(String(chat.get<number>('fontSize', 13)))}">
+<body data-surface="${script}"${list ? ' data-view="list"' : script === 'chat' && !chatId && !single ? ' data-view="panel"' : ''}${chatId ? ` data-chat="${escapeHtml(chatId)}"` : ''} data-platform="${platformName()}" data-font="${escapeHtml(chat.get<string>('fontFamily', ''))}" data-accent="${escapeHtml(chat.get<string>('accentColor', '#D97757'))}" data-font-size="${escapeHtml(String(chat.get<number>('fontSize', 13)))}">
 <div id="root"><div class="boot" role="status">Loading…</div></div>
 <script nonce="${nonce}" src="${media(`dist/${script}.js`)}"></script>
 </body>
@@ -76,7 +76,7 @@ export function attachSurface(
   log: (line: string) => void,
 ): vscode.Disposable {
   surface.webview.options = webviewOptions(extensionUri);
-  surface.webview.html = webviewHtml(surface.webview, extensionUri, surface.kind, title, surface.list, surface.single ? surface.selected : undefined);
+  surface.webview.html = webviewHtml(surface.webview, extensionUri, surface.kind, title, surface.list, surface.single ? surface.selected : undefined, surface.single);
   return surface.webview.onDidReceiveMessage((raw: unknown) => {
     const message = parseWebviewMessage(raw);
     if (!message) {

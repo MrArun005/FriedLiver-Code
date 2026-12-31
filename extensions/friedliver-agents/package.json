@@ -69,8 +69,8 @@
       "activitybar": [
         {
           "id": "friedliver-chats",
-          "title": "Chats",
-          "icon": "$(comment-discussion)"
+          "title": "Tasks",
+          "icon": "$(list-flat)"
         },
         {
           "id": "friedliver",
@@ -92,12 +92,6 @@
           "type": "webview",
           "id": "friedliver.agents",
           "name": "Agents"
-        },
-        {
-          "type": "webview",
-          "id": "friedliver.images",
-          "name": "Images",
-          "visibility": "hidden"
         },
         {
           "id": "friedliver.accounts",
@@ -138,6 +132,12 @@
         "category": "FriedLiver"
       },
       {
+        "command": "friedliver.search",
+        "title": "Search",
+        "category": "FriedLiver",
+        "icon": "$(search)"
+      },
+      {
         "command": "friedliver.newChat",
         "title": "New Chat with…",
         "category": "FriedLiver",
@@ -154,6 +154,11 @@
         "title": "New Chat",
         "category": "FriedLiver",
         "icon": "$(comment)"
+      },
+      {
+        "command": "friedliver.showImages",
+        "title": "Images",
+        "category": "FriedLiver"
       },
       {
         "command": "friedliver.moveToCenter",
@@ -475,7 +480,7 @@
         {
           "command": "friedliver.moveToCenter",
           "when": "view == friedliver.agents",
-          "group": "navigation@3"
+          "group": "1_more@3"
         },
         {
           "command": "friedliver.openBrowser",
@@ -524,7 +529,7 @@
         {
           "command": "friedliver.review.acceptAll",
           "when": "resourceScheme == friedliver-proposed && friedliver.reviewActive",
-          "group": "navigation@3"
+          "group": "1_more@3"
         },
         {
           "command": "friedliver.toggleCodeAndChat",
@@ -544,7 +549,7 @@
         {
           "command": "friedliver.inlineEdit.reject",
           "when": "resourceScheme == friedliver-inline",
-          "group": "navigation@3"
+          "group": "1_more@3"
         },
         {
           "command": "friedliver.newChatFromTitle",
@@ -764,6 +769,16 @@
           "light": "#4e59b1",
           "highContrast": "#a9b6f5",
           "highContrastLight": "#4e59b1"
+        }
+      },
+      {
+        "id": "friedliver.agentChangeBackground",
+        "description": "Background of the lines an agent changed in the open file, until Keep or Undo.",
+        "defaults": {
+          "dark": "#6cc18b1a",
+          "light": "#2f8a531a",
+          "highContrast": "#6cc18b33",
+          "highContrastLight": "#2f8a5326"
         }
       },
       {
@@ -1979,6 +1994,7 @@
     "zod": "^4.6.7"
   },
   "enabledApiProposals": [
+    "quickPickSortByLabel",
     "browser",
     "externalUriOpener"
   ]

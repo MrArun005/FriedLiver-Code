@@ -43,6 +43,10 @@ export function buildTheme(source) {
   const c = def.colors;
   const s = def.syntax;
   const dark = def.type === 'dark';
+  // A palette may set functions apart and leave types, numbers and constants in the text's own colour (the Editor board).
+  const calls = s.function ?? s.identifier;
+  const names = s.function ? s.identifier : s.type;
+  const values = s.function ? s.identifier : s.number;
 
   // Derived colors, all from the palette.
   const selection = dark ? a(c['text-2'], 0x33) : a(c['text-2'], 0x26);
@@ -438,7 +442,7 @@ export function buildTheme(source) {
     'editorMultiCursor.primary.foreground': c.text,
     'editorMultiCursor.secondary.foreground': c['text-2'],
     'editorLineNumber.foreground': c.muted,
-    'editorLineNumber.activeForeground': c.text,
+    'editorLineNumber.activeForeground': s.function ? c.muted : c.text,
     'editorLineNumber.dimmedForeground': a(c.muted, 0x80),
     'editor.lineHighlightBackground': c.panel,
     'editor.lineHighlightBorder': NONE,
@@ -954,13 +958,16 @@ export function buildTheme(source) {
   const tokenColors = [
     rule('Comments', ['comment', 'punctuation.definition.comment', 'string.comment', 'comment.block.documentation'], s.comment, ''),
     rule('Doc tags', ['storage.type.class.jsdoc', 'keyword.other.phpdoc', 'comment.block.documentation entity.name.type', 'comment.block.documentation variable'], s.comment, 'bold'),
-    rule('Keywords and storage', ['keyword', 'keyword.control', 'keyword.other', 'keyword.operator.new', 'keyword.operator.expression', 'keyword.operator.logical.python', 'keyword.operator.word', 'storage', 'storage.type', 'storage.modifier', 'variable.language', 'support.type.primitive', 'punctuation.definition.template-expression', 'punctuation.section.embedded'], s.keyword),
-    rule('Operators and punctuation', ['keyword.operator', 'punctuation', 'meta.brace', 'punctuation.separator', 'punctuation.terminator', 'punctuation.accessor', 'meta.delimiter'], s.delimiter),
-    rule('Types', ['entity.name.type', 'entity.name.class', 'entity.name.namespace', 'entity.name.scope-resolution', 'entity.other.inherited-class', 'support.type', 'support.class', 'storage.type.cs', 'storage.type.java', 'storage.type.generic', 'meta.type.cast.expr', 'entity.name.type.module'], s.type),
-    rule('Functions', ['entity.name.function', 'support.function', 'meta.function-call', 'entity.name.function.member', 'variable.function'], s.identifier),
+    rule('Keywords and storage', ['keyword', 'keyword.control', 'keyword.other', 'keyword.operator.new', 'keyword.operator.expression', 'keyword.operator.logical.python', 'keyword.operator.word', 'storage', 'storage.type', 'storage.modifier', 'variable.language'], s.keyword),
+    rule('Primitive types', ['support.type.primitive'], s.function ? s.identifier : s.keyword),
+    rule('Template expressions', ['punctuation.definition.template-expression', 'punctuation.section.embedded'], s.function ? s.string : s.keyword),
+    rule('Operators and punctuation', ['keyword.operator', 'punctuation', 'meta.brace', 'punctuation.separator', 'punctuation.terminator', 'punctuation.accessor', 'meta.delimiter', ...(s.function ? ['storage.type.function.arrow'] : [])], s.delimiter),
+    rule('Types', ['entity.name.type', 'entity.name.class', 'entity.name.namespace', 'entity.name.scope-resolution', 'entity.other.inherited-class', 'support.type', 'support.class', 'storage.type.cs', 'storage.type.java', 'storage.type.generic', 'meta.type.cast.expr', 'entity.name.type.module'], names),
+    rule('Functions', ['entity.name.function', 'support.function', 'meta.function-call', 'entity.name.function.member', 'variable.function'], calls),
     rule('Variables', ['variable', 'variable.other', 'variable.parameter', 'meta.definition.variable', 'support.variable', 'meta.object-literal.key', 'entity.name.variable'], s.identifier),
     rule('Strings', ['string', 'string.quoted', 'string.template', 'string.unquoted', 'punctuation.definition.string', 'string punctuation.section.embedded source', 'markup.inline.raw', 'markup.fenced_code.block'], s.string),
-    rule('Numbers and constants', ['constant.numeric', 'constant.language', 'constant.other', 'support.constant', 'variable.other.constant', 'variable.other.enummember', 'entity.name.constant', 'keyword.other.unit'], s.number),
+    rule('Language constants', ['constant.language'], s.function ? s.keyword : s.number),
+    rule('Numbers and constants', ['constant.numeric', 'constant.other', 'support.constant', 'variable.other.constant', 'variable.other.enummember', 'entity.name.constant', 'keyword.other.unit'], values),
     rule('Regular expressions and escapes', ['string.regexp', 'constant.character', 'constant.character.escape', 'constant.other.placeholder', 'constant.other.character-class.regexp', 'keyword.operator.quantifier.regexp', 'constant.other.color'], s.regexp),
     rule('Decorators and annotations', ['meta.decorator', 'punctuation.decorator', 'entity.name.function.decorator', 'storage.type.annotation', 'entity.name.function.macro', 'meta.preprocessor', 'keyword.control.directive'], s.number),
     rule('Tags', ['entity.name.tag', 'support.class.component', 'meta.tag.sgml.doctype'], s.keyword),
@@ -983,32 +990,32 @@ export function buildTheme(source) {
   ];
 
   const semanticTokenColors = {
-    namespace: s.type,
-    type: s.type,
-    class: s.type,
-    enum: s.type,
-    interface: s.type,
-    struct: s.type,
-    typeParameter: s.type,
-    'type.defaultLibrary': s.type,
-    function: s.identifier,
-    method: s.identifier,
+    namespace: names,
+    type: names,
+    class: names,
+    enum: names,
+    interface: names,
+    struct: names,
+    typeParameter: names,
+    'type.defaultLibrary': names,
+    function: calls,
+    method: calls,
     macro: s.number,
     decorator: s.number,
     variable: s.identifier,
     parameter: s.identifier,
     property: s.identifier,
-    'variable.readonly': s.number,
-    'variable.defaultLibrary': s.type,
+    'variable.readonly': values,
+    'variable.defaultLibrary': names,
     'property.readonly': s.identifier,
-    enumMember: s.number,
+    enumMember: values,
     event: s.identifier,
     label: s.delimiter,
     keyword: s.keyword,
     modifier: s.keyword,
     comment: s.comment,
     string: s.string,
-    number: s.number,
+    number: values,
     regexp: s.regexp,
     operator: s.delimiter,
     '*.deprecated': { strikethrough: true },

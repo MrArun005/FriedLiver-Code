@@ -18,13 +18,14 @@ import { claudeEntry, registerClaude, removeTokenFile, unregisterClaude, writeTo
 import { isExternal } from './bridge/protocol';
 import { ProjectIndexHost } from './host/projectIndexHost';
 import type { AgentToAgent, BridgeAnswer } from './host/bridgeRequests';
-import { registerBeforeProvider, viewChanges } from './host/changes';
+import { chatChanges, registerBeforeProvider, viewChanges } from './host/changes';
 import { AgentCore, frontApp, VENDOR_AGENTS, messageOf } from './host/core';
 import { CustomSecrets, parseCustomAgents, publicCustomAgents, type CustomAgentConfig } from './host/customAgents';
 import { OTHER_AGENTS } from './host/otherAgents';
 import { Dictation, dictationSettings, helperArgs, helperPath, micSettings } from './host/dictation';
 import { EditorAgent } from './host/editor';
 import { InlineEditor } from './host/inlineEditor';
+import { KeepChanges } from './host/keepChanges';
 import { imagePreview, imageThumb, workerScaler } from './host/imageAccess';
 import { ImageStore, sweepOld, type Copy, type GalleryRef, type Limits } from './host/imageStore';
 import { commandNotice, plainText } from './host/notify';
@@ -50,6 +51,7 @@ import { ProjectRun, chatGPTLogin } from './host/projectRun';
 import { VoiceLink } from './host/voiceLink';
 import { realMayaSystem } from './host/maya';
 import { MayaButton } from './host/mayaButton';
+import { searchEverything } from './host/searchEverything';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { DesktopLock } from './host/desktopLock';
 import { MachineLock } from './host/machineLock';
@@ -194,7 +196,8 @@ export class Controller {
   private readonly autoItem = vscode.window.createStatusBarItem('friedliver.fullAuto', vscode.StatusBarAlignment.Right, 101);
   private shownStatus?: string;
   /** Open Decision Inbox ran while All tasks was loading. */
-  private taskPageWanted?: 'showInbox' | 'showImages';
+  private taskPageWanted?: 'showList' | 'showInbox' | 'showImages';
+  private taskPageAt: 'tasks' | 'images' = 'tasks';
   private agentsView?: vscode.WebviewView;
   /** Chats in the editor area: each its own editor tab. */
   private readonly chatTabs = new ChatTabs<vscode.WebviewPanel>((chatId, column, preserveFocus) => {
@@ -664,7 +667,6 @@ export class Controller {
         { webviewOptions: { retainContextWhenHidden: false } },
       ),
       vscode.window.registerWebviewViewProvider('friedliver.chats', { resolveWebviewView: (view) => this.resolveView(view, 'chat', 'Chats', true) }),
-      vscode.window.registerWebviewViewProvider('friedliver.images', { resolveWebviewView: (view) => this.resolveView(view, 'images', 'Images') }),
       { dispose: () => this.scaler.dispose() },
       vscode.window.registerWebviewPanelSerializer('friedliver.tasks', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'tasks') }),
       vscode.window.registerWebviewPanelSerializer('friedliver.welcome', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'welcome') }),
@@ -736,7 +738,7 @@ export class Controller {
 
     // Maya (the Companion) in the status bar: running (linked here), installed or not; a click opens her menu.
     this.mayaButton = new MayaButton(realMayaSystem(), () => (this.voiceLink?.companions ?? 0) > 0, this.mayaLinked.event);
-    context.subscriptions.push(this.mayaButton, this.mayaLinked);
+    context.subscriptions.push(this.mayaButton, this.mayaLinked, this.mayaLinked.event(() => this.syncAround()), vscode.window.tabGroups.onDidChangeTabs(() => this.syncAround()), vscode.window.tabGroups.onDidChangeTabGroups(() => this.syncAround()));
     perfMark('start:voice');
     command('friedliver.newChat', (agent?: unknown) => this.newChat(isAgentKey(agent) ? agent : undefined));
     // The editor title's chat button (every tab, beside Split Editor): the same "New chat with…" picker.
@@ -804,7 +806,18 @@ export class Controller {
     command('friedliver.toggleCodeAndChat', () => this.toggleCodeAndChat());
     command('friedliver.openTasks', () => this.openTasks());
     command('friedliver.commandCenter', () => this.openCommandCenter());
+    command('friedliver.showImages', () => this.openTaskPage('showImages'));
     // `{ draft }`: what was typed in the built-in Agents window, which patch 0230 sends here instead of opening it.
+    command('friedliver.search', () =>
+      searchEverything({
+        chats: () => this.core.snapshot.chats,
+        openChat: (id) => this.showChat(id),
+        start: async (text) => {
+          const chatId = await this.newChat(this.core.snapshot.chats.reduce<ChatView | undefined>((a, c) => (c.agent !== 'demo' && (!a || c.lastActivity > a.lastActivity) ? c : a), undefined)?.agent ?? 'claude', undefined, text);
+          if (chatId) void this.core.send(chatId, text, []).catch((err: unknown) => this.error(err));
+        },
+      }),
+    );
     command('friedliver.welcome', (opts?: unknown) => this.openWelcome(draftFrom(opts)));
     // The title bar's Needs-you pill (§2.33) opens All tasks, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
@@ -890,7 +903,7 @@ export class Controller {
       shownAgents: () => shownAgents(testAgentsOn()),
       error: (err) => this.error(err),
     });
-    context.subscriptions.push(this.editor, new InlineEditor(this.core, this.inlineChats));
+    context.subscriptions.push(this.editor, new InlineEditor(this.core, this.inlineChats), new KeepChanges(this.core));
     this.updateDecisions();
   }
 
@@ -1088,10 +1101,10 @@ export class Controller {
     };
     if (kind === 'chat' && !list) {
       this.agentsView = view;
-      // The view keeps its name; the open chat's topic goes beside it.
+      // Its head is the open task's own name.
       surface.retitle = (chat) => {
-        const description = chat ? panelTitle(chat).title : undefined;
-        if (view.description !== description) view.description = description;
+        const name = (chat && panelTitle(chat).title) || title;
+        if (view.title !== name) view.title = name;
       };
     }
     this.addSurface(surface, title, view);
@@ -1257,6 +1270,7 @@ export class Controller {
           // Queued actions are already in the snapshot: send them first, while this surface isn't ready, so it never gets them twice.
           this.batcher.flush();
           surface.ready = true;
+          if (surface.list) this.syncAround();
           // A chat's own tab gets the other chats trimmed (slimFor): it draws one chat, not every transcript.
           const state = surface.single && surface.selected ? slimFor(stateFor(surface.kind, this.core.snapshot), surface.selected) : stateFor(surface.kind, this.core.snapshot);
           perfMark('webview:ready', { kind: surface.kind, ...(perfOn ? { bytes: JSON.stringify(state).length } : {}) });
@@ -1274,7 +1288,7 @@ export class Controller {
             post(surface, { type: this.taskPageWanted });
             this.taskPageWanted = undefined;
           }
-          if (surface.kind === 'tasks' || surface.kind === 'images') {
+          if (surface.kind === 'tasks') {
             if (this.claudeImages.length) post(surface, { type: 'claudeImages', sessions: this.claudeImages });
             post(surface, { type: 'imageStore', store: this.imageInfo() });
             this.refreshClaudeSessions();
@@ -1415,7 +1429,7 @@ export class Controller {
           else this.dictation.stop(m.chatId);
           return;
         case 'attach':
-          post(surface, { type: 'attached', images: await this.pickImages(), ...(m.chatId ? { chatId: m.chatId } : {}) });
+          post(surface, { type: 'attached', images: m.window ? await this.pickWindow() : await this.pickImages(), ...(m.chatId ? { chatId: m.chatId } : {}) });
           return;
         case 'openFile': {
           const file = insideRoots(m.path, this.core.roots());
@@ -1443,7 +1457,7 @@ export class Controller {
           if (approval === null) return;
           const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent] ?? this.quickChoice(m.agent, m.prompt), approval, byPerson: true, messageFollows: true });
           if (!approval) this.offerFullStart(chat.id);
-          void this.core.send(chat.id, m.prompt).catch((err: unknown) => this.error(err));
+          void this.core.send(chat.id, m.prompt, m.images).catch((err: unknown) => this.error(err));
           // From the Welcome page: the new chat opens, so you watch it start.
           if (surface.kind === 'welcome') await this.showChat(chat.id);
           return;
@@ -1511,8 +1525,14 @@ export class Controller {
         case 'maya':
           await vscode.commands.executeCommand('friedliver.maya.menu');
           return;
+        case 'talk':
+          await vscode.commands.executeCommand('friedliver.maya.open');
+          return;
+        case 'search':
+          await vscode.commands.executeCommand('friedliver.search');
+          return;
         case 'openTasks':
-          this.openTasks();
+          this.openTaskPage('showList');
           return;
         case 'openFolder':
           // The task typed before: kept for the window the folder opens in, and started there (startPendingTask).
@@ -1565,6 +1585,9 @@ export class Controller {
         case 'archive':
           this.core.archive(m.chatId, m.archived);
           return;
+        case 'showApp':
+          await this.core.showApp(m.chatId);
+          return;
         case 'star':
           this.core.star(m.chatId, m.starred);
           return;
@@ -1592,6 +1615,13 @@ export class Controller {
           return;
         }
         case 'viewChanges':
+          if (m.here) {
+            const files = await chatChanges(this.core, m.chatId);
+            if (files.length) {
+              post(surface, { type: 'changes', chatId: m.chatId, files });
+              return;
+            }
+          }
           await viewChanges(this.core, m.chatId);
           return;
         case 'setOption':
@@ -1834,11 +1864,23 @@ export class Controller {
     this.openTaskPage('showInbox');
   }
 
-  private openTaskPage(type: 'showInbox' | 'showImages'): void {
+  /** The side bar's list marks the page on screen and says whether Maya listens. */
+  private syncAround(): void {
+    const surface = [...this.surfaces].find((s) => s.list && s.ready);
+    if (!surface) return;
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    const type = input instanceof vscode.TabInputWebview ? input.viewType : '';
+    const page = type.endsWith('friedliver.welcome') ? 'home' : type.endsWith('friedliver.tasks') ? this.taskPageAt : undefined;
+    post(surface, { type: 'around', listening: (this.voiceLink?.companions ?? 0) > 0, ...(page ? { page } : {}) });
+  }
+
+  private openTaskPage(type: 'showList' | 'showInbox' | 'showImages'): void {
+    this.taskPageAt = type === 'showImages' ? 'images' : 'tasks';
     const live = [...this.surfaces].find((s) => s.kind === 'tasks' && s.ready && s.visible());
     this.openTasks();
     if (live) post(live, { type });
     else this.taskPageWanted = type;
+    this.syncAround();
   }
 
   /** While you look at All tasks, a diff an agent opens goes beside it, unfocused, instead of covering it. */
@@ -2495,6 +2537,23 @@ export class Controller {
     const open = await vscode.window.showInformationMessage(`${agentFace(agent).name} printed a sign-in link.`, 'Open sign-in page');
     // Sign-in pages talk back to the agent on this machine: the system browser, never FriedLiver's.
     if (open) await openInSystemBrowser(url);
+  }
+
+  /** "Screenshot of a window": which one, then its picture as it looks now. The person chose it, so nothing asks. */
+  private async pickWindow(): Promise<Attachment[]> {
+    try {
+      const { windows } = JSON.parse(await this.core.pressed({ tool: 'system_apps' })) as { windows: { id: number; app: string; title?: string }[] };
+      const picked = await vscode.window.showQuickPick(
+        windows.map((w) => ({ label: w.app, description: w.title, w })),
+        { placeHolder: windows.length ? 'Which window?' : 'No window is open', matchOnDescription: true },
+      );
+      if (!picked) return [];
+      const file = /^Saved to (.+?)\. Read that file/m.exec(await this.core.pressed({ tool: 'system_screenshot_window', window: picked.w.id }))?.[1];
+      return file ? [{ name: `${picked.w.app}.png`, mimeType: 'image/png', data: (await readFile(file)).toString('base64') }] : [];
+    } catch (err) {
+      void vscode.window.showErrorMessage(messageOf(err));
+      return [];
+    }
   }
 
   private async pickImages(): Promise<Attachment[]> {

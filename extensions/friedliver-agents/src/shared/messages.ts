@@ -1,5 +1,6 @@
 // Messages between the webviews and the extension host. Webview content is
 // treated as untrusted: every message is checked here before it is acted on.
+import type { FileChanges } from './diff';
 import { isSettingsSection, type AgentRoster, type SettingsSection } from './accounts';
 import { isAgentKey, type Action, type AgentKey, type AppState, type CodeRef, type NoticeAction } from './model';
 import type { DictationUpdate } from './dictation';
@@ -44,7 +45,7 @@ export type WebviewMessage =
   | { type: 'rewind'; chatId: string; turnId?: string }
   | { type: 'notice'; chatId: string; action: NoticeAction }
   /** `chatId` (optional): the composer the images go to. */
-  | { type: 'attach'; chatId?: string }
+  | { type: 'attach'; chatId?: string; /** A picture of a window the person picks, not a file. */ window?: true }
   /** Opens System Settings › Keyboard › Dictation (the mic's hint links there). */
   | { type: 'dictationSettings' }
   /** The composer's "Microphone settings", after the mic found no microphone or was refused. */
@@ -74,7 +75,7 @@ export type WebviewMessage =
   /** A step's input or output, or an agent's text, in an editor tab of its own (word-wrapped, see package.json). */
   | { type: 'openText'; text: string }
   /** `choices` and `approval` (optional): the agent's model, effort and approval level for the task. */
-  | { type: 'createTask'; agent: AgentKey; prompt: string; worktree: boolean; choices?: TaskChoices; approval?: ApprovalLevel }
+  | { type: 'createTask'; agent: AgentKey; prompt: string; worktree: boolean; choices?: TaskChoices; approval?: ApprovalLevel; images?: Attachment[] }
   /** `item` (optional): a transcript item to scroll to, e.g. a subagent's tool call. */
   | { type: 'openChat'; chatId: string; item?: string }
   | { type: 'merge'; chatId: string }
@@ -94,6 +95,10 @@ export type WebviewMessage =
   | { type: 'openAgents' }
   /** Maya's menu: open or get her, hands-free, her spending limit. */
   | { type: 'maya' }
+  /** The mic beside a new task: Maya, opened when she is not running. */
+  | { type: 'talk' }
+  /** Search over tasks, files and things to do. */
+  | { type: 'search' }
   // Connections between chats and agents.
   /** Continue this chat with another agent: in the chat it handed off to before, or with `fresh` a new one. */
   | { type: 'handoff'; chatId: string; agent: AgentKey; fresh?: boolean }
@@ -114,6 +119,7 @@ export type WebviewMessage =
   | { type: 'bridge'; requestId: string; answer: 'allow' | 'allowChat' | 'allowAlways' | 'deny' | 'allowIdle' }
   | { type: 'archive'; chatId: string; archived: boolean }
   | { type: 'star'; chatId: string; starred: boolean }
+  | { type: 'showApp'; chatId: string }
   /** Open the shared rules files (sharedRules.ts). */
   | { type: 'openRules' }
   /** Show the FriedLiver Agents log, where every error notice is also written. */
@@ -123,7 +129,8 @@ export type WebviewMessage =
   /** Stop and forget a chat. */
   | { type: 'removeChat'; chatId: string }
   /** Show what a task changed: its worktree branch against the main checkout, or the files it touched. */
-  | { type: 'viewChanges'; chatId: string }
+  /** `here`: to read beside the chat (it answers with `changes`); else in the editor. */
+  | { type: 'viewChanges'; chatId: string; here?: true }
   // Session settings and approvals.
   /** Set one of the chat's session settings (model, effort, mode, Fast…) to a value its agent offers. */
   | { type: 'setOption'; chatId: string; optionId: string; value: string | boolean }
@@ -171,6 +178,9 @@ export type WebviewMessage =
   /** Follow that session's subagent for the Manager's detail sheet (subagentDetail updates); without ids, stop. */
   | { type: 'watchSubagent'; sessionId?: string; id?: string };
 
+/** A page of FriedLiver's own, as the side bar's list marks it. */
+export type PageAt = 'home' | 'tasks' | 'images';
+
 export type HostMessage =
   /** `defaults` (optional): each agent's last known options and the user's last choices. */
   | { type: 'snapshot'; state: AppState; selected?: string; now: number; defaults?: Partial<Record<AgentKey, AgentDefaults>>; /** The level a new task starts on. */ start?: ApprovalLevel; roster?: AgentRoster; discussLayout?: DiscussLayout }
@@ -179,11 +189,15 @@ export type HostMessage =
   /** Several actions in order; the host batches them when agents stream fast. */
   | { type: 'actions'; actions: Action[] }
   | { type: 'select'; chatId: string }
+  /** The side bar's list: whether Maya listens, and the page on screen. */
+  | { type: 'around'; listening: boolean; page?: PageAt }
   /** Settings is on screen, on this section: the side bar shows its sections in place of the chats; none, the chats. */
   | { type: 'settingsNav'; at?: SettingsSection }
   | { type: 'attached'; images: Attachment[]; chatId?: string }
   /** `src` (a data: URI the host vetted) only when the image may be shown; else the webview shows its name. */
   | { type: 'imageSrc'; path: string; src?: string }
+  /** What a chat changed, asked for with viewChanges `here`. */
+  | { type: 'changes'; chatId: string; files: FileChanges[] }
   /** The same for a gallery thumbnail. */
   | { type: 'imageThumb'; path: string; src?: string }
   /** Workspace files for the "#" picker, relative to the chat's folder. */
@@ -208,6 +222,7 @@ export type HostMessage =
   /** The Agent Manager turns to its Inbox (FriedLiver: Open Decision Inbox). */
   | { type: 'showInbox' }
   | { type: 'showImages' }
+  | { type: 'showList' }
   /** The Welcome page's recent folders, newest first (the webview answers with an index, never a path). */
   | { type: 'recent'; items: RecentFolder[] }
   /** A task was started with no folder open: the Welcome page keeps the words and offers Open folder. */
@@ -377,6 +392,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'openImages':
     case 'openAgents':
     case 'maya':
+    case 'talk':
+    case 'search':
     case 'otherAgents':
     case 'addAgent':
     case 'micSettings':
@@ -388,7 +405,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return id(m.chatId) && typeof m.on === 'boolean' ? { type: 'dictate', chatId: m.chatId, on: m.on } : null;
     case 'attach':
       if (m.chatId === undefined) return { type: 'attach' };
-      return id(m.chatId) ? { type: 'attach', chatId: m.chatId } : null;
+      return id(m.chatId) ? { type: 'attach', chatId: m.chatId, ...(m.window === true ? { window: true as const } : {}) } : null;
     case 'imagesDone':
       if (m.chatId === undefined) return { type: 'imagesDone' };
       return id(m.chatId) ? { type: 'imagesDone', chatId: m.chatId } : null;
@@ -467,8 +484,9 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'merge':
     case 'removeWorktree':
     case 'removeChat':
-    case 'viewChanges':
       return id(m.chatId) ? { type: m.type, chatId: m.chatId } : null;
+    case 'viewChanges':
+      return id(m.chatId) ? { type: 'viewChanges', chatId: m.chatId, ...(m.here === true ? { here: true as const } : {}) } : null;
     case 'handoff':
       return id(m.chatId) && isAgentKey(m.agent) ? { type: 'handoff', chatId: m.chatId, agent: m.agent, ...(m.fresh === true ? { fresh: true } : {}) } : null;
     case 'consult':
@@ -528,6 +546,8 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return isAgentKey(m.agent) ? { type: 'openAccounts', agent: m.agent } : null;
     case 'star':
       return id(m.chatId) && typeof m.starred === 'boolean' ? { type: 'star', chatId: m.chatId, starred: m.starred } : null;
+    case 'showApp':
+      return id(m.chatId) ? { type: 'showApp', chatId: m.chatId } : null;
     case 'renameChat':
       return id(m.chatId) ? { type: 'renameChat', chatId: m.chatId } : null;
     case 'archive':
@@ -572,8 +592,11 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     }
     case 'createTask': {
       const extras = taskExtras(m);
+      if (m.images !== undefined && (!Array.isArray(m.images) || m.images.length > LIMITS.images)) return null;
+      const images = m.images?.map(attachment) as Attachment[] | undefined;
+      if (images?.some((i) => i === null)) return null;
       return extras && isAgentKey(m.agent) && str(m.prompt, LIMITS.text) && m.prompt.trim() && typeof m.worktree === 'boolean'
-        ? { type: 'createTask', agent: m.agent, prompt: m.prompt, worktree: m.worktree, ...extras }
+        ? { type: 'createTask', agent: m.agent, prompt: m.prompt, worktree: m.worktree, ...extras, ...(images?.length ? { images } : {}) }
         : null;
     }
     default:

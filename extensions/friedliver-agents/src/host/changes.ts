@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { numberedChanges, type FileChanges } from '../shared/diff';
 import { chatRef } from '../shared/names';
 import * as vscode from 'vscode';
 import * as git from '@friedliver/main/workspace/git';
@@ -23,6 +25,28 @@ export function registerBeforeProvider(core: () => AgentCore): vscode.Disposable
       return (await core().beforeChat(chatId, file)) ?? '';
     },
   });
+}
+
+/** What a chat changed, to read beside it: each file with its changed lines. Empty when there is no record of before. */
+export async function chatChanges(core: AgentCore, chatId: string): Promise<FileChanges[]> {
+  const wt = core.worktree(chatId);
+  const pairs: { file: string; before: () => Promise<string | null | undefined> }[] = wt
+    ? (await git.worktreeChanges(wt.repo, wt)).map((f) => ({ file: path.join(wt.path, f.path), before: () => text(path.join(wt.repo, f.path)) }))
+    : core.touchedFiles(chatId).map((file) => ({ file, before: () => core.beforeChat(chatId, file) }));
+  const read = await Promise.all(pairs.slice(0, MOST_FILES).map(async (p) => ({ file: p.file, before: await p.before(), after: await text(p.file) })));
+  return read
+    .filter((f) => f.before !== undefined)
+    .map((f) => numberedChanges(f.file, f.before, f.after))
+    .filter((c) => c.lines.length > 0);
+}
+
+/** Files shown beside a chat; past them the editor's own view of the changes serves better. */
+const MOST_FILES = 60;
+
+/** A file's text, or null when it isn't there or is no text to read. */
+async function text(file: string): Promise<string | null> {
+  const bytes = await readFile(file).catch(() => null);
+  return bytes && bytes.length < 2_000_000 && !bytes.includes(0) ? bytes.toString('utf8') : null;
 }
 
 /**

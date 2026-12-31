@@ -57,6 +57,38 @@ export function discussSections(layout: DiscussLayout, d: DiscussionItem): Discu
   return out;
 }
 
+/** A finished discussion as one answer: what most of them hold, why, and each agent's own line. */
+export interface Answer {
+  headline: string;
+  why: string;
+  /** What to do is named by the question's own options: "Do it with SQLite". */
+  pick?: string;
+  each: { agent: Speaker; side?: string; claim: string }[];
+}
+
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+const countOf = (n: number) => COUNT[n] ?? String(n);
+
+export function discussAnswer(d: DiscussionItem, v: DiscussView = discussView(d)): Answer {
+  const each = v.agents.flatMap((agent) => {
+    const t = v.latest(agent);
+    return t ? [{ agent, ...(t.side !== undefined ? { side: v.positions[t.side] } : {}), claim: t.side !== undefined && norm(t.claim) === norm(v.positions[t.side]) ? firstSentence(t.body) || t.claim : t.claim }] : [];
+  });
+  const held = v.positions.map((position) => ({ position, n: each.filter((e) => e.side === position).length })).sort((a, b) => b.n - a.n);
+  const [first, second] = held;
+  const lead = first && first.n > 0 && first.n > (second?.n ?? 0) ? first : undefined;
+  const why = (d.conclusion?.next ?? '').trim();
+  if (!lead) return { headline: v.outcome?.headline ?? 'Still split', why, each };
+  const of = each.length;
+  const tally = of < 2 ? '' : lead.n === of ? (of === 2 ? 'Both agree.' : `All ${countOf(of).toLowerCase()} agree.`) : `${countOf(lead.n)} of ${countOf(of).toLowerCase()} agree.`;
+  return {
+    headline: v.open ? lead.position : `Use ${lead.position}`,
+    why: [why && (/[.!?]$/.test(why) ? why : `${why}.`), tally].filter(Boolean).join(' '),
+    ...(v.open ? {} : { pick: lead.position }),
+    each,
+  };
+}
+
 /** The inline field's hint: the round a point goes in before. */
 export const pointPlaceholder = (d: Pick<DiscussionItem, 'round' | 'maxRounds'>): string =>
   d.round < d.maxRounds ? `Add a point. It goes in before round ${d.round + 1}.` : 'Add a point. It goes in before the summing up.';

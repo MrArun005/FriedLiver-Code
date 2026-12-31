@@ -14,7 +14,7 @@
     },
     "webview.css": {
       "colour": 8,
-      "px": 29,
+      "px": 27,
       "effect": 2,
       "restyle": [
         ".apv-pre .copy-btn",
@@ -68,7 +68,7 @@
     "remote/phone/app.tsx": 2,
     "webview/chat.tsx": 10,
     "webview/common.tsx": 2,
-    "webview/composerMenus.tsx": 13,
+    "webview/composerMenus.tsx": 8,
     "webview/connect.tsx": 2,
     "webview/controls.tsx": 1,
     "webview/gallery.tsx": 1,
@@ -79,9 +79,9 @@
   },
   "totals": {
     "colour": 9,
-    "px": 105,
+    "px": 103,
     "effect": 3,
     "restyle": 49,
-    "rawControls": 38
+    "rawControls": 33
   }
 }

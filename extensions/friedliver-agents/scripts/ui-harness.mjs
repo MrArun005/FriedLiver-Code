@@ -65,6 +65,7 @@ import { historyFixture, setupFixture } from './ui-fixture-app-control.mjs';
 import { inboxFixture } from './ui-fixture-inbox.mjs';
 import { commandFixture } from './ui-fixture-command.mjs';
 import { approvalsFixture } from './ui-fixture-approvals.mjs';
+import { boardsFixture } from './ui-fixture-boards.mjs';
 import { discussFixture } from './ui-fixture-discuss.mjs';
 import { subagentDetailFixture } from './ui-fixture-subagent-detail.mjs';
 import { agentErrorsFixture } from './ui-fixture-agent-errors.mjs';
@@ -201,6 +202,8 @@ function page(params) {
           ? subagentsFixture(Date.now())
           : params.get('fixture') === 'reference'
             ? referenceFixture(Date.now())
+            : params.get('fixture') === 'boards'
+              ? boardsFixture(Date.now())
             : params.get('fixture') === 'approvals'
               ? approvalsFixture(Date.now(), { countdown: params.get('countdown') === '1' })
             : params.get('fixture') === 'discuss' || params.get('fixture') === 'discuss-before' || params.get('fixture') === 'discuss-models'
@@ -246,11 +249,17 @@ function page(params) {
     const sections = ${JSON.stringify(sections).replace(/</g, '\\u003c')};
     const outside = ${JSON.stringify(data.outside ?? null).replace(/</g, '\\u003c')};
     const details = ${JSON.stringify(data.details ?? null).replace(/</g, '\\u003c')};
+    const changes = ${JSON.stringify(data.changes ?? null).replace(/</g, '\\u003c')};
+    const around = ${JSON.stringify(params.get('around') === null ? null : { type: 'around', listening: true, ...(params.get('around') ? { page: params.get('around') } : {}) })};
     const crew = ${JSON.stringify(data.crew ?? null).replace(/</g, '\\u003c')};
     window.acquireVsCodeApi = () => ({
       postMessage(m) {
         window.__posted.push(m);
         if (m && m.type === 'ready') setTimeout(() => window.postMessage(snapshot, '*'), 0);
+        if (m && m.type === 'ready' && around) setTimeout(() => window.postMessage(around, '*'), 0);
+        if (m && m.type === 'ready' && ${JSON.stringify(params.get('settingsAt'))}) setTimeout(() => window.postMessage({ type: 'settingsNav', at: ${JSON.stringify(params.get('settingsAt'))} }, '*'), 0);
+        // &review=1: the chat's changes open beside it, as its Review does.
+        if (m && changes && (m.type === 'viewChanges' || (m.type === 'ready' && ${params.get('review') === '1'}))) setTimeout(() => window.postMessage({ type: 'changes', chatId: m.chatId ?? ${JSON.stringify(params.get('single'))}, files: changes }, '*'), 50);
         // The Agents page's named agents (?surface=command), as the host sends them after the snapshot.
         if (m && m.type === 'ready' && crew) setTimeout(() => window.postMessage(crew, '*'), 0);
         // Images: the harness answers as the host would (real files through the host's code); a drawn stand-in for made-up paths; paths with "outside" are refused.
@@ -303,7 +312,7 @@ function page(params) {
 <title>${surface} · harness</title>
 <script>${stub}</script>
 </head>
-<body class="vscode-${theme.kind}" data-accent="#D97757" data-surface="${surface}"${params.get('list') === '1' ? ' data-view="list"' : ''} data-platform="${{ win: 'windows', windows: 'windows', linux: 'linux' }[params.get('platform')] ?? 'mac'}">
+<body class="vscode-${theme.kind}" data-accent="#D97757" data-surface="${surface}"${params.get('single') ? ` data-chat="${params.get('single')}"` : ''}${params.get('list') === '1' ? ' data-view="list"' : params.get('panel') === '1' ? ' data-view="panel"' : ''} data-platform="${{ win: 'windows', windows: 'windows', linux: 'linux' }[params.get('platform')] ?? 'mac'}">
 <div id="root"></div>
 <script src="/media/dist/${surface}.js"></script>
 </body>

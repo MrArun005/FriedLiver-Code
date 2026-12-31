@@ -1,31 +1,32 @@
-// The composer's bottom-row menus: Select a model, Modes, the / menu, and the
+// The composer's bottom-row menus: Add, the agent (and its model), how much it does alone, and the
 // Agent map. Each opens above the composer (the map is a modal); Esc closes.
-import { memo, Fragment, type ReactNode } from 'react';
+import { memo, type ComponentProps, type ReactNode } from 'react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { SignInState } from '../shared/accounts';
 import type { Attachment } from '../shared/messages';
 import { agentFace, type ChatView } from '../shared/model';
-import { APPROVAL_HINTS, APPROVAL_NAMES, agentOverride, choiceName, formatCost, formatTokens, modeClass, modeOption, optionGroups, planToggle, planning, savedLines, turnsLeft, usageLines, usagePercent, type ApprovalLevel, type SessionOption } from '../shared/session';
-import { FRIEDLIVER_COMMANDS, agentMissing, commandLabel, sameAgents, sameControls, shortDuration, slashMenu, subagents } from '../shared/view';
+import { APPROVAL_NAMES, agentOverride, choiceName, formatCost, formatTokens, modeClass, modeOption, optionGroups, planToggle, planning, savedLines, turnsLeft, usageLines, usagePercent, type ApprovalLevel, type SessionOption } from '../shared/session';
+import { agentMissing, sameAgents, sameControls, shortDuration, subagents } from '../shared/view';
 import { Dot, Icon, scrollBehavior, send, useNow, useRoster, type IconName } from './common';
 import { agentName, chatTip } from '../shared/names';
-import { Button, IconButton, Toggle } from './ui';
+import { Button, IconButton, Toggle, cx } from './ui';
 
-export type ComposerMenu = 'slash' | 'model' | 'modes' | 'agents' | null;
+export type ComposerMenu = 'add' | 'model' | 'modes' | 'agents' | null;
 
 /** Short names, as on the mode button. */
-export const MODE_NAMES: Record<ApprovalLevel | 'plan', string> = { ...APPROVAL_NAMES, plan: 'Plan' };
-const MODE_ICONS: Record<ApprovalLevel | 'plan', IconName> = { ask: 'hand', edits: 'code', plan: 'plan', full: 'bolt' };
+export const MODE_NAMES: Record<ApprovalLevel | 'plan', string> = { ...APPROVAL_NAMES, plan: 'Plan only' };
 
 export function currentMode(chat: Pick<ChatView, 'approval' | 'session'>): ApprovalLevel | 'plan' {
   return planning(chat.session) ? 'plan' : (chat.approval ?? 'ask');
 }
 
-function modeHint(mode: ApprovalLevel | 'plan', agent: string): string {
-  if (mode === 'ask') return `${agent} will ask for approval before making each edit`;
-  if (mode === 'edits') return `${agent} will make edits without asking; commands still wait for you`;
-  if (mode === 'plan') return `${agent} will explore the code and present a plan before editing`;
-  return `${agent} will run edits and commands without asking`;
-}
+/** What each stops for, in a line under its name. */
+const MODE_HINTS: Record<ApprovalLevel | 'plan', string> = {
+  full: 'Asks only before paying',
+  edits: 'Asks before running commands',
+  ask: 'Asks before every change',
+  plan: 'Reads and plans, changes nothing',
+};
 
 /** The model as the pill names it: "Default (recommended)" names the model it resolves to ("Opus 5.5 · Best for…"). */
 export function modelLabel(model: SessionOption | undefined): string | undefined {
@@ -51,7 +52,7 @@ export function usageTitle(chat: ChatView, samples: number[]): string {
 }
 
 /** Effort as a slider: a thumb on a 76px track with a notch per level; arrows, Home/End, a click or a drag set it. */
-export function EffortRow({ chat, icon }: { chat: ChatView; icon?: boolean }) {
+export function EffortRow({ chat }: { chat: ChatView }) {
   const [drag, setDrag] = useState<number | null>(null);
   const { effort } = optionGroups(chat.session);
   if (!effort || effort.type !== 'select' || !effort.choices.length) return null;
@@ -71,7 +72,6 @@ export function EffortRow({ chat, icon }: { chat: ChatView; icon?: boolean }) {
   const name = choiceName(effort, effort.choices[at].value);
   return (
     <div className="cc-item cc-effort">
-      {icon && <Icon name="gauge" size={20} />}
       <span className="cc-item-name">
         Effort <span className="cc-item-value">({name})</span>
       </span>
@@ -114,13 +114,10 @@ export function EffortRow({ chat, icon }: { chat: ChatView; icon?: boolean }) {
   );
 }
 
-const TOGGLE_ICONS: Record<string, IconName> = { ultracode: 'rocket', fast: 'bolt', 'fast-mode': 'bolt' };
-
-function ToggleRow({ chat, option, icon }: { chat: ChatView; option: SessionOption; icon?: boolean }) {
+function ToggleRow({ chat, option }: { chat: ChatView; option: SessionOption }) {
   const on = option.current === true;
   return (
     <div className="cc-item cc-toggle-row">
-      {icon && <Icon name={TOGGLE_ICONS[option.id] ?? 'model'} size={20} />}
       <span className="cc-item-name" title={option.description}>
         {option.name}
       </span>
@@ -128,8 +125,6 @@ function ToggleRow({ chat, option, icon }: { chat: ChatView; option: SessionOpti
     </div>
   );
 }
-
-const Divider = () => <div className="cc-divider" role="separator" />;
 
 /** Up/Down move through a menu's items; Esc closes. */
 function useMenuKeys(close: () => void) {
@@ -155,68 +150,107 @@ function useMenuKeys(close: () => void) {
   return { panel, onKeyDown };
 }
 
+const SIGNED: Record<SignInState, string> = { 'signed-in': 'Signed in', 'needs-sign-in': 'Sign in', 'not-installed': 'Not installed', error: 'Problem' };
+
 type MenuProps = { chat: ChatView; close: () => void };
 
-export function ModelMenu({ chat, close }: MenuProps) {
+/** One row of a menu. */
+function Item({ className, ...rest }: ComponentProps<'button'>) {
+  return <button type="button" className={cx('cc-item', className)} {...rest} />;
+}
+
+/** Who does it: an agent each, how it is signed in, and several at once; its model and effort behind one more row. */
+export function ModelMenu({ chat, close, discuss }: MenuProps & { discuss(): void }) {
   const { panel, onKeyDown } = useMenuKeys(close);
+  const [open, setOpen] = useState(false);
+  const roster = useRoster();
   const { model, modelConfig, other } = optionGroups(chat.session);
   const pick = model ?? [...modelConfig, ...other].find((o) => o.type === 'select');
   const toggles = [...modelConfig, ...other].filter((o) => o.type === 'boolean');
-  const missing = agentMissing(chat, useRoster().signIn[chat.agent]);
+  const missing = agentMissing(chat, roster.signIn[chat.agent]);
+  const agents = roster.agents.includes(chat.agent) ? roster.agents : [chat.agent, ...roster.agents];
   return (
-    <div ref={panel} className="cc-menu cc-model-menu" role="menu" aria-label="Select a model" onKeyDown={onKeyDown}>
-      <div className="cc-menu-title">Select a model</div>
-      <div className="cc-menu-list">
-        {pick?.choices.map((c) => (
-          <button
-            key={c.value}
-            role="menuitemradio"
-            aria-checked={pick.current === c.value}
-            className="cc-item"
-            onClick={() => {
-              send({ type: 'setOption', chatId: chat.id, optionId: pick.id, value: c.value });
-              close();
-            }}
-          >
-            <span className="cc-item-text">
-              <span className="cc-item-name">{c.name}</span>
-              {c.description && <span className="cc-item-desc">{c.description}</span>}
-            </span>
-            {pick.current === c.value && <Icon name="check" size={16} />}
-          </button>
-        ))}
-        {!pick &&
-          (missing ? (
-            <div className="cc-empty cc-missing">
-              <span>{agentName(chat.agent)}: Not installed</span>
-              <Button
-                variant="quiet"
-                size="sm"
+    <div ref={panel} className="cc-menu cc-model-menu" role="menu" aria-label="Agent" onKeyDown={onKeyDown}>
+      {agents.map((a) => (
+        <Item
+          key={a}
+          role="menuitemradio"
+          aria-checked={a === chat.agent}
+          title={a === chat.agent ? undefined : `${agentFace(a).name} carries this on in a chat of its own`}
+          onClick={() => {
+            if (a !== chat.agent) send(chat.items.length ? { type: 'handoff', chatId: chat.id, agent: a } : { type: 'newChat', agent: a });
+            close();
+          }}
+        >
+          <span className="cc-item-name">{agentFace(a).name}</span>
+          <span className="cc-item-value">{roster.signIn[a] && SIGNED[roster.signIn[a]]}</span>
+        </Item>
+      ))}
+      <span className="cc-gap" />
+      <Item
+        role="menuitem"
+        onClick={() => {
+          close();
+          discuss();
+        }}
+      >
+        <span className="cc-item-name">Ask several agents</span>
+      </Item>
+      <Item role="menuitem" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="cc-item-name">Model</span>
+        <span className="cc-item-value">{modelLabel(pick) ?? ''}</span>
+      </Item>
+      {open && (
+        <>
+          <ScrollList>
+            {pick?.choices.map((c) => (
+              <Item
+                key={c.value}
+                role="menuitemradio"
+                aria-checked={pick.current === c.value}
                 onClick={() => {
-                  send({ type: 'notice', chatId: chat.id, action: { label: 'Install in terminal', do: 'install', agent: chat.agent } });
+                  send({ type: 'setOption', chatId: chat.id, optionId: pick.id, value: c.value });
                   close();
                 }}
               >
-                Install
-              </Button>
-            </div>
-          ) : (
-            <div className="cc-empty">{chat.session?.live ? `${agentName(chat.agent)} offers no model choice` : `${agentName(chat.agent)} is starting…`}</div>
+                <span className="cc-item-text">
+                  <span className="cc-item-name">{c.name}</span>
+                  {c.description && <span className="cc-item-desc">{c.description}</span>}
+                </span>
+              </Item>
+            ))}
+            {!pick &&
+              (missing ? (
+                <div className="cc-empty cc-missing">
+                  <span>{agentName(chat.agent)}: Not installed</span>
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => {
+                      send({ type: 'notice', chatId: chat.id, action: { label: 'Install in terminal', do: 'install', agent: chat.agent } });
+                      close();
+                    }}
+                  >
+                    Install
+                  </Button>
+                </div>
+              ) : (
+                <div className="cc-empty">{chat.session?.live ? `${agentName(chat.agent)} offers no model choice` : `${agentName(chat.agent)} is starting…`}</div>
+              ))}
+          </ScrollList>
+          <EffortRow chat={chat} />
+          {toggles.map((o) => (
+            <ToggleRow key={o.id} chat={chat} option={o} />
           ))}
-      </div>
-      <Divider />
-      <EffortRow chat={chat} />
-      {toggles.map((o) => (
-        <ToggleRow key={o.id} chat={chat} option={o} />
-      ))}
+        </>
+      )}
     </div>
   );
 }
 
 export function ModesMenu({ chat, close }: MenuProps) {
   const { panel, onKeyDown } = useMenuKeys(close);
-  const agent = agentFace(chat.agent).name;
-  // The agent's own, more permissive mode wins the check: the rows must not claim Manual while it bypasses.
+  // The agent's own, more permissive mode wins the check: the rows must not claim Asks first while it bypasses.
   const override = agentOverride(chat.approval ?? 'ask', chat.session);
   const now = override ? (override.cls === 'auto' ? 'full' : null) : currentMode(chat);
   const inPlan = planning(chat.session);
@@ -225,7 +259,7 @@ export function ModesMenu({ chat, close }: MenuProps) {
   // The agent's modes the four rows don't cover (e.g. Bypass permissions), behind More modes….
   const extra = own?.type === 'select' ? own.choices.filter((c) => !['ask', 'edits', 'plan', 'auto'].includes(modeClass(c) ?? '')) : [];
   const [more, setMore] = useState(() => extra.some((c) => c.value === own?.current));
-  const modes: (ApprovalLevel | 'plan')[] = plan ? ['ask', 'edits', 'plan', 'full'] : ['ask', 'edits', 'full'];
+  const modes: (ApprovalLevel | 'plan')[] = plan ? ['full', 'edits', 'ask', 'plan'] : ['full', 'edits', 'ask'];
   const pick = (m: ApprovalLevel | 'plan') => {
     if (m === 'plan') send({ type: 'plan', chatId: chat.id, on: !inPlan });
     else {
@@ -234,60 +268,39 @@ export function ModesMenu({ chat, close }: MenuProps) {
     }
     close();
   };
-  const { modelConfig, other } = optionGroups(chat.session);
-  const toggles = [...modelConfig, ...other].filter((o) => o.type === 'boolean');
   return (
-    <div ref={panel} className="cc-menu cc-modes-menu" role="menu" aria-label="Modes" onKeyDown={onKeyDown}>
-      <div className="cc-menu-title">
-        Chat mode
-        <span className="cc-keys" aria-label="Shift+Tab to switch">
-          <kbd>⇧</kbd> + <kbd>tab</kbd> to switch
-        </span>
-      </div>
+    <div ref={panel} className="cc-menu cc-modes-menu" role="menu" aria-label="How much it does alone" title="Shift+Tab switches" onKeyDown={onKeyDown}>
+      <div className="cc-menu-title">How much it does alone</div>
       {modes.map((m) => (
-        <button key={m} role="menuitemradio" aria-checked={now === m} className="cc-item" title={m === 'plan' ? undefined : APPROVAL_HINTS[m]} onClick={() => pick(m)}>
-          <Icon name={MODE_ICONS[m]} size={20} />
+        <Item key={m} role="menuitemradio" aria-checked={now === m} onClick={() => pick(m)}>
           <span className="cc-item-text">
             <span className="cc-item-name">{MODE_NAMES[m]}</span>
-            <span className="cc-item-desc">{modeHint(m, agent)}</span>
+            <span className="cc-item-desc">{MODE_HINTS[m]}</span>
           </span>
-          {now === m && <Icon name="check" size={16} />}
-        </button>
-      ))}
-      <p className="cc-menu-note hint">For this chat’s files and commands. What agents may do in your other apps (Careful or Do it) is App control, in Settings.</p>
-      <Divider />
-      <EffortRow chat={chat} icon />
-      {toggles.map((o) => (
-        <ToggleRow key={o.id} chat={chat} option={o} icon />
+        </Item>
       ))}
       {extra.length > 0 && (
         <>
-          <Divider />
-          <button role="menuitem" className="cc-item cc-more-btn" aria-expanded={more} onClick={() => setMore(!more)}>
-            <Icon name="more" size={20} />
-            <span className="cc-item-name">More modes…</span>
-            <Icon name="chevron" size={16} />
-          </button>
+          <Item role="menuitem" className="cc-more-btn" aria-expanded={more} onClick={() => setMore(!more)}>
+            <span className="cc-item-name">{agentFace(chat.agent).name}’s own modes</span>
+          </Item>
           {more &&
             extra.map((c) => (
-              <button
+              <Item
                 key={c.value}
                 role="menuitemradio"
                 aria-checked={own?.current === c.value}
-                className="cc-item"
                 title={c.description}
                 onClick={() => {
                   send({ type: 'setOption', chatId: chat.id, optionId: own!.id, value: c.value });
                   close();
                 }}
               >
-                <Icon name={modeClass(c) === 'full' ? 'bolt' : 'shield'} size={20} />
                 <span className="cc-item-text">
                   <span className="cc-item-name">{c.name}</span>
                   {c.description && <span className="cc-item-desc">{c.description}</span>}
                 </span>
-                {own?.current === c.value && <Icon name="check" size={16} />}
-              </button>
+              </Item>
             ))}
         </>
       )}
@@ -295,95 +308,26 @@ export function ModesMenu({ chat, close }: MenuProps) {
   );
 }
 
-/** The / menu: a search box, then Context, Model and the agent's own commands. */
-export function SlashMenu({ chat, close, mention, command, openModel }: MenuProps & { mention(): void; command(name: string, run?: boolean): void; openModel(): void }) {
+/** What can go along with the words: a picture, a window as it looks now, or a file of the project. Commands: type "/". */
+export function AddMenu({ chat, close, mention }: MenuProps & { mention(): void }) {
   const { panel, onKeyDown } = useMenuKeys(close);
-  const [query, setQuery] = useState('/');
-  const q = query.replace(/^\//, '').trim().toLowerCase();
-  const commands = chat.session?.commands ?? [];
-  const { model, modelConfig, other } = optionGroups(chat.session);
-  const toggles = [...modelConfig, ...other].filter((o) => o.type === 'boolean');
-  const context = [
-    { label: 'Attach file…', run: () => send({ type: 'attach', chatId: chat.id }) },
-    { label: 'Mention file from this project…', run: mention },
-    ...(commands.some((c) => c.name === 'clear') ? [{ label: 'Clear conversation', run: () => command('clear', true) }] : []),
-    ...(chat.items.some((i) => i.kind === 'user' && i.checkpoint) ? [{ label: 'Rewind…', run: () => send({ type: 'rewind', chatId: chat.id }) }] : []),
-  ].filter((i) => !q || i.label.toLowerCase().includes(q));
-  const switchModel = !q || 'switch model'.includes(q);
-  // One list for the / button and a typed /: FriedLiver's commands, then the agent's (shared/view.ts slashMenu).
-  const listed = slashMenu(commands).filter((c) => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q));
-  const ours = listed.filter((c) => FRIEDLIVER_COMMANDS.includes(c));
-  const own = listed.filter((c) => !FRIEDLIVER_COMMANDS.includes(c));
-  const item = (key: string, label: string, run: () => void, right?: string, desc?: string) => (
-    <button
-      key={key}
+  const item = (icon: IconName, label: string, run: () => void) => (
+    <Item
       role="menuitem"
-      className="cc-item"
-      title={desc}
       onClick={() => {
         close();
         run();
       }}
     >
-      <span className="cc-item-text">
-        <span className="cc-item-name">{label}</span>
-        {desc && <span className="cc-item-hint">{desc}</span>}
-      </span>
-      {right && <span className="cc-item-value">{right}</span>}
-    </button>
+      <Icon name={icon} size={16} />
+      <span className="cc-item-name">{label}</span>
+    </Item>
   );
-  const sections = [
-    ours.length > 0 && (
-      <div key="ours" className="cc-menu-section">
-        <div className="cc-menu-sub">FriedLiver</div>
-        {ours.map((c) => item(`cmd-${c.name}`, commandLabel(c), () => command(c.name), undefined, c.description))}
-      </div>
-    ),
-    context.length > 0 && (
-      <div key="context" className="cc-menu-section">
-        <div className="cc-menu-sub">Context</div>
-        {context.map((i) => item(i.label, i.label, i.run))}
-      </div>
-    ),
-    (switchModel || !q) && (
-      <div key="model" className="cc-menu-section">
-        <div className="cc-menu-sub">Model</div>
-        {switchModel && item('switch-model', 'Switch model…', openModel, modelLabel(model))}
-        {!q && <EffortRow chat={chat} />}
-        {!q && toggles.map((o) => <ToggleRow key={o.id} chat={chat} option={o} />)}
-      </div>
-    ),
-    own.length > 0 && (
-      <div key="own" className="cc-menu-section">
-        <div className="cc-menu-sub">{agentFace(chat.agent).name}</div>
-        {own.map((c) => item(`cmd-${c.name}`, commandLabel(c), () => command(c.name), undefined, c.description))}
-      </div>
-    ),
-  ].filter(Boolean);
   return (
-    <div ref={panel} className="cc-menu cc-slash-menu" role="menu" aria-label="Commands" onKeyDown={onKeyDown}>
-      <input
-        className="cc-search"
-        value={query}
-        aria-label="Search commands"
-        placeholder="Search commands"
-        onInput={(e) => setQuery(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            panel.current?.querySelector<HTMLElement>('[role="menuitem"]')?.click();
-          }
-        }}
-      />
-      <ScrollList>
-        {sections.map((section, i) => (
-          <Fragment key={i}>
-            {i > 0 && <Divider />}
-            {section}
-          </Fragment>
-        ))}
-        {!sections.length && <div className="cc-empty">No matching commands</div>}
-      </ScrollList>
+    <div ref={panel} className="cc-menu cc-add-menu" role="menu" aria-label="Add" onKeyDown={onKeyDown}>
+      {item('file', 'Photo or file', () => send({ type: 'attach', chatId: chat.id }))}
+      {item('sideR', 'Screenshot of a window', () => send({ type: 'attach', chatId: chat.id, window: true }))}
+      {item('search', 'File in this project', mention)}
     </div>
   );
 }
@@ -551,7 +495,7 @@ export const ModeButton = memo(function ModeButton({ chat, open }: { chat: ChatV
     );
   }
   return (
-    <button type="button" className="cc-mode" data-mode={m} title={`${MODE_NAMES[m]}: ${modeHint(m, agentFace(chat.agent).name)}. Shift+Tab switches.`} aria-label={`Mode: ${MODE_NAMES[m]}`} onClick={() => open('modes')}>
+    <button type="button" className="cc-mode" data-mode={m} title={`${MODE_NAMES[m]}: ${MODE_HINTS[m]}. Shift+Tab switches.`} aria-label={`Mode: ${MODE_NAMES[m]}`} onClick={() => open('modes')}>
       {m === 'edits' ? 'Edits' : MODE_NAMES[m]}
     </button>
   );

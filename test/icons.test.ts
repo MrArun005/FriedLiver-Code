@@ -25,9 +25,9 @@ const SPEC_IDS = [
 const numbers = (d: string) => [...d.matchAll(/-?(?:\d+\.?\d*|\.\d+)/g)].map((m) => Number(m[0]));
 
 describe('glyph sources', () => {
-  it('are strokes of 1.5 on a 16 grid', () => {
+  it('are thin strokes (the boards’ 1.6 on 24) on a 16 grid', () => {
     expect(src.grid).toBe(16);
-    expect(src.stroke).toBe(1.5);
+    expect(src.stroke).toBe(1.07);
   });
 
   it('cover every spec id', () => {
@@ -67,7 +67,7 @@ describe('generated files', () => {
     for (const { iconPath } of Object.values(theme.iconDefinitions) as { iconPath: string }[]) {
       const svg = fs.readFileSync(path.join(ICONS, iconPath), 'utf8');
       expect(svg).toContain(`stroke="${iconPath.endsWith('-light.svg') ? FILE_COLORS.light : FILE_COLORS.dark}"`);
-      expect(svg).toContain('stroke-width="1.5"');
+      expect(svg).toContain('stroke-width="1.07"');
     }
     const ids = new Set(Object.keys(theme.iconDefinitions));
     const used = (t: Record<string, unknown>) => [t.file, t.folder, t.folderExpanded, ...Object.values(t.fileExtensions as object), ...Object.values(t.fileNames as object)];

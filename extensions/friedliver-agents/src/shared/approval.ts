@@ -6,7 +6,7 @@
 // request offered, the origin again), so the scopes offered here can never widen what policy allows.
 import { commandSummary } from './commandWords';
 import type { WebviewMessage } from './messages';
-import { agentFace, type AppState, type ChatView, type Item } from './model';
+import { agentFace, type AppState, type ChatView, type Item, basename } from './model';
 import { describeGrant, siteOrigin, type Grant } from './permissions';
 import { agentToolRisk, browserRisk, CAREFUL_LOCK, commandRisk, filesRisk, type DroppedCommits, type Risk } from './risk';
 import { ruleCandidates, ruleSafe } from './rules';
@@ -306,6 +306,49 @@ export function primaryLabel(a: Approval, scope: Scope): string {
   if (scope === 'chat') return `${a.yes} for this chat`;
   if (scope === 'always') return `Always ${a.yes.toLowerCase()}`;
   return a.yes === 'Allow' ? 'Allow once' : a.yes;
+}
+
+/** The request as one plain question: "Pay Bea £24.30?", "Delete inventory.json?", "Run this command?", "Edit cart.ts?". */
+export function approvalQuestion(item: Approvable, a: Approval): string {
+  if (item.kind === 'bridge' && item.money && item.moneyLine) return `${item.moneyLine.split(' · ').slice(0, 2).join(' · ').replace(/[.?]$/, '')}?`;
+  // What pays always says so, whatever its button is called.
+  if (item.kind === 'bridge' && item.money) return 'Make this payment?';
+  if (!a.verb) return `${a.target.replace(/[.?]$/, '')}?`;
+  if (a.verb === 'Run' && a.mono) return 'Run this command?';
+  return `${a.verb} ${a.mono && !/^https?:|^[\w-]+(\.[\w-]+)+(\/|$)/.test(a.target) ? basename(a.target) : a.target}?`;
+}
+
+/** What waits in a chat, as one line in a list: "Pay Bea £24.30", "Delete inventory.json", "Run npm test". Undefined: nothing to allow waits. */
+export function askLine(chat: ChatView, id: string | undefined): string | undefined {
+  const item = chat.items.find(
+    (i): i is Approvable => (i.kind === 'bridge' && i.requestId === id) || (i.kind === 'permission' && i.requestId === id) || (i.kind === 'review' && i.reviewId === id) || (i.kind === 'command' && i.commandId === id),
+  );
+  if (!item) return undefined;
+  const a = approvalOf(item, chat);
+  return a.verb === 'Run' && a.mono ? `Run ${a.target}` : approvalQuestion(item, a).replace(/\?$/, '');
+}
+
+/** The two answers in the question's own words: "Pay £24.30" / "Don't pay", "Delete it" / "Keep it"; else Allow once / Deny. */
+export function approvalAnswers(item: Approvable, a: Approval): { yes: string; no: string } {
+  if (item.kind === 'bridge' && item.money) {
+    const own = item.text.split('\n')[0].trim();
+    return { yes: /^[\p{L}][\p{L}\p{N} .,'’£$€₹¥&-]{1,27}$/u.test(own) ? own : 'Pay', no: /^(book|order|buy|place)\b/i.test(own) ? 'Don’t buy' : 'Don’t pay' };
+  }
+  const verb = /^(\w+)/.exec(approvalQuestion(item, a))?.[1];
+  if (verb === 'Delete' || verb === 'Remove') return { yes: `${verb} it`, no: 'Keep it' };
+  if (verb === 'Run') return { yes: 'Run it', no: 'Don’t run it' };
+  if (verb === 'Send') return { yes: 'Send it', no: 'Don’t send' };
+  if (item.kind === 'review') return { yes: a.yes, no: 'Reject' };
+  return { yes: primaryLabel({ ...a, hold: false }, 'once'), no: 'Deny' };
+}
+
+/** What a money card says under its question, a row each: what else is known of it, and where it is paid. */
+export function moneyFacts(item: Extract<Approvable, { kind: 'bridge' }>): [string, string][] {
+  const [, , ...more] = (item.moneyLine ?? '').split(' · ');
+  const at = 'system' in item.target ? item.target.system : item.always ? host(siteOrigin(item.always)) : undefined;
+  const rows: [string, string][] = more.length ? [['On', more.join(' · ')]] : [];
+  if (at && !more.some((m) => m.toLowerCase() === at.toLowerCase())) rows.push([more.length ? 'In' : 'On', at]);
+  return rows;
 }
 
 /** Tab: the next scope that can be chosen, round to Once. */

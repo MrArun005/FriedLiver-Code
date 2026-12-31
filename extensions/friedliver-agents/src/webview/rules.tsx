@@ -48,7 +48,7 @@ export function RulesSection({ rules, grants }: { rules?: RulesView; grants?: Re
     <>
       <h1>Rules</h1>
       <p className="set-lead">What every agent should know before it starts.</p>
-      <h2>Everywhere</h2>
+      <h2 className="set-first">Everywhere</h2>
       <Personal text={rules.personal} />
       {rules.folder && (
         <>
@@ -64,12 +64,11 @@ export function RulesSection({ rules, grants }: { rules?: RulesView; grants?: Re
         if (!list.length) return null;
         return (
           <section key={g.title} aria-label={g.title} data-grants={g.kinds[0]}>
-            <h2>{g.title}</h2>
-            <p className="set-note">{g.hint}</p>
+            <h2 title={g.hint}>{g.title}</h2>
             {list.map((r) => {
               const d = describeGrant(r.grant);
               return (
-                <SetRow key={r.id} data-grant={r.id} label={<span className="set-path">{d.scope}</span>} desc={[d.what, r.agent && `asked by ${r.agent}`, since(r.at)].filter(Boolean).join(' · ')}>
+                <SetRow key={r.id} data-grant={r.id} label={<span className="set-path">{d.scope}</span>} desc={<span title={[r.agent && `Asked by ${r.agent}`, since(r.at)].filter(Boolean).join(', ')}>{d.what}</span>}>
                   <Button variant="quiet" aria-label={`Remove ${d.scope}`} onClick={() => send({ type: 'revokePermission', id: r.id })}>
                     Remove
                   </Button>

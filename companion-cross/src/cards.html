@@ -41,11 +41,11 @@ function ago(at) {
   const s = Math.max(0, Math.round((Date.now() - at) / 1000));
   if (s < 50) return 'now';
   const m = Math.round(s / 60);
-  return m < 60 ? `${m}m ago` : `${Math.round(m / 60)}h ago`;
+  return m < 60 ? `${m}m` : `${Math.round(m / 60)}h`;
 }
 
-/** Who and when, in one grey line; one that needs you says so. */
-function whenLine(c) { return `${c.kind === 'notes' ? 'Meeting notes' : c.kind === 'needs-you' ? 'Claude Code needs you' : 'Claude Code'}, ${ago(c.at)}`; }
+/** When; one that needs you says so. */
+function whenLine(c) { return `${c.kind === 'needs-you' ? 'needs you, ' : ''}${ago(c.at)}`; }
 
 function fit() { requestAnimationFrame(() => window.cards.size(stack.offsetHeight)); }
 

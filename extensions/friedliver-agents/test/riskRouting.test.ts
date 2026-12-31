@@ -66,7 +66,7 @@ describe('careful requests stay one at a time', () => {
     await turn;
     const plain = path.join(dir, 'notes.txt');
     await core.send(chat.id, `native-perm delete ${JSON.stringify({ file_path: plain, locations: [plain] })}`);
-    expect(core.chat(chat.id)!.items.filter((i) => i.kind === 'permission').at(-1)).toMatchObject({ auto: 'Edit automatically' });
+    expect(core.chat(chat.id)!.items.filter((i) => i.kind === 'permission').at(-1)).toMatchObject({ auto: 'Edits files' });
   });
 
   it('a write to a secrets file is shown for review under Edit automatically, and Accept all leaves it waiting', async () => {
@@ -86,7 +86,7 @@ describe('careful requests stay one at a time', () => {
     // An ordinary file is written without a review, as before.
     await core.send(chat.id, 'edit notes.txt');
     expect(shown).toHaveLength(1);
-    expect(core.chat(chat.id)!.items.filter((i) => i.kind === 'review').at(-1)).toMatchObject({ state: 'accepted', auto: 'Edit automatically' });
+    expect(core.chat(chat.id)!.items.filter((i) => i.kind === 'review').at(-1)).toMatchObject({ state: 'accepted', auto: 'Edits files' });
   });
 
   it('Auto is full access: it still writes a secrets file without asking', async () => {

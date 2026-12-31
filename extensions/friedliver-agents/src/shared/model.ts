@@ -87,6 +87,9 @@ export function agentFace(agent: AgentKey): { letter: string; name: string } {
   return { letter: (name[0] ?? '?').toUpperCase(), name };
 }
 
+/** Who a person says does this task: Maya, when it was asked of her; else its agent. */
+export const doer = (chat: Pick<ChatView, 'agent' | 'likeAPerson'>): string => (chat.likeAPerson ? 'Maya' : agentFace(chat.agent).name);
+
 export interface ImageItem {
   id: string;
   /** A data: URI. */
@@ -338,6 +341,8 @@ export interface ChatView {
    * screen (FriedLiver's system_* tools, in front, where the person can watch) and its off-screen tools are refused.
    */
   likeAPerson?: true;
+  /** The app on this computer it last worked in: said beside its title, and brought to the front by "Show window". */
+  usesApp?: string;
   /**
    * How it looks things up (friedliver.research, shared/research.ts), set when it differs from before that setting:
    * absent, a like-a-person chat looks up on screen and any other uses its own tools (research.ts researchOf).
@@ -508,6 +513,7 @@ export type Action =
   | { t: 'files'; chatId: string; files: string[] }
   | { t: 'archive'; chatId: string; archived: boolean }
   | { t: 'star'; chatId: string; starred: boolean }
+  | { t: 'usesApp'; chatId: string; app: string }
   /** The chat's session as the agent started or reloaded it; undefined forgets it. */
   | { t: 'session'; chatId: string; session: ChatSession | undefined }
   | { t: 'approval'; chatId: string; level: ApprovalLevel }
@@ -569,6 +575,8 @@ export function reduce(state: AppState, action: Action): AppState {
       }));
     case 'star':
       return editChat(state, action.chatId, (c) => ({ ...c, starred: action.starred || undefined }));
+    case 'usesApp':
+      return editChat(state, action.chatId, (c) => ({ ...c, usesApp: action.app }));
     case 'title':
       return editChat(state, action.chatId, (c) =>
         (c.titlePinned && !action.pinned) || (action.auto && c.titled) ? c : { ...c, title: action.title, ...(action.pinned ? { titlePinned: true } : {}), ...(action.auto !== 'first' ? { titled: true as const } : {}) },
@@ -1105,6 +1113,15 @@ export interface StateLine {
   decision?: Decision;
 }
 
+/** The first sentence of the agent's last answer: what came of the task. */
+function closingWords(chat: ChatView): string | undefined {
+  const last = chat.items.findLast((i) => i.kind === 'agent');
+  if (last?.kind !== 'agent') return undefined;
+  const plain = last.text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim();
+  const first = /^.*?[.!?](?=\s|$)/.exec(plain)?.[0] ?? plain;
+  return first ? first.slice(0, 120).replace(/\.$/, '') : undefined;
+}
+
 /** What a task card says about where the task stands. */
 export function stateLine(chat: ChatView): StateLine {
   const waiting = decisions({ chats: [chat] })[0];
@@ -1126,7 +1143,7 @@ export function stateLine(chat: ChatView): StateLine {
     }
     if (waiting.kind === 'bridge') {
       const bridge = chat.items.find((i): i is BridgeItem => i.kind === 'bridge' && i.requestId === waiting.id);
-      return { text: bridge ? bridgeTitle({ chats: [chat] }, chat, bridge, true) : waiting.title, decision: waiting };
+      return { text: bridge?.money && bridge.moneyLine ? bridge.moneyLine : bridge ? bridgeTitle({ chats: [chat] }, chat, bridge, true) : waiting.title, decision: waiting };
     }
     if (waiting.kind === 'question') return { text: `Asks you: ${waiting.title.slice(8)}`, decision: waiting };
   }
@@ -1137,7 +1154,7 @@ export function stateLine(chat: ChatView): StateLine {
     const plan = chat.items.findLast((i) => i.kind === 'plan');
     if (plan?.kind === 'plan' && plan.entries.length) {
       const at = plan.entries.findIndex((e) => e.status !== 'completed');
-      if (at >= 0) return { text: `Step ${at + 1} of ${plan.entries.length}: ${plan.entries[at].content}` };
+      if (at >= 0) return { text: plan.entries[at].content };
     }
     const tool = chat.items.findLast((i) => i.kind === 'tool');
     return { text: tool?.kind === 'tool' ? tool.title : 'Working…' };
@@ -1152,7 +1169,7 @@ export function stateLine(chat: ChatView): StateLine {
   }
   if (status === 'done') {
     const files = chat.changedFiles;
-    return { text: files ? `Done · ${files} file${files === 1 ? '' : 's'} changed` : 'Done' };
+    return { text: files ? `${files} file${files === 1 ? '' : 's'} changed` : (closingWords(chat) ?? 'Done') };
   }
   return { text: 'Not started' };
 }
@@ -1160,7 +1177,7 @@ export function stateLine(chat: ChatView): StateLine {
 /** "3m", "2h", "5d": how long ago a task started. */
 export function age(since: number, now: number): string {
   const s = Math.max(0, Math.round((now - since) / 1000));
-  if (s < 60) return `${s}s`;
+  if (s < 60) return 'now';
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;

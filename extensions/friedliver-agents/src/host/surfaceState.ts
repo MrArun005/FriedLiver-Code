@@ -1,12 +1,12 @@
 import { waitingItems, type Action, type AppState, type ChatView, type ImageItem } from '../shared/model';
 
 /** The kinds of webview: the chat (side view or center panel), the Agent Manager, the Images view, the Welcome page. */
-export type SurfaceKind = 'chat' | 'tasks' | 'images' | 'welcome' | 'command';
+export type SurfaceKind = 'chat' | 'tasks' | 'welcome' | 'command';
 
 /**
  * Images are data: URIs of up to 8 MB, and each webview holds its own copy
- * of what it is sent. The Images view and the Agent Manager (its Images tab)
- * show them all; a chat only the ones you attached (in your messages). Image
+ * of what it is sent. The Agent Manager (its Images page)
+ * shows them all; a chat only the ones you attached (in your messages). Image
  * files steps read are not among them: the gallery asks for their thumbnails.
  */
 export function showsImage(kind: SurfaceKind, image: ImageItem): boolean {
@@ -15,13 +15,13 @@ export function showsImage(kind: SurfaceKind, image: ImageItem): boolean {
 
 /** The state as a surface of this kind gets it. */
 export function stateFor(kind: SurfaceKind, state: AppState): AppState {
-  if (kind === 'tasks' || kind === 'images' || state.images.every((i) => showsImage(kind, i))) return state;
+  if (kind === 'tasks' || state.images.every((i) => showsImage(kind, i))) return state;
   return { ...state, images: state.images.filter((i) => showsImage(kind, i)) };
 }
 
 /** The actions a surface of this kind gets: the same, less images it doesn't show. Folded in order, they keep it at stateFor(kind, host state). */
 export function actionsFor(kind: SurfaceKind, actions: Action[]): Action[] {
-  if (kind === 'tasks' || kind === 'images') return actions;
+  if (kind === 'tasks') return actions;
   let out: Action[] | undefined;
   actions.forEach((a, n) => {
     const next = a.t === 'image' ? (showsImage(kind, a.image) ? a : null) : a.t === 'restore' ? { ...a, state: stateFor(kind, a.state) } : a;

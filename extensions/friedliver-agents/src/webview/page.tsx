@@ -1,42 +1,16 @@
-// What the whole-window pages share (All tasks, Agents, Images, Needs you): a quiet header with the way between them, and its search.
+// What the whole-window pages share (All tasks, Agents, Images, Needs you): a quiet header with its name, and its search.
 import { useRef, useState, type ReactNode } from 'react';
-import { Button, IconButton, Search } from './ui';
-import { send } from './common';
+import { IconButton, Search } from './ui';
 
-export type PageId = 'tasks' | 'agents' | 'images';
-const PAGES: { id: PageId; title: string; open(): void }[] = [
-  { id: 'tasks', title: 'All tasks', open: () => send({ type: 'openTasks' }) },
-  { id: 'agents', title: 'Agents', open: () => send({ type: 'openAgents' }) },
-  { id: 'images', title: 'Images', open: () => send({ type: 'openImages' }) },
-];
-
-/** The three pages, the open one in the strong text. `onPage`: for a page this window turns to itself (true when it did). */
-export function PageTabs({ at, onPage }: { at: PageId; onPage?(id: PageId): boolean }) {
-  return (
-    <nav className="page-nav" aria-label="Pages">
-      {PAGES.map((p) =>
-        p.id === at ? (
-          <h1 key={p.id} aria-current="page">
-            {p.title}
-          </h1>
-        ) : (
-          <Button key={p.id} variant="quiet" onClick={() => onPage?.(p.id) || p.open()}>
-            {p.title}
-          </Button>
-        ),
-      )}
-    </nav>
-  );
-}
-
-/** The page's header: the pages, or back and a name for one that is opened from them; then the page's few actions. */
-export function PageHead({ tabs, title, note, onBack, children }: { tabs?: ReactNode; title?: string; note?: ReactNode; onBack?(): void; children?: ReactNode }) {
+/** The page's header: back when it was opened from another, its name, then the page's few actions. `more`: what is wanted now and then, shown under the pointer or the focus. */
+export function PageHead({ title, note, onBack, more, children }: { title: string; note?: ReactNode; onBack?(): void; more?: ReactNode; children?: ReactNode }) {
   return (
     <header className="page-head">
       {onBack && <IconButton icon="back" size="lg" label="Back" title="Back (Esc)" onClick={onBack} />}
-      {tabs ?? <h1>{title}</h1>}
+      <h1>{title}</h1>
       {note && <span className="page-note">{note}</span>}
       <span className="spacer" />
+      {more && <span className="head-more">{more}</span>}
       {children}
     </header>
   );

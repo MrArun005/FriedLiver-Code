@@ -159,7 +159,7 @@ export async function run(): Promise<void> {
   await pause(1500);
   await screenshot('07-chat-center');
   await c.moveToSide();
-  await vscode.commands.executeCommand('friedliver.images.focus');
+  await vscode.commands.executeCommand('friedliver.showImages');
   await pause(1200);
   await screenshot('08-images');
 

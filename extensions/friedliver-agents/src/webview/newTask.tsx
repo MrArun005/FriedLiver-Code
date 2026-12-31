@@ -3,12 +3,12 @@
 // the words.
 import { useRef, useState, type ReactNode } from 'react';
 import { agentFace, type AgentKey } from '../shared/model';
-import type { HostMessage, TaskChoices, WebviewMessage } from '../shared/messages';
+import { LIMITS, type Attachment, type HostMessage, type TaskChoices, type WebviewMessage } from '../shared/messages';
 import { preselectAgents } from '../shared/accounts';
 import { APPROVAL_HINTS, APPROVAL_LEVELS, APPROVAL_NAMES, type ApprovalLevel } from '../shared/session';
 import { Popover, SignInMark, send, useAgentDefaults, usePersisted, useRoster } from './common';
 import { TaskOptions } from './controls';
-import { AskBox, Button, Icon, MenuItem, MenuRow, MenuSep, MenuTitle, Row } from './ui';
+import { AskBox, Button, ChipButton, Icon, IconButton, MenuItem, MenuRow, MenuSep, MenuTitle, Row } from './ui';
 
 const SUGGESTIONS = ['Find a failing test and fix it', 'Rename my photos by date', 'What is on my calendar today?'];
 const HERE = document.body?.dataset.platform === 'mac' ? 'this Mac' : 'this computer';
@@ -19,6 +19,10 @@ export interface TaskSetup {
   message(prompt: string): Extract<WebviewMessage, { type: 'createTask' | 'fanout' }>;
   /** Started: what was picked for that one task goes back to how tasks start. */
   reset(): void;
+  /** Pictures that go with the task. */
+  images: Attachment[];
+  attach(images: Attachment[]): void;
+  detach(at: number): void;
   /** Several agents: where they run. */
   note?: string;
   pickers: ReactNode;
@@ -55,6 +59,7 @@ export function useTaskSetup(level: ApprovalLevel): TaskSetup {
   const [choices, setChoices] = useState<TaskChoices>({});
   const [chosen, setApproval] = useState<ApprovalLevel>();
   const approval = chosen ?? level;
+  const [images, setImages] = useState<Attachment[]>([]);
   const several = agents.length > 1;
   // On by default when several agents take the same task, so they can't clash.
   const own = worktree ?? several;
@@ -81,12 +86,17 @@ export function useTaskSetup(level: ApprovalLevel): TaskSetup {
             prompt,
             worktree: own,
             ...extras,
+            ...(images.length ? { images } : {}),
           };
     },
     reset() {
       setWorktree(null);
       setApproval(undefined);
+      setImages([]);
     },
+    images,
+    attach: (more) => setImages((all) => [...all, ...more].slice(0, LIMITS.images)),
+    detach: (at) => setImages((all) => all.filter((_, i) => i !== at)),
     note: several
       ? `Runs on ${agents.length === 2 ? 'both' : `all ${agents.length}`}, ${own ? 'each in its own copy' : 'in the same folder'}. Compare them and keep one.`
       : own
@@ -94,6 +104,7 @@ export function useTaskSetup(level: ApprovalLevel): TaskSetup {
         : undefined,
     pickers: (
       <>
+        {!several && <IconButton icon="plus" label="Add pictures" title="Add pictures" muted onClick={() => send({ type: 'attach' })} />}
         <Popover label="Agents" title={`Agent: ${who}`} buttonClass="fl-btn fl-btn--quiet pick-agents" trigger={who}>
           {(close) => (
             <>
@@ -142,7 +153,18 @@ export function NewTask({ setup, text, onText, onStart, notice, children }: { se
       <h1>What should we do?</h1>
       <AskBox autoFocus value={text} onInput={onText} onSubmit={onStart} label="Describe a task" send="Start" placeholder={`Build something, or do something on ${HERE}`}>
         {setup.pickers}
+        <span className="spacer" />
+        <IconButton icon="mic" label="Talk to Maya" title="Talk to Maya" muted onClick={() => send({ type: 'talk' })} />
       </AskBox>
+      {setup.images.length > 0 && (
+        <div className="new-images">
+          {setup.images.map((img, i) => (
+            <ChipButton key={i} title={img.name} onPress={() => setup.detach(i)} onRemove={() => setup.detach(i)} removeLabel={`Remove ${img.name}`}>
+              {img.name}
+            </ChipButton>
+          ))}
+        </div>
+      )}
       {setup.note && <p className="new-note">{setup.note}</p>}
       {notice}
       {!text && (
@@ -180,6 +202,7 @@ export function useComposer(level: ApprovalLevel) {
     open,
     setOpen,
     on(m: HostMessage) {
+      if (m.type === 'attached' && !m.chatId) setup.attach(m.images);
       if (m.type !== 'needFolder') return;
       setText(sent.current);
       setNoFolder(true);

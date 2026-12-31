@@ -16,14 +16,18 @@ back. Drag it anywhere. Right-click it (or use the tray icon) for the menu.
 Rest the pointer on the helper and a bar of buttons shows over its head — the blue mic (Talk to FriedLiver), Clipboard, Shelf, Capture,
 Timer, Now Playing, Character, its move, its power, Prompt an App, Agents, tuck away — each opening its list.
 The three dots at the end, or a right-click, open the whole menu, drawn beside the character. (While it
-holds a notification up there is no bar: the notification has the place to itself.) The menu: each thing has its coloured mark, a switch
-is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
+holds a notification up there is no bar: the notification has the place to itself.) The menu holds what is used every
+day; everything else is under **More**. A switch is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
 puts it away. The tray icon has the same things, in the same order, as the system's menu.
 
-- **Talk to FriedLiver** — see below (Windows; Linux, its wake word included, not yet tried on a real desktop).
-- **Claude Notifications** — the switch below it (see below).
-- **Prompt an App** — see below.
-- **Agents** — FriedLiver's chats: which work, which wait for you, which are done.
+- **Talk**, **Type to Maya** — see below (Windows; Linux, its wake word included, not yet tried on a real desktop).
+- **What needs you** — FriedLiver's chats: which work, which wait for you, which are done.
+- **Take notes in a call**, **Passwords**, **Send to an app** — see below.
+- **Stop listening** — the microphone is muted until you start it again. **Settings** is beside it.
+
+Under **More**:
+
+- **Claude Notifications** — a switch (see below).
 - **Clipboard** — the last 10 pictures and 50 pieces of text you copied. Click one to copy it again.
 - **Shelf** — what you have dropped on it (see below).
 - **Capture** — *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
@@ -90,7 +94,7 @@ is turned into text on this PC, a stretch of speech at a time, to hear her name;
 (`src/wake-linux.js`; off and muted, the microphone is closed). Not yet tried on a real Linux desktop.
 Details: [docs/VOICE.md](../docs/VOICE.md#voice-on-linux).
 
-**Take notes of a call** (Windows, Linux): click the red tile on the bar (or *Take Notes of a Call* in the menu,
+**Take notes of a call** (Windows, Linux): click the red tile on the bar (or *Take notes in a call* in the menu,
 **Ctrl+Alt+N**, or say "take notes"). The Companion hears both sides on this PC: the microphone ("You") and what
 the PC plays ("Others", through WASAPI loopback of the default output). It turns them into text with Windows'
 own recognizer and never writes the audio. While it listens, the character wears a red dot and a badge says
@@ -126,8 +130,8 @@ system's own voice; the system's voice also takes over by itself if hers cannot 
 ## Prompt any app
 
 Connect an app to the character and you can type prompts into it without hunting for its window:
-**Prompt an App → Connect an Open App…**, and pick it from the apps that have a window open (Antigravity, a
-chat app, a terminal). After that the app is in the **Prompt an App** list. Choose it, pick one of its open
+**Send to an app → Connect an Open App…**, and pick it from the apps that have a window open (Antigravity, a
+chat app, a terminal). After that the app is in the **Send to an app** list. Choose it, pick one of its open
 windows from the row of names — or **All N** — type the prompt and press Enter: each window comes forward in turn, the
 prompt is pasted into it and sent. **Show** brings the chosen window forward without sending anything.
 
@@ -147,7 +151,7 @@ administrator unless the Companion is too.
 
 ## Claude notifications
 
-**Claude Notifications**, at the top of the menu. Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+**Claude Notifications**, under *More* in the menu. Turn it on once. From then on, whenever a Claude Code chat finishes — in a
 terminal, in VS Code, in Antigravity — its answer comes to you by itself: the character comes out and holds
 up a notification over its head, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
 

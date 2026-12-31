@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import { parseRestrictedMessage, RESTRICTED, RESTRICTED_COMMANDS } from './shared/restricted';
 import { webviewHtml, webviewOptions } from './host/webviews';
 
-export const RESTRICTED_VIEWS = ['friedliver.agents', 'friedliver.chats', 'friedliver.images'] as const;
+export const RESTRICTED_VIEWS = ['friedliver.agents', 'friedliver.chats'] as const;
 
 export function activateRestricted(context: vscode.ExtensionContext): void {
   const run = (type: 'trust' | 'openFolder') => void vscode.commands.executeCommand(RESTRICTED_COMMANDS[type]);

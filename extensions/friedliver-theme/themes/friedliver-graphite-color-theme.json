@@ -870,8 +870,24 @@
 				"storage",
 				"storage.type",
 				"storage.modifier",
-				"variable.language",
-				"support.type.primitive",
+				"variable.language"
+			],
+			"settings": {
+				"foreground": "#7ab8ff"
+			}
+		},
+		{
+			"name": "Primitive types",
+			"scope": [
+				"support.type.primitive"
+			],
+			"settings": {
+				"foreground": "#7ab8ff"
+			}
+		},
+		{
+			"name": "Template expressions",
+			"scope": [
 				"punctuation.definition.template-expression",
 				"punctuation.section.embedded"
 			],
@@ -959,10 +975,18 @@
 			}
 		},
 		{
+			"name": "Language constants",
+			"scope": [
+				"constant.language"
+			],
+			"settings": {
+				"foreground": "#f5c45e"
+			}
+		},
+		{
 			"name": "Numbers and constants",
 			"scope": [
 				"constant.numeric",
-				"constant.language",
 				"constant.other",
 				"support.constant",
 				"variable.other.constant",

@@ -1,36 +1,33 @@
-// The Welcome page: the box a task starts from (newTask.tsx), then what you may want instead of
-// typing, as plain rows: what waits or works in one quiet line, your recent folders, opening one, and on a first run
-// the agents to connect and the demo.
+// The Welcome page: the box a task starts from (newTask.tsx) and nothing else; on a first run, the agents to connect
+// and the demo under it. Folders open from the app's menu and from the box itself when a task needs one.
 import { createRoot } from 'react-dom/client';
 import { useRef, useState } from 'react';
-import type { RecentFolder } from '../shared/messages';
 import { agentFace } from '../shared/model';
 import { isVendor } from '../shared/accounts';
 import type { ApprovalLevel } from '../shared/session';
-import { openChats } from '../shared/view';
-import { canStart, connectStatus, welcomeSummary } from '../shared/welcome';
-import { send, useHost, useNow, useRoster } from './common';
+import { canStart, connectStatus } from '../shared/welcome';
+import { send, useHost, useRoster } from './common';
 import { NewTask, useTaskSetup } from './newTask';
 import { Button, Row } from './ui';
 
 function Welcome() {
-  const [recent, setRecent] = useState<RecentFolder[]>([]);
+  const [known, setKnown] = useState(true);
   const [level, setLevel] = useState<ApprovalLevel>('ask');
   const { state } = useHost((m) => {
     if ((m.type === 'snapshot' || m.type === 'defaults') && m.start) setLevel(m.start);
-    if (m.type === 'recent') setRecent(m.items);
+    if (m.type === 'recent') setKnown(m.items.length > 0);
     // Started with no folder open: the words come back, with Open folder (the task starts once it is open).
     if (m.type === 'needFolder') {
       setText(sent.current);
       setNeedFolder(true);
     }
+    if (m.type === 'attached' && !m.chatId) setup.attach(m.images);
     // Words typed in the built-in Agents window (patch 0230): kept here, never sent by themselves.
     if (m.type === 'draft') {
       setText(m.text);
       setBlocked(false);
     }
   });
-  const now = useNow(30_000);
   const roster = useRoster();
   const setup = useTaskSetup(level);
   const [text, setText] = useState('');
@@ -40,9 +37,7 @@ function Welcome() {
   const [needFolder, setNeedFolder] = useState(false);
   const sent = useRef('');
   const agent = setup.agents.find((a) => !canStart(a, roster.signIn[a]).ok) ?? setup.agents[0];
-  const chats = openChats(state.chats);
-  const sum = welcomeSummary(chats, now);
-  const firstRun = !recent.length && !state.chats.length;
+  const firstRun = !known && !state.chats.length;
   const ready = canStart(agent, roster.signIn[agent]);
   const start = () => {
     const prompt = text.trim();
@@ -135,36 +130,7 @@ function Welcome() {
               </Row>
               <p>Nothing runs until you sign in. An agent asks before it runs a command or changes files, and you keep or undo what it did.</p>
             </section>
-          ) : (
-            recent.length > 0 && (
-              <section aria-labelledby="wl-recent">
-                <h2 id="wl-recent">Recent folders</h2>
-                {recent.slice(0, 5).map((r, i) => (
-                  <Row key={r.path} title={r.path} label={r.name} meta={r.current ? 'this window' : r.path} onPress={() => send({ type: 'openRecent', index: i })}>
-                    {r.name}
-                  </Row>
-                ))}
-              </section>
-            )
-          )}
-          <div className="new-more">
-            <Button variant="quiet" onClick={() => send({ type: 'openFolder' })}>
-              Open folder
-            </Button>
-            <Button variant="quiet" onClick={() => send({ type: 'cloneRepo' })}>
-              Get a project from GitHub
-            </Button>
-            <Button variant="quiet" onClick={() => send({ type: 'openAccounts' })}>
-              Agents and accounts
-            </Button>
-          </div>
-          {state.chats.length > 0 && (
-            <div className="new-more">
-              <Button variant="quiet" title="All tasks" onClick={() => send({ type: 'openTasks' })}>
-                <span className="ellipsis">{sum.sentence}</span>
-              </Button>
-            </div>
-          )}
+          ) : null}
         </NewTask>
       </div>
     </main>

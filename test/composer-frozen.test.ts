@@ -30,7 +30,11 @@ const END = '/* ---- Banners above the composer';
 // name and the mode as plain words, the mic beside Send, quiet neutrals and one thin edge.
 // 2026-12-31: the same approved boards, now matched by the app ("the design is clean but the app you implemented on top of
 // it is really yuck"): the send is white with nothing written too, as every board draws it. DOM and controls unchanged.
-const APPROVED = '38cc41f1ab281fd47f4cc8db5e73d830f06d25030ddd32081ac616799caf5ef4';
+// 2026-12-31: "this is the exact design i am expecting" (the owner, with the boards' link): one line at rest at 15px on 24px
+// lines, the boards' paddings, and the mic on every system (talk to Maya where the system has no dictation of its own).
+// 2026-12-31: the same sign-off, the Menus and Light boards: the + only adds things, the agent's menu holds the model, how
+// much it does alone in one list, and the light box is flat on its own fill.
+const APPROVED = '1704753947018aa956b360f6828ca15655bb08168e390a27633d981be02106c5';
 
 describe('approved composer', () => {
   it('keeps its styles', () => {

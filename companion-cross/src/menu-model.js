@@ -38,4 +38,15 @@ function place(pet, area, width, height) {
   return { x: Math.round(x), y: Math.round(y), width, height: Math.round(h) };
 }
 
-module.exports = { number, native, place };
+/** The numbers of the lists to open, outermost first, to reach the one drawn with this glyph. */
+function way(items, glyph) {
+  for (const i of items) {
+    if (i.type !== 'submenu') continue;
+    if (i.glyph === glyph) return [i.id];
+    const inside = way(i.items, glyph);
+    if (inside.length) return [i.id, ...inside];
+  }
+  return [];
+}
+
+module.exports = { number, native, place, way };

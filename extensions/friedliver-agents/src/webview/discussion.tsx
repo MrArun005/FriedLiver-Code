@@ -5,7 +5,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { agentOf, discussMeta, speakerOf, type DiscussionItem, type Speaker } from '../shared/discuss';
-import { discussSections, discussView, meterOf, pointPlaceholder, type DiscussSection, type DiscussView, type Outcome, type RoundView, type TurnView } from '../shared/discussView';
+import { discussSections, discussAnswer, discussView, meterOf, pointPlaceholder, type DiscussSection, type DiscussView, type Outcome, type RoundView, type TurnView } from '../shared/discussView';
 import type { ChatView } from '../shared/model';
 import { Dot, Markdown, send, useDiscussLayout } from './common';
 import { Avatar, Button, Card, Icon, Input, MenuItem, MenuTitle, Pill, Popover, Segmented, SplitButton, cx } from './ui';
@@ -16,6 +16,8 @@ export function DiscussionCard({ item: d, chat }: { item: DiscussionItem; chat: 
   const layout = useDiscussLayout();
   const v = useMemo(() => discussView(d), [d]);
   const running = d.state !== 'done';
+  // Finished: the answer; how they got there, when asked for.
+  const [whole, setWhole] = useState(false);
   const ctx: Ctx = { d, v, chat };
   // A's round picker, shared by the board while it runs and the folded board after.
   const [picked, pick] = useState<number | undefined>(undefined);
@@ -59,6 +61,7 @@ export function DiscussionCard({ item: d, chat }: { item: DiscussionItem; chat: 
         return <History ctx={ctx} />;
     }
   };
+  if (!running && !whole) return <Answered d={d} v={v} onWhole={() => setWhole(true)} />;
   return (
     <Card className="msg-card fl-discuss" label={`Discussion: ${d.question}`} data-layout={layout} data-state={running ? 'running' : 'done'} data-enter={running ? '' : undefined} data-muted={d.continued ? '' : undefined}>
       <Head d={d} v={v} />
@@ -67,6 +70,64 @@ export function DiscussionCard({ item: d, chat }: { item: DiscussionItem; chat: 
       ))}
       {running && <AddPoint d={d} />}
     </Card>
+  );
+}
+
+/** A finished discussion on the page: the answer, why, what to do with it, and each agent's own line under it. */
+function Answered({ d, v, onWhole }: { d: DiscussionItem; v: DiscussView; onWhole(): void }) {
+  const a = useMemo(() => discussAnswer(d, v), [d, v]);
+  const agents = d.participants.map(speakerOf);
+  const pick = d.conclusion?.carryOut && agents.includes(d.conclusion.carryOut) ? d.conclusion.carryOut : agents[0];
+  const carry = (agent: Speaker) => send({ type: 'discussion', id: d.id, act: 'carry', agent });
+  return (
+    <section className="fl-answer" aria-label={`Discussion: ${d.question}`} data-muted={d.continued ? '' : undefined}>
+      <h2>{a.headline}</h2>
+      {a.why && (
+        <p>
+          <Inline text={a.why} />
+        </p>
+      )}
+      <div className="fl-answer__do">
+        {!d.continued && !d.carried && a.each.length > 0 && (
+          <Button variant="primary" title={`${v.name(pick)} does it`} onClick={() => carry(pick)}>
+            {a.pick ? `Do it with ${a.pick}` : 'Do it'}
+          </Button>
+        )}
+        {d.carried && (
+          <Pill tone="done" icon="check">
+            Carried out with {v.name(d.carried)}
+          </Pill>
+        )}
+        {!d.continued && (
+          <Button title="They go on from here" onClick={() => send({ type: 'discussion', id: d.id, act: 'continue' })}>
+            Ask again
+          </Button>
+        )}
+        <Popover label="More about this discussion" title="More" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted" trigger={<Icon name="more" />}>
+          {(close) => (
+            <>
+              <MenuItem label="Show every round" onSelect={() => (close(), onWhole())} />
+              {!d.continued && !d.carried && agents.map((x) => <MenuItem key={x} lead={<Avatar agent={agentOf(x)} size="sm" mark />} label={`Do it with ${v.name(x)}`} onSelect={() => (close(), carry(x))} />)}
+            </>
+          )}
+        </Popover>
+      </div>
+      {a.each.length > 0 && (
+        <div className="fl-answer__each">
+          {a.each.map((e) => (
+            <div key={e.agent}>
+              <h3>
+                {v.name(e.agent)}
+                {e.side && <span> for {e.side}</span>}
+              </h3>
+              <p>
+                <Inline text={e.claim} />
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

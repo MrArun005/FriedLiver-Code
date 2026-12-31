@@ -94,7 +94,8 @@ export function messageTimeTitle(s: MessageStamp): string {
 
 /** "3s ago"; nothing yet reads "—". */
 export function ago(at: number, now: number): string {
-  return at > 0 ? `${age(at, now)} ago` : '—';
+  const a = age(at, now);
+  return at > 0 ? (a === 'now' ? 'just now' : `${a} ago`) : '—';
 }
 
 /**
@@ -827,19 +828,22 @@ export interface WorkedGroup<G extends TranscriptGroup = TranscriptGroup> {
 
 /**
  * In each finished turn that ends in an answer, the steps, thoughts and in-between words before it become one fold.
- * What a person decides on or acts on (requests, reviews, questions, plans, links, changes, errors) stays in sight, in its place.
+ * What a person decides on or acts on (requests, reviews not listed in its changes card, questions, plans, links, changes, errors) stays in sight, in its place.
  * The turn still going (`busy`, the last one) shows everything.
  */
 export function foldTurns<G extends TranscriptGroup>(groups: G[], busy: boolean): (G | WorkedGroup<G>)[] {
   const out: (G | WorkedGroup<G>)[] = [];
   const one = (g: G, kind: Item['kind']) => g.kind === 'one' && g.item.kind === kind;
+  /** An edit already decided, in a turn whose changes are listed at its end. */
+  const decided = (g: G) => g.kind === 'one' && g.item.kind === 'review' && g.item.state === 'accepted';
   for (let from = 0; from < groups.length; ) {
     let to = from + 1;
     while (to < groups.length && !one(groups[to], 'user')) to++;
     const turn = groups.slice(from, to);
     const answer = turn.findLastIndex((g) => one(g, 'agent'));
     const before = turn.slice(0, Math.max(0, answer));
-    const work = before.filter((g) => g.kind !== 'one' || one(g, 'agent') || one(g, 'thought'));
+    const listed = turn.some((g) => one(g, 'changes'));
+    const work = before.filter((g) => g.kind !== 'one' || one(g, 'agent') || one(g, 'thought') || (listed && decided(g)));
     if ((busy && to === groups.length) || !work.some((g) => g.kind !== 'one')) out.push(...turn);
     else {
       const asked = turn[0].kind === 'one' ? messageStamp(turn[0].item)?.at : undefined;

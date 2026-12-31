@@ -348,6 +348,9 @@ const OPEN_FIRST_MS = 5000;
 const LOOK_FIRST_CHARS = 8000;
 
 /** The app of the top window that is not FriedLiver's own, from system_apps' answer (its windows come top first). */
+/** What the network says when there is none. */
+const OFFLINE = /\b(ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|ERR_INTERNET_DISCONNECTED)\b/;
+
 export function frontApp(apps: string): string | undefined {
   try {
     const { windows } = JSON.parse(apps.slice(apps.indexOf('{'), apps.lastIndexOf('}') + 1)) as { windows?: { app?: unknown }[] };
@@ -884,6 +887,18 @@ export class AgentCore {
     const topic = topicTitle(text);
     if (topic) this.dispatch({ t: 'title', chatId: chat.id, title: topic, auto: 'topic' });
     else if (!chat.items.some((i) => i.kind === 'user' || i.kind === 'link') && text.trim()) this.dispatch({ t: 'title', chatId: chat.id, title: titleFrom(text), auto: 'first' });
+  }
+
+  /** "Show window": the app a chat last worked in comes to the front. The person pressed it, so nothing asks. */
+  async showApp(chatId: string): Promise<void> {
+    const app = this.chat(chatId)?.usesApp;
+    if (app) await this.pressed({ tool: 'system_focus', app });
+  }
+
+  /** A step the person pressed a button of ours for: run as it is, without asking. */
+  async pressed(call: SystemCall): Promise<string> {
+    if (!this.options.system) throw new Error('App control is not on here.');
+    return (await this.options.system.prepare(call)).run(AbortSignal.timeout(20_000));
   }
 
   star(chatId: string, starred: boolean): void {
@@ -1790,6 +1805,8 @@ export class AgentCore {
       if (record && call.tool.startsWith('browser_')) record.cannot ??= "it used FriedLiver's own browser";
       return this.requests.call(chatId, call, signal);
     }
+    const app = 'app' in call && typeof call.app === 'string' ? call.app.trim().slice(0, 60) : '';
+    if (app && this.state?.chats.some((c) => c.id === chatId && c.usesApp !== app) && !/^friedliver\b/i.test(app)) this.dispatch({ t: 'usesApp', chatId, app });
     // While an app-control step runs, typed words wait for its redirect; what it didn't take joins the turn after it.
     this.appSteps.set(chatId, (this.appSteps.get(chatId) ?? 0) + 1);
     return this.recorded(chatId, call, this.requests.call(chatId, call, signal)).finally(() => {
@@ -2966,14 +2983,11 @@ export class AgentCore {
     if (err instanceof AuthRequiredError) {
       this.options.accountSeen?.(agent, { status: 'needs-sign-in', methods: signInMethods(err.methods) });
       const actions: NoticeAction[] = [
-        { label: `Sign in to ${this.label(agent)}`, do: 'accounts', agent },
-        ...signInMethods(err.methods)
-          .filter((m) => m.kind !== 'key')
-          .map((m): NoticeAction => ({ label: m.name, do: 'signIn', agent, methodId: m.id })),
+        // The page it opens has every way in: the account, a key, the terminal.
+        { label: 'Sign in', do: 'accounts', agent },
+        retry,
       ];
-      if (agent !== 'demo') actions.push({ label: 'Use an API key', do: 'apiKey', agent });
-      actions.push(retry);
-      return { kind: 'notice', tone: 'error', text: err.message, detail: this.spec(agent).loginHint || undefined, actions };
+      return { kind: 'notice', tone: 'error', text: `${this.label(agent)} needs you to sign in`, detail: 'Your task is kept. Try again once you are in.', actions };
     }
     if (err instanceof AgentStartError && err.failure === 'not_installed') {
       this.options.accountSeen?.(agent, { status: 'not-installed', message: err.message });
@@ -2986,7 +3000,9 @@ export class AgentCore {
         actions: [...(agent !== 'demo' ? [{ label: 'Install in terminal', do: 'install', agent } satisfies NoticeAction] : []), retry],
       };
     }
-    return { kind: 'notice', tone: 'error', text: messageOf(err), actions: [retry] };
+    const said = messageOf(err);
+    if (OFFLINE.test(said)) return { kind: 'notice', tone: 'error', text: 'You are offline', detail: `${this.label(agent)} could not be reached. Your task is kept.`, actions: [{ label: 'Try now', do: 'retry' }] };
+    return { kind: 'notice', tone: 'error', text: `${this.label(agent)} stopped`, detail: said, actions: [{ label: 'Carry on', do: 'retry' }] };
   }
 
   /** A cancelled or failed turn must not leave reviews, commands or tool requests waiting forever. */

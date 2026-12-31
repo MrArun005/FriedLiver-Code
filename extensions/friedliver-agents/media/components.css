@@ -138,9 +138,9 @@
 /* ---- Button (§2.1): primary (the accent) · secondary · quiet · danger · link · text; sm 22 · md 26 · lg 32 · touch 44; --r-ctl ---- */
 
 .fl-btn {
-  --btn-h: var(--h-md);
-  --btn-px: var(--sp-2);
-  --btn-gap: var(--sp-1);
+  --btn-h: var(--h-lg);
+  --btn-px: calc(var(--i-sm) - var(--line));
+  --btn-gap: calc(var(--sp-1) + var(--sp-half));
   --btn-i: var(--i-md);
   --btn-fs: var(--t-body);
   --btn-bg: var(--pill-bg);
@@ -235,7 +235,7 @@
 }
 .fl-btn--lg {
   --btn-h: var(--h-lg);
-  --btn-px: var(--sp-4);
+  --btn-px: calc(var(--i-sm) - var(--line));
   --btn-gap: var(--sp-2);
 }
 .fl-btn--touch {
@@ -254,7 +254,7 @@
   flex: none;
   justify-content: flex-start;
   border-color: transparent;
-  --btn-px: var(--sp-2);
+  --btn-px: 9px;
 }
 /* High contrast has no fills: there the border says it. */
 .fl-nav > .fl-btn[aria-current='page'] {
@@ -273,7 +273,7 @@
   --btn-shadow: var(--sheen), var(--elev-1);
 }
 .fl-btn--secondary {
-  --btn-bg: var(--pill-bg);
+  --btn-bg: var(--sel-bg);
 }
 .fl-btn--quiet {
   --btn-bg: transparent;
@@ -812,12 +812,12 @@ button.fl-pill:focus-visible {
 }
 
 /* ---- Switch (§2.8): 32×18, knob 14; off = an outlined track and a --fg-2 knob, on = the accent and a white
-   knob; the knob travels on the pop spring. Windows: Fluent 40×20, knob 12. Touch 44×26, knob 22. ---- */
+   knob; the knob travels on the pop spring. Touch 44×26, knob 22. ---- */
 
 .fl-toggle {
-  --tg-w: 32px;
-  --tg-h: var(--h-xs);
-  --tg-k: 14px;
+  --tg-w: 36px;
+  --tg-h: 22px;
+  --tg-k: 18px;
   --tg-inset: calc((var(--tg-h) - var(--tg-k)) / 2);
   position: relative;
   flex: none;
@@ -856,11 +856,6 @@ button.fl-pill:focus-visible {
 .fl-toggle:hover:not(:disabled) {
   background: color-mix(in srgb, var(--fg) 15%, transparent);
   outline: var(--hover-outline);
-}
-body[data-platform='windows'] .fl-toggle:not(.fl-toggle--touch) {
-  --tg-w: 40px;
-  --tg-h: 20px;
-  --tg-k: 12px;
 }
 .fl-toggle[aria-checked='true']:hover:not(:disabled) {
   background: color-mix(in srgb, var(--toggle-on) 85%, var(--fg));
@@ -988,15 +983,33 @@ body[data-platform='windows'] .fl-toggle:not(.fl-toggle--touch) {
 /* Tile: one large choice of a few (the setup's agents); the fill alone says which. */
 .fl-radio--tile {
   align-items: center;
-  gap: var(--sp-4);
-  min-height: var(--h-tile);
+  gap: var(--i-sm);
+  min-height: 56px;
+  margin-bottom: var(--sp-1);
   padding: 0 var(--sp-4);
+  border-radius: 10px;
+  font-size: var(--t-read);
+}
+.fl-radio--tile[data-on] {
+  background: var(--input-bg);
 }
 .fl-radio--tile[data-on]::before {
   display: none;
 }
 .fl-radio--tile > .fl-radio__dot {
+  width: 18px;
+  height: 18px;
   margin-top: 0;
+  border-color: var(--placeholder);
+  background: none;
+}
+.fl-radio--tile > .fl-radio__dot[data-on] {
+  border: 5px solid var(--button-bg);
+  box-shadow: none;
+}
+.fl-radio--tile > :last-child:not(.fl-radio__text) {
+  color: var(--placeholder);
+  font-size: var(--t-body);
 }
 .fl-radio:hover {
   background: var(--hover-bg);
@@ -1215,17 +1228,15 @@ textarea.fl-input {
   z-index: var(--z-overlay);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-half);
   min-width: 220px;
   max-width: min(var(--w-menu), calc(100vw - var(--sp-4)));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--sp-1) 0;
+  padding: 6px;
   border: var(--line) solid var(--dialog-border);
-  border-radius: var(--r-float);
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--rim), var(--elev-3);
+  border-radius: 14px;
+  background: var(--input-bg);
+  box-shadow: var(--elev-3);
   color: var(--vscode-menu-foreground, var(--fg));
   font-size: var(--t-body);
   text-align: left;
@@ -1260,22 +1271,20 @@ textarea.fl-input {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4) var(--sp-1);
+  padding: var(--sp-2) 10px 6px;
   font-size: var(--t-small);
-  font-weight: var(--w-medium);
-  color: var(--fg-50);
+  color: var(--placeholder);
 }
 .fl-menu__item,
 .fl-menu [role^='menuitem'] {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 10px;
   position: relative;
-  min-height: var(--h-md);
-  margin: 0 calc(var(--sp-1) + var(--sp-half));
-  padding: var(--sp-1) var(--sp-2);
+  min-height: 36px;
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--r-row);
+  border-radius: var(--r-ctl);
   background: none;
   color: inherit;
   font: inherit;
@@ -1308,18 +1317,6 @@ textarea.fl-input {
   outline-offset: -1px;
 }
 /* The selection mark (§2.37) on the checked item. */
-.fl-menu__item[aria-checked='true']::before,
-.fl-menu [role^='menuitem'][aria-checked='true']::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 3px;
-  height: var(--i-xs);
-  margin-top: calc(var(--i-xs) / -2);
-  border-radius: var(--r-pill);
-  background: var(--sel-fg);
-}
 .fl-menu [role^='menuitem'][aria-checked='true'] > .icon,
 .fl-menu__item[aria-checked='true'] > .icon,
 .fl-menu__item[aria-checked='true'] .fl-menu__desc {
@@ -1367,9 +1364,7 @@ textarea.fl-input {
 }
 .fl-menu__sep {
   flex: none;
-  height: var(--line);
-  margin: var(--sp-1) 0;
-  background: var(--hairline);
+  height: var(--sp-2);
 }
 .fl-menu__filter {
   flex: none;
@@ -3212,8 +3207,9 @@ button.fl-row,
   background: radial-gradient(circle, var(--dot-c) 0 4px, transparent 4.5px);
 }
 :is(.fl-dot, .fl-status)[data-state='working'] {
-  --dot-c: var(--status-working);
-  border-right-color: transparent;
+  --dot-c: var(--fg-2);
+  border-color: var(--sel-bg);
+  border-top-color: var(--dot-c);
   animation: spin 1s linear infinite;
 }
 :is(.fl-dot, .fl-status)[data-state='done'] {
@@ -3225,10 +3221,10 @@ button.fl-row,
   position: absolute;
   left: 50%;
   top: 45%;
-  width: 35%;
-  height: 65%;
+  width: 4px;
+  height: 8px;
   border: solid var(--dot-c);
-  border-width: 0 2px 2px 0;
+  border-width: 0 1px 1px 0;
   transform: translate(-50%, -50%) rotate(45deg);
 }
 :is(.fl-dot, .fl-status)[data-state='error'],
@@ -3408,31 +3404,31 @@ button.fl-row,
 .fl-ask {
   display: flex;
   flex-direction: column;
-  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
-  border: var(--line) solid var(--zone-prompt-edge);
-  border-radius: var(--r-box);
+  gap: var(--sp-2);
+  padding: var(--i-sm) var(--sp-2) var(--sp-2) var(--sp-4);
+  border-radius: var(--r-14);
   background: var(--zone-prompt-bg);
-  box-shadow: var(--zone-prompt-lift);
+  box-shadow: 0 0 0 var(--line) var(--zone-prompt-edge), var(--zone-prompt-lift);
 }
 .fl-ask:focus-within {
-  border-color: var(--zone-prompt-edge-focus);
+  box-shadow: 0 0 0 var(--line) var(--zone-prompt-edge-focus), var(--zone-prompt-lift);
 }
 .fl-ask > textarea {
-  min-height: calc(2lh + var(--sp-2));
+  min-height: 2lh;
   max-height: 40vh;
-  padding: var(--sp-1) 0;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--sel-fg);
   font: inherit;
-  font-size: var(--t-body);
-  line-height: 1.5;
+  font-size: var(--t-read);
+  line-height: 1.6;
   resize: none;
   outline: none;
   field-sizing: content;
 }
 .fl-ask > textarea[rows='1'] {
-  min-height: calc(1lh + var(--sp-2));
+  min-height: 1lh;
 }
 .fl-ask__foot {
   display: flex;
@@ -3442,12 +3438,16 @@ button.fl-row,
   min-height: var(--h-lg);
   margin-left: calc(-1 * var(--sp-2));
 }
-.fl-ask__send {
+.fl-ask__foot > .spacer {
+  flex: 1;
+}
+.fl-ask__foot:not(:has(> .spacer)) > .fl-ask__send {
   margin-left: auto;
 }
+.fl-ask__send {
+  margin-left: calc(var(--sp-1) + var(--sp-half));
+}
 .fl-ask__send.fl-btn:disabled {
-  --btn-bg: var(--pill-bg);
-  --btn-fg: var(--fg-2);
   opacity: 1;
 }
 /* The pickers read as words: a field's box around each would make a form of it. */
@@ -3546,7 +3546,7 @@ button.fl-row,
   position: relative;
   z-index: var(--z-composer);
   flex: none;
-  padding: 0 var(--gutter) var(--sp-4);
+  padding: var(--sp-4) var(--gutter) var(--sp-5);
 }
 /* The message box stands on the reading column. */
 .composer-col {
@@ -3560,12 +3560,11 @@ button.fl-row,
   display: flex;
   flex-direction: column;
   background: var(--zone-prompt-bg);
-  border: 1px solid var(--zone-prompt-edge);
   border-radius: var(--r-14);
-  box-shadow: var(--zone-prompt-lift);
+  box-shadow: 0 0 0 var(--line) var(--zone-prompt-edge), var(--zone-prompt-lift);
 }
 .composer:focus-within {
-  border-color: var(--zone-prompt-edge-focus);
+  box-shadow: 0 0 0 var(--line) var(--zone-prompt-edge-focus), var(--zone-prompt-lift);
 }
 /* Attachments and code references, above the message: one row that scrolls, fading at its edge. */
 .cc-chips {
@@ -3665,19 +3664,19 @@ button.cc-chip-remove:hover {
 }
 .cc-input textarea {
   flex: 1;
-  /* Two lines at rest: room that says "type here". */
-  min-height: calc(2lh + 20px);
+  /* One line at rest; it grows as you write. */
+  min-height: calc(1lh + 22px);
   /* Eight lines, then it scrolls inside; never more than a quarter of the panel. */
-  max-height: min(calc(8lh + 20px), 25vh);
+  max-height: min(calc(8lh + 22px), 25vh);
   field-sizing: content;
-  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+  padding: 14px var(--sp-4) var(--sp-2);
   border: 0;
   border-radius: var(--r-14);
   background: transparent;
   color: var(--sel-fg);
   caret-color: var(--sel-fg);
-  font-size: var(--t-body);
-  line-height: 1.5;
+  font-size: var(--t-read);
+  line-height: 1.6;
   resize: none;
   outline: none;
 }
@@ -3715,7 +3714,7 @@ button.cc-mode {
   min-width: 0;
   gap: var(--sp-1);
   height: 32px;
-  padding: 0 var(--sp-2);
+  padding: 0 var(--sp-3);
   border-radius: var(--r-ctl);
   color: var(--fg-2);
   white-space: nowrap;
@@ -3766,7 +3765,7 @@ button.send-btn {
   justify-content: center;
   width: 32px;
   height: 32px;
-  margin-left: var(--sp-1);
+  margin-left: calc(var(--sp-1) + var(--sp-half));
   border-radius: var(--r-round);
   color: var(--send-fg);
   background: var(--send-bg);
@@ -3887,37 +3886,41 @@ button.sa-name:hover {
   bottom: calc(100% + 1px);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-half);
   max-height: 70vh;
   margin-bottom: var(--sp-2);
-  padding: var(--sp-1) 0 var(--sp-1);
+  padding: 6px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
+  border: 0;
+  border-radius: 14px;
   /* The Menu component's surface (§2.13): glass on elevation 3 (owner, 2026-10-18: the composer's menus follow Menu). */
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--elev-3);
+  background: var(--input-bg);
+  box-shadow: 0 0 0 var(--line) var(--border), var(--elev-3);
   color: var(--fg);
   font-size: var(--t-body);
   text-align: left;
   animation: rise var(--dur) var(--ease-out);
 }
-.cc-modes-menu {
-  left: auto;
-  /* Measured on 7.png: 301px wide with its border, its right edge on the mode button's (36.5px in from the composer's).
-     A narrower composer (the side bar's default ~260-290px) moves it right, then narrows it to the composer's own
-     width, so it never spills past either edge of the panel. */
-  right: clamp(-1px, calc(100% + 1px - 301px), 35.5px);
-  width: min(301px, calc(100% + 2px));
-  font-size: var(--t-small);
+/* Each stands over its own button, as wide as its words need; a narrow composer keeps them inside itself. */
+.cc-add-menu,
+.cc-model-menu {
+  right: auto;
+  width: min(232px, 100%);
 }
-.cc-slash-menu,
+.cc-model-menu {
+  left: var(--h-xl);
+  max-width: calc(100% - var(--h-xl));
+}
+.cc-modes-menu {
+  right: auto;
+  left: min(var(--sp-24, 96px), max(0px, calc(100% - 272px)));
+  width: min(272px, 100%);
+}
+.cc-gap {
+  flex: none;
+  height: var(--sp-2);
+}
 .cc-typeahead {
   max-height: 50vh;
-}
-.cc-slash-menu {
-  padding-top: 0;
 }
 .cc-menu-list {
   display: flex;
@@ -3936,28 +3939,14 @@ button.sa-name:hover {
 .cc-model-menu .cc-menu-list {
   max-height: 270px;
 }
-.cc-slash-menu .cc-menu-list {
-  gap: 0;
-  max-height: 300px;
-  padding-bottom: var(--sp-2);
-}
 .cc-menu-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-1) var(--sp-4);
+  padding: var(--sp-2) 10px 6px;
   font-size: var(--t-small);
-  color: var(--fg-50);
-}
-.cc-modes-menu .cc-menu-title {
-  font-size: var(--t-small);
-  color: var(--fg-2);
-}
-.cc-keys {
-  font-size: var(--t-small);
-  color: var(--fg-2);
-  opacity: 0.7;
+  color: var(--placeholder);
 }
 .cc-menu-section {
   display: flex;
@@ -3986,17 +3975,16 @@ button.sa-name:hover {
   justify-content: space-between;
   gap: var(--sp-2);
 }
-/* A row: inset 4 from the menu's sides, so r4 sits concentric in the menu's r8. */
+/* A row: inset 6 from the menu's sides, so r8 sits concentric in the menu's r14. */
 button.cc-item,
 .cc-item {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  min-height: var(--h-md);
-  margin: 0 var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--r-4);
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r-ctl);
   color: var(--fg);
   text-align: left;
 }
@@ -4017,19 +4005,15 @@ button.cc-item[aria-checked='true'] {
 .cc-item > .icon:last-child:not(:first-child) {
   margin-left: auto;
 }
-button.cc-item[aria-checked='true'] .icon,
-button.cc-item[aria-checked='true'] .cc-item-desc {
-  color: var(--sel-fg);
-}
 .cc-item-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-/* Two-line rows: each line 1.2em. */
 .cc-model-menu .cc-item-text,
 .cc-modes-menu .cc-item-text {
-  line-height: 1.2em;
+  padding: var(--sp-2) 0;
+  line-height: 1.5;
 }
 .cc-item-name {
   min-width: 0;
@@ -4042,12 +4026,7 @@ button.cc-item[aria-checked='true'] .cc-item-desc {
   white-space: normal;
 }
 .cc-item-desc {
-  font-size: var(--t-small);
-  color: var(--fg-2);
-}
-.cc-model-menu .cc-item-desc {
-  color: inherit;
-  opacity: 0.5;
+  color: var(--placeholder);
 }
 .cc-item-hint {
   margin-top: var(--sp-half);
@@ -4057,25 +4036,11 @@ button.cc-item[aria-checked='true'] .cc-item-desc {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The / menu keeps one line per command: name, then its description, cut to fit. */
-.cc-slash-menu .cc-item-text {
-  flex: 1;
-  flex-direction: row;
-  align-items: baseline;
-  gap: var(--sp-2);
-}
-.cc-slash-menu .cc-item-name {
-  flex: none;
-  max-width: 60%;
-}
-.cc-slash-menu .cc-item-hint {
-  margin-top: 0;
-  flex: 1;
-}
 .cc-item-value {
   flex: none;
   margin-left: auto;
-  color: var(--fg-2);
+  color: var(--placeholder);
+  font-size: var(--t-small);
 }
 .cc-typeahead .cc-item-value {
   flex: 0 1 auto;
@@ -4339,6 +4304,10 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 .apv.fl-card {
   border-radius: var(--r-14);
 }
+.apv.fl-card:not([data-compact]) {
+  border: 0;
+  box-shadow: 0 0 0 var(--line) var(--border);
+}
 .apv.fl-card[data-focus] {
   border-color: var(--zone-prompt-edge-focus);
   background: var(--input-bg);
@@ -4388,15 +4357,14 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
 }
 /* How many work, beside Agents. */
 .nav-count {
-  color: var(--fg-2);
+  color: var(--placeholder);
   font-size: var(--t-small);
 }
 button.changes-file {
   gap: var(--sp-4);
-  min-height: var(--h-lg);
-  margin: 0 calc(var(--sp-2) * -1);
-  padding: 0 var(--sp-2);
-  border-radius: var(--r-ctl);
+  min-height: calc(var(--h-lg) + var(--sp-1));
+  padding: 0 var(--sp-4);
+  border-radius: 0;
   text-align: left;
 }
 button.changes-file:hover {
@@ -4406,11 +4374,17 @@ button.changes-file:hover {
 button.nav-row,
 button.nav-row:hover,
 .pick-row.chat-item {
+  gap: 10px;
   margin: 0;
   min-height: var(--h-lg);
-  padding: 0 var(--sp-2);
+  padding: 0 10px;
   border-radius: var(--r-row);
   color: var(--fg-2);
+}
+button.nav-row[aria-current],
+button.nav-row[aria-current]:hover {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
 }
 /* What the agent did before it answered, folded to one line. */
 button.worked {
@@ -4419,11 +4393,250 @@ button.worked {
   gap: var(--sp-1);
   margin: var(--sp-2) 0;
   padding: var(--sp-1) 0;
-  color: var(--fg-2);
+  color: var(--placeholder);
 }
 button.worked:hover {
   color: var(--fg);
 }
 button.worked .icon {
   transition: transform var(--dur-fast) var(--ease-out);
+}
+/* What a turn changed: a 56px head with its answers, then a file a line. */
+.msg-card.changes.fl-card {
+  gap: 0;
+  border: 0;
+  box-shadow: 0 0 0 var(--line) var(--border);
+  padding: 0 0 calc(var(--sp-1) + var(--sp-half));
+  border-radius: var(--r-12);
+  overflow: hidden;
+}
+.msg-card.changes > .fl-card__head {
+  min-height: calc(var(--sp-12) + var(--sp-2));
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+}
+.msg-card.changes .fl-card__title {
+  font-size: var(--t-row);
+  font-weight: var(--w-medium);
+}
+
+/* ==== The boards' own measures: the pages' heads, rows and fields whose sizes are off the 8 grid on purpose. ==== */
+
+.page-group > header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 17px;
+  margin: var(--h-md) 0 var(--sp-1);
+  padding: 0 var(--sp-3);
+}
+/* ---- New task (newTask.tsx): the heading, the box, three things to try, a little over the middle ---- */
+.new-task {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  max-width: 680px;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: var(--sp-6) 0 calc(var(--sp-6) + 38px);
+}
+.new-ideas > .fl-row {
+  min-height: calc(var(--h-lg) + var(--sp-1));
+  padding: 0 var(--sp-4);
+  color: var(--fg-2);
+  font-size: var(--t-row);
+}
+.inbox-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--sp-2);
+  padding: 10px var(--sp-3);
+  border-radius: var(--r-row);
+  font-size: var(--t-row);
+  cursor: pointer;
+}
+.review-pane {
+  margin: 0 var(--sp-2) var(--sp-2) 0;
+  border-radius: 10px;
+  background: var(--code-bg);
+  overflow: auto;
+}
+.transcript {
+  /* One reading column, centred: running text never gets longer than a page. */
+  --col: max(var(--gutter), calc((100% - var(--w-prose)) / 2));
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  /* Never sideways: a long word, path or URL anywhere in a message, card or notice wraps (inherited),
+     so nothing can push the transcript wider and slide its content past the left gutter. Code blocks
+     and diffs keep their own sideways scroll. */
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  /* The banners over the composer (Edits waiting, …) stand over the transcript's foot: room for them, so a card's own
+     Allow button at the end is never under them (--banners-h, measured by the composer). */
+  padding: var(--sp-5) var(--col) calc(40px + var(--banners-h, 0px));
+  scroll-padding-bottom: calc(40px + var(--banners-h, 0px));
+  line-height: 1.5;
+}
+.user-msg .bubble {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: var(--w-bubble);
+  margin: var(--sp-1) 0;
+  padding: 10px var(--sp-4);
+  border: 0;
+  border-radius: var(--r-bubble) var(--r-bubble) var(--r-bubble-tail) var(--r-bubble);
+  background: var(--zone-you-bg);
+  color: var(--fg);
+  font-size: var(--t-read);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+/* Reply zone (v3): no box; the largest reading type on the page and a long line height. */
+.prose {
+  position: relative;
+  padding: 10px 0;
+  color: var(--fg);
+  font-size: var(--t-read);
+  line-height: var(--lh-reply);
+}
+.plan-steps li > :is(.icon, .fl-dot) {
+  flex: none;
+  width: var(--i-sm);
+  height: var(--i-sm);
+}
+.plan-steps li > .fl-dot {
+  width: var(--i-xs);
+  height: var(--i-xs);
+  margin: 0 1px;
+}
+.notice > .fl-banner {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: var(--sp-6);
+  border: 0;
+  background: var(--input-bg);
+  box-shadow: 0 0 0 var(--line) var(--border);
+}
+.notice > .fl-banner > .fl-banner__actions {
+  padding-left: 0;
+}
+.notice[data-stop] .notice-say {
+  font-size: 20px;
+  font-weight: var(--w-medium);
+  letter-spacing: -0.012em;
+  line-height: 28px;
+}
+.notice .notice-detail {
+  margin-top: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--t-row);
+  line-height: 22px;
+}
+.all-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(440px, 62vh);
+  overflow-y: auto;
+}
+.all-chats .pop-group {
+  display: flex;
+  align-items: center;
+  height: var(--h-md);
+  margin-top: var(--sp-4);
+  padding: 0 10px;
+  color: var(--placeholder);
+  font-size: var(--t-small);
+}
+.set-row__text {
+  flex: 1;
+  min-width: 0;
+  margin-right: var(--sp-4);
+  padding: var(--sp-2) 0;
+  font-size: var(--t-row);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+textarea.set-rules,
+textarea.set-rules:focus {
+  min-height: 148px;
+  margin-top: var(--sp-1);
+  padding: var(--i-sm) var(--sp-4);
+  border: 0;
+  border-radius: 10px;
+  background: var(--input-bg);
+  font-size: var(--t-row);
+  line-height: var(--h-sm);
+  resize: none;
+}
+.setup-column .set-row {
+  min-height: 64px;
+}
+.setup-try {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+  border-radius: var(--r-12);
+  background: var(--input-bg);
+  font-size: 17px;
+  line-height: 26px;
+}
+.setup-try .fl-btn {
+  --btn-bg: var(--sel-bg);
+  height: 36px;
+}
+.setup-foot .fl-btn {
+  height: var(--h-xl);
+  border-radius: 10px;
+  font-size: var(--t-row);
+}
+/* Restricted Mode (restricted.tsx): one question, over the view. */
+.restricted {
+  max-width: var(--w-dialog);
+  margin: var(--sp-4);
+  padding: 28px;
+  border-radius: var(--r-12);
+  background: var(--input-bg);
+}
+.restricted h2 {
+  margin: 0 0 var(--sp-2);
+  color: var(--sel-fg);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: var(--w-medium);
+}
+.restricted p {
+  margin: 0 0 var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--t-row);
+  line-height: 22px;
+  text-wrap: pretty;
+}
+.transcript .apv.fl-card:not(.apv-row, [data-compact]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-6);
+}
+.fl-answer[data-muted] {
+  opacity: 0.6;
+}
+.fl-answer__do {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-6) 0;
+}
+.fl-answer__each {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-8);
+  padding-top: var(--sp-6);
+  border-top: var(--line) solid var(--border);
 }

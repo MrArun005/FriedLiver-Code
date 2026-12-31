@@ -3,7 +3,7 @@
 // New task, Needs you (inbox.tsx) and Images (gallery.tsx).
 import { createRoot } from 'react-dom/client';
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { agentFace, age, fileConflicts, type AppState, type ChatStatus, type ChatView } from '../shared/model';
+import { doer, age, fileConflicts, type AppState, type ChatStatus, type ChatView } from '../shared/model';
 import {
   agentName,
   ago,
@@ -30,7 +30,7 @@ import {
 } from '../shared/view';
 import type { ClaudeSession } from '../shared/messages';
 import { formatTokens, reportedMode, totalSaved, usageTotalLines, usageTotals, type ApprovalLevel } from '../shared/session';
-import { approvalOf, type Approvable } from '../shared/approval';
+import { approvalOf, askLine, type Approvable } from '../shared/approval';
 import type { ImageStoreInfo, OutsideImages } from '../shared/gallery';
 import { inbox } from '../shared/inbox';
 import { chatTip } from '../shared/names';
@@ -43,7 +43,7 @@ import { Gallery } from './gallery';
 import { Linked, Subagents } from './helpers';
 import { Inbox } from './inbox';
 import { useComposer } from './newTask';
-import { HeadSearch, PageHead, PageTabs, focusSearch } from './page';
+import { HeadSearch, PageHead, focusSearch } from './page';
 import { Button, Icon, IconButton, MenuItem, MenuSep, MenuTitle } from './ui';
 
 type View = 'list' | 'images' | 'inbox';
@@ -84,6 +84,7 @@ function Tasks() {
     if (m.type === 'claudeSessions') setClaude(m.sessions);
     if (m.type === 'showInbox') setView('inbox');
     if (m.type === 'showImages') setView('images');
+    if (m.type === 'showList') setView('list');
   });
   const now = useNow(15_000);
   // A board or a map kept from before is the list now.
@@ -159,26 +160,19 @@ function Tasks() {
     el?.scrollIntoView({ block: 'nearest' });
   };
 
-  const tabs = (at: 'tasks' | 'images') => (
-    <PageTabs
-      at={at}
-      onPage={(id) => {
-        // Agents is a window of its own; this one is back on its list when you return to it.
-        setView(id === 'images' ? 'images' : 'list');
-        return id !== 'agents';
-      }}
-    />
-  );
-  if (view === 'images') return <Gallery state={state} outside={outsideImages} now={now} store={imageStore} tabs={tabs('images')} />;
+  if (view === 'images') return <Gallery state={state} outside={outsideImages} now={now} store={imageStore} />;
   if (view === 'inbox') return <Inbox state={state} now={now} onClose={() => setView(cameFrom.current)} />;
   return (
     <LiveState.Provider value={state}>
       <main className="page">
-        <PageHead tabs={tabs('tasks')} onBack={composer.open && !empty ? () => composer.setOpen(false) : undefined}>
-          {!composing && <HeadSearch value={query} onInput={setQuery} label="Search tasks" />}
+        <PageHead
+          title="All tasks"
+          onBack={composer.open && !empty ? () => composer.setOpen(false) : undefined}
+          more={
           <Popover label="All tasks: more" title="More" align="end" buttonClass={MORE} trigger={<Icon name="more" />}>
             {(close) => (
               <>
+                <MenuItem label="Agents, side by side" onSelect={() => (close(false), send({ type: 'openAgents' }))} />
                 <MenuItem label="Needs you" end={waiting || undefined} kbd="2" onSelect={() => (close(false), setView('inbox'))} />
                 {archived > 0 && (
                   <MenuItem
@@ -234,6 +228,9 @@ function Tasks() {
               </>
             )}
           </Popover>
+          }
+        >
+          {!composing && <HeadSearch value={query} onInput={setQuery} label="Search tasks" />}
           {!composing && (
             <Button variant="primary" size="lg" onClick={() => composer.setOpen(true)}>
               New task
@@ -300,7 +297,7 @@ function List({
       <header>
         <h2 id={`g-${g.id}`}>{g.title}</h2>
         {g.id === 'needs-you' && (
-          <Button variant="quiet" size="sm" title="One question at a time (2)" onClick={onDecide}>
+          <Button variant="quiet" size="sm" className="head-more" title="One question at a time (2)" onClick={onDecide}>
             Answer them
           </Button>
         )}
@@ -357,7 +354,7 @@ const Row = memo(
 
 function RowView({ chat: c, model, time, helpers, part, tabbable, expanded, onFocus, onToggle, onCompare }: RowProps) {
   const { status, line, conflicts } = model;
-  const words = [line.code ? `${line.text}: ${line.code}` : line.text, line.waiting > 1 && `and ${line.waiting - 1} more`, helpers].filter(Boolean).join(' · ');
+  const words = [askLine(c, line.decision?.id) ?? (line.code ? `${line.text}: ${line.code}` : line.text), line.waiting > 1 && `and ${line.waiting - 1} more`, helpers].filter(Boolean).join(' · ');
   return (
     <article
       className="pr"
@@ -377,11 +374,6 @@ function RowView({ chat: c, model, time, helpers, part, tabbable, expanded, onFo
       <span className="pr-title" title={c.title}>
         {c.title}
       </span>
-      {c.approval === 'full' && (
-        <span className="pr-sign" role="img" aria-label="Full auto" title="Full auto (this chat's mode): its edits and commands go through without asking">
-          <Icon name="bolt" />
-        </span>
-      )}
       {conflicts.length > 0 && (
         <span className="pr-sign" role="img" aria-label={`${conflicts.length} shared with other chats`} title={conflicts.map(conflictText).join('\n')}>
           <Icon name="diff" />
@@ -392,7 +384,7 @@ function RowView({ chat: c, model, time, helpers, part, tabbable, expanded, onFo
       </span>
       {part && <span className="pr-quiet">{part}</span>}
       <span className="pr-who" title={chatTip(c)}>
-        {agentName(c.agent)}
+        {doer(c)}
       </span>
       <time className="pr-time">{time}</time>
       <span className="pr-acts">
@@ -577,7 +569,7 @@ function Archived({ chats, outside, now, open: isOpen, setOpen }: { chats: ChatV
               </Button>
             </span>
             <span className="pr-line" />
-            <span className="pr-who">{agentFace(c.agent).name}</span>
+            <span className="pr-who">{doer(c)}</span>
             <time className="pr-time">{age(c.createdAt, now)}</time>
             <span className="pr-acts">
               <Button variant="quiet" onClick={() => send({ type: 'archive', chatId: c.id, archived: false })}>

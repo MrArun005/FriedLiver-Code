@@ -151,7 +151,7 @@ describe('cards', () => {
       items: [{ kind: 'link', linkId: 'l', role: 'consulted', chatId: 'a', agent: 'claude', label: 'Claude 1', text: 'Is it safe?', by: 'user' }, { kind: 'agent', text: 'Yes.' }],
     });
     expect(statusOf(consulted)).toBe('done');
-    expect(cardLine(state([consulted]), consulted).text).toBe('Done');
+    expect(cardLine(state([consulted]), consulted).text).toBe('Yes');
     expect(statusOf(chat('n'))).toBe('idle');
   });
 
@@ -380,7 +380,7 @@ describe('what views draw again', () => {
     const after = chunk(s);
     expect(after.chats[0]).not.toBe(s.chats[0]);
     expect(cardModel(after, after.chats[0], 0).key).toBe(before.key);
-    expect(before).toMatchObject({ status: 'working', line: { text: 'Step 1 of 3: Read' }, conflicts: [{ file: 'src/a.ts' }], age: '0s' });
+    expect(before).toMatchObject({ status: 'working', line: { text: 'Read' }, conflicts: [{ file: 'src/a.ts' }], age: 'now' });
     expect(before.badges.map((b) => b.text)).toEqual(['Asked Claude: New chat']);
   });
 
@@ -517,7 +517,7 @@ describe('the chat transcript', () => {
     expect(stepsHeading([tool('a') as Extract<Item, { kind: 'tool' }>, tool('b') as Extract<Item, { kind: 'tool' }>])).toBe('Used tools · 2 steps');
   });
   it('says where a chat stands and when it last moved', () => {
-    expect(switcherMeta(chat('x', { items: [said, waiting], lastActivity: 1000 }), 43_000)).toBe('Needs you · 42s ago');
+    expect(switcherMeta(chat('x', { items: [said, waiting], lastActivity: 1000 }), 43_000)).toBe('Needs you · just now');
   });
 });
 

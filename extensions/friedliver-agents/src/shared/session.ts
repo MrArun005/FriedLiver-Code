@@ -9,7 +9,7 @@ import type { ResearchMode } from './research';
 export type ApprovalLevel = 'ask' | 'edits' | 'full';
 export const APPROVAL_LEVELS: ApprovalLevel[] = ['ask', 'edits', 'full'];
 /** The names everywhere (composer, Manager, map, status bar). */
-export const APPROVAL_NAMES: Record<ApprovalLevel, string> = { ask: 'Manual', edits: 'Edit automatically', full: 'Full auto' };
+export const APPROVAL_NAMES: Record<ApprovalLevel, string> = { ask: 'Asks first', edits: 'Edits files', full: 'Full auto' };
 export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
   ask: 'Edits and commands wait for you',
   edits: 'Edits go through on their own; commands wait for you',
@@ -46,7 +46,7 @@ export const FULL_AUTO_NEW = {
 } as const;
 
 /** Asked once, as the first chat starts: new chats start on Full auto (friedliver.approvals.default), and only this yes lets them. */
-export const FULL_AUTO_START = { title: 'Let new chats work on Full auto?', button: 'Use Full Auto', keep: 'Keep Manual' } as const;
+export const FULL_AUTO_START = { title: 'Let new chats work on Full auto?', button: 'Use Full Auto', keep: 'Keep asking first' } as const;
 
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {
   return v === 'ask' || v === 'edits' || v === 'full';

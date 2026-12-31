@@ -17,7 +17,7 @@ import { Compare, ofGroup } from './compare';
 import { decisionId } from './controls';
 import { Linked, Subagents } from './helpers';
 import { useComposer } from './newTask';
-import { PageHead, PageTabs } from './page';
+import { PageHead } from './page';
 import { AskBox, Button, IconButton, Input, MenuItem, Row, Segmented } from './ui';
 
 type Crew = Extract<HostMessage, { type: 'crew' }>;
@@ -334,7 +334,7 @@ function Agents() {
   return (
     <LiveState.Provider value={state}>
       <main className="page">
-        <PageHead tabs={<PageTabs at="agents" />} onBack={composer.open ? () => composer.setOpen(false) : undefined}>
+        <PageHead title="Agents" onBack={() => (composer.open ? composer.setOpen(false) : send({ type: 'openTasks' }))}>
           {!composer.open && (
             <Button variant="primary" size="lg" onClick={() => composer.setOpen(true)}>
               New task

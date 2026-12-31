@@ -56,7 +56,7 @@ async function api<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pro
 
 const AGENT_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode', demo: 'Demo' };
 const LEVELS: { level: ApprovalLevel; name: string }[] = [
-  { level: 'ask', name: 'Manual' },
+  { level: 'ask', name: 'Asks first' },
   { level: 'edits', name: 'Edits' },
   { level: 'full', name: 'Full auto' },
 ];

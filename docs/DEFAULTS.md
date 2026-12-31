@@ -110,23 +110,32 @@ settings override all of them.
 | `workbench.iconTheme` | `friedliver-files` | window | file icons to match |
 | `editor.fontFamily` | `'Geist Mono', 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace` | language-overridable (`editor/common/config/editorOptions.ts:6416`) | fonts |
 | `editor.fontSize` | `13` | language-overridable | fonts |
-| `editor.lineHeight` | `1.55` (values under 8 are multipliers, `editorOptions.ts:3390`) | language-overridable | fonts |
+| `editor.lineHeight` | `24` (px) | language-overridable | the approved Editor board: 13px code on 24px lines |
 | `editor.fontLigatures` | `false` | language-overridable | fonts |
 | `terminal.integrated.fontFamily` | same as the editor | window (`contrib/terminal/common/terminalConfiguration.ts:179`) | fonts |
 | `terminal.integrated.fontSize` | `13` | window (`:222`) | fonts |
-| `terminal.integrated.lineHeight` | `1.2` | window (`:234`) | 1.55 is too tall for TUIs |
+| `terminal.integrated.lineHeight` | `1.45` | window (`:234`) | 24px lines on the board; full-screen programs keep their boxes closed |
 | `terminal.integrated.fontLigatures.enabled` | `false` | window (`:195`) | fonts |
+| `terminal.integrated.initialHint` | `false` | window | a new terminal is empty, as on the board |
 | `editor.minimap.enabled` | `false` | window (`editorOptions.ts:3505`) | quieter, and one canvas fewer per editor |
+| `editor.hideCursorInOverviewRuler`, `editor.scrollBeyondLastLine` | `true`, `false` | language-overridable | no marks beside the code, and no scrollbar on a file that fits |
+| `workbench.editor.decorations.colors`, `.badges` | `false` | window | a tab is its file's name |
+| `scm.diffDecorations` | `none` | window | the agent's lines are marked with Keep and Undo; Source Control has the rest |
+| `terminal.integrated.shellIntegration.decorationsEnabled` | `never` | window | no dots beside the commands |
 | `editor.overviewRulerBorder` | `false` | language-overridable (`editorOptions.ts:6584`) | quieter |
-| `editor.guides.bracketPairs` | `active` | language-overridable (`editorOptions.ts:4915`) | a guide only for the bracket pair the cursor is in: shows structure where you work, nothing elsewhere |
+| `editor.guides.bracketPairs`, `editor.guides.indentation`, `editor.bracketPairColorization.enabled` | `false` | language-overridable | the code alone, as on the Editor board: no lines through it, brackets in the text's colour |
+| `editor.renderFinalNewline` | `off` | language-overridable | no number for the empty line after the last one |
+| `editor.unicodeHighlight.includeStrings` | `false` | language-overridable | no box around a minus sign in a text; look-alike letters in the code itself are still marked |
 | `editor.renderLineHighlight` | `line` | language-overridable | pinned |
 | `editor.cursorBlinking` | `smooth` | language-overridable (`editorOptions.ts:6251`) | the caret fades instead of flashing, **and it is the cheap one at idle** (measured, see below) |
 | `editor.cursorSmoothCaretAnimation` | `on` | language-overridable (`editorOptions.ts:6258`) | the caret glides to its new position; a CSS transition, no extra rendering |
 | `editor.smoothScrolling` | `true` | language-overridable (`editorOptions.ts:6780`) | animated scrolling; only runs while scrolling |
 | `editor.stickyScroll.enabled` | `true` | language-overridable (`editorOptions.ts:3204`) | keeps the enclosing scopes in view; already the upstream default, pinned |
 | `editor.padding.top` | `8` | language-overridable (`editorOptions.ts:3665`) | the first line doesn't touch the tabs |
-| `window.commandCenter` | `true` | window (`browser/workbench.contribution.ts:917`) | the pill search field in the title bar; already the upstream default, pinned |
-| `workbench.tree.indent` | `12` | window (`platform/list/browser/listService.ts:1417`) | nesting is easier to follow than with 8px |
+| `window.commandCenter` | `false` | window (`browser/workbench.contribution.ts:917`) | there is no title bar (patch 0260); search is the first icon and the list's Search |
+| `window.menuBarVisibility` | `compact` | application | with no title bar the menu is the button at the top of the activity bar (Windows and Linux) |
+| `breadcrumbs.enabled` | `false` | window | the approved Editor board: a tab row, then the code |
+| `workbench.tree.indent` | `16` | window (`platform/list/browser/listService.ts:1417`) | nesting is easier to follow than with 8px |
 | `workbench.list.smoothScrolling` | `true` | window (`listService.ts:1430`) | lists and trees scroll like the editor |
 | `terminal.integrated.smoothScrolling` | `true` | window (`contrib/terminal/common/terminalConfiguration.ts:660`) | the terminal scrolls like the editor; wheel scrolling only |
 | `workbench.fontAliasing` | `antialiased` | window (`browser/workbench.contribution.ts:727`) | macOS only; thinner text on dark surfaces |
@@ -138,7 +147,7 @@ settings override all of them.
 | `typescript.tsserver.useSyntaxServer` | `never` | window (`extensions/typescript-language-features/package.json:2523`) | one tsserver per window instead of two, est. −40–80 MB and one Node process with TS/JS open (CORE-PERF C5). **Trade-off:** on large projects, syntax features (outline, folding, breadcrumbs, document highlights) wait for the semantic server's project load instead of answering at once. The key must be the `typescript.*` one: the extension reads `js/ts.tsserver.useSyntaxServer` first but only when a user or workspace set it (`src/utils/configuration.ts:23-37` ignores defaults there), then falls back to `typescript.*`, which sees this default. Either key in user settings wins |
 | `workbench.startupEditor` | `none` | resource (`contrib/welcomeGettingStarted/browser/gettingStarted.contribution.ts:317`) | no Welcome editor in a window with nothing to restore: est. −5–15 MB renderer and the time to restore it (CORE-PERF C8). Walkthroughs stay under Help |
 | `extensions.experimental.deferredStartupFinishedActivation` | `true` | window (`contrib/extensions/browser/extensions.contribution.ts:312`) | `onStartupFinished` extensions activate in 50 ms slices (`api/common/extHostExtensionService.ts:622-645`) instead of all in one extension-host task: fewer long tasks and less input lag in the first seconds. Each such extension may activate a few hundred ms later (CORE-PERF C7) |
-| `workbench.tree.renderIndentGuides` | `always` | window | nesting is visible without hovering |
+| `workbench.tree.renderIndentGuides` | `none` | window | names only, as on the Editor board; 16px steps show the nesting |
 | `workbench.list.density` | `comfortable` | window | design |
 | `workbench.secondarySideBar.defaultVisibility` | `visibleInWorkspace` | window | the Agents panel opens with a project |
 | `workbench.hover.delay` | `500` | window | fewer accidental hovers |

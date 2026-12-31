@@ -211,7 +211,7 @@ describe('status and task cards', () => {
         },
       ],
     });
-    expect(stateLine(plan).text).toBe('Step 2 of 4: two');
+    expect(stateLine(plan).text).toBe('two');
   });
 
   it('says a permission for a command once, not "rm x: rm x" (QA F14)', () => {
@@ -224,7 +224,7 @@ describe('status and task cards', () => {
   it('shortens titles and ages', () => {
     expect(titleFrom('fix it\nmore')).toBe('fix it');
     expect(titleFrom('x'.repeat(80))).toHaveLength(58);
-    expect(age(0, 59_000)).toBe('59s');
+    expect(age(0, 59_000)).toBe('now');
     expect(age(0, 3 * 60_000)).toBe('3m');
     expect(age(0, 2 * 3600_000)).toBe('2h');
   });

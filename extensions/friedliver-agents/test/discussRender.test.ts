@@ -5,7 +5,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { DiscussTurn, DiscussionItem, Speaker } from '../src/shared/discuss';
 import { DISCUSS_LAYOUTS, discussLayouts } from '../src/shared/discussView';
 import type { AgentKey, ChatView } from '../src/shared/model';
-import { mount, openPage } from './dom';
+import { fire, mount, openPage } from './dom';
+
+/** Every round of a finished discussion: "Show every round" in the "…" of its answer. */
+async function whole() {
+  const by = (cls: string, words: string) => [...document.getElementsByClassName(cls)].reverse().find((b) => (b.getAttribute('aria-label') ?? '').includes(words) || (b.textContent ?? '').includes(words))!;
+  await act(async () => fire(by('fl-btn--icon', 'More'), 'click'));
+  await act(async () => fire(by('fl-menu__item', 'Show every round'), 'click'));
+}
 
 let Card: typeof import('../src/webview/discussion').DiscussionCard;
 
@@ -65,6 +72,11 @@ describe('/discuss card renders', () => {
       it(`${layout} · ${name}`, async () => {
         discussLayouts.set(layout);
         const root = await mount(h(Card, { item: d, chat }));
+        if (d.state === 'done') {
+          // Finished, it is an answer: the headline, and what can be done with it.
+          expect(root.all('fl-answer')).toHaveLength(1);
+          await whole();
+        }
         const card = root.all('fl-discuss')[0];
         expect(card.getAttribute('data-layout')).toBe(layout);
         const text = root.text();
@@ -117,6 +129,7 @@ describe('/discuss card: the same agent on two models', () => {
     it(`names each by agent and model (${layout})`, async () => {
       discussLayouts.set(layout);
       const root = await mount(h(Card, { item: d, chat }));
+      await whole();
       const text = root.text();
       expect(text).toContain('Claude · Opus 4.5');
       expect(text).toContain('Claude · Sonnet 4.5');

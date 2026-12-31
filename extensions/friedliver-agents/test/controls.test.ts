@@ -303,7 +303,7 @@ describe('approval levels and the agent’s own modes', () => {
     await turn;
     expect(seen.reviews).toEqual([]);
     const review = c.chat(chat.id)!.items.find((i) => i.kind === 'review');
-    expect(review).toMatchObject({ state: 'accepted', auto: 'Edit automatically' });
+    expect(review).toMatchObject({ state: 'accepted', auto: 'Edits files' });
     const changes = c.chat(chat.id)!.items.find((i) => i.kind === 'changes');
     expect(changes).toMatchObject({ files: [path.join(dir, 'NOTES.md')] });
     await c.undo(chat.id, changes!.kind === 'changes' ? changes!.turnId : '');

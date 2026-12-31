@@ -1,3 +1,127 @@
+diff --git a/src/vs/editor/browser/services/abstractCodeEditorService.ts b/src/vs/editor/browser/services/abstractCodeEditorService.ts
+index abb76fe6..4bb93b68 100644
+--- a/src/vs/editor/browser/services/abstractCodeEditorService.ts
++++ b/src/vs/editor/browser/services/abstractCodeEditorService.ts
+@@ -454,6 +454,7 @@ class DecorationTypeOptionsProvider implements IModelDecorationOptionsProvider {
+ 
+ 	public description: string;
+ 	public className: string | undefined;
++	public marginClassName: string | undefined;
+ 	public inlineClassName: string | undefined;
+ 	public inlineClassNameAffectsLetterSpacing: boolean | undefined;
+ 	public beforeContentClassName: string | undefined;
+@@ -525,6 +526,11 @@ class DecorationTypeOptionsProvider implements IModelDecorationOptionsProvider {
+ 
+ 		const options = providerArgs.options;
+ 		this.isWholeLine = Boolean(options.isWholeLine);
++		// FriedLiver: the lines an agent changed are green from edge to edge, beside their numbers too
++		if (this.isWholeLine && isThemeColor(options.backgroundColor) && options.backgroundColor.id === 'friedliver.agentChangeBackground') {
++			this.marginClassName = this.className;
++			this.className += ' fl-agent-change';
++		}
+ 		this.lineHeight = options.lineHeight;
+ 		this.fontFamily = options.fontFamily;
+ 		this.fontSize = options.fontSize;
+@@ -557,6 +563,7 @@ class DecorationTypeOptionsProvider implements IModelDecorationOptionsProvider {
+ 			beforeContentClassName: this.beforeContentClassName,
+ 			afterContentClassName: this.afterContentClassName,
+ 			className: this.className,
++			marginClassName: this.marginClassName,
+ 			glyphMarginClassName: this.glyphMarginClassName,
+ 			isWholeLine: this.isWholeLine,
+ 			lineHeight: this.lineHeight,
+diff --git a/src/vs/editor/contrib/codelens/browser/codelensController.ts b/src/vs/editor/contrib/codelens/browser/codelensController.ts
+index 861a14a9..3a9f391c 100644
+--- a/src/vs/editor/contrib/codelens/browser/codelensController.ts
++++ b/src/vs/editor/contrib/codelens/browser/codelensController.ts
+@@ -341,6 +341,7 @@ export class CodeLensContribution implements IEditorContribution {
+ 						this._lenses.splice(codeLensIndex, 1);
+ 					} else if (codeLensLineNumber === symbolsLineNumber) {
+ 						this._lenses[codeLensIndex].updateCodeLensSymbols(groups[groupsIndex], helper);
++						this._lenses[codeLensIndex].updateHeight(layoutInfo.codeLensHeight, viewZoneAccessor); // FriedLiver: Keep and Undo stand higher than the remembered lens they replace
+ 						groupsIndex++;
+ 						codeLensIndex++;
+ 					} else {
+diff --git a/src/vs/editor/contrib/codelens/browser/codelensWidget.ts b/src/vs/editor/contrib/codelens/browser/codelensWidget.ts
+index 15de22bf..5a0afefa 100644
+--- a/src/vs/editor/contrib/codelens/browser/codelensWidget.ts
++++ b/src/vs/editor/contrib/codelens/browser/codelensWidget.ts
+@@ -14,6 +14,11 @@ import { ModelDecorationOptions } from '../../../common/model/textModel.js';
+ import { CodeLens, Command } from '../../../common/languages.js';
+ import { CodeLensItem } from './codelens.js';
+ 
++/** FriedLiver: the lens over an agent's changes (friedliver-agents, src/host/keepChanges.ts). Known by its words: a command with arguments has another id here. */
++function isKeepChanges(command: Command | undefined): boolean {
++	return command?.title === 'Keep' && command.tooltip === 'Keep the agent’s changes';
++}
++
+ class CodeLensViewZone implements IViewZone {
+ 
+ 	readonly suppressMouseDown: boolean;
+@@ -115,6 +120,7 @@ class CodeLensContentWidget implements IContentWidget {
+ 
+ 		} else {
+ 			// symbols and commands
++			this._domNode.classList.toggle('fl-keep-changes', lenses.some(l => isKeepChanges(l?.command)));
+ 			dom.reset(this._domNode, ...children);
+ 			if (this._isEmpty && animate) {
+ 				this._domNode.classList.add('fadein');
+@@ -235,7 +241,7 @@ export class CodeLensWidget {
+ 			}
+ 		});
+ 
+-		this._viewZone = new CodeLensViewZone(range!.startLineNumber - 1, heightInPx, updateCallback);
++		this._viewZone = new CodeLensViewZone(range!.startLineNumber - 1, CodeLensWidget._height(data, heightInPx), updateCallback);
+ 		this._viewZoneId = viewZoneChangeAccessor.addZone(this._viewZone);
+ 
+ 		if (lenses.length > 0) {
+@@ -244,6 +250,11 @@ export class CodeLensWidget {
+ 		}
+ 	}
+ 
++	/** FriedLiver: Keep and Undo are buttons with room of their own, not a line of small print. */
++	private static _height(data: readonly CodeLensItem[], height: number): number {
++		return data.some(d => isKeepChanges(d.symbol.command)) ? 56 : height;
++	}
++
+ 	private _createContentWidgetIfNecessary(): void {
+ 		if (!this._contentWidget) {
+ 			this._contentWidget = new CodeLensContentWidget(this._editor, this._viewZone.afterLineNumber + 1);
+@@ -289,7 +300,7 @@ export class CodeLensWidget {
+ 	}
+ 
+ 	updateHeight(height: number, viewZoneChangeAccessor: IViewZoneChangeAccessor): void {
+-		this._viewZone.heightInPx = height;
++		this._viewZone.heightInPx = CodeLensWidget._height(this._data, height);
+ 		viewZoneChangeAccessor.layoutZone(this._viewZoneId);
+ 		if (this._contentWidget) {
+ 			this._editor.layoutContentWidget(this._contentWidget);
+diff --git a/src/vs/platform/quickinput/browser/quickInputList.ts b/src/vs/platform/quickinput/browser/quickInputList.ts
+index 4c2c6125..ff7665a1 100644
+--- a/src/vs/platform/quickinput/browser/quickInputList.ts
++++ b/src/vs/platform/quickinput/browser/quickInputList.ts
+@@ -278,7 +278,7 @@ class QuickInputItemDelegate implements IListVirtualDelegate<IQuickPickElement>
+ 		if (element instanceof QuickPickSeparatorElement) {
+ 			return 30;
+ 		}
+-		return element.saneDetail ? 44 : 40; // FriedLiver: palette rows are 40 (--h-xl), two-line 44 (COMPONENTS.md §2.13)
++		return element.saneDetail ? 44 : 36; // FriedLiver: palette rows are 36 as designed, two-line 44
+ 	}
+ 
+ 	getTemplateId(element: IQuickPickElement): string {
+diff --git a/src/vs/platform/windows/electron-main/windowImpl.ts b/src/vs/platform/windows/electron-main/windowImpl.ts
+index e57b10cc..09e2d95d 100644
+--- a/src/vs/platform/windows/electron-main/windowImpl.ts
++++ b/src/vs/platform/windows/electron-main/windowImpl.ts
+@@ -556,7 +556,7 @@ export abstract class BaseWindow extends Disposable implements IBaseWindow {
+ 		// dimming overlay of `rgba(0, 0, 0, 0.5)` used by modals.
+ 
+ 		const parsed = Color.Format.CSS.parse(color);
+-		if (!parsed) {
++		if (!parsed || parsed.isTransparent()) {
+ 			return color;
+ 		}
+ 
 diff --git a/src/vs/sessions/browser/workbench.ts b/src/vs/sessions/browser/workbench.ts
 index 538acd34..3cb5834f 100644
 --- a/src/vs/sessions/browser/workbench.ts
@@ -13,19 +137,38 @@ index 538acd34..3cb5834f 100644
  		// No-op: Zen mode not supported in this layout
  	}
 diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
-index 841710ee..e1878df2 100644
+index 841710ee..f4cfbb60 100644
 --- a/src/vs/workbench/browser/layout.ts
 +++ b/src/vs/workbench/browser/layout.ts
-@@ -3,7 +3,7 @@
+@@ -3,7 +3,8 @@
   *  Licensed under the MIT License. See License.txt in the project root for license information.
   *--------------------------------------------------------------------------------------------*/
  
 -import { Disposable, DisposableMap, DisposableStore, IDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import './media/frameless.css';
 +import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
  import { Event, Emitter } from '../../base/common/event.js';
  import { alert } from '../../base/browser/ui/aria/aria.js';
  import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension } from '../../base/browser/dom.js';
-@@ -819,6 +819,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -12,7 +13,7 @@ import { isWindows, isLinux, isMacintosh, isWeb, isIOS } from '../../base/common
+ import { EditorInputCapabilities, GroupIdentifier, isResourceEditorInput, IUntypedEditorInput, pathsToEditors } from '../common/editor.js';
+ import { SidebarPart } from './parts/sidebar/sidebarPart.js';
+ import { PanelPart } from './parts/panel/panelPart.js';
+-import { Position, Parts, PartOpensMaximizedOptions, IWorkbenchLayoutService, positionFromString, positionToString, partOpensMaximizedFromString, PanelAlignment, ActivityBarPosition, LayoutSettings, MULTI_WINDOW_PARTS, SINGLE_WINDOW_PARTS, ZenModeSettings, EditorTabsMode, EditorActionsLocation, shouldShowCustomTitleBar, isHorizontal, isMultiWindowPart, IPartVisibilityChangeEvent, isFloatingTopEdgeExposed, ModernUIDensity } from '../services/layout/browser/layoutService.js';
++import { Position, Parts, PartOpensMaximizedOptions, IWorkbenchLayoutService, positionFromString, positionToString, partOpensMaximizedFromString, PanelAlignment, ActivityBarPosition, LayoutSettings, MULTI_WINDOW_PARTS, SINGLE_WINDOW_PARTS, ZenModeSettings, EditorTabsMode, EditorActionsLocation, shouldShowCustomTitleBar, isFrameless, isHorizontal, isMultiWindowPart, IPartVisibilityChangeEvent, isFloatingTopEdgeExposed, ModernUIDensity } from '../services/layout/browser/layoutService.js';
+ import { isTemporaryWorkspace, IWorkspaceContextService, WorkbenchState } from '../../platform/workspace/common/workspace.js';
+ import { IStorageService, StorageScope, StorageTarget } from '../../platform/storage/common/storage.js';
+ import { IConfigurationChangeEvent, IConfigurationService, isConfigured } from '../../platform/configuration/common/configuration.js';
+@@ -270,6 +271,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 			// FriedLiver: the palette opens 4px under the title bar, so the command center stays
+ 			// visible above it (COMPONENTS.md §2.13 palette variant)
+ 			quickPickTop = top + 4;
++		} else if (!titlebarVisible && targetWindow === mainWindow && isFrameless(this.configurationService)) {
++			quickPickTop = this.agentView ? 120 : 8; // FriedLiver: over the page, as designed; in the Code view at the card's top
+ 		}
+ 
+ 		return { top, quickPickTop };
+@@ -819,6 +822,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  				viewContainerToRestore = this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.Sidebar)?.id;
  			}
  
@@ -37,7 +180,7 @@ index 841710ee..e1878df2 100644
  			if (viewContainerToRestore) {
  				this.state.initialization.views.containerToRestore.sideBar = viewContainerToRestore;
  			} else {
-@@ -1199,6 +1204,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -1199,6 +1207,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  		const zenModeWasActive = this.isZenModeActive();
  		const restoreZenMode = getZenModeConfiguration(this.configurationService).restore;
  
@@ -49,10 +192,35 @@ index 841710ee..e1878df2 100644
  		if (zenModeWasActive) {
  			this.setZenModeActive(!restoreZenMode);
  			this.toggleZenMode(false, true);
-@@ -1627,6 +1637,84 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -1627,6 +1640,115 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  		this._onDidChangeZenMode.fire(this.isZenModeActive());
  	}
  
++	//#region FriedLiver: no title bar
++
++	private frameless: { readonly list: HTMLElement; readonly page: HTMLElement } | undefined;
++
++	/**
++	 * With no title bar, the empty tops move the window: over the list of tasks, and in the Agent view over the middle of
++	 * the page's own header (between its title and its buttons, which stay clear). In the Code view the tab row and the
++	 * views' titles do (friedliver.css). True when the page starts 8px from the window's top.
++	 */
++	private updateFrameless(): boolean {
++		const on = isFrameless(this.configurationService) && !this.isVisible(Parts.TITLEBAR_PART) && !isFullscreen(mainWindow) && !this.isFloatingPanelsEnabled();
++		this.mainContainer.classList.toggle('fl-frameless', on);
++		if (on && !this.frameless) {
++			const strip = (name: string) => {
++				const element = document.createElement('div');
++				element.className = `fl-drag ${name}`;
++				return this.mainContainer.appendChild(element);
++			};
++			this.frameless = { list: strip('fl-drag-list'), page: strip('fl-drag-page') };
++		}
++		return on;
++	}
++
++	//#endregion
++
 +	//#region FriedLiver: the Agent view
 +
 +	private static readonly AGENT_VIEW_KEY = 'friedliver.agentView';
@@ -101,11 +269,16 @@ index 841710ee..e1878df2 100644
 +			const hideTabs = tabs.add(new MutableDisposable());
 +			const updateTabs = () => {
 +				const editor = this.editorGroupService.mainPart.activeGroup.activeEditor;
++				const was = this.mainContainer.classList.contains('fl-agent-page');
 +				const page = !editor || (editor.typeId === 'workbench.editors.webviewInput' && editor.editorId?.includes('friedliver'));
++				this.mainContainer.classList.toggle('fl-agent-page', page);
 +				if (page && !hideTabs.value) {
 +					hideTabs.value = this.editorGroupService.mainPart.enforcePartOptions({ showTabs: EditorTabsMode.NONE, editorActionsLocation: EditorActionsLocation.HIDDEN });
 +				} else if (!page) {
 +					hideTabs.clear();
++				}
++				if (was !== page && this._mainContainerDimension) {
++					this._onDidLayoutMainContainer.fire(this._mainContainerDimension);
 +				}
 +			};
 +			tabs.add(this.mainPartEditorService.onDidActiveEditorChange(updateTabs));
@@ -113,6 +286,7 @@ index 841710ee..e1878df2 100644
 +		} else {
 +			const was = this.agentViewWas;
 +			this.agentViewTabs.clear();
++			this.mainContainer.classList.remove('fl-agent-page');
 +			this.setActivityBarHidden(this.configurationService.getValue<ActivityBarPosition>(LayoutSettings.ACTIVITY_BAR_LOCATION) !== ActivityBarPosition.DEFAULT);
 +			this.setStatusBarHidden(this.configurationService.getValue<boolean>('workbench.statusBar.visible') === false);
 +			if (was?.panel) {
@@ -134,7 +308,7 @@ index 841710ee..e1878df2 100644
  	private setStatusBarHidden(hidden: boolean): void {
  		this.stateModel.setRuntimeValue(LayoutStateKeys.STATUSBAR_HIDDEN, hidden);
  
-@@ -1763,7 +1851,12 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -1763,7 +1885,13 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  			size(this.mainContainer, this._mainContainerDimension.width, this._mainContainerDimension.height);
  
  			// Layout the grid widget
@@ -142,36 +316,365 @@ index 841710ee..e1878df2 100644
 +			// FriedLiver: the page stands 8px from the window's right and bottom edges, as one card (friedliver.css .fl-inset).
 +			const inset = this.isFloatingPanelsEnabled() ? 0 : 8;
 +			const below = this.isVisible(Parts.STATUSBAR_PART) ? 0 : inset;
++			const above = this.updateFrameless() ? inset : 0;
 +			this.mainContainer.classList.toggle('fl-inset', inset > 0);
 +			this.mainContainer.classList.toggle('fl-inset-bottom', below > 0);
-+			this.workbenchGrid.layout(this._mainContainerDimension.width - inset, this._mainContainerDimension.height - below);
++			this.workbenchGrid.layout(this._mainContainerDimension.width - inset, this._mainContainerDimension.height - below - above, above, 0);
  			this.initialized = true;
  
  			// Emit as event
+@@ -3023,9 +3151,9 @@ class LayoutStateModel extends Disposable {
+ 		const auxiliaryBarForceMaximized = this.configurationService.getValue(WorkbenchLayoutSettings.AUXILIARYBAR_FORCE_MAXIMIZED);
+ 		const workbenchState = this.contextService.getWorkbenchState();
+ 		const mainContainerDimension = configuration.mainContainerDimension;
+-		LayoutStateKeys.SIDEBAR_SIZE.defaultValue = Math.min(300, mainContainerDimension.width / 4);
++		LayoutStateKeys.SIDEBAR_SIZE.defaultValue = Math.min(224, mainContainerDimension.width / 4); // FriedLiver: the file list
+ 		LayoutStateKeys.SIDEBAR_HIDDEN.defaultValue = workbenchState === WorkbenchState.EMPTY || auxiliaryBarForceMaximized === true;
+-		LayoutStateKeys.AUXILIARYBAR_SIZE.defaultValue = auxiliaryBarForceMaximized ? Math.max(300, mainContainerDimension.width / 2) : Math.min(380, mainContainerDimension.width * 0.3); // FriedLiver: room for the Agents panel's box and its answers
++		LayoutStateKeys.AUXILIARYBAR_SIZE.defaultValue = auxiliaryBarForceMaximized ? Math.max(300, mainContainerDimension.width / 2) : Math.min(400, mainContainerDimension.width * 0.3); // FriedLiver: room for the Agents panel's box and its answers
+ 		LayoutStateKeys.AUXILIARYBAR_HIDDEN.defaultValue = (() => {
+ 			if (isWeb && !this.environmentService.remoteAuthority) {
+ 				return true; // not required in web if unsupported
+@@ -3063,7 +3191,7 @@ class LayoutStateModel extends Disposable {
+ 					return false;
+ 			}
+ 		})();
+-		LayoutStateKeys.PANEL_SIZE.defaultValue = (this.stateCache.get(LayoutStateKeys.PANEL_POSITION.name) ?? isHorizontal(LayoutStateKeys.PANEL_POSITION.defaultValue)) ? mainContainerDimension.height / 3 : mainContainerDimension.width / 4;
++		LayoutStateKeys.PANEL_SIZE.defaultValue = (this.stateCache.get(LayoutStateKeys.PANEL_POSITION.name) ?? isHorizontal(LayoutStateKeys.PANEL_POSITION.defaultValue)) ? Math.min(216, mainContainerDimension.height / 3) : mainContainerDimension.width / 4; // FriedLiver
+ 		LayoutStateKeys.PANEL_POSITION.defaultValue = positionFromString(this.configurationService.getValue(WorkbenchLayoutSettings.PANEL_POSITION) ?? 'bottom');
+ 
+ 		// Apply all defaults
+@@ -3122,8 +3250,8 @@ class LayoutStateModel extends Disposable {
+ 
+ 		// Restrict auxiliary bar size in case of small window dimensions
+ 		if (this.isNew[StorageScope.WORKSPACE] && configuration.mainContainerDimension.width <= DEFAULT_WORKSPACE_WINDOW_DIMENSIONS.width) {
+-			this.setInitializationValue(LayoutStateKeys.SIDEBAR_SIZE, Math.min(300, configuration.mainContainerDimension.width / 4));
+-			this.setInitializationValue(LayoutStateKeys.AUXILIARYBAR_SIZE, Math.min(380, configuration.mainContainerDimension.width * 0.3)); // FriedLiver
++			this.setInitializationValue(LayoutStateKeys.SIDEBAR_SIZE, Math.min(224, configuration.mainContainerDimension.width / 4)); // FriedLiver
++			this.setInitializationValue(LayoutStateKeys.AUXILIARYBAR_SIZE, Math.min(400, configuration.mainContainerDimension.width * 0.3)); // FriedLiver
+ 		}
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/media/frameless.css b/src/vs/workbench/browser/media/frameless.css
+new file mode 100644
+index 00000000..ab4b910d
+--- /dev/null
++++ b/src/vs/workbench/browser/media/frameless.css
+@@ -0,0 +1,122 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++/* ---- No title bar (patch 0260): the empty tops move the window; what can be pressed there stays pressable. The heights
++   are the layout's (part.ts titleHeight, editorTabsControl), so they hold in High Contrast too; that is why they are here and not in friedliver.css. */
++
++.monaco-workbench > .fl-drag {
++	display: none;
++}
++
++.monaco-workbench.fl-frameless > .fl-drag {
++	position: absolute;
++	top: 0;
++	-webkit-app-region: drag;
++	pointer-events: none;
++}
++
++.monaco-workbench.fl-frameless.fl-agent-view > .fl-drag-list {
++	display: block;
++	left: 0;
++	width: 256px;
++	height: 48px;
++}
++
++/* Between the page's title and its buttons. */
++.monaco-workbench.fl-frameless.fl-agent-page > .fl-drag-page {
++	display: block;
++	left: 50%;
++	right: 360px;
++	height: 48px;
++}
++
++.monaco-workbench.fl-frameless .part.sidebar > .title,
++.monaco-workbench.fl-frameless .part.auxiliarybar > .title,
++.monaco-workbench.fl-frameless .part.editor > .content .editor-group-container > .title {
++	-webkit-app-region: drag;
++}
++
++.monaco-workbench.fl-frameless .part > .title .action-item,
++.monaco-workbench.fl-frameless .part.editor > .content .editor-group-container > .title .tab,
++.monaco-workbench.fl-frameless .part.editor > .content .editor-group-container > .title .action-item,
++.monaco-workbench.fl-frameless .part.editor > .content .editor-group-container > .title .breadcrumbs-control,
++.monaco-workbench.fl-frameless .context-view,
++.monaco-workbench.fl-frameless .action-widget,
++.monaco-workbench.fl-frameless .monaco-hover,
++.monaco-workbench.fl-frameless .monaco-dialog-box,
++.monaco-workbench.fl-frameless > .notifications-toasts,
++.monaco-workbench.fl-frameless > .notifications-center {
++	-webkit-app-region: no-drag;
++}
++
++/* Windows and Linux: the window's three buttons float over the page's top right corner. */
++.monaco-workbench.fl-frameless.windows.noauxiliarybar .editor-group-container.fl-corner > .title > .tabs-and-actions-container,
++.monaco-workbench.fl-frameless.linux.noauxiliarybar .editor-group-container.fl-corner > .title > .tabs-and-actions-container,
++.monaco-workbench.fl-frameless.windows .part.auxiliarybar > .title,
++.monaco-workbench.fl-frameless.linux .part.auxiliarybar > .title {
++	padding-right: 144px;
++}
++
++/* The first icon of the rail is under the frame's 48px, where macOS has its buttons. */
++.monaco-workbench.fl-frameless .part.activitybar > .content {
++	box-sizing: border-box;
++	padding-top: 40px;
++}
++
++.monaco-workbench.fl-frameless .part.activitybar > .content > .menubar {
++	height: 40px;
++	margin-top: -40px;
++}
++
++.monaco-workbench.fl-frameless .part.activitybar > .content > .menubar.compact .toolbar-toggle-more {
++	height: 40px;
++}
++
++/* The frame's 8px at the top (layout.ts layout). */
++.monaco-workbench.fl-frameless > .monaco-grid-view {
++	top: 8px;
++}
++
++/* Titles in the layout's heights. The frame's own title is 40 after the 8px band, its words at the page's header line. */
++.monaco-workbench:not(.floating-panels) .part.sidebar > .title,
++.monaco-workbench:not(.floating-panels) .part.panel > .title {
++	height: 40px;
++}
++
++.monaco-workbench:not(.floating-panels) .part.sidebar > .title {
++	padding: 0 8px 8px;
++}
++
++.monaco-workbench:not(.floating-panels) .part.sidebar > .title > .title-label,
++.monaco-workbench:not(.floating-panels) .part.sidebar > .title > .title-actions,
++.monaco-workbench:not(.floating-panels) .part.sidebar > .title > .title-actions .actions-container {
++	height: 32px;
++	line-height: 32px;
++}
++
++.monaco-workbench:not(.floating-panels) .part.sidebar > .title > .title-label {
++	padding-left: 10px;
++}
++
++.monaco-workbench:not(.floating-panels) .part.auxiliarybar > .title {
++	height: 48px;
++	padding: 0 8px 0 10px;
++}
++
++.monaco-workbench:not(.floating-panels) .part.auxiliarybar > .title > .composite-bar-container,
++.monaco-workbench:not(.floating-panels) .part.auxiliarybar > .title > .title-actions,
++.monaco-workbench:not(.floating-panels) .part.auxiliarybar > .title > .global-actions,
++.monaco-workbench:not(.floating-panels) .part.auxiliarybar > .title > .title-label {
++	height: 48px;
++	line-height: 48px;
++}
++
++.monaco-workbench:not(.floating-panels) .part.panel > .title > .title-label,
++.monaco-workbench:not(.floating-panels) .part.panel > .title > .composite-bar-container,
++.monaco-workbench:not(.floating-panels) .part.panel > .title > .title-actions,
++.monaco-workbench:not(.floating-panels) .part.panel > .title > .global-actions {
++	height: 40px;
++	line-height: 40px;
++}
 diff --git a/src/vs/workbench/browser/part.ts b/src/vs/workbench/browser/part.ts
-index 05922169..68de26c2 100644
+index 05922169..eeac4633 100644
 --- a/src/vs/workbench/browser/part.ts
 +++ b/src/vs/workbench/browser/part.ts
-@@ -17,6 +17,8 @@ import { IDisposable, toDisposable } from '../../base/common/lifecycle.js';
+@@ -17,6 +17,10 @@ import { IDisposable, toDisposable } from '../../base/common/lifecycle.js';
  
  export interface IPartOptions {
  	readonly hasTitle?: boolean;
 +	/** FriedLiver: false leaves the title out in the Agent view. */
 +	readonly agentViewTitle?: boolean;
++	/** FriedLiver: the title's height as designed; not with Modern UI. */
++	readonly titleHeight?: number;
  	readonly borderWidth?: () => number;
  }
  
-@@ -233,7 +235,7 @@ class PartLayout {
+@@ -233,8 +237,8 @@ class PartLayout {
  	layout(width: number, height: number): ILayoutContentResult {
  		// Title Size: Width (Fill), Height (Variable).
  		let titleSize: Dimension;
 -		if (this.options.hasTitle) {
+-			const titleHeight = this.layoutService.isFloatingPanelsEnabled() ? PartLayout.AREA_HEIGHT_MODERN_UI : PartLayout.TITLE_HEIGHT;
 +		if (this.options.hasTitle && !(this.layoutService.isAgentView() && this.options.agentViewTitle === false)) { // FriedLiver: the chat list needs no "Chats" above it
- 			const titleHeight = this.layoutService.isFloatingPanelsEnabled() ? PartLayout.AREA_HEIGHT_MODERN_UI : PartLayout.TITLE_HEIGHT;
++			const titleHeight = this.layoutService.isFloatingPanelsEnabled() ? PartLayout.AREA_HEIGHT_MODERN_UI : this.options.titleHeight ?? PartLayout.TITLE_HEIGHT;
  			titleSize = new Dimension(width, Math.min(height, titleHeight));
  		} else {
+ 			titleSize = Dimension.None;
+diff --git a/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts b/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
+index ee331113..28c65ff6 100644
+--- a/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
++++ b/src/vs/workbench/browser/parts/activitybar/activitybarPart.ts
+@@ -44,10 +44,10 @@ import { IHostService } from '../../../services/host/browser/host.js';
+ 
+ export class ActivitybarPart extends Part {
+ 
+-	static readonly ACTION_HEIGHT = 48;
++	static readonly ACTION_HEIGHT = 40; // FriedLiver: 36px buttons, 4px apart
+ 	static readonly COMPACT_ACTION_HEIGHT = 28;
+ 
+-	static readonly ACTIVITYBAR_WIDTH = 48;
++	static readonly ACTIVITYBAR_WIDTH = 52;
+ 	static readonly COMPACT_ACTIVITYBAR_WIDTH = 36;
+ 
+ 	/** Narrower dimensions used when the floating panels (Modern UI) experiment is enabled. */
+@@ -90,7 +90,7 @@ export class ActivitybarPart extends Part {
+ 	 */
+ 	static readonly FLOATING_BORDER = 1;
+ 
+-	static readonly pinnedViewContainersKey = 'workbench.activity.pinnedViewlets2';
++	static readonly pinnedViewContainersKey = 'workbench.activity.pinnedViewlets.fl';
+ 	static readonly placeholderViewContainersKey = 'workbench.activity.placeholderViewlets';
+ 	static readonly viewContainersWorkspaceStateKey = 'workbench.activity.viewletsWorkspaceState';
+ 
+@@ -593,7 +593,7 @@ export class ActivityBarCompositeBar extends PaneCompositeBar {
+ 
+ 		if (this.menuBarContainer) {
+ 			if (this.options.orientation === ActionsOrientation.VERTICAL) {
+-				height -= this.menuBarContainer.clientHeight;
++				height -= this.menuBarContainer.offsetHeight;
+ 			} else {
+ 				width -= this.menuBarContainer.clientWidth;
+ 			}
+diff --git a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+index 7f8bd13e..f1f8ecc8 100644
+--- a/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
++++ b/src/vs/workbench/browser/parts/auxiliarybar/auxiliaryBarPart.ts
+@@ -102,6 +102,7 @@ export class AuxiliaryBarPart extends AbstractPaneCompositePart {
+ 			Parts.AUXILIARYBAR_PART,
+ 			{
+ 				hasTitle: true,
++				titleHeight: 48,
+ 				trailingSeparator: true,
+ 				borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0,
+ 			},
+diff --git a/src/vs/workbench/browser/parts/editor/editorPart.ts b/src/vs/workbench/browser/parts/editor/editorPart.ts
+index afa69423..e8e0b421 100644
+--- a/src/vs/workbench/browser/parts/editor/editorPart.ts
++++ b/src/vs/workbench/browser/parts/editor/editorPart.ts
+@@ -1144,6 +1144,7 @@ export class EditorPart extends Part<IEditorPartMemento> implements IEditorPart,
+ 			for (const group of this.groups) {
+ 				const contextKey = this.editorPartsView.bind(IsTopRightEditorGroupContext, group);
+ 				contextKey.set(group === topRightGroup);
++				group.element.classList.toggle('fl-corner', group === topRightGroup); // FriedLiver: under the window's buttons (friedliver.css)
+ 			}
+ 		};
+ 
+diff --git a/src/vs/workbench/browser/parts/editor/editorTabsControl.ts b/src/vs/workbench/browser/parts/editor/editorTabsControl.ts
+index 1c06de9c..5c04f6a8 100644
+--- a/src/vs/workbench/browser/parts/editor/editorTabsControl.ts
++++ b/src/vs/workbench/browser/parts/editor/editorTabsControl.ts
+@@ -104,7 +104,7 @@ export abstract class EditorTabsControl extends Themable implements IEditorTabsC
+ 	protected readonly treeItemsTransfer = LocalSelectionTransfer.getInstance<DraggedTreeItemsIdentifier>();
+ 
+ 	private static readonly EDITOR_TAB_HEIGHT = {
+-		normal: 35 as const,
++		normal: 48 as const,
+ 		compact: 22 as const,
+ 		// Modern UI multi-tab mode adds 4px top + 4px bottom padding to
+ 		// the tabs-and-actions-container (tabs.css), so the total title-bar height is the
+diff --git a/src/vs/workbench/browser/parts/editor/textEditor.ts b/src/vs/workbench/browser/parts/editor/textEditor.ts
+index 817d9feb..71aca2f8 100644
+--- a/src/vs/workbench/browser/parts/editor/textEditor.ts
++++ b/src/vs/workbench/browser/parts/editor/textEditor.ts
+@@ -164,8 +164,10 @@ export abstract class AbstractTextEditor<T extends IEditorViewState> extends Abs
+ 
+ 	protected getConfigurationOverrides(configuration: IEditorConfiguration): ICodeEditorOptions {
+ 		return {
+-			overviewRulerLanes: 3,
+-			lineNumbersMinChars: 3,
++			// FriedLiver: no marks beside the code, and the numbers close to it
++			overviewRulerLanes: 0,
++			lineNumbersMinChars: 2,
++			lineDecorationsWidth: 4,
+ 			fixedOverflowWidgets: true,
+ 			...this.getReadonlyConfiguration(this.input?.isReadonly()),
+ 			renderValidationDecorations: configuration.problems?.visibility !== false ? 'on' : 'off'
+diff --git a/src/vs/workbench/browser/parts/paneCompositeBar.ts b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+index ee76b0ef..3a34a36d 100644
+--- a/src/vs/workbench/browser/parts/paneCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+@@ -367,6 +367,19 @@ export class PaneCompositeBar extends Disposable {
+ 		}
+ 	}
+ 
++	/** FriedLiver: the agent's panel is called by the task open in it. */
++	setOwnName(id: string, name: string): void {
++		const viewContainer = this.getViewContainer(id);
++		if (!viewContainer) {
++			return;
++		}
++		const item = this.toCompositeBarActionItemFrom(this.viewDescriptorService.getViewContainerModel(viewContainer));
++		this.getCompositeActions(id).activityAction.updateCompositeBarActionItem({ ...item, name: name.length > 36 ? `${name.slice(0, 35).trimEnd()}…` : name });
++		if (this.options.recomputeSizes) {
++			this.compositeBar.recomputeSizes();
++		}
++	}
++
+ 	private onDidDeregisterViewContainer(viewContainer: ViewContainer): void {
+ 		this.viewContainerDisposables.deleteAndDispose(viewContainer.id);
+ 		this.removeComposite(viewContainer.id);
+@@ -693,8 +706,18 @@ export class PaneCompositeBar extends Disposable {
+ 		}
+ 	}
+ 
++	/** FriedLiver: the bar starts with the files, search, the changes and the tasks; a right-click there shows the rest. */
++	private static readonly FIRST = JSON.stringify([
++		{ id: 'workbench.view.explorer', pinned: true, visible: true, order: 0 },
++		{ id: 'workbench.view.search', pinned: true, visible: true, order: 1 },
++		{ id: 'workbench.view.scm', pinned: true, visible: true, order: 2 },
++		{ id: 'workbench.view.extension.friedliver-chats', pinned: true, visible: true, order: 3 },
++		{ id: 'workbench.view.debug', pinned: false, visible: true, order: 4 },
++		{ id: 'workbench.view.extensions', pinned: false, visible: true, order: 5 },
++	]);
++
+ 	private getStoredPinnedViewContainersValue(): string {
+-		return this.storageService.get(this.options.pinnedViewContainersKey, StorageScope.PROFILE, '[]');
++		return this.storageService.get(this.options.pinnedViewContainersKey, StorageScope.PROFILE, this.options.pinnedViewContainersKey === 'workbench.activity.pinnedViewlets.fl' ? PaneCompositeBar.FIRST : '[]');
+ 	}
+ 
+ 	private setStoredPinnedViewContainersValue(value: string): void {
+diff --git a/src/vs/workbench/browser/parts/paneCompositePart.ts b/src/vs/workbench/browser/parts/paneCompositePart.ts
+index 7626411f..c5fad3d2 100644
+--- a/src/vs/workbench/browser/parts/paneCompositePart.ts
++++ b/src/vs/workbench/browser/parts/paneCompositePart.ts
+@@ -493,6 +493,13 @@ export abstract class AbstractPaneCompositePart extends CompositePart<PaneCompos
+ 	protected override onTitleAreaUpdate(compositeId: string): void {
+ 		super.onTitleAreaUpdate(compositeId);
+ 
++		if (compositeId === 'workbench.view.extension.friedliver') { // FriedLiver: the task's own name
++			const pane = this.getActivePaneComposite();
++			if (pane?.getId() === compositeId) {
++				this.paneCompositeBar.value?.setOwnName(compositeId, pane.getTitle() ?? '');
++			}
++		}
++
+ 		if (!this.pendingCompositeBarLayout.value) {
+ 			this.pendingCompositeBarLayout.value = scheduleAtNextAnimationFrame(getWindow(this.element), () => {
+ 				this.pendingCompositeBarLayout.clear();
+diff --git a/src/vs/workbench/browser/parts/panel/panelPart.ts b/src/vs/workbench/browser/parts/panel/panelPart.ts
+index 2c762a44..7d88372c 100644
+--- a/src/vs/workbench/browser/parts/panel/panelPart.ts
++++ b/src/vs/workbench/browser/parts/panel/panelPart.ts
+@@ -85,7 +85,7 @@ export class PanelPart extends AbstractPaneCompositePart {
+ 	) {
+ 		super(
+ 			Parts.PANEL_PART,
+-			{ hasTitle: true, trailingSeparator: true },
++			{ hasTitle: true, titleHeight: 40, trailingSeparator: true },
+ 			PanelPart.activePanelSettingsKey,
+ 			ActivePanelContext.bindTo(contextKeyService),
+ 			PanelFocusContext.bindTo(contextKeyService),
 diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
-index cd93a447..ad7c32f3 100644
+index cd93a447..cf88fe55 100644
 --- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
 +++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
 @@ -91,7 +91,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
@@ -179,10 +682,23 @@ index cd93a447..ad7c32f3 100644
  		super(
  			Parts.SIDEBAR_PART,
 -			{ hasTitle: true, trailingSeparator: false, borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
-+			{ hasTitle: true, agentViewTitle: false, trailingSeparator: false, borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
++			{ hasTitle: true, agentViewTitle: false, titleHeight: 40, trailingSeparator: false, borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
  			SidebarPart.activeViewletSettingsKey,
  			ActiveViewletContext.bindTo(contextKeyService),
  			SidebarFocusContext.bindTo(contextKeyService),
+diff --git a/src/vs/workbench/browser/parts/views/viewPaneContainer.ts b/src/vs/workbench/browser/parts/views/viewPaneContainer.ts
+index 552fe08c..a9c15585 100644
+--- a/src/vs/workbench/browser/parts/views/viewPaneContainer.ts
++++ b/src/vs/workbench/browser/parts/views/viewPaneContainer.ts
+@@ -551,7 +551,7 @@ export class ViewPaneContainer<MementoType extends object = object> extends Comp
+ 			}
+ 
+ 			const paneItemTitle = this.paneItems[0].pane.title;
+-			if (containerTitle === paneItemTitle) {
++			if (containerTitle === paneItemTitle || this.viewContainer.id === 'workbench.view.extension.friedliver') { // FriedLiver: the task's own name
+ 				return paneItemTitle;
+ 			}
+ 
 diff --git a/src/vs/workbench/browser/workbench.zenMode.contribution.ts b/src/vs/workbench/browser/workbench.zenMode.contribution.ts
 index 44f387fc..e8e0509f 100644
 --- a/src/vs/workbench/browser/workbench.zenMode.contribution.ts
@@ -208,10 +724,234 @@ index 44f387fc..e8e0509f 100644
 +	}
 +	return layoutService.isAgentView();
 +});
+diff --git a/src/vs/workbench/contrib/debug/browser/debug.contribution.ts b/src/vs/workbench/contrib/debug/browser/debug.contribution.ts
+index 2b745000..127fa11d 100644
+--- a/src/vs/workbench/contrib/debug/browser/debug.contribution.ts
++++ b/src/vs/workbench/contrib/debug/browser/debug.contribution.ts
+@@ -439,7 +439,7 @@ Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([{
+ 	containerIcon: icons.debugConsoleViewIcon,
+ 	canToggleVisibility: true,
+ 	canMoveView: true,
+-	when: CONTEXT_DEBUGGERS_AVAILABLE,
++	when: ContextKeyExpr.and(CONTEXT_DEBUGGERS_AVAILABLE, ContextKeyExpr.or(CONTEXT_IN_DEBUG_MODE, CONTEXT_HAS_DEBUGGED)), // FriedLiver: from the first debugging on
+ 	ctorDescriptor: new SyncDescriptor(Repl),
+ 	openCommandActionDescriptor: {
+ 		id: 'workbench.debug.action.toggleRepl',
+diff --git a/src/vs/workbench/contrib/files/browser/explorerViewlet.ts b/src/vs/workbench/contrib/files/browser/explorerViewlet.ts
+index 565fb42c..a6c3f3fd 100644
+--- a/src/vs/workbench/contrib/files/browser/explorerViewlet.ts
++++ b/src/vs/workbench/contrib/files/browser/explorerViewlet.ts
+@@ -259,7 +259,7 @@ export const VIEW_CONTAINER: ViewContainer = viewContainerRegistry.registerViewC
+ 	id: VIEWLET_ID,
+ 	title: localize2('explore', "Explorer"),
+ 	ctorDescriptor: new SyncDescriptor(ExplorerViewPaneContainer),
+-	storageId: 'workbench.explorer.views.state',
++	storageId: 'workbench.explorer.views.state.fl', // FriedLiver: the files alone, also where Outline and Timeline were kept open
+ 	icon: explorerViewIcon,
+ 	alwaysUseContainerInfo: true,
+ 	hideIfEmpty: true,
+diff --git a/src/vs/workbench/contrib/files/browser/views/explorerView.ts b/src/vs/workbench/contrib/files/browser/views/explorerView.ts
+index cf95db6a..22556f60 100644
+--- a/src/vs/workbench/contrib/files/browser/views/explorerView.ts
++++ b/src/vs/workbench/contrib/files/browser/views/explorerView.ts
+@@ -212,7 +212,8 @@ export class ExplorerView extends ViewPane implements IExplorerView {
+ 	private workspaceTitleContainer: HTMLElement | undefined;
+ 
+ 	override get singleViewPaneContainerTitle(): string {
+-		return this.name;
++		const folders = this.contextService?.getWorkspace().folders ?? [];
++		return folders.length === 1 ? folders[0].name : this.name; // FriedLiver: the folder's name says more than "Explorer"
+ 	}
+ 
+ 	constructor(
+diff --git a/src/vs/workbench/contrib/files/browser/views/explorerViewer.ts b/src/vs/workbench/contrib/files/browser/views/explorerViewer.ts
+index b6bcbd08..b3f600d4 100644
+--- a/src/vs/workbench/contrib/files/browser/views/explorerViewer.ts
++++ b/src/vs/workbench/contrib/files/browser/views/explorerViewer.ts
+@@ -78,7 +78,7 @@ import { listRowHeight } from '../../../../../platform/list/browser/listDensity.
+ 
+ export class ExplorerDelegate implements IListVirtualDelegate<ExplorerItem> {
+ 
+-	static get ITEM_HEIGHT(): number { return listRowHeight(); } // FriedLiver: 24 comfortable / 22 compact
++	static get ITEM_HEIGHT(): number { return listRowHeight() === 22 ? 22 : 28; } // FriedLiver: 28 comfortable / 22 compact
+ 
+ 	getHeight(element: ExplorerItem): number {
+ 		return ExplorerDelegate.ITEM_HEIGHT;
+diff --git a/src/vs/workbench/contrib/outline/browser/outline.contribution.ts b/src/vs/workbench/contrib/outline/browser/outline.contribution.ts
+index bb8dd656..eef090cd 100644
+--- a/src/vs/workbench/contrib/outline/browser/outline.contribution.ts
++++ b/src/vs/workbench/contrib/outline/browser/outline.contribution.ts
+@@ -30,7 +30,7 @@ Registry.as<IViewsRegistry>(ViewExtensions.ViewsRegistry).registerViews([{
+ 	ctorDescriptor: new SyncDescriptor(OutlinePane),
+ 	canToggleVisibility: true,
+ 	canMoveView: true,
+-	hideByDefault: false,
++	hideByDefault: true,
+ 	collapsed: true,
+ 	order: 2,
+ 	weight: 30,
+diff --git a/src/vs/workbench/contrib/remote/browser/tunnelView.ts b/src/vs/workbench/contrib/remote/browser/tunnelView.ts
+index 41045b7a..951d34f3 100644
+--- a/src/vs/workbench/contrib/remote/browser/tunnelView.ts
++++ b/src/vs/workbench/contrib/remote/browser/tunnelView.ts
+@@ -1100,6 +1100,7 @@ export class TunnelPanelDescriptor implements IViewDescriptor {
+ 	readonly ctorDescriptor: SyncDescriptor<TunnelPanel>;
+ 	readonly canToggleVisibility = true;
+ 	readonly hideByDefault = false;
++	readonly when = ContextKeyExpr.notEquals('remoteName', ''); // FriedLiver: only in a remote window
+ 	// group is not actually used for views that are not extension contributed. Use order instead.
+ 	readonly group = 'details@0';
+ 	// -500 comes from the remote explorer viewOrderDelegate
+diff --git a/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts b/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
+index 4a994f9f..cbbf5154 100644
+--- a/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
++++ b/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
+@@ -110,7 +110,7 @@ const VIEW_CONTAINER = Registry.as<IViewContainersRegistry>(ViewContainerExtensi
+ 	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, [TERMINAL_VIEW_ID, { mergeViewWithContainerWhenSingleView: true }]),
+ 	storageId: TERMINAL_VIEW_ID,
+ 	hideIfEmpty: true,
+-	order: 3,
++	order: -1, // FriedLiver: first
+ 	windowEnablement: WindowEnablement.Both
+ }, ViewContainerLocation.Panel, { doNotRegisterOpenCommand: true, isDefault: true });
+ Registry.as<IViewsRegistry>(ViewContainerExtensions.ViewsRegistry).registerViews([{
+diff --git a/src/vs/workbench/contrib/timeline/browser/timeline.contribution.ts b/src/vs/workbench/contrib/timeline/browser/timeline.contribution.ts
+index 64c6b1a5..d6f76bcf 100644
+--- a/src/vs/workbench/contrib/timeline/browser/timeline.contribution.ts
++++ b/src/vs/workbench/contrib/timeline/browser/timeline.contribution.ts
+@@ -34,7 +34,7 @@ export class TimelinePaneDescriptor implements IViewDescriptor {
+ 	readonly weight = 30;
+ 	readonly collapsed = true;
+ 	readonly canToggleVisibility = true;
+-	readonly hideByDefault = false;
++	readonly hideByDefault = true;
+ 	readonly canMoveView = true;
+ 	readonly when = TimelineHasProviderContext;
+ 
+diff --git a/src/vs/workbench/contrib/webview/browser/themeing.ts b/src/vs/workbench/contrib/webview/browser/themeing.ts
+index fd4af39d..e6da3099 100644
+--- a/src/vs/workbench/contrib/webview/browser/themeing.ts
++++ b/src/vs/workbench/contrib/webview/browser/themeing.ts
+@@ -4,6 +4,8 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { DEFAULT_FONT_FAMILY } from '../../../../base/browser/fonts.js';
++import { isMacintosh } from '../../../../base/common/platform.js';
++import { IWorkbenchLayoutService } from '../../../services/layout/browser/layoutService.js';
+ import { Emitter } from '../../../../base/common/event.js';
+ import { Disposable } from '../../../../base/common/lifecycle.js';
+ import { IEditorOptions, EditorFontLigatures } from '../../../../editor/common/config/editorOptions.js';
+@@ -32,9 +34,17 @@ export class WebviewThemeDataProvider extends Disposable {
+ 	constructor(
+ 		@IWorkbenchThemeService private readonly _themeService: IWorkbenchThemeService,
+ 		@IConfigurationService private readonly _configurationService: IConfigurationService,
++		@IWorkbenchLayoutService private readonly _layoutService: IWorkbenchLayoutService,
+ 	) {
+ 		super();
+ 
++		// FriedLiver: a page at the window's top right leaves room for the system's window buttons.
++		this._register(this._layoutService.onDidLayoutMainContainer(() => {
++			if (this._cachedWebViewThemeData && this._cachedWebViewThemeData.styles['vscode-friedliver-corner'] !== this._corner()) {
++				this._reset();
++			}
++		}));
++
+ 		this._register(this._themeService.onDidColorThemeChange(() => {
+ 			this._reset();
+ 		}));
+@@ -80,6 +90,7 @@ export class WebviewThemeDataProvider extends Disposable {
+ 
+ 			const styles = {
+ 				'vscode-font-family': DEFAULT_FONT_FAMILY,
++				'vscode-friedliver-corner': this._corner(),
+ 				'vscode-font-weight': 'normal',
+ 				'vscode-font-size': '13px',
+ 				'vscode-editor-font-family': editorFontFamily,
+@@ -98,6 +109,11 @@ export class WebviewThemeDataProvider extends Disposable {
+ 		return this._cachedWebViewThemeData;
+ 	}
+ 
++	private _corner(): string {
++		const classes = this._layoutService.mainContainer.classList;
++		return !isMacintosh && classes.contains('fl-frameless') && classes.contains('fl-agent-page') ? '144px' : '0px';
++	}
++
+ 	private _reset() {
+ 		this._cachedWebViewThemeData = undefined;
+ 		this._onThemeDataChanged.fire();
+diff --git a/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts b/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts
+index 9fd23700..5a81d49c 100644
+--- a/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts
++++ b/src/vs/workbench/electron-browser/parts/titlebar/titlebarPart.ts
+@@ -17,7 +17,8 @@ import { IActionViewItemService } from '../../../../platform/actions/browser/act
+ import { BrowserTitlebarPart, BrowserTitleService, IAuxiliaryTitlebarPart } from '../../../browser/parts/titlebar/titlebarPart.js';
+ import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
+ import { IThemeService } from '../../../../platform/theme/common/themeService.js';
+-import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
++import { IWorkbenchLayoutService, isFrameless, Parts } from '../../../services/layout/browser/layoutService.js';
++import { TITLE_BAR_ACTIVE_FOREGROUND } from '../../../common/theme.js';
+ import { INativeHostService } from '../../../../platform/native/common/native.js';
+ import { hasNativeTitlebar, useWindowControlsOverlay, DEFAULT_CUSTOM_TITLEBAR_HEIGHT, hasNativeMenu } from '../../../../platform/window/common/window.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+@@ -254,7 +255,15 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
+ 
+ 		// Part container
+ 		if (this.element) {
+-			if (useWindowControlsOverlay(this.configurationService)) {
++			if (this.isFramelessMain()) {
++				// FriedLiver: the window's buttons float over the page, in its header's height.
++				this.nativeHostService.updateWindowControls({
++					targetWindowId: getWindowId(getWindow(this.element)),
++					backgroundColor: '#00000000',
++					foregroundColor: this.getColor(TITLE_BAR_ACTIVE_FOREGROUND) || undefined,
++					height: 48
++				});
++			} else if (useWindowControlsOverlay(this.configurationService)) {
+ 				if (
+ 					!this.cachedWindowControlStyles ||
+ 					this.cachedWindowControlStyles.bgColor !== this.element.style.backgroundColor ||
+@@ -270,10 +279,14 @@ export class NativeTitlebarPart extends BrowserTitlebarPart {
+ 		}
+ 	}
+ 
++	private isFramelessMain(): boolean {
++		return !!this.element && getWindow(this.element) === mainWindow && isFrameless(this.configurationService);
++	}
++
+ 	override layout(width: number, height: number): void {
+ 		super.layout(width, height);
+ 
+-		if (useWindowControlsOverlay(this.configurationService)) {
++		if (!this.isFramelessMain() && useWindowControlsOverlay(this.configurationService)) {
+ 			const newHeight = Math.round(height * getZoomFactor(getWindow(this.element)));
+ 			if (newHeight !== this.cachedWindowControlHeight) {
+ 				this.cachedWindowControlHeight = newHeight;
+diff --git a/src/vs/workbench/services/decorations/browser/decorationsService.ts b/src/vs/workbench/services/decorations/browser/decorationsService.ts
+index 31b354e5..74ee2bc3 100644
+--- a/src/vs/workbench/services/decorations/browser/decorationsService.ts
++++ b/src/vs/workbench/services/decorations/browser/decorationsService.ts
+@@ -115,7 +115,7 @@ class DecorationRule {
+ 			// TODO @misolori update bubble badge to adopt letter: ThemeIcon instead of unicode
+ 			createCSSRule(
+ 				`.${this.bubbleBadgeClassName}::after`,
+-				`content: "\uea71"; color: ${color}; font-family: codicon; font-size: 14px; margin-right: 14px; opacity: 0.4;`,
++				letters.length ? `content: "${letters[0]}"; color: ${color};` : `content: "\uea71"; color: ${color}; font-family: codicon; font-size: 14px; margin-right: 14px; opacity: 0.4;`, // FriedLiver: a folder says it as its files do
+ 				element
+ 			);
+ 		}
 diff --git a/src/vs/workbench/services/layout/browser/layoutService.ts b/src/vs/workbench/services/layout/browser/layoutService.ts
-index cb87551d..86603ea4 100644
+index cb87551d..bac12e3b 100644
 --- a/src/vs/workbench/services/layout/browser/layoutService.ts
 +++ b/src/vs/workbench/services/layout/browser/layoutService.ts
+@@ -11,7 +11,7 @@ import { IDimension } from '../../../../base/browser/dom.js';
+ import { Direction, IViewSize } from '../../../../base/browser/ui/grid/grid.js';
+ import { isMacintosh, isNative, isWeb } from '../../../../base/common/platform.js';
+ import { isAuxiliaryWindow, mainWindow } from '../../../../base/browser/window.js';
+-import { CustomTitleBarVisibility, TitleBarSetting, getMenuBarVisibility, hasCustomTitlebar, hasNativeMenu, hasNativeTitlebar } from '../../../../platform/window/common/window.js';
++import { CustomTitleBarVisibility, TitleBarSetting, getMenuBarVisibility, hasCustomTitlebar, hasNativeMenu, hasNativeTitlebar, useWindowControlsOverlay } from '../../../../platform/window/common/window.js';
+ import { isFullscreen, isWCOEnabled } from '../../../../base/browser/browser.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { IDisposable } from '../../../../base/common/lifecycle.js';
 @@ -687,6 +687,10 @@ export interface IWorkbenchLayoutService extends ILayoutService {
  	 */
  	toggleZenMode(): void;
@@ -223,6 +963,26 @@ index cb87551d..86603ea4 100644
  	/**
  	 * Returns whether the centered editor layout is active on the main editor part.
  	 */
+@@ -733,7 +737,19 @@ export interface IWorkbenchLayoutService extends ILayoutService {
+ 	getVisibleNeighborPart(part: Parts, direction: Direction): Parts | undefined;
+ }
+ 
++/**
++ * FriedLiver: the main window has no title bar, as in the design: the side bar and the page reach its top, the system's own
++ * window buttons float over them, and the empty tops move the window (layout.ts, friedliver.css .fl-frameless).
++ */
++export function isFrameless(configurationService: IConfigurationService): boolean {
++	return isNative && useWindowControlsOverlay(configurationService) && configurationService.getValue<boolean>(LayoutSettings.MODERN_UI) !== true;
++}
++
+ export function shouldShowCustomTitleBar(configurationService: IConfigurationService, window: Window, menuBarToggled?: boolean): boolean {
++	if (!isAuxiliaryWindow(window) && isFrameless(configurationService)) {
++		return false;
++	}
++
+ 	if (!hasCustomTitlebar(configurationService)) {
+ 		return false;
+ 	}
 diff --git a/src/vs/workbench/test/browser/workbenchTestServices.ts b/src/vs/workbench/test/browser/workbenchTestServices.ts
 index 61e83b5c..1b243369 100644
 --- a/src/vs/workbench/test/browser/workbenchTestServices.ts

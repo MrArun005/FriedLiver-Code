@@ -64,6 +64,9 @@
   #mute line { display: none; }
   .micmuted #mute line { display: inline; }
   .busy #mute { order: 8; }
+  /* Busy, the bar is what she does and Stop; the microphone comes with the pointer (muted, it stays and says so). */
+  .busy:not(.over, .typing, .micmuted) #mute.btn:not(:focus-visible) { position: absolute; opacity: 0; pointer-events: none; }
+  .waiting:not(.over, .typing) #orb:not(:focus-visible) { opacity: 0; pointer-events: none; }
   /* The ×: beside the resting bar, inside it while she is busy; on hover, keyboard focus or typing. */
   #x.btn { position: absolute; left: calc(100% + 6px); top: 2px; background: var(--bar); box-shadow: 0 0 0 1px var(--edge); opacity: 0; pointer-events: none; }
   .xshow #x, #x:focus-visible { opacity: 1; }

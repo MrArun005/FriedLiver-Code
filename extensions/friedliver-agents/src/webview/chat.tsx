@@ -5,10 +5,10 @@ import { DiscussionCard } from './discussion';
 import { discussingLabel, parseDiscuss, withoutDiscussionTurns } from '../shared/discuss';
 import { applyDiscussMention, currentModel, discussMentionAt, mentionSuggestions, modelCatalog, type Choice, type MentionProblem } from '../shared/discussMentions';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { LIMITS, type Attachment, type HostMessage } from '../shared/messages';
+import { LIMITS, type Attachment, type HostMessage, type PageAt } from '../shared/messages';
 import { spliceDictation, type DictationState, type MicProblem, type Segment } from '../shared/dictation';
 import { MicVisualizer } from './micVisualizer';
-import {
+import { doer,
   agentFace,
   EXPIRED,
   bridgeTitle,
@@ -69,9 +69,13 @@ import { foldApprovals } from '../shared/steps';
 import { AddAgentItem, ClampedText, CopyButton, itemKey, useNow, useTabStrip, DOT_LABEL, Dot, Glyph, Icon, LiveState, Markdown, Popover, SignInMark, basename, isTyping, ownKey, OpenImage, scrollBehavior, send, useAgentDefaults, useHost, usePersisted, useRoster, useWidth } from './common';
 import { Viewer } from './viewer';
 import { ContextRail } from './contextRail';
+import { ReviewPane } from './reviewPane';
+import type { FileChanges } from '../shared/diff';
 
 /** The chat page's width from which it shows the context rail (COMPONENTS.md v2 §2.34). */
 const RAIL_MIN = 1100;
+/** From here a chat's changes are read beside it; a narrower page opens them in the editor. */
+const REVIEW_MIN = 860;
 import { chatGallery } from '../shared/gallery';
 
 /**
@@ -87,12 +91,12 @@ function composerActive(): void {
 }
 import { AskMenu, HandoffTargets, PipeTargets } from './connect';
 import type { SettingsSection } from '../shared/accounts';
-import { syncDecisionTarget, usageSamples, EditsBar, PermissionCard, QuestionCard, QueueList, WaitingCard, decisionKey, decisionKeyUp, decisionTarget } from './controls';
+import { syncDecisionTarget, usageSamples, EditsBar, PermissionCard, QuestionCard, QueueList, WaitingCard, decisionKey, decisionKeyUp } from './controls';
 import { Steps } from './steps';
 import { TextSize } from './textSize';
 import { chatImages } from '../shared/stepImages';
 import { RunningAgents, SubagentCard } from './subagents';
-import { AgentMap, AttachmentChip, ComposerPills, ModeButton, ModelMenu, ModesMenu, SlashMenu, currentMode, type ComposerMenu } from './composerMenus';
+import { AgentMap, AttachmentChip, ComposerPills, ModeButton, ModelMenu, ModesMenu, AddMenu, currentMode, type ComposerMenu } from './composerMenus';
 import { SettingsNav } from './settingsNav';
 import { RefChip, RefList, refsOf, sameRef } from './refs';
 import { AgentMark, Banner, Button, Card, CardHead, ChipButton, IconButton, PlainButton, type IconName, MenuItem, MenuRow, Tab, Timestamp, Toast, ToastRegion } from './ui';
@@ -105,11 +109,11 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAC = document.body.dataset.platform === 'mac';
 /** The OS's own dictation keys, for the mic's fallback hint; none on Linux, where the hint isn't shown. */
 const TAB_FOCUS_KEY = MAC ? 'Ctrl+Shift+M' : 'Ctrl+M';
-/** A waiting request whose Allow has a scope (once, this chat, always), which Tab changes from the message box. */
-const scopedRequest = (i: Item | undefined): boolean => i?.kind === 'permission' || (i?.kind === 'bridge' && !i.once);
 const DICTATE_HINT = MAC ? 'Press Fn twice to dictate' : document.body.dataset.platform === 'windows' ? 'Press Win+H to dictate' : undefined;
 /** This webview is the side bar's chat list, not a chat tab. */
 const LIST = document.body.dataset.view === 'list';
+/** The chat beside the code (the Code view). */
+const PANEL = document.body.dataset.view === 'panel';
 /** A chat's own editor tab (chats in the editor area): this chat only, no strip; the editor's tab row is the strip. */
 const SINGLE = document.body.dataset.chat || undefined;
 
@@ -126,11 +130,14 @@ function App() {
   const [found, setFound] = useState<{ chatId: string; query: string; files: string[] } | null>(null);
   /** Settings is on screen: its sections stand here in place of the chats (the side bar's list only). */
   const [settingsAt, setSettingsAt] = useState<SettingsSection>();
+  /** What stands around the list: Maya, and the page on screen. */
+  const [around, setAround] = useState<Around>({ listening: false });
   const shown = useRef<string | undefined>(undefined);
   const resync = useRef(false);
   const { state, selected, setSelected } = useHost((m) => {
     if (m.type === 'snapshot') resync.current = true;
     if (m.type === 'settingsNav') setSettingsAt(m.at);
+    if (m.type === 'around') setAround({ listening: m.listening, page: m.page });
     if (m.type === 'foundFiles') setFound({ chatId: m.chatId, query: m.query, files: m.files });
     if (m.type === 'attached') {
       const to = m.chatId ?? shown.current;
@@ -213,7 +220,7 @@ function App() {
     return (
       <LiveState.Provider value={state}>
         <aside className="chat-side chat-list-view" aria-label="Chats">
-          {settingsAt ? <SettingsNav at={settingsAt} onBack={() => send({ type: 'closeSettings' })} onGo={(section) => send({ type: 'openAccounts', section })} /> : <AllChats state={state} active={chat?.id} onPick={(chatId) => send({ type: 'openChat', chatId })} />}
+          {settingsAt ? <SettingsNav at={settingsAt} onBack={() => send({ type: 'closeSettings' })} onGo={(section) => send({ type: 'openAccounts', section })} /> : <AllChats state={state} active={around.page ? undefined : chat?.id} around={around} onPick={(chatId) => send({ type: 'openChat', chatId })} />}
         </aside>
       </LiveState.Provider>
     );
@@ -221,7 +228,21 @@ function App() {
 
   // A wide chat page (an editor tab) can show its details beside it (§2.34), closed until asked for; a side bar keeps the one column.
   const [railOpen, setRailOpen] = usePersisted('details', false);
-  const rail = railOpen && width >= RAIL_MIN;
+  const [reviewing, setReviewing] = useState<{ chatId: string; files: FileChanges[] } | null>(null);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent<{ type?: string; chatId?: string; files?: FileChanges[] }>) => e.data?.type === 'changes' && e.data.chatId && setReviewing({ chatId: e.data.chatId, files: e.data.files ?? [] });
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+  const review = chat && reviewing?.chatId === chat.id && width >= REVIEW_MIN ? reviewing.files : undefined;
+  // What it shows follows the work: asked for again when an edit is decided or a turn ends.
+  const edits = review ? chat!.items.filter((i) => i.kind === 'changes' || (i.kind === 'review' && i.state !== 'pending')).length : 0;
+  const shownEdits = useRef(edits);
+  useEffect(() => {
+    if (review && shownEdits.current !== edits) send({ type: 'viewChanges', chatId: chat!.id, here: true });
+    shownEdits.current = edits;
+  }, [edits]);
+  const rail = !review && railOpen && width >= RAIL_MIN;
   // The image viewer: the open chat's images, transcript order, opened on the one clicked; focus goes back to it on close.
   const gallery = viewer && chat ? chatGallery(chat, state.images) : [];
   const viewerAt = gallery.findIndex((g) => g.path === viewer?.path);
@@ -249,8 +270,8 @@ function App() {
         <div className="chat-main">
         {chat ? (
           <>
-            <ChatHeader chat={chat} state={state} onSelect={select} onShowErrors={toasts.reopen} onBack={SINGLE || strip ? undefined : () => close(chat.id)} railOpen={rail} onRail={width >= RAIL_MIN ? () => setRailOpen(!railOpen) : undefined} />
-            <div className="chat-body" data-rail={rail ? '' : undefined}>
+            <ChatHeader chat={chat} state={state} onSelect={select} onShowErrors={toasts.reopen} onBack={SINGLE || strip ? undefined : () => close(chat.id)} railOpen={rail} onRail={!review && width >= RAIL_MIN ? () => setRailOpen(!railOpen) : undefined} onReviewed={review ? () => setReviewing(null) : undefined} />
+            <div className="chat-body" data-rail={rail ? '' : undefined} data-review={review ? '' : undefined}>
             <main className="chat-col">
             <Transcript
               chat={chat}
@@ -276,6 +297,7 @@ function App() {
             />
             </main>
             {rail && <ContextRail chat={chat} />}
+            {review && <ReviewPane files={review} cwd={chat.cwd} />}
             </div>
           </>
         ) : state === EMPTY_STATE ? (
@@ -445,9 +467,9 @@ function Switcher({ state, active, onSelect, tabs, onClose }: { state: AppState;
 }
 
 /** A place to go, over or under the list of chats: an icon, a word, and a mark when something there waits. */
-function NavRow({ icon, label, title, end, className, onClick }: { icon: IconName; label: string; title: string; end?: ReactNode; className?: string; onClick(): void }) {
+function NavRow({ icon, label, title, end, className, here, onClick }: { icon: IconName; label: string; title: string; end?: ReactNode; className?: string; /** Its page is on screen. */ here?: boolean; onClick(): void }) {
   return (
-    <PlainButton className={`pick-row nav-row${className ? ` ${className}` : ''}`} title={title} onClick={onClick}>
+    <PlainButton className={`pick-row nav-row${className ? ` ${className}` : ''}`} title={title} aria-current={here ? 'page' : undefined} onClick={onClick}>
       <Icon name={icon} />
       <span className="grow">{label}</span>
       {end}
@@ -455,7 +477,13 @@ function NavRow({ icon, label, title, end, className, onClick }: { icon: IconNam
   );
 }
 
-function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; active?: string; onPick: Select; newAgent?: AgentKey; tabs?: string[] }) {
+interface Around {
+  listening: boolean;
+  page?: PageAt;
+}
+
+/** `around`: in the side bar, with the ways to go over the list and Maya under it; without it, a menu of chats with its own search. */
+function AllChats({ state, active, around, onPick, newAgent, tabs }: { state: AppState; active?: string; around?: Around; onPick: Select; newAgent?: AgentKey; tabs?: string[] }) {
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const listId = useId();
@@ -464,14 +492,14 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
   const flat = groups.flatMap((g) => g.chats);
   const current = flat[Math.min(at, flat.length - 1)];
   const waiting = useMemo(() => inbox(state).entries.length, [state]);
-  const working = openChats(state.chats).filter((c) => c.busy).length;
   useEffect(() => {
     if (current) document.getElementById(`${listId}-${current.id}`)?.scrollIntoView({ block: 'nearest' });
   }, [current?.id]);
   return (
     <div className="all-chats">
-      <NavRow icon="plus" label="New task" title={`New task (${IS_MAC ? '⌘N' : 'Ctrl+N'})`} className="new-chat" onClick={() => send({ type: 'newChat', agent: newAgent ?? 'claude' })} />
-      <label className="search">
+      <NavRow icon="plus" label="New task" title={`New task (${IS_MAC ? '⌘N' : 'Ctrl+N'})`} className="new-chat" here={around?.page === 'home'} onClick={() => send({ type: 'newChat', agent: newAgent ?? 'claude' })} />
+      {around && <NavRow icon="search" label="Search" title="Search tasks and files, or say what to do" onClick={() => send({ type: 'search' })} />}
+      {!around && <label className="search">
         <Icon name="search" />
         <input
           type="search"
@@ -495,10 +523,9 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
             }
           }}
         />
-      </label>
-      <NavRow icon="list" label="All tasks" end={waiting ? <Dot state="needs-you" still /> : undefined} className="all-tasks" title={waiting ? `All tasks · ${waiting} waiting for you` : 'All tasks'} onClick={() => send({ type: waiting ? 'openInbox' : 'openTasks' })} />
-      <NavRow icon="agents" label="Agents" end={working ? <span className="nav-count">{working} working</span> : undefined} title="Agents: who is running now, side by side" onClick={() => send({ type: 'openAgents' })} />
-      <NavRow icon="center" label="Images" title="Images from every chat" onClick={() => send({ type: 'openImages' })} />
+      </label>}
+      <NavRow icon="list" label="All tasks" here={around?.page === 'tasks'} className="all-tasks" title={waiting ? `All tasks · ${waiting} waiting for you` : 'All tasks'} onClick={() => send({ type: 'openTasks' })} />
+      <NavRow icon="images" label="Images" here={around?.page === 'images'} title="Images from every chat" onClick={() => send({ type: 'openImages' })} />
       <div className="all-list" id={listId} role="listbox" aria-label="Chats">
         {groups.map((g) => (
           <div key={g.status} role="group" aria-label={g.title}>
@@ -511,10 +538,10 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
                 id={`${listId}-${c.id}`}
                 role="option"
                 className="pick-row chat-item"
-                aria-selected={c === current}
+                aria-selected={LIST ? c.id === active : c === current}
                 data-open={c.id === active ? '' : undefined}
                 onClick={() => onPick(c.id)}
-                onMouseMove={() => setAt(flat.indexOf(c))}
+                onMouseMove={LIST ? undefined : () => setAt(flat.indexOf(c))}
               >
                 <span className="chat-item-text">
                   <span className="pick-title" title={`${chatTip(c)} · ${DOT_LABEL[statusOf(c)]}`}>
@@ -549,9 +576,9 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
         {!flat.length && <div className="pop-empty">{query ? 'No chat matches.' : 'No open chats.'}</div>}
       </div>
       <div className="pop-foot">
-        <NavRow icon="mic" label="Maya" title="Maya: open her, hands-free, spending limit" onClick={() => send({ type: 'maya' })} />
+        <NavRow icon="mic" label="Maya" end={around?.listening ? <span className="nav-count">Listening</span> : undefined} title="Maya: open her, hands-free, spending limit" onClick={() => send({ type: 'maya' })} />
         <IconButton icon="code" label="Code view" muted title="Files and code, the agent beside them" onClick={() => send({ type: 'moveToSide' })} />
-        <IconButton icon="sliders" label="Settings" muted title="Settings" onClick={() => send({ type: 'openAccounts' })} />
+        <IconButton icon="gear" label="Settings" muted title="Settings" onClick={() => send({ type: 'openAccounts' })} />
       </div>
     </div>
   );
@@ -562,7 +589,7 @@ const COMPUTER = MAC ? 'Mac' : document.body.dataset.platform === 'windows' ? 'P
 const IS_MAC = /Mac/.test(navigator.platform);
 
 /** The open chat: who and what, its connections, and the actions that join it to other agents. */
-function ChatHeader({ chat, state, onSelect, onShowErrors, onBack, railOpen, onRail }: { chat: ChatView; state: AppState; onSelect: Select; onShowErrors(): void; /** To the start screen, when no tab's × is there to do it. */ onBack?(): void; /** The details column, on a page wide enough for it. */ railOpen?: boolean; onRail?(): void }) {
+function ChatHeader({ chat, state, onSelect, onShowErrors, onBack, railOpen, onRail, onReviewed }: { chat: ChatView; state: AppState; onSelect: Select; onShowErrors(): void; /** To the start screen, when no tab's × is there to do it. */ onBack?(): void; /** The details column, on a page wide enough for it. */ railOpen?: boolean; onRail?(): void; /** Its changes are open beside it: closes them. */ onReviewed?(): void }) {
   const openImage = useContext(OpenImage);
   const errors = useMemo(() => chat.items.filter(isToastNotice).length, [chat.items]);
   const status = statusOf(chat);
@@ -585,17 +612,17 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack, railOpen, onR
               </button>
             </h1>
             <span className="chat-head-where" title={[chat.cwd, chat.branch, chat.merged && 'merged'].filter(Boolean).join('\n')}>
-              {basename(chat.cwd)}
+              {chat.usesApp ?? basename(chat.cwd)}
             </span>
           </div>
         </div>
-        {(status === 'needs-you' || status === 'error' || discussing || (chat.session?.starting && status === 'idle')) && (
+        {(status === 'error' || discussing || (chat.session?.starting && status === 'idle')) && (
           <span className="chat-status" title={statusWords}>
             <Dot state={status} still={status !== 'working'} />
             <span className="status-words">{statusWords}</span>
           </span>
         )}
-        <div className="chat-head-actions">
+        <div className="chat-head-actions head-more">
           <AskMenu chat={chat} compact />
           <Popover label={`More for ${chat.title}`} title="More" align="end" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted" trigger={<Icon name="more" />}>
             {(close) => (
@@ -623,7 +650,33 @@ function ChatHeader({ chat, state, onSelect, onShowErrors, onBack, railOpen, onR
               </>
             )}
           </Popover>
-          {onRail && <IconButton icon="sideR" label="Details" muted title={railOpen ? 'Hide details' : 'Show details'} aria-pressed={!!railOpen} onClick={onRail} />}
+        </div>
+        <div className="chat-head-actions">
+          {onReviewed && (
+            <>
+              {chat.busy && (
+                <Button variant="quiet" onClick={() => send({ type: 'stop', chatId: chat.id })}>
+                  Stop
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                onClick={() => {
+                  for (const i of chat.items) if (i.kind === 'review' && i.state === 'pending') send({ type: 'review', reviewId: i.reviewId, action: 'accept' });
+                  onReviewed();
+                }}
+              >
+                Keep changes
+              </Button>
+              <IconButton icon="close" label="Close changes" title="Close changes" muted onClick={onReviewed} />
+            </>
+          )}
+          {!onReviewed && chat.usesApp && (
+            <Button variant="quiet" title={`Bring ${chat.usesApp} to the front`} onClick={() => send({ type: 'showApp', chatId: chat.id })}>
+              Show window
+            </Button>
+          )}
+          {onRail && !(chat.usesApp && !railOpen) && <IconButton icon="sideR" label="Details" muted title={railOpen ? 'Hide details' : 'Show details'} aria-pressed={!!railOpen} onClick={onRail} />}
         </div>
       </header>
       {chat.origin && parent && (
@@ -692,11 +745,19 @@ function AskingBar({ chat }: { chat: ChatView }) {
   );
 }
 
+/** The box's own words: what a person would say here. */
+function askWords(chat: ChatView): string {
+  if (needsYou(chat)) return `Tell ${doer(chat)} something else`;
+  if (chat.items.at(-1)?.kind === 'discussion') return 'Ask them something else';
+  return PANEL ? 'Ask about this file' : 'Ask for a change';
+}
+
 /** "Another chat is waiting: “Report” wants to … · 2 more" over the composer; Show opens that chat, where its card is. */
 function ElsewhereBar({ chat, onSelect }: { chat: ChatView; onSelect: Select }) {
   const state = useContext(LiveState);
   const waiting = waitingElsewhere(state, chat.id);
-  if (!waiting) return null;
+  // On a page of its own the side bar's list says so, with its dot.
+  if (!waiting || SINGLE) return null;
   const from = state.chats.find((c) => c.id === waiting.first.chatId);
   const more = waiting.count - 1;
   // A request's title already names its chat (“Report” wants to …); anything else gets the chat's name in front.
@@ -911,7 +972,7 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
     });
   }, [items]);
   const shownFrom = Math.max(0, groups.length - limit);
-  const shown = useMemo(() => foldTurns(shownFrom ? groups.slice(shownFrom) : groups, chat.busy), [groups, shownFrom, chat.busy]);
+  const shown = useMemo(() => foldTurns(shownFrom ? groups.slice(shownFrom) : groups, chat.busy && !needsYou(chat)), [groups, shownFrom, chat]);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   // Keep the reading position when earlier groups come in above it.
   const anchor = useRef<{ height: number; top: number } | null>(null);
@@ -1086,7 +1147,7 @@ function editCounts(chat: ChatView, changes: Extract<Item, { kind: 'changes' }>)
   for (let i = at - 1; i >= 0 && chat.items[i].kind !== 'changes'; i--) {
     const r = chat.items[i];
     if (r.kind !== 'review' || r.state !== 'accepted') continue;
-    const file = changes.files.find((f) => f === r.path || relativePath(f, chat.cwd) === relativePath(r.path, chat.cwd));
+    const file = changes.files.find((f) => f === r.path || relativePath(chat.cwd, f) === relativePath(chat.cwd, r.path));
     if (!file) continue;
     const n = counts.get(file) ?? { added: 0, removed: 0 };
     counts.set(file, { added: n.added + r.added, removed: n.removed + r.removed });
@@ -1191,31 +1252,20 @@ function ItemView({ item, chat, state, conflicts, onSelect, canUndo, live, msgKe
       );
     case 'tool':
       return null; // Rendered in Steps.
-    case 'plan': {
-      const doneCount = item.entries.filter((e) => e.status === 'completed').length;
-      const current = item.entries.findIndex((e) => e.status !== 'completed');
+    case 'plan':
       return (
-        <Card size="sm" className="msg-card plan" label="Plan">
-          <CardHead icon="plan" title="Plan" meta={current < 0 ? `All ${item.entries.length} steps done` : `Step ${current + 1} of ${item.entries.length}`} />
-          <ol className="plan-steps">
-            {item.entries.map((e, i) => {
-              const s = PLAN_STATE[e.status] ?? 'next';
-              return (
-                <li key={i} data-state={s}>
-                  <Dot state={s} still={!chat.busy} />
-                  <span className="step-title">{e.content}</span>
-                </li>
-              );
-            })}
-          </ol>
-          <div className="seg-bar" role="progressbar" aria-label="Plan" aria-valuemin={0} aria-valuemax={item.entries.length} aria-valuenow={doneCount}>
-            {item.entries.map((e, i) => (
-              <i key={i} data-step={e.status === 'completed' ? 'done' : i === current ? 'working' : 'next'} />
-            ))}
-          </div>
-        </Card>
+        <ol className="msg-card plan-steps" aria-label={`Plan: ${item.entries.filter((e) => e.status === 'completed').length} of ${item.entries.length} done`}>
+          {item.entries.map((e, i) => {
+            const s = PLAN_STATE[e.status] ?? 'next';
+            return (
+              <li key={i} data-state={s}>
+                {s === 'done' ? <Icon name="check" /> : <Dot state={s} still={!chat.busy} />}
+                <span className="step-title">{e.content}</span>
+              </li>
+            );
+          })}
+        </ol>
       );
-    }
     case 'permission':
       return <PermissionCard item={item} chat={chat} />;
     case 'review':
@@ -1224,16 +1274,16 @@ function ItemView({ item, chat, state, conflicts, onSelect, canUndo, live, msgKe
       return <Command item={item} chat={chat} />;
     case 'notice':
       return (
-        <div className="msg-card notice">
+        <div className="msg-card notice" data-stop={item.tone === 'error' && item.actions?.length && item.text.length < 60 ? '' : undefined}>
           <Banner
             tone={item.tone === 'error' ? 'error' : undefined}
-            actions={item.actions?.map((a) => (
-              <Button key={a.label} size="sm" onClick={() => send({ type: 'notice', chatId: chat.id, action: a })}>
+            actions={item.actions?.map((a, n) => (
+              <Button key={a.label} variant={n === 0 ? 'primary' : 'quiet'} onClick={() => send({ type: 'notice', chatId: chat.id, action: a })}>
                 {a.label}
               </Button>
             ))}
           >
-            <div>{item.text}</div>
+            <div className="notice-say">{item.text}</div>
             {item.detail && <NoticeDetail item={item} />}
           </Banner>
         </div>
@@ -1250,7 +1300,7 @@ function ItemView({ item, chat, state, conflicts, onSelect, canUndo, live, msgKe
                     Undo
                   </Button>
                 )}
-                <Button variant={canUndo ? 'primary' : 'secondary'} title="See every change" onClick={() => send({ type: 'viewChanges', chatId: chat.id })}>
+                <Button variant={canUndo ? 'primary' : 'secondary'} title="See every change" onClick={() => send({ type: 'viewChanges', chatId: chat.id, ...(window.innerWidth >= REVIEW_MIN ? { here: true as const } : {}) })}>
                   Review
                 </Button>
               </span>
@@ -1570,11 +1620,7 @@ function Composer({
   const picked = menu[Math.min(pick, menu.length - 1)];
   const asking = mentionedAgent(text);
   const question = parseMention(text);
-  const hint = (tabMoves ? `Tab moves focus · ${TAB_FOCUS_KEY} turns it off` : undefined) ?? commands.find((c) => c.hint && text === `/${c.name} `)?.hint ?? (chat.busy && text.trim() ? 'Sends after this turn · Esc stops' : undefined) ?? (!text.trim() && scopedRequest(decisionTarget(chat)) ? (
-      <>
-        Tab: once, this chat or always<span className="composer-hint-more">· {TAB_FOCUS_KEY}: Tab moves focus</span>
-      </>
-    ) : undefined);
+  const hint = (tabMoves ? `Tab moves focus · ${TAB_FOCUS_KEY} turns it off` : undefined) ?? commands.find((c) => c.hint && text === `/${c.name} `)?.hint ?? (chat.busy && text.trim() ? 'Sends after this turn · Esc stops' : undefined) ;
 
   const reset = () => {
     setText('');
@@ -1765,9 +1811,9 @@ function Composer({
     return () => document.removeEventListener('mousedown', outside);
   }, [openMenu]);
   const samples = usageSamples(chat);
-  const queueing = chat.busy && !asking;
+  const queueing = chat.busy && !needsYou(chat) && !asking;
   // Busy with nothing typed: the send button stops the turn, as in Claude Code.
-  const stopping = chat.busy && !asking && empty;
+  const stopping = chat.busy && !needsYou(chat) && !asking && empty;
   const override = agentOverride(chat.approval ?? 'ask', chat.session);
   return (
     <div className="composer-dock">
@@ -1932,7 +1978,7 @@ function Composer({
               aria-autocomplete="list"
               aria-controls={picking ? listId : undefined}
               aria-activedescendant={picking && picked ? `${listId}-${picked.key}` : undefined}
-              placeholder={chat.session?.starting && !chat.busy ? 'Starting…' : chat.items.length ? 'Ask for a change' : `Build something, or do something on this ${COMPUTER}`}
+              placeholder={chat.session?.starting && !chat.busy ? 'Starting…' : chat.items.length ? askWords(chat) : `Build something, or do something on this ${COMPUTER}`}
               onInput={(e) => {
                 // Typing takes the box back from the mic.
                 if (spoken.current) {
@@ -2015,20 +2061,18 @@ function Composer({
               }}
             />
           </div>
-          {openMenu === 'model' && <ModelMenu chat={chat} close={closeMenu} />}
+          {openMenu === 'model' && <ModelMenu chat={chat} close={closeMenu} discuss={() => insert({ text: `/discuss ${text}`, caret: 9 + text.length })} />}
           {openMenu === 'modes' && <ModesMenu chat={chat} close={closeMenu} />}
-          {openMenu === 'slash' && (
-            <SlashMenu
+          {openMenu === 'add' && (
+            <AddMenu
               chat={chat}
               close={closeMenu}
-              openModel={() => setMenu('model')}
               mention={() => insert({ text: `${text}${text && !/\s$/.test(text) ? ' ' : ''}#`, caret: text.length + (text && !/\s$/.test(text) ? 2 : 1) })}
-              command={(name, run) => (run ? send({ type: 'send', chatId: chat.id, text: `/${name}`, images: [] }) : insert({ text: `/${name} `, caret: name.length + 2 }))}
             />
           )}
           <div className="composer-bar">
-            <button type="button" className="cc-icon-btn cc-slash-btn" aria-label="Add, and commands" title="Attach, mention a file, or run a command (/)" onClick={() => setMenu('slash')}>
-              <Icon name="plus" size={18} />
+            <button type="button" className="cc-icon-btn cc-slash-btn" aria-label="Add" title="Add. Type / for commands" onClick={() => setMenu('add')}>
+              <Icon name="plus" />
             </button>
             <ComposerPills chat={chat} linked={linked} samples={samples} open={setMenu} />
             <ModeButton chat={chat} open={setMenu} />
@@ -2039,6 +2083,7 @@ function Composer({
             )}
             {hint && <span className="composer-hint">{hint}</span>}
             <span className="spacer" />
+            {!MAC && <IconButton icon="mic" label="Talk to Maya" muted title="Talk to Maya" onClick={() => send({ type: 'talk' })} />}
             {MAC && (
               <button
                 type="button"
@@ -2061,7 +2106,7 @@ function Composer({
               aria-label={stopping ? 'Stop' : asking ? `Ask ${agentFace(asking).name}` : queueing ? 'Queue' : 'Send'}
               title={stopping ? 'Stop (Esc in an empty message box)' : asking ? `Ask ${agentFace(asking).name}` : queueing ? `Sends while ${agentName(chat.agent)} works: into this turn, or when it ends (friedliver.agents.whileWorking)` : 'Send (Enter)'}
             >
-              <Icon name={stopping ? 'stop' : asking ? 'ask' : queueing ? 'queue' : 'up'} size={stopping ? 16 : 20} />
+              <Icon name={stopping ? 'stop' : asking ? 'ask' : queueing ? 'queue' : 'up'} />
             </button>
           </div>
         </div>
@@ -2086,7 +2131,9 @@ function WorkingRow({ chat, waiting }: { chat: ChatView; waiting: boolean }) {
   const now = useNow(chat.busy || sentAt.has(chat.id) ? 500 : 60_000);
   if (chat.busy) sentAt.delete(chat.id);
   const line = workingLine(chat, now, sentAt.get(chat.id), waiting);
-  if (!line) return null;
+  // A plan just above says it already: its step turns.
+  const last = chat.items.at(-1);
+  if (!line || (last?.kind === 'plan' && last.entries.some((e) => e.status === 'in_progress'))) return null;
   return (
     <div className="working" role="status" data-working="">
       <span className="spinner" aria-hidden="true" /> {line}

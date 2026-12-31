@@ -276,17 +276,12 @@ function menuTemplate() {
   // The helper's looks: how it looks, never a name to say (the wake word is always "Hey Maya").
   const sets = characterItems.length > 1 ? characterItems.flatMap((set) => [{ type: 'separator' }, { label: `Look: ${set.label}`, enabled: false }, ...set.submenu])
     : characterItems.length ? [{ type: 'separator' }, { label: 'Look', enabled: false }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No looks found', enabled: false }];
-  return [
-    { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
-    ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: switchShortcutNow() ? `Switch Voice ⇄ Typing  (${prettyAccel(switchShortcutNow())})` : 'Switch Voice ⇄ Typing', glyph: 'send', click: () => voiceSwitch() }] : []),
-    ...notesMenuItems(),
+  // What is used every day, as the approved board has it; everything else is one step in, under More.
+  const waiting = agents.filter((c) => c.status === 'needs-you').length;
+  const keyed = (label, accel) => (accel ? `${label}  (${prettyAccel(accel)})` : label);
+  const more = [
+    ...(VOICE.ok ? [{ label: keyed('Start or Stop a Session', voice.SESSION_SHORTCUT), glyph: 'mic', click: () => voiceSession() }] : []),
     { ...claudeCodeItem(), glyph: 'bell' },
-    { label: 'Prompt an App', glyph: 'send', submenu: [
-      ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
-      ...(connections.all.length ? [{ type: 'separator' }] : [{ label: 'Connect an app, then type prompts into it from here', enabled: false }]),
-      { label: 'Connect an Open App…', click: () => openPrompt({ mode: 'connect' }) },
-    ] },
-    { label: agentsLabel(), glyph: 'people', submenu: agentItems() },
     { type: 'separator' },
     { label: 'Clipboard', glyph: 'clipboard', submenu: clipItems },
     { label: shelf.items.length ? `Shelf (${shelf.items.length})` : 'Shelf', glyph: 'tray', submenu: shelfItems },
@@ -294,11 +289,8 @@ function menuTemplate() {
       { label: 'Capture a Region', click: () => capture('picture') },
       { label: 'Copy Text from the Screen', click: () => capture('text') },
     ] },
-    { label: 'Passwords', glyph: 'key', submenu: vaultItems },
-    { type: 'separator' },
     { label: timer ? `Timer  ${alive.remaining(timer.endsAt - Date.now())}` : 'Timer', glyph: 'timer', submenu: timerItems },
     { label: 'Now Playing', glyph: 'music', submenu: playingItems },
-    { type: 'separator' },
     // The helper: a small character for the tools (capture, copy, the shelf, reading aloud); how it looks is the list.
     { label: 'Helper', glyph: 'face', submenu: [
       { label: 'Show the Helper (capture, copy, read)', type: 'checkbox', checked: !orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(!item.checked) },
@@ -311,7 +303,27 @@ function menuTemplate() {
       { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
       ...sets,
     ] },
-    { label: 'Settings', glyph: 'sliders', submenu: [
+    { type: 'separator' },
+    ...updateItems(),
+    { label: 'Send Feedback…', click: () => sendFeedback() },
+    { label: 'Quit', click: () => app.quit() },
+  ];
+  return [
+    { label: VOICE.ok ? keyed('Talk', voice.voiceShortcut(settings.voiceShortcut)) : `Talk — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
+    ...(VOICE.ok ? [{ label: 'Type to Maya', glyph: 'plus', click: () => typeToMaya() }] : []),
+    { label: waiting ? `What needs you  ${waiting}` : 'What needs you', glyph: 'people', submenu: agentItems() },
+    { type: 'separator' },
+    ...notesMenuItems(),
+    { label: 'Passwords', glyph: 'key', submenu: vaultItems },
+    { label: 'Send to an app', glyph: 'send', submenu: [
+      ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
+      ...(connections.all.length ? [{ type: 'separator' }] : [{ label: 'Connect an app, then type prompts into it from here', enabled: false }]),
+      { label: 'Connect an Open App…', click: () => openPrompt({ mode: 'connect' }) },
+    ] },
+    { type: 'separator' },
+    ...(update.available ? [{ label: update.working ? `Downloading ${update.available.version}…` : `Update to ${update.available.version} and Restart`, enabled: !update.working, click: installUpdate }] : []),
+    ...(VOICE.ok ? [{ label: settings.wakeMuted ? 'Start listening' : 'Stop listening', click: () => toggleWakeMute() }] : []),
+    { label: 'Settings', submenu: [
       { label: 'Set Up Companion…', click: openSetup },
       ...(process.platform === 'linux' ? [] : [{ label: 'Set Up App Control in FriedLiver…', click: () => shell.openExternal(setup.EDITOR_SETUP).catch(() => say('I could not find FriedLiver to open')) }]),
       { type: 'separator' },
@@ -382,10 +394,7 @@ function menuTemplate() {
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
     ] },
-    { type: 'separator' },
-    ...updateItems(),
-    { label: 'Send Feedback…', glyph: 'send', click: () => sendFeedback() },
-    { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
+    { label: 'More', submenu: more },
   ];
 }
 function buildMenu() { return Menu.buildFromTemplate(menuModel.native(menuTemplate())); }
@@ -437,7 +446,7 @@ function toggleLogin(item) {
 function openPasswords() {
   if (passwordsWin) { passwordsWin.focus(); return; }
   passwordsWin = new BrowserWindow({
-    width: 440, height: 560, resizable: false, title: 'Companion Passwords', show: false,
+    width: 320, height: 420, resizable: false, title: 'Companion Passwords', show: false,
     webPreferences: { preload: path.join(__dirname, 'preload-passwords.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   protectFromCapture(passwordsWin);
@@ -651,10 +660,6 @@ function readAgents() {
   if (waiting !== keepingClear) { keepingClear = waiting; characterWin?.webContents.send('keep-clear', waiting); }
 }
 function watchAgents() { readAgents(); setInterval(readAgents, 1500); }
-function agentsLabel() {
-  const waiting = agents.filter((c) => c.status === 'needs-you').length;
-  return waiting ? `Agents (${waiting} waiting)` : 'Agents';
-}
 function agentItems() {
   if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: () => openEditor() }];
   const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
@@ -2346,6 +2351,12 @@ function voiceSession() {
  * The switch shortcut (Ctrl+Alt+T): from listening to the typing field, with what was heard and not sent yet in it;
  * from typing back to listening, with the typed draft as the start of what is said. One session, nothing sent twice.
  */
+function typeToMaya() {
+  // Her bar's own field; without it, the voice panel's (which going from voice to typing opens).
+  if (!voiceNow.utterance && orbOnly() && islandWin && !islandWin.isDestroyed()) islandWin.webContents.send('island:type', voiceNow.draft);
+  else if (voiceNow.utterance) voiceSwitch();
+  else { voiceNow.typeFocus = !(voicePanel && !voicePanel.isDestroyed()); showVoicePanel(); clearTimeout(voiceHide); if (voicePanel && !voicePanel.isDestroyed()) { voicePanel.focus(); voicePanel.webContents.send('voice:set-draft', { text: voiceNow.draft, focus: true }); } }
+}
 function voiceSwitch() {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) {
@@ -2821,7 +2832,7 @@ function askNotesConsent() {
   if (consentWin && !consentWin.isDestroyed()) { consentWin.focus(); return Promise.resolve(false); }
   return new Promise((resolve) => {
     consentWin = new BrowserWindow({
-      width: 440, height: 270, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
+      width: 400, height: 200, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
       title: notes.CONSENT.title, show: false, autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#161617' : '#ffffff',
       webPreferences: { preload: path.join(__dirname, 'preload-consent.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
@@ -3048,9 +3059,9 @@ function chooseNotesFolder() {
 }
 
 function notesMenuItems() {
-  if (!NOTES.ok) return [{ label: `Take Notes — ${NOTES.why}`, glyph: 'record', enabled: false }];
-  const label = notesNow.id ? `Stop Taking Notes  ${notes.clock(Date.now() - notesNow.started)}` : `Take Notes of a Call  (${prettyAccel(notes.DEFAULT_SHORTCUT)})`;
-  return [{ label, glyph: 'record', click: notesToggle }, ...(notesNow.id ? [{ label: 'Notes So Far', click: notesSoFar }] : [])];
+  if (!NOTES.ok) return [{ label: `Take notes in a call — ${NOTES.why}`, glyph: 'record', enabled: false }];
+  const label = notesNow.id ? `Stop taking notes  ${notes.clock(Date.now() - notesNow.started)}` : 'Take notes in a call';
+  return [{ label, glyph: 'record', click: notesToggle }, ...(notesNow.id ? [{ label: 'Notes so far', click: notesSoFar }] : [])];
 }
 function notesSettingsItems() {
   if (!NOTES.ok) return [];
@@ -3096,12 +3107,12 @@ ipcMain.on('hold', (e, on) => { if (fromCharacter(e)) hot.held = !!on; });
 // system's menu, with the same things in the same order.)
 const MENU_WIDTH = 312;
 let menuWin = null;
-let menuNow = { items: [], handlers: new Map(), open: null };
+let menuNow = { items: [], handlers: new Map(), open: [] };
 let menuShownAt = 0;
 function openMenu(list) {
   menuNow = menuModel.number(menuTemplate());
   // From the bar: straight to that list (the way back leads to everything else).
-  menuNow.open = (menuNow.items.find((i) => list && i.glyph === list && i.type === 'submenu') || {}).id || null;
+  menuNow.open = list ? menuModel.way(menuNow.items, list) : [];
   if (menuWin) { menuWin.webContents.send('menu', { items: menuNow.items, open: menuNow.open }); return; } // it says how tall it is, then it is shown
   menuWin = new BrowserWindow({
     width: MENU_WIDTH, height: 320, x: 0, y: 0,

@@ -50,11 +50,12 @@ export function HistorySection({ view }: { view?: HistoryView }) {
   return (
     <>
       <h1>History</h1>
-      <p className="set-lead">Everything agents did in your apps. What they typed shows as its length only.</p>
+      <p className="set-lead">Everything agents did in your apps.</p>
       <div className="set-filters">
         <Pick label="App" align="start" value={app} options={[{ value: '', label: 'Every app' }, ...apps.map((a) => ({ value: a, label: a }))]} onPick={setApp} />
         <Pick label="Task" align="start" value={chat} options={[{ value: '', label: 'Every task' }, ...chats.map(([value, label]) => ({ value, label }))]} onPick={setChat} />
         <span className="grow" />
+        <span className="head-more">
         {view.undoable && (
           <Button variant="quiet" title="Takes back the last action, after asking" onClick={() => send({ type: 'undoAction' })}>
             Undo last
@@ -81,6 +82,7 @@ export function HistorySection({ view }: { view?: HistoryView }) {
             </>
           )}
         </Popover>
+        </span>
       </div>
       {!rows.length && <p className="set-note">{view.rows.length ? 'Nothing for this app and task.' : 'Nothing yet.'}</p>}
       {days.map((d) => (

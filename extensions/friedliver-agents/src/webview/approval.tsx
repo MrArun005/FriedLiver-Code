@@ -2,19 +2,19 @@
 // is the model). Two weights, by risk:
 // - Routine: one sentence row (C): the verb and target, a "once ▾" scope token, Deny and Allow; with
 //   friedliver.approvals.autoRoutineSeconds on, a draining countdown you can stop.
-// - Review and careful: the approval card (COMPONENTS.md v2 §2.29): a head (the needs-you bullseye, who,
-//   verb, mono target, the risk pill at the end), "Why:", the command well or diff, the effects in plain
-//   sentences, and a foot with Deny and the split button "Allow once ⌘⏎ │ ▾" (its menu names the exact
-//   rule for Once, This chat and Always; Windows puts the primary first). A sensitive path gets a plain
-//   "Allow once" and a lock line. A careful request lists what would be lost and a safer way, is once
-//   only, and allows on a press-and-hold. On an Agent Manager card (compact) the head carries the actions.
+// - Review and careful: the approval card, as the boards draw it: the request as one question, its facts or the exact
+//   command or diff, what it does, then the answer in the question's own words ("Pay £24.30", "Delete it") and the way
+//   out beside it. For this chat, Always and the agent's own answers are in the "…" after them. A careful request is once
+//   only and says what would be lost and a safer way: a click answers it, and on the keyboard Enter is held. On an Agent
+//   Manager card (compact) the head carries the actions.
 // Drawn with the design system's components (src/webview/ui, COMPONENTS.md): Button, SplitButton, the hold
 // Button, Segmented, Pill, Countdown, MenuItem and the Card classes.
 import { CANNOT_UNDO_WORDS } from '../shared/actionHistory';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SCOPES, SCOPE_NAMES, allowMessage, approvalOf, commandLine, nextScope, primaryLabel, scopeRule, type Approvable, type Approval, type Scope } from '../shared/approval';
+import { SCOPES, SCOPE_NAMES, allowMessage, approvalAnswers, approvalOf, approvalQuestion, moneyFacts, commandLine, nextScope, primaryLabel, scopeRule, type Approvable, type Approval, type Scope } from '../shared/approval';
 import { Hold } from '../shared/hold';
+import { KEY_GRACE_MS } from '../shared/inbox';
 import type { WebviewMessage } from '../shared/messages';
 import { agentFace, type AppState, type ChatView } from '../shared/model';
 import { siteOrigin } from '../shared/permissions';
@@ -22,7 +22,7 @@ import { relativePath } from '../shared/view';
 import { CopyButton, Glyph, Icon, Markdown, Popover, send, useNow } from './common';
 import { DiffView } from './controls';
 import { chatTip } from '../shared/names';
-import { Button, Countdown as Drain, FileRef, MenuItem, MenuSep, MenuTitle, Pill, Segmented, SplitButton, cx, type Variant } from './ui';
+import { Button, Countdown as Drain, FileRef, MenuItem, MenuSep, Pill, Segmented, cx, type Variant } from './ui';
 
 /** What the decision keys do to a request on screen, by its id: set while it is shown. */
 export interface CardKeys {
@@ -165,52 +165,41 @@ export function ApprovalCard(props: ApprovalCardProps) {
     );
   }
 
-  // Review and careful: the approval card.
-  const offered = SCOPES.filter((s) => s !== 'once' && allowMessage(a, s));
+  // Review and careful: the approval card, one question and its two answers.
+  const words = approvalAnswers(item, a);
+  const asked = useRef(Date.now()).current;
   const act = (
     <span className="apv-act">
-      {a.hold && (
-        <span title={a.risk.lock} className="apv-once">
-          Allowed once only
-        </span>
+      {a.allow.once && (
+        <Button
+          variant={primary}
+          size={compact ? undefined : 'lg'}
+          className={a.hold ? 'fl-btn--hold' : undefined}
+          title={a.hold ? `${a.risk.label}. A click, or hold Enter` : 'Enter'}
+          data-holding={holding ? '' : undefined}
+          // A click meant for what was here a moment ago answers nothing; the keyboard holds where it can't be taken back.
+          onClick={() => (!a.hold || Date.now() - asked > KEY_GRACE_MS) && allowRef.current(a.hold ? 'once' : current)}
+          onKeyDown={(e) => {
+            if (!a.hold || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) start();
+          }}
+          onKeyUp={(e) => {
+            if (!a.hold || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault();
+            release();
+          }}
+        >
+          <span>{current === 'once' ? words.yes : primaryLabel(a, current)}</span>
+        </Button>
       )}
-      {a.others.length > 0 && (
-        <Popover label="Other answers" title="The agent's other answers" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted" align="end" trigger={<Icon name="more" />}>
-          {(close) => a.others.map((o) => <MenuItem key={o.label} label={o.label} onSelect={() => (close(), send(o.message))} />)}
-        </Popover>
+      {a.deny && (
+        <Button size={compact ? undefined : 'lg'} title="Esc" onClick={() => send(a.deny!)}>
+          {words.no}
+        </Button>
       )}
-      {deny}
-      {a.hold
-        ? a.allow.once && (
-            <Button
-              variant="danger"
-              className="fl-btn--hold"
-              title="Hold the button, or hold Enter"
-              data-holding={holding ? '' : undefined}
-              aria-label={`Press and hold to ${a.yes.toLowerCase()}`}
-              onPointerDown={(e) => e.button === 0 && start()}
-              onPointerUp={release}
-              onPointerLeave={release}
-              onPointerCancel={release}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (!e.repeat) start();
-              }}
-              onKeyUp={(e) => (e.key === 'Enter' || e.key === ' ') && release()}
-            >
-              <span>Hold to {a.yes.toLowerCase()}</span>
-            </Button>
-          )
-        : a.allow.once &&
-          (offered.length ? (
-            <SplitAllow a={a} item={item} chat={chat} tone={primary} scope={current} allow={(s, g) => allowRef.current(s, g)} />
-          ) : (
-            <Button variant={primary} title="Enter" onClick={() => allowRef.current('once')}>
-              {primaryLabel(a, 'once')}
-            </Button>
-          ))}
+      {!compact && <MoreAnswers a={a} item={item} chat={chat} scope={current} allow={(s, g) => allowRef.current(s, g)} />}
     </span>
   );
   return (
@@ -225,18 +214,16 @@ export function ApprovalCard(props: ApprovalCardProps) {
       aria-label={`${agentFace(chat.agent).name}: ${a.verb} ${a.target}`.trim()}
       {...frame}
     >
-      <div className="apv-hd">
-        {what}
-        {compact && act}
-      </div>
+      {compact ? (
+        <div className="apv-hd">
+          {what}
+          {act}
+        </div>
+      ) : (
+        <h2 className="apv-q">{approvalQuestion(item, a)}</h2>
+      )}
       {!compact && <Preview a={a} item={item} chat={chat} state={state} diff={diff} />}
       {compact && a.risk.consequences.length > 0 && <Risks a={a} />}
-      {a.risk.lock && !a.hold && (
-        <div className="apv-lock">
-          <Icon name="lock" />
-          {a.risk.lock}
-        </div>
-      )}
       {!compact && <div className="apv-ft">{act}</div>}
       {children}
     </section>
@@ -264,50 +251,38 @@ function What({ a, item, withChip }: { a: Approval; item: Approvable; withChip: 
   );
 }
 
-/** "Allow once ⏎ │ ▾": the label repeats the scope Tab chose; the menu allows with any scope, each naming its exact rule. */
-function SplitAllow({ a, item, chat, tone, scope, allow }: { a: Approval; item: Approvable; chat: ChatView; tone: Variant; scope: Scope; allow(scope: Scope, grant?: number): void }) {
-  const rows: { scope: Scope; grant: number; rule?: string; why?: string }[] = [
-    { scope: 'once', grant: 0, rule: scopeRule(a, item, chat, 'once') },
-    { scope: 'chat', grant: 0, rule: scopeRule(a, item, chat, 'chat'), why: a.locked.chat },
-    ...(a.grants.length > 1 && !a.locked.always
-      ? a.grants.map((_, n) => ({ scope: 'always' as const, grant: n, rule: scopeRule(a, item, chat, 'always', n) }))
-      : [{ scope: 'always' as const, grant: 0, rule: scopeRule(a, item, chat, 'always'), why: a.locked.always }]),
-  ];
+/** What else can be answered, out of the way: for this chat, always (each naming its exact rule), and the agent's own answers. */
+function MoreAnswers({ a, item, chat, scope, allow }: { a: Approval; item: Approvable; chat: ChatView; scope: Scope; allow(scope: Scope, grant?: number): void }) {
+  const rows: { scope: Scope; grant: number; rule: string }[] = SCOPES.filter((s) => s !== 'once' && allowMessage(a, s)).flatMap((s) =>
+    (s === 'always' && a.grants.length > 1 ? a.grants.map((_, n) => n) : [0]).map((grant) => ({ scope: s, grant, rule: scopeRule(a, item, chat, s, grant) ?? '' })),
+  );
+  if (!rows.length && !a.others.length) return null;
   return (
-    <SplitButton
-      variant={tone}
-      title="Enter"
-      onClick={() => allow(scope)}
-      menu={(triggerClass) => (
-        <Popover label="Allow" title="Once, for this chat or always (Tab picks the default)" buttonClass={cx(triggerClass, 'fl-split-caret')} align="end" trigger={<Icon name="chevronDown" />}>
-          {(close) => (
+    <Popover label="Other answers" title={rows.length ? 'For this chat, or always (Tab picks)' : "The agent's other answers"} buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted" trigger={<Icon name="more" />}>
+      {(close) => (
+        <>
+          {rows.map((r) => (
+            <MenuItem
+              key={`${r.scope}${r.grant}`}
+              className="apv-scope-row"
+              checked={r.scope === scope && r.grant === 0}
+              label={r.scope === 'chat' ? 'Allow for this chat' : 'Always allow'}
+              desc={<Ticks text={r.rule} />}
+              onSelect={() => (close(), allow(r.scope, r.grant))}
+            />
+          ))}
+          {a.others.map((o) => (
+            <MenuItem key={o.label} label={o.label} onSelect={() => (close(), send(o.message))} />
+          ))}
+          {rows.length > 0 && (
             <>
-              <MenuTitle>Allow</MenuTitle>
-              {rows.map((r) => (
-                <MenuItem
-                  key={`${r.scope}${r.grant}`}
-                  className="apv-scope-row"
-                  checked={r.scope === scope && r.grant === 0}
-                  disabled={!r.rule}
-                  title={r.why}
-                  label={
-                    <>
-                      {r.scope === 'chat' ? 'For this chat' : SCOPE_NAMES[r.scope]} {!r.rule && <Icon name="lock" size={12} />}
-                    </>
-                  }
-                  desc={r.rule ? <Ticks text={r.rule} /> : r.why}
-                  onSelect={() => (close(), allow(r.scope, r.grant))}
-                />
-              ))}
               <MenuSep />
               <MenuItem label="Manage permissions…" onSelect={() => (close(), send({ type: 'managePermissions' }))} />
             </>
           )}
-        </Popover>
+        </>
       )}
-    >
-      {primaryLabel(a, scope)}
-    </SplitButton>
+    </Popover>
   );
 }
 
@@ -425,11 +400,16 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
   return (
     <div className="apv-bd">
       {item.kind === 'bridge' && item.money && item.moneyLine && (
-        <div className="apv-money" data-money-line="">
-          {item.moneyLine}
-        </div>
+        <dl className="apv-facts" data-money-line={item.moneyLine}>
+          {moneyFacts(item).map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-      {guard && <div className="apv-warn">{guard}</div>}
+      {guard && !(item.kind === 'bridge' && item.money && item.moneyLine && /^This spends money\b/.test(guard)) && <div className="apv-warn">{guard}</div>}
       {item.kind === 'bridge' && item.final && <div className="apv-warn" data-final="">{CANNOT_UNDO_WORDS}</div>}
       {why && (
         <div className="apv-why">
@@ -472,8 +452,8 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
           ))}
         </div>
       )}
-      {item.kind === 'bridge' && <BridgePreview item={item} a={a} state={state} />}
-      {a.risk.consequences.length > 0 && <Risks a={a} />}
+      {item.kind === 'bridge' && !(item.money && item.moneyLine) && <BridgePreview item={item} a={a} state={state} />}
+      {a.risk.consequences.length > 0 && !(item.kind === 'bridge' && item.money && item.moneyLine) && <Risks a={a} />}
       {dropped && dropped.commits.length > 0 && (
         <div className="apv-commits" aria-label={`Commits that would be dropped from ${dropped.ref}`}>
           <div className="apv-dh">
@@ -524,9 +504,6 @@ function CommandPre({ line }: { line: string }) {
   return (
     <div className="apv-pre">
       <pre>
-        <span className="prompt" aria-hidden="true">
-          ${' '}
-        </span>
         {line}
       </pre>
       <CopyButton text={line} label="Copy the command" />

@@ -1,27 +1,27 @@
-// FriedLiver's one icon set: 16-grid paths, 1.5px stroke at every size (COMPONENTS.md v2 §1.6; --i-stroke). No VS Code
+// FriedLiver's one icon set: 16-grid paths, a thin stroke that scales with the icon (COMPONENTS.md v2 §1.6; --i-stroke). No VS Code
 // API here, so the phone app can draw the same icons. The workbench's product icon theme (§6.21) draws the same paths.
 export const ICONS = {
-  plus: 'M8 3v10M3 8h10',
+  plus: 'M8 3.333v9.333M3.333 8h9.333',
   minus: 'M3 8h10',
   hand: 'M5 8.5V3.25a1.1 1.1 0 0 1 2.2 0V7.5M7.2 7V2.25a1.1 1.1 0 0 1 2.2 0V7.5M9.4 7.5V3.25a1.1 1.1 0 0 1 2.2 0v6c0 3-2 5-4.6 5-1.8 0-3-1-3.9-2.5L1.9 9.2a1.1 1.1 0 0 1 1.9-1.1L5 9.75',
   slash: 'M2.5 2.5h11v11h-11zM9.5 4.75l-3 6.5',
   clock: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11zM8 5v3.25l2 1.25',
   plan: 'M4 1.75h7.5a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H4M4 1.75a1.5 1.5 0 0 0-1.5 1.5v1.25H4M4 1.75v12.5M6.5 5.5h4M6.5 8h4M6.5 10.5h2.5',
   send: 'M3 8h9M8.5 4.5 12 8l-3.5 3.5',
-  stop: 'M4.5 4.5h7v7h-7z',
+  stop: 'M5.333 5.333h5.333v5.333H5.333z',
   attach: 'M10.5 5.5 6 10a1.5 1.5 0 0 1-2.1-2.1l5-5a2.5 2.5 0 0 1 3.5 3.5l-5 5a3.5 3.5 0 0 1-5-5l4.5-4.5',
   undo: 'M5 6H10a3 3 0 0 1 0 6H6M5 6l2.5-2.5M5 6l2.5 2.5',
-  check: 'M3.5 8.5l3 3 6-7',
-  close: 'M4 4l8 8M12 4l-8 8',
+  check: 'M3.333 8.333l3 3L12.667 5',
+  close: 'M4 4l8 8M12 4L4 12',
   play: 'M5 3.5v9l7-4.5z',
   merge: 'M5 3v10M5 6c0 3 6 2 6 6M11 12v1',
   trash: 'M3.5 4.5h9M6.5 4.5v-1h3v1M5 4.5l.5 8h5l.5-8',
   center: 'M2.5 3.5h11v9h-11zM5.5 3.5v9M10.5 3.5v9',
   tasks: 'M2.5 3.5h3v9h-3zM6.5 3.5h3v6h-3zM10.5 3.5h3v4h-3z',
-  file: 'M4.5 2.5h4l3 3v8h-7zM8.5 2.5v3h3',
+  file: 'M4.667 2h4.667l2.667 2.667v9.333H4.667zM9.333 2v2.667h2.667',
   terminal: 'M3 4.5l3 3-3 3M7.5 11h5',
-  search: 'M7 2.75a4.25 4.25 0 1 1 0 8.5a4.25 4.25 0 0 1 0-8.5zM10.2 10.2l3.3 3.3',
-  list: 'M2.75 4.5h.5M5.5 4.5h7.75M2.75 8h.5M5.5 8h7.75M2.75 11.5h.5M5.5 11.5h7.75',
+  search: 'M7.333 2.667a4.667 4.667 0 1 0 0 9.333 4.667 4.667 0 0 0 0 -9.333zM13.333 13.333l-2.667 -2.667',
+  list: 'M2.667 4.667h10.667M2.667 8h10.667M2.667 11.333h6.667',
   map: 'M2.5 3.5h3.5v3h-3.5zM10 3.5h3.5v3H10zM10 10.5h3.5v3H10zM6 5h4M4.25 6.5v3.75a1.75 1.75 0 0 0 1.75 1.75h4',
   archive: 'M2.5 3.5h11v2.75h-11zM3.5 6.25v6.25h9V6.25M6.5 9h3',
   unarchive: 'M2.5 3.5h11v2.75h-11zM3.5 6.25v6.25h9V6.25M8 11.5V8.25M6.5 9.75 8 8.25l1.5 1.5',
@@ -29,10 +29,10 @@ export const ICONS = {
   ask: 'M2.75 3.5h10.5v6.75H8L5 12.75v-2.5H2.75z',
   discuss: 'M2.25 2.75h7.5v5H6l-2.25 2v-2h-1.5zM11.75 6.25h2v5h-1.25v2l-2.25-2H7v-1.75',
   pipe: 'M2.5 6.5h7.5M2.5 9.5h7.5M9.5 4.5 13 8l-3.5 3.5',
-  chevron: 'M5 6.5l3 3 3-3',
-  chevronDown: 'M4 6l4 4 4-4',
-  back: 'M10 3.5L5.5 8l4.5 4.5',
-  forward: 'M6 3.5L10.5 8 6 12.5',
+  chevron: 'M4 6l4 4 4 -4',
+  chevronDown: 'M4 6l4 4 4 -4',
+  back: 'M10 4l-4 4 4 4',
+  forward: 'M6 4l4 4 -4 4',
   info: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11zM8 7.25v3.5M8 5.25v.01',
   warn: 'M8 2.25l6.25 11H1.75zM8 6.5v3M8 11.25v.01',
   alert: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11zM8 5v3.5M8 10.75v.01',
@@ -56,9 +56,9 @@ export const ICONS = {
   rename: 'M10.5 3 13 5.5 6 12.5H3.5V10zM9 4.5 11.5 7',
   star: 'M8 2.5l1.7 3.5 3.8.5-2.8 2.6.7 3.8L8 11.1l-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z',
   rocket: 'M9.75 2.25c1.75-.75 4-.75 4-.75s0 2.25-.75 4L8.5 10 6 7.5zM6.5 7l-2.75.25L2.25 8.75 5 9.5M9 9.5l-.25 2.75-1.5 1.5L6.5 11M4.25 11.75l-2 2M5.5 13l-1 1M3 10.5l-1 1',
-  up: 'M8 13V3.5M4 7.5l4-4 4 4',
+  up: 'M8 12.667V3.333M4 7.333l4 -4 4 4',
   queue: 'M2.75 4.5h10.5M2.75 8h10.5M2.75 11.5h6M11 10v3l2-1.5z',
-  mic: 'M8 1.5a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0v-4a2 2 0 0 1 2-2zM3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5',
+  mic: 'M8 2.667a2 2 0 0 0 -2 2v3.333a2 2 0 0 0 4 0V4.667a2 2 0 0 0 -2 -2zM4 7.333a4 4 0 0 0 8 0M8 11.333v2',
   inbox: 'M2.5 9h3l1 1.75h3l1-1.75h3M2.5 9l1.75-5.5h7.5L13.5 9v3.5h-11z',
   globe: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11zM2.5 8h11M8 2.5C6.5 4 5.75 6 5.75 8S6.5 12 8 13.5M8 2.5C9.5 4 10.25 6 10.25 8S9.5 12 8 13.5',
   lock: 'M4.25 7.25h7.5v6h-7.5zM5.75 7.25V5.5a2.25 2.25 0 0 1 4.5 0v1.75',
@@ -69,15 +69,15 @@ export const ICONS = {
   arrowLeft: 'M13 8H4M7.5 4.5 4 8l3.5 3.5',
   // v2 (review/v2/src/mock.js P): the workbench's glyphs, drawn the same way.
   arrowRight: 'M3 8h9.5M9 4.5 12.5 8 9 11.5',
-  files: 'M5.5 2.5h4.25l2.75 2.75v6.25h-7zM9.75 2.5v2.75h2.75M3.5 5v8.5h6',
+  files: 'M4.667 2h4.667l2.667 2.667v9.333H4.667zM9.333 2v2.667h2.667',
   extensions: 'M2.75 6.25h3.5v3.5h-3.5zM6.25 9.75h3.5v3.5h-3.5zM2.75 9.75h3.5v3.5h-3.5zM9.25 2.75h4v4h-4z',
   debug: 'M5.25 3.25v9.5L12.75 8z',
-  scm: 'M4.5 2.75v10.5M4.5 13.25a1.5 1.5 0 1 0 0-.01M11.5 5.75a1.5 1.5 0 1 0 0-3a1.5 1.5 0 0 0 0 3zM11.5 5.75v1.5c0 1.5-1 2.5-2.5 2.5H4.5',
+  scm: 'M4.667 3.333a1.333 1.333 0 1 0 0 0.007zM4.667 4.667v6.667M4.667 11.333a1.333 1.333 0 1 0 0 0.007zM11.333 4.667a1.333 1.333 0 1 0 0 0.007zM11.333 6c0 2.667 -6.667 2 -6.667 4.667',
   agents: 'M8 1.75C8.5 5.5 10.5 7.5 14.25 8 10.5 8.5 8.5 10.5 8 14.25 7.5 10.5 5.5 8.5 1.75 8 5.5 7.5 7.5 5.5 8 1.75Z',
   sliders: 'M2.5 4.75h6M11.5 4.75h2M2.5 11.25h2M7.5 11.25h6M10 3.25v3M6 9.75v3',
   bell: 'M4.25 10.75V7a3.75 3.75 0 0 1 7.5 0v3.75l1 1.25h-9.5zM6.75 13.5h2.5',
   sideL: 'M2.5 3h11v10h-11zM6.25 3v10',
-  sideR: 'M2.5 3h11v10h-11zM9.75 3v10',
+  sideR: 'M2.667 3.333h10.667v9.333H2.667zM10 3.333v9.333',
   panelB: 'M2.5 3h11v10h-11zM2.5 9.75h11',
   folder: 'M2.5 4.5a1 1 0 0 1 1-1h2.75l1.5 1.5h4.75a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z',
   sync: 'M3 7a5 5 0 0 1 9-2.5M13 9a5 5 0 0 1-9 2.5M12 2.5v2.25H9.75M4 13.5v-2.25h2.25',
@@ -92,17 +92,20 @@ export const ICONS = {
   square: 'M4 4h8v8H4z',
   fork: 'M8 13.5V9.25M8 9.25 4.25 5M8 9.25 11.75 5M4.25 5a1.5 1.5 0 1 0 0-.01M11.75 5a1.5 1.5 0 1 0 0-.01',
   sun: 'M8 5.25a2.75 2.75 0 1 0 0 5.5a2.75 2.75 0 0 0 0-5.5zM8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1',
+  images: 'M2.667 3.333h10.667v9.333H2.667zM10 3.333v9.333',
+  gear: 'M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0 -4zM8 2v2M8 12v2M2 8h2M12 8h2M3.733 3.733l1.467 1.467M10.8 10.8l1.467 1.467M12.267 3.733l-1.467 1.467M5.2 10.8l-1.467 1.467',
 };
 export type IconName = keyof typeof ICONS;
+export const ICON_STROKE = 1.07;
 
 /**
- * One icon set on a 16 grid. `size` is the box in CSS px; the stroke stays 1.5 CSS px
- * at every size (non-scaling), so a 20px menu icon is no heavier than a 14px one.
+ * One icon set on a 16 grid. `size` is the box in CSS px; the stroke is the approved boards' (1.6 on a 24 grid), so it
+ * scales with the icon: 1.07px at 16.
  */
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (
     <svg className="icon" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" focusable="false">
-      <path d={ICONS[name]} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={ICONS[name]} fill="none" stroke="currentColor" strokeWidth={ICON_STROKE} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
