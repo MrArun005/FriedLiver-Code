@@ -120,8 +120,9 @@ const say = (text: string) => void (SEALED || console.log(text));
 /** The held-out chores, when the run is given them (measure.ts LIST). */
 const heldList = LIST ? ((await import(/* @vite-ignore */ path.join(LIST, 'chores.ts'))) as { CHORES: Chore[]; PROGRAMS?: string[] }) : undefined;
 const held = heldList?.CHORES.filter((c) => c.os === 'both' || c.os === OS);
-/** The examiner's forty (chores/unseen-run.md), only when asked for: the benchmark's own list and its count are the same without them. */
-const unseen = env.FRIEDLIVER_CHORES_UNSEEN === '1' ? await import('./chores/unseen') : undefined;
+/** The examiner's first (1) or second (2) forty (chores/unseen-run.md), only when asked for: the benchmark's own list and its count are the same without them. */
+const unseenFile = { 1: 'unseen.ts', 2: 'unseen2.ts' }[env.FRIEDLIVER_CHORES_UNSEEN ?? ''];
+const unseen = unseenFile === 'unseen2.ts' ? await import('./chores/unseen2') : unseenFile ? await import('./chores/unseen') : undefined;
 /** The measured brain (claudeBrain.mjs), when the run uses it: where it writes. */
 const TRACE = env.FRIEDLIVER_CHORES_TRACE;
 /** Which chores may be done in a terminal: those about files and folders, none, or all. */
@@ -441,7 +442,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     const summary = {
       benchmark: { version: v.version, fingerprint: fingerprint(), kit: fingerprint(import.meta.dirname + '/chores', DEFINITION), asReleased: v.fingerprint === fingerprint() },
       run: RUN,
-      unseen: unseen && fingerprint(import.meta.dirname + '/chores', ['unseen.ts']),
+      unseen: unseenFile && fingerprint(import.meta.dirname + '/chores', [unseenFile]),
       terminal: TERMINAL,
       scores: TRACE ? scoresByHow(attempted.map((r) => ({ ...r, good: good.includes(r) }))) : undefined,
       brain: BRAIN,
