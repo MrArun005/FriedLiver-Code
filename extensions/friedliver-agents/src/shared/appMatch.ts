@@ -26,14 +26,22 @@ export function appWords(name: string): string {
 const compact = (words: string) => words.replace(/ /g, '');
 
 /** Makers' names that a person leaves out ("Chrome" for "Google Chrome", "Word" for "Microsoft Word"). */
-const MAKERS = new Set(['google', 'microsoft', 'mozilla', 'apple', 'adobe', 'jetbrains', 'gnu', 'gnome', 'the']);
+const MAKERS = new Set(['google', 'microsoft', 'mozilla', 'apple', 'adobe', 'jetbrains', 'gnu', 'gnome', 'the', 'atlassian', 'ultimaker', 'telerik', 'balena']);
+
+/** Words after a name that make another app, or another part of one, of it. */
+const OTHER_APP = /\b(beta|alpha|dev|developer|canary|nightly|preview|insiders|uninstall|help|safe|private|debug|settings|preferences|config\w*|server|remote|updater?|manual|documentation|website|read ?me|command|prompt|console|portable|viewer|admin\w*|recovery|repair)\b/i;
+/** The name before a line that says what it is: "calibre 64bit - E-book management" is "calibre 64bit". */
+function bareName(name: string): string {
+  const m = /^(.{3,}?)\s+[-–—|]\s+(.+)$/.exec(name.trim());
+  return m && !OTHER_APP.test(m[2]) ? m[1] : name;
+}
 
 /**
  * The name a person would say: the maker's name in front and a bare version number or bitness at the end left out.
  * "Microsoft Word 2016" is "word"; "Paint 3D" stays "paint 3d" (a different app from Paint).
  */
 export function appCore(name: string): string {
-  const w = appWords(name).split(' ').filter(Boolean);
+  const w = appWords(bareName(name)).replace(/(?<=\S) (update|version|release|build) \d[\d ]*$/, '').split(' ').filter(Boolean);
   while (w.length > 1 && MAKERS.has(w[0])) w.shift();
   while (w.length > 1 && /^(\d+(\d|\.)*|gui|x64|x86|64 ?bit|32 ?bit|\(x64\)|\(x86\))$/.test(w[w.length - 1])) w.pop();
   return w.join(' ');
@@ -69,6 +77,8 @@ const SAME_APP: readonly (readonly string[])[] = [
   ['wordpad', 'write'],
   ['snippingtool', 'snippingtoolexe'],
   ['obs', 'obsstudio'],
+  ['musescore', 'musescorestudio'],
+  ['fiddler', 'fiddlerclassic'],
 ];
 const SAME = new Map<string, number>(SAME_APP.flatMap((names, i) => names.map((n) => [n, i] as const)));
 
@@ -97,7 +107,9 @@ const initials = (words: string) => {
  * Words in an app's listed name that only say what it is: "QGIS Desktop", "Thunar File Manager", "Emacs (GUI)", "VLC media
  * player". Never one that makes another app of it (Code, Classic, Beta, Preferences, Remote, "plus plus", a number).
  */
-const SAYS_WHAT = new Set(['app', 'application', 'desktop', 'gui', 'ide', 'workplace', 'file', 'files', 'manager', 'package', 'text', 'code', 'editor', 'image', 'photo', 'picture', 'video', 'audio', 'music', 'media', 'pdf', 'document', 'viewer', 'reader', 'player', 'web', 'internet', 'browser', 'mail', 'email', 'client', 'terminal', 'emulator', 'messenger', 'software', 'suite', 'and', 'for', 'windows', 'linux', 'mac']);
+const SAYS_WHAT = new Set(['app', 'application', 'desktop', 'gui', 'ide', 'workplace', 'file', 'files', 'manager', 'package', 'text', 'code', 'editor', 'image', 'photo', 'picture', 'video', 'audio', 'music', 'media', 'pdf', 'document', 'viewer', 'reader', 'player', 'web', 'internet', 'browser', 'mail', 'email', 'client', 'terminal', 'emulator', 'messenger', 'software', 'suite', 'and', 'for', 'windows', 'linux', 'mac',
+  // Which edition of it: one app, sold or built in several.
+  'pro', 'professional', 'basic', 'free', 'community', 'personal', 'standard', 'edition', 'xe', 'qt', 'gtk']);
 /** `asked` is the whole name but for words that say what it is ("Visual Studio" is not Visual Studio Code: one lone "code" names an app). */
 function saysWhat(asked: string, name: string): boolean {
   if (asked.length < 3 || asked.split(' ').every((w) => SAYS_WHAT.has(w) || MAKERS.has(w))) return false;

@@ -52,6 +52,18 @@ describe('app names, matched loosely', () => {
     for (const [a, b] of [['Notepad', 'Notepad2'], ['Excel', 'Excalidraw'], ['Teams', 'Steam'], ['Mail', 'Maps']]) expect(nameScore(a, b), `${a} / ${b}`).toBe(0);
   });
 
+  it('knows an app by the name people say when the Start menu lists more', () => {
+    // As installed on Windows (app sweep, run 52938154283).
+    for (const [asked, listed] of [['Calibre', 'calibre 64bit - E-book management'], ['Google Earth', 'Google Earth Pro'], ['Sourcetree', 'Atlassian Sourcetree'], ['Cura', 'UltiMaker Cura 5.11.0'], ['PDFsam', 'PDFsam Basic'], ['FreeCommander', 'FreeCommander XE'], ['Transmission', 'Transmission Qt Client'], ['XMind', 'XMind 8 Update 9'], ['MuseScore', 'MuseScore Studio 4'], ['Fiddler', 'Fiddler Classic'], ['Visual Studio', 'Visual Studio Community 2026']]) {
+      expect(matchApp(asked, apps(listed, 'Notepad', `Uninstall ${asked}`, `${asked} - Help`)), asked).toMatchObject({ kind: 'one', app: { name: listed } });
+    }
+    // Another channel or another part of it is not it, and two that fit are asked about.
+    for (const [asked, listed] of [['Firefox', 'Firefox - Beta'], ['Firefox', 'Firefox Nightly'], ['Calibre', 'calibre - Preferences'], ['Chrome', 'Google Chrome Canary'], ['Visual Studio', 'Visual Studio Code']]) expect(matchApp(asked, apps(listed)), listed).toEqual({ kind: 'none' });
+    expect(matchApp('Visual Studio', apps('Visual Studio Community 2026', 'Visual Studio Professional 2022'))).toMatchObject({ kind: 'several' });
+    // The plain one is taken before its other edition.
+    expect(matchApp('Pixelmator', apps('Pixelmator Pro', 'Pixelmator'))).toMatchObject({ kind: 'one', app: { name: 'Pixelmator' } });
+  });
+
   it('knows makers, versions, short names and Windows process names', () => {
     expect(matchApp('Chrome', apps('Google Chrome', 'Safari'))).toMatchObject({ kind: 'one', app: { name: 'Google Chrome' } });
     expect(matchApp('Google Chrome', apps('chrome', 'msedge'))).toMatchObject({ kind: 'one', app: { name: 'chrome' } });
