@@ -122,11 +122,30 @@ jobs:
       - name: Check Maya's voice (Windows)
         if: runner.os == 'Windows'
         run: node test/maya-live.js
+      # "Stop", "cancel" and "wait" while a task runs and while she speaks, and the mute key, in the real app: Chromium reads
+      # its microphone from a file, since this runner's sound engine carries nothing to a real one (stop-file.js). A word
+      # that is not taken fails the job.
+      - name: Say "stop" to the Companion (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        run: node test/stop-file.js stop-live
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: companion-${{ matrix.name }}-stop-live
+          path: companion-cross/stop-live/
+          if-no-files-found: warn
       - name: Check Claude's notifications on a real desktop (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick openbox
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/cards-live.js reach-shots'
+      - name: Say "stop" to the Companion (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          sudo apt-get install -y -qq xdotool
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/stop-file.js stop-live'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -173,6 +192,10 @@ jobs:
             ort=dist/linux-unpacked/resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/linux/x64
             scripts/check-glibc.sh 2.39 "$w/whisper-cli" "$ort/onnxruntime_binding.node" "$ort"/libonnxruntime.so*
             if ls "$ort" | grep -E 'providers_(cuda|tensorrt)'; then echo "::error::onnxruntime's GPU providers are shipped though Maya runs on the CPU"; exit 1; fi
+            # The unpacked app itself starts the recognizer that hears "stop" (maya-selftest.js; her voice is not in it).
+            COMPANION_MAYA_SELFTEST="$RUNNER_TEMP/self.json" timeout 120 xvfb-run -a dist/linux-unpacked/friedliver-companion --no-sandbox || true
+            cat "$RUNNER_TEMP/self.json"
+            grep -q '"stopWords":"ready"' "$RUNNER_TEMP/self.json" || { echo "::error::the packaged app could not start the recognizer for stop"; exit 1; }
             # Maya's voice is downloaded on first use on Linux: neither package carries it.
             if find dist/linux-unpacked -name model_fp16.onnx -o -name af_heart.bin | grep .; then echo "::error::Maya's voice is in the Linux app; it is downloaded on first use"; exit 1; fi
             if dpkg-deb -c dist/*.deb | grep -E 'model_fp16\.onnx|af_heart\.bin'; then echo "::error::the .deb carries Maya's voice"; exit 1; fi
@@ -236,6 +259,8 @@ jobs:
           curl -fsSL -o "$voice/v.onnx.json" "$base/en_US-ljspeech-high.onnx.json"
           printf '%s  %s\n' 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a "$voice/v.onnx" 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 "$voice/v.onnx.json" | sha256sum -c
           printf '%s\n' 'Hey Maya, open the text editor and type hello.' | "$RUNNER_TEMP/piper/bin/python" -m piper -m "$voice/v.onnx" -c "$voice/v.onnx.json" --length-scale 1.1 --sentence-silence 0.35 -f "$RUNNER_TEMP/hey-maya.wav"
+          # Kept with what came of it: the voice says it a little differently each time, and about one in ten is hard to hear.
+          mkdir -p hey-maya && cp "$RUNNER_TEMP/hey-maya.wav" hey-maya/
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/hey-maya-linux.js "$RUNNER_TEMP/hey-maya.wav" maya_sink hey-maya'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'

@@ -293,9 +293,12 @@ public final class MayaLexicon {
     public struct Piece: Equatable {
         public let text: String
         public let phonemes: String
+        /// "Hi," before who speaks: a clear pause follows it (MayaPause).
+        public let greeting: Bool
 
-        init(text: String, phonemes: String) {
+        init(text: String, phonemes: String, greeting: Bool = false) {
             self.text = text
+            self.greeting = greeting
             // Match the FP16 clause ending in maya-g2p.js.
             if let last = phonemes.last, ",;:".contains(last) {
                 self.phonemes = String(phonemes.dropLast()) + "."
@@ -309,9 +312,10 @@ public final class MayaLexicon {
     public func chunks(_ text: String) -> [Piece] {
         var out: [Piece] = []
         let max = MayaLexicon.maxPhonemes
-        for sentence in MayaText.sentences(text) {
+        for sentence in MayaText.shortFirst(MayaText.greeted(MayaText.sentences(text))) {
             let ps = phonemize(sentence)
             if ps.isEmpty { continue }
+            if MayaText.greets(sentence) { out.append(Piece(text: sentence, phonemes: ps, greeting: true)); continue }
             var rest = Array(ps.unicodeScalars)
             if rest.count <= max { out.append(Piece(text: sentence, phonemes: ps)); continue }
             func str(_ a: ArraySlice<Unicode.Scalar>) -> String {

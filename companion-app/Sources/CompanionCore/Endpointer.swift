@@ -49,16 +49,21 @@ public struct Endpointer {
     private var sum: Double = 0 // the frame being filled: its squares
     private var count = 0
 
-    public init(pauseMs: Int = 300, endMs: Int = Endpointer.finishedEndMs, prerollMs: Int = 300, minRms: Double = 300, startFrames: Int = 3) {
+    public init(pauseMs: Int = 300, endMs: Int = Endpointer.finishedEndMs, prerollMs: Int = 300, minRms: Double = 300, startFrames: Int = 3, floor: Double? = nil) {
         self.pauseMs = pauseMs
         self.endMs = endMs
         self.prerollMs = prerollMs
         self.minRms = minRms
         self.startFrames = startFrames
-        floor = minRms / 3
+        self.floor = floor ?? minRms / 3
     }
 
     public var nowMs: Int { Endpointer.ms(samples) }
+    /// In a pause now.
+    public var isPaused: Bool { paused }
+    /// A sound that never pauses raises the room's quiet.
+    public mutating func raiseFloor(to rms: Double) { floor = max(floor, rms) }
+
     /// Where the speech last ended, in ms of audio.
     public var speechEndMs: Int { Endpointer.ms(lastSpeech) }
     /// How long it has been quiet since the speech, in ms of audio: nil before any speech, 0 while someone talks.

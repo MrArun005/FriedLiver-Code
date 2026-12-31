@@ -30,6 +30,9 @@ final class MayaSpeaker {
     private var onFinish: (() -> Void)?
     private var onFailed: (() -> Void)?
 
+    /// Each piece as it goes to the loudspeaker (its text, sound and rate), for the ears that listen for "stop" meanwhile.
+    var onPiece: (String, [Float], Int) -> Void = { _, _, _ in }
+
     private(set) var lexicon: MayaLexicon?
     private(set) var voice: [Float] = []
     private(set) var model: MayaModel?
@@ -92,6 +95,13 @@ final class MayaSpeaker {
         return g == generation
     }
 
+    /// Silent for a moment, because somebody speaks over her (`true`), and going on where she was.
+    func hold(_ on: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        guard talking else { return }
+        if on { node.pause() } else { node.play() }
+    }
+
     func stop() {
         lock.lock(); defer { lock.unlock() }
         silence()
@@ -152,30 +162,36 @@ final class MayaSpeaker {
         let g = generation
         if let recording {
             // The lock is held here. Schedule directly to avoid reacquiring it.
-            enqueue(recording, g)
+            enqueue(recording, g, text)
             _ = playback.finishedMaking()
             return true
         }
         guard let lexicon, let model else { silence(); return false }
         let cache = recent
         work.async { [weak self] in
+            var afterGreeting = false
             for piece in lexicon.chunks(text) {
                 guard let self, self.current(g) else { return }
                 let key = piece.phonemes as NSString
                 if let cached = self.recording(for: piece.text, index: index) ?? cache.object(forKey: key) {
-                    self.schedule(cached, g)
+                    self.schedule(cached, g, piece.text)
+                    afterGreeting = piece.greeting
                     continue
                 }
                 let ids = MayaTokens.ids(piece.phonemes)
-                guard let samples = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1),
-                      !samples.isEmpty, samples.allSatisfy(\.isFinite),
+                let made = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1)
+                // Cut for the pieces beside it: not kept for another answer.
+                let trims = afterGreeting
+                let samples = MayaPause.trimmed(made ?? [], greeting: piece.greeting, afterGreeting: afterGreeting)
+                afterGreeting = piece.greeting
+                guard !samples.isEmpty, samples.allSatisfy(\.isFinite),
                       let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(samples.count)) else { break }
                 buffer.frameLength = AVAudioFrameCount(samples.count)
                 samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-                if samples.count <= 4 * MayaFiles.rate && self.current(g) {
+                if !piece.greeting && !trims && samples.count <= 4 * MayaFiles.rate && self.current(g) {
                     cache.setObject(buffer, forKey: key, cost: samples.count * MemoryLayout<Float>.stride)
                 }
-                self.schedule(buffer, g)
+                self.schedule(buffer, g, piece.text)
             }
             DispatchQueue.main.async { [weak self] in self?.step(g, played: false) }
         }
@@ -184,13 +200,15 @@ final class MayaSpeaker {
 
     /// A made piece to the player, unless its reply was stopped: looked at and scheduled on one lock, so it never lands
     /// in the next reply. The player's callback takes no lock itself: node.stop() may wait for it.
-    private func schedule(_ buffer: AVAudioPCMBuffer, _ g: Int) {
+    private func schedule(_ buffer: AVAudioPCMBuffer, _ g: Int, _ text: String) {
         lock.lock(); defer { lock.unlock() }
         guard g == generation else { return }
-        enqueue(buffer, g)
+        enqueue(buffer, g, text)
     }
 
-    private func enqueue(_ buffer: AVAudioPCMBuffer, _ g: Int) {
+    /// Her sound goes to what tells her voice from the person's (HerVoice), a recording as well as a made piece.
+    private func enqueue(_ buffer: AVAudioPCMBuffer, _ g: Int, _ text: String) {
+        if let data = buffer.floatChannelData { onPiece(text, Array(UnsafeBufferPointer(start: data[0], count: Int(buffer.frameLength))), MayaFiles.rate) }
         playback.scheduled()
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.step(g, played: true) }

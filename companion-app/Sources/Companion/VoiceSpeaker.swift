@@ -20,6 +20,11 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     /// Bumped by every stop: a reply that waited for Personal Voice's permission is not said after one.
     private var turn = 0
     let maya = MayaSpeaker()
+    /// What is said, for the ears that listen for "stop" meanwhile: an answer begins, a piece of it goes out (no samples:
+    /// the Mac's voice), she is silenced.
+    var onBegin: () -> Void = {}
+    var onPiece: (String, [Float], Int) -> Void = { _, _, _ in } { didSet { maya.onPiece = onPiece } }
+    var onSilenced: () -> Void = {}
 
     override init() {
         super.init()
@@ -49,7 +54,14 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     /// Either voice is talking.
     var isSpeaking: Bool { maya.isSpeaking || synthesizer.isSpeaking }
 
+    /// Somebody speaks over her: silent for a moment, then on where she was.
+    func hold(_ on: Bool) {
+        maya.hold(on)
+        if on { synthesizer.pauseSpeaking(at: .immediate) } else { synthesizer.continueSpeaking() }
+    }
+
     func stop() {
+        onSilenced()
         turn += 1
         finishCallback = nil
         utterance = nil
@@ -71,6 +83,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         }
 
         stop()
+        onBegin()
         if choice == .maya {
             // The text as it came: her normalizer drops code blocks and reads lines itself. The Mac's voice says it when
             // nothing of hers was heard.
@@ -119,6 +132,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             }
         }
         self.utterance = utterance
+        onPiece(text, [], 0)
         synthesizer.speak(utterance)
     }
 

@@ -52,6 +52,17 @@ fs.unlinkSync(file);
   assert.strictEqual(g2p.phonemize(L, 'Hello, Maya!'), 'həlˈO, mˈIə!');
   assert.strictEqual(g2p.phonemize(L, 'the answer'), 'ði ˈænsəɹ');
   assert.strictEqual(g2p.phonemize(L, 'the tips'), 'ðə tˈɪps');
+  // "Hi, I'm Maya": the greeting is a piece of its own, with a clear pause after it; no other sentence is cut there.
+  for (const t of ["Hi, I'm Maya.", 'Hi, I am Maya.', 'Hi I’m Maya.']) assert.deepStrictEqual(g2p.chunks(L, t).map((c) => [c.text, !!c.greeting]), [['Hi,', true], [t.replace(/^Hi,? /, '').replace('’', "'"), false]], t);
+  for (const t of ['Hi, please open it.', 'Hi.', 'He said hi, I think.', 'Hidden, I am sure.']) assert.ok(!g2p.chunks(L, t).some((c) => c.greeting), t);
+  {
+    const { trimmed, RATE: HZ } = require('../src/maya.js');
+    const sound = new Float32Array(HZ * 2);
+    sound.fill(0.5, HZ * 0.5, HZ);
+    assert.strictEqual(trimmed(sound, { tail: 100 }).length, 26400);
+    assert.strictEqual(trimmed(sound, { head: 250 }).length, 42000);
+    assert.strictEqual(trimmed(new Float32Array(10), { head: 0 }).length, 10);
+  }
   // Stems: "saved" from "save", "opened" from "open"; a flap is written T, as Kokoro v1.0 reads it.
   assert.strictEqual(g2p.phonemize(L, 'saved'), 'sˈAvd');
   assert.ok(g2p.phonemize(L, 'Calculator').includes('T'), 'the flap in "calculator" is written T');
@@ -288,6 +299,8 @@ assert.deepStrictEqual(a.feedNews(chatsA, chatsB), [{ kind: 'needs-you', text: '
 assert.deepStrictEqual(a.feedNews(chatsB, chatsB), [], 'said once');
 const chatsC = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'done' }])], live);
 assert.deepStrictEqual(a.feedNews(chatsB, chatsC), [{ kind: 'done', text: 'Claude finished: Fix login' }]);
+assert.deepStrictEqual(a.feedNews(chatsB, chatsC.map((c) => ({ ...c, undone: true }))), [{ kind: 'answered', text: 'Claude answered: Fix login' }], 'something was not done: not "finished"');
+assert.deepStrictEqual([a.statusMark('done', 'done', true), a.statusMark('done', 'done')], ['· Answered', '✓ Done']);
 assert.deepStrictEqual(a.feedNews([], chatsC), [], 'a chat already done when the Companion starts is not news');
 assert.deepStrictEqual(a.feedNews([], chatsB).length, 1, 'one already waiting is');
 assert.strictEqual(a.statusMark('needs-you'), '● Needs you');
@@ -1168,6 +1181,10 @@ require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode 
 // One request is never sent twice: whisper's late words after main.js ended a request itself.
 require('./voice-twice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // Maya never hears herself: her voice is silence to every listener while she speaks.
+require('./first-time.js').catch((err) => { console.error(err); process.exitCode = 1; });
+require('./keywords.js').catch((err) => { console.error(err); process.exitCode = 1; });
+require('./behind.js').catch((err) => { console.error(err); process.exitCode = 1; });
+require('./ears.js').catch((err) => { console.error(err); process.exitCode = 1; });
 require('./her-voice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // A failure is said in plain words, never silent (a Linux run): the model download, whisper failing twice, a
 // follow-up dropped while only the orb shows.
@@ -1317,7 +1334,7 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   const at = island.place({ x: -1920, y: 0, width: 1920, height: 1040 });
   assert.deepStrictEqual(at, { x: -1920 + (1920 - island.WIDTH) / 2, y: island.TOP, width: island.WIDTH, height: island.HEIGHT }, 'top centre of the work area, a screen left of the main one too');
   const base = { voiceOk: true, wakeOn: true, muted: false, hearing: false, level: 0, speaking: false, working: false, name: 'Maya', bare: true };
-  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false, act: '' });
+  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false, act: '', sound: 'closed' });
   assert.strictEqual(island.view({ ...base, bare: false }).label, 'Say “Hey Maya”');
   const hearing = island.view({ ...base, hearing: true, speaking: true, working: true, level: 3 });
   assert.strictEqual(hearing.mode, 'hearing', 'listening to you wins over talking and working');
@@ -1329,6 +1346,12 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.deepStrictEqual([island.view({ ...base, muted: true }).mode, island.view({ ...base, muted: true }).busy], ['muted', false]);
   assert.strictEqual(island.view({ ...base, wakeOn: false }).label, 'Click to talk');
   assert.deepStrictEqual([island.view({ ...base, voiceOk: false }).mode, island.view({ ...base, voiceOk: false }).mic], ['off', 'none']);
+  // The microphone's one button, whatever else shows: open while anything of hers hears, struck through while muted.
+  for (const s of [{}, { hearing: true }, { speaking: true, ears: true }, { working: true, ears: true }, { held: true }, { wakes: true }]) {
+    assert.strictEqual(island.view({ ...base, ...s }).sound, s.hearing || s.ears || s.wakes ? 'open' : 'closed', JSON.stringify(s));
+    assert.strictEqual(island.view({ ...base, ...s, muted: true }).sound, 'muted', JSON.stringify(s));
+  }
+  assert.strictEqual(island.view({ ...base, voiceOk: false }).sound, 'none');
   // The editor's tasks: one that needs you wins over paused, paused over working; queued counts as running.
   const task = (state, over = {}) => ({ id: state, agent: 'Claude', title: `Task ${state}`, ask: '', status: 'working', state, ...over });
   const waiting = island.view({ ...base, tasks: [task('working'), task('paused'), task('waiting', { ask: 'Run npm test' })] });
@@ -1379,7 +1402,7 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
     assert.ok(!/click: openEditor\b/.test(mainSrc), "a menu click's arguments are never taken for the link");
     // After the orb's Stop her name still wakes her: the 30 s quiet is for listening again by herself only.
     assert.ok(mainSrc.includes('allowed: () => !herVoice() && !voiceNow.utterance && !notesNow.id,'), 'her name right after a Stop is a new request');
-    assert.ok(/function spokeReply\(\) \{[\s\S]{0,200}if \(Date\.now\(\) - islandStoppedAt < ISLAND_QUIET_MS\) return;/.test(mainSrc), 'she does not listen again by herself after a Stop');
+    assert.ok(/function spokeReply\(aloud = true\) \{[\s\S]{0,200}if \(Date\.now\(\) - islandStoppedAt < ISLAND_QUIET_MS\) return;/.test(mainSrc), 'she does not listen again by herself after a Stop');
   }
   // Done: shown while idle, never over a busy state.
   assert.deepStrictEqual([island.view({ ...base, ack: 'Done' }).mode, island.view({ ...base, ack: 'Done' }).label, island.view({ ...base, ack: 'Done' }).busy], ['done', 'Done', false]);
@@ -1389,6 +1412,13 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.deepStrictEqual(island.ackAfter(null, 50, { type: 'said', text: 'Done. The PDF is open.' }, 90), { text: 'Done', at: 90, shown: 0 });
   assert.strictEqual(island.ackAfter(null, 0, { type: 'said', text: 'Pilot is listening.' }, 90), null, 'an answer with nothing running: no "Done"');
   assert.deepStrictEqual(island.ackAfter(null, 0, { type: 'done' }, 90), { text: 'Done', at: 90, shown: 0 });
+  // An answer that says something was not done (the editor's `undone`), and the done after it: no "Done" of ours, no tick.
+  const { parseReply, sayReply } = require('../src/voice');
+  const couldNot = parseReply('{"v":1,"type":"said","agent":"Claude","text":"I couldn\'t set the lamp.","undone":true}');
+  const ended = parseReply('{"v":1,"type":"done","undone":true}');
+  assert.strictEqual(island.ackAfter(null, 50, couldNot, 90), null);
+  assert.strictEqual(island.ackAfter(null, 0, ended, 91), null);
+  assert.deepStrictEqual([sayReply(couldNot), sayReply(ended), sayReply({ type: 'done' })], ["I couldn't set the lamp.", '', 'Done']);
   const a = { text: 'Done', at: 90, shown: 0 };
   assert.strictEqual(island.ackAfter(a, 0, { type: 'done' }, 95), a, 'said, then done: one acknowledgement');
   for (const type of ['started', 'sent', 'stopped', 'error']) assert.strictEqual(island.ackAfter(a, 50, { type }, 95), null, type);
@@ -1433,7 +1463,8 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.ok(/async function voiceType\(text\) \{ return \(await voiceTypeHow\(text\)\) === 'sent'; \}/.test(mainJs));
   // Stop: what is held while FriedLiver starts is dropped before anything else, so it never runs after the stop.
   assert.ok(/async function islandStop\(\) \{\r?\n\s*islandStoppedAt = Date\.now\(\);\r?\n(\s*\/\/.*\r?\n)*\s*voiceLink\?\.dropHeld\(\);/.test(mainJs), 'the orb, ×, Escape twice');
-  assert.ok(/voiceLink\?\.dropHeld\(\);\r?\n\s*voiceLink\?\.send\(voice\.wire\.stop\(\)\);/.test(mainJs), 'the session shortcut');
+  assert.ok(/recent\.add\(`session: \$\{action\}`\);[\s\S]{0,300}voiceLink\?\.stopAll\(\);/.test(mainJs), 'the session shortcut');
+  assert.ok(/stopAll\(\) \{\r?\n\s*this\.dropHeld\(\);/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'voice-link.js'), 'utf8')), 'which drops what is held first');
   assert.ok(mainJs.includes('const at = island.clampTo(want, area);'), 'a drag stays on a screen');
   assert.ok(mainJs.includes("if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);"), 'Linux: cut to shape, not deaf to the mouse');
   assert.ok(mainJs.includes("ipcMain.on('island:shape', (e, rects) => {"));

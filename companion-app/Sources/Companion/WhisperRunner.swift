@@ -86,7 +86,7 @@ final class WhisperRunner: NSObject, URLSessionDownloadDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let p = Process()
             p.executableURL = bin
-            p.arguments = WhisperModel.arguments(model: self.model.path, samples: pcm.count / 2, threads: min(8, ProcessInfo.processInfo.activeProcessorCount), prompt: WhisperModel.prompt(names: names))
+            p.arguments = WhisperModel.arguments(model: self.model.path, samples: pcm.count / 2, threads: min(8, max(1, ProcessInfo.processInfo.activeProcessorCount / 2)), prompt: WhisperModel.prompt(names: names))
             p.currentDirectoryURL = FileManager.default.temporaryDirectory
             let input = Pipe(), output = Pipe()
             p.standardInput = input

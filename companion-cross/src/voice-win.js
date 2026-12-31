@@ -753,11 +753,30 @@ function dropRepeats(text, heads) {
   }
 }
 /**
+ * "Hey Maya" as whisper base.en wrote it on spoken clips ("He myr gross."): the greeting and one of these spellings, at the
+ * very start. Only in what is heard after she was woken: the wake word itself is not made any easier.
+ */
+const HEARD_AS_MAYA = /^(?:hey|he|hay|hi|ey|pay)[\s,.!?-]+(?:myr|meyer|mayer|mya|maia)(?![\p{L}\p{N}'])/iu;
+const lettersOf = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/**
+ * What was said after her name, when she was called more than once ("Hey Maya, what is …? Hey Maya, what is …?": nothing
+ * had come of the first, and both were heard as one): each of them, the same said again only once. Null when once.
+ */
+function sayings(text, names) {
+  const forms = names.flatMap((x) => wake.nameForms(x)).map((n) => escapeRe(n).replace(/\s+/g, '\\s*')).join('|');
+  if (!forms) return null;
+  const said = text.split(new RegExp(`(?:${wake.GREETINGS.join('|')})[\\s,.!?-]+(?:${forms})(?![\\p{L}\\p{N}])[\\s,.!?]*`, 'iu')).slice(1).map((x) => x.trim()).filter((x) => lettersOf(x));
+  return said.length < 2 ? null : said.filter((x, i) => !i || lettersOf(x) !== lettersOf(said[i - 1])).join(' ');
+}
+
+/**
  * What came after the wake word, when whisper heard the end of it too ("…Fox. Make the button blue." → "Make the
  * button blue."), the name said again right after it taken off too ("Maya. Maya, open Notes." → "open Notes.").
  */
 function stripWake(text, names) {
-  const t = String(text || '').trim();
+  const t = names.some((n) => wake.cleanName(n) === wake.MAYA) ? String(text || '').trim().replace(HEARD_AS_MAYA, 'Hey Maya') : String(text || '').trim();
+  const all = sayings(t, names);
+  if (all) return all;
   const m = wake.matchWakeAny(t, names);
   if (m && t.length - m.rest.length <= 40) return m.rest;
   const heads = nameHeads(names);
@@ -771,6 +790,8 @@ function stripWake(text, names) {
 const finished = (text) => /[.?!]["')\]]?$/.test(text);
 
 const RING_MS = 8000;
+/** After a request in a conversation, the microphone stays open this long for what comes at once. */
+const STAY_MS = 2000;
 const BYTES_PER_MS = 32;
 /** With COMPANION_DEBUG: what the listener did with a wake and what whisper heard (the Linux Hey Maya check prints it). */
 const debug = (...a) => { if (process.env.COMPANION_DEBUG) console.log('listener:', ...a); };
@@ -791,11 +812,17 @@ class WhisperListener {
   /**
    * names, apps, recent: for whisper's prompt (whisper.prompt), asked each time; recent is what was said lately.
    * hearing: the Hearing choice's { beam, timeoutMs } (whisper.hearingOptions), asked each time.
+   * pauseMs: the quiet after which the words so far are transcribed (a number, or asked at each start).
    * endMs: the quiet that ends a request; longEndMs: the quiet that ends one whose words stop mid-thought.
    */
-  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper, muted = () => false } = {}) {
+  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper, muted = () => false, stays = () => false } = {}) {
     // muted(): true while Maya's own voice may be in the microphone (main.js herVoice): that sound is heard as quiet.
-    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure, muted });
+    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure, muted, stays });
+    this.goesOn = null; // where the last request ended, while the microphone stays open after it
+    this.closing = null;
+    this.waking = false;
+    this.wakeWords = null;
+    this.epBase = 0; // the byte of the capture its endpointer began at
     this.endsItself = true;
     this.passing = null; // the gen whose words are being made at a pause
     this.quietCame = null; // the gen whose long quiet came while its words were being made
@@ -823,6 +850,7 @@ class WhisperListener {
         return;
       case 'wake':
         if (e.front) this.front = e.front;
+        this.wakeWords = typeof e.rest === 'string' ? { text: e.rest, sure: Number(e.restSure) || 0, untilMs: e.spokeUntilMs } : null;
         this.wakeCut = this.capturing && Number.isSafeInteger(e.micMs) ? { at: e.micMs * BYTES_PER_MS, time: Date.now() } : null;
         debug(`wake "${e.heard || ''}" micMs ${e.micMs} capturing ${this.capturing} captured ${this.capturedBytes} B, ring ${this.ringBytes} B`);
         return this.onEvent(e);
@@ -842,8 +870,22 @@ class WhisperListener {
     if (this.active) this.feed(pcm);
   }
 
+  /** Sound that was kept, all at once: only how things stand at its end counts, not every pause in it (each cost a run of whisper). */
+  catchUp(pieces) {
+    this.catching = true;
+    for (const p of pieces) this.feed(p);
+    this.catching = false;
+    const { ep } = this;
+    if (!ep || !ep.heardSpeech || this.hold) return;
+    if (ep.paused) this.pass();
+    if (this.active && this.ep === ep && ep.ended) this.quiet();
+  }
+
   feed(pcm) {
+    const heard = this.ep.heardSpeech;
     const events = this.ep.push(pcm);
+    if (!heard && this.ep.heardSpeech) this.onEvent({ kind: 'speech' });
+    if (this.catching) { for (const ev of events) if (ev.type === 'resume') this.gen++; return; }
     this.onEvent({ kind: 'level', level: this.ep.level });
     for (const ev of events) {
       if (ev.type === 'resume') this.gen++;
@@ -851,6 +893,9 @@ class WhisperListener {
       else if (ev.type === 'end' && !this.hold) this.quiet();
     }
   }
+
+  /** Speech heard just before this listening began (over Maya: main.js bargeIn): the start of the request. */
+  before(pcm) { if (this.active) this.catchUp([pcm]); }
 
   /** Whether speech was heard in this utterance: from then on it ends itself (`endsItself`). */
   get speaking() { return !!(this.active && this.ep && this.ep.heardSpeech); }
@@ -862,11 +907,13 @@ class WhisperListener {
   async pass() {
     const gen = this.gen;
     this.passing = gen;
-    const text = await this.words();
+    const text = this.known() ?? await this.words();
     if (this.passing === gen) this.passing = null;
     if (text == null || !this.active || gen !== this.gen) return;
     this.best = { gen, text };
-    this.onEvent(corrected({ kind: 'partial', text, ...this.namedMark(text) }));
+    this.onEvent(corrected({ kind: 'partial', text, ...this.wordEnd(), ...this.namedMark(text) }));
+    // Taken as "stop" (main.js controlHeard): it was cancelled there.
+    if (!this.active) return;
     const open = unfinished.isUnfinished(text);
     const wasLong = !!this.ep && this.ep.endMs === this.longEndMs;
     if (this.ep) this.ep.setEnd(open ? this.longEndMs : this.endMs);
@@ -888,13 +935,26 @@ class WhisperListener {
     this.stop();
   }
 
+  /**
+   * The words the wake word's own look heard after the name, when nothing was said since and it was sure of each: the
+   * same sound need not be transcribed again (about a second). Else null.
+   */
+  known() {
+    const w = this.wakeWords;
+    this.wakeWords = null;
+    if (!w || w.sure < 0.5 || !finished(w.text) || Math.abs(this.epBase / BYTES_PER_MS + this.ep.speechEndMs - w.untilMs) > 150) return null;
+    this.namedText = w.text;
+    debug(`the words are known from the wake word: "${w.text}"`);
+    return w.text;
+  }
+
   /** { named: true } when these words came after the name, taken off the front (stripWake): said to her by name. */
   namedMark(text) { return this.namedText != null && text === this.namedText ? { named: true } : {}; }
 
   /** whisper is working on this utterance's words now: main.js does not end it by its clock meanwhile. */
   get busy() { return this.active && this.working > 0; }
 
-  async words() {
+  async words(again = false) {
     const audio = this.ep.audio();
     if (!audio.length) { debug('words: the endpointer kept no audio'); return ''; }
     const turn = this.turn;
@@ -909,6 +969,8 @@ class WhisperListener {
     } catch (err) {
       // The request it was for is over (dropped, or the next one began): its failure does not end the next one.
       if (!this.active || turn !== this.turn) return null;
+      // Out of time on a busy computer: once more, before what was said is lost.
+      if (/timed out/.test(String(err && err.message)) && !again) return this.words(true);
       this.onFailure(err);
       this.onEvent({ kind: 'error', code: 'recognition', message: `Speech to text didn't work: ${voice.clean(err.message).slice(0, 200)}` });
       this.end();
@@ -918,17 +980,27 @@ class WhisperListener {
     }
   }
 
+  /** { wordEndAt }: when the last word ended, by the sound itself; what the times are counted from (timing.js). */
+  wordEnd() { return this.ep && this.ep.heardSpeech ? { wordEndAt: Date.now() - (this.ep.nowMs - this.ep.speechEndMs) } : {}; }
+
   done(text) {
-    this.end();
-    this.onEvent(corrected({ kind: 'final', text, ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
+    const ended = this.wordEnd();
+    // In a conversation the microphone stays open for a moment, so that what is said before she listens again is not
+    // lost (start): its beginning was cut off.
+    const from = this.ep && this.ep.heardSpeech ? this.epBase + (this.ep.speechEndMs + 200) * BYTES_PER_MS : null;
+    const stays = from != null && this.capturing && !!this.stays();
+    this.end(stays);
+    this.goesOn = stays ? { at: from, time: Date.now() } : null;
+    if (stays) { clearTimeout(this.closing); this.closing = setTimeout(() => { if (!this.active && !this.waking) this.helper.send('capture-off'); }, STAY_MS); this.closing.unref?.(); }
+    this.onEvent(corrected({ kind: 'final', text, ...ended, ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
   }
 
-  end() {
+  end(stays = false) {
     this.active = false;
     this.gen++;
     this.ep?.clear();
     this.ep = null;
-    this.helper.send('capture-off');
+    if (!stays) this.helper.send('capture-off');
   }
 
   start(watchSpace) {
@@ -946,17 +1018,27 @@ class WhisperListener {
     this.namedText = null;
     this.passing = null;
     this.quietCame = null;
-    this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs });
+    this.ep = new vad.Endpointer({ pauseMs: typeof this.pauseMs === 'function' ? this.pauseMs() : this.pauseMs, endMs: this.endMs });
     this.helper.send('wake-off');
     // The stop sent capture-off; the helper may not have said so yet. Asking again is harmless (both helpers ignore it).
     if (!this.capturing || stale) this.helper.send('capture-on');
     if (this.hold) this.helper.send('watch-space');
     this.onEvent({ kind: 'listening' });
     // Said in one breath with the wake word: from where the wake word ended.
-    const cut = this.wakeCut && Date.now() - this.wakeCut.time < 6000 ? this.wakeCut.at : null;
+    // Or going on from the last request, from where that ended.
+    const cut = this.wakeCut && Date.now() - this.wakeCut.time < 6000 ? this.wakeCut.at : this.goesOn && this.capturing && Date.now() - this.goesOn.time < STAY_MS ? this.goesOn.at : null;
+    if (!this.wakeCut) this.wakeWords = null;
     this.wakeCut = null;
+    this.goesOn = null;
+    clearTimeout(this.closing);
+    this.epBase = cut ?? this.capturedBytes;
     let fed = 0;
-    if (cut != null) for (const r of this.ring) { const from = Math.max(0, cut - r.at); if (from < r.pcm.length) { fed += r.pcm.length - from; this.feed(r.pcm.subarray(from)); } }
+    if (cut != null) {
+      const kept = [];
+      for (const r of this.ring) { const from = Math.max(0, cut - r.at); if (from < r.pcm.length) { fed += r.pcm.length - from; kept.push(r.pcm.subarray(from)); } }
+      if (kept.length && cut < this.ring[0].at) this.epBase = this.ring[0].at;
+      this.catchUp(kept);
+    }
     debug(`start: cut ${cut} B, ring from ${this.ring.length ? this.ring[0].at : '-'} to ${this.capturedBytes} B, fed ${fed} B, capturing ${this.capturing}`);
   }
 
@@ -977,9 +1059,10 @@ class WhisperListener {
     this.onEvent({ kind: 'cancelled' });
   }
 
-  wakeOn() { this.helper.wakeOn(); this.helper.send('capture-on'); }
-  wakeOff() { this.helper.wakeOff(); if (!this.active && this.capturing) this.helper.send('capture-off'); }
-  dispose() { this.active = false; this.ring = []; this.helper.dispose(); }
+  wakeOn() { this.waking = true; this.helper.wakeOn(); this.helper.send('capture-on'); }
+  /** stays: a request is about to be heard, so the microphone stays open. */
+  wakeOff(stays = false) { this.waking = false; this.helper.wakeOff(); if (!stays && !this.active && this.capturing) this.helper.send('capture-off'); }
+  dispose() { clearTimeout(this.closing); this.active = false; this.ring = []; this.helper.dispose(); }
 }
 
 /**

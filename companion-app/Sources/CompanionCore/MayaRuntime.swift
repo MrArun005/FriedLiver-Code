@@ -117,7 +117,7 @@ public enum MayaFeeds {
     }
 
     /// Threads for one run: at most 6 (maya.js: all 14 on a 14-thread laptop were slower than 6).
-    public static func threads(cores: Int) -> Int32 { Int32(max(1, min(6, cores))) }
+    public static func threads(cores: Int) -> Int32 { Int32(max(1, min(6, cores / 2))) }
 }
 
 /// Lets the model go after a quiet spell, as maya.js does (idleMs = 5 minutes): an idle Companion does not hold the

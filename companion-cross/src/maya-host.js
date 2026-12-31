@@ -82,7 +82,7 @@ class MayaHost {
         c.flush = null;
         if (this.current !== c) return;
         c.pieces++;
-        c.onPiece?.({ samples: m.samples, rate: m.rate, last: !!m.last });
+        c.onPiece?.({ samples: m.samples, rate: m.rate, text: String(m.text || ''), last: !!m.last });
       };
       if (!c.pieces && !m.last && m.leadMs > 100) {
         c.flush = emit;

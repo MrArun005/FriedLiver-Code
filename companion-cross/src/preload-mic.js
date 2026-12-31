@@ -6,6 +6,6 @@ contextBridge.exposeInMainWorld('mic', {
   onStart: (fn) => ipcRenderer.on('mic:start', (_e, id) => fn(id)),
   onStop: (fn) => ipcRenderer.on('mic:stop', () => fn()),
   started: (id) => ipcRenderer.send('mic:started', id),
-  audio: (id, samples, rate) => ipcRenderer.send('mic:audio', id, samples, rate),
+  audio: (id, samples, rate, raw) => ipcRenderer.send('mic:audio', id, samples, rate, raw),
   error: (id, message) => ipcRenderer.send('mic:error', id, String(message || '').slice(0, 300)),
 });

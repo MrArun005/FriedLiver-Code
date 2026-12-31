@@ -14,6 +14,7 @@
 // Pure (whisper and the clock are passed in): test/wake-linux.js checks it; CI's voice bench runs it with whisper.
 const vad = require('./vad');
 const wake = require('./wake');
+const { opensRequest } = require('./followUp');
 
 const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
 /** What the endpointing counts as one stretch of speech: it ends after this much quiet (longer than a request's 300 ms, so a short pause inside a sentence does not start a new one, where "Maya" would count as said first). */
@@ -120,6 +121,13 @@ function calledOn(text, rest) {
   return !!rest && /[,.!?;:]\s*$/.test(heard.slice(0, heard.length - rest.length));
 }
 
+/** How sure whisper was of the least sure word of `rest`, the words after the name; 0 when that cannot be told. */
+function leastSure(words, rest) {
+  const n = (String(rest || '').match(WORD) || []).length;
+  const last = Array.isArray(words) && n && words.length >= n ? words.slice(-n).map((w) => w.p) : [];
+  return last.length && last.every((p) => typeof p === 'number' && Number.isFinite(p)) ? Math.min(...last) : 0;
+}
+
 /**
  * The name alone, run on into a word that tells about her or goes on a list, is not said to her: "Maya and ruins" (what
  * whisper made of "Mayan ruins", as sure as 0.9), "Maya is away", "Maya said so". After a mark ("Maya, is it raining?")
@@ -133,12 +141,25 @@ function aboutHer(text, m) {
 }
 
 /**
+ * "Hey, my order arrived" is "Hey Maya order arrived." to a whisper that was told to expect "Hey Maya" (32 of 192 spoken
+ * sentences without her name woke her). Heard once more without being told, it writes what was said: "Hey, my order
+ * arrived.", "Hey, may I ask …", "Hey, Mia, …"; and "Hey Meyer", "Pay mire" for her name (docs/VOICE.md). So a name with
+ * more words after it that do not begin as a request does is heard a second time, and these are not her name.
+ */
+function anotherWord(plain) {
+  const w = (String(plain || '').match(WORD) || []).map(fold);
+  return /^(?:my|may|mia)$/.test(w[wake.GREETINGS.includes(w[0]) ? 1 : 0] || '') || w[0] === 'himia';
+}
+
+/**
  * Listens for the name in the microphone's sound. push(pcm, at) with each piece as it comes (16 kHz mono 16-bit, `at`
  * its byte offset since the microphone opened); start() / stop(). transcribe(pcm, promptText) resolves whisper's
  * { text, words } (whisper.transcribe with full); prompt(names) is what whisper is told came before (wakePrompt).
  * allowed(): false while she must not wake (Maya speaking, the
  * quiet after a stop). onWake(event) gets { kind: 'wake', heard, confidence, micMs, endMs }; onFailure(err) a
- * whisper that failed. `stats` counts what happened to each stretch, for the tests and the bench.
+ * whisper that failed. When the whole stretch was heard with words after the name, the event has them too: `rest`,
+ * `restSure` (leastSure) and `spokeUntilMs` (where the speech ended), so the request need not be transcribed again.
+ * `stats` counts what happened to each stretch, for the tests and the bench.
  */
 class WakeSpotter {
   constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300, prompt = wakePrompt, promptAgain = wakePromptAgain } = {}) {
@@ -210,6 +231,7 @@ class WakeSpotter {
     const startBytes = this.base + ep.samples * 2 - ep.keptBytes;
     const pcm = Buffer.from(all.subarray(0, Math.min(all.length, this.maxMs * BYTES_PER_MS)));
     const endBytes = startBytes + pcm.length;
+    const spokeUntilMs = Math.round(this.base / BYTES_PER_MS + ep.speechEndMs);
     const gen = this.gen;
     const names = this.names();
     this.busy = true;
@@ -224,24 +246,29 @@ class WakeSpotter {
         this.stats.again++;
         return this.transcribe(pcm, this.promptAgain(names));
       })
-      .then((r) => {
+      .then(async (r) => {
         if (gen !== this.gen || !this.on) return;
         const said = String((r && r.text) || '').trim();
         const mended = mendGreeting(r || {}, names);
         const text = mended ? mended.text : said;
         const m = wake.matchWakeAny(text, names, !!this.bare());
         if (!m || aboutHer(text, m)) { this.stats.notWake++; return; }
+        if (m.name === wake.MAYA && m.rest && !opensRequest(m.rest)) {
+          const plain = await this.transcribe(pcm, '');
+          if (gen !== this.gen || !this.on) return;
+          if (anotherWord(plain && plain.text)) { this.stats.notWake++; return; }
+        }
         if (!this.allowed()) { this.stats.held++; return; }
         // Words after the name: the request is heard from the start of the stretch (the name is taken off its front);
         // the name alone: from where it ended, so the quiet after it is not taken for the end of a request.
         const cut = Math.floor((m.rest ? startBytes : endBytes) / BYTES_PER_MS);
         this.lastWake = this.now();
         this.stats.wakes++;
-        this.onWake({ kind: 'wake', heard: text, confidence: mended ? wakeConfidence(mended.words, mended.after, m.rest, names) : wakeConfidence(r.words, text, m.rest, names), called: calledOn(text, m.rest), micMs: cut, endMs: cut });
+        this.onWake({ kind: 'wake', heard: text, confidence: mended ? wakeConfidence(mended.words, mended.after, m.rest, names) : wakeConfidence(r.words, text, m.rest, names), called: calledOn(text, m.rest), micMs: cut, endMs: cut, ...(!long && m.rest ? { rest: m.rest, restSure: leastSure(r.words, m.rest), spokeUntilMs } : {}) });
       })
       .catch((err) => { if (gen === this.gen) { this.stats.failed++; this.onFailure(err); } })
       .finally(() => { pcm.fill(0); this.busy = false; });
   }
 }
 
-module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakePromptAgain, calledOn, wakeConfidence, aboutHer, WakeSpotter };
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakePromptAgain, calledOn, wakeConfidence, leastSure, aboutHer, anotherWord, WakeSpotter };

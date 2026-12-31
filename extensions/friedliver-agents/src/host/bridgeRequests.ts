@@ -25,6 +25,8 @@ import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from '.
 import { askedFor, asksOnFullAuto, saidNotToDelete, FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
 import { heldBack, type Going } from '../shared/sendHold';
 import { wentHow } from '../shared/savedJobs';
+import type { Journal, MayHave } from './journal';
+import { endedStep, LOOKS } from './stepLog';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -60,6 +62,14 @@ export const MAX_WAITING_PER_CHAT = 3;
 /** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
 export const CUT_OFF_WORDS =
   'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
+/** A step that cannot be taken back, allowed before the person said "wait": it is asked about again. */
+export const HELD_SINCE = 'The person asked you to wait after this was allowed, so that no longer counts. Nothing was done. Read the window again, then ask again.';
+/** With a plan's answer, when the person's "wait" ended it early. */
+/** On the card of a step that may have been done just before a crash (journal.ts). */
+const mayHaveWords = (m: MayHave): string => `This may already be done: at ${new Date(m.at).toTimeString().slice(0, 5)}, just before FriedLiver stopped unexpectedly, “${clean(m.what, 80)}” had begun. Look there first.`;
+/** The hold was for a voice or a noise that asked for nothing, and is over by now. */
+const HEARD_PLAN = '\n\nThe work was held for a moment because a voice was heard, which is why the rest was not done; nobody sent a new request. Read the window again and do the rest.';
+const HELD_PLAN = '\n\nThe person asked you to wait, which is why the rest was not done; it is not a new request. Your next step waits until they say to go on. Then read the window again and do the rest.';
 /** How long an agent waits on another one that waits on the person, before it hears so and goes on: they may be about to answer. */
 export const BLOCKED_AFTER_MS = 10_000;
 const BLOCKED_LOOK_MS = 500;
@@ -122,6 +132,17 @@ export interface ToolHost {
   permissions?: Pick<Permissions, 'site' | 'tool' | 'add'> & Partial<Pick<Permissions, 'system'>>;
   /** The system_* tools (system.ts, with the user's settings); absent when this editor has none. */
   system?: SystemHost;
+  /** The person said "wait": resolves once they said to go on (rejects when `signal` aborts first); undefined when nothing is held. */
+  held?(signal: AbortSignal, chatId: string): Promise<void> | undefined;
+  holding?(): boolean;
+  /** Whether the person asked for it: not while it is only being heard whether they did. Absent: always. */
+  askedToWait?(): boolean;
+  /** Ends that wait, as "go on" does: the person clicked Allow on a card after they had said "wait". */
+  goOn?(): void;
+  /** What is written down before a step begins, and what may have been done just before a crash (journal.ts). */
+  journal?: Pick<Journal, 'begin' | 'mayHave' | 'settled'>;
+  /** How many waits there were so far. */
+  holds?(): number;
   /** Whether the person sent this busy chat a message that waits (it would go when the turn ends): a redirect. */
   redirectWaiting?(chatId: string): boolean;
   /** Takes those messages out of the queue, into the transcript as the person's, and returns their words. */
@@ -386,6 +407,21 @@ export class BridgeRequests {
   }
   /** Steps that were begun: weighed, allowed, and handed to the app. */
   private readonly begun = new WeakSet<BridgeCall>();
+  /** How many steps act at this moment, by chat. */
+  private readonly actingNow = new Map<string, number>();
+  acting(chatId: string): boolean {
+    return this.actingNow.has(chatId);
+  }
+  private async acts<T>(chatId: string, run: () => Promise<T>): Promise<T> {
+    this.actingNow.set(chatId, (this.actingNow.get(chatId) ?? 0) + 1);
+    try {
+      return await run();
+    } finally {
+      const left = this.actingNow.get(chatId)! - 1;
+      if (left) this.actingNow.set(chatId, left);
+      else this.actingNow.delete(chatId);
+    }
+  }
   /** Whether a step that failed had been handed to the app: a part of it may have been done then. */
   hasBegun(call: BridgeCall): boolean {
     return this.begun.has(call);
@@ -596,7 +632,12 @@ export class BridgeRequests {
     const found: FullAutoKind | undefined = byRule ? (web?.kind ?? (call.tool === 'browser_open' && !onThisComputer(call.url) ? urlKind(call.url, does || openRisk(call.url, 'unknown') !== 'none') : 'none')) : undefined;
     const kind = found && (askedFor(this.latestWords(caller), found, text) ? 'none' : asksOnFullAuto(found));
     if (kind !== undefined && call.tool === 'browser_click' && web && (web.expect.risk === 'send' || SENDS_WORD.test(web.expect.label) || GIVES_WORD.test(web.expect.label)) && heldBack(this.allWords(caller), { what: goingOf(web.expect.label), words: web.text, receivers: receiversIn(web.expect.holds ?? []) })) throw new Error(ONLY_PREPARE);
-    const always = kind !== undefined ? kind !== 'none' : !!web?.always || does;
+    const forGood = !!web?.final || !!web?.money || does;
+    const place = `web:${web ? web.expect.origin ?? '' : call.tool === 'browser_open' ? siteOrigin(call.url) ?? '' : ''}`;
+    const before = forGood ? this.host.journal?.mayHave(place) : undefined;
+    // On Full auto it is no card more (the owner: only payments ask): it is not done this once, and the agent looks first.
+    if (before && kind === 'none') this.lookFirst(place, before);
+    const always = kind !== undefined ? kind !== 'none' : !!web?.always || does || !!before;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
     const careful = kind !== undefined ? always : !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
@@ -606,7 +647,7 @@ export class BridgeRequests {
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
     const auto = allowed || !!remembered;
     if (!auto) this.room(caller.id);
-    const why = kind !== undefined ? (kind === 'none' ? undefined : FULL_AUTO_WORDS[kind]) : (guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined));
+    const why = kind !== undefined ? (kind === 'none' ? undefined : (kind === 'money' && before && mayHaveWords(before)) || FULL_AUTO_WORDS[kind]) : ((before && mayHaveWords(before)) ?? guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined));
     const item: BridgeItem = {
       kind: 'bridge',
       requestId: this.host.id('bridge'),
@@ -622,19 +663,27 @@ export class BridgeRequests {
       ...(web?.money && web.moneyLine ? { moneyLine: web.moneyLine } : {}),
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
-    settled(await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
+    const answer = await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful);
+    if (before && answer !== 'timeout') this.host.journal?.settled(place);
+    settled(answer);
+    if (!auto) this.clickedOn();
+    const holds = this.host.holds?.();
     // Either can change while the user decides.
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
     if (web && (!auto || kind === 'none')) web.expect.approved = true;
-    if (web) await this.sameWeb(call, web);
+    // Said "wait" since it was asked about: it waits like a step in an app, and is then looked at again.
+    await this.whenUnheld(caller.id, always || careful, holds, signal, async () => web && this.sameWeb(call, web));
+    const wrote = this.host.journal?.begin({ chatId: caller.id, what: `${call.tool === 'browser_open' ? 'Open' : call.tool === 'browser_type' ? 'Type into' : 'Click'} ${clean(call.tool === 'browser_type' ? call.selector : text, 160)}`, target: place, final: forGood });
     this.begun.add(call);
     let out = '';
     try {
-      out = await this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+      out = await this.acts(caller.id, () => this.host.browser!(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect));
+      wrote?.('done');
     } catch (err) {
       out = err instanceof Error ? `Not done: ${err.message}` : 'Not done:';
+      wrote?.(/Nothing was done/.test(String(err)) ? undefined : 'cut');
       throw err;
     } finally {
       const grants = !!web && call.tool === 'browser_click' && web.expect.risk === 'caution' && stepKinds({ risk: 'caution', text: web.text, values: [], context: [] }).includes('permission');
@@ -657,6 +706,12 @@ export class BridgeRequests {
       if (!/[\w.-]/.test(said[i - 1] ?? '') && !/^([\w-]|[.:][\w])/.test(said.slice(i + host.length))) return true;
     }
     return false;
+  }
+
+  /** Not done this once: the agent is told that it may be done already, and to look; asked for again after that, it goes. */
+  private lookFirst(place: string, before: MayHave): never {
+    this.host.journal?.settled(place);
+    throw new Error(`Not done: ${mayHaveWords(before)} If it was not done, ask for this step again.`);
   }
 
   private opensToDo(call: BrowserCall): boolean {
@@ -843,7 +898,8 @@ export class BridgeRequests {
         if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
       }
       if (web && always) web.expect.approved = true;
-      if (web) await this.sameWeb(call, web);
+      const holds = this.host.holds?.();
+      await this.whenUnheld(id, always || careful, holds, signal, async () => web && this.sameWeb(call, web));
       if (!autoApprove && call.tool !== 'browser_open') {
         // The OK was for this origin: if the page moved on meanwhile, nothing happens. browser.ts checks again just before it acts.
         const now = (await this.host.browserPage?.().catch(() => undefined))?.origin;
@@ -1078,7 +1134,12 @@ export class BridgeRequests {
     // Said not to be sent: on Full auto no card would ask, so it is not done.
     if (kind !== undefined && prepared.risk === 'send' && isBooking(prepared.asks?.name || prepared.on?.name || '') && saidNotToBook(this.allWords(caller))) throw new Error(ONLY_PREPARE);
     if (kind !== undefined && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
+    // It may have been done already, just before FriedLiver crashed: the person decides on its card; on Full auto, where only
+    // a payment has one, it is not done this once and the agent looks first.
+    const before = cannotUndo(prepared.risk, prepared.text) ? this.host.journal?.mayHave(prepared.target) : undefined;
+    if (before && kind === 'none') this.lookFirst(prepared.target, before);
     const unasked = kind !== undefined ? undefined :
+      (before && mayHaveWords(before)) ??
       held ??
       (isUiTool(call.tool) && prepared.facts
         ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller, settings.instructions), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
@@ -1128,7 +1189,7 @@ export class BridgeRequests {
     Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (kind !== undefined && auto ? 'full-auto' : doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
-    const kindWords = kind !== undefined && kind !== 'none' ? (kind === 'money' ? (prepared.why ?? RISK_WORDS.money) : FULL_AUTO_WORDS[kind]) : undefined;
+    const kindWords = kind !== undefined && kind !== 'none' ? (kind === 'money' ? ((before && mayHaveWords(before)) ?? prepared.why ?? RISK_WORDS.money) : FULL_AUTO_WORDS[kind]) : undefined;
     const why = budgetPause
       ? budgetPause.text
       : halted
@@ -1169,6 +1230,7 @@ export class BridgeRequests {
       // That very card, and no other reason on it.
       if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
+      if (before && answer !== 'timeout') this.host.journal?.settled(prepared.target);
       settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
       if (spend) sys.spent?.add({ at: Date.now(), ...spend });
@@ -1188,14 +1250,18 @@ export class BridgeRequests {
       settled(answer);
     }
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
+    if (!auto) this.clickedOn();
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
+    // Said "wait" while it was asked about: it waits, and is looked at again afterwards as after any wait.
+    const holds = this.host.holds?.();
+    const heldNow = await this.heldUp(id, prepared, holds, signal);
     // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
     if (kind !== undefined && auto && !this.onFullAuto(caller!)) throw new Error('This chat is no longer on Full auto. Ask again.');
     prepared.authorize?.(wanted ? 'asked' : kind === 'none' ? 'full-auto' : auto ? 'standing' : 'person');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
     if (caller?.busy && settings.whileIWork === 'pause' && ((isUiTool(call.tool) && call.tool !== 'system_ui_read') || call.tool === 'system_open')) sys.inFront?.();
-    let idled = false;
+    let idled = heldNow;
     if (idleFirst && sys.idle) {
       const chatId = caller?.id ?? id;
       this.host.screenWait?.(chatId, HANDS_FREE_IDLE_WORDS);
@@ -1227,7 +1293,7 @@ export class BridgeRequests {
           signal,
           (held, letGo) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
+            return this.systemRun(id, caller, call, held, settings, mode, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow, holds);
           },
           (holder) => {
             waited = true;
@@ -1238,11 +1304,51 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
+    return this.systemRun(id, caller, call, signal, settings, mode, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow, holds);
+  }
+
+  /**
+   * Waits while the person holds the work ("wait"); true when it did. What cannot be taken back does not go on from
+   * there: its yes was given before the wait, and whoever says "go on" does not say it again.
+   */
+  private async heldUp(id: string, prepared: Prepared, holds: number | undefined, signal: AbortSignal): Promise<boolean> {
+    return this.waitedOut(id, cannotUndo(prepared.risk, prepared.text) || /^(money|caution|send|secrets)$/.test(prepared.risk ?? ''), holds, signal);
+  }
+
+  /**
+   * The wait itself, for any step. `asksAgain`: its yes was given before the wait and does not outlive it, nor one that
+   * came and went since then (`holds`: how many there were when it was given). A hold nobody asked for (a noise, until it
+   * was known to be one) is waited out too, but takes no yes away.
+   */
+  private async waitedOut(id: string, asksAgain: boolean, holds: number | undefined, signal: AbortSignal): Promise<boolean> {
+    const held = this.host.held?.(signal, id);
+    const asked = !!held && (this.host.askedToWait?.() ?? true);
+    if (held) await held;
+    const since = holds !== this.host.holds?.();
+    if ((asked || since) && asksAgain) throw new Error(HELD_SINCE);
+    return !!held || since;
+  }
+
+  /**
+   * The person's click on Allow came after their "wait": it is their latest word, for this very step, so the wait is over.
+   * Else the step waited for a "go on" they had no reason to say, and was then refused as allowed before it.
+   */
+  private clickedOn(): void {
+    if (this.host.holding?.() && this.host.askedToWait?.()) this.host.goOn?.();
+  }
+
+  /** Waits the "wait" out, then looks; when the person said it during that look, all of it once more. */
+  private async whenUnheld(id: string, asksAgain: boolean, holds: number | undefined, signal: AbortSignal, look: () => Promise<unknown>): Promise<void> {
+    for (;;) {
+      await this.waitedOut(id, asksAgain, holds, signal);
+      const looked = this.host.holds?.();
+      await look();
+      if (!this.host.holding?.() && looked === this.host.holds?.()) return;
+    }
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false, holds?: number): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     const meterKey = caller?.id ?? id;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
@@ -1255,14 +1361,23 @@ export class BridgeRequests {
     // about again, and when the app answers exactly as it did for the card, with FriedLiver's own notes on the window
     // unchanged, the card's own Prepared is acted on; when that cannot be told, it is prepared again in full.
     markTool(call, 'recheck');
-    const now = unseen && !isUiTool(call.tool) ? prepared : ((await prepared.again?.()) ?? (await sys.prepare(call, this.heard.get(call))));
-    // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
-    // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
-    // checks it again once its app is in front (RunHooks.approved).
-    const loose = waited || (answered && !!now.unfocused);
-    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
-    if (now.target !== prepared.target || !same || now.risk !== prepared.risk || now.kind !== prepared.kind) throw new StepChanged(!!caller && !answered && same && now.risk === prepared.risk && now.kind === prepared.kind);
-    if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
+    let now: Prepared;
+    let loose: boolean;
+    for (;;) {
+      // Said "wait" since (while it waited for the screen, or for the person to be idle).
+      if (await this.heldUp(id, prepared, holds, signal)) [waited, unseen] = [true, false];
+      const looked = this.host.holds?.();
+      now = unseen && !isUiTool(call.tool) ? prepared : ((await prepared.again?.()) ?? (await sys.prepare(call, this.heard.get(call))));
+      // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
+      // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
+      // checks it again once its app is in front (RunHooks.approved).
+      loose = waited || (answered && !!now.unfocused);
+      const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
+      if (now.target !== prepared.target || !same || now.risk !== prepared.risk || now.kind !== prepared.kind) throw new StepChanged(!!caller && !answered && same && now.risk === prepared.risk && now.kind === prepared.kind);
+      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
+      // Said "wait" during this very look: not begun, and looked at once more afterwards.
+      if (!this.host.holding?.() && looked === this.host.holds?.()) break;
+    }
     // An app being opened is read as its own reads would be: in the person's mode for apps.
     const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
@@ -1277,14 +1392,22 @@ export class BridgeRequests {
     const nodes = [...(was?.texts?.() ?? [])];
     this.begun.add(call);
     const more = () => (this.asked.get(id) ?? 1) > 1;
+    let cut = false;
+    const journaled = LOOKS.test(call.tool) ? undefined : this.host.journal?.begin({ chatId: meterKey, what: now.summary, target: now.target, final: cannotUndo(now.risk, now.text) });
+    const ended = (e: { ok: boolean; result?: string; error?: string }) => journaled?.(endedStep({ at: 0, chatId: meterKey, call, summary: now.summary, ...e })?.ended);
     try {
       markTool(call, 'execute');
-      text = covered ? await now.thenRead!.run(signal, screenFree, verifiedReads.get(call), more) : await now.run(signal, { redirected, more, ...approved });
+      text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree, verifiedReads.get(call), more) : now.run(signal, { redirected: () => redirected() || (!!this.host.holding?.() && (cut = true)), more, ...approved })));
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
-      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
+      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) {
+        ended({ ok: false, error: CUT_OFF_WORDS });
+        throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
+      }
+      ended({ ok: false, error: err instanceof Error ? err.message : String(err) });
       throw err;
     }
+    ended({ ok: true, result: text });
     // A document whose whole text was replaced, and that is then saved: no card for it, but the person is told.
     if (now.kind !== undefined && caller && isUiTool(call.tool)) {
       const at = `${caller.id} ${now.target}`;
@@ -1302,7 +1425,7 @@ export class BridgeRequests {
       const end = text.indexOf('\n\n');
       const words = this.redirect(caller!.id);
       text = end < 0 ? text + words : `${text.slice(0, end)}${words}\n\n(So far FriedLiver and the person. From here on it is what the app shows.)${text.slice(end)}`;
-    }
+    } else if (call.tool === 'system_ui_plan' && (cut || !!this.host.holding?.())) text += (this.host.holding?.() ? (this.host.askedToWait?.() ?? true) : holds !== this.host.holds?.()) ? HELD_PLAN : HEARD_PLAN;
     sys.done(now.summary);
     if (isUiTool(call.tool)) {
       this.meter.step(meterKey, Date.now());

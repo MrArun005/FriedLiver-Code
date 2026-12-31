@@ -50,32 +50,49 @@ export type VoiceIn =
   | { type: 'hello'; token: string; client: string }
   /**
    * `to` (optional): the named agent the Companion's wake word heard ("Hey Pilot"), when it was not its own name.
+   * `ago` (optional, on a final): ms since the last word ended, so that quiet is not waited for a second time.
    * `front` (optional): the app in front when the person spoke (a process name on Windows), for instant commands.
    */
-  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string; front?: string }
+  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string; front?: string; ago?: number }
+  /** The person began to speak in this utterance; its words come later. A request waiting for its rest waits for them. */
+  | { type: 'speaking'; utterance: string }
   | { type: 'cancel'; utterance: string }
   /** `id` (optional): the Companion waits for `got` with it before it counts the words as sent. */
   | { type: 'typed'; text: string; id?: string; assistant?: { front?: string }; project?: { action: ProjectAction; target: string } }
   /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
   | { type: 'stop' }
+  /** "Wait": no new step begins until `go` (or a stop, or a new request). Neither starts, answers or allows anything. */
+  | { type: 'hold'; quiet?: boolean }
+  | { type: 'go'; quiet?: boolean }
   /** `partial`: the notes so far, while it still listens. */
   | { type: 'notes'; id: string; partial: boolean; started: number; ended: number; segments: NotesSegment[] };
 
 export type VoiceOut =
-  /** `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). */
-  | { type: 'ready'; workspace: string; acks?: boolean }
+  /** `holds`: this editor knows `hold` and `go`. `acks`: this editor answers `got` for each typed line with an id (an older editor leaves it out, and never does). `recovered`: the one before it crashed at work, and what was done is said next. */
+  | { type: 'ready'; workspace: string; acks?: boolean; holds?: boolean; held?: boolean; working?: boolean; recovered?: boolean }
   /** The typed line with this id reached the editor's voice handling: the Companion may clear its draft. */
   | { type: 'got'; id: string }
   /** A new request began with these words. */
   | { type: 'started'; agent: string; text: string }
   /** Words went to the running request (`turn`: into it now; `queue`: right after it) or as the chat's next turn (`next`). */
   | { type: 'sent'; text: string; into: 'turn' | 'queue' | 'next' }
-  | { type: 'stopped' }
+  /** `working` (here and on `error`): other work voice started goes on. `telling`: what was already done follows as `said`, so the Companion need not say "Stopped" first. */
+  | { type: 'stopped'; telling?: boolean; working?: boolean }
+  /** The first step in an app of a request voice gave was done: how long that took is measured there (timing.js). */
+  | { type: 'acted' }
+  /**
+   * Work waits for the person's "go on" (`on`; `running`: one step had begun and still ends), or goes on. Not `on`:
+   * `nothing` was running, or what was held is `over`. `quiet`: the answer to a quiet one, which is not told aloud.
+   */
+  | { type: 'held'; on: boolean; running?: boolean; nothing?: boolean; over?: boolean; quiet?: boolean }
   /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */
-  | { type: 'done' }
-  /** An answer in words, not a request: a named agent's "how's it going", or who just stopped. */
-  | { type: 'said'; agent: string; text: string }
-  | { type: 'error'; message: string }
+  | { type: 'done'; undone?: boolean }
+  /**
+   * An answer in words, not a request: a named agent's "how's it going", or who just stopped. `undone` (here and on the `done`
+   * after it): the answer says that something was not done, or asks: the Companion shows no "Done" of its own for it.
+   */
+  | { type: 'said'; agent: string; text: string; undone?: boolean }
+  | { type: 'error'; message: string; working?: boolean }
   /** An agent is making the notes. */
   | { type: 'notes-working'; id: string; agent: string }
   /** The notes, in Markdown. */
@@ -140,9 +157,15 @@ export function doneLine(reply: string): string {
   const all = flat.split(/(?<=[.!?。！？।]["”’)]?)\s+|(?<=[。！？])/).map((s) => s.trim()).filter(Boolean);
   const said = all.filter((s) => !NOD.test(s));
   const [first] = said.length ? said : all;
+  if (/^done\W*$/i.test(first)) return 'Done.';
   if (NOT_DONE.test(first)) return cutAt(first, 160);
   const but = said.slice(1, 4).find((s) => NOT_DONE.test(s) && !OFFER.test(s));
   return but ? `${cutAt(first, 160)} ${cutAt(but, 160)}` : `Done. ${cutAt(first, 160)}`;
+}
+
+/** Whether an answer says that something was not done, or asks the person: nothing says "Done" for it, in words or as a mark. */
+export function leftUndone(reply: string): boolean {
+  return !!askLine(reply) || !doneLine(reply).startsWith('Done.');
 }
 
 /** One line from the Companion, checked: anything else is null and ignored. */
@@ -171,9 +194,11 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
         text: cleanSpoken(o.text),
         ...(typeof o.to === 'string' && /^[\p{L}\p{N}' -]{1,30}$/u.test(o.to) ? { to: o.to } : {}),
         ...(typeof o.front === 'string' && /^[\p{L}\p{N}._ -]{1,60}$/u.test(o.front) ? { front: o.front } : {}),
+        ...(o.type === 'final' && Number.isSafeInteger(o.ago) && (o.ago as number) >= 0 ? { ago: o.ago as number } : {}),
       };
     case 'cancel':
-      return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
+    case 'speaking':
+      return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: o.type, utterance: o.utterance } : null;
     case 'assistant': {
       if (typeof o.text !== 'string' || !cleanSpoken(o.text)) return null;
       const front = typeof o.front === 'string' && /^[\p{L}\p{N}._ -]{1,60}$/u.test(o.front) ? o.front : undefined;
@@ -191,7 +216,10 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
       // A bad id is left out: the words still go, and the Companion then hears no `got` for them.
       return { type: 'typed', text: cleanSpoken(o.text), ...(typeof o.id === 'string' && ID.test(o.id) ? { id: o.id } : {}) };
     case 'stop':
-      return { type: 'stop' };
+      return { type: o.type };
+    case 'hold':
+    case 'go':
+      return { type: o.type, ...(o.quiet === true ? { quiet: true } : {}) };
     case 'notes': {
       if (typeof o.id !== 'string' || !ID.test(o.id) || typeof o.partial !== 'boolean' || !Array.isArray(o.segments) || o.segments.length > MAX_NOTES_SEGMENTS) return null;
       const time = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) && t >= 0 ? Math.round(t) : 0);
@@ -253,6 +281,13 @@ const STOPS = new Set([
   'cancel this',
   'cancel everything',
   'never mind',
+  'enough',
+  "that's enough",
+  'thats enough',
+  'that is enough',
+  'quit',
+  'quit it',
+  'quit that',
   'nevermind',
 ]);
 
@@ -317,6 +352,12 @@ export function isSpokenYes(text: string): boolean {
 export function waitingLine(ask: string): string {
   const what = cleanSpoken(ask).replace(/[.!?]+$/, '');
   return `It needs your click in FriedLiver: ${what.length > 120 ? `${what.slice(0, 119)}…` : what}. Click Allow there; a spoken yes can't allow it.`;
+}
+
+/** What is said when a card opens under Maya, FriedLiver having no window. */
+export function besideLine(title: string): string {
+  const what = cleanSpoken(title).replace(/[.!?]+$/, '');
+  return `It needs your click: ${what.length > 120 ? `${what.slice(0, 119)}…` : what}. The card is under me.`;
 }
 
 /**
@@ -405,6 +446,14 @@ export interface VoiceTiming {
 export const DEFAULT_VOICE_TIMING: VoiceTiming = { stopStableMs: 500, minWords: 2, unfinishedMs: 2500, continueMs: 1500 };
 /** However the next utterance goes on, a held request goes after this long (its words then go as a follow-up). */
 export const HOLD_MAX_MS = 15_000;
+/**
+ * With a Companion that says how long ago the last word was (`ago`), a finished request goes once this much quiet has
+ * passed in all. The Companion itself has heard about 0.9 s of it by then (its pause, and whisper's time), and says at
+ * once when the person speaks on (`speaking`), so the 1.5 s of continueMs after that is not needed on top.
+ */
+export const QUIET_MS = 1200;
+/** The person speaks on: this long for their words to be known. */
+export const SPEAKING_MS = 4000;
 
 /** `utterance`: the press of the mic it came from (none for typed words); `to`: the named agent its wake word heard. */
 /** A stop's `before`: the unsent words dropped with it ("Hey Pilot, stop" → "Hey Pilot"), so a named agent's stop is that agent's. */
@@ -575,6 +624,8 @@ interface Held {
   at: number;
   /** When it goes alone if nothing goes on with it. */
   until: number;
+  /** The utterance the person began to speak in while it waited, its words not known yet. */
+  hearing?: string;
   /** The next utterance, once its words were taken as going on from this: joined with it at its end. */
   next?: string;
 }
@@ -634,10 +685,18 @@ export class VoiceSession {
   /** As `take`, each action tagged with its utterance and the named agent its wake word heard (named agents). */
   takeFor(message: VoiceIn, now: number): VoiceAction[] {
     this.tookWords = false;
-    if (message.type === 'hello' || message.type === 'notes') return [];
+    if (message.type === 'hello' || message.type === 'notes' || message.type === 'hold' || message.type === 'go') return [];
     if (message.type === 'stop') {
       this.held = undefined;
       return [{ kind: 'stop' }];
+    }
+    if (message.type === 'speaking') {
+      const h = this.held;
+      if (h && !h.next && h.action.utterance !== message.utterance) {
+        h.hearing = message.utterance;
+        h.until = Math.min(Math.max(h.until, now + SPEAKING_MS), h.at + HOLD_MAX_MS);
+      }
+      return [];
     }
     if (message.type === 'typed') {
       if (!message.text || isNoise(message.text) || notesCommand(message.text) || endsTalk(message.text)) return [];
@@ -655,7 +714,8 @@ export class VoiceSession {
       u = undefined;
     }
     if (!u) {
-      if (message.type === 'cancel') return [];
+      // Words begun and dropped (room talk): what waited for them goes.
+      if (message.type === 'cancel') return this.held?.hearing === message.utterance ? this.release() : [];
       u = new Utterance(this.timing, this.early);
       this.utterances.set(message.utterance, u);
       // Only the last few are kept: a late line for an old one starts nothing.
@@ -665,7 +725,7 @@ export class VoiceSession {
       u.cancel();
       this.pendingWords = '';
       // The words that were going on with a held request were dropped: it goes as it is.
-      return this.held?.next === message.utterance ? this.release() : [];
+      return this.held && (this.held.next === message.utterance || this.held.hearing === message.utterance) ? this.release() : [];
     }
     if (message.to) this.to.set(message.utterance, message.to);
     const out = message.type === 'partial' ? u.partial(message.seq, message.text, now) : u.final(message.seq, message.text, now);
@@ -708,7 +768,7 @@ export class VoiceSession {
       if (message.type === 'final' && u.ended) {
         // Its comma at the end was trimmed off the request (send): as said, it stopped mid-sentence (isUnfinished).
         const unfinished = isUnfinished(send.text) || /,["'”’)\]]*$/.test(message.text.trim());
-        const ms = unfinished ? this.timing.unfinishedMs : this.timing.continueMs;
+        const ms = unfinished ? this.timing.unfinishedMs : message.ago === undefined ? this.timing.continueMs : Math.max(0, Math.min(this.timing.continueMs, QUIET_MS - message.ago));
         if (ms > 0) {
           res.push(...this.release());
           this.held = { action: send, from: u, unfinished, at: now, until: now + ms };

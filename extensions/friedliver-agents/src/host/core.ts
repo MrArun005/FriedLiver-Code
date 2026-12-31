@@ -243,6 +243,9 @@ export interface CoreOptions {
   index?: ToolHost['index'];
   /** The system_* tools (system.ts, the user's settings, the audit log). */
   system?: ToolHost['system'];
+  journal?: ToolHost['journal'];
+  /** Ends the person's "wait" (VoiceRun): they clicked Allow since. */
+  goOn?: ToolHost['goOn'];
   /** Whether the project index is on (friedliver.index.enabled); without it, sessions aren't offered the index_* tools. On when absent and `index` is given. */
   indexEnabled?(): boolean;
   /** A file (absolute) a chat's agent read or wrote: it has seen this version (projectIndexHost.ts observe). */
@@ -354,6 +357,10 @@ export function frontApp(apps: string): string | undefined {
     return undefined;
   }
 }
+
+/** Codex gives a tool call 60 s, others more: well under that, the agent still waits for its answer. */
+const HELD_LONG_MS = 30_000;
+const HELD_LONG = 'The person asked you to wait, and that is over now. It took a while, so this step was not begun. Nothing was done. Read the window again, then ask for the step again.';
 
 /** How long a chat's first request waits for the names of the apps, and how much of them goes along. */
 const APPS_FIRST_MS = 400;
@@ -627,6 +634,12 @@ export class AgentCore {
       browserTarget: options.browserTarget,
       index: options.index,
       system: options.system,
+      journal: options.journal,
+      goOn: options.goOn,
+      held: (signal, chatId) => this.heldNow(signal, chatId),
+      holding: () => !!this.holding,
+      askedToWait: () => !!this.holding?.asked,
+      holds: () => this.holds,
       redirectWaiting: (chatId) => this.redirectWaiting(chatId),
       screenWait: (chatId, text) => {
         if (this.chat(chatId) && this.chat(chatId)?.screenWait !== text) this.dispatch({ t: 'screenWait', chatId, ...(text ? { text } : {}) });
@@ -1691,8 +1704,75 @@ export class AgentCore {
     this.bridge?.revoke(EXTERNAL_CLIENT);
   }
 
+  private holding: { let: (stopped: boolean) => void; gone: Promise<boolean>; asked: boolean } | undefined;
+  /**
+   * The person said "wait" (`on`) or "go on": while held, no tool step of any chat begins (bridgeCall, bridgeRequests.ts);
+   * one under way ends, a plan after the step it is at. An agent's own commands are not FriedLiver's steps and go on.
+   * `stopped`: let go by a stop, so what waited is refused instead of done. `quiet`: nobody is known to have asked for it
+   * yet (a voice came, and what it says is still being heard): it holds as well, but a yes given before it still counts.
+   */
+  hold(on: boolean, stopped = false, quiet = false): void {
+    if (!on) {
+      const h = this.holding;
+      this.holding = undefined;
+      return h?.let(stopped);
+    }
+    if (!quiet) {
+      this.holds++;
+      if (this.holding) this.holding.asked = true;
+    }
+    if (this.holding) return;
+    let done: (stopped: boolean) => void = () => {};
+    const gone = new Promise<boolean>((r) => (done = r));
+    this.holding = { let: done, gone, asked: !quiet };
+  }
+  /** How many times the person said "wait": a yes given before the latest does not count after it (bridgeRequests.ts). */
+  private holds = 0;
+  /**
+   * Resolves when the wait is over. A step an agent asked for is refused after a long one: its tool call may have run
+   * out of time meanwhile, and a step nobody waits for any more must not run at "go on". It hears to ask again.
+   */
+  private heldNow(signal: AbortSignal, chatId: string): Promise<void> | undefined {
+    const h = this.holding;
+    if (!h) return undefined;
+    const since = Date.now();
+    const chat = this.chat(chatId);
+    const agents = !chat || !!chat.busy;
+    return new Promise<void>((resolve, reject) => {
+      const stop = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped. Nothing was done.'));
+      if (signal.aborted) return stop();
+      signal.addEventListener('abort', stop, { once: true });
+      void h.gone.then((stopped) => {
+        signal.removeEventListener('abort', stop);
+        if (stopped) reject(new Error('Stopped by the person. Nothing was done.'));
+        else if (agents && Date.now() - since >= HELD_LONG_MS) reject(new Error(HELD_LONG));
+        else resolve();
+      });
+    });
+  }
+
+  /** Whether a step of this chat's acts right now: begun, not one that waits for a yes, the screen or a "go on". */
+  acting(chatId: string): boolean {
+    return this.requests.acting(chatId);
+  }
+
+  /** Whether a step of FriedLiver's tools runs for this chat now (what a stop tells waits for its end). */
+  stepping(chatId: string): boolean {
+    return this.appSteps.has(chatId);
+  }
+
+  /** Whether the chat's running request also did what is not a step in an app: a command, a file changed, the browser. */
+  alsoDid(chatId: string): boolean {
+    const items = this.chat(chatId)?.items ?? [];
+    return items.slice(items.findLastIndex((i) => i.kind === 'user' && !i.steered) + 1).some((i) => i.kind === 'command' || (i.kind === 'tool' && /^(?:edit|execute|delete|move)$/.test(i.toolKind ?? '')) || (i.kind === 'bridge' && i.state === 'allowed' && /^browser_(?:open|click|type|download)/.test(i.tool)));
+  }
+
   /** `said`: the person's own command, where the call is exactly that (voice and Maya's shortcuts). Never from an agent. */
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal, said?: string): Promise<string> {
+    // Stopped, and its agent has not ended yet: nothing new of it begins.
+    if (this.stopping.has(chatId) && this.chat(chatId)?.busy) return Promise.reject(new Error('Stopped by the person. Nothing was done.'));
+    const held = this.heldNow(signal, chatId);
+    if (held) return held.then(() => this.bridgeCall(chatId, call, signal, said));
     if (said !== undefined) this.requests.hears(call, said);
     const guard = this.options.mayaGuard?.(chatId);
     return guard ? guard(call, signal, (step, live) => this.checkedBridgeCall(chatId, step, live))

@@ -3,6 +3,7 @@
   "displayName": "FriedLiver Agents",
   "description": "Claude, Codex and Gemini coding agents over ACP: chat, model and effort pickers, approvals, reviewed edits and a task board.",
   "version": "0.1.2",
+  "behindMaya": true,
   "publisher": "friedliver",
   "license": "UNLICENSED",
   "private": true,

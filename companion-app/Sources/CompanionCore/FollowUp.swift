@@ -37,7 +37,7 @@ public enum FollowUp {
     /// Only sound, not words.
     static let noise: Set<String> = ["um", "umm", "uh", "uhh", "erm", "er", "hmm", "hm", "mm", "mmm", "ah", "eh", "oh"]
     /// A stop said on its own, as the editor reads it (its isStopPhrase): these must still stop a running request.
-    static let stops: Set<String> = ["stop", "cancel", "abort", "halt", "stop it", "stop that", "stop this", "stop everything", "stop working", "cancel it", "cancel that", "cancel this", "cancel everything", "never mind", "nevermind"]
+    static let stops: Set<String> = ["stop", "cancel", "abort", "halt", "stop it", "stop that", "stop this", "stop everything", "stop working", "cancel it", "cancel that", "cancel this", "cancel everything", "never mind", "nevermind", "enough", "that's enough", "that is enough", "quit", "quit it", "quit that"]
     /// One word that is a whole request (the editor's instant "again" and "more", and the usual short ones).
     static let short: Set<String> = ["stop", "cancel", "abort", "halt", "nevermind", "undo", "redo", "again", "more", "continue", "help"]
     /// The verbs a request starts with ("make it blue", "open Chrome", "scroll down").

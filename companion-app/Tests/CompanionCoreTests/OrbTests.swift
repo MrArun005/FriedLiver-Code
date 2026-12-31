@@ -375,6 +375,14 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(Orb.ackAfter(nil, wasWorking: true, reply: .said(agent: "Claude", text: "Done. The PDF is open."), now: at), Orb.Ack(at: at))
         XCTAssertNil(Orb.ackAfter(nil, wasWorking: false, reply: .said(agent: "Pilot", text: "Pilot is listening."), now: at), "an answer with nothing running: no Done")
         XCTAssertEqual(Orb.ackAfter(nil, wasWorking: false, reply: .done, now: at), Orb.Ack(at: at), "the turn is done")
+        // An answer that says something was not done, and the done after it: no "Done" of ours.
+        let line = #"{"v":1,"type":"said","agent":"Claude","text":"I couldn't set the lamp.","undone":true}"#
+        XCTAssertTrue(VoiceWire.extra(line).undone)
+        XCTAssertNil(Orb.ackAfter(nil, wasWorking: true, reply: VoiceWire.reply(line)!, undone: true, now: at))
+        XCTAssertNil(Orb.ackAfter(nil, wasWorking: false, reply: .done, undone: VoiceWire.extra(#"{"v":1,"type":"done","undone":true}"#).undone, now: at))
+        let working = AgentChat(id: "1:a", title: "Lamp", agent: "Claude", status: "working"), over = AgentChat(id: "1:a", title: "Lamp", agent: "Claude", status: "done", undone: true)
+        XCTAssertEqual(AgentFeed.news(before: [working], after: [over]).map(\.text), ["Claude answered: Lamp"])
+        XCTAssertEqual(over.mark, "· Answered")
         let a = Orb.Ack(at: at)
         XCTAssertEqual(Orb.ackAfter(a, wasWorking: false, reply: .done, now: at.addingTimeInterval(5)), a, "said, then done: one acknowledgement")
         for reply in [VoiceReply.started(agent: "Claude", text: "open"), .sent(text: "and Mail", into: "turn"), .stopped, .error("No")] {

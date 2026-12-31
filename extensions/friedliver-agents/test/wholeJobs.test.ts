@@ -15,7 +15,7 @@ function core(answers: Answer[], shows: () => { name: string; value: string }[] 
   const record: JobRecord = { asked: 'x', steps: [] };
   const at = { role: 'button', name: 'One', id: '0.1' };
   const me = Object.assign(Object.create(AgentCore.prototype) as object, {
-    chat: () => chat, requireChat: () => chat, jobRecords: new Map([['c', record]]), appSteps: new Map(), discussing: new Set(), steerWaiting: async () => {},
+    chat: () => chat, requireChat: () => chat, jobRecords: new Map([['c', record]]), appSteps: new Map(), discussing: new Set(), stopping: new Set(), steerWaiting: async () => {},
     options: { system: { controlSince: () => at, controlsNow: async () => new Map([['0.1', at]]), showsNow: async () => shows(), runs: async () => false } },
     requests: {
       hasBegun: (c: object) => begun.has(c),

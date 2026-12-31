@@ -18,6 +18,11 @@ if let at = CommandLine.arguments.firstIndex(of: "--notes-check") {
     NotesCheckRun.main(Array(CommandLine.arguments[(at + 1)...]))
 }
 
+// CI's look at the microphone for "stop" and the prompt window's, on a Mac with nobody there.
+if let at = CommandLine.arguments.firstIndex(of: "--ears-mic-check") {
+    EarsMicCheckRun.main(Array(CommandLine.arguments[at...]))
+}
+
 // A menu-bar app: no Dock icon, no main window (LSUIElement in Info.plist says the same to the system).
 let app = NSApplication.shared
 let delegate = AppDelegate()

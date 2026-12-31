@@ -19,6 +19,7 @@ import {
   continuesThought,
   askLine,
   doneLine,
+  leftUndone,
   isSpokenYes,
   endsTalk,
   encodeVoice,
@@ -487,6 +488,35 @@ describe('a request said with pauses: one request', () => {
     expect(s.tickFor(900 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'And then run them.', first: false, utterance: 'u1' }]);
   });
 
+  it('a finished request does not wait again for quiet the Companion already heard', () => {
+    const s = new VoiceSession();
+    // The last word 900 ms ago: 300 ms more; long ago: at once. Without `ago` (an older Companion): as before.
+    expect(s.takeFor({ ...final('u1', 'Open the budget sheet.'), ago: 900 } as VoiceIn, 0)).toEqual([]);
+    expect(s.tick(299)).toEqual([]);
+    expect(s.tick(300)).toEqual([{ kind: 'send', text: 'Open the budget sheet.', first: true }]);
+    expect(s.take({ ...final('u2', 'Add a total.'), ago: 1500 } as VoiceIn, 1000)).toEqual([{ kind: 'send', text: 'Add a total.', first: true }]);
+    expect(s.take(final('u3', 'Make it bold.'), 2000)).toEqual([]);
+    expect(s.tick(2000 + DEFAULT_VOICE_TIMING.continueMs - 1)).toEqual([]);
+    // One that stops mid-thought waits as long as ever.
+    const t = new VoiceSession();
+    t.take({ ...final('u1', 'Hi, please open'), ago: 3200 } as VoiceIn, 0);
+    expect(t.tick(DEFAULT_VOICE_TIMING.unfinishedMs - 1)).toEqual([]);
+  });
+
+  it('waits for the words of a person who has begun to speak on; not when they were for nobody', () => {
+    const s = new VoiceSession();
+    s.take({ ...final('u1', 'Open the budget sheet.'), ago: 900 } as VoiceIn, 0);
+    expect(s.take({ type: 'speaking', utterance: 'u2' }, 200)).toEqual([]);
+    expect(s.tick(3000)).toEqual([]);
+    expect(s.take(final('u2', 'and then add a total'), 3500)).toEqual([]);
+    expect(s.tick(3500 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'Open the budget sheet. and then add a total', first: true }]);
+    s.take({ ...final('u3', 'Make it bold.'), ago: 900 } as VoiceIn, 10_000);
+    s.take({ type: 'speaking', utterance: 'u4' }, 10_100);
+    expect(s.take({ type: 'cancel', utterance: 'u4' }, 10_900)).toEqual([{ kind: 'send', text: 'Make it bold.', first: true }]);
+    // Nothing waiting: it is nothing.
+    expect(s.take({ type: 'speaking', utterance: 'u5' }, 11_000)).toEqual([]);
+  });
+
   it('a reused utterance id does not lose what is held', () => {
     const s = new VoiceSession();
     s.take(final('wake-1', 'Open VS Code and make a game.'), 0);
@@ -556,6 +586,7 @@ describe('what voice does in the editor', () => {
 
   it('"Done." says the first sentence of the answer as words: no code, links or Markdown, and short', () => {
     expect(doneLine('')).toBe('Done.');
+    expect(doneLine('Done.')).toBe('Done.');
     expect(doneLine('```ts\nconst x = 1;\n```')).toBe('Done.');
     expect(doneLine('Saved the file to `notes.md`. Anything else?')).toBe('Done. Saved the file to .');
     expect(doneLine('- **Opened** Spotify and started your playlist')).toBe('Done. Opened Spotify and started your playlist');
@@ -581,6 +612,9 @@ describe('what voice does in the editor', () => {
   it('what was done still is', () => {
     for (const s of ['Saved the note as party.txt.', 'I moved three photos to Holiday.', 'La nota está guardada.', 'The total is 42.10.', 'Your home station is now Leeds.']) expect(doneLine(s)).toBe(`Done. ${s}`);
     expect(doneLine('Opened it. Want me to print it too?')).toBe('Done. Opened it.');
+    // The Companion shows no "Done" of its own for these.
+    for (const s of ["I couldn't set the lamp.", 'Ich konnte die Lampe nicht einstellen.', 'Which Dana do you mean?']) expect(leftUndone(s), s).toBe(true);
+    for (const s of ['', 'Done.', 'Saved the note as party.txt.', 'Opened it. Want me to print it too?']) expect(leftUndone(s), s).toBe(false);
   });
 
   it('a question about the task is said as it is, after its first sentence, with no "Done."; an offer is not one', () => {
@@ -603,7 +637,7 @@ describe('what voice does in the editor', () => {
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), now: () => now });
     await run.take({ type: 'typed', text: 'email Dana the receipt' });
     await new Promise((r) => setTimeout(r, 0));
-    expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?' });
+    expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?', undone: true });
     // Six minutes later (within ANSWER_WAIT_MS): still the answer to that question.
     now += 6 * 60_000;
     reply = 'Sent the receipt to Dana Park.';
@@ -957,7 +991,7 @@ describe('the voice link', () => {
     c.socket.write(line({ type: 'hello', token: written.token, client: 'test' }) + '\n' + line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(0, 20));
     c.socket.write(line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(20) + '\nnot json\n' + line({ type: 'final', utterance: 'u1', seq: 1, text: 'open notes' }) + '\n');
     await waitFor(() => got.length === 2 && c.lines.length === 1, 3000);
-    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop', acks: true });
+    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop', acks: true, holds: true });
     expect(got).toEqual([
       { type: 'partial', utterance: 'u1', seq: 0, text: 'open' },
       { type: 'final', utterance: 'u1', seq: 1, text: 'open notes' },
@@ -1000,7 +1034,7 @@ describe('the voice link', () => {
       { type: 'final', utterance: 'w1-1', seq: 1, text: 'open TextEdit and type hello' },
       { type: 'typed', text: 'and make it bold' },
     ]);
-    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true, holds: true }]);
     link.reply({ type: 'sent', text: 'and make it bold', into: 'turn' });
     await waitFor(() => replies.length === 2, 3000);
     expect(replies[1]).toEqual({ type: 'sent', text: 'and make it bold', into: 'turn' });
@@ -1030,10 +1064,10 @@ describe('the voice link', () => {
     expect(await sender.deliverHow(wire.typed('and make it bold', id), id)).toBe('sent');
     expect(got).toEqual([{ type: 'typed', text: 'and make it bold', id }]);
     // `got` settles the line; it is never passed on as a reply to show, and the other Companion hears nothing of it.
-    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true, holds: true }]);
     // The bystander's own ready may still be on its way (CI's Linux runner: checked before it came, run 50863490318).
     await waitFor(() => other.length > 0, 3000);
-    expect(other).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(other).toEqual([{ type: 'ready', workspace: 'shop', acks: true, holds: true }]);
     // Taking it failed: no got, so the Companion keeps the draft and says FriedLiver did not answer.
     fail = true;
     const id2 = sender.newId();

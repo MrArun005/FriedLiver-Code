@@ -63,7 +63,10 @@ import { feedbackUrl, fromHistory } from './shared/feedback';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
-import { takeStartHidden } from './host/startHidden';
+import { LeftBehind, takeStartHidden } from './host/startHidden';
+import { StepLog } from './host/stepLog';
+import { crashedLine, Journal, type Left } from './host/journal';
+import { besideLine } from './shared/voice';
 import { computerTask, voiceModel } from './shared/voiceModel';
 import { voiceModeOf } from './shared/likeAPerson';
 import { researchSettingsOf } from './shared/research';
@@ -74,6 +77,7 @@ import { addSpent, readSpent, SPENT_FILE } from './host/spentLog';
 import { SPEND_CURRENCIES, spendLimitOf } from './shared/spendLimit';
 import { installCommandFor } from './host/signin';
 import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
+import { CardBeside } from './host/cardBeside';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
 import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Surface } from './host/webviews';
@@ -245,12 +249,36 @@ export class Controller {
   private voiceRun?: VoiceRun;
   private projectRun?: ProjectRun;
   private mayaSession?: MayaSession;
+  /** The steps agents just did in apps: what a spoken "stop" says was already done. */
+  /** What voice's work does, written down as it goes; and what a FriedLiver that crashed left, until Maya has said it. */
+  private readonly journal = new Journal(path.join(os.homedir(), '.friedliver', 'journal'), { error: (err) => this.log.warn(`Journal: ${messageOf(err)}`) });
+  private crashed: Left | undefined;
+  private readonly stepLog = new StepLog((s) => this.voiceRun?.stepped(s));
   /** Fires when a Companion links to this window's voice link or goes: Maya's status-bar item follows. */
   private readonly mayaLinked = new vscode.EventEmitter<void>();
   /** Maya in the status bar, and FriedLiver: Open Maya (host/mayaButton.ts). */
   private mayaButton?: MayaButton;
   /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
   private startedHidden = false;
+  /** A card that needs the person while FriedLiver works behind Maya, in a small window under her (patches/0250). */
+  private readonly beside = new CardBeside({
+    behind: () => this.startedHidden && !!this.leftBehind,
+    open: async (chatId, id) => {
+      const there = this.chatTabs.get(chatId);
+      // A tab of its own, also where the chats' list would show it: the list is in the window nobody sees.
+      if (!there) this.chatTabs.open(chatId);
+      await this.showChat(chatId, id);
+      if (!there) await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+    },
+    close: (chatId) => this.chatTabs.get(chatId)?.dispose(),
+    say: (title, chatId) => {
+      const chat = this.core.chat(chatId);
+      this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: besideLine((chat && cardAsk(this.core.snapshot, chat)) ?? title) });
+    },
+    error: (err) => this.log.warn(`Card under Maya: ${messageOf(err)}`),
+  });
+  /** Started with no window at all: ends by itself once she is gone (host/startHidden.ts). */
+  private leftBehind: LeftBehind | undefined;
   /** The Live panel: pages and drawings agents write, played back line by line (liveWrite.ts). */
   private liveView?: LiveView;
   private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
@@ -453,6 +481,8 @@ export class Controller {
       indexSeen: (chatId, file) => this.projectIndex?.observe(chatId, file),
       indexTurnEnded: (chatId) => this.projectIndex?.turnEnded(chatId),
       primer: async (_chatId, text, maxTokens) => this.projectIndex?.primer(text, maxTokens),
+      journal: this.journal,
+      goOn: () => void this.voiceRun?.take({ type: 'go' }),
       system: {
         settings: () => ({ ...systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)), fullAutoConfirmed: fullAutoAgreed(this.context.globalState.get(FULL_AUTO_AGREED_KEY)) }),
         offerFullAuto: () => void this.offerFullAuto(),
@@ -467,7 +497,10 @@ export class Controller {
           if (isUiTool(call.tool) && system.platform) void this.setupPage.showIfNeeded();
           return system.prepare(call, said);
         },
-        record: (e) => void this.actionHistory.add(e),
+        record: (e) => {
+          this.stepLog.add(e);
+          void this.actionHistory.add(e);
+        },
         controlSince: (app, id, since) => system.controlSince(app, id, since),
         controlsNow: (app) => system.controlsNow(app),
         showsNow: (app) => system.showsNow(app),
@@ -765,10 +798,20 @@ export class Controller {
     // and voice chats stay in the background until the person brings the window forward.
     const hidden = context.extensionMode === vscode.ExtensionMode.Test ? Promise.resolve(false) : takeStartHidden(path.join(os.homedir(), '.friedliver', 'companion'));
     void hidden.then((h) => {
-      this.startedHidden = h;
+      this.startedHidden = !!h;
+      if (h === 'behind') {
+        const left = new LeftBehind({
+          working: () => !!this.core?.snapshot.chats.some((c) => c.busy),
+          seen: () => !this.startedHidden,
+          end: () => void vscode.commands.executeCommand('workbench.action.quit'),
+        });
+        this.leftBehind = left;
+        context.subscriptions.push(left);
+        left.linked(false); // until she connects
+      }
       if (h) this.log.info('Started hidden by the Companion: no pages open until the window is brought forward.');
     });
-    context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && (this.startedHidden = false)));
+    context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && !this.beside.isOpen && (this.startedHidden = false)));
     if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) {
       setTimeout(() => void hidden.then((h) => h || (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce())), 1500);
     }
@@ -1096,7 +1139,10 @@ export class Controller {
     this.addSurface(surface, panel.title, panel);
     this.retitle();
     panel.onDidDispose(() => {
-      if (chatId) this.chatTabs.closed(chatId, panel);
+      if (chatId) {
+        this.chatTabs.closed(chatId, panel);
+        this.beside.closed(chatId);
+      }
       if (this.tasksPanel === panel) this.tasksPanel = undefined;
       if (this.welcomePanel === panel) this.welcomePanel = undefined;
       if (this.commandPanel === panel) this.commandPanel = undefined;
@@ -2008,6 +2054,7 @@ export class Controller {
   private updateDecisions(): void {
     this.updateStatus();
     const waiting = this.core.decisions();
+    this.beside.update(waiting);
     // Every batch of agent updates comes here; most change nothing the status item or the badge show.
     const key = JSON.stringify(waiting.map((d) => d.title));
     if (this.shownDecisions?.key === key && this.shownDecisions.view === this.agentsView) return;
@@ -2871,9 +2918,15 @@ export class Controller {
         return chat ? cardAsk(this.core.snapshot, chat) : undefined;
       },
       showWaiting: (chatId) => this.showWaiting(chatId),
+      askHeld: async () => (await vscode.window.showWarningMessage('You said “wait”, and Maya is no longer connected to hear “go on”. The work is held.', 'Go On', 'Stop')) === 'Go On',
+      stepsSince: (ids, since) => this.stepLog.since(ids, since),
       // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
       show: (chatId) => this.startedHidden || void this.showChat(chatId),
-      reply: (m) => this.voiceLink?.reply(m),
+      reply: (m) => {
+        if (m.type === 'started' || m.type === 'sent') this.journal.asked(m.text, run.voiceChat ?? '');
+        else if (m.type === 'done' || (m.type === 'stopped' && !m.working) || (m.type === 'error' && !m.working)) this.journal.over();
+        this.voiceLink?.reply(m);
+      },
       listening: (text) => this.showListening(text),
       error: (err) => this.log.warn(`Voice: ${messageOf(err)}`),
     });
@@ -2978,10 +3031,22 @@ export class Controller {
       workspace: () => vscode.workspace.name ?? '',
       agents: () => this.workforce.names(),
       log: (line) => this.log.warn(line),
-      linked: () => this.mayaLinked.fire(),
+      state: () => ({ ...run.state, ...(this.crashed ? { recovered: true } : {}) }),
+      linked: (open) => {
+        // Told by Maya once, after her hello: what the FriedLiver before this one had done when it ended.
+        const crashed = open > 0 ? this.crashed : undefined;
+        if (crashed) {
+          this.crashed = undefined;
+          setTimeout(() => this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: crashedLine(crashed) }), 300);
+        }
+        this.mayaLinked.fire();
+        this.leftBehind?.linked(open > 0);
+        if (!open) run.left();
+      },
     });
     this.voiceRun = run;
     this.voiceLink = link;
+    this.crashed ??= this.journal.recover().at(-1);
     try {
       await link.start(vscode.window.state.focused);
     } catch (err) {

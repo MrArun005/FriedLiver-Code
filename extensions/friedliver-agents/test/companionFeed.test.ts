@@ -22,6 +22,12 @@ describe('the Companion feed', () => {
     ]);
   });
 
+  it('says of a done chat when its answer tells that something was not done', () => {
+    const said = (text: string) => companionFeed({ chats: [chat('a', { items: [{ kind: 'agent', text } as Item] })] }, 1, 1).chats[0].undone;
+    expect(said("I couldn't set the lamp.")).toBe(true);
+    expect(said('Set the lamp to 40 %.')).toBeUndefined();
+  });
+
   it('says what a waiting chat waits on, in one line', () => {
     const feed = companionFeed({ chats: [chat('a', { busy: true, items: [command] }), chat('b', { busy: true })] }, 1, 1);
     expect(feed.chats[0]).toEqual({ id: 'a', title: 'Task a', agent: 'Claude', status: 'needs-you', state: 'waiting', ask: 'Run npm test · Task a' });

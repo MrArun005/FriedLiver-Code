@@ -54,6 +54,7 @@ checkFolder(path.join(dist, 'win-unpacked'), 'the unpacked app');
   const out = path.join(os.tmpdir(), `maya-selftest-${process.pid}.json`);
   try { execFileSync(path.join(dist, 'win-unpacked', exe), [], { env: { ...process.env, COMPANION_MAYA_SELFTEST: out }, timeout: 180_000, stdio: 'ignore' }); } catch { /* its answer is in the file */ }
   const r = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : { error: 'the app wrote no answer' };
+  if (r.stopWords !== 'ready') fail(`the unpacked app could not start the recognizer for "stop": ${r.stopWords || r.error}`);
   if (r.error || !r.pieces || r.samples < 24000 * 0.5) fail(`the unpacked app could not speak in Maya's voice: ${r.error || 'too little sound'}`);
   console.log(`the unpacked app spoke in Maya's voice: ${(r.samples / 24000).toFixed(1)} s of sound, the first after ${r.firstMs} ms`);
 }

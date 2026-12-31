@@ -10,6 +10,10 @@ final class VoiceLinkClient {
     private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friedliver/companion")
 
     var onReply: (VoiceReply) -> Void = { _ in }
+    /// What the line of the reply being told says beside it (set before onReply).
+    private(set) var extra = VoiceExtra()
+    /// Whether an editor listens now.
+    var isOpen: Bool { fd >= 0 }
     private var fd: Int32 = -1
     private var connectedTo: VoiceLinkInfo?
     private let writes = DispatchQueue(label: "dev.friedliver.companion.voice-out")
@@ -83,21 +87,34 @@ final class VoiceLinkClient {
     var isStarting: Bool { startTimer != nil }
     /// The started editor listens (true), or did not within the wait (false; what was held is dropped).
     var onStarted: (Bool) -> Void = { _ in }
+    /// The editor's side closed, or the connection broke (not: this app closed it): the window it was.
+    var onBroken: (VoiceLinkInfo) -> Void = { _ in }
+    /// How it ended: Behind.
+    static func how(_ link: VoiceLinkInfo) -> Behind.Ended {
+        Behind.how(alive: kill(pid_t(link.pid), 0) == 0 || errno == EPERM, file: FileManager.default.fileExists(atPath: folder.appendingPathComponent("voice-\(link.pid).json").path))
+    }
 
     /// No FriedLiver window listens: start FriedLiver in the background, hidden and not brought forward, with the
     /// one-time note that keeps its setup and Welcome pages and voice chats off screen (src/host/startHidden.ts).
     /// False when FriedLiver is not installed.
-    func startEditor() -> Bool {
+    ///
+    /// `behind`, and FriedLiver says that it can (Behind.can): with no window and no icon in the Dock (`--behind-maya`,
+    /// patches/0250-start-behind-maya.patch), and it ends by itself some time after this app is gone. An older one is
+    /// hidden by macOS, and its icon is in the Dock.
+    func startEditor(behind: Bool = false) -> Bool {
         if isStarting { return true }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: VoiceLinkClient.editorBundleID) else { return false }
+        let behind = behind && Behind.can(app)
         let note = VoiceLinkClient.folder.appendingPathComponent("start-hidden")
         let at = Int64(Date().timeIntervalSince1970 * 1000)
         try? FileManager.default.createDirectory(at: VoiceLinkClient.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? FileManager.default.removeItem(at: note) // never write through a link left there
-        FileManager.default.createFile(atPath: note.path, contents: Data("{\"at\":\(at)}".utf8), attributes: [.posixPermissions: 0o600])
+        FileManager.default.createFile(atPath: note.path, contents: Data((behind ? "{\"at\":\(at),\"behind\":true}" : "{\"at\":\(at)}").utf8), attributes: [.posixPermissions: 0o600])
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
-        configuration.hides = true
+        // Hidden by macOS it could not show the small window of a card either.
+        configuration.hides = !behind
+        if behind { configuration.arguments = ["--behind-maya"] }
         configuration.addsToRecentItems = false
         NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
             guard error != nil else { return }
@@ -151,7 +168,7 @@ final class VoiceLinkClient {
                 let n = bytes.withUnsafeBytes { Darwin.write(sock, $0.baseAddress! + from, count - from) }
                 if n <= 0 {
                     DispatchQueue.main.async {
-                        if self?.fd == sock { self?.close() }
+                        self?.broke(sock)
                         done?(false)
                     }
                     return
@@ -173,6 +190,12 @@ final class VoiceLinkClient {
         connectedTo = nil
     }
 
+    private func broke(_ sock: Int32) {
+        guard fd == sock, let was = connectedTo else { return }
+        close()
+        onBroken(was)
+    }
+
     /// The editor's answers, one JSON line each, on a thread of their own.
     private func read(_ sock: Int32) {
         Thread.detachNewThread { [weak self] in
@@ -186,10 +209,18 @@ final class VoiceLinkClient {
                 while let newline = buffer.firstIndex(of: 10) {
                     let line = String(decoding: buffer[..<newline], as: UTF8.self)
                     buffer.removeSubrange(...newline)
-                    if let reply = VoiceWire.reply(line) { DispatchQueue.main.async { self?.onReply(reply) } }
+                    if let reply = VoiceWire.reply(line) {
+                        let extra = VoiceWire.extra(line)
+                        DispatchQueue.main.async {
+                            self?.extra = extra
+                            self?.onReply(reply)
+                        }
+                    }
                 }
             }
-            DispatchQueue.main.async { if self?.fd == sock { self?.close() } }
+            DispatchQueue.main.async {
+                self?.broke(sock)
+            }
         }
     }
 }

@@ -60,9 +60,11 @@ public enum Orb {
         public var tasks: [AgentChat]
         /// The acknowledgement to show while she is idle ("Done", Orb.ackNow), or empty.
         public var ack: String
+        /// The person said "wait": the work waits for "go on".
+        public var held = false
 
         public init(voiceOk: Bool = true, wakeOn: Bool = false, muted: Bool = false, hearing: Bool = false, level: Double = 0, speaking: Bool = false,
-                    working: Bool = false, name: String = FirstRun.maya, bare: Bool = false, tasks: [AgentChat] = [], ack: String = "") {
+                    working: Bool = false, name: String = FirstRun.maya, bare: Bool = false, tasks: [AgentChat] = [], ack: String = "", held: Bool = false) {
             self.voiceOk = voiceOk
             self.wakeOn = wakeOn
             self.muted = muted
@@ -74,6 +76,7 @@ public enum Orb {
             self.bare = bare
             self.tasks = tasks
             self.ack = ack
+            self.held = held
         }
     }
 
@@ -121,6 +124,7 @@ public enum Orb {
         if !s.voiceOk { return make(.off, "Voice is off · Set Up Maya…", mic: "Set up Maya") }
         if s.hearing { return make(.hearing, "Listening…", level: level, mic: "Send what I said") }
         if s.speaking { return make(.speaking, "\(name) is talking") }
+        if s.held { return make(.paused, "Waiting · say “go on” or “stop”") }
         if let waiting {
             return make(.waiting, "\(waiting.agent.isEmpty ? "An agent" : waiting.agent) needs you: \(waiting.ask.isEmpty ? waiting.title : waiting.ask)",
                         open: true, act: "Answer")
@@ -379,7 +383,9 @@ public enum Orb {
     /// The acknowledgement after a reply from the editor; `wasWorking`: a request voice started ran before this reply. A
     /// request that ran and was answered, or whose turn is done, is acknowledged; a new request, words added to one, a
     /// stop or an error drop it; anything else leaves it (island.js ackAfter).
-    public static func ackAfter(_ ack: Ack?, wasWorking: Bool, reply: VoiceReply, now: Date) -> Ack? {
+    /// `undone`: the answer says that something was not done, or asks: no "Done" for it.
+    public static func ackAfter(_ ack: Ack?, wasWorking: Bool, reply: VoiceReply, undone: Bool = false, now: Date) -> Ack? {
+        if undone { return nil }
         switch reply {
         case .started, .sent, .stopped, .error: return nil
         case .said: return wasWorking ? ack ?? Ack(at: now) : ack

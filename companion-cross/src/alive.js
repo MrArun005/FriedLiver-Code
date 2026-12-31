@@ -209,7 +209,7 @@ function readFeeds(texts, alive) {
     if (!feed || feed.version !== 1 || !Number.isInteger(feed.pid) || !Array.isArray(feed.chats) || !alive(feed.pid)) continue;
     for (const c of feed.chats.slice(0, 30)) {
       if (!c || typeof c.id !== 'string' || !FEED_STATUS.has(c.status)) continue;
-      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, state: FEED_STATE.has(c.state) ? c.state : STATE_OF[c.status], ask: c.ask ? flat(c.ask, 90) : '', ...(c.doing ? { doing: flat(c.doing, 90) } : {}) });
+      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, ...(c.undone === true ? { undone: true } : {}), state: FEED_STATE.has(c.state) ? c.state : STATE_OF[c.status], ask: c.ask ? flat(c.ask, 90) : '', ...(c.doing ? { doing: flat(c.doing, 90) } : {}) });
     }
   }
   return chats;
@@ -225,14 +225,15 @@ function feedNews(before, after) {
     // Stopped by the person: they know; finishing is not news.
     if (c.state === 'stopped') continue;
     if (c.status === 'needs-you') news.push({ kind: 'needs-you', text: `${c.agent} needs you: ${c.ask || c.title}` });
-    else if (c.status === 'done' && old && old.status !== 'done') news.push({ kind: 'done', text: `${c.agent} finished: ${c.title}` });
+    else if (c.status === 'done' && old && old.status !== 'done') news.push(c.undone ? { kind: 'answered', text: `${c.agent} answered: ${c.title}` } : { kind: 'done', text: `${c.agent} finished: ${c.title}` });
     else if (c.status === 'error' && old) news.push({ kind: 'error', text: `${c.agent} hit a problem: ${c.title}` });
   }
   return news;
 }
 
 /** A mark for a menu line: by the task's state when the feed gives it, else by its status. */
-function statusMark(status, state) {
+function statusMark(status, state, undone) {
+  if (undone && status === 'done' && state !== 'stopped') return '· Answered';
   return ({ queued: '… Queued', paused: 'Ⅱ Paused', stopped: '■ Stopped' })[state] || { 'needs-you': '● Needs you', working: '◌ Working', done: '✓ Done', error: '! Problem' }[status] || status;
 }
 

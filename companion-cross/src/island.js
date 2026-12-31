@@ -69,6 +69,8 @@ const ACK_WAIT_MS = 60_000;
 function ackAfter(ack, since, reply, now) {
   if (!reply || typeof reply.type !== 'string') return ack;
   if (['started', 'sent', 'stopped', 'error'].includes(reply.type)) return null;
+  // The answer says that something was not done, or asks: no "Done" for it.
+  if (reply.undone) return null;
   if ((reply.type === 'said' && since) || reply.type === 'done') return ack || { text: 'Done', at: now, shown: 0 };
   return ack;
 }
@@ -97,6 +99,8 @@ function tasksNow(tasks) {
 /**
  * What the orb shows, from what the Companion knows. The busiest state wins: listening to you, then talking, then a
  * task that needs you, then a paused one, then working, then muted, then waiting for her name.
+ * Out, on every state, sound: 'muted', 'open' (some microphone of hers hears now) or 'closed', for the one button that mutes.
+ * held: the person said "wait"; ears: the microphone is open for "stop" now.
  * In: { voiceOk, wakeOn, muted, hearing, level, speaking, working, name, bare, tasks, ack }; ack: the acknowledgement
  * to show while idle ("Done", ackNow). Out also: open, the chip brings the editor forward (a task is there to go to);
  * act, the word on the chip for what that click is for, when a task needs you or is paused.
@@ -107,15 +111,17 @@ function view(s) {
   const level = Math.max(0, Math.min(1, Number(s.level) || 0));
   const t = tasksNow(s.tasks);
   const running = t.working + t.queued;
-  const busy = !!(s.hearing || s.speaking || s.working || t.waiting || t.paused || running);
+  const busy = !!(s.held || s.hearing || s.speaking || s.working || t.waiting || t.paused || running);
   // A session runs while she is busy or listens for her name; End session ends it (main.js islandEnd).
   const end = busy || !!(s.wakeOn && !s.muted);
   // A task in the editor (working, queued, paused, or one that needs you): the chip takes you to it.
   const there = !!(t.waiting || t.paused || running);
-  const base = { level: 0, mic: 'listen', micLabel: 'Talk now', busy, stop: busy, end, open: false, act: '' };
+  // The microphone is open for "stop" and "wait" (ears.js): shown whatever else shows.
+  const base = { level: 0, mic: 'listen', micLabel: 'Talk now', busy, stop: busy, end, open: false, act: '', ...(s.ears ? { ears: true } : {}), sound: !s.voiceOk ? 'none' : s.muted ? 'muted' : s.hearing || s.ears || s.wakes ? 'open' : 'closed' };
   if (!s.voiceOk) return { ...base, mode: 'off', label: 'Voice is not on this PC', mic: 'none', micLabel: '', busy: false, stop: !!(s.working || running), end: false };
   if (s.hearing) return { ...base, mode: 'hearing', label: 'Listening…', level, mic: 'send', micLabel: 'Send what I said', stop: true };
   if (s.speaking) return { ...base, mode: 'speaking', label: `${name} is talking`, stop: true };
+  if (s.held) return { ...base, mode: 'paused', label: 'Waiting · say “go on” or “stop”', stop: true };
   if (t.waiting) return { ...base, mode: 'waiting', label: `${t.waiting.agent} needs you: ${t.waiting.ask || t.waiting.title}`, open: true, act: 'Answer' };
   // Paused work goes on when you allow its next step in the editor (or by itself once you leave mouse and keys alone).
   if (t.paused) return { ...base, mode: 'paused', label: 'Paused · you took over', stop: true, open: true, act: 'Resume' };

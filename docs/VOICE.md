@@ -278,8 +278,58 @@ it starts FriedLiver, the Companion writes `~/.friedliver/companion/start-hidden
 window that starts next takes that note once and deletes it: it opens no Setup or Welcome page, and voice chats are
 not brought forward, until you bring the window forward yourself. A note older than 60 seconds, from the future, larger
 than 1 KB or a link is ignored and deleted. The note only keeps pages from opening; it cannot approve, start or change
-anything. **On Windows** the Companion starts FriedLiver through its `friedliver://open` link with the same note
-and holds what you say the same way, but FriedLiver's window does show: it cannot be started hidden there yet.
+anything. **On Windows and Linux** a FriedLiver that can be started with no window is started so ([Only Maya](#only-maya));
+an older one through its `friedliver://open` link with the same note, and its window shows.
+
+## Only Maya
+
+Starting Maya is enough: FriedLiver works behind her, with no window, until you ask to see it.
+
+**No window.** Three seconds after she starts, Maya starts FriedLiver with `--behind-maya` (`companion-cross/src/behind.js`; the
+Mac: `VoiceLinkClient.swift`). Its window works and is on no screen, in no taskbar and, on the Mac, has no icon in the Dock
+(`patches/0250-start-behind-maya.patch`). It shows when somebody asks for it: *Open FriedLiver* in her menu, a chat on her
+island, a `friedliver://` link, or starting FriedLiver as usual (that shows this window, not a second one). Only a FriedLiver
+that says it can is started so (`behindMaya` in its extension's `package.json`); an older one as before. *Keep FriedLiver
+Running Behind Me* in her menu turns it off. A FriedLiver nobody ever saw ends by itself when she has been gone for a
+minute and nothing runs (`host/startHidden.ts` LeftBehind). Closing the window of one that was shown ends FriedLiver, as
+always; she starts it again at your next word.
+
+**A card.** When something needs your yes, the chat it is in opens in a small window under her, above the others, without
+taking the keyboard, and she says what it is about (`host/cardBeside.ts`). It is the card as FriedLiver always draws it, with
+everything on it, and it closes a moment after your answer.
+
+*How another program is kept from answering it.* Maya does not draw the card and her link cannot answer one: there is no
+message for it (`test/cardBeside.test.ts`). The window is FriedLiver's own, and the click goes from its page to FriedLiver
+inside its own process, to the same check as ever (`host/authority.ts`: this one step, once, as it was shown, refused if
+anything changed). So a program that reads the link's token from the disk, as any program of yours can, gains nothing by
+it: a spoken or sent "yes" only says where to click. What stays as it was: a program that may move your mouse can click
+there, as it can on any window. Windows and X11 let every program of yours do that, the Mac only those you allowed.
+
+**A crash.** What voice's work does is written down as it goes, in `~/.friedliver/journal`, for your user only: what you asked and
+FriedLiver's own words for each step, never what was typed (`host/journal.ts`). A step that cannot be taken back is on the
+disk before it is begun, or it is not begun. The file is emptied when the request is over. FriedLiver closed by you takes
+its link file away; ended in any other way it leaves it. Then Maya starts it again, at most 3 times in 10 minutes, and it
+says what was done, and first of all what may have gone through. **Nothing is done again by itself.** Where such a step was
+under way, the next one in the same app or on the same site that cannot be taken back asks on a card in every mode, Full auto too,
+until you answered one: "This may already be done: at 14:03, …. Look there first."
+
+A window of its own is neither opened again nor remembered in a run Maya started, so a card's does not come back empty.
+
+**Measured** (2026-12-25, `companion-cross/test/only-maya/linux.sh`: a real build on CI's Linux, spoken clips through a
+virtual sound device, a scripted agent in the AI's place; two runs, all right in both, the times of the second). FriedLiver
+listened 8.0 s after Maya's start, with no window. A note was written in Mousepad 4.1 s after the words. A send waited on the card; a
+spoken "yes" sent nothing; the click sent it once, after 0.2 s. Killed right after the next click, it was back in 4.4 s, said
+what may have gone through, sent nothing again, and the same send asked for again waited on a card that says so. Killed once more, a
+minute into that card, it came back with no window. Idle, the two together took 7 % of a core and 1054 MB (what their
+processes share counted once). Windows and the Mac (`behind-live.js`, no voice): listening after 4.7 s and 5.5 s, no window, no
+Dock icon, back after a kill in 3.9 s and 4.6 s.
+
+**Not there yet:**
+- A step an agent does by its own commands or its own tools (not FriedLiver's) is not written down.
+- The journal does not know whether the step worked, only that it was begun: Maya asks you to look.
+- The agent is not told by itself what was under way: it hears it when its step is refused or asked about.
+- One engine for each person, which editor windows join, and FriedLiver staying when its window is closed.
+- What it uses when idle is not brought down yet: 7 % of a core and 1 GB, on Linux.
 
 ## Privacy
 
@@ -366,8 +416,9 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   in words. It follows the listener itself (`WakeListener.onState`), not only the setting. On Windows the tray's tooltip
   says it (`companion-cross/src/wake-controls.js`); on Linux too, with how her name is heard there and why it waits
   when the speech model is not here yet (`voice-linux.js` `trayWords`).
-- **One-click mute.** While the wake word is on, *Mute Wake Word* sits at the top level of the menu (no submenu), and
-  **⌃⌥M** (Ctrl+Alt+M on Windows) mutes or unmutes it from any app. Muted, the microphone is let go at once and the
+- **One-click mute.** On Windows and Linux the microphone on the orb, *Mute the Microphone* in the menu and Ctrl+Alt+M from any
+  app close every microphone of hers ([Stop without her name](#stop-without-her-name)). On the Mac, while the wake word is on, *Mute Wake Word*
+  sits at the top level of the menu (no submenu), and **⌃⌥M** mutes or unmutes it from any app. Muted, the microphone is let go at once and the
   wake word stays on, so unmuting needs no other setting.
 - **Sensitivity** (*Wake Word › Sensitivity*: Low, Normal, High; Normal by default) → the recognizer's confidence:
   - Mac: Apple's recognizer gives word confidences only on its final result. **High** takes the first partial result
@@ -676,7 +727,7 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   where it ended. Not her name: the sound is dropped at once (zeroed).
 - **What it costs.** No whisper run for a stretch under **250 ms**, at most its first **3 s** (a long stretch is
   transcribed once, while it goes on, and not again until a pause), **one whisper at a time** (a stretch that ends
-  while one runs is dropped, not queued), whisper on at most half the cores (at most 4), and none while Maya speaks
+  while one runs is dropped, not queued), whisper on half the cores, or all but one while the computer does nothing else (at most 4: `whisper.js` `threadsNow`), and none while Maya speaks
   (those stretches are not even transcribed). Right after the orb's Stop her name still wakes her: its 30 s quiet only
   keeps her from listening again by herself, and a request said by name is a new one. A steady sound that never pauses
   (a fan) is taken as the room's quiet after 10 s. In a quiet room nothing runs. While people talk near it, each
@@ -702,6 +753,197 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   little differently on each run, so the lines that pass are near the Normal sensitivity's thresholds on some takes
   (on five takes run on Windows: "Hey Maya. Open Notes." passed 3, "Maya, Maya, scroll down." 4, "Maya, open the
   terminal." 5; none of the four lines that should not wake her did). On a miss the bench prints what whisper wrote.
+
+## Understood the first time
+
+The independent audit of 2026-12-25 found 7 of 12 sayings understood at once. The causes, and what is done now:
+
+| Cause | Now |
+|---|---|
+| In a conversation left open for 12 s, the clock that ends a request had counted the quiet before the person spoke: "Hey Maya" was cut off from the rest | The clock starts when they begin to speak |
+| Whisper ran with a thread for every core. On 4 cores with 2 busy, a short saying then took 12.9 s (middle of 6) instead of 1.2 s with 2 threads | Half the cores; all but one only while the computer does nothing else (`whisper.js` `threadsNow`). Out of time once, it is heard again |
+| The microphone closed between two requests, and for 0.6 s after one everything was taken for her echo | It stays open for 2 s and the next request is heard from its first word |
+| Said twice and heard as one long saying | The same words after her name twice are one request |
+| The whole saying was transcribed again after the wake word had heard it | Not when it was sure of every word |
+
+A finished request starts once 1.2 s of quiet have passed in all (`shared/voice.ts` `QUIET_MS`), later when the person has
+begun to speak on. It was 1.5 s on top of the quiet and the recognizer's time.
+
+**Measured** with the real Companion (`companion-cross/test/requests-linux.js`): 20 requests and 10 sentences not for her,
+other than the audit's; 5 Piper voices, 3 speeds, 5 with noise 15 dB below the voice, 2 to 33 s between them; 4 cores.
+Synthetic voices are not real people, and no real microphone or room was used. "Understood": at most one word in five wrong.
+
+| | Before (`78e0f67`) | Now |
+|---|---|---|
+| Understood the first time | 7 of 20 | 19 of 20 |
+| The same with 2 of 4 cores busy | 0 of 19 (stopped at its time limit) | 20 of 20 |
+| Last word to the start of the work, middle / 19 of 20 | 6.0 / 10.1 s | 1.8 / 3.0 s; busy 2.2 / 2.8 s |
+| Taken though not for her | 2 of 10 | 2 of 10 ("Can you open the window …" in an open conversation; "Hey, my order …") |
+
+**"Hey, my order arrived" (Linux).** Whisper, told to expect "Hey Maya", wrote that for "Hey, my …", "Hey, may I …" and "Hey
+Mia" too: 32 of 192 spoken sentences without her name woke her. Now a name with more words after it that do not begin as a
+request ("open", "scroll") is heard once more without being told (`wake-linux.js` anotherWord): 0 of 192 woke her, and the
+55 of 60 "Hey Maya" clips that did before still do. Such a request ("Hey Maya, what time is it?") begins one whisper run
+later (0.7 to 1.7 s on the busy test computer). Windows and the Mac listen with their own recognizers, not measured with these.
+
+The audit's own sayings with 2 of 4 cores busy (11 requests; "Maya, stop" is counted above): the words arrived at once for 10 of
+11 on `f4c54e8`. "Hey Maya, gross" was missed and mended after. On `d48203d` 7 of 7 arrived, that one too; the test's time limit then
+closed the app, so the other 4 were not tried. Not measured again: the time to the first action with the AI in it.
+
+"Open the calculator" and "open my browser" are direct commands like "open Notepad" (`shared/instant.ts`), through the same
+approvals. Only an app of that very name counts; "open the report" goes to the agent.
+
+## Stop without her name
+
+While Maya speaks, or a task voice started runs, a few words work with no "Hey Maya"
+(`companion-cross/src/ears.js` on Windows and Linux; `companion-app/Sources/CompanionCore/ControlEars.swift` on the Mac):
+
+| You say | What happens |
+|---|---|
+| "Stop", "cancel", "enough", "quit", "never mind", "be quiet", the same asked for ("can you stop?", "I said stop", "you can stop now"), and anything that begins with "stop" or "cancel" ("stop the payment", "cancel the order") | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
+| "Wait", "hold on", "pause", "freeze", "just a second", "could you wait?", and anything that begins like that ("wait, not that one"); "don't send it", "no, don't!" | No new step begins. The step under way ends, and she says so; a plan stops after the step it is at |
+| "Go on" | Only after "wait": the work goes on, and each step looks at its window again first. Later than 30 s after the "wait" it needs her name ("Maya, go on"): a television says "Continue" too |
+
+**Cancelling reliably comes before avoiding a needless pause.** So it goes in two steps:
+
+1. *Hold at once.* As soon as a voice begins over hers (160 ms of it), she falls silent and FriedLiver begins no further
+   step, before anybody knows what is being said. While she is quiet and a task runs, the same happens at the word itself.
+2. *Then the word decides.* A small recognizer that knows only these phrases (`src/keywords.js`,
+   `keywords/SOURCE.txt`; 5 MB, on this computer, in a process of its own) says so 0.2 s after a "stop", "cancel" or
+   "wait" said on its own. Said inside more words, or missed by it, whisper decides from the whole ("the stop button is
+   red" lets the work go on; "stop the payment" stops it). Every stretch of speech is looked at, none is dropped for a newer one.
+
+When it heard one of the words and whisper's text has it too but not plainly as an order ("he told me to stop"), or nobody can
+tell, or other words were said over her without her name, the hold stays, and she asks: "I heard you and I'm
+waiting. Say go on, or stop."
+
+- **A hold is never lost.** It is for everything asked before it: also a request whose chat is still being made, whose
+  window is still being read, or whose words still wait for their rest. Only words begun after the latest "wait" let go
+  of it. It goes to every FriedLiver window that was talked to. It ends when what it held has ended. When the Companion
+  is gone or voice is switched off meanwhile, the work stays held and the editor asks on the screen: *Go On* or *Stop*.
+- **A hold for a voice or a noise is a quiet one** (`quiet` on the link): it holds as well, but its end never ends a wait
+  that the person asked for (`voiceRun.ts` hold), it takes no yes away, and nothing is said of it.
+- **Nothing is claimed that is not known.** "Waiting." and "Going on." are said when FriedLiver has answered. A window
+  that does not answer within 2 s: she says that she cannot tell. When the connection broke she says that, not "Going on.".
+  "Waiting, once this step has ended" only when a step acts at that moment, not when it waits for a yes or the screen.
+- **A yes given before a "wait" does not count after it** for what cannot be taken back (paying, sending, deleting), in an app or in
+  the browser: the step is refused and asked about again (`bridgeRequests.ts` `HELD_SINCE`), also when the "wait" came
+  and went while the step was being looked at a second time. "Go on" is not a yes.
+- **After a long wait an agent's step is not done** (`core.ts` `HELD_LONG`, 30 s): its tool call may have run out of time, and
+  nobody would hear what came of it. It is told to look and ask again. Your own commands and saved jobs go on where they were.
+- **Nothing else is taken there.** What these ears hear can stop, hold or let go of a hold. It never becomes a request
+  or an answer by itself, and never allows anything: "yes", "go ahead" and "send it" are dropped. "Don't stop" and "a bus
+  stop" are not stops; "stop the music", "stop the timer" and "stop taking notes" are the Companion's own commands.
+- **Other words over her** ("Maya, the other file") go on as a request only when said to her by name; others are shown
+  as not sent. A cough, a door or her own echo, and she goes on where she was, and so does the work; after two such in
+  one answer only words stop her. The microphone cannot tell who spoke: a television can silence and hold her.
+- **What she says after a stop** comes from FriedLiver's own record of its steps (`host/stepLog.ts`,
+  `shared/stopped.ts`), never from the agent. A plan that stopped part way is told as the steps it did, not as the whole.
+  A step that was cut off and cannot be taken back is said first: "This may have gone through: … Please check; I won't do it again."
+- **Her own voice.** The microphone is a second one, through Chromium with its echo cancelling on, so what this app
+  plays is taken out. When she says one of the words herself, the sound heard is compared with hers (`HerVoice`), and
+  is ignored only when it follows hers closely. If that is not clear, she stops. The system's voice (when hers is off)
+  is not taken out by the echo cancelling: then a stop counts unless her answer holds that word.
+- **An agent's own terminal commands** are ended by "stop" but are not held by "wait": only FriedLiver's steps are.
+
+**The microphone, and the one control that mutes it.** For these words it is open only while she speaks or a task runs.
+The orb always has a small microphone at its top right: green while anything of hers hears, grey while closed, red and
+struck through while muted. A click on it, Ctrl+Alt+M from any app, or *Mute the Microphone* in the menu closes every microphone
+at once: for her name, for the request being heard (dropped, nothing of it is sent), for "stop" and "wait", and for notes,
+which end. *Hear "Stop" While I Talk or Work* turns only these words off.
+
+**What voice sends off this computer, and when**
+
+| What | Where | When |
+|---|---|---|
+| Sound | Nowhere. Not to a file either | Never. On the Mac the prompt window's microphone could use Apple's servers where the Mac had no recognizer of its own for the language; since this version it says so and does not listen |
+| The words of a request, as text | From the Companion to FriedLiver on this computer; from there to the AI service of the agent you chose | When a request is sent: after "Hey Maya", the talk key or a click, or in an open conversation when it reads as a request. Not: her name alone, "stop", "wait", "go on", an instant command or a saved job (unless it cannot be done that way and the agent takes over), words shown as not sent |
+| A call's transcript, as text | The same agent's AI service | Only when you took notes, to write them up |
+| Nothing of yours: a download is asked for | huggingface.co: whisper's model, once; on Linux also Maya's voice, once. github.com: updates | At first use; updates as set in the menu |
+| What she says | Nowhere: her voice, and the system's voice that stands in for it, are made on this computer | |
+
+**Measured** (2026-12-25). One computer with 4 cores that also did other work; spoken clips made by Piper, 12 voices.
+No real person, room, loudspeaker or microphone.
+
+The real Companion on Linux, her real voice, through a virtual sound device where her sound comes straight back into the
+microphone (`companion-cross/test/stop-live.js`). "Stop", "cancel" and "wait" in turn, alone and as "Maya, stop", "stop
+it", "okay, stop", "cancel that", "hold on". Times are from the end of the word; before it ended is below 0. *Held*: no further step begins.
+
+| Said | Computer | Right | Held (middle / worst) | Known as stop or wait (middle / worst) |
+|---|---|---|---|---|
+| Over her voice | idle | 23 of 24; the other was held and not cancelled | -0.22 / 0.25 s | 0.27 / 1.23 s |
+| Over her voice | 2 of 4 cores busy | 24 of 24 | -0.18 / 0.60 s | 0.41 / 1.88 s |
+| While a task runs | idle | 20 of 20 | -0.04 / 0.25 s | 0.19 / 1.35 s |
+| While a task runs | 2 of 4 cores busy | 20 of 20 | 0.17 / 0.67 s | 0.23 / 0.87 s |
+| "Go on" after a wait | both | 6 of 8 | | 1.6 / 3.15 s |
+| Ctrl+Alt+M | busy | closed after 0.025 s; a "stop" said then did nothing (one try) | | |
+
+None was lost: every one held the work. Over 1 s to know the word: 3 of 44 idle and 5 of 44 busy, nearly all of them those the small
+recognizer did not hear and whisper had to. Before (`5224fde`): 20 of 24 taken, 1.3 to 1.7 s in the middle, 4.5 s at worst, and nothing held meanwhile.
+
+The two recognizers alone, over the same clips in a quiet room (a model of the time, not the app):
+
+| Case | Right |
+|---|---|
+| Stops / waits | 84 of 84, 24 of 24; known 0.19 s after the word (middle), 0.96 s at worst |
+| Sentences that only hold the words, and "stop the music" (144) | 11 taken by mistake (6 of them holds); 85 held the work for about 1.2 s until whisper knew better |
+| Sentences that begin with one ("cancel my subscription email", "wait for the bus") | taken, as chosen above |
+| Stops with her voice left at 20 / 10 dB under the person's | 24 / 23 of 24 |
+| Stops while she says the words herself, the same | 11 / 11 of 12 |
+| Her alone saying the words, the same | 0 / 6 of 6 stopped her: **if the echo cancelling fails, she can stop herself** |
+| Loud talk by many people holding the words, 12 s | 4 of 4 with a needless stop or hold |
+| A loud fan alone, 12 s | 0 of 4 |
+
+The small recognizer looks at 0.32 s of sound at a time, and a short word that falls badly across two looks is missed
+(about 15 of 132 clips), so each stretch is heard twice, half a look apart (2 of 132). It takes about 12 % of one core while somebody speaks.
+
+**Her own other words.** At 20 dB below her voice the small recognizer made a "stop" of her "red button" and she cut herself
+off (4 of 12 answers with that sentence). A word she did not say is now hers when its sound follows hers and is no louder
+than hers comes back: 0 of 40 answers full of the words stopped or paused her at 20 dB. In the real app on Linux, with 4
+cores shared with other jobs, 1 of 20 answers stopped her: the sound came back to the microphone 1.8 s late, more than the 0.7 s
+that is allowed for. Not solved.
+
+**On a real Mac** (GitHub's, Apple silicon, `companion-app/scripts/ears-check.sh`, run 51755879199): the real app, with spoken
+clips put in where the microphone's sound comes, one computer voice. Ten stops and waits while a task ran: no further step began
+0.15 s after the word at worst. Eight were told to FriedLiver 0.02 to 0.21 s after it; "Maya, stop" twice only after 5.1 s, as
+the Mac's own recognizer did not answer there. It is waited for 1.5 s now where the word came near the start (tested on
+Linux only). "Stop" over her voice 0.12 s. The mute control closed the microphone in 0.003 s. In a run before, the first live one,
+the app ended at her first answer in the Mac's own voice; that is mended. The microphone opened with macOS's echo cancelling
+on. **Not shown there:** a real voice, a room, her voice coming back through a loudspeaker.
+
+**On a real Windows, and on Linux** (GitHub's, `companion-cross/test/stop-file.js`): the real app, its microphone read from a file
+by Chromium, one computer voice. Windows (`1b400ca`): 17 of 17. Of the 8 stops and waits, no further step began
+0.13 s after the word or sooner, but for one (0.21 s), and FriedLiver was told 0.16 to 0.21 s after it; "Don't stop" and "Stop the music"
+stopped nothing; four times "Stop." as the first word of a newly opened microphone; the mute key closed it in 1.4 s, most of
+that the test's own way of pressing it. Linux, the same commit: 16 of 17; "Stop the music" just after she spoke was held and asked about.
+**Not shown there:** her name, a real microphone, a room, her voice coming back.
+
+**Headphones.** With nothing of her voice in the microphone, Chromium's echo cancelling took parts of the person's words away
+while she spoke: 4 of 10 words over her were lost in that test on Linux ("Hold on" came as "Hold."), and one of 5 on Windows. The
+sound without echo cancelling now comes beside it and counts once 3 s of her speech were not in it, until it follows hers
+again (`ears.js` EchoGuard). She remembers which it was the last time; only in the first 3 s
+she ever speaks with headphones may a word still be lost so.
+
+**With her own sound back in the microphone, after all this** (the real app on Linux, computer shared with other jobs): over her
+9 of 9 (in a tenth try she had not begun to speak after 15 s), while a task ran 10 of 10; held 0.31 s after the word at worst,
+known 0.21 to 0.27 s after it in the middle and 0.62 s at worst; "go on" after 0.7 s.
+
+**How soon she speaks.** Her long answers had not begun after 15 s in 6 of 16 tries. Three causes: her voice ran with a
+thread for every core, and such threads wait for the busiest one; nothing is heard before the first piece is whole, and
+that was a clause of 60 letters or more; and one computer's worth of sound took about as long to make as to say. Now it
+uses half the cores, and an answer's first piece is short. Her voice alone, from asked to first sound, 8 answers each:
+before 1.8 to 5.4 s, and 4.0 to 12.9 s with 2 of 4 cores busy; now 1.6 to 2.4 s, and 1.8 to 3.9 s. In the app, where the
+test makes her drop one line for the next, all 48 long answers began: after 3.2 s in the middle (5.7 s at most) idle, 6.8 s
+(9.3 s) busy. A piece that is being made when she is cut off is still made to its end first; that is not solved.
+
+**To try on a real computer** (Windows, or Linux with loudspeakers; not done yet). Turn the wake word on, headphones off,
+the loudspeaker at a normal level:
+1. Say "Hey Maya, what can you do?". While she answers, say "Stop". She must be silent before you finish the word.
+2. Let her talk with nobody speaking, ten times. She must not cut herself off. If she does, her echo is not taken out.
+3. While she answers, cough, or knock on the table. She may pause, and must go on.
+4. Start a longer task ("Open Notes and write ten short lines"), then say "Stop" from 2 m away. No new line may begin,
+   and she must say what was done. Again with "Wait", then "Go on".
+5. Look at the orb: the small microphone shows only while she talks or works.
 
 ## Instant commands
 
@@ -1178,9 +1420,12 @@ Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Window
 Lines are JSON, one object each, with `"v": 1`. Companion to editor: `hello` (`token`, `client`), then
 `partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far; `to`, a named agent the wake word heard;
 on a `final`, `front`, the app in front when the person spoke), `cancel` (`utterance`), `typed`
-(`text`; `id`, to be answered `got`), `stop` (the session shortcut during a run; handled as a spoken "stop"). Editor to
-Companion: `ready` (`workspace`; `acks: true` when it answers `got`), `got` (`id`: that typed line was taken), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped`, `done`
-(the voice chat's turn ended and nothing runs: the session shortcut starts anew), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
+(`text`; `id`, to be answered `got`), `stop` (the session shortcut during a run; handled as a spoken "stop"), `hold`
+and `go` ("wait" and "go on": nothing in them but that). Editor to
+Companion: `ready` (`workspace`; `acks: true` when it answers `got`, `holds: true` when it knows `hold` and `go`), `got` (`id`: that typed line was taken), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped` (`telling: true` when what was already done follows as `said`),
+`held` (`on`), `acted` (the request's first step in an app was done, for the times), `done`
+(the voice chat's turn ended and nothing runs: the session shortcut starts anew; it and `said` carry `undone: true` when the
+answer says that something was not done, or asks: the Companion then shows no "Done", tick or "finished" of its own), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
 `started`, `ended`, `segments`: `{who: "you"|"others", at, text}`), which alone may be up to 2 MB and only after
 the token; the editor answers `notes-working` (`id`, `agent`), then `notes` (`id`, `partial`, `markdown`) or
 `notes-error` (`id`, `message`). "Take notes", "stop taking notes" and "notes so far" are the Companion's, and the

@@ -28,7 +28,7 @@ const LEADING = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm
 /** Only sound, not words. */
 const NOISE = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'eh', 'oh']);
 /** A stop said on its own, as the editor reads it (its isStopPhrase): these must still stop a running request. */
-const STOPS = new Set(['stop', 'cancel', 'abort', 'halt', 'stop it', 'stop that', 'stop this', 'stop everything', 'stop working', 'cancel it', 'cancel that', 'cancel this', 'cancel everything', 'never mind', 'nevermind']);
+const STOPS = new Set(['stop', 'cancel', 'abort', 'halt', 'stop it', 'stop that', 'stop this', 'stop everything', 'stop working', 'cancel it', 'cancel that', 'cancel this', 'cancel everything', 'never mind', 'nevermind', 'enough', "that's enough", 'that is enough', 'quit', 'quit it', 'quit that']);
 /** One word that is a whole request (the editor's instant "again" and "more", and the usual short ones). */
 const SHORT = new Set(['stop', 'cancel', 'abort', 'halt', 'nevermind', 'undo', 'redo', 'again', 'more', 'continue', 'help']);
 /** The verbs a request starts with ("make it blue", "open Chrome", "scroll down"). */
@@ -79,6 +79,19 @@ function afterLeadIns(text) {
   }
   const rest = clauses.slice(n).join(',').trim();
   return n && words(rest).length ? rest : null;
+}
+
+/** A word or two and then a sentence of its own ("Amire. Make a table with 3 columns"): { first, rest }, or null. */
+function opening(text) {
+  const m = /^\s*([^.!?,]+)[.!?,]+\s+(\S.*)$/s.exec(String(text == null ? '' : text));
+  return m && words(m[1]).length <= 2 && words(m[2]).length ? { first: m[1], rest: m[2] } : null;
+}
+/** Her name as whisper base.en wrote it in noise or a hurry ("Amire", "Meyer", "Myr", "A Maya"). */
+const NEAR_NAME = /^(?:(?:hey|hi|a|ey) ?)?a?m[aeiy][aeiyr]{1,3}$/;
+/** A request with her misheard name taken off its front. It never makes the words count as said to her by name. */
+function withoutMisheardName(text) {
+  const o = opening(text);
+  return o && NEAR_NAME.test(words(o.first).join(' ')) ? o.rest : text;
 }
 
 /** Whether something said ends with a question ("Which file?", "…the red one or the blue one?”"). */
@@ -136,7 +149,21 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
     const r = judge({ text: after, confidence });
     if (r.send) return { send: true, why: `${r.why} after a lead-in` };
   }
+  // Her name misheard before it: what follows counts as it would alone. Only then: after any word or two ("Anna. Open
+  // the door"), 13 of 50 lines of a family's talk and television went on instead of 5.
+  const o = opening(text);
+  if (o && NEAR_NAME.test(words(o.first).join(' '))) {
+    const r = judge({ text: o.rest, confidence });
+    if (r.send) return { send: true, why: `${r.why} after “${o.first.trim()}”` };
+  }
   return { send: false, why: 'not a request' };
 }
 
-module.exports = { judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };
+/** Whether these words begin as something asked of her does: with a verb of a request ("open Notes", "please scroll down"). */
+function opensRequest(text) {
+  const w = String(text == null ? '' : text).toLowerCase().match(/[\p{L}\p{N}']+/gu) || [];
+  while (w.length > 1 && LEADING.has(w[0])) w.shift();
+  return VERBS.has(w[0]);
+}
+
+module.exports = { opensRequest, withoutMisheardName, judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };
