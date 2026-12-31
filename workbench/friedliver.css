@@ -1298,6 +1298,21 @@
 	color: var(--fl-sel-fg) !important;
 }
 
+/* A count is a dot at the icon's corner: a number there covers the icon, and is cut off once it is long. The tooltip
+   and the item's name still say how many. */
+.monaco-workbench.monaco-workbench:not(.hc-black):not(.hc-light) .activitybar > .content :not(.monaco-menu) > .monaco-action-bar .badge:not(.progress-badge) .badge-content:not(.codicon) {
+	top: var(--fl-sp-2);
+	right: var(--fl-sp-2);
+	bottom: auto;
+	width: var(--fl-sp-2);
+	min-width: 0;
+	height: var(--fl-sp-2);
+	padding: 0;
+	overflow: hidden;
+	background-color: var(--fl-fg-2, var(--fl-sel-fg)) !important;
+	font-size: 0;
+}
+
 /* The panel sits under a hairline (§6.7), drawn inside so the layout doesn't move. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.panel.bottom {
 	box-shadow: inset 0 var(--fl-line) 0 var(--fl-border);
