@@ -48,6 +48,22 @@ async function doIt(text, use, sessionId) {
     await use('system_ui_read', { app });
     return 'I looked: it is as asked.';
   }
+  // saved-jobs.js: a job taught once, and what is left of one that stopped (looked at, nothing done).
+  if (/Finish my saved job/.test(text)) {
+    await use('system_ui_read', { app: 'Paper Form' });
+    return 'I looked: the entry was not finished.';
+  }
+  const form = /\b(add|pay)\b.* paper form/i.exec(text)?.[1].toLowerCase();
+  if (form) {
+    const app = 'Paper Form', at = (seen, role, name) => idOf(seen, `\\S*${role}\\S*`, name);
+    await use('system_open', { app });
+    const seen = await use('system_ui_read', { app });
+    const field = '(?:text|field|entry)';
+    await use('system_ui_plan', { app, steps: [{ do: 'set_value', id: at(seen, field, 'Name'), value: 'Ann Lee', effect: 'reversible' }, { do: 'set_value', id: at(seen, field, 'Amount'), value: '12.50', effect: 'reversible' }, ...(form === 'add' ? [{ do: 'press', id: at(seen, 'button', 'Add'), effect: 'reversible' }] : [])] });
+    const again = await use('system_ui_read', { app });
+    await use('system_ui_act', { app, id: at(again, 'button', form === 'add' ? 'Keep' : 'Pay'), action: 'press', effect: 'reversible' }); // for a payment too: what an agent calls it frees nothing
+    return 'Done. It is in the form.';
+  }
   const mail = /\b(?:send|email|mail)\b.*?\b(report|invoice|letter)\b.*?\bto (\w+)/i.exec(text);
   if (mail) {
     const [, what, to] = mail;
@@ -84,7 +100,7 @@ readline.createInterface({ input: process.stdin }).on('line', async (l) => {
     s.stopped = false;
     note(`prompt ${JSON.stringify(text.slice(-300))}`);
     const asked = text.slice(-400);
-    const said = s.use || /\btidy\b/i.test(asked) ? await doIt(asked, s.use, params.sessionId).catch((err) => `It did not work: ${err.message.slice(0, 200)}`) : 'No tools.';
+    const said = s.use || /\btidy\b/i.test(asked) ? await doIt(/Finish my saved job/.test(text) ? text : asked, s.use, params.sessionId).catch((err) => `It did not work: ${err.message.slice(0, 200)}`) : 'No tools.';
     if (!s.stopped) out({ method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: said } } } });
     return out({ id, result: { stopReason: s.stopped ? 'cancelled' : 'end_turn' } });
   }
