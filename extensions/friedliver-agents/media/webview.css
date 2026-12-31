@@ -860,9 +860,6 @@ body[data-platform='windows'] .inbox-main > .apv .apv-act {
   gap: 0 var(--sp-2);
   color: var(--fg-2);
 }
-button.inbox-entry[data-waiting] {
-  color: var(--decision);
-}
 /* Narrow: the list above, the decision below. */
 @media (max-width: 720px) {
   .inbox {

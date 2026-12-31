@@ -2469,10 +2469,10 @@ async function inboxChecks({ open, check }) {
   }
 
   const side = await open('surface=chat&theme=dark-2026&side=1&list=1&fixture=inbox', 300, 800);
-  await side.waitForSelector('.inbox-entry');
-  check((await side.locator('.inbox-entry').innerText()).trim() === 'Inbox · 10', 'the Chats view shows Inbox · 10');
+  await side.waitForSelector('.all-tasks');
+  check((await side.locator('.all-tasks').getAttribute('title')) === 'All tasks · 10 waiting for you', 'the Chats view says 10 wait for you');
   await clear(side);
-  await side.locator('.inbox-entry').click();
+  await side.locator('.all-tasks').click();
   check(JSON.stringify(await answers(side)) === JSON.stringify([{ type: 'openInbox' }]), '...and opens it');
   await side.close();
 }

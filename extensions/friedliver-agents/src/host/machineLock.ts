@@ -99,8 +99,8 @@ export class MachineLock {
     }
   }
 
-  private stale(o: MachineLockFile): boolean {
-    return !(this.opts.alive ?? running)(o.pid) || this.now() - o.beat > this.staleMs;
+  private alive(o: MachineLockFile): boolean {
+    return (this.opts.alive ?? running)(o.pid);
   }
 
   /**
@@ -112,6 +112,8 @@ export class MachineLock {
     let told = '';
     let refusedSince: number | undefined;
     let cleared = false;
+    /** A heartbeat too old, of a process that still runs, and since when it was seen so. */
+    let still: { beat: number; token: string; at: number } | undefined;
     const platform = this.opts.platform ?? process.platform;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped while waiting for the screen.');
@@ -137,7 +139,11 @@ export class MachineLock {
       }
       const other = await this.read();
       if (!other) cleared = (await this.clearBlank()) || cleared;
-      if (other && this.stale(other)) {
+      const old = !!other && this.now() - other.beat > this.staleMs;
+      if (!old) still = undefined;
+      else if (still?.token !== other.token || still.beat !== other.beat) still = { token: other.token, beat: other.beat, at: Date.now() };
+      // After the computer slept every heartbeat is old: a holder that runs gets the time of one more to show it goes on.
+      if (other && (!this.alive(other) || (still && Date.now() - still.at >= Math.max(50, this.beatMs)))) {
         await this.takeStale(other);
         cleared = true;
       }
@@ -166,6 +172,9 @@ export class MachineLock {
 
   /** Moves a stale lock aside; if another window took it over in between, puts that one back. */
   private async takeStale(seen: MachineLockFile): Promise<void> {
+    // Asked last: what was read may have been let go of meanwhile, and the next one's lock is not to be moved.
+    const now = await this.read();
+    if (now?.token !== seen.token || now.beat !== seen.beat) return;
     const aside = `${this.file}.${this.pid}.${randomBytes(4).toString('hex')}.stale`;
     try {
       await rename(this.file, aside);

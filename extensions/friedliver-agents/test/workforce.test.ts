@@ -622,12 +622,28 @@ describe('the desktop lock across FriedLiver windows (a lock file)', () => {
 
   it('a holder whose heartbeat stopped (frozen) is taken over once it is stale', async () => {
     const file = lockFile();
-    writeFileSync(file, JSON.stringify({ pid: process.pid, token: 'frozen', name: 'Scout', since: Date.now() - 60_000, beat: Date.now() - 300 }));
-    const lock = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10, staleMs: 500 }) });
-    const t = Date.now();
+    // Timed from the heartbeat itself: a slow disk before the wait starts changes nothing.
+    const beat = Date.now() - 300;
+    writeFileSync(file, JSON.stringify({ pid: process.pid, token: 'frozen', name: 'Scout', since: beat - 60_000, beat }));
+    const lock = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10, staleMs: 500, beatMs: 100 }) });
     await lock.hold({ chatId: 'p', name: 'Pilot' }, never, async () => {});
-    expect(Date.now() - t).toBeGreaterThanOrEqual(150);
+    expect(Date.now() - beat).toBeGreaterThanOrEqual(600);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it('after the computer slept, a holder that goes on keeps the screen though its heartbeat is old', async () => {
+    const file = lockFile();
+    const lock = { pid: process.pid, token: 'awake', name: 'Scout', since: Date.now() - 60_000, beat: Date.now() - 60_000 };
+    writeFileSync(file, JSON.stringify(lock));
+    const stop = new AbortController();
+    const waits = new MachineLock({ file, pollMs: 5, staleMs: 5000, beatMs: 400 }).acquire('Pilot', stop.signal);
+    waits.catch(() => {});
+    await new Promise((r) => setTimeout(r, 60));
+    writeFileSync(file, JSON.stringify({ ...lock, beat: Date.now() }));
+    await new Promise((r) => setTimeout(r, 600));
+    expect((JSON.parse(readFileSync(file, 'utf8')) as { token: string }).token).toBe('awake');
+    stop.abort(new Error('Stopped by the person.'));
+    await expect(waits).rejects.toThrow('Stopped by the person.');
   });
 
   it('a step stopped while another window has the screen leaves the line; the next one here goes once it is free', async () => {
