@@ -194,7 +194,7 @@ module.exports = (async () => {
     assert.strictEqual(voiceWin.stripWake('Pay Maya. Open the text editor and type hello.', ['Maya']), 'Open the text editor and type hello.', 'and the name is taken off it, misheard again');
     const alone = await spot([[500, false], [900, true], [800, false]], ['Pay Maya.']);
     assert.deepStrictEqual(alone.woke.map((e) => e.heard), ['Hey Maya.']);
-    // With no mark after her name: only a word whisper doubted, before a request (a played clip, 2026-12-31: pay 0.40).
+    // With no mark after her name: only a word whisper doubted, before a request (a played clip, 2026-12-31: pay 0.40 to 0.52).
     const doubt = (text, p) => wl.mendGreeting({ text, words: text.split(' ').map((word, i) => ({ word, p: i ? 0.9 : p })) }, ['Maya'])?.text;
     assert.strictEqual(doubt('Pay Maya write a short note in the text.', 0.4), 'Hey Maya write a short note in the text.');
     assert.strictEqual(doubt('Pay Maya write a short note in the text.', 0.9), undefined);

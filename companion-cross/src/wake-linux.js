@@ -78,7 +78,7 @@ const SWALLOWED = 0.8;
  */
 const MISHEARD = ['pay', 'a'];
 /** Below this, whisper was not sure that it heard that word. */
-const DOUBTED = 0.5;
+const DOUBTED = 0.8;
 
 /**
  * What whisper heard, { text, words }, with a misheard greeting put right ("Pay Maya. Open Notes." → "Hey Maya. Open
