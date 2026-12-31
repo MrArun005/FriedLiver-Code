@@ -200,6 +200,21 @@ describe('what the agent advertises', () => {
     await c.send(chat.id, 'hi');
     expect(lastReply(c.chat(chat.id)!)).toBe('You said: hi (demo-small · low)');
   });
+
+  it('keeps a message sent while the choices are still being applied until they are', async () => {
+    const dir = await gitRepo();
+    let asked = false;
+    let go = () => {};
+    const slow = new Promise<void>((r) => (go = r));
+    // Read once the session is open and before any choice is applied.
+    const { core: c } = core(dir, { modelVisibility: async () => ((asked = true), await slow, undefined) });
+    const chat = await c.createChat('demo', { choices: { model: 'demo-small', thought_level: 'low' } });
+    await waitFor(() => asked);
+    const sent = c.send(chat.id, 'hi');
+    setTimeout(go, 300);
+    await sent;
+    expect(lastReply(c.chat(chat.id)!)).toBe('You said: hi (demo-small · low)');
+  });
 });
 
 describe('approval levels and the agent’s own modes', () => {

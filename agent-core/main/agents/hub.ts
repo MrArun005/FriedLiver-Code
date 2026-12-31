@@ -480,8 +480,11 @@ export class AgentHub {
   }
 
   private ensureSession(chat: ChatState, agent: RunningAgent): Promise<void> {
+    // A session that is open but still being told the chat's model, effort and mode is waited for: a message sent
+    // meanwhile would run without them.
+    if (chat.starting) return chat.starting;
     if (chat.sessionId && chat.sessionGeneration === agent.generation) return Promise.resolve();
-    chat.starting ??= this.openSession(chat, agent).finally(() => {
+    chat.starting = this.openSession(chat, agent).finally(() => {
       chat.starting = undefined;
     });
     return chat.starting;
