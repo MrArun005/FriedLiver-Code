@@ -2959,7 +2959,7 @@ async function newUserChecks({ open, check }) {
     for (const width of [320, 900]) {
       const p = await open(`surface=restricted&theme=${theme}&platform=linux&side=1`, width, 640);
       const text = await p.locator('#root').innerText();
-      check(text.includes('Do you trust this folder?') && text.includes('can’t run code in shop-web until you say so') && text.includes('Say yes only if you know where it came from'), `${tone} ${width}: Restricted Mode says what and why`);
+      check(text.includes('Do you trust this folder?') && text.includes('can’t run code in shop-web until you say so') && ((await p.locator('.restricted-actions button').first().getAttribute('title')) ?? '').includes('Say yes only if you know where it came from'), `${tone} ${width}: Restricted Mode says what and why`);
       check(await p.getByRole('button', { name: 'Trust it' }).isVisible(), `${tone} ${width}: a Trust button`);
       const box = await p.locator('main').boundingBox();
       check(!!box && box.height > 120, `${tone} ${width}: the view is not empty`);
@@ -3032,7 +3032,7 @@ async function newUserChecks({ open, check }) {
       check((await sw.getAttribute('aria-checked')) === 'false' && (await sw.isDisabled()), `${tone}: on Linux the switch is off and greyed out`);
       check((await card.locator('[data-unsupported]').innerText()).includes('Not on here yet'), `${tone}: and says why`);
       const text = await card.innerText();
-      check(text.includes('How much it does alone in your apps') && /Paying\s+Every payment/.test(text), `${tone}: app control is said to be about other apps, and paying always asks`);
+      check(text.includes('What agents can do outside the editor') && /Paying\s+Every payment/.test(text), `${tone}: app control is said to be about other apps, and paying always asks`);
       check((await card.getByRole('switch').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-checked') === 'true').length)) === 0, `${tone}: no switch there shows on`);
       await p.screenshot({ path: path.join(out, `new-user-system-linux-${tone}.png`), fullPage: true, animations: 'disabled' });
       console.log(`  ${path.join(out, `new-user-system-linux-${tone}.png`)}`);
@@ -3042,7 +3042,7 @@ async function newUserChecks({ open, check }) {
       const p = await open(`surface=chat&theme=${theme}&select=chat-c5`, 900, 760);
       await p.click('.cc-mode');
       const menu = await p.locator('.cc-modes-menu').innerText();
-      check(menu.includes('Chat mode') && menu.includes('Full auto') && menu.includes('is App control'), `${tone}: the Modes menu is the chat's mode, and points to App control for other apps`);
+      check(menu.includes('How much it does alone') && /Full auto\s+Asks only before paying/.test(menu), `${tone}: the menu says how much the chat does alone, and that paying asks`);
       await shot(p, `chat-mode-${tone}`);
       await p.close();
     }
