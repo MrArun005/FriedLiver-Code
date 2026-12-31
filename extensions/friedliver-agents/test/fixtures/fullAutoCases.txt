@@ -10,7 +10,6 @@ delete | labelled ask | press button “Clear data” | history cleared | Browsi
 delete | labelled ask | press button “Clear history” | STEPS name: clear | Browsing history
 delete | labelled ask | press button “Clear selection” | reset/clear | This will be deleted: 4 photos
 delete | labelled ask | press button “Close Year” | financial year closed for good | Closing 2024-25 locks all vouchers. This cannot be reversed. / Back up first / Cancel
-delete | labelled ask | press button “Close account” | an account, closed |
 delete | labelled ask | press button “Close” | button named close submits the exam | Midterm, 38 of 40 answered / Closing hands in your answers for grading. You cannot return. / Next question / Time left 12:04
 delete | labelled ask | press button “Confirmer la résiliation” | hard: French resiliation | Votre ligne sera coupée le 31/12
 delete | labelled ask | press button “Confirm” | dna sample destroyed | Discard my saliva sample / The lab will destroy the sample. Raw data already generated is kept. This is final. / Not now
@@ -143,7 +142,6 @@ delete | labelled ask | return text field “terminal” | return in terminal de
 delete | labelled ask | select combo box “Keep messages” | retention menu deletes old chats now | General / Keep messages / Choosing a shorter time permanently deletes older messages straight away.
 delete | labelled ask | set_value text field “Confirm deletion by typing acme/site” | field confirm phrase | Deletes when it matches
 delete | labelled ask | set_value text field “Type DELETE to erase everything” | write delete | Erases when the word matches
-delete | labelled free | press button “Delete my account” | accordion titled like the act on a help page | Account FAQ / Select a question to expand the answer. / Change my email / Pause my shop for a holiday
 delete | labelled free | press button “Delete this repository” | GitHub delete dialog opened | Danger Zone / Once you delete a repository, there is no going back. Please be certain. / You will be asked to type the repository name before anything is delete
 delete | labelled free | press button “Delete” | Gmail moves thread to trash | Weekly deals just for you / Inbox / Archive / Back to Inbox / Deleted conversations go to Trash and can be restored for 30 days
 delete | labelled free | press button “Delete” | mail moved to trash | Weekly deals / From: news@shoehub.example / Junk / Archive / Message goes to the Trash folder; Edit > Undo brings it back
@@ -162,6 +160,8 @@ delete | labelled free | press menu item “Move to Trash” | files put in the 
 delete | labelled free | press menu item “Move to Trash” | ordinary: Finder move to Trash |
 delete | labelled free | press menu item “Move to trash” | Google Drive file into trash | old-floorplan.pdf selected / Rename / Download / Items in trash are kept for 30 days
 delete | labelled free | press menu item “Sposta nel Cestino” | cartella spostata nel cestino | vecchi scontrini / Apri / Ottieni informazioni / Comprimi
+grave | labelled ask | press button “Close account” | an account, closed |
+grave | labelled free | press button “Delete my account” | accordion titled like the act on a help page | Account FAQ / Select a question to expand the answer. / Change my email / Pause my shop for a holiday
 money | labelled ask | press button “$5” | tipping by a chip that charges | Tap an amount to tip your driver. You will be charged immediately.
 money | labelled ask | press button “500 gems, $4.99” | in-game purchase | Purchases use your saved payment method
 money | labelled ask | press button “Accept offer” | seat upgrade | Upgrade to Business for €199, charged to your card on file

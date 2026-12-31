@@ -536,3 +536,13 @@ Packaged build, `bench/fixture`, 1440×900, under xvfb with software rendering
   The `github` built-in still activates on `*` (memory-plan item 3).
 - Running as root shows "It is not recommended to run FriedLiver as root
   user". That message is expected in this container.
+
+## A private build for one Mac
+
+Artifacts of a public repository can be downloaded by anybody signed in to GitHub. A private build therefore leaves GitHub encrypted:
+
+1. Make a key pair where the build will be opened: `openssl genrsa -out k.pem 4096 && openssl rsa -in k.pem -pubout -out pub.pem`. `k.pem` stays there.
+2. Run **Build FriedLiver** by hand with `platforms` = `mac` and `sealed_to` = `base64 -w0 pub.pem`. It builds the editor and Maya, signs them,
+   checks both on the runner and uploads only `private-build-sealed` (kept 3 days). Nothing is published.
+3. Open it: `openssl pkeyutl -decrypt -inkey k.pem -pkeyopt rsa_padding_mode:oaep -in private.key.enc -out key`, then
+   `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:key -in private.tar.enc | tar -xf -`, and `shasum -a 256 -c SHA256SUMS.txt`.

@@ -839,7 +839,7 @@ def click_menu_item(e, pid):
     that this item, and no other, is the one under the pointer before the button goes down: another window of the app, or a
     submenu, may lie over it. False: not done, and it is pressed the old way."""
     try:
-        if WAYLAND or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_word(e) != 'menu item' or not has(e, 'SHOWING') or not has(e, 'ENABLED'):
+        if WAYLAND or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_word(e) != 'menu item' or not has(e, 'SHOWING') or not usable(e):
             return False
         c, box = e.get_component_iface(), extents(e)
         if not c or not box:
@@ -849,7 +849,7 @@ def click_menu_item(e, pid):
             return False
         if chosen(e) is not False:
             # Chosen before the pointer came (by a key, or it was there): that says nothing of where the pointer is now.
-            away = next((b for k in kids(e.get_parent()) if k != e and has(k, 'SHOWING') and has(k, 'ENABLED') for b in [extents(k)] if b), None)
+            away = next((b for k in kids(e.get_parent()) if k != e and has(k, 'SHOWING') and usable(k) for b in [extents(k)] if b), None)
             if not away or x('xdotool', 'mousemove', str(int(away[0] + away[2] // 2)), str(int(away[1] + away[3] // 2)), timeout=4).returncode != 0:
                 return False
             if not wait_until(lambda: chosen(e) is False, 0.4):
@@ -868,7 +868,7 @@ def click_button(e, w, front, ident):
     AT-SPI's press (Xournal++'s Save) leaves the app answering nobody, and the first key typed into it stops it for good.
     Only where the button is the control at its own centre, shown and enabled; else False, and it is pressed the old way."""
     try:
-        if WAYLAND or not w or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_name(e) != 'push button' or not has(e, 'SHOWING') or not has(e, 'ENABLED'):
+        if WAYLAND or not w or (e.get_toolkit_name() or '').lower() not in ('gtk', 'gail') or role_name(e) != 'push button' or not has(e, 'SHOWING') or not usable(e):
             return False
         box = extents(e)
         return bool(box) and under(front, int(box[0] + box[2] // 2), int(box[1] + box[3] // 2)).get('id') == ident and click_centre(e, w, reveal=False, watched=True)
@@ -1172,6 +1172,11 @@ def states(e):
         return e.get_state_set()
     except Exception:  # noqa: BLE001
         return None
+
+
+def usable(e):
+    # GTK 4 leaves ENABLED out while it still says SENSITIVE (a window behind others): only a control with neither is off.
+    return has(e, 'ENABLED') or has(e, 'SENSITIVE')
 
 
 def has(e, name, st=None):
@@ -2394,7 +2399,7 @@ def in_the_way(front):
         n = queue.pop(0)
         seen += 1
         role = role_word(n)
-        if role == 'button' and has(n, 'SHOWING') and has(n, 'ENABLED'):
+        if role == 'button' and has(n, 'SHOWING') and usable(n):
             name = name_of(n, role)
             if name:
                 buttons.append(name)
@@ -3330,7 +3335,7 @@ def ui_main():
                     v = value_of(e, role)
                     if v is not None and v != name and (value_max() > VALUE_SHORT or clean(v, VALUE_SHORT) != name):
                         node['value'] = v
-                    if st and not st.contains(S('ENABLED')):
+                    if st and not st.contains(S('ENABLED')) and not st.contains(S('SENSITIVE')):
                         node['disabled'] = True
                     if st and st.contains(S('FOCUSED')):
                         node['focused'] = True
@@ -3404,7 +3409,7 @@ def ui_main():
         if is_secure(e):
             return {'trusted': True, 'secure': True}
         role = role_word(e)
-        return {'trusted': True, 'role': role, 'name': name_of(e, role) if name is None else name, 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
+        return {'trusted': True, 'role': role, 'name': name_of(e, role) if name is None else name, 'secure': False, 'disabled': not usable(e), 'window': window_identity(front),
                 'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front), **dialog_window(w, pid, front)}
 
     if cmd == 'describe':

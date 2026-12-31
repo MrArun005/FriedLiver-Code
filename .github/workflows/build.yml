@@ -19,6 +19,10 @@ on:
         description: 'Platforms to build, comma separated: any of windows, linux, mac'
         required: false
         default: 'windows,linux,mac'
+      sealed_to:
+        description: 'A private build for one person: an RSA public key (PEM, base64 in one line). Mac only. The editor and Maya are checked on the runner and uploaded encrypted to that key, nothing in the clear'
+        required: false
+        default: ''
       perf_bench:
         description: 'Speed bench (scripts/perf-bench.mjs), no build: "quick" = the installed release, it with this ref''s Agents extension, and upstream VS Code; empty = build as usual'
         required: false
@@ -245,6 +249,16 @@ jobs:
           grep -rhE "Extension signature verification result for redhat\.vscode-yaml@[^:]+: Success\." "$tmp/install.log" "$tmp/data/logs" \
             || { echo "::error::the install didn't report a successful Open VSX signature check"; exit 1; }
           rm -rf "$tmp"
+      # A private build (sealed_to): Maya with it, signed the same way; both looked at here, as mac-install does with a build in the clear.
+      - name: Maya, for a private build
+        if: inputs.sealed_to && runner.os == 'macOS'
+        working-directory: companion-app
+        run: |
+          swift test
+          ../companion-cross/scripts/build-whisper.sh
+          scripts/bundle.sh
+          codesign --verify --deep --strict --verbose=2 dist/Companion.app
+          scripts/install-check.sh dist/Companion-macos.zip
       - name: Remove the signing keychain (macOS)
         if: always() && runner.os == 'macOS'
         run: |
@@ -252,21 +266,56 @@ jobs:
           if [ -f "$keychain" ]; then security delete-keychain "$keychain" || true; fi
           rm -f "$RUNNER_TEMP/friedliver-signing.p12"
 
+      # Artifacts of a public repository can be downloaded by anybody who is signed in to GitHub: what is private goes up encrypted.
+      - name: Check and seal the private build
+        if: inputs.sealed_to
+        env:
+          SEALED_TO: ${{ inputs.sealed_to }}
+        run: |
+          set -euo pipefail
+          [ "$RUNNER_OS" = macOS ] || { echo "::error::a private build is made for the Mac only"; exit 1; }
+          dmgs=(installers/FriedLiver-darwin-arm64-*.dmg)
+          [ "${#dmgs[@]}" -eq 1 ] || { echo "::error::${#dmgs[@]} .dmg files"; exit 1; }
+          mkdir "$RUNNER_TEMP/mnt" sealed bundle
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "${dmgs[0]}"
+          app=$(ls -d "$RUNNER_TEMP/mnt"/*.app | head -1)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          "$app/Contents/Resources/app/bin/code" --version
+          lipo -archs "$app"/Contents/MacOS/* | grep -q arm64
+          hdiutil detach "$RUNNER_TEMP/mnt"
+          cp "${dmgs[0]}" companion-app/dist/Companion-macos.zip bundle/
+          (cd bundle && shasum -a 256 ./* | tee SHA256SUMS.txt)
+          printf '%s' "$SEALED_TO" | base64 --decode > "$RUNNER_TEMP/to.pem"
+          (umask 077 && openssl rand -hex 32 > "$RUNNER_TEMP/key")
+          tar -cf - -C bundle . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$RUNNER_TEMP/key" -out sealed/private.tar.enc
+          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/to.pem" -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/key" -out sealed/private.key.enc
+          rm -rf "$RUNNER_TEMP/key" bundle installers
+          shasum -a 256 sealed/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.sealed_to
+        with:
+          name: private-build-sealed
+          path: sealed/*
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
       - name: Archive (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !inputs.sealed_to
         run: tar -czf "$ARTIFACT.tar.gz" "VSCode-$TARGET"
       - name: Archive (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.sealed_to
         run: |
           # build.mjs already signed the app for the .dmg (the certificate, or ad-hoc without it).
           app=$(ls -d "VSCode-$TARGET"/*.app | head -1)
           ditto -c -k --keepParent "$app" "$ARTIFACT.zip"
       - name: Archive (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.sealed_to
         run: Compress-Archive -Path "VSCode-$($env:TARGET)/*" -DestinationPath "$($env:ARTIFACT).zip"
 
       # Portable app (unzip and run) and the installer, as separate downloads.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.sealed_to }}
         with:
           name: ${{ matrix.artifact }}
           path: |
@@ -274,6 +323,7 @@ jobs:
             ${{ matrix.artifact }}.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.sealed_to }}
         with:
           name: ${{ matrix.artifact }}-installer
           path: installers/*
@@ -285,7 +335,7 @@ jobs:
   # On the Mac and Windows, for those of them this run builds.
   downloads-probe:
     needs: plan
-    if: ${{ !inputs.perf_bench && needs.plan.outputs.probe != '[]' }}
+    if: ${{ !inputs.sealed_to && !inputs.perf_bench && needs.plan.outputs.probe != '[]' }}
     strategy:
       fail-fast: false
       matrix:
@@ -315,7 +365,7 @@ jobs:
   # against its computed-style baseline (scripts/workbench-shots.mjs, artifact workbench-shots).
   shots:
     needs: [plan, build]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.mac == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.sealed_to && !inputs.perf_bench && needs.plan.outputs.mac == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -488,7 +538,7 @@ jobs:
   # control's answer when Windows asks, and "open it in Notepad" (test/exactApp.test.ts).
   windows-install:
     needs: [plan, build]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.windows == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.sealed_to && !inputs.perf_bench && needs.plan.outputs.windows == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -540,7 +590,7 @@ jobs:
   # The packages people download, installed as they install them, before anything is published.
   linux-install:
     needs: [plan, build]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.linux == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.sealed_to && !inputs.perf_bench && needs.plan.outputs.linux == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -563,7 +613,7 @@ jobs:
 
   mac-install:
     needs: [plan, build]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.mac == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.sealed_to && !inputs.perf_bench && needs.plan.outputs.mac == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -584,7 +634,7 @@ jobs:
             apps=("$dir"/*.app)
             [ "${#apps[@]}" -eq 1 ] || { echo "::error::$dir holds ${#apps[@]} apps"; exit 1; }
             codesign --verify --deep --strict --verbose=2 "${apps[0]}"
-            "${apps[0]}/Contents/Resources/app/bin/friedliver" --version
+            "${apps[0]}/Contents/Resources/app/bin/code" --version
           done
           hdiutil detach "$PWD/mnt"
 

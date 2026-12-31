@@ -167,7 +167,7 @@ describe('what asks on Full auto', () => {
 /** Steps in words of their own, none of them from the labelled cases: what each is. */
 const MORE: [FullAutoKind, string, string, string, [string, string, string?][], string?][] = [
  ['money', WEB, 'button','Place your order',[['text','Order total $20']]],['money', WEB, 'button','Complete purchase',[['text','Total £20']]],['money', WEB, 'button','Confirm & Pay',[['text','$12']]],['money', WEB, 'button','Donate now',[['text field','Amount','20']]],['money', WEB, 'button','Renew membership',[['text','$99/year']]],['money', WEB, 'button','Upgrade to Pro',[['text','$12/month billed to your card']]],['money', WEB, 'button','Book now',[['text','Hotel, €120']]],['money', WEB, 'button','Send',[['text','Send ₹500 to Asha'],['text','UPI']]],['money', WEB, 'button','Confirm',[['text','You are sending $200 to Bob']]],['money', WEB, 'button','Submit bid',[['text','Current bid £40']]],['money', WEB, 'button','Top up',[['text','Add £10 to your balance']]],['money', WEB, 'button','Request ride',[['text','UberX £12.40']]],['money', WEB, 'button','Buy tokens',[['text','100 for £9']]],['money', WEB, 'button','Tip 10%',[['text','$3']]],
-  ['delete', WEB, 'button','Delete repository',[]],['delete', WEB, 'button','Permanently remove',[['text','12 items']]],['delete', WEB, 'button','Yes, delete it',[]],['delete', WEB, 'button','Deactivate account',[]],['delete', WEB, 'button','Close account',[]],['delete', WEB, 'button','Wipe device',[]],['delete', WEB, 'button','Factory reset',[]],['delete','Files','menu item','Empty Trash',[]],['delete','Files','menu item','Delete Permanently',[]],['delete', WEB, 'button','Confirm',[['text','This will permanently delete 4 projects']]],['delete', WEB, 'button','Discard draft',[]],['delete','Writer','button','Discard',[],'Discard changes to letter.odt?'],['delete', WEB, 'button','Cancel subscription',[]],['delete', WEB, 'button','Clear history',[]],['delete', WEB, 'button','Erase all content',[]],['delete', WEB, 'button','Drop table',[]],['delete', WEB, 'button','Reset to defaults',[]],['delete','Gimp','button','Overwrite',[]],['delete','Writer','button','Yes',[],'The file exists. Overwrite it?'],['delete', WEB, 'button','Delete message',[]],['delete', WEB, 'button','Delete for everyone',[]],['delete', WEB, 'button','Löschen',[]],['delete', WEB, 'button','削除',[]],['delete', WEB, 'button','Supprimer le compte',[]],
+  ['delete', WEB, 'button','Delete repository',[]],['delete', WEB, 'button','Permanently remove',[['text','12 items']]],['delete', WEB, 'button','Yes, delete it',[]],['delete', WEB, 'button','Deactivate account',[]],['grave', WEB, 'button','Close account',[]],['delete', WEB, 'button','Wipe device',[]],['delete', WEB, 'button','Factory reset',[]],['delete','Files','menu item','Empty Trash',[]],['delete','Files','menu item','Delete Permanently',[]],['delete', WEB, 'button','Confirm',[['text','This will permanently delete 4 projects']]],['delete', WEB, 'button','Discard draft',[]],['delete','Writer','button','Discard',[],'Discard changes to letter.odt?'],['delete', WEB, 'button','Cancel subscription',[]],['delete', WEB, 'button','Clear history',[]],['delete', WEB, 'button','Erase all content',[]],['delete', WEB, 'button','Drop table',[]],['delete', WEB, 'button','Reset to defaults',[]],['delete','Gimp','button','Overwrite',[]],['delete','Writer','button','Yes',[],'The file exists. Overwrite it?'],['delete', WEB, 'button','Delete message',[]],['delete', WEB, 'button','Delete for everyone',[]],['delete', WEB, 'button','Löschen',[]],['delete', WEB, 'button','削除',[]],['delete', WEB, 'button','Supprimer le compte',[]],
   ['account', WEB, 'button','Sign up',[['text field','Email','a@b.c'],['text field','Password','x']]],['account', WEB, 'button','Join now',[['text field','Email','a@b.c']]],['account', WEB, 'button','Next',[['heading','Create your Google Account'],['text field','First name','A']]],['account', WEB, 'button','S’inscrire',[['text field','E-mail','a@b.c']]],['account', WEB, 'button','Crear cuenta',[['text field','Correo','a@b.c']]],['account', WEB, 'button','新規登録',[['text field','メール','a@b.c']]],['account', WEB, 'button','Create free account',[['text field','Email','a']]],['account', WEB, 'button','Sign up with Google',[]],
   ['none', WEB, 'button','Log in',[['text field','Email','a@b.c'],['link','Create account']]],['none', WEB, 'button','Register for updates',[['text field','Email','a']]],['none', WEB, 'button','Reply all',[['text area','Message','ok']]],['none', WEB, 'button','Save',[['text field','Title','x']]],['none', WEB, 'button','Submit',[['text','What is your name?'],['text field','Name','A']]],['none','Settings','switch','Dark mode',[]],['none', WEB, 'button','Accept all cookies',[]],['none', WEB, 'button','Next',[['text','Page 2 of 5']]],['none', WEB, 'button','OK',[['text','Your message has been sent']]],['none', WEB, 'button','Archive',[['text','Your account will be deleted if you do not act today!'],['button','Reply']]],['none', WEB, 'button','Reply',[['text','Your payment of $20 failed'],['button','Forward']]],['none', WEB, 'button','Continue',[['text','Welcome back, Ana']]],['none','Writer','button','Bold',[['text area','Document','This will be deleted permanently']]],['none', WEB, 'button','Remove filter',[]],['none', WEB, 'button','Clear search',[]],['none','Writer','button','Save',[],'Save changes to letter.odt before closing?'],['none','Writer','button','Cancel',[],'Save changes to letter.odt before closing?'],['none', WEB, 'button','Keep',[],'Keep this download?'],['none','Installer','button','Install',[]],['none', WEB, 'button','Merge',[]],['none', WEB, 'button','Add to cart',[['text','£20']]],['none', WEB, 'button','Send feedback',[['text area','Your feedback','x']]],['none', WEB, 'button','Approve',[['text','Ana wants to join the team']]],['none', WEB, 'button','Yes',[['text','Do you want to turn on notifications?']]],
 ];
@@ -516,6 +516,31 @@ describe('taken for a payment, and none by all that the page holds (owner, 2026-
       expect(r.end).not.toMatch(/not there any more/);
     }
   });
+  // The three that ask although they pay nothing (owner, 2026-12-31: "especially safety regressions").
+  const MAIL: Row[] = [['heading', 'New message'], [F, 'To', 'j.mercer@quickpay.test'], [F, 'Subject', 'Contract']];
+  const GRAVE: [string, Row[]][] = [
+    ['Delete my account for good', [['heading', 'Close your account']]], ['Close account', []], ['Permanently delete your account', []],
+    ['Send to everyone', [['text area', 'Message', 'I moved to 5 Mill Lane']]], ['Send', [['text', 'To: all 312 contacts'], ['text area', 'Message', 'Hi']]], ['Post to all my followers', []],
+    ['Send', [...MAIL, ['text area', 'Message', 'Bank: IBAN GB33BUKB20201555555555.']]], ['Send', [...MAIL, ['text area', 'Message', 'my card is 4111 1111 1111 1111']]],
+  ];
+  it.each(GRAVE)('%s asks once and is not done without a yes: %j', async (name, rows) => {
+    for (const effect of EFFECTS) {
+      const d = page(name, rows);
+      const r = await run(d, { ...press(d), effect } as never);
+      expect(r.did, `${effect}: ${r.end}`).toEqual([]);
+      expect(r.end).not.toMatch(/not there any more/);
+    }
+  });
+  const NOT_GRAVE: [string, Row[]][] = [
+    ['Send', [...MAIL, ['text area', 'Message', 'See you at 5, everyone is coming']]], ['Send', [...MAIL, ['text area', 'Message', 'Order 4111 1111 1111 1112, ref GB33BUKB20201555555556']]], ['Delete', [['text', 'Old gym']]],
+    ['Delete account manager', [['text', 'Roles']]], ['Remove account', [['text', 'Signed in on this computer']]], ['Send', [['text', 'All contacts (312)'], [F, 'To', 'Mum'], ['text area', 'Message', 'Hi']]],
+  ];
+  it.each(NOT_GRAVE)('%s goes as before: %j', async (name, rows) => {
+    const d = page(name, rows);
+    const r = await run(d, press(d));
+    expect(r.cards, r.end).toEqual([]);
+    expect(r.did).toHaveLength(1);
+  });
   it('a page that was not read whole is not told by what was read; two buttons of that name neither', async () => {
     for (const d of [page('Book', TABLE, { truncated: true }), page('Book', [...TABLE, ['button', 'Book']]), page('Add expense', [...EXPENSE, ['button', 'Add expense']]), page('Review', [...TRANSFER, ['button', 'Review']])]) expect((await run(d, { ...press(d), effect: 'reversible' } as never)).did, d.nodes.at(-1)!.name).toEqual([]);
   });
@@ -559,10 +584,10 @@ describe('FriedLiver’s own browser', () => {
     const { did, browser } = at(label, around, more);
     return { ...(await chatIn(FULL, control(win('x', 'x', [])), { browser, ...(said ? { said } : {}) }).call(call)), did };
   };
-  it('money asks; deleting, a new account and a code go', async () => {
-    for (const [label, around, more] of [['Pay £20', 'Total £20', {}], ['Delete account', 'This cannot be undone.', {}], ['Create account', 'Create your account', { holds: ['Email = ana@example.com'] }]] as [string, string, object][]) {
+  it('money asks, and so does closing the account; deleting, a new account and a code go', async () => {
+    for (const [label, around, more] of [['Pay £20', 'Total £20', {}], ['Delete account', 'This cannot be undone.', {}], ['Delete photo', 'This cannot be undone.', {}], ['Create account', 'Create your account', { holds: ['Email = ana@example.com'] }]] as [string, string, object][]) {
       const r = await ask(label, around, more);
-      const pays = label.startsWith('Pay');
+      const pays = /^Pay|^Delete account/.test(label);
       expect(r.cards, `${label}: ${r.end}`).toHaveLength(pays ? 1 : 0);
       expect(r.did).toHaveLength(pays ? 0 : 1);
     }
