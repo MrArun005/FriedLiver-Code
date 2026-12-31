@@ -27,13 +27,16 @@ function find({ list = places(), read = (f) => fs.readFileSync(f, 'utf8') } = {}
   return null;
 }
 
-/** Starts it with no window; rejects when it could not be started. What makes an Electron program run as plain Node is left out. */
-function start(program, { run = spawn, env = process.env } = {}) {
+/** An end with an error this soon after its start is a start that failed. */
+const FAILS_MS = 3000;
+/** Starts it with no window; rejects when it could not be started, or ended with an error at once. What makes an Electron program run as plain Node is left out. */
+function start(program, { run = spawn, env = process.env, failsMs = FAILS_MS } = {}) {
   const clean = Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'ELECTRON_RUN_AS_NODE' && !k.startsWith('VSCODE_')));
   return new Promise((resolve, reject) => {
     const child = run(program, ['--behind-maya'], { detached: true, stdio: 'ignore', env: clean, windowsHide: true, cwd: os.homedir() });
     child.once('error', reject);
-    child.once('spawn', () => { child.unref(); resolve(); });
+    child.once('exit', (code) => { if (code) reject(new Error(`FriedLiver ended with ${code}`)); });
+    child.once('spawn', () => { child.unref(); setTimeout(resolve, failsMs); });
   });
 }
 

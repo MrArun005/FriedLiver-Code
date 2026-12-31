@@ -20,9 +20,10 @@ module.exports = (async () => {
   assert.strictEqual(require('../../extensions/friedliver-agents/package.json').behindMaya, true, 'this one can');
 
   const ran = [];
-  await b.start('/b/friedliver', { env: { HOME: '/h', ELECTRON_RUN_AS_NODE: '1', VSCODE_PID: '4' }, run: (...a) => { ran.push(a); const c = new EventEmitter(); c.unref = () => ran.push('left alone'); setImmediate(() => c.emit('spawn')); return c; } });
+  await b.start('/b/friedliver', { failsMs: 5, env: { HOME: '/h', ELECTRON_RUN_AS_NODE: '1', VSCODE_PID: '4' }, run: (...a) => { ran.push(a); const c = new EventEmitter(); c.unref = () => ran.push('left alone'); setImmediate(() => c.emit('spawn')); return c; } });
   assert.deepStrictEqual([ran[0][0], ran[0][1], ran[0][2].detached, ran[0][2].env, ran[1]], ['/b/friedliver', ['--behind-maya'], true, { HOME: '/h' }, 'left alone']);
   await assert.rejects(b.start('/none', { run: () => { const c = new EventEmitter(); setImmediate(() => c.emit('error', new Error('ENOENT'))); return c; } }), /ENOENT/);
+  await assert.rejects(b.start('/b', { run: () => { const c = new EventEmitter(); c.unref = () => {}; setImmediate(() => { c.emit('spawn'); c.emit('exit', 1); }); return c; } }), /ended with 1/);
 
   assert.strictEqual(b.whyEnded({ pid: 1, file: 'x' }, { alive: () => true }), null);
   assert.strictEqual(b.whyEnded({ pid: 1, file: 'x' }, { alive: () => false, there: () => true }), 'crashed');
@@ -100,6 +101,29 @@ module.exports = (async () => {
     link.close();
     await tick(30);
     assert.strictEqual(gone.length, 1);
+
+    // Where it does not come up that way (its program ends, or nothing listens), it is started as before, once, and what
+    // was said meanwhile is sent then; with no other way, it is told that it did not start.
+    fs.rmSync(file);
+    for (const how of ['ends', 'silent']) {
+      const heard = [];
+      server.once('connection', (s) => s.on('data', (d) => heard.push(String(d))));
+      let ways = 0;
+      const other = new VoiceLink(() => {}, dir);
+      const up = new Promise((r) => other.startEditor(async () => { if (how === 'ends') throw new Error('ended with 1'); }, r, { everyMs: 10, waitMs: 3000, insteadMs: how === 'ends' ? 60_000 : 50, behind: true, instead: () => {
+        ways++;
+        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, START_HIDDEN_FILE), 'utf8')).behind, undefined);
+        fs.writeFileSync(file, JSON.stringify({ version: 1, pid: process.pid, address, token: 'a'.repeat(32), focusedAt: 1 }));
+      } }));
+      other.send('{"asked":"meanwhile"}\n');
+      assert.deepStrictEqual([await up, ways], [true, 1], how);
+      await tick(30);
+      assert.ok(heard.join('').includes('meanwhile'), how);
+      other.close();
+      fs.rmSync(file);
+    }
+    const none = new VoiceLink(() => {}, dir);
+    assert.strictEqual(await new Promise((r) => none.startEditor(async () => { throw new Error('ended'); }, r, { everyMs: 10, waitMs: 3000, behind: true, instead: () => { throw new Error('not now'); } })), false);
     server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -107,6 +131,7 @@ module.exports = (async () => {
   // main.js: only through the menu's own switch, and never a request again.
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(mainJs.includes('settings.behind !== false && settings.setupDone ? behind.find() : null'));
+  assert.ok(mainJs.includes('{ behind: !!program, instead: program ? openInstead : null }') && mainJs.includes('const behindProgram = () => (behindFailed ? null'), 'and the way from before where it does not start');
   assert.ok(mainJs.includes('behindNow.heard(r);') && mainJs.includes('setTimeout(startBehind, 3000);'));
   console.log('FriedLiver behind Maya: ok');
 })();

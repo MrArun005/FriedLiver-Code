@@ -101,10 +101,13 @@ final class VoiceLinkClient {
     /// `behind`, and FriedLiver says that it can (Behind.can): with no window and no icon in the Dock (`--behind-maya`,
     /// patches/0250-start-behind-maya.patch), and it ends by itself some time after this app is gone. An older one is
     /// hidden by macOS, and its icon is in the Dock.
+    ///
+    /// Where it once did not come up that way, it is started as before from then on.
     func startEditor(behind: Bool = false) -> Bool {
         if isStarting { return true }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: VoiceLinkClient.editorBundleID) else { return false }
-        let behind = behind && Behind.can(app)
+        let behind = behind && !behindFailed && Behind.can(app)
+        startedBehind = behind
         let note = VoiceLinkClient.folder.appendingPathComponent("start-hidden")
         let at = Int64(Date().timeIntervalSince1970 * 1000)
         try? FileManager.default.createDirectory(at: VoiceLinkClient.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -129,8 +132,13 @@ final class VoiceLinkClient {
         return true
     }
 
+    /// Whether the start under way is one with no window, and whether one of those failed.
+    private var startedBehind = false
+    private var behindFailed = false
+
     private func startEnded(_ ok: Bool) {
         guard isStarting else { return }
+        if !ok, startedBehind { behindFailed = true }
         startTimer?.invalidate()
         startTimer = nil
         let lines = held.take()

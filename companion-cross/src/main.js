@@ -333,7 +333,7 @@ function menuTemplate() {
       { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
         ...(VOICE.ok ? [{ label: 'Mute the Microphone', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         // "Stop" and "wait" without her name, while she speaks or a task runs (ears.js).
-        ...(VOICE.ok ? [{ label: 'Hear “Stop” While I Talk or Work', type: 'checkbox', checked: settings.stopByVoice !== false, click: (item) => { settings.stopByVoice = item.checked; saveSettings(); earsUpdate(); } }, ...(behind.places().length ? [{ label: 'Keep FriedLiver Running Behind Me', type: 'checkbox', checked: settings.behind !== false, click: (item) => { settings.behind = item.checked; saveSettings(); if (item.checked) startBehind(); } }] : [])] : []),
+        ...(VOICE.ok ? [{ label: 'Hear “Stop” While I Talk or Work', type: 'checkbox', checked: settings.stopByVoice !== false, click: (item) => { settings.stopByVoice = item.checked; saveSettings(); earsUpdate(); } }, ...(behind.places().length ? [{ label: 'Keep FriedLiver Running Behind Me', type: 'checkbox', checked: settings.behind !== false, click: (item) => { settings.behind = item.checked; saveSettings(); behindFailed = false; if (item.checked) startBehind(); } }] : [])] : []),
         ...(WAKE ? [
         // Windows' own: dictation beside its wake grammar. On Linux whisper already hears everything as itself.
         ...(WIN_VOICE ? [{ label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } }] : []),
@@ -2090,7 +2090,16 @@ function talkingTo() {
  * without having been closed. Only one that says it can be; the menu turns it off, then it starts at the first word.
  */
 const behindNow = new behind.Behind({ restart: startBehind, say: (text, aloud) => { say(text, { sticky: true }); if (aloud) speakReply({ type: 'said', text }); } });
-const behindProgram = () => (settings.behind !== false && settings.setupDone ? behind.find() : null);
+const behindProgram = () => (behindFailed ? null : settings.behind !== false && settings.setupDone ? behind.find() : null);
+/** It did not come up with no window: started from now on as before there was that way, until it is turned on again. */
+let behindFailed = false;
+const openFriedLiver = () => shell.openExternal('friedliver://open');
+/** …at once when something was said for it; what only Maya's own start wanted waits for the next request. */
+function openInstead() {
+  behindFailed = true;
+  if (!voiceNow.utterance && !voiceLink.held?.length) throw new Error('FriedLiver did not start behind Maya');
+  return openFriedLiver();
+}
 function voiceLinkReady() {
   voiceLink ||= new VoiceLink(voiceReply, undefined, { onGone: (link) => { if (behindProgram()) behindNow.gone(link); } });
   return voiceLink;
@@ -2102,7 +2111,7 @@ async function startBehind() {
   if (await voiceLinkReady().connect()) return true;
   if (voiceLink.starting) return voiceLink.whenStarted(); // the person's words, or her own, started it already
   // The person may have begun to speak meanwhile: then they hear that it did not start.
-  return new Promise((done) => { voiceLink.startEditor(() => behind.start(program), (ok) => { if (!ok && voiceNow.utterance) editorMissing(); done(ok); }, { behind: true }); });
+  return new Promise((done) => { voiceLink.startEditor(() => behind.start(program), (ok) => { if (!ok && voiceNow.utterance) editorMissing(); done(ok); }, { behind: true, instead: openInstead }); });
 }
 function editorMissing() {
   if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
@@ -2110,10 +2119,10 @@ function editorMissing() {
 }
 function startEditorForVoice() {
   const program = behindProgram();
-  return voiceLink.startEditor(() => (program ? behind.start(program) : shell.openExternal('friedliver://open')), (ok) => {
+  return voiceLink.startEditor(() => (program ? behind.start(program) : openFriedLiver()), (ok) => {
     if (!ok) { editorMissing(); return; }
     if (voicePanel && voicePanel.isVisible()) { voiceNow.status = talkingTo(); voiceUpdate(); }
-  }, { behind: !!program });
+  }, { behind: !!program, instead: program ? openInstead : null });
 }
 /** Whose sound she is to make now (maya.js; null: the system's voice): the end of the one before it is not the end of hers. */
 let answerNow = null;

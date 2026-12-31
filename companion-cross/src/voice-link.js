@@ -116,29 +116,44 @@ class VoiceLink {
    * Setup and Welcome pages and voice chats off screen (the editor's host/startHidden.ts; on Windows its window still
    * shows), and poll until it listens, up to `waitMs`. What is sent meanwhile is held, in order, and sent then.
    * `behind`: it is started with no window at all (behind.js), and ends by itself some time after she is gone.
+   * `instead`: tried once, as a start of its own, when `open` failed or nothing listened after `insteadMs`.
    * `done(ok)` says how it went; false drops what was held (and each line's deliver() answers false: 'start').
    */
-  startEditor(open, done = () => {}, { waitMs = 30_000, everyMs = 300, now = Date.now, behind = false } = {}) {
+  startEditor(open, done = () => {}, { waitMs = 30_000, everyMs = 300, now = Date.now, behind = false, instead = null, insteadMs = 20_000 } = {}) {
     if (this.startTimer) return true;
     this.held = [];
     this.heldDone = [];
     this.onStarted = done;
-    try {
-      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      const note = path.join(this.dir, START_HIDDEN_FILE);
-      try { fs.rmSync(note, { force: true }); } catch { /* never write through a link left there */ }
-      fs.writeFileSync(note, JSON.stringify({ at: now(), ...(behind ? { behind: true } : {}) }), { mode: 0o600, flag: 'wx' });
-    } catch { /* the editor then opens as usual */ }
-    const began = now();
+    const noteIt = (hidden) => {
+      try {
+        fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+        const note = path.join(this.dir, START_HIDDEN_FILE);
+        try { fs.rmSync(note, { force: true }); } catch { /* never write through a link left there */ }
+        fs.writeFileSync(note, JSON.stringify({ at: now(), ...(hidden ? { behind: true } : {}) }), { mode: 0o600, flag: 'wx' });
+      } catch { /* the editor then opens as usual */ }
+    };
+    noteIt(behind);
+    let began = now();
+    /** The other way, once; false when there is none left. */
+    const other = () => {
+      const way = instead;
+      instead = null;
+      if (!way || !this.startTimer) return false;
+      began = now();
+      noteIt(false);
+      Promise.resolve().then(way).catch(() => this.startEnded(false));
+      return true;
+    };
     this.startTimer = setInterval(async () => {
       if (this.polling) return;
       this.polling = true;
       try {
         if (await this.connect()) this.startEnded(true);
+        else if (instead && now() - began > insteadMs) other();
         else if (now() - began > waitMs) this.startEnded(false);
       } finally { this.polling = false; }
     }, everyMs);
-    Promise.resolve().then(open).catch(() => this.startEnded(false));
+    Promise.resolve().then(open).catch(() => { if (!other()) this.startEnded(false); });
     return true;
   }
 
