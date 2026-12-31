@@ -280,7 +280,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt" "${dmgs[0]}"
           app=$(ls -d "$RUNNER_TEMP/mnt"/*.app | head -1)
           codesign --verify --deep --strict --verbose=2 "$app"
-          "$app/Contents/Resources/app/bin/friedliver" --version
+          "$app/Contents/Resources/app/bin/code" --version
           lipo -archs "$app"/Contents/MacOS/* | grep -q arm64
           hdiutil detach "$RUNNER_TEMP/mnt"
           cp "${dmgs[0]}" companion-app/dist/Companion-macos.zip bundle/
@@ -634,7 +634,7 @@ jobs:
             apps=("$dir"/*.app)
             [ "${#apps[@]}" -eq 1 ] || { echo "::error::$dir holds ${#apps[@]} apps"; exit 1; }
             codesign --verify --deep --strict --verbose=2 "${apps[0]}"
-            "${apps[0]}/Contents/Resources/app/bin/friedliver" --version
+            "${apps[0]}/Contents/Resources/app/bin/code" --version
           done
           hdiutil detach "$PWD/mnt"
 
