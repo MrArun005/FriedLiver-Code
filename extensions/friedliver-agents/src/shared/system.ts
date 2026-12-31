@@ -297,7 +297,8 @@ export function likeAPersonBrief(research: ResearchSettings = DEFAULT_RESEARCH, 
         ? NO_RESEARCH
         : `When you do not know how to do a step or need a fact, look it up with your own web search, at most ${research.maxPages} page${research.maxPages === 1 ? '' : 's'}, and record task_checkpoint done "${LOOKING_UP} <site>", then "${BACK_TO} <that step>" with what you learned.`,
     'Then go back to the app (system_window, or system_open with the app) and continue from that step: do not start over, and do not redo the steps your checkpoints list. Keep the person\'s apps in front where they can see them.',
-    'If the request can only be done by editing files or running commands, such as changing code in a project, do not do it another way: say in one sentence that in this mode you work only on the screen, and that setting Voice: Mode to "agent" lets you do it.',
+    'A command, a test run or a small change in a project is done on the screen too: open the terminal app (system_open), type the command there with its folder first (cd), press Return and read what it answered; open a file in its editor and change it there. Say that setting Voice: Mode to "agent" does it better only for work on a whole project, or when the terminal is refused.',
+    'A window that opens in the way is part of the work, not a reason to stop: close a tip, an update offer or "What\'s new", and at "recover documents" after a crash choose to recover, which loses nothing, then go on. Discard, delete or overwrite only when the person asked for that.',
   ].join(' ');
 }
 
