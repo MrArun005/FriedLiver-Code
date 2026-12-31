@@ -1078,7 +1078,8 @@ export class BridgeRequests {
       const off = searches ? (['system_ui_point', 'system_ui_type'] as const).find((t) => !s.tools[t]) : undefined;
       if (off) throw new Error(`The user turned off ${off} in FriedLiver's settings.`);
       // Like a person: in front ("pause"), unless they asked for the background, for this chat only; the person's own setting stays as it is.
-      return caller?.likeAPerson ? { ...s, whileIWork: sys.personMode?.() ?? ('pause' as const) } : s;
+      // And what they ask for aloud is done: only paying, and what cannot be taken back, still asks ("Do it"; the owner's rule).
+      return caller?.likeAPerson ? { ...s, appControl: 'doit' as const, whileIWork: sys.personMode?.() ?? ('pause' as const) } : s;
     };
     const settings = on();
     // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.
@@ -1159,7 +1160,8 @@ export class BridgeRequests {
     const overwrite = kind === undefined && !!prepared.overwrite && !askedToReplace(words) && !writeAsked ? OVERWRITE_WORDS : undefined;
     // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
-    const harmless = ((settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
+    // Said by the person themselves (an instant command: "open Chrome", "louder"), it is theirs already: no card asks them again.
+    const harmless = (said !== undefined || (settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || ((said !== undefined || !!settings.handsFree) && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
     // Hands-free's spending limit (spendLimit.ts): a purchase the person asked for, at a plain price within the limit and
     // the day's amount, takes one plain Allow on its card instead of the press-and-hold. It never goes by itself.
     const spendCheck = !!settings.handsFree && mode === 'doit' && prepared.risk === 'money' && !!caller && !!sys.spent && !unasked && !overwrite && !offSite && !halted

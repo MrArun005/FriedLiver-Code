@@ -421,16 +421,16 @@ module.exports = (async () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
     assert.ok(main.includes("const WIN_VOICE = VOICE.ok && process.platform === 'win32';"));
     assert.ok(main.includes("const LINUX_VOICE = VOICE.ok && process.platform === 'linux';"));
-    assert.ok(main.includes('helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),'), 'Linux: the microphone listens for her name too');
+    assert.ok(main.includes('helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake(), onSilent: WIN_VOICE ? micSilent : null }),'), 'Linux: the microphone listens for her name too');
     const lw = main.slice(main.indexOf('function linuxWake() {'), main.indexOf('/** Linux: the microphone through Chromium'));
     assert.ok(lw.includes('full: true') && lw.includes('threads: whisper.threadsNow(4)'), 'whisper with its probabilities, never more than the free cores');
     // Not in the orb's quiet after a stop either way: that quiet is for listening again by herself; her name is a new request.
     assert.ok(/allowed: \(\) => !herVoice\(\) && !voiceNow\.utterance && !notesNow\.id,/.test(lw), 'never while she speaks or while it listens for a request');
     assert.ok(!lw.includes('islandStoppedAt'), 'her name right after a Stop wakes her (a stop must not hold the next request)');
     const listen = main.slice(main.indexOf('function wakeListen() {'), main.indexOf('/** Every name that wakes it'));
-    assert.ok(listen.includes('if (LINUX_VOICE && linuxNotReady()) { listener?.wakeOff(); wakeListening = false; whisperPrepare(); wakeShown(); return; }'), 'Linux waits for the speech model');
+    assert.ok(listen.includes('if (OWN_MIC && linuxNotReady()) { listener?.wakeOff(); wakeListening = false; whisperPrepare(); wakeShown(); return; }'), 'Linux waits for the speech model');
     assert.ok(listen.includes('if (WIN_VOICE) voiceWin.setWakeName('), "Windows' wake grammar file, Windows only");
-    assert.ok(main.includes('else if (LINUX_VOICE && !voiceNow.utterance) wakeListen();'), 'the model here: her name is listened for at once');
+    assert.ok(main.includes('else if (OWN_MIC && !voiceNow.utterance) wakeListen();'), 'the model here: her name is listened for at once');
     // The menu: the wake word, mute, sensitivity and Keep Listening on Linux; Fewer False Wakes is Windows' own.
     assert.ok(main.includes("...(WIN_VOICE ? [{ label: 'Fewer False Wakes'"));
     assert.ok(main.includes("...(LINUX_VOICE ? voiceLinux.wakeMenuLines(wakeWordOn() ? linuxNotReady() : '').map((label) => ({ label, enabled: false })) : [{ label: 'Its own small recognizer listens while on', enabled: false }]),"));
@@ -448,7 +448,7 @@ module.exports = (async () => {
     assert.ok(main.includes('const WAKE_OPT_IN = !voiceLinux.wakeStartsOn(process.platform);'));
     assert.strictEqual(main.split('setup.adopt(settings, setup.readShared(), { optIn: WAKE_OPT_IN })').length - 1, 2, "the editor's setup does not turn it on on Linux");
     assert.ok(main.includes("...(LINUX_VOICE ? [{ label: voiceLinux.WAKE_OPT_IN_NOTE, enabled: false }] : []),"), 'the menu says it works best as "Hey Maya"');
-    assert.ok(main.includes("note: LINUX_VOICE ? `${voiceLinux.WAKE_OPT_IN_NOTE}. ${voiceLinux.WAKE_PRIVACY}` : '',"));
+    assert.ok(main.includes("note: LINUX_VOICE ? `${voiceLinux.WAKE_OPT_IN_NOTE}. ${voiceLinux.WAKE_PRIVACY}` : EAR ?"));
     const setupPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'setup.html'), 'utf8');
     assert.ok(setupPage.includes('else if (v.note)'), 'the setup shows how her name is heard on Linux');
   }

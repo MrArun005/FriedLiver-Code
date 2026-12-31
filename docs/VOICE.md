@@ -559,7 +559,21 @@ deleted at the end (82 MB + 190 MB downloaded each run); without `--bin` it look
 (`COMPANION_WHISPER_BIN`, or `vendor/whisper` after `scripts/build-whisper.sh`). Run it once in the quiet and
 once with the usual noise around you, and pick the choice with the lowest error rate at a speed you can live with.
 
-### TinyASR, measured beside whisper (not in the app)
+### The Companion's own ear (Windows, TinyASR)
+
+Since 2026-12-31 the Windows Companion hears with its own microphone (Chromium's, as on Linux) and Telegram's TinyASR, both in the
+installer (`companion-cross/src/ear.js`, `scripts/build-ear.sh`). Nothing of it needs PowerShell, Windows' recognizer or a
+download: before, all three were needed, and on a computer that blocks PowerShell she heard nothing at all. The ear hears her name, shows
+the words while they are still being said, and answers a plain "open YouTube" in about 50 ms; longer requests go to whisper, whose
+base.en model is in the installer too. When whisper cannot run, the ear's own words are the request.
+
+Measured on synthetic voices (Piper), 2026-12-31, on Linux: 59 of 60 spoken "Hey Maya …" / "Maya, …" woke her, and none of 180 other
+sentences did. The spelling rules (`mend`) were written from the 16 the first run missed, on the same clips, so 59 is not a
+blind number. Short commands in Indian and other accents, exactly as said, with hint words: "Hey Maya" 8 of 8, "Open WhatsApp" 8,
+"Open YouTube" 7, "Open Gmail" 7, "Open Chrome" 6. `test/hears-file.js` says four things to the real app from a file, with PowerShell
+off the path. Not tried yet: a real person at a real Windows microphone. Voice settings › Windows' Own Recognizer goes back to the old way.
+
+### TinyASR, measured beside whisper
 
 Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0, about 32 MB a language pack, 75 languages) heard the same
 clips as whisper.cpp in `.github/workflows/tinyasr-bench.yml` (`companion-cross/test/tinyasr-bench.js`), CPU only: the voice

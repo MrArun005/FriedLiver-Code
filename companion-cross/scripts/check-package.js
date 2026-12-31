@@ -27,6 +27,12 @@ function checkFolder(root, what) {
   const got = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'whisper-cli.exe'))).digest('hex');
   if (got !== want) fail(`${what}: whisper-cli.exe does not match its checksum`);
   console.log(`${what}: whisper-cli.exe (sha256 ${got.slice(0, 12)}…) ok`);
+  const whisper = require('../src/whisper.js');
+  if (sha(whisper.modelPath(dir)) !== whisper.MODELS[whisper.DEFAULT_MODEL].sha256) fail(`${what}: whisper's model is missing or not the pinned one`);
+  // The ear: there, matching its checksum, and it starts (no DLL of its own missing).
+  const e = require('../src/ear.js').find({}, path.join(root, 'resources'));
+  if (!e || !e.bin.startsWith(root)) fail(`${what}: resources/ear is missing or damaged`);
+  if (!/^ready\r?\n/.test(execFileSync(e.bin, [e.model, e.vad, 'en', '2'], { input: '', encoding: 'utf8', timeout: 60_000 }))) fail(`${what}: the ear does not start`);
   for (const m of Object.values(FILES)) {
     const file = path.join(root, 'resources', 'maya', m.file);
     if (!fs.existsSync(file)) fail(`${what}: resources/maya/${m.file} is missing`);

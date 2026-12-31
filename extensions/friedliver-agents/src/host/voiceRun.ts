@@ -509,12 +509,24 @@ export class VoiceRun {
         this.deps.reply({ type: 'error', message });
         return;
       }
+      // "Open WhatsApp" with no such app here is the site; "… in Chrome" with no Chrome, the browser there is.
+      const page = plan.did.kind === 'open' ? plan.did.site : plan.did.kind === 'site' && plan.did.in ? plan.did.url : undefined;
+      if (page) {
+        try {
+          const done = await core.bridgeCall!(id, { tool: 'system_open', url: page }, stop.signal, text);
+          this.lastInstant = { kind: 'site', url: page };
+          this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+          return;
+        } catch {
+          if (stop.signal.aborted) return;
+        }
+      }
       // The app's name was heard as other words: the one installed app it sounds like is opened.
       // (Not after "the": "open the reports" is no app that sounds like it.)
       const meant = plan.call.tool === 'system_open' && 'app' in plan.call && !(plan.did.kind === 'open' && plan.did.the) ? await core.appBySound?.(id, text) : undefined;
       if (meant && !stop.signal.aborted) {
         try {
-          const done = await core.bridgeCall!(id, { tool: 'system_open', app: meant }, stop.signal);
+          const done = await core.bridgeCall!(id, { tool: 'system_open', app: meant }, stop.signal, text);
           this.lastInstant = { kind: 'open', app: meant };
           this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
           return;

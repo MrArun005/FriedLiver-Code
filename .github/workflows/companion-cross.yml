@@ -67,7 +67,11 @@ jobs:
       - name: Build whisper.cpp (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: scripts/build-whisper.sh
+        run: |
+          scripts/build-whisper.sh
+          node scripts/fetch-whisper-model.js
+          # Telegram's TinyASR: her name and short requests, heard at once with nothing of Windows' (src/ear.js).
+          scripts/build-ear.sh
       # The same whisper-cli for voice on Linux (src/voice-linux.js), built the same way; shipped as resources/whisper.
       - name: Build whisper.cpp (Linux)
         if: runner.os == 'Linux'
@@ -122,6 +126,17 @@ jobs:
       - name: Check Maya's voice (Windows)
         if: runner.os == 'Windows'
         run: node test/maya-live.js
+      # "Hey Maya, open YouTube." from the microphone to the editor in the real app, with no PowerShell and no speech model.
+      - name: Say "Hey Maya, open YouTube" to the Companion (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: node test/hears-file.js hears-live
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: companion-${{ matrix.name }}-hears-live
+          path: companion-cross/hears-live/
+          if-no-files-found: warn
       # "Stop", "cancel" and "wait" while a task runs and while she speaks, and the mute key, in the real app: Chromium reads
       # its microphone from a file, since this runner's sound engine carries nothing to a real one (stop-file.js). A word
       # that is not taken fails the job.
@@ -142,10 +157,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/cards-live.js reach-shots'
       - name: Say "stop" to the Companion (Linux)
         if: runner.os == 'Linux'
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           sudo apt-get install -y -qq xdotool
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/stop-file.js stop-live'
+          scripts/build-ear.sh
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/hears-file.js hears-live'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

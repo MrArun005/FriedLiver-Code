@@ -409,3 +409,8 @@ it('resolves Firefox ESR with an exact-name preference and no guess between edit
   expect(appKind('firefox-esr')).toBe('browser');
   expect(nameScore('Firefox', 'Firefox Password Manager')).toBe(0);
 });
+
+it('an installed name with words that only say what the app is, is that app; any other word more is another app', () => {
+  for (const [asked, name] of [['QGIS', 'QGIS Desktop'], ['Thunar', 'Thunar File Manager'], ['Emacs', 'Emacs (GUI)'], ['Synaptic', 'Synaptic Package Manager'], ['PCManFM', 'File Manager PCManFM'], ['Octave', 'GNU Octave'], ['Brave', 'Brave Browser'], ['Telegram', 'Telegram Desktop'], ['OBS', 'OBS Studio'], ['Code Blocks', 'Code::Blocks IDE']]) expect(nameScore(asked, name), `${asked} ${name}`).toBeGreaterThan(0);
+  for (const [asked, name] of [['Notepad', 'Notepad++'], ['Paint', 'Paint 3D'], ['Visual Studio', 'Visual Studio Code'], ['Windows', 'Windows Media Player'], ['File', 'File Manager'], ['Chrome', 'Chrome Remote Desktop'], ['Guake', 'Guake Preferences'], ['Google', 'Google Desktop'], ['Outlook', 'Outlook (classic)']]) expect(nameScore(asked, name), `${asked} ${name}`).toBe(0);
+});

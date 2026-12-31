@@ -796,6 +796,7 @@ const BYTES_PER_MS = 32;
 /** With COMPANION_DEBUG: what the listener did with a wake and what whisper heard (the Linux Hey Maya check prints it). */
 const debug = (...a) => { if (process.env.COMPANION_DEBUG) console.log('listener:', ...a); };
 
+const LIVE_MS = 600;
 /**
  * Same events as WinListener (listening, partial, final, level, released, wake, error…), with the words from whisper.
  * The helper's wake word listens as before and the helper also hands over the microphone's samples (`capture-on`),
@@ -815,9 +816,9 @@ class WhisperListener {
    * pauseMs: the quiet after which the words so far are transcribed (a number, or asked at each start).
    * endMs: the quiet that ends a request; longEndMs: the quiet that ends one whose words stop mid-thought.
    */
-  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper, muted = () => false, stays = () => false } = {}) {
+  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, live = null, helper, muted = () => false, stays = () => false } = {}) {
     // muted(): true while Maya's own voice may be in the microphone (main.js herVoice): that sound is heard as quiet.
-    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure, muted, stays });
+    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure, muted, stays, live });
     this.goesOn = null; // where the last request ended, while the microphone stays open after it
     this.closing = null;
     this.waking = false;
@@ -885,6 +886,7 @@ class WhisperListener {
     const heard = this.ep.heardSpeech;
     const events = this.ep.push(pcm);
     if (!heard && this.ep.heardSpeech) this.onEvent({ kind: 'speech' });
+    if (this.live && !this.catching) void this.soFar();
     if (this.catching) { for (const ev of events) if (ev.type === 'resume') this.gen++; return; }
     this.onEvent({ kind: 'level', level: this.ep.level });
     for (const ev of events) {
@@ -892,6 +894,19 @@ class WhisperListener {
       else if (ev.type === 'pause' && !this.hold) this.pass();
       else if (ev.type === 'end' && !this.hold) this.quiet();
     }
+  }
+
+  /** While they still speak, the words so far by the quick ear (`live`), to be shown and nothing else: {kind: 'sofar'}. */
+  async soFar() {
+    const { ep, turn } = this;
+    if (this.glancing || !ep.heardSpeech || ep.paused || Date.now() - (this.glanced || 0) < LIVE_MS) return;
+    this.glancing = true;
+    this.glanced = Date.now();
+    try {
+      const said = stripWake((await this.live(Buffer.from(ep.audio()))).text, this.names());
+      if (this.active && turn === this.turn && this.ep === ep && !ep.paused && said) this.onEvent({ kind: 'sofar', text: said });
+    } catch { /* the words come at the pause all the same */ }
+    this.glancing = false;
   }
 
   /** Speech heard just before this listening began (over Maya: main.js bargeIn): the start of the request. */

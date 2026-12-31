@@ -17,6 +17,7 @@ const voiceWin = require('./voice-win');
 const voiceLinux = require('./voice-linux');
 const wakeLinux = require('./wake-linux');
 const whisper = require('./whisper');
+const ear = require('./ear');
 const maya = require('./maya.js');
 const blurLinux = require('./blur-linux.js');
 const { quickReply } = require('./quick-replies.js');
@@ -343,6 +344,7 @@ function menuTemplate() {
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
         { label: whisperNow.getting ? 'Getting the model…' : whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : 'Downloaded once, checked by SHA-256', enabled: false },
+        ...(WIN_VOICE && ear.find() ? [{ label: "Windows' Own Recognizer (after a restart)", type: 'checkbox', checked: settings.windowsEar === true, click: (item) => { settings.windowsEar = item.checked; saveSettings(); say('Restart Maya and she listens that way.', { sticky: true }); } }] : []),
         { label: 'Hearing', enabled: settings.accurateSpeech !== false && !!whisper.findBinary(), submenu: [
           ...Object.entries(whisper.HEARINGS).map(([id, h]) => ({ label: `${h.title}: ${h.menu}`, type: 'radio', checked: whisper.hearing(settings.hearing) === id, click: () => setHearing(id) })),
         ] },
@@ -1002,6 +1004,15 @@ const VOICE = voice.support();
 const WIN_VOICE = VOICE.ok && process.platform === 'win32';
 /** Linux: whisper through Chromium's microphone (voice-linux.js), the wake word too (wake-linux.js). */
 const LINUX_VOICE = VOICE.ok && process.platform === 'linux';
+/**
+ * The Companion's own ear (ear.js), in the installer on Windows: it hears with the app's own microphone, her name too, and
+ * needs neither PowerShell nor Windows' recognizer nor a download. Settings › Windows' Own Recognizer goes back to those.
+ */
+const EAR = (WIN_VOICE && settings.windowsEar !== true) || process.env.COMPANION_EAR ? ear.find() : null;
+/** Heard through Chromium's microphone: Linux, and Windows with the ear. */
+const OWN_MIC = LINUX_VOICE || (VOICE.ok && !!EAR);
+let earNow = null;
+const theEar = () => (earNow = earNow || new ear.Ear(EAR));
 /** Whether her name can wake her here: Windows and Linux (voice.wakeSupport). */
 const WAKE = VOICE.ok && voice.wakeSupport();
 /** The wake word is on: turned on, where there is one. On Windows exactly settings.wakeWord. */
@@ -1153,7 +1164,7 @@ function registerVoiceShortcut() {
     // Down starts listening; the helper says when Space is let go (Electron hears only the press). Held keys repeat: ignored.
     // Linux: no helper to say when the keys are let go, so the press starts listening hands-free (the pause ends it)
     // and a later press sends it; a held key's repeats are ignored (voiceLinux.pressAction).
-    const onPress = WIN_VOICE ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }
+    const onPress = !OWN_MIC ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }
       : () => { const act = voiceLinux.pressAction(linuxPresses, Date.now(), !!voiceNow.utterance); if (act === 'start') voiceStart('toggle'); else if (act === 'finish') voiceFinish(); };
     if (globalShortcut.register(accel, onPress)) activeVoiceShortcut = accel;
     else say(`${prettyAccel(accel)} is taken by another app. Pick another under Settings › Hold to Talk.`, { sticky: true });
@@ -1176,7 +1187,7 @@ function setSwitchShortcut(accel) { settings.switchShortcut = accel; saveSetting
 /** The Linux talk shortcut's last press (voiceLinux.pressAction). */
 const linuxPresses = { last: 0 };
 
-function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
+function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.sofar || voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
 /** keepWindow: listening again after dropped words (followUpDropped): the conversation's window is not extended. */
@@ -1184,7 +1195,7 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
   // Linux: whisper is the only recognizer there, so it must be ready first; what is missing is said.
-  if (LINUX_VOICE) { const why = linuxNotReady(); if (why) { whisperPrepare(); say(why, { sticky: true }); return; } }
+  if (OWN_MIC) { const why = linuxNotReady(); if (why) { whisperPrepare(); say(why, { sticky: true }); return; } }
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
   // You talk: it stops talking. Listening again after her answer, the echo of it is still dropped (spokeReply).
@@ -1255,10 +1266,10 @@ function whisperWanted() { return VOICE.ok && settings.accurateSpeech !== false 
 const hearingModels = () => [...new Set([whisper.DEFAULT_MODEL, ...Object.values(whisper.HEARINGS).map((h) => h.model)])];
 /** This model hears from the next request on: an idle listener is replaced now. */
 function whisperUse(id) {
-  Object.assign(whisperNow, { state: 'ready', bin: whisper.findBinary(), model: whisper.modelPath(WHISPER_DIR, id), modelId: id });
+  Object.assign(whisperNow, { state: 'ready', bin: whisper.findBinary(), model: whisper.modelPath(whisper.homeOf(WHISPER_DIR, id), id), modelId: id });
   if (listener && !voiceNow.utterance) { listener.dispose(); listener = null; wakeListen(); }
   // Linux: her name waited for the model (wakeListen); it listens now.
-  else if (LINUX_VOICE && !voiceNow.utterance) wakeListen();
+  else if (OWN_MIC && !voiceNow.utterance) wakeListen();
   refreshTray();
 }
 async function whisperPrepare() {
@@ -1270,10 +1281,10 @@ async function whisperPrepare() {
   // Re-entry (whisperUse makes a listener, which calls this) waits on `checking` and `getting`.
   whisperNow.checking = true;
   try {
-    if (await whisper.modelReady(WHISPER_DIR, want)) { whisperUse(want); return; }
+    if (await whisper.modelReady(whisper.homeOf(WHISPER_DIR, want), want)) { whisperUse(want); return; }
     whisperNow.getting = want;
     if (whisperNow.state !== 'ready') {
-      for (const id of hearingModels()) if (id !== want && (await whisper.modelReady(WHISPER_DIR, id))) { whisperUse(id); break; }
+      for (const id of hearingModels()) if (id !== want && (await whisper.modelReady(whisper.homeOf(WHISPER_DIR, id), id))) { whisperUse(id); break; }
     }
   } catch (err) {
     console.error('whisper model', err);
@@ -1283,7 +1294,7 @@ async function whisperPrepare() {
   }
   const title = whisper.HEARINGS[choice.hearing].title;
   const total = Math.round(whisper.MODELS[want].bytes / 1e6);
-  const meanwhile = () => (whisperNow.state === 'ready' ? 'the model I have hears you meanwhile' : WIN_VOICE ? "Windows' recognizer listens meanwhile" : "voice works once it's here");
+  const meanwhile = () => (whisperNow.state === 'ready' || EAR ? 'I hear you meanwhile' : WIN_VOICE ? "Windows' recognizer listens meanwhile" : "voice works once it's here");
   try {
     let shown = -1;
     say(`Getting the speech model for ${want === whisper.DEFAULT_MODEL ? 'accurate voice' : `${title} hearing`} (${total} MB, once); ${meanwhile()}.`, { sticky: true });
@@ -1293,7 +1304,7 @@ async function whisperPrepare() {
       fetchImpl: (url, o) => net.fetch(url, o),
       onProgress: ({ got, total: all }) => { const pct = Math.floor((got / all) * 10) * 10; if (pct !== shown && pct < 100) { shown = pct; say(`Getting the speech model: ${pct}% of ${total} MB`, { sticky: true }); } },
     });
-    if (!(await whisper.modelReady(WHISPER_DIR, want))) throw new Error('the model did not match its checksum');
+    if (!(await whisper.modelReady(whisper.homeOf(WHISPER_DIR, want), want))) throw new Error('the model did not match its checksum');
     whisperNow.getting = null;
     whisperNow.refused = null;
     say(want === whisper.DEFAULT_MODEL ? 'Accurate voice is ready: heard on this PC by whisper.cpp; the audio is never kept.' : `${title} hearing is ready: heard on this PC by whisper.cpp; the audio is never kept.`, { sticky: true });
@@ -1304,7 +1315,7 @@ async function whisperPrepare() {
     whisperNow.getting = null;
     whisperNow.refused = { id: want, at: Date.now() };
     console.error('whisper model', err);
-    say(`Couldn't get the speech model: ${voice.modelError(err && err.message)}; ${whisperNow.state === 'ready' ? 'the model I have keeps hearing you' : WIN_VOICE ? "Windows' recognizer listens instead" : 'voice waits for it; try again later'}.`, { sticky: true });
+    say(`Couldn't get the speech model: ${voice.modelError(err && err.message)}; ${whisperNow.state === 'ready' || EAR ? 'I keep hearing you without it' : WIN_VOICE ? "Windows' recognizer listens instead" : 'voice waits for it; try again later'}.`, { sticky: true });
     refreshTray();
   }
 }
@@ -1318,13 +1329,14 @@ function makeListener() {
   whisperPrepare();
   // Linux: whisper, through Chromium's microphone (voice-linux.js) instead of Windows' helper, which also listens for
   // her name with whisper (linuxWake); voiceStart and wakeListen have checked that whisper is ready (linuxNotReady).
-  if (LINUX_VOICE) {
+  if (OWN_MIC) {
     return new voiceWin.WhisperListener(voiceEvent, {
-      bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(), apps: () => [],
+      bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(), apps: () => (EAR ? voiceWin.hintApps() : []),
+      ...(EAR ? { transcribeImpl: hearRequest, live: (pcm) => theEar().hear(pcm, wakeNames().map((n) => `Hey ${n}`)) } : {}),
       recent: () => whisper.conversation(saidLately),
       hearing: () => whisper.hearingOptions(settings.hearing),
       onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; say(`Voice is off: ${linuxNotReady()}`, { sticky: true }); wakeShown(); } },
-      helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),
+      helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake(), onSilent: WIN_VOICE ? micSilent : null }),
       muted: herVoice,
       pauseMs: listenerPause,
       stays: () => talking() && wakeWordOn() && !settings.wakeMuted,
@@ -1344,8 +1356,17 @@ function makeListener() {
   }
   return new voiceWin.WinListener(voiceEvent);
 }
-/** Linux: '' when whisper can hear a request now, else what to say (voiceLinux.notReady). */
+/** The microphone is open for a request and gives nothing at all (muted, or another one is Windows' default): said, with its settings. */
+function micSilent() { if (voiceNow.utterance) say(voice.SILENT_MIC.text, { sticky: true, action: voice.SILENT_MIC.action }); }
+/** With the ear: a plain "open YouTube" is known in some 50 ms; the rest goes to whisper once its model is here (ear.js). */
+const hearRequest = (pcm, options) => ear.request(theEar(), pcm, {
+  apps: [...voiceWin.hintApps(), ...voiceWin.knownApps()], names: wakeNames(),
+  whisper: whisperNow.state === 'ready' && whisperNow.failed < 2 && settings.accurateSpeech !== false ? (sound) => whisper.transcribe(sound, options) : null,
+  onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); },
+});
+/** '' when a request can be heard now, else what to say (voiceLinux.notReady). With the ear it always can. */
 function linuxNotReady() {
+  if (EAR) return '';
   return voiceLinux.notReady({ bin: !!whisper.findBinary(), accurate: settings.accurateSpeech !== false, state: whisperNow.state, getting: whisperNow.getting, failed: whisperNow.failed });
 }
 /**
@@ -1359,7 +1380,7 @@ function linuxWake() {
     bare: () => wakeBareNow(),
     transcribe: (pcm, promptText) => {
       const at = Date.now();
-      const heard = whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText, full: true, threads: whisper.threadsNow(4), timeoutMs: 15_000 });
+      const heard = EAR ? ear.name(theEar(), pcm, promptText ? wakeNames() : []) : whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText, full: true, threads: whisper.threadsNow(4), timeoutMs: 15_000 });
       // With COMPANION_DEBUG: each stretch whisper heard while listening for her name (the Linux Hey Maya check prints it).
       if (process.env.COMPANION_DEBUG) heard.then((r) => console.log(`wake word: ${pcm.length} B heard as "${(r && r.text) || ''}" (${((r && r.words) || []).slice(0, 3).map((w) => `${w.word} ${Number(w.p).toFixed(2)}`).join(', ')}) in ${Date.now() - at} ms`), () => {});
       return heard;
@@ -1722,7 +1743,7 @@ function wakeRename() {
 function wakeListen() {
   if (!VOICE.ok || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
   // Linux: whisper hears her name, so it waits for the model (whisperUse calls this again once it is here).
-  if (LINUX_VOICE && linuxNotReady()) { listener?.wakeOff(); wakeListening = false; whisperPrepare(); wakeShown(); return; }
+  if (OWN_MIC && linuxNotReady()) { listener?.wakeOff(); wakeListening = false; whisperPrepare(); wakeShown(); return; }
   if (WIN_VOICE) voiceWin.setWakeName(wakeNames(), wakeBareNow(), wakeStrictNow());
   listener = listener || makeListener();
   listener.wakeOn();
@@ -1824,7 +1845,7 @@ async function setupView() {
     // What the setup's wake word row says when it cannot be turned on (it is greyed then).
     voice: VOICE.ok ? (WAKE ? '' : 'Her name cannot wake her here.') : VOICE.why,
     // Linux: that "Hey Maya" works best there for now, and how her name is heard there, under the row (setup.html).
-    note: LINUX_VOICE ? `${voiceLinux.WAKE_OPT_IN_NOTE}. ${voiceLinux.WAKE_PRIVACY}` : '',
+    note: LINUX_VOICE ? `${voiceLinux.WAKE_OPT_IN_NOTE}. ${voiceLinux.WAKE_PRIVACY}` : EAR ? voiceLinux.WAKE_PRIVACY.replace('On Linux, while', 'While') : '',
     mic: await micNow(),
     done: !!settings.setupDone,
   };
@@ -1929,7 +1950,14 @@ let lastVoiceLevel = 0;
 let wakeFront = '';
 function voiceEvent(e) {
   const id = voiceNow.utterance;
+  if (voiceNow.sofar && (e.kind === 'partial' || e.kind === 'final' || e.kind === 'error' || !id)) voiceNow.sofar = '';
   switch (e.kind) {
+    // What she hears while they still speak: shown, and nothing more (the words that count come at the pause).
+    case 'sofar':
+      if (!id) return;
+      voiceNow.sofar = voice.withDraft(voiceNow.prefix, e.text);
+      voiceUpdate();
+      return;
     case 'partial':
       if (!id) return;
       // A typed draft the person switched from comes first (voiceSwitch).
@@ -2050,7 +2078,7 @@ function voiceEvent(e) {
         // Her name alone ("Maya, …", "Maya, Maya") counts as the first thing said, at a stricter confidence (barePasses).
         const heard = wake.matchWakeAny(e.heard, wakeNames(), wakeBareNow());
         // Linux's confidence is whisper's (wake-linux.js), measured against its own thresholds (wake-controls.js).
-        const engine = LINUX_VOICE ? 'whisper' : 'system';
+        const engine = OWN_MIC ? 'whisper' : 'system';
         const passes = heard && ((e.called && wakeControls.calledPasses(settings.wakeSensitivity, e.confidence)) || (heard.bare
           ? wakeControls.barePasses(settings.wakeSensitivity, e.confidence, engine)
           : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence, engine)));
@@ -3047,6 +3075,7 @@ function notesDemo(what) {
 ipcMain.on('bubble', (e, action) => {
   if (!fromCharacter(e)) return;
   if (action === 'editor') openEditor();
+  else if (action === 'sound-settings' && process.platform === 'win32') shell.openExternal('ms-settings:sound').catch(() => {});
   else if (action === 'mic-settings' && process.platform === 'win32') shell.openExternal(setup.MIC_PANE).catch(() => {});
 });
 ipcMain.handle('stage', () => ({ ...stageData(), voice: { ...VOICE, shortcut: prettyAccel(voice.voiceShortcut(settings.voiceShortcut)) }, notes: { ...NOTES, shortcut: prettyAccel(notes.DEFAULT_SHORTCUT), on: !!notesNow.id }, powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));

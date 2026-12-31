@@ -266,10 +266,10 @@ module.exports = (async () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
     assert.ok(/const WAKE = VOICE\.ok && voice\.wakeSupport\(\);/.test(main));
     const make = main.slice(main.indexOf('function makeListener() {'), main.indexOf('function linuxNotReady() {'));
-    assert.ok(/if \(LINUX_VOICE\) \{\s+return new voiceWin\.WhisperListener\(voiceEvent, \{[\s\S]*helper: \(onEvent\) => new voiceLinux\.LinuxMic\(onEvent, \{ open: linuxMic\(\)\.open, wake: linuxWake\(\) \}\),/.test(make), 'Linux: whisper with Chromium\'s microphone, her name too (test/wake-linux.js)');
+    assert.ok(/if \(OWN_MIC\) \{\s+return new voiceWin\.WhisperListener\(voiceEvent, \{[\s\S]*helper: \(onEvent\) => new voiceLinux\.LinuxMic\(onEvent, \{ open: linuxMic\(\)\.open, wake: linuxWake\(\), onSilent: WIN_VOICE \? micSilent : null \}\),/.test(make), 'Linux: whisper with Chromium\'s microphone, her name too (test/wake-linux.js)');
     assert.ok(make.includes('  return new voiceWin.WinListener(voiceEvent);\r\n}') || make.includes('  return new voiceWin.WinListener(voiceEvent);\n}'), "Windows: whisper, else its own recognizer, as before");
-    assert.ok(main.includes("WIN_VOICE ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }"), "Windows' hold-to-talk as before");
-    assert.ok(/if \(LINUX_VOICE\) \{ const why = linuxNotReady\(\); if \(why\) \{ whisperPrepare\(\); say\(why, \{ sticky: true \}\); return; \} \}/.test(main), 'Linux says what is missing before listening');
+    assert.ok(main.includes("!OWN_MIC ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }"), "Windows' hold-to-talk as before");
+    assert.ok(/if \(OWN_MIC\) \{ const why = linuxNotReady\(\); if \(why\) \{ whisperPrepare\(\); say\(why, \{ sticky: true \}\); return; \} \}/.test(main), 'Linux says what is missing before listening');
     assert.ok(main.includes('voiceLinux.trayWords(state, wakeSaid(), talkShortcutLabel(), wakeWordOn() ? linuxNotReady() : \'\')'), 'the tray says how her name is heard there');
     assert.ok(!/settings\.wakeWord &&|!settings\.wakeWord \|\|/.test(main), 'the wake word counts only where there is one (wakeWordOn)');
     // The page: the raw microphone (as the endpointing was tuned on), audio only, nothing else.

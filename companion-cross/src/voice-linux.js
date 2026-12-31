@@ -92,6 +92,7 @@ function asFloats(x) {
 /** A sample rate the page may report: 8 kHz to 384 kHz (a sanity bound on what comes over IPC, not a measured one). */
 const okRate = (r) => typeof r === 'number' && Number.isFinite(r) && r >= 8000 && r <= 384000;
 
+const SILENT_MS = 4000;
 /**
  * The microphone for WhisperListener (its `helper`), answering the commands it sends Windows' helper: `capture-on`
  * opens the microphone and says {capturing: true} once it is open, then hands over {pcm} (16 kHz mono 16-bit) as it
@@ -103,9 +104,10 @@ const okRate = (r) => typeof r === 'number' && Number.isFinite(r) && r >= 8000 &
  * open({ onAudio(floats, rate), onError(message) }) resolves { close() } once audio flows, or rejects with why not.
  */
 class LinuxMic {
-  constructor(onEvent, { open, wake = null }) {
+  constructor(onEvent, { open, wake = null, onSilent = null }) {
     this.onEvent = onEvent;
     this.open = open;
+    this.onSilent = onSilent; // SILENT_MS of nothing at all since it opened (a muted or wrong microphone), told once an opening
     this.want = false;
     this.gen = 0; // each opening; samples or errors from an older one are dropped
     this.src = null;
@@ -139,6 +141,7 @@ class LinuxMic {
     if (gen !== this.gen || !this.want) { try { src.close(); } catch { /* gone */ } return; }
     this.src = src;
     this.sent = 0;
+    this.sounded = false;
     this.spotter?.reset();
     this.onEvent({ kind: 'capturing', on: true, front: '' });
   }
@@ -150,6 +153,10 @@ class LinuxMic {
     if (!pcm.length) return;
     const at = this.sent;
     this.sent += pcm.length;
+    if (this.onSilent && !this.sounded) {
+      this.sounded = pcm.some((b) => b !== 0);
+      if (!this.sounded && this.sent >= RATE * 2 * SILENT_MS / 1000) { this.sounded = true; this.onSilent(); }
+    }
     // With COMPANION_DEBUG: the loudest sample of each 5 s, so a microphone that opens but hears nothing shows.
     if (process.env.COMPANION_DEBUG) {
       for (let i = 0; i + 1 < pcm.length; i += 2) this.peak = Math.max(this.peak || 0, Math.abs(pcm.readInt16LE(i)));

@@ -306,9 +306,14 @@ function heard(transcript, expecting, share = 0.75) {
  * "Cannot find the requested data item, such as a data key or value"). A raw audio error becomes "No microphone found",
  * with where to look; the bubble's link opens Windows' microphone settings. Anything else is said as it came.
  */
+/** The microphone is open and gives no sound at all. */
+const SILENT_MIC = { text: 'The microphone is on but gives no sound: it is muted, or Windows is using another one. Click here to look, and pick yours under Input.', action: 'sound-settings' };
 const NO_MIC = /microphone didn.t start|wavein error|cannot find the requested data item|no (audio|recording|capture) device|device (is )?not (found|present|available)|0x8889000a|0x80070490|e_notfound|audclnt_e|baddeviceid|nodriver|no microphone|no audio came/i;
 function micMessage(raw, platform = process.platform) {
   const text = String(raw || '');
+  // The browser's words for a microphone that is there and shut: the system's privacy switch, or another app holding it.
+  if (platform === 'win32' && /NotAllowedError/.test(text)) return { text: "Windows is not letting me use the microphone. Click here, then turn on Microphone access and “Let desktop apps access your microphone”.", action: 'mic-settings' };
+  if (platform === 'win32' && /NotReadableError/.test(text)) return { text: 'Another app is holding the microphone, or Windows could not start it. Close calls and recorders and try again, or click here to look at the microphone settings.', action: 'mic-settings' };
   if (!NO_MIC.test(text)) return { text };
   return platform === 'win32'
     ? { text: 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.', action: 'mic-settings' }
@@ -362,4 +367,4 @@ function endsTalk(text) {
   while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
   return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
 }
-module.exports = { modelError, TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft, switchDraft, sentWithDraft };
+module.exports = { SILENT_MIC, modelError, TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft, switchDraft, sentWithDraft };

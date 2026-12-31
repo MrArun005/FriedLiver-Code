@@ -3,7 +3,7 @@ name: TinyASR bench
 # Is Telegram's TinyASR (Apache-2.0, 32 MB a pack, 75 languages) worth having for Maya beside whisper.cpp? The same clips
 # to both, on Linux, Windows and a Mac, CPU only: the voice bench's commands spoken by Piper, and real people in English
 # and in Hindi (Google's FLEURS test set, CC BY 4.0). Tables go to the run's summary (companion-cross/test/tinyasr-bench.js).
-# Nothing of it ships: TinyASR is built and its models are downloaded here, at pinned commits, for this measurement alone.
+# What ships of it is built by companion-cross/scripts/build-ear.sh; this run only measures, at pinned commits.
 on:
   push:
     paths: ['.github/workflows/tinyasr-bench.yml', 'companion-cross/test/tinyasr-bench.js', 'companion-cross/test/tinyasr/**']

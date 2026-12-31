@@ -330,8 +330,25 @@ describe('open a website', () => {
   it('apps and requests are as before', () => {
     expect(matchInstant('Open Notepad.')).toEqual({ kind: 'open', app: 'Notepad' });
     expect(matchInstant('open the settings')).toBeNull();
-    for (const t of ['open readme.md', 'open main.py', 'open notes.zip', 'open github.com and star the repo', 'open user:pass@example.com', 'open .com', 'open github.']) {
+    for (const t of ['open readme.md', 'open main.py', 'open notes.zip', 'open github.com and star the repo', 'open user:pass@example.com', 'open .com', 'open printer.']) {
       expect(matchInstant(t)?.kind, t).not.toBe('site');
+    }
+  });
+
+  it('the sites people name, however they say it, with her name or a word before it', () => {
+    const youtube = { kind: 'site', url: 'https://www.youtube.com/' };
+    for (const t of ['open youtube', 'Open YouTube.', 'Hey Maya, open YouTube.', 'Hey Maya open you tube', 'Maya, open YouTube please', 'bro open youtube', 'open up YouTube', 'go to YouTube', 'can you open YouTube for me', 'take me to YouTube', 'Open the tube.', 'opened YouTube', 'show me youtube', 'open youtube website', 'open YouTube!']) expect(matchInstant(t), t).toEqual(youtube);
+    for (const t of ['open YouTube in Chrome', 'Open Chrome and go to YouTube.', 'open google chrome and open youtube', 'Hey Maya, open Chrome and then go to YouTube']) expect(matchInstant(t), t).toEqual({ ...youtube, in: 'Google Chrome' });
+    expect(matchInstant('open youtube in my browser')).toEqual(youtube);
+    expect(matchInstant('go to gmail')).toEqual({ kind: 'site', url: 'https://mail.google.com/' });
+    // An app of that name first, the site where there is none.
+    expect(matchInstant('Hey Maya, open WhatsApp.')).toEqual({ kind: 'open', app: 'WhatsApp', site: 'https://web.whatsapp.com/' });
+    for (const t of ['Hey Maya, open Chrome.', 'open up chrome', 'open chrome for me', 'opened Chrome', 'bro open chrome']) expect(matchInstant(t), t).toEqual({ kind: 'open', app: 'Chrome' });
+    expect(matchInstant('open settings')).toEqual({ kind: 'open', app: 'Settings' });
+    // More than the opening, or another thing: the agent's.
+    for (const t of ['open youtube and play a song', 'open the youtube settings', 'open chrome and find a flight', 'go to the youtube tab', 'do not open youtube', 'open youtube in the second window', 'open the google sheet from Priya', 'Maya', 'hey', 'go to the store', 'open two files']) {
+      const m = matchInstant(t);
+      expect(m?.kind === 'site' || (m?.kind === 'open' && !!m.site), t).toBe(false);
     }
   });
 
@@ -417,6 +434,29 @@ describe('instant commands in the editor', () => {
     await run.idle();
     run.dispose();
     expect(calls).toEqual(['create "Open the reports."', 'chat-1 {"tool":"system_open","app":"Reports"}', 'followUp chat-1 Open the reports.']);
+  });
+
+  it('"open WhatsApp" with no such app is the site; "in Chrome" with no Chrome is the browser there is; both with the words said', async () => {
+    const { core, calls } = fakeCore(async (c) => {
+      if (c.tool === 'system_open' && ('app' in c || 'in' in c)) throw new Error('No installed app is named that.');
+      return 'Opened.';
+    });
+    const heard: (string | undefined)[] = [];
+    const call = core.bridgeCall!;
+    core.bridgeCall = (id, c, signal, said) => (heard.push(said), call(id, c, signal, said));
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {} });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Open WhatsApp.' });
+    await run.idle();
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Open YouTube in Chrome.' });
+    await run.idle();
+    run.dispose();
+    expect(calls.slice(1)).toEqual([
+      'chat-1 {"tool":"system_open","app":"WhatsApp"}',
+      'chat-1 {"tool":"system_open","url":"https://web.whatsapp.com/"}',
+      'chat-1 {"tool":"system_open","url":"https://www.youtube.com/","in":"Google Chrome"}',
+      'chat-1 {"tool":"system_open","url":"https://www.youtube.com/"}',
+    ]);
+    expect(heard).toEqual(['Open WhatsApp.', 'Open WhatsApp.', 'Open YouTube in Chrome.', 'Open YouTube in Chrome.']);
   });
 
   it('hands the words to the agent when the command cannot be done, but not when the person said no', async () => {

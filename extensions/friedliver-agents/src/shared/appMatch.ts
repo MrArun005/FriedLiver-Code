@@ -26,7 +26,7 @@ export function appWords(name: string): string {
 const compact = (words: string) => words.replace(/ /g, '');
 
 /** Makers' names that a person leaves out ("Chrome" for "Google Chrome", "Word" for "Microsoft Word"). */
-const MAKERS = new Set(['google', 'microsoft', 'mozilla', 'apple', 'adobe', 'jetbrains', 'the']);
+const MAKERS = new Set(['google', 'microsoft', 'mozilla', 'apple', 'adobe', 'jetbrains', 'gnu', 'gnome', 'the']);
 
 /**
  * The name a person would say: the maker's name in front and a bare version number or bitness at the end left out.
@@ -68,6 +68,7 @@ const SAME_APP: readonly (readonly string[])[] = [
   ['onenote', 'msonenote'],
   ['wordpad', 'write'],
   ['snippingtool', 'snippingtoolexe'],
+  ['obs', 'obsstudio'],
 ];
 const SAME = new Map<string, number>(SAME_APP.flatMap((names, i) => names.map((n) => [n, i] as const)));
 
@@ -93,9 +94,23 @@ const initials = (words: string) => {
 };
 
 /**
+ * Words in an app's listed name that only say what it is: "QGIS Desktop", "Thunar File Manager", "Emacs (GUI)", "VLC media
+ * player". Never one that makes another app of it (Code, Classic, Beta, Preferences, Remote, "plus plus", a number).
+ */
+const SAYS_WHAT = new Set(['app', 'application', 'desktop', 'gui', 'ide', 'workplace', 'file', 'files', 'manager', 'package', 'text', 'code', 'editor', 'image', 'photo', 'picture', 'video', 'audio', 'music', 'media', 'pdf', 'document', 'viewer', 'reader', 'player', 'web', 'internet', 'browser', 'mail', 'email', 'client', 'terminal', 'emulator', 'messenger', 'software', 'suite', 'and', 'for', 'windows', 'linux', 'mac']);
+/** `asked` is the whole name but for words that say what it is ("Visual Studio" is not Visual Studio Code: one lone "code" names an app). */
+function saysWhat(asked: string, name: string): boolean {
+  if (asked.length < 3 || asked.split(' ').every((w) => SAYS_WHAT.has(w) || MAKERS.has(w))) return false;
+  const rest = ` ${name} `.split(` ${asked} `);
+  if (rest.length !== 2) return false;
+  const more = rest.join(' ').split(' ').filter(Boolean);
+  return more.length > 0 && !(more.length === 1 && more[0] === 'code') && more.every((w) => SAYS_WHAT.has(w));
+}
+
+/**
  * How closely `asked` names `name`: 6 the same text, 5 the same words ("notepad plus plus" for "Notepad++"),
  * 4 the same name a person says (no maker, no version), 3 a known short name of the same app ("npp", "vscode"),
- * 2 its initials, 1 a slip of a letter or two in a long name ("notpad++"), 0 not this app.
+ * 2 its initials, or its name with words that only say what it is ("QGIS" for "QGIS Desktop"), 1 a slip of a letter or two in a long name ("notpad++"), 0 not this app.
  * "Notepad" never names Notepad++ (nor "Paint" Paint 3D): a word more is a different app.
  */
 export function nameScore(asked: string, name: string): number {
@@ -115,6 +130,7 @@ export function nameScore(asked: string, name: string): number {
   if (as !== undefined && as === ns) return 3;
   const ai = compact(aw);
   if (ai.length >= 2 && !aw.includes(' ') && (ai === initials(nw) || ai === initials(nc))) return 2;
+  if (saysWhat(ac, nc)) return 2;
   const x = compact(ac);
   const y = compact(nc);
   // Not a slip: one name with more at its end ("Notepad2" for "Notepad"), or names that differ in a number.

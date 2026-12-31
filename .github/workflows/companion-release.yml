@@ -171,7 +171,11 @@ jobs:
       # whisper-cli for accurate speech, from whisper.cpp's source at a pinned commit (scripts/build-whisper.sh).
       - name: Build whisper.cpp (Windows)
         if: runner.os == 'Windows'
-        run: scripts/build-whisper.sh
+        run: |
+          scripts/build-whisper.sh
+          node scripts/fetch-whisper-model.js
+          # Telegram's TinyASR: her name and short requests, heard at once with nothing of Windows' (src/ear.js).
+          scripts/build-ear.sh
       # And for voice on Linux (src/voice-linux.js).
       - name: Build whisper.cpp (Linux)
         if: runner.os == 'Linux'

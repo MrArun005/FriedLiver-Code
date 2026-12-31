@@ -48,6 +48,12 @@ const hearing = (value) => (typeof value === 'string' && Object.prototype.hasOwn
 const modelUrl = (id) => MODEL_BASE + MODELS[id].file;
 const modelPath = (dir, id = DEFAULT_MODEL) => path.join(dir, MODELS[id].file);
 
+/** Where a model is: shipped with the app (resources/whisper, scripts/fetch-whisper-model.js), else the folder it is downloaded to. */
+function homeOf(dir, id = DEFAULT_MODEL, resources = process.resourcesPath) {
+  const shipped = resources && path.join(resources, 'whisper');
+  return shipped && fs.existsSync(modelPath(shipped, id)) ? shipped : dir;
+}
+
 /** whisper-cli: beside the app (resources/whisper), or where CI built it (vendor/whisper), or COMPANION_WHISPER_BIN. */
 function findBinary(env = process.env, resources = process.resourcesPath) {
   const exe = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
@@ -421,4 +427,4 @@ function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spaw
   });
 }
 
-module.exports = { threadsNow, threadsFor, watchCpu, MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, fullResult, wordErrorRate, transcribe };
+module.exports = { threadsNow, threadsFor, watchCpu, MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, homeOf, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, fullResult, wordErrorRate, transcribe };

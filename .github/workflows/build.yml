@@ -284,6 +284,8 @@ jobs:
           node test/run.js
           node scripts/fetch-maya.js
           scripts/build-whisper.sh
+          node scripts/fetch-whisper-model.js
+          scripts/build-ear.sh
           node scripts/copy-vc-runtime.js
           npm run dist:win
           node scripts/check-package.js dist

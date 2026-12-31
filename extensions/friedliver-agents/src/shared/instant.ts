@@ -9,6 +9,7 @@
 // (system_ui_point at: 'pointer', host/screen.ts); one that cannot be done is said, never handed to an agent, which
 // cannot see the pointer. ("Stop" is voice.ts's own and stops the agent.)
 import type { PointerHereAction, SystemCall } from '../bridge/protocol';
+import { matchOpenSite } from './sites';
 import { isBrowserApp, isDangerousApp, parseKeys, type WindowAction } from './system';
 
 /** The modifiers "press …" takes, as system_ui_keys names them (cmd is Ctrl on Windows there). */
@@ -23,9 +24,10 @@ export type Instant =
   | { kind: 'press'; mods: PressMod[]; key: string }
   | { kind: 'type'; text: string }
   /** `the`: said as "the calculator", so perhaps a thing and no app: only an app of exactly that name counts. */
-  | { kind: 'open'; app: string; the?: true }
+  | { kind: 'open'; app: string; the?: true; site?: string }
   /** A web address said as one ("open github.com"): always https unless http:// was said. */
-  | { kind: 'site'; url: string }
+  /** `in`: the browser they named. */
+  | { kind: 'site'; url: string; in?: string }
   /** The computer's own volume, whatever is in front. */
   | { kind: 'volume'; to: number | 'up' | 'down' | 'mute' | 'unmute' }
   /** The front window of the app in front. */
@@ -216,8 +218,12 @@ function matchFocus(said: string): Instant | null {
   return { kind: 'focus', app: app.replace(/\b\p{L}/gu, (c) => c.toUpperCase()) };
 }
 
+/** Said to her, or to anyone, before the command itself: "Hey Maya, …", "bro …", "um, …". */
+const CALLED = /^(?:(?:(?:hey|hi|hello|ok|okay)[\s,.!]+)?(?:maya|bro|buddy|dude|man|yaar|bhai)\b[\s,.!]*|(?:hey|um+|uh+|so|well|hi|hello)\b[\s,.!]+)+(?=\S)/i;
+
 /** The command these words are, or null for anything else. */
-export function matchInstant(text: string): Instant | null {
+export function matchInstant(spoken: string): Instant | null {
+  const text = spoken.trim().replace(CALLED, '');
   // On the words as said: what is typed keeps its case and punctuation, and a web address its dots.
   const typed = matchType(text);
   if (typed !== undefined) return { kind: 'type', text: typed };
@@ -226,10 +232,10 @@ export function matchInstant(text: string): Instant | null {
   // Two sentences are a request, never one command: "Open Notes. Type hello." opened an app named "Notes Type Hello".
   if (/[.!?…]+\s+\S/.test(text.trim())) return null;
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim();
-  if (!said || said.split(' ').length > 8) return null;
+  if (!said || said.split(' ').length > 10) return null;
   const own = matchVolume(said) ?? matchWindow(said) ?? matchBrowse(said) ?? matchEdit(said) ?? matchFocus(said);
   if (own) return own;
-  if (said.split(' ').length > 6) return null;
+  if (said.split(' ').length > 6 && !matchOpenSite(said)) return null;
   let m = /^(?:scroll|page|go) (down|up)(?: (?:a (?:little|bit)|a little bit|slightly))?$/.exec(said);
   if (m) return { kind: 'scroll', dir: m[1] as 'up' | 'down', little: / (?:little|bit)$|slightly$/.test(said) };
   m = /^(?:go to |switch to )?(?:the )?(next|previous|prev|last) tab$/.exec(said);
@@ -248,9 +254,14 @@ export function matchInstant(text: string): Instant | null {
   if (m) return { kind: 'click', action: m[1] === 'double' ? 'double_click' : m[1] === 'right' ? 'right_click' : 'click' };
   m = /^(?:(a little|a bit|a little bit|a lot|much|some) )?more$/.exec(said);
   if (m) return { kind: 'more', little: !!m[1] && /little|bit/.test(m[1]) };
+  const site = matchOpenSite(said);
+  if (site?.app) return { kind: 'open', app: site.app, site: site.url };
+  if (site) return { kind: 'site', url: site.url, ...(site.in ? { in: site.in } : {}) };
+  if (/^(?:open|launch|start|go to) (?:up )?(?:my )?(?:windows |system |computer |pc )?settings$/.test(said)) return { kind: 'open', app: 'Settings' };
   // Its name starts with a word that otherwise means a request ("open file …").
   if (/^(?:open|launch|start) (?:the )?(?:file|windows) explorer$/.test(said)) return { kind: 'open', app: 'File Explorer' };
-  m = /^(?:open|launch|start) ([\p{L}\p{N}' ]{2,30})$/u.exec(said);
+  // ("Opened Chrome": the "open" runs into the name when it is said fast. "… for me" is no part of a name.)
+  m = /^(?:open(?:ed)?(?: up)?|launch|start(?: up)?|fire up|bring up) ([\p{L}\p{N}' ]{2,30}?)(?: for me)?$/u.exec(said);
   if (m) {
     // "Open the calculator", "start my browser": the word before a name, unless what follows is no app either ("the file").
     const the = /^(?:the|my) (?=\S)/.exec(m[1].trim());
@@ -311,8 +322,8 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
     // "Zoom in", "more": one more step the same way.
     return last?.kind === 'zoom' && last.dir !== 'reset' ? instantCall(last, front, undefined, mac) : undefined;
   }
-  if (cmd.kind === 'open') return { call: { tool: 'system_open', app: cmd.app }, did: cmd };
-  if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url }, did: cmd };
+  if (cmd.kind === 'open') return { call: { tool: 'system_open', app: mac && cmd.app === 'Settings' ? 'System Settings' : cmd.app }, did: cmd };
+  if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url, ...(cmd.in ? { in: cmd.in } : {}) }, did: cmd };
   if (cmd.kind === 'volume') return { call: typeof cmd.to === 'number' ? { tool: 'system_volume', action: 'set', level: cmd.to } : { tool: 'system_volume', action: cmd.to }, did: cmd };
   if (cmd.kind === 'focus') return { call: { tool: 'system_focus', app: cmd.app }, did: cmd };
   // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).

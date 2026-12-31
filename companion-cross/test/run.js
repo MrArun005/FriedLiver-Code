@@ -1034,6 +1034,9 @@ console.log('first-launch setup: ok');
   const win = vo.micMessage("The microphone didn't start: Cannot find the requested data item, such as a data key or value.", 'win32');
   assert.strictEqual(win.text, 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.');
   assert.strictEqual(win.action, 'mic-settings');
+  assert.match(vo.micMessage("The microphone didn't start: NotAllowedError: Permission denied by system", 'win32').text, /Let desktop apps access your microphone/);
+  assert.strictEqual(vo.micMessage("The microphone didn't start: NotAllowedError: Permission denied by system", 'win32').action, 'mic-settings');
+  assert.match(vo.micMessage("The microphone didn't start: NotReadableError: Could not start audio source", 'win32').text, /^Another app/);
   assert.match(vo.micMessage("The microphone didn't start (waveIn error 2)", 'win32').text, /^No microphone found/);
   assert.match(vo.micMessage(vo.NO_AUDIO, 'win32').text, /^No microphone found/, 'listening with no audio at all says so, as the shortcut does');
   assert.match(vo.micMessage("The microphone didn't start: x", 'darwin').text, /^No microphone found — check System Settings/);
@@ -1171,6 +1174,7 @@ console.log('first-launch setup: ok');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
 
 // whisper.js, vad.js and the whisper listener (test/whisper-logic.js).
+require('./ear.js');
 require('./whisper-logic.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // Voice on Linux: Chromium's microphone into the same listener (test/voice-linux.js).
 require('./voice-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });

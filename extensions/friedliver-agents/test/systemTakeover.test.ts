@@ -519,7 +519,7 @@ describe('pause with auto-resume: the run goes on by itself once the person is q
 });
 
 /** The real approvals over the mocked host, in "pause" with auto-resume, for one chat in Do it. */
-function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.', over: { mode?: WorkMode; chat?: Partial<ChatView> } = {}) {
+function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.', over: { appControl?: 'careful' | 'doit'; mode?: WorkMode; chat?: Partial<ChatView> } = {}) {
   const chat = { id: 'chat-1', agent: 'claude' as const, label: 'Claude', title: 'Task', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0, ...over.chat };
   let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: request, images: [] }] });
   let n = 0;
@@ -538,7 +538,7 @@ function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.', over: 
     message: () => {},
     cancel: async () => {},
     system: {
-      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: over.mode ?? 'pause', autoResume: { mode: 'auto', quietMs: QUIET }, secondCheck: 'rules', tools }),
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: over.appControl ?? 'doit', whileIWork: over.mode ?? 'pause', autoResume: { mode: 'auto', quietMs: QUIET }, secondCheck: 'rules', tools }),
       prepare: (call) => (prepared.push(Date.now()), sys.prepare(call)),
       asAPerson: (run) => sys.asAPerson(run),
       personMode: () => sys.personMode(),
@@ -790,6 +790,22 @@ describe('a chat voice started like a person: in front, whatever the person\'s s
     expect(await typed.requests.call(typed.chat.id, { tool: 'system_ui_read', app: 'Notes' }, signal)).toContain(BACKGROUND_NOTE);
     await typed.requests.call(typed.chat.id, act, signal);
     expect(c.runs.filter((e) => e.args[0] === 'act').at(-1)!.env).toEqual({ FL_UI_RESTORE: '1', FL_UI_BACKGROUND: '1' });
+  });
+
+  it('what the person said aloud opens with no card on a new install (Careful); a typed chat asks as before', async () => {
+    const c = control({ mode: 'pause' });
+    const open = () => ({ tool: 'system_open', url: 'https://www.youtube.com/' }) as const;
+    const spoken = bridgeOver(c.sys, 'Open YouTube.', { appControl: 'careful', chat: { likeAPerson: true } });
+    await spoken.requests.call(spoken.chat.id, open(), signal);
+    const instant = bridgeOver(c.sys, 'Hello.', { appControl: 'careful' });
+    const call = open();
+    instant.requests.hears(call, 'Open YouTube.');
+    await instant.requests.call(instant.chat.id, call, signal);
+    for (const b of [spoken, instant]) expect(b.cards().map((x) => x.auto)).toEqual(['Do it']);
+    const typed = bridgeOver(c.sys, 'Open YouTube.', { appControl: 'careful' });
+    void typed.requests.call(typed.chat.id, open(), signal).catch(() => {});
+    await new Promise((r) => setTimeout(r, 50));
+    expect(typed.cards().map((x) => x.state)).toEqual(['awaiting']);
   });
 
   it('keeps only FriedLiver\'s screen tools and its progress notes', async () => {

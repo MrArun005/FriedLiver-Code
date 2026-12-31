@@ -1,10 +1,19 @@
-# TinyASR (Telegram, Apache-2.0) behind a small command, for test/tinyasr-bench.js alone: no part of the app.
-# Its source is expected in vendor/tinyasr, at the commit .github/workflows/tinyasr-bench.yml pins.
+# TinyASR (Telegram, Apache-2.0) behind two small commands: maya-ear, which ships in the Companion (scripts/build-ear.sh,
+# src/ear.js), and tinyasr-hear, for test/tinyasr-bench.js alone. Its source is expected in vendor/tinyasr, at the commit
+# scripts/build-ear.sh pins.
 [package]
 name = "tinyasr-hear"
 version = "0.0.0"
 edition = "2024"
 publish = false
+
+[[bin]]
+name = "tinyasr-hear"
+path = "src/main.rs"
+
+[[bin]]
+name = "maya-ear"
+path = "src/ear.rs"
 
 [dependencies]
 tinyasr = { path = "../../vendor/tinyasr" }

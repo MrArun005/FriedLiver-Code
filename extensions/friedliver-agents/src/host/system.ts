@@ -7514,6 +7514,9 @@ export class SystemControl {
     if (m.kind === 'several') throw new Error(severalAnswer(name, m.apps.map((a) => a.name)));
     const app = known.map((k) => installed.find((a) => appKey(a.name) === k && !otherApp(name, a.name))).find(Boolean);
     if (app) return app;
+    // Linux: the program's own name, where its menu entry says only what it is ("Epiphany" is "Web", org.gnome.Epiphany).
+    const entry = this.platform === 'linux' ? installed.filter((a) => /\.desktop$/.test(a.path) && appKey(path.basename(a.path, '.desktop').split('.').pop() ?? '').replace(/[^\p{L}\p{N}]/gu, '') === appKey(name).replace(/[^\p{L}\p{N}]/gu, '')) : [];
+    if (entry.length === 1) return entry[0];
     // Running, though not where FriedLiver finds installed apps: it can be brought forward.
     const running = await this.running(new AbortController().signal).catch(() => undefined);
     const live = running ? matchApp(name, running.apps) : undefined;
