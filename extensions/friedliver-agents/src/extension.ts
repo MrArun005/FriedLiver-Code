@@ -1820,6 +1820,13 @@ export class Controller {
 
   // ---- Commands ----
 
+  /** The model a spoken request starts on. One chosen for new chats ("change your model to Sonnet") goes before the quick one. */
+  private spokenModel(agent: AgentKey, text?: string): string | undefined {
+    const setting = vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast');
+    if ((setting === 'fast' || typeof setting !== 'string') && defaultChoices(this.core.agentDefaults()[agent]).model !== undefined) return undefined;
+    return voiceModel(setting, agent, this.core.modelsOf(agent), text);
+  }
+
   /** The quick model for a typed chat that begins with a task on this computer, as for a spoken one; a model chosen for new chats stays. */
   private quickChoice(agent: AgentKey, text?: string): Record<string, string> | undefined {
     if (!text || !this.appControlOn() || !computerTask(text) || defaultChoices(this.core.agentDefaults()[agent]).model !== undefined) return undefined;
@@ -2993,7 +3000,7 @@ export class Controller {
       chosen: () => this.chosenVoiceAgent(),
       own: (own) => this.runOwn(own),
       // The quick model for what you say ("hands"); chats it hands work to keep their own ("brain").
-      model: (agent, text) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent), text),
+      model: (agent, text) => this.spokenModel(agent, text),
       started: (chatId) => this.voiceChatStarted(chatId),
       likeAPerson: () => this.voiceLikeAPerson(),
       mode: (change) => this.applyVoiceMode(change),
@@ -3318,6 +3325,9 @@ export class Controller {
   /** What was asked of FriedLiver itself, by voice or in Maya's box (shared/own.ts): done now, and what is said back. */
   private async runOwn(own: Own): Promise<OwnDone> {
     if (own.do === 'account') return this.ownAccount(own.what, own.agent);
+    // What an agent offers is known once it has run here: her own chat starts it, and she does it there.
+    if (own.do === 'default' && !this.core.modelsOf(own.agent ?? this.mayaAgent()).length)
+      return { said: 'One moment.', then: `Use maya_friedliver: ${own.agent ? `set ${agentFace(own.agent).name}'s` : 'change your'} ${own.key === 'model' ? 'model' : 'effort'} to ${own.value}. Say what it answered, nothing more.` };
     return { said: await this.ownLine(own) };
   }
 
@@ -3398,15 +3408,17 @@ export class Controller {
 
   /** "Set Claude's model to Opus": the choice the agent offers by that name. */
   private ownDefault(own: Extract<Own, { do: 'default' }>): string {
-    const name = agentFace(own.agent).name;
+    const agent = own.agent ?? this.mayaAgent();
+    const name = agentFace(agent).name;
     const what = own.key === 'model' ? 'model' : 'effort';
-    const { model, effort } = modelChoices(this.core.agentDefaults()[own.agent]);
+    const { model, effort } = modelChoices(this.core.agentDefaults()[agent]);
     const choices = (own.key === 'model' ? model : effort)?.choices ?? [];
     if (!choices.length) return `I don't know what ${name} offers yet. Start one chat with it first.`;
     const picked = pickChoice(choices, own.value);
     if (!picked) return `${name} has no ${what} called ${own.value}. It has ${choices.slice(0, 6).map((c) => c.name).join(', ')}.`;
-    if (!this.core.setDefaultChoice(own.agent, own.key, picked.value)) return 'I left that as it was.';
-    return `${name} starts with ${picked.name} now.`;
+    if (!this.core.setDefaultChoice(agent, own.key, picked.value)) return 'I left that as it was.';
+    void this.core.changeMayas(agent, own.key, picked.value).catch((err: unknown) => this.error(err));
+    return `${name} works with ${picked.name} now.`;
   }
 
   private async ownLine(own: Exclude<Own, { do: 'account' }>): Promise<string> {
@@ -3463,7 +3475,7 @@ export class Controller {
     }
     if (own.do !== 'agent' || (this.core.chat(chatId)?.agent === own.agent && !own.rest)) return this.core.say(chatId, said);
     if (this.core.chat(chatId)?.agent === own.agent) return void this.core.send(chatId, own.rest!).catch((err: unknown) => this.error(err));
-    const model = voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), own.agent, this.core.modelsOf(own.agent), own.rest);
+    const model = this.spokenModel(own.agent, own.rest);
     const chat = await this.core.createChat(own.agent, { ...(own.rest ? { title: own.rest, messageFollows: true } : {}), noFolder: true, likeAPerson: true, ...(model ? { choices: { model } } : {}) });
     await this.voiceChatStarted(chat.id);
     await this.showChat(chat.id);

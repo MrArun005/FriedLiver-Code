@@ -2408,6 +2408,14 @@ export class AgentCore {
     return true;
   }
 
+  /** Maya's own open chats with that agent change with its default, not only the next one. */
+  async changeMayas(agent: AgentKey, key: string, value: string): Promise<void> {
+    for (const chat of this.state.chats) {
+      const option = chat.likeAPerson && !chat.archived && chat.agent === agent ? chat.session?.options.find((o) => optionKey(o) === key) : undefined;
+      if (option) await this.setOption(chat.id, option.id, value);
+    }
+  }
+
   /** The adapter's version, and what to do when it is too old to have model, effort or plan options. */
   private versionOf(agent: AgentKey, info: { name: string; version: string } | undefined): { version?: string; update?: string } {
     if (!info) return {};

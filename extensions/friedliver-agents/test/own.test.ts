@@ -175,6 +175,7 @@ describe('every setting by its words', () => {
 
   it("an agent's model and effort, by the name it offers", () => {
     expect(own("set Claude's model to Opus")).toEqual({ do: 'default', agent: 'claude', key: 'model', value: 'opus' });
+    for (const s of ['change your model to Sonnet', 'use sonnet', 'switch to sonnet', 'use sonnet from now on', 'change the model to sonnet please']) expect(own(s), s).toEqual({ do: 'default', key: 'model', value: 'sonnet' });
     expect(own('set codex effort to high')).toEqual({ do: 'default', agent: 'codex', key: 'thought_level', value: 'high' });
     const models = [{ value: 'default', name: 'Default' }, { value: 'opus[1m]', name: 'Opus 5' }, { value: 'sonnet', name: 'Sonnet 5' }];
     expect(pickChoice(models, 'opus')?.value).toBe('opus[1m]');

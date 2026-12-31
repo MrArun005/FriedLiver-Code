@@ -9,13 +9,13 @@ export type OwnSetting =
   /** What the page would send, one after another, and what is said once it is done. */
   | { do: 'set'; send: AccountsMessage[]; said: string }
   /** The host picks the choice the agent offers (extension.ts). */
-  | { do: 'default'; agent: VendorKey; key: DefaultKey; value: string }
+  | { do: 'default'; /** None said: Maya's own. */ agent?: VendorKey; key: DefaultKey; value: string }
   | { do: 'account'; what: 'signIn' | 'signOut' | 'install' | 'check'; agent: VendorKey };
 
 /** Told to the model (bridge/mcp.ts maya_friedliver): every one is understood by matchOwn as it stands. */
 export const OWN_COMMANDS: readonly string[] = [
   'sign in to Antigravity', 'sign out of Codex', 'check Claude account', 'install Gemini', 'set key for Claude',
-  "set Claude's model to <name>", "set Codex's effort to <level>",
+  "set Claude's model to <name>", "change your model to <name>", "set Codex's effort to <level>",
   'dark mode', 'light mode', 'text size 14', 'zoom in', 'zoom out', 'reset zoom', 'full screen',
   'turn off notifications', 'turn off tell me when a task is done', 'turn off tell me when an agent needs me',
   'open links in my browser', 'open links in FriedLiver',
@@ -138,6 +138,9 @@ export function matchOwnSetting(ask: string): OwnSetting | null {
   if (model) return { do: 'default', agent: agentOf(model[1])!, key: model[2] === 'model' ? 'model' : 'thought_level', value: model[3] };
   const using = new RegExp(`^(?:use|set) (.{2,40}) (?:for|on|in|with) ${AGENT}$`).exec(said);
   if (using) return { do: 'default', agent: agentOf(using[2])!, key: 'model', value: using[1] };
+  // "Change your model to Sonnet", "use Sonnet": hers.
+  const hers = /^(?:set|change|switch|make) (?:(?:your|the|my|maya's) )?(model|effort)(?: to| on)? (.{2,60})$/.exec(said) ?? /^(?:use|switch to|change to|go with|work with) (?:the )?()((?:claude )?(?:sonnet|opus|haiku|fable)(?: [\d.]+)?)(?: model)?(?: instead| now| always| please| from now on)*$/.exec(said);
+  if (hers) return { do: 'default', key: hers[1] === 'effort' ? 'thought_level' : 'model', value: hers[2].replace(/(?: instead| now| always| please| from now on)+$/, '') };
   const key = new RegExp(`^(?:set|add|change|enter) (?:a |an |my |the )?(?:${AGENT} )?(?:api )?key(?: for ${AGENT})?$`).exec(said);
   const keyAgent = key && agentOf(key[1] ?? key[2] ?? '');
   if (keyAgent === 'claude' || keyAgent === 'codex') return { do: 'set', send: [{ type: 'setKey', agent: keyAgent, setup: 'apiKey' as never }], said: 'Paste the key in the box FriedLiver shows.' };
