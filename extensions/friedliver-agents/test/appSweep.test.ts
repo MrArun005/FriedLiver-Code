@@ -83,6 +83,9 @@ it.runIf(!!LIST)('every app of the list is opened, read, used and closed', async
     if (row.opened !== undefined) {
       for (const end = Date.now() + 30_000; Date.now() < end && !mine.length; await sleep(250)) mine = (await windows().catch(() => [])).filter((w) => !before.has(w.id));
       row.openMs = Math.round(performance.now() - t);
+      // It came up in a window that was there before (one opened when it was installed, a folder already open).
+      const said = /its window is up \(“(.+?)”\)/.exec(row.opened)?.[1];
+      if (!mine.length && said) mine = (await windows().catch(() => [])).filter((w) => w.title === said);
       if (!mine.length) row.failed.push('open: no window within 30 s');
     }
     if (mine.length) {

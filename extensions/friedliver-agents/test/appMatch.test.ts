@@ -430,3 +430,10 @@ it('an installed name with words that only say what the app is, is that app; any
 it('"Emacs" is its own window, not its terminal, when both are listed', () => {
   expect(matchApp('Emacs', [{ name: 'Emacs (Client)' }, { name: 'Emacs (GUI)' }, { name: 'Emacs (Terminal)' }])).toMatchObject({ kind: 'one', app: { name: 'Emacs (GUI)' } });
 });
+
+it('an app before a part of it listed after a line, and Windows Terminal by the name Start gives it', () => {
+  expect(matchApp('IrfanView', apps('IrfanView - Thumbnails', 'IrfanView 64 4.76'))).toMatchObject({ kind: 'one', app: { name: 'IrfanView 64 4.76' } });
+  expect(matchApp('IrfanView', apps('IrfanView 32 4.76', 'IrfanView 64 4.76')).kind, 'two whole apps: still asked').toBe('several');
+  expect(matchApp('Windows Terminal', apps('Terminal', 'Windows PowerShell'))).toMatchObject({ kind: 'one', app: { name: 'Terminal' } });
+  expect(matchApp('Windows Terminal', apps('Windows PowerShell', 'Terminal Preview'))).toEqual({ kind: 'none' });
+});

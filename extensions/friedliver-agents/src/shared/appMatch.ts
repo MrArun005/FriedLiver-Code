@@ -79,6 +79,8 @@ const SAME_APP: readonly (readonly string[])[] = [
   ['obs', 'obsstudio'],
   ['musescore', 'musescorestudio'],
   ['fiddler', 'fiddlerclassic'],
+  // Start lists it as “Terminal”.
+  ['terminal', 'windowsterminal'],
 ];
 const SAME = new Map<string, number>(SAME_APP.flatMap((names, i) => names.map((n) => [n, i] as const)));
 
@@ -177,6 +179,9 @@ export function matchApp<T extends { name: string }>(asked: string, apps: readon
     found.push(app);
   }
   if (!found.length) return { kind: 'none' };
+  // The app itself before a part of it listed after a line: “IrfanView 64 4.76”, not “IrfanView - Thumbnails”.
+  const whole = found.length > 1 ? found.filter((a) => bareName(a.name) === a.name) : [];
+  if (whole.length === 1) found = whole;
   if (found.length === 1) return { kind: 'one', app: found[0], exact: best >= 5 };
   return { kind: 'several', apps: found };
 }
