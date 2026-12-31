@@ -28,6 +28,9 @@ interface Row {
   usable?: number;
   named?: number;
   readMs?: number;
+  /** Fewer than 4 to press: what the window did show, and how many there were 8 s later (a splash or sign-in, or a gap). */
+  saw?: string;
+  later?: number;
   menu?: string;
   typed?: string;
   closed?: string;
@@ -93,6 +96,11 @@ it.runIf(!!LIST)('every app of the list is opened, read, used and closed', async
       const pressable = ls.map((l) => PRESSED.exec(l)).filter((m) => !!m);
       row.usable = pressable.length;
       row.named = pressable.filter((m) => m[3].trim()).length;
+      if (pressable.length < 4) {
+        row.saw = ls.filter((l) => /^\s*#/.test(l)).map((l) => l.trim()).join(' | ').slice(0, 1200);
+        await sleep(8000);
+        row.later = ((await step('read later', () => act({ tool: 'system_ui_read', app, menus: true }))) ?? '').split('\n').filter((l) => PRESSED.test(l)).length;
+      }
       if (!row.usable) row.failed.push(`read: ${row.nodes} controls, none to press`);
       // A menu: opened, and something new is there.
       const menu = pressable.find((m) => /menu/.test(m[2]) && /^(help|view|edit|file|tools)$/i.test(m[3])) ?? pressable.find((m) => /button/.test(m[2]) && /\b(menu|options|more|settings|preferences)\b/i.test(m[3]));

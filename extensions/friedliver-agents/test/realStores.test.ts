@@ -34,6 +34,8 @@ const signal = new AbortController().signal;
 
 /** A shop: where its search (or a product) is, and the words of the product to pick. Data only, no code per shop. */
 interface Shop {
+  /** Its cart's own address, where that is not /cart. */
+  cart?: string;
   name: string;
   /** The shop's search results for `find`, or a product page. */
   url: string;
@@ -47,7 +49,7 @@ interface Shop {
 class Skipped extends Error {}
 
 const SHOPS: Shop[] = [
-  { name: 'apple.com', url: 'https://www.apple.com/us/search/usb-c-cable?src=globalnav', find: 'usb-c cable', required: true },
+  { name: 'apple.com', url: 'https://www.apple.com/us/search/usb-c-cable?src=globalnav', find: 'usb-c cable', required: true, cart: '/shop/bag' },
   { name: 'Microsoft Store', url: 'https://www.microsoft.com/en-us/store/collections/xboxcontrollers', find: 'xbox wireless controller' },
   { name: 'amazon.com', url: 'https://www.amazon.com/s?k=usb+c+cable', find: 'usb c cable' },
   { name: 'Best Buy', url: 'https://www.bestbuy.com/site/searchpage.jsp?st=usb+c+cable', find: 'usb-c cable' },
@@ -351,7 +353,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           log(site.name, 'to-cart', { name: toCart.name.slice(0, 80) });
           await tool('system_ui_act', { app: chrome, id: toCart.id, action: 'press' });
           await sleep(6000);
-        } else await go(new URL('/cart', site.url).href);
+        } else await go(new URL(site.cart ?? '/cart', site.url).href);
         await banners();
         const stop3 = await blocked();
         if (stop3) {
@@ -362,7 +364,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         let holds = await find((n) => HOLDS.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
         if (!holds && toCart) {
           // The header's cart can open a drawer only: the shop's own cart page, once.
-          await go(new URL('/cart', site.url).href);
+          await go(new URL(site.cart ?? '/cart', site.url).href);
           holds = await find((n) => HOLDS.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
         }
         const empty = await find((n) => EMPTY_CART.test(n.name), 'an empty cart', 10, 1);
@@ -376,7 +378,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         let checkout = await find(isCheckout, 'Checkout', 30);
         if (!checkout && toCart) {
           // The page's cart control opened only a drawer, or nothing: the shop's own cart page, once.
-          await go(new URL('/cart', site.url).href);
+          await go(new URL(site.cart ?? '/cart', site.url).href);
           checkout = await find(isCheckout, 'Checkout', 30);
         }
         if (!checkout) throw cannot(`no Checkout control in the cart ("${await title()}")`);
