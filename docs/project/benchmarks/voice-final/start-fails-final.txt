@@ -1,0 +1,9 @@
+2660 ms: ok   whisper is ready
+14668 ms: ok   FriedLiver does not run yet
+17988 ms: said: note
+22914 ms: ok   the request starts it, and is done
+26096 ms: FriedLiver's window: shows
+maya says: Claude is on it.
+maya says: I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.
+maya says: Done. The note is written.
+26100 ms: 0 wrong

@@ -1,0 +1,46 @@
+6637 ms: ok   FriedLiver listens
+6644 ms: ok   whisper is ready
+16656 ms: ok   no window
+56925 ms: idle for 20 s: 6 % of a core, 1157 MB, what they share counted once
+60263 ms: said: note
+62855 ms: ok   the note is written
+65006 ms: ok   still no window
+75429 ms: said: report
+80701 ms: ok   the send waits on a card under her
+80880 ms: ok   nothing sent yet, and she says that it needs a click
+86139 ms: said: yes
+94182 ms: ok   a spoken yes sends nothing
+94532 ms: clicks Allow at 928 494
+94775 ms: ok   the click sends it, once
+95506 ms: ok   the card's window closes
+108074 ms: said: invoice
+113261 ms: ok   the second send waits on a card
+113398 ms: clicks Allow at 928 484
+113613 ms: ok   sent
+113623 ms: FriedLiver killed
+113630 ms: ok   it was written down before it was done
+117744 ms: ok   it is back
+117778 ms: ok   with no window
+118096 ms: ok   she says what may have gone through
+133224 ms: ok   nothing was sent again
+135791 ms: said: invoice
+141777 ms: ok   asked for again, it waits on a card
+141917 ms: ok   not sent without a click
+206930 ms: FriedLiver killed, a minute into the card
+211178 ms: ok   it is back again
+217212 ms: ok   again with no window
+217390 ms: ok   still nothing sent
+maya says: Claude is on it.
+maya says: I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.
+maya says: Done. The note is written.
+maya says: It needs your click: Wants to use Paper Mail. The card is under me.
+maya says: It needs your click in FriedLiver: Wants to use Paper Mail. Click Allow there; a spoken yes can't allow it.
+maya says: Done. The report went to Peter.
+maya says: It needs your click: Wants to use Paper Mail. The card is under me.
+maya says: FriedLiver stopped unexpectedly while it worked on “send the invoice to Peter.”. This may have gone through: Press button “Send” in Paper Mail. Please check; I won't do it again by myself. 2 steps were done, the last: Run 3 steps in Paper Mail.
+maya says: Claude is on it.
+maya says: I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.
+maya says: It needs your click: Wants to use Paper Mail. The card is under me.
+maya says: FriedLiver stopped unexpectedly. It runs again. You had asked: “Send the invoice to Peter.”. I don’t know how much of it was done, and I did not start it again.
+maya says: FriedLiver stopped unexpectedly while it worked on “Send the invoice to Peter.”. 2 steps were done, the last: Run 3 steps in Paper Mail.
+217395 ms: 0 wrong

@@ -1,0 +1,7 @@
+2410 ms: ok   whisper is ready
+14425 ms: ok   FriedLiver does not run yet
+17749 ms: said: note
+95216 ms: BAD  the request starts it, and is done
+::error::only-maya: the request starts it, and is done
+98338 ms: FriedLiver's window: does not show
+98341 ms: 1 wrong

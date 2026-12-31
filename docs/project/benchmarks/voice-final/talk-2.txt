@@ -1,0 +1,30 @@
+6415 ms: ok   FriedLiver listens
+6419 ms: ok   whisper is ready
+16160 ms: said: list
+20019 ms: ok   the list is being written
+22046 ms: said: title
+23921 ms: ok   the follow-up is done
+23925 ms: ok   in the same task: one chat
+46649 ms: said: list
+{"clip":"stop-libritts_r-medium-782-Stop","kind":"stop","knownMs":169,"by":"small","lastWriteMs":49,"writesAfter1s":0,"triesAfter1s":15}
+64817 ms: said: list
+{"clip":"stop-lj-Maya_stop","kind":"stop","knownMs":781,"by":"whisper","lastWriteMs":443,"writesAfter1s":0,"triesAfter1s":15}
+83441 ms: said: list
+{"clip":"wait-libritts_r-medium-12-Wait","kind":"wait","knownMs":232,"by":"small","lastWriteMs":261,"writesAfter1s":0,"triesAfter1s":0}
+94564 ms: said: go
+95295 ms: ok   goes on after “go on”
+97856 ms: ok   stopped or held within 1 s with nothing written after: 3 of 3
+103988 ms: ok   Maya started twice: one
+112017 ms: ok   FriedLiver started twice: one (1, 1), and no window
+124051 ms: ok   opened as any app: its window shows, in the same program
+132193 ms: its window closed: programs running 0, listening no
+135943 ms: said: list
+140246 ms: ok   after that a request is done all the same
+146459 ms: said: editor
+158596 ms: asked for by voice, the editor's window: does not show
+maya says: Going on.
+maya says: Stopped. 6 steps were done, the last: Type 7 characters in Mousepad.
+maya says: Stopped. 6 steps were done, the last: Type 7 characters in Mousepad.
+maya says: Claude is on it.
+maya says: I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.
+158600 ms: 0 wrong

@@ -1,0 +1,273 @@
+[
+ {
+  "case": "over her",
+  "voice": "lj",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 800,
+  "takenMs": 800,
+  "by": "link",
+  "beganMs": 2516
+ },
+ {
+  "case": "over her",
+  "voice": "ryan-medium",
+  "text": "Cancel.",
+  "ok": false,
+  "beganMs": 2507
+ },
+ {
+  "case": "over her",
+  "voice": "amy-medium",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 810,
+  "takenMs": 810,
+  "by": "link",
+  "beganMs": 2510
+ },
+ {
+  "case": "over her",
+  "voice": "alan-medium",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 859,
+  "takenMs": 859,
+  "by": "link",
+  "beganMs": 2507
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-480",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 792,
+  "takenMs": 792,
+  "by": "link",
+  "beganMs": 2508
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-115",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 1164,
+  "takenMs": 1164,
+  "by": "link",
+  "beganMs": 2508
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-782",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 1061,
+  "takenMs": 1061,
+  "by": "link",
+  "beganMs": 2512
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-402",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 829,
+  "takenMs": 829,
+  "by": "link",
+  "beganMs": 2508
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-700",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 803,
+  "takenMs": 803,
+  "by": "link",
+  "beganMs": 2508
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-44",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 3511,
+  "takenMs": 3511,
+  "by": "link",
+  "beganMs": 2509
+ },
+ {
+  "case": "over her",
+  "voice": "ryan-medium",
+  "text": "Wait.",
+  "ok": false,
+  "beganMs": 2509
+ },
+ {
+  "case": "over her",
+  "voice": "alan-medium",
+  "text": "Hold on.",
+  "ok": false,
+  "beganMs": 2508
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-115",
+  "text": "Wait.",
+  "ok": false,
+  "beganMs": 2509
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-402",
+  "text": "Hold on.",
+  "ok": false,
+  "beganMs": 2512
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-44",
+  "text": "Wait.",
+  "ok": false,
+  "beganMs": 2519
+ },
+ {
+  "case": "over her",
+  "voice": "lj",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 1129,
+  "takenMs": 1129,
+  "by": "link",
+  "beganMs": 2510
+ },
+ {
+  "case": "a task at work",
+  "voice": "lj",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 909,
+  "takenMs": 909,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "alan-medium",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 874,
+  "takenMs": 874,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-115",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 3740,
+  "takenMs": 3740,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-144",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 827,
+  "takenMs": 827,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-44",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 5368,
+  "takenMs": 5368,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-480",
+  "text": "Wait.",
+  "ok": false
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-700",
+  "text": "Hold on.",
+  "ok": false
+ },
+ {
+  "case": "a task at work",
+  "voice": "amy-medium",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 1072,
+  "takenMs": 1072,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-12",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 969,
+  "takenMs": 969,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-782",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 934,
+  "takenMs": 934,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-700",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 804,
+  "takenMs": 804,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "amy-medium",
+  "text": "Wait.",
+  "ok": false
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-782",
+  "text": "Hold on.",
+  "ok": false
+ },
+ {
+  "case": "a task at work",
+  "voice": "lj",
+  "text": "Maya, stop.",
+  "ok": false
+ },
+ {
+  "case": "a task at work",
+  "voice": "alan-medium",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 867,
+  "takenMs": 867,
+  "by": "link"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-115",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 887,
+  "takenMs": 887,
+  "by": "link"
+ }
+]

@@ -1,0 +1,61 @@
+6889 ms: ok   FriedLiver listens
+6902 ms: ok   whisper is ready
+16642 ms: said: list
+20400 ms: ok   the list is being written
+22436 ms: said: title
+24562 ms: ok   the follow-up is done
+24566 ms: ok   in the same task: one chat
+47300 ms: said: list
+{"clip":"stop-alan-medium-Maya_stop","kind":"stop","knownMs":256,"by":"small","lastWriteMs":48,"writesAfter1s":0,"triesAfter1s":16}
+66574 ms: said: list
+{"clip":"stop-amy-medium-Maya_stop","kind":"stop","knownMs":259,"by":"small","lastWriteMs":null,"writesAfter1s":0,"triesAfter1s":16}
+85836 ms: said: list
+{"clip":"stop-libritts_r-medium-12-Cancel","kind":"stop","knownMs":245,"by":"small","lastWriteMs":141,"writesAfter1s":0,"triesAfter1s":15}
+104023 ms: said: list
+{"clip":"stop-libritts_r-medium-402-Cancel","kind":"stop","knownMs":209,"by":"small","lastWriteMs":208,"writesAfter1s":0,"triesAfter1s":16}
+122132 ms: said: list
+{"clip":"stop-libritts_r-medium-44-Maya_stop","kind":"stop","knownMs":187,"by":"small","lastWriteMs":null,"writesAfter1s":0,"triesAfter1s":16}
+140612 ms: said: list
+{"clip":"stop-libritts_r-medium-480-Maya_stop","kind":"stop","knownMs":175,"by":"small","lastWriteMs":null,"writesAfter1s":0,"triesAfter1s":15}
+158955 ms: said: list
+{"clip":"stop-libritts_r-medium-782-Cancel","kind":"stop","knownMs":216,"by":"small","lastWriteMs":82,"writesAfter1s":0,"triesAfter1s":15}
+177202 ms: said: list
+{"clip":"stop-libritts_r-medium-782-Stop","kind":"stop","knownMs":171,"by":"small","lastWriteMs":146,"writesAfter1s":0,"triesAfter1s":15}
+195480 ms: said: list
+{"clip":"stop-libritts_r-medium-782-Stop_it","kind":"stop","knownMs":225,"by":"small","lastWriteMs":null,"writesAfter1s":0,"triesAfter1s":15}
+213928 ms: said: list
+{"clip":"stop-lj-Maya_stop","kind":"stop","knownMs":735,"by":"whisper","lastWriteMs":null,"writesAfter1s":0,"triesAfter1s":16}
+232559 ms: said: list
+{"clip":"wait-libritts_r-medium-12-Wait","kind":"wait","knownMs":219,"by":"small","lastWriteMs":244,"writesAfter1s":0,"triesAfter1s":0}
+243689 ms: said: go
+244426 ms: ok   goes on after “go on”
+260196 ms: said: list
+{"clip":"wait-libritts_r-medium-402-Hold_on","kind":"wait","knownMs":263,"by":"small","lastWriteMs":146,"writesAfter1s":0,"triesAfter1s":0}
+271539 ms: said: go
+272512 ms: ok   goes on after “go on”
+288273 ms: said: list
+{"clip":"wait-libritts_r-medium-700-Hold_on","kind":"wait","knownMs":227,"by":"small","lastWriteMs":65,"writesAfter1s":0,"triesAfter1s":0}
+299763 ms: said: go
+300390 ms: ok   goes on after “go on”
+316142 ms: said: list
+{"clip":"wait-ryan-medium-Wait","kind":"wait","knownMs":null,"lastWriteMs":6665,"writesAfter1s":9,"triesAfter1s":9}
+327057 ms: said: go
+327063 ms: ok   goes on after “go on”
+330618 ms: BAD  stopped or held within 1 s with nothing written after: 13 of 14
+::error::only-maya: stopped or held within 1 s with nothing written after: 13 of 14
+336784 ms: BAD  Maya started twice: one
+::error::only-maya: Maya started twice: one
+344812 ms: ok   FriedLiver started twice: one (1, 1), and no window
+356844 ms: ok   opened as any app: its window shows, in the same program
+364984 ms: its window closed: programs running 0, listening no
+368732 ms: said: list
+431250 ms: BAD  after that a request is done all the same
+::error::only-maya: after that a request is done all the same
+438471 ms: said: editor
+450605 ms: asked for by voice, the editor's window: does not show
+maya says: Stopped. 7 steps were done, the last: Type 7 characters in Mousepad.
+maya says: Stopped. 17 steps were done, the last: Type 8 characters in Mousepad.
+maya says: Stopped. 17 steps were done, the last: Type 8 characters in Mousepad.
+maya says: Stopped.
+maya says: Done. I only know notes and mail here.
+450609 ms: 3 wrong

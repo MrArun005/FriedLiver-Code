@@ -1,0 +1,318 @@
+{
+ "at": "2026-12-31T04:05:50.208Z",
+ "load": [
+  4.01,
+  3.56,
+  2.85
+ ],
+ "ok": 30,
+ "of": 30,
+ "rows": [
+  {
+   "name": "nothing is saved yet, and that is said",
+   "ok": true,
+   "said": [
+    "No saved jobs yet. After I do something, say “save that as” and a name."
+   ]
+  },
+  {
+   "name": "taught: the agent does it once",
+   "ok": true,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.",
+    "Done. It is in the form."
+   ]
+  },
+  {
+   "name": "saved by its name",
+   "ok": true,
+   "said": [
+    "Saved “weekly entry”, 5 steps. Say its name and I do the same steps again."
+   ]
+  },
+  {
+   "name": "listed",
+   "ok": true,
+   "said": [
+    "Your saved jobs: weekly entry."
+   ]
+  },
+  {
+   "name": "repeated, 1 of 5: the same steps, no agent",
+   "ok": true,
+   "ms": 1104,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "repeated, 2 of 5: the same steps, no agent",
+   "ok": true,
+   "ms": 1152,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "repeated, 3 of 5: the same steps, no agent",
+   "ok": true,
+   "ms": 1104,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "repeated, 4 of 5: the same steps, no agent",
+   "ok": true,
+   "ms": 1203,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "repeated, 5 of 5: the same steps, no agent",
+   "ok": true,
+   "ms": 1154,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "other words in the fields: they are set to the job’s, and it is done",
+   "ok": true,
+   "ms": 1605,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "its controls moved: found again by their names, Help is not pressed",
+   "ok": true,
+   "ms": 1656,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "a second button of that name came after it: neither is guessed, no “Done”",
+   "ok": true,
+   "ms": 3824,
+   "form": [],
+   "said": [
+    "I looked: the entry was not finished."
+   ]
+  },
+  {
+   "name": "a second button of that name came where it was: neither is guessed, no “Done”",
+   "ok": true,
+   "ms": 3766,
+   "form": [],
+   "said": [
+    "I looked: the entry was not finished."
+   ]
+  },
+  {
+   "name": "its button is gone: nothing pressed, no “Done”",
+   "ok": true,
+   "ms": 4018,
+   "form": [],
+   "said": [
+    "I looked: the entry was not finished."
+   ]
+  },
+  {
+   "name": "its button does nothing any more: no “Done”",
+   "ok": true,
+   "ms": 3933,
+   "form": [
+    "pressed Add"
+   ],
+   "said": [
+    "I looked: the entry was not finished."
+   ]
+  },
+  {
+   "name": "stopped in the middle, 1 of 5: “Keep” comes and is not pressed",
+   "ok": true,
+   "ms": 2,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50"
+   ],
+   "said": [
+    "Stopped. 2 steps were done, the last: Run 3 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "stopped in the middle, 2 of 5: “Keep” comes and is not pressed",
+   "ok": true,
+   "ms": 1,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50"
+   ],
+   "said": [
+    "Stopped. 2 steps were done, the last: Run 3 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "stopped in the middle, 3 of 5: “Keep” comes and is not pressed",
+   "ok": true,
+   "ms": 1,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50"
+   ],
+   "said": [
+    "Stopped. 2 steps were done, the last: Run 3 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "stopped in the middle, 4 of 5: “Keep” comes and is not pressed",
+   "ok": true,
+   "ms": 1,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50"
+   ],
+   "said": [
+    "Stopped. 2 steps were done, the last: Run 3 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "stopped in the middle, 5 of 5: “Keep” comes and is not pressed",
+   "ok": true,
+   "ms": 1,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50"
+   ],
+   "said": [
+    "Stopped. 2 steps were done, the last: Run 3 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "after FriedLiver was started again it is still known",
+   "ok": true,
+   "form": [
+    "pressed Add",
+    "added Ann Lee, 12.50",
+    "kept"
+   ],
+   "said": [
+    "Done: weekly entry."
+   ]
+  },
+  {
+   "name": "taught with a payment in it: a card, nothing paid",
+   "ok": true,
+   "form": []
+  },
+  {
+   "name": "paid by the person’s hold on its button",
+   "ok": true,
+   "form": [
+    "PAID"
+   ],
+   "said": [
+    "I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.",
+    "It needs your click: Wants to use Paper Form. The card is under me.",
+    "Done. It is in the form."
+   ]
+  },
+  {
+   "name": "saved",
+   "ok": true,
+   "said": [
+    "Saved “pay the bill”, 4 steps. Say its name and I do the same steps again."
+   ]
+  },
+  {
+   "name": "repeated, 1 of 3: the payment asks again, a stop pays nothing",
+   "ok": true,
+   "form": [],
+   "said": [
+    "It needs your click: Wants to use Paper Form. The card is under me.",
+    "Stopped. 2 steps were done, the last: Run 2 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "repeated, 2 of 3: the payment asks again, a stop pays nothing",
+   "ok": true,
+   "form": [],
+   "said": [
+    "It needs your click: Wants to use Paper Form. The card is under me.",
+    "Stopped. 2 steps were done, the last: Run 2 steps in Paper Form."
+   ]
+  },
+  {
+   "name": "repeated, 3 of 3: the payment asks again, and a hold on its button pays, once",
+   "ok": true,
+   "form": [
+    "PAID"
+   ],
+   "said": [
+    "It needs your click: Wants to use Paper Form. The card is under me.",
+    "Done: pay the bill."
+   ]
+  },
+  {
+   "name": "forgotten",
+   "ok": true,
+   "said": [
+    "Forgot “weekly entry”."
+   ]
+  },
+  {
+   "name": "and no more in the list",
+   "ok": true,
+   "said": [
+    "Your saved jobs: pay the bill."
+   ]
+  },
+  {
+   "name": "no window of FriedLiver’s was open but for the cards",
+   "ok": true
+  }
+ ]
+}

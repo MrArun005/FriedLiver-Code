@@ -1,0 +1,42 @@
+6312 ms: ok   FriedLiver listens
+6319 ms: ok   whisper is ready
+16329 ms: ok   no window
+56566 ms: idle for 20 s: 6 % of a core, 1226 MB, what they share counted once
+59897 ms: said: note
+62194 ms: ok   the note is written
+64322 ms: ok   still no window
+74735 ms: said: report
+79844 ms: ok   the send waits on a card under her
+79973 ms: ok   nothing sent yet, and she says that it needs a click
+85231 ms: said: yes
+93264 ms: ok   a spoken yes sends nothing
+93495 ms: clicks Allow at 928 494
+93709 ms: ok   the click sends it, once
+94530 ms: ok   the card's window closes
+107093 ms: said: invoice
+112275 ms: ok   the second send waits on a card
+112385 ms: clicks Allow at 928 484
+112599 ms: ok   sent
+112606 ms: FriedLiver killed
+112609 ms: ok   it was written down before it was done
+116556 ms: ok   it is back
+116582 ms: ok   with no window
+117105 ms: ok   she says what may have gone through
+132221 ms: ok   nothing was sent again
+134789 ms: said: invoice
+176320 ms: BAD  asked for again, it waits on a card
+::error::only-maya: asked for again, it waits on a card
+176421 ms: ok   not sent without a click
+241435 ms: FriedLiver killed, a minute into the card
+245543 ms: ok   it is back again
+251577 ms: ok   again with no window
+251693 ms: ok   still nothing sent
+maya says: Claude is on it.
+maya says: I’m working in front of you now. Please leave the mouse and keyboard alone until I’m done: if you touch them, I pause.
+maya says: Done. The note is written.
+maya says: It needs your click: Wants to use Paper Mail. The card is under me.
+maya says: It needs your click in FriedLiver: Wants to use Paper Mail. Click Allow there; a spoken yes can't allow it.
+maya says: Done. The report went to Peter.
+maya says: It needs your click: Wants to use Paper Mail. The card is under me.
+maya says: FriedLiver stopped unexpectedly while it worked on “Send the invoice to Peter.”. This may have gone through: Press button “Send” in Paper Mail. Please check; I won't do it again by myself. 2 steps were done, the last: Run 3 steps in Paper Mail.
+251696 ms: 1 wrong

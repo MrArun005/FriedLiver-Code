@@ -1,0 +1,893 @@
+[
+ {
+  "case": "over her",
+  "voice": "lj",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 63,
+  "takenMs": 272,
+  "by": "small",
+  "silentMs": 66,
+  "beganMs": 1738
+ },
+ {
+  "case": "over her",
+  "voice": "ryan-medium",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": -126,
+  "takenMs": 325,
+  "by": "small",
+  "silentMs": -123,
+  "beganMs": 5851
+ },
+ {
+  "case": "over her",
+  "voice": "amy-medium",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": -855,
+  "takenMs": 268,
+  "by": "small",
+  "silentMs": -852,
+  "beganMs": 602
+ },
+ {
+  "case": "over her",
+  "voice": "alan-medium",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": -354,
+  "takenMs": 630,
+  "by": "whisper",
+  "silentMs": -339,
+  "beganMs": 1701
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-480",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 173,
+  "takenMs": 173,
+  "by": "small",
+  "beganMs": 879
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-115",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": -179,
+  "takenMs": 227,
+  "by": "small",
+  "silentMs": -177,
+  "beganMs": 2742
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-782",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": -516,
+  "takenMs": 230,
+  "by": "small",
+  "silentMs": -515,
+  "beganMs": 3312
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-402",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": -41,
+  "takenMs": 1713,
+  "by": "whisper",
+  "silentMs": -41,
+  "beganMs": 32
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-700",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": -72,
+  "takenMs": 179,
+  "by": "small",
+  "silentMs": -72,
+  "beganMs": 15
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-44",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": -169,
+  "takenMs": 877,
+  "by": "whisper",
+  "silentMs": -167,
+  "beganMs": 107
+ },
+ {
+  "case": "over her",
+  "voice": "ryan-medium",
+  "text": "Wait.",
+  "ok": false,
+  "heldMs": 47,
+  "silentMs": 48,
+  "beganMs": 17
+ },
+ {
+  "case": "over her",
+  "voice": "alan-medium",
+  "text": "Hold on.",
+  "ok": true,
+  "heldMs": -453,
+  "takenMs": 250,
+  "by": "small",
+  "silentMs": -452,
+  "beganMs": 15
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-115",
+  "text": "Wait.",
+  "ok": true,
+  "heldMs": -88,
+  "takenMs": 332,
+  "by": "small",
+  "silentMs": -82,
+  "beganMs": 16
+ },
+ {
+  "case": "over her",
+  "error": "she did not speak"
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-44",
+  "text": "Wait.",
+  "ok": true,
+  "heldMs": -15,
+  "takenMs": 318,
+  "by": "small",
+  "silentMs": -14,
+  "beganMs": 15
+ },
+ {
+  "case": "over her",
+  "voice": "lj",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": -254,
+  "takenMs": 246,
+  "by": "small",
+  "silentMs": -242,
+  "beganMs": 158
+ },
+ {
+  "case": "over her",
+  "voice": "amy-medium",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": -187,
+  "takenMs": 389,
+  "by": "small",
+  "silentMs": -186,
+  "beganMs": 32
+ },
+ {
+  "case": "over her",
+  "voice": "alan-medium",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": -298,
+  "takenMs": 249,
+  "by": "small",
+  "silentMs": -296,
+  "beganMs": 75
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-12",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": -462,
+  "takenMs": 146,
+  "by": "small",
+  "silentMs": -456,
+  "beganMs": 16
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-480",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": -139,
+  "takenMs": 193,
+  "by": "small",
+  "silentMs": -136,
+  "beganMs": 15
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-782",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": -89,
+  "takenMs": 127,
+  "by": "small",
+  "silentMs": -89,
+  "beganMs": 15
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-402",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": -130,
+  "takenMs": 225,
+  "by": "small",
+  "silentMs": -128,
+  "beganMs": 17
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-144",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": -398,
+  "takenMs": 264,
+  "by": "small",
+  "silentMs": -391,
+  "beganMs": 15
+ },
+ {
+  "case": "over her",
+  "voice": "libritts_r-medium-700",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": -78,
+  "takenMs": 186,
+  "by": "small",
+  "silentMs": -70,
+  "beganMs": 16
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Say stop to end it, or wait to",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I could stop here, or go on wi",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Stop. That is what the red but",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I had to wait for the window, ",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Wait. The bus stop is on the s",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her",
+  "text": "The total of the five prices i",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Say stop to end it, or wait to",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I could stop here, or go on wi",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Stop. That is what the red but",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I had to wait for the window, ",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Wait. The bus stop is on the s",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her",
+  "text": "The total of the five prices i",
+  "ok": false,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Say stop to end it, or wait to",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I could stop here, or go on wi",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Stop. That is what the red but",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I had to wait for the window, ",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Wait. The bus stop is on the s",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her",
+  "text": "The total of the five prices i",
+  "ok": false,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "Say stop to end it, or wait to",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 1
+ },
+ {
+  "case": "only her, saying the words",
+  "text": "I could stop here, or go on wi",
+  "ok": true,
+  "stopped": false,
+  "held": false,
+  "pauses": 0
+ },
+ {
+  "case": "other words over her",
+  "voice": "lj",
+  "text": "Don't stop.",
+  "ok": false,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 350,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "alan-medium",
+  "text": "I told him the shop was closed today.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 302,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-115",
+  "text": "Can you pass me the salt please?",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 420,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-700",
+  "text": "The next bus leaves at ten past nine.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 371,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "ryan-medium",
+  "text": "Don't stop.",
+  "ok": false,
+  "held": false,
+  "asked": false,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-12",
+  "text": "I told him the shop was closed today.",
+  "ok": false,
+  "held": false,
+  "asked": false,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-782",
+  "text": "Can you pass me the salt please?",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 1437,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-44",
+  "text": "The next bus leaves at ten past nine.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 375,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "amy-medium",
+  "text": "Don't stop.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 245,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-480",
+  "text": "I told him the shop was closed today.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 541,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-402",
+  "text": "Can you pass me the salt please?",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 395,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "lj",
+  "text": "The next bus leaves at ten past nine.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 268,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "alan-medium",
+  "text": "Don't stop.",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 250,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-115",
+  "text": "I told him the shop was closed today.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 433,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-144",
+  "text": "Can you pass me the salt please?",
+  "ok": true,
+  "held": true,
+  "asked": false,
+  "fromVoiceMs": 307,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "ryan-medium",
+  "text": "The next bus leaves at ten past nine.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 398,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-12",
+  "text": "Don't stop.",
+  "ok": false,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 241,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-782",
+  "text": "I told him the shop was closed today.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 472,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-700",
+  "text": "Can you pass me the salt please?",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 312,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "amy-medium",
+  "text": "The next bus leaves at ten past nine.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 246,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-480",
+  "text": "Don't stop.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 241,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-402",
+  "text": "I told him the shop was closed today.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 429,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "libritts_r-medium-44",
+  "text": "Can you pass me the salt please?",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 297,
+  "sent": []
+ },
+ {
+  "case": "other words over her",
+  "voice": "alan-medium",
+  "text": "The next bus leaves at ten past nine.",
+  "ok": true,
+  "held": true,
+  "asked": true,
+  "fromVoiceMs": 271,
+  "sent": []
+ },
+ {
+  "case": "a task at work",
+  "voice": "lj",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 180,
+  "takenMs": 239,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "alan-medium",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 61,
+  "takenMs": 245,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-115",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 150,
+  "takenMs": 187,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-144",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 80,
+  "takenMs": 138,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-44",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 117,
+  "takenMs": 219,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-480",
+  "text": "Wait.",
+  "ok": true,
+  "heldMs": 157,
+  "takenMs": 210,
+  "by": "small",
+  "go": true,
+  "goMs": 639,
+  "goVoice": "libritts_r-medium-144"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-700",
+  "text": "Hold on.",
+  "ok": true,
+  "heldMs": 151,
+  "takenMs": 209,
+  "by": "small",
+  "go": true,
+  "goMs": 798,
+  "goVoice": "libritts_r-medium-115"
+ },
+ {
+  "case": "a task at work",
+  "voice": "amy-medium",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 9,
+  "takenMs": 238,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-12",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 140,
+  "takenMs": 201,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-782",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 163,
+  "takenMs": 208,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-700",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 113,
+  "takenMs": 175,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "amy-medium",
+  "text": "Wait.",
+  "ok": true,
+  "heldMs": 184,
+  "takenMs": 255,
+  "by": "small",
+  "go": false,
+  "goVoice": "alan-medium"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-782",
+  "text": "Hold on.",
+  "ok": true,
+  "heldMs": 192,
+  "takenMs": 252,
+  "by": "small",
+  "go": true,
+  "goMs": 714,
+  "goVoice": "lj"
+ },
+ {
+  "case": "a task at work",
+  "voice": "lj",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 186,
+  "takenMs": 721,
+  "by": "whisper"
+ },
+ {
+  "case": "a task at work",
+  "voice": "alan-medium",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 179,
+  "takenMs": 247,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-115",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 49,
+  "takenMs": 99,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-402",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 142,
+  "takenMs": 241,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-44",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 98,
+  "takenMs": 160,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-12",
+  "text": "Hold on.",
+  "ok": true,
+  "heldMs": 190,
+  "takenMs": 261,
+  "by": "small",
+  "go": true,
+  "goMs": 1073,
+  "goVoice": "libritts_r-medium-115"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-700",
+  "text": "Wait.",
+  "ok": true,
+  "heldMs": 194,
+  "takenMs": 254,
+  "by": "small",
+  "go": true,
+  "goMs": 557,
+  "goVoice": "alan-medium"
+ },
+ {
+  "case": "a task at work",
+  "voice": "ryan-medium",
+  "text": "Stop it.",
+  "ok": true,
+  "heldMs": 161,
+  "takenMs": 251,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-12",
+  "text": "Maya, stop.",
+  "ok": true,
+  "heldMs": 104,
+  "takenMs": 164,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-782",
+  "text": "Cancel.",
+  "ok": true,
+  "heldMs": 150,
+  "takenMs": 216,
+  "by": "small"
+ },
+ {
+  "case": "a task at work",
+  "voice": "libritts_r-medium-700",
+  "text": "Stop.",
+  "ok": true,
+  "heldMs": 66,
+  "takenMs": 128,
+  "by": "small"
+ },
+ {
+  "case": "muted",
+  "ok": true,
+  "mutedMs": 19,
+  "line": "microphone: muted in 0 ms"
+ }
+]
