@@ -137,7 +137,7 @@ index 538acd34..3cb5834f 100644
  		// No-op: Zen mode not supported in this layout
  	}
 diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
-index 841710ee..f4cfbb60 100644
+index 841710ee..e3d8bf50 100644
 --- a/src/vs/workbench/browser/layout.ts
 +++ b/src/vs/workbench/browser/layout.ts
 @@ -3,7 +3,8 @@
@@ -168,7 +168,15 @@ index 841710ee..f4cfbb60 100644
  		}
  
  		return { top, quickPickTop };
-@@ -819,6 +822,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -681,6 +684,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 
+ 		// Move activity bar and side bars
+ 		this.adjustPartPositions(position, panelAlignment, panelPosition);
++		this.updateSideBarToggle(); // FriedLiver
+ 	}
+ 
+ 	private updateWindowBorder(skipLayout = false) {
+@@ -819,6 +823,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  				viewContainerToRestore = this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.Sidebar)?.id;
  			}
  
@@ -180,7 +188,7 @@ index 841710ee..f4cfbb60 100644
  			if (viewContainerToRestore) {
  				this.state.initialization.views.containerToRestore.sideBar = viewContainerToRestore;
  			} else {
-@@ -1199,6 +1207,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -1199,6 +1208,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  		const zenModeWasActive = this.isZenModeActive();
  		const restoreZenMode = getZenModeConfiguration(this.configurationService).restore;
  
@@ -192,13 +200,13 @@ index 841710ee..f4cfbb60 100644
  		if (zenModeWasActive) {
  			this.setZenModeActive(!restoreZenMode);
  			this.toggleZenMode(false, true);
-@@ -1627,6 +1640,115 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -1627,6 +1641,140 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  		this._onDidChangeZenMode.fire(this.isZenModeActive());
  	}
  
 +	//#region FriedLiver: no title bar
 +
-+	private frameless: { readonly list: HTMLElement; readonly page: HTMLElement } | undefined;
++	private frameless: { readonly list: HTMLElement; readonly page: HTMLElement; readonly toggle: HTMLButtonElement } | undefined;
 +
 +	/**
 +	 * With no title bar, the empty tops move the window: over the list of tasks, and in the Agent view over the middle of
@@ -214,9 +222,34 @@ index 841710ee..f4cfbb60 100644
 +				element.className = `fl-drag ${name}`;
 +				return this.mainContainer.appendChild(element);
 +			};
-+			this.frameless = { list: strip('fl-drag-list'), page: strip('fl-drag-page') };
++			this.frameless = { list: strip('fl-drag-list'), page: strip('fl-drag-page'), toggle: this.createSideBarToggle() };
 +		}
++		this.updateSideBarToggle();
 +		return on;
++	}
++
++	/** The button in the window's top left corner that shows and hides the side bar. */
++	private createSideBarToggle(): HTMLButtonElement {
++		const toggle = document.createElement('button');
++		toggle.type = 'button';
++		toggle.className = 'fl-side-toggle codicon codicon-layout-sidebar-left';
++		toggle.addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays where it was
++		toggle.addEventListener('click', () => this.setPartHidden(this.isVisible(Parts.SIDEBAR_PART), Parts.SIDEBAR_PART));
++		return this.mainContainer.appendChild(toggle);
++	}
++
++	/** Whether the side bar's button stands in the corner: over the rail, or in the Agent view over the list. */
++	private updateSideBarToggle(): void {
++		if (!this.frameless) {
++			return;
++		}
++		const on = this.mainContainer.classList.contains('fl-frameless') && this.getSideBarPosition() === Position.LEFT && (this.agentView || this.isVisible(Parts.ACTIVITYBAR_PART));
++		const shown = this.isVisible(Parts.SIDEBAR_PART);
++		const name = shown ? localize('fl.hideSideBar', "Hide sidebar") : localize('fl.showSideBar', "Show sidebar");
++		this.mainContainer.classList.toggle('fl-has-side-toggle', on);
++		this.frameless.toggle.title = name;
++		this.frameless.toggle.setAttribute('aria-label', name);
++		this.frameless.toggle.setAttribute('aria-expanded', String(shown));
 +	}
 +
 +	//#endregion
@@ -308,7 +341,7 @@ index 841710ee..f4cfbb60 100644
  	private setStatusBarHidden(hidden: boolean): void {
  		this.stateModel.setRuntimeValue(LayoutStateKeys.STATUSBAR_HIDDEN, hidden);
  
-@@ -1763,7 +1885,13 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+@@ -1763,7 +1911,16 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
  			size(this.mainContainer, this._mainContainerDimension.width, this._mainContainerDimension.height);
  
  			// Layout the grid widget
@@ -319,11 +352,36 @@ index 841710ee..f4cfbb60 100644
 +			const above = this.updateFrameless() ? inset : 0;
 +			this.mainContainer.classList.toggle('fl-inset', inset > 0);
 +			this.mainContainer.classList.toggle('fl-inset-bottom', below > 0);
-+			this.workbenchGrid.layout(this._mainContainerDimension.width - inset, this._mainContainerDimension.height - below - above, above, 0);
++			// The Agent view without its list keeps a strip at the left for the side bar's button.
++			const strip = above > 0 && this.agentView && !this.isVisible(Parts.SIDEBAR_PART) && this.getSideBarPosition() === Position.LEFT ? 52 : 0;
++			this.mainContainer.classList.toggle('fl-strip', strip > 0);
++			this.workbenchGrid.layout(this._mainContainerDimension.width - inset - strip, this._mainContainerDimension.height - below - above, above, strip);
  			this.initialized = true;
  
  			// Emit as event
-@@ -3023,9 +3151,9 @@ class LayoutStateModel extends Disposable {
+@@ -1894,6 +2051,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 		this.stateModel.setRuntimeValue(LayoutStateKeys.ACTIVITYBAR_HIDDEN, hidden);
+ 		this.mainContainer.classList.toggle(LayoutClasses.ACTIVITYBAR_HIDDEN, hidden);
+ 		this.workbenchGrid.setViewVisible(this.activityBarPartView, !hidden);
++		this.updateSideBarToggle(); // FriedLiver
+ 	}
+ 
+ 	private setBannerHidden(hidden: boolean): void {
+@@ -1978,6 +2136,13 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 				this.openViewContainer(ViewContainerLocation.Sidebar, viewletToOpen);
+ 			}
+ 		}
++
++		// FriedLiver: the corner's button, and in the Agent view the strip it stands in
++		if (this.agentView && this.initialized) {
++			this.layout();
++		} else {
++			this.updateSideBarToggle();
++		}
+ 	}
+ 
+ 	private hasViews(id: string): boolean {
+@@ -3023,9 +3188,9 @@ class LayoutStateModel extends Disposable {
  		const auxiliaryBarForceMaximized = this.configurationService.getValue(WorkbenchLayoutSettings.AUXILIARYBAR_FORCE_MAXIMIZED);
  		const workbenchState = this.contextService.getWorkbenchState();
  		const mainContainerDimension = configuration.mainContainerDimension;
@@ -335,7 +393,7 @@ index 841710ee..f4cfbb60 100644
  		LayoutStateKeys.AUXILIARYBAR_HIDDEN.defaultValue = (() => {
  			if (isWeb && !this.environmentService.remoteAuthority) {
  				return true; // not required in web if unsupported
-@@ -3063,7 +3191,7 @@ class LayoutStateModel extends Disposable {
+@@ -3063,7 +3228,7 @@ class LayoutStateModel extends Disposable {
  					return false;
  			}
  		})();
@@ -344,7 +402,7 @@ index 841710ee..f4cfbb60 100644
  		LayoutStateKeys.PANEL_POSITION.defaultValue = positionFromString(this.configurationService.getValue(WorkbenchLayoutSettings.PANEL_POSITION) ?? 'bottom');
  
  		// Apply all defaults
-@@ -3122,8 +3250,8 @@ class LayoutStateModel extends Disposable {
+@@ -3122,8 +3287,8 @@ class LayoutStateModel extends Disposable {
  
  		// Restrict auxiliary bar size in case of small window dimensions
  		if (this.isNew[StorageScope.WORKSPACE] && configuration.mainContainerDimension.width <= DEFAULT_WORKSPACE_WINDOW_DIMENSIONS.width) {
@@ -357,10 +415,10 @@ index 841710ee..f4cfbb60 100644
  
 diff --git a/src/vs/workbench/browser/media/frameless.css b/src/vs/workbench/browser/media/frameless.css
 new file mode 100644
-index 00000000..ab4b910d
+index 00000000..293b51c2
 --- /dev/null
 +++ b/src/vs/workbench/browser/media/frameless.css
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,171 @@
 +/*---------------------------------------------------------------------------------------------
 + *  Copyright (c) Microsoft Corporation. All rights reserved.
 + *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -422,15 +480,64 @@ index 00000000..ab4b910d
 +	padding-right: 144px;
 +}
 +
-+/* The first icon of the rail is under the frame's 48px, where macOS has its buttons. */
++/* The side bar's button in the window's corner, on the line of the titles: over the rail's icons, or in the Agent view
++   over the icons of its list. */
++.monaco-workbench > .fl-side-toggle {
++	display: none;
++}
++
++.monaco-workbench.fl-has-side-toggle > .fl-side-toggle.codicon {
++	display: flex;
++	align-items: center;
++	justify-content: center;
++	position: absolute;
++	z-index: 1;
++	top: 8px;
++	left: 10px;
++	width: 32px;
++	height: 32px;
++	padding: 0;
++	border: 0;
++	background: transparent;
++	color: var(--vscode-icon-foreground);
++	cursor: pointer;
++	-webkit-app-region: no-drag;
++}
++
++.monaco-workbench.fl-has-side-toggle.fl-agent-view:not(.fl-strip) > .fl-side-toggle.codicon {
++	left: 14px;
++}
++
++/* macOS has its three buttons there: beside them over the list, under them over the rail. */
++.monaco-workbench.fl-has-side-toggle.mac > .fl-side-toggle.codicon {
++	top: 48px;
++}
++
++.monaco-workbench.fl-has-side-toggle.mac.fl-agent-view:not(.fl-strip) > .fl-side-toggle.codicon {
++	top: 8px;
++	left: 80px;
++}
++
++.monaco-workbench.fl-frameless.fl-strip > .monaco-grid-view {
++	left: 52px;
++}
++
++.monaco-workbench.fl-frameless.fl-agent-view.fl-strip > .fl-drag-list {
++	width: 52px;
++}
++
++/* The first icon of the rail is under the frame's 48px, where the side bar's button is (macOS: its own, then that one). */
 +.monaco-workbench.fl-frameless .part.activitybar > .content {
 +	box-sizing: border-box;
 +	padding-top: 40px;
 +}
 +
++.monaco-workbench.fl-frameless.fl-has-side-toggle.mac .part.activitybar > .content {
++	padding-top: 76px;
++}
++
 +.monaco-workbench.fl-frameless .part.activitybar > .content > .menubar {
 +	height: 40px;
-+	margin-top: -40px;
 +}
 +
 +.monaco-workbench.fl-frameless .part.activitybar > .content > .menubar.compact .toolbar-toggle-more {

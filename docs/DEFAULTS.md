@@ -133,7 +133,7 @@ settings override all of them.
 | `editor.stickyScroll.enabled` | `true` | language-overridable (`editorOptions.ts:3204`) | keeps the enclosing scopes in view; already the upstream default, pinned |
 | `editor.padding.top` | `8` | language-overridable (`editorOptions.ts:3665`) | the first line doesn't touch the tabs |
 | `window.commandCenter` | `false` | window (`browser/workbench.contribution.ts:917`) | there is no title bar (patch 0260); search is the first icon and the list's Search |
-| `window.menuBarVisibility` | `compact` | application | with no title bar the menu is the button at the top of the activity bar (Windows and Linux) |
+| `window.menuBarVisibility` | `compact` | application | with no title bar the menu is the first button of the activity bar, under the side bar’s own (Windows and Linux) |
 | `breadcrumbs.enabled` | `false` | window | the approved Editor board: a tab row, then the code |
 | `workbench.tree.indent` | `16` | window (`platform/list/browser/listService.ts:1417`) | nesting is easier to follow than with 8px |
 | `workbench.list.smoothScrolling` | `true` | window (`listService.ts:1430`) | lists and trees scroll like the editor |

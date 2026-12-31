@@ -2680,23 +2680,24 @@ body[data-platform='windows'] .fl-dialog__foot {
   max-width: 100%;
 }
 .fl-tab-wrap:has(> .fl-tab__x) > .fl-tab {
-  padding-right: calc(var(--sp-1) * 2 + var(--i-md));
+  padding-right: calc(var(--sp-1) * 2 + var(--i-lg));
 }
 .fl-tab__x {
   position: absolute;
   right: var(--sp-1);
   display: inline-grid;
   place-items: center;
-  width: var(--i-md);
-  height: var(--i-md);
+  width: var(--i-lg);
+  height: var(--i-lg);
+  padding: 0;
   border: 0;
-  border-radius: var(--r-row);
+  border-radius: var(--r-3);
   background: none;
   color: var(--fg-2);
   opacity: 0;
   cursor: pointer;
 }
-/* The × draws at icon size; the pointer gets the tab's height around it, so a close is not a near miss. */
+/* The pointer gets the tab's height around it, so a close is not a near miss. */
 .fl-tab__x::after {
   content: '';
   position: absolute;
@@ -2767,16 +2768,6 @@ body[data-platform='windows'] .fl-dialog__foot {
   left: calc(var(--sp-1) + var(--i-md) - var(--dot) + var(--sp-half));
   box-shadow: 0 0 0 var(--sp-half) var(--bg);
 }
-/* The open tab's status is a badge on its mark too: every tab in the strip reads the same way, and the title
-   gets the room (a side bar leaves it little). */
-[data-fit='icon'] > .fl-tab-wrap[data-active] .fl-dot {
-  --dot: 10px;
-  position: absolute;
-  margin-left: 0;
-  top: calc(50% + var(--i-md) / 2 + var(--sp-half) - var(--dot));
-  left: calc(var(--sp-2) + var(--i-md) - var(--dot) + var(--sp-half));
-  box-shadow: 0 0 0 var(--sp-half) var(--bg);
-}
 /* Among marks its approval pill is the bare sign, so the title keeps the room. */
 [data-fit='icon'] > .fl-tab-wrap[data-active] .fl-pill {
   min-width: 0;
@@ -2810,6 +2801,19 @@ body[data-platform='windows'] .fl-dialog__foot {
 }
 [role='tablist'][data-overflow] > .fl-tab-wrap {
   scroll-snap-align: start;
+}
+
+/* A chat needs you: a badge on the list's icon, not a second thing beside it. */
+.all-btn {
+  position: relative;
+}
+.all-btn > .fl-dot {
+  --dot: var(--sp-2);
+  position: absolute;
+  top: var(--sp-1);
+  right: var(--sp-1);
+  margin: 0;
+  box-shadow: 0 0 0 var(--sp-half) var(--bg);
 }
 
 /* ---- Agent mark (§2.22b): 16, monochrome in the text colour, its hue on a hovered or selected tab ---- */
