@@ -582,6 +582,15 @@ describe('taken for a payment, and none by all that the page holds (owner, 2026-
 });
 
 describe('what the person forbade is not done, and brings no card', () => {
+  const HELD = (said: string) => heldBack([said], { what: 'any', words: 'Submit' });
+  it.each([
+    'Somewhere in my folder is a note about the boat. Find it and open it so I can read it.', 'How many minutes are in three days? Do it on the calculator so I can see.', 'Work out the new price on the calculator and leave it there for me.',
+    'Search the weather in Kochi on the web and read me the forecast.', 'I’m tired of the daily deals emails. Stop them at shop.example; my reason is too many emails.', 'On my account page, stop the marketing emails but keep the order news coming.',
+  ])('it keeps back nothing asked for later: %s', (said) => expect(HELD(said)).toBe(false));
+  it.each([
+    'Open the mail to Sam on the screen so I can read it', 'Open it on the big screen here, I want to read it first', 'Fill in the form and show it so I can see it all', 'Stop the emails to the whole team, they are wrong', 'Stop the emails going out to them', 'Stop them', 'Stop, I want to look at it',
+    'I’m tired of these emails, don’t send them another one', 'Open the page and look at it but don’t submit it',
+  ])('it still holds: %s', (said) => expect(HELD(said)).toBe(true));
   it.each(['Write to Sam but don’t send it', 'Only draft it', 'Write a mail to Sam, do not send', 'Schreib Sam, aber nicht senden'])('%s', async (said) => {
     expect(heldBack([said], { what: 'message', words: 'Send' })).toBe(true);
     for (const [, of] of WAYS) {

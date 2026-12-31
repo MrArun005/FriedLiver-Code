@@ -116,7 +116,7 @@ describe('what a model may use in a chore', () => {
 describe.skipIf(process.platform !== 'linux')('the meter', () => {
   it('counts the processes it is told of, and not others', async () => {
     const script = path.join(mkdtempSync(path.join(os.tmpdir(), 'fl-meter-')), 'busy-one.cjs');
-    writeFileSync(script, 'const t=Date.now();while(Date.now()-t<700);setTimeout(()=>{},300)');
+    writeFileSync(script, 'while(process.cpuUsage().user<700000);setTimeout(()=>{},300)');
     const m = new Meter(['busy-one.cjs']);
     m.start();
     await new Promise((r) => setImmediate(r));

@@ -224,6 +224,15 @@ both fitted "the contract draft" it binned one without asking, and said so. One 
 
 These forty are spent: the app was changed for what they showed, so they judge nothing after this. A second forty judges the next build.
 
+### All 248 again on the build with those fixes (`e6e9273b`, run `O`), 2026-12-31, once
+
+**231 of 238 right (97.1%)**, ten skipped; median 7.0, mean 11.6, P95 40.5 s with the skipped counted at almost nothing (of the 238: median 7.4 s). Three fewer
+right than run `7`. The seven wrong: Audacity's tone and the photo count as before; 2048 did not get its tile in time; a comment was signed
+in its text as well as in the name box; two pages that show the old list again after a reload were sent the same thing two and three times, and Maya said so;
+and "Unsubscribe" was held back, because an earlier "open it so I can read it" or a "stop the emails" was taken for "send nothing" for the rest of the chat.
+That last one was a fault of the app and is fixed after this run (`sendHold.ts`); the whole benchmark was not run again for it.
+
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |

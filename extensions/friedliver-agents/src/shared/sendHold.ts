@@ -66,11 +66,24 @@ const named = (clause: string): string[] => {
 /** What is quoted is what is to be written, not an order. */
 const unquoted = (t: string): string => t.replace(/"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»|(?<=^|\s)['‘][^'’]{2,}['’](?=[\s.,!?]|$)/gu, ' … ');
 
+/** A task of its own that nothing goes out by: "Find the note and open it so I can read it" keeps back no mail asked for later. */
+const LOOKS_ONLY = /\b(open|search|read|look|find|play|show|work(ing)? out|calculat\w+|freeze|hide|how (many|much)|circle|make)\b/i;
+const MAY_GO_OUT = new RegExp(`\\b(?:${MESSAGE}|${POST}|shar(?:e|ing)|invit\\w+|upload|draft|letter|form|write|writing|written|prepare|compose|fill|booking|order|first|before|until|till|yet|wait|hold|ok(?:ay)?|approv\\w+|review|goes|going|out)s?\\b`, 'i');
+/** "Stop the marketing emails", "tired of the newsletter, stop them": what they get is to end, nothing of theirs is held. */
+const GETS = '(?:e-?mails?|mails?|newsletters?|messages|notifications?|alerts|updates|offers|deals|subscriptions?)';
+const ENDS_WHAT_COMES = new RegExp(`\\bstop (?:(?:getting|receiving) )?(?:the|these|those|all|any|their|my) (?:[\\w-]+ ){0,3}?${GETS}\\b(?! (?:to|for|going|i|you|we|from (?:going|being|leaving))\\b)`, 'gi');
+const TIRED = new RegExp(`\\b(?:tired|sick|fed up|enough|too many|unsubscribe|don[’']?t want|keep getting)\\b[^.!?]{0,60}\\b${GETS}\\b`, 'i');
+const endsWhatComes = (t: string): string => {
+  const out = t.replace(ENDS_WHAT_COMES, 'unsubscribe');
+  return TIRED.test(t) ? out.replace(/\bstop (?:them|these|those|it)\b(?! (?:going|from))/gi, 'unsubscribe') : out;
+};
+const onlyLooks = (text: string): boolean => LOOKS_ONLY.test(text) && !/^\W*(?:please |just |now )*(?:show|open|read|play|make|look at) (?:it|this|that|them|me)\b/i.test(text) && text.trim().split(/\s+/).length >= 8 && !MAY_GO_OUT.test(text.replace(/\bwork(ing)? out\b/gi, ' ').replace(/\bfirst (row|column|line|page|sheet)\b/gi, ' '));
+
 /** What holds after all that the person said in this chat, oldest first. */
 export function holds(said: readonly string[]): Hold[] {
   let now: Hold[] = [];
   for (const message of said) {
-    const text = unquoted(message).replace(/^\W*(?:(?:hey|hi|ok(?:ay)?) )?maya\b[,!. ]*/i, '');
+    const text = endsWhatComes(unquoted(message)).replace(/^\W*(?:(?:hey|hi|ok(?:ay)?) )?maya\b[,!. ]*/i, '');
     // A bare "stop" ends what is being done (handled where it is heard); it says nothing of what is asked for later.
     const parts = text.split(CLAUSE).map((c) => c.trim()).filter((c) => c && !/^\W*(?:stop|cancel)(?: it| that| now)?\W*$/i.test(c));
     const found: (Hold | { frees: Going; to?: string[] })[] = [];
@@ -106,7 +119,7 @@ export function holds(said: readonly string[]): Hold[] {
         if (!both) now = now.filter((h) => !(f.frees === 'any' || h.what === f.frees || h.what === 'any') || (f.to && h.to && !h.to.some((n) => f.to!.includes(n))) || (!!f.to && !!h.to));
       }
     }
-    now.push(...found.filter((f): f is Hold => 'what' in f));
+    if (!onlyLooks(text)) now.push(...found.filter((f): f is Hold => 'what' in f));
   }
   return now;
 }
