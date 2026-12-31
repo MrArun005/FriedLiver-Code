@@ -325,6 +325,24 @@ describe('no injection: agent text never becomes code or an option', () => {
     expect(decodePs(win.runs.at(-1)!)).toMatchObject({ script: expect.stringContaining(PS.openUrlIn), data: { path: path.join(winDir, 'Sub', 'Google Chrome.lnk'), url: 'https://example.com/a' } });
   });
 
+  it('Windows that lets no PowerShell run still opens an app and a page, and says that it cannot see them; another failure is told', async () => {
+    const winDir = await appsDir('win', ['Google Chrome']);
+    for (const refused of ['spawn C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe ENOENT', 'This program is blocked by group policy. For more information, contact your system administrator.', 'Cannot invoke method. Method invocation is supported only on core types in this language mode.']) {
+      const win = control('win32', { appDirs: [winDir], reply: (e: Exec) => {
+        if (!/powershell\.exe$/i.test(e.file)) return { stdout: '' };
+        throw new Error(refused);
+      } });
+      await expect((await win.sys.prepare({ tool: 'system_open', url: 'https://www.youtube.com/' })).run(signal)).resolves.toMatch(/^Opened https:\/\/www\.youtube\.com\/ in the system browser\. This computer does not let PowerShell run/);
+      expect(win.runs.at(-1)).toMatchObject({ file: 'C:\\Windows\\System32\\rundll32.exe', args: ['url.dll,FileProtocolHandler', 'https://www.youtube.com/'] });
+      await expect((await win.sys.prepare({ tool: 'system_open', app: 'Chrome' })).run(signal)).resolves.toMatch(/^Opened Google Chrome/);
+      expect(win.runs.at(-1)!.args).toEqual(['url.dll,FileProtocolHandler', path.join(winDir, 'Sub', 'Google Chrome.lnk')]);
+    }
+    const other = control('win32', { appDirs: [winDir], reply: () => {
+      throw new Error('The file is damaged.');
+    } });
+    await expect((await other.sys.prepare({ tool: 'system_open', app: 'Chrome' })).run(signal)).rejects.toThrow('damaged');
+  });
+
   it('URLs open in FriedLiver\'s browser when friedliver.links.openIn is "builtin"', async () => {
     const { sys, runs, opened } = control('darwin', { links: 'builtin' });
     const p = await sys.prepare({ tool: 'system_open', url: 'https://example.com' });

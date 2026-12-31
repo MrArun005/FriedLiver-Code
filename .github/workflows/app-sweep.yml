@@ -1,0 +1,58 @@
+name: App sweep
+
+# How many everyday Windows programs Maya's app control works in, with no model: each is installed, opened by the name a person
+# says, its window read, a menu opened, something typed, and closed (extensions/friedliver-agents/test/appSweep.test.ts). The
+# numbers go to the run's summary; a program that does not work is reported, not failed.
+on:
+  push:
+    branches: [feature]
+    paths: ['.github/workflows/app-sweep.yml', 'extensions/friedliver-agents/test/appSweep.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-sweep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
+        working-directory: extensions/friedliver-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Install this lane's programs
+        run: |
+          awk -v k=${{ matrix.lane }} 'NR%8==k%8' test/appSweep.windows.txt | tr -d '\r' > "$RUNNER_TEMP/list.txt"
+          cut -d'|' -f2 "$RUNNER_TEMP/list.txt" | grep . | sort -u | while read -r p; do
+            if timeout 420 choco install "$p" -y --no-progress --limit-output --ignore-checksums=false --execution-timeout=400 > "$RUNNER_TEMP/choco.txt" 2>&1; then echo "installed $p"; else echo "NOT INSTALLED $p: $(tail -1 "$RUNNER_TEMP/choco.txt" | cut -c1-160)"; echo "$p" >> "$RUNNER_TEMP/not.txt"; fi
+          done
+      - name: Open, read, use and close each
+        env:
+          FRIEDLIVER_SWEEP: ${{ runner.temp }}\list.txt
+          FRIEDLIVER_SWEEP_OUT: ${{ runner.temp }}\sweep
+        timeout-minutes: 45
+        run: npx vitest run test/appSweep.test.ts
+      - run: cp "$RUNNER_TEMP/not.txt" "$RUNNER_TEMP/sweep/" 2>/dev/null || true
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: app-sweep-${{ matrix.lane }}
+          path: ${{ runner.temp }}/sweep/*.*
+          if-no-files-found: warn

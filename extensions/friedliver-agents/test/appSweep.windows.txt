@@ -1,0 +1,178 @@
+Notepad|
+Paint|
+Calculator|
+File Explorer|
+Task Manager|
+Settings|
+WordPad|
+Character Map|
+Snipping Tool|
+Control Panel|
+Microsoft Edge|
+Google Chrome|
+Firefox|
+Visual Studio|
+Notepad++|notepadplusplus
+VLC|vlc
+GIMP|gimp
+Inkscape|inkscape
+LibreOffice Writer|libreoffice-fresh
+LibreOffice Calc|libreoffice-fresh
+LibreOffice Impress|libreoffice-fresh
+LibreOffice Draw|libreoffice-fresh
+7-Zip|7zip
+Audacity|audacity
+Krita|krita
+Blender|blender
+Thunderbird|thunderbird
+FileZilla|filezilla
+PuTTY|putty
+WinSCP|winscp
+Sublime Text|sublimetext3
+Visual Studio Code|vscode
+VSCodium|vscodium
+Geany|geany
+Kate|kate
+Everything|everything
+IrfanView|irfanview
+XnView|xnview
+FastStone|fsviewer
+Paint.NET|paint.net
+Greenshot|greenshot
+ShareX|sharex
+SumatraPDF|sumatrapdf
+Foxit PDF Reader|foxitreader
+PDFsam|pdfsam
+Calibre|calibre
+Zotero|zotero
+Obsidian|obsidian
+Joplin|joplin
+Logseq|logseq
+Notion|notion
+Evernote|evernote
+Simplenote|simplenote
+Standard Notes|standardnotes
+CherryTree|cherrytree
+Slack|slack
+Discord|discord
+Telegram|telegram
+Signal|signal
+Zoom|zoom
+Skype|skype
+Element|element-desktop
+Mattermost|mattermost-desktop
+Spotify|spotify
+AIMP|aimp
+foobar2000|foobar2000
+Winamp|winamp
+MusicBee|musicbee
+Clementine|clementine
+Strawberry|strawberrymusicplayer
+MPC-HC|mpc-hc
+SMPlayer|smplayer
+HandBrake|handbrake
+OBS|obs-studio
+Kdenlive|kdenlive
+Shotcut|shotcut
+OpenShot|openshot
+Avidemux|avidemux
+MKVToolNix|mkvtoolnix
+Subtitle Edit|subtitleedit
+qBittorrent|qbittorrent
+Deluge|deluge
+Transmission|transmission
+JDownloader|jdownloader
+KeePass|keepass
+KeePassXC|keepassxc
+Bitwarden|bitwarden
+VeraCrypt|veracrypt
+WinMerge|winmerge
+Meld|meld
+Beyond Compare|beyondcompare
+GitHub Desktop|github-desktop
+GitKraken|gitkraken
+Sourcetree|sourcetree
+TortoiseGit|tortoisegit
+Postman|postman
+Insomnia|insomnia-rest-api-client
+Bruno|bruno
+DBeaver|dbeaver
+HeidiSQL|heidisql
+DB Browser|sqlitebrowser
+SQLiteStudio|sqlitestudio
+MongoDB Compass|mongodb-compass
+Wireshark|wireshark
+Fiddler|fiddler
+Brave|brave
+Opera|opera
+Vivaldi|vivaldi
+Tor Browser|tor-browser
+LibreWolf|librewolf
+Waterfox|waterfox
+Pale Moon|palemoon
+Chromium|chromium
+Arduino IDE|arduino
+PyCharm|pycharm-community
+IntelliJ IDEA|intellijidea-community
+Eclipse|eclipse
+Code Blocks|codeblocks
+Dev-C++|orwelldevcpp
+NetBeans|netbeans
+RStudio|r.studio
+Thonny|thonny
+FreeCAD|freecad
+OpenSCAD|openscad
+LibreCAD|librecad
+QCAD|qcad
+KiCad|kicad
+MeshLab|meshlab
+Cura|cura-new
+PrusaSlicer|prusaslicer
+QGIS|qgis
+Google Earth|googleearthpro
+Stellarium|stellarium
+GeoGebra|geogebra
+Scratch|scratch
+Anki|anki
+GnuCash|gnucash
+ProjectLibre|projectlibre
+GanttProject|ganttproject
+Dia|dia
+yEd|yed
+draw.io|drawio
+Pencil|pencil
+FreeMind|freemind
+Freeplane|freeplane
+XMind|xmind
+Scribus|scribus
+FontForge|fontforge
+darktable|darktable
+RawTherapee|rawtherapee
+digiKam|digikam
+MuseScore|musescore
+LMMS|lmms
+Mixxx|mixxx
+CPU-Z|cpu-z
+HWiNFO|hwinfo
+CrystalDiskInfo|crystaldiskinfo
+WinDirStat|windirstat
+WizTree|wiztree
+TreeSize Free|treesizefree
+Process Explorer|procexp
+Process Hacker|processhacker
+Rufus|rufus
+balenaEtcher|etcher
+TeamViewer|teamviewer
+AnyDesk|anydesk
+mRemoteNG|mremoteng
+MobaXterm|mobaxterm
+Windows Terminal|microsoft-windows-terminal
+Tabby|tabby
+Double Commander|doublecmd
+FreeCommander|freecommander-xe.install
+Q-Dir|q-dir
+Ditto|ditto
+AutoHotkey|autohotkey
+PeaZip|peazip
+WinRAR|winrar
+BleachBit|bleachbit

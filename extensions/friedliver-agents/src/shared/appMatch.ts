@@ -35,7 +35,7 @@ const MAKERS = new Set(['google', 'microsoft', 'mozilla', 'apple', 'adobe', 'jet
 export function appCore(name: string): string {
   const w = appWords(name).split(' ').filter(Boolean);
   while (w.length > 1 && MAKERS.has(w[0])) w.shift();
-  while (w.length > 1 && /^(\d+(\d|\.)*|x64|x86|64 ?bit|32 ?bit|\(x64\)|\(x86\))$/.test(w[w.length - 1])) w.pop();
+  while (w.length > 1 && /^(\d+(\d|\.)*|gui|x64|x86|64 ?bit|32 ?bit|\(x64\)|\(x86\))$/.test(w[w.length - 1])) w.pop();
   return w.join(' ');
 }
 

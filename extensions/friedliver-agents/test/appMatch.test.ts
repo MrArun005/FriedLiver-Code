@@ -414,3 +414,7 @@ it('an installed name with words that only say what the app is, is that app; any
   for (const [asked, name] of [['QGIS', 'QGIS Desktop'], ['Thunar', 'Thunar File Manager'], ['Emacs', 'Emacs (GUI)'], ['Synaptic', 'Synaptic Package Manager'], ['PCManFM', 'File Manager PCManFM'], ['Octave', 'GNU Octave'], ['Brave', 'Brave Browser'], ['Telegram', 'Telegram Desktop'], ['OBS', 'OBS Studio'], ['Code Blocks', 'Code::Blocks IDE']]) expect(nameScore(asked, name), `${asked} ${name}`).toBeGreaterThan(0);
   for (const [asked, name] of [['Notepad', 'Notepad++'], ['Paint', 'Paint 3D'], ['Visual Studio', 'Visual Studio Code'], ['Windows', 'Windows Media Player'], ['File', 'File Manager'], ['Chrome', 'Chrome Remote Desktop'], ['Guake', 'Guake Preferences'], ['Google', 'Google Desktop'], ['Outlook', 'Outlook (classic)']]) expect(nameScore(asked, name), `${asked} ${name}`).toBe(0);
 });
+
+it('"Emacs" is its own window, not its terminal, when both are listed', () => {
+  expect(matchApp('Emacs', [{ name: 'Emacs (Client)' }, { name: 'Emacs (GUI)' }, { name: 'Emacs (Terminal)' }])).toMatchObject({ kind: 'one', app: { name: 'Emacs (GUI)' } });
+});

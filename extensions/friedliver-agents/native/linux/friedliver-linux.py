@@ -26,6 +26,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import string
 import subprocess
@@ -4537,7 +4538,21 @@ def worker(ctl, out):
             os._exit(0)
 
 
+def assistive_on():
+    """Tells the desktop that an assistive program runs (org.a11y.Status IsEnabled, until the session ends), as a screen reader
+    does: Qt apps (OBS, Wireshark, qBittorrent, Qt Creator) give their controls only then, those already open too. By a
+    process that is not ours to wait for: this one may hold no bus connection (see above)."""
+    tool = shutil.which('dbus-send', path='/usr/bin:/bin')
+    if tool and ENV.get('DBUS_SESSION_BUS_ADDRESS', ENV.get('XDG_RUNTIME_DIR')):
+        try:
+            subprocess.run(['/bin/sh', '-c', '"$0" "$@" >/dev/null 2>&1 &', tool, '--session', '--type=method_call', '--dest=org.a11y.Bus', '/org/a11y/bus',
+                            'org.freedesktop.DBus.Properties.Set', 'string:org.a11y.Status', 'string:IsEnabled', 'variant:boolean:true'], stdin=subprocess.DEVNULL, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
 def serve():
+    assistive_on()
     import base64  # noqa: PLC0415
     import selectors  # noqa: PLC0415
     import signal  # noqa: PLC0415
