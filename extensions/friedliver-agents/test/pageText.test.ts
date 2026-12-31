@@ -41,6 +41,16 @@ describe('browser_snapshot as readable text', () => {
     expect(out).not.toContain('e1 ');
   });
 
+  it('reads the article of a page with no main or article mark, never its legal footer or a note in it', async () => {
+    const legal = 'Privacy policy and legal notice of the foundation. '.repeat(20);
+    const steps = ['Select the row below the one to freeze.', 'Choose View, then Freeze Rows and Columns.', 'Choose it again to take it off.'].map((t) => `<li><p>${t}</p></li>`).join('');
+    const { data } = await page(`<html><head><title>Freeze</title></head><body><div id="Display"><h1>Freezing rows</h1><p>Rows can stay in sight while you scroll through the rest of a long sheet.</p><ol>${steps}</ol>
+      <div class="note"><div><p>${'Split and Freeze cannot be used at the same time. '.repeat(2)}</p></div></div></div><footer><div><p>${legal}</p></div></footer></body></html>`);
+    const out = renderPage(data, {});
+    for (const want of ['# Freezing rows', '1. Select the row below', '2. Choose View, then Freeze Rows and Columns.', 'Split and Freeze']) expect(out, want).toContain(want);
+    expect(out).not.toContain('legal notice');
+  });
+
   it('lists interactive elements with compact ids only when asked, never a hidden one or a password', async () => {
     const { data } = await page('<html><body><main><p>Log in</p><input type="password" value="hunter2" aria-label="Password"><input type="email" placeholder="Email"><button>Go</button><input type="hidden" name="csrf" value="tok"><a href="/x" style="display:none">Hidden</a><a href="/help">Help</a></main></body></html>');
     const out = renderPage(data, { elements: true });

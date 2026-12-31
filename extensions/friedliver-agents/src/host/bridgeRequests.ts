@@ -652,7 +652,7 @@ export class BridgeRequests {
     // So does a remote page steering it onto this computer or its network: not even Full auto.
     const careful = kind !== undefined ? always : !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
     // Maya looking something up in FriedLiver's browser: a page opened to be read asks no more than the same page in the person's own.
-    const lookUp = !!caller.likeAPerson && !careful && (call.tool === 'browser_open' || call.tool === 'browser_back') && this.host.system?.settings().appControl === 'doit';
+    const lookUp = !!caller.likeAPerson && !careful && (call.tool === 'browser_open' || call.tool === 'browser_back') && !!this.host.system;
     const allowed = (kind !== undefined && !always) || (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || lookUp || (!careful && this.allowedChats.has(`${caller.id} browser`));
     // The site it acts on: what "Always allow" remembers, and what browser.ts checks again just before acting.
     const origin = allowed || !this.host.permissions ? undefined : call.tool === 'browser_open' ? siteOrigin(call.url) : siteOrigin((await this.host.browserPage?.().catch(() => undefined))?.origin ?? '');

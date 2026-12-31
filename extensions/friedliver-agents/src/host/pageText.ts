@@ -85,17 +85,23 @@ export function extractPage(doc: El, visible: (el: El) => boolean, info: { title
       }
     };
     link(doc);
+    // A page's own footer, side or menu is never its content, and a paragraph in a list counts for what holds the list.
+    const aside = (el: El | undefined): boolean => !!el && el !== body && (isChrome(el, false) || aside(parent.get(el)));
+    let whole = 0;
     for (const p of all) {
-      if (p.nodeName !== 'P' && p.nodeName !== 'PRE') continue;
+      if ((p.nodeName !== 'P' && p.nodeName !== 'PRE') || aside(p)) continue;
       const n = squash(textOf(p)).length;
-      const up = parent.get(p);
+      whole += n;
+      let up = parent.get(p);
+      while (up && /^(LI|UL|OL)$/.test(up.nodeName)) up = parent.get(up);
       if (up) score.set(up, (score.get(up) ?? 0) + n);
       const up2 = up && parent.get(up);
       if (up2) score.set(up2, (score.get(up2) ?? 0) + n / 2);
     }
     let best: El | undefined;
     for (const [el, s] of score) if (s >= 200 && (!best || s > score.get(best)!)) best = el;
-    root = best ?? body;
+    // A box with only a small part of the page's words is a note in it, not the page.
+    root = best && score.get(best)! >= whole * 0.3 ? best : body;
   }
   const inMain = root !== body;
 

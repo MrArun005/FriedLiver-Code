@@ -64,7 +64,7 @@ import { JobProofs, type ProvingStep } from './jobProofs';
 import { openedBySound } from '../shared/appMatch';
 import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
-import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName, MAYA_ONLY, ownAppTool } from '../shared/likeAPerson';
+import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName, MAYA_ONLY, ownAppTool, ownLookUp } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -3110,7 +3110,7 @@ export class AgentCore {
     // A step in the person's apps through FriedLiver's own tools: App control looks at what it does and asks where that needs a
     // yes. This card came before that one for every step, a list of the apps too, and could say only "Uses a tool".
     const yes = req.options.find((o) => o.kind === 'allow_once' && !ESCALATING.test(o.name));
-    if (chat && yes && this.bridge && this.options.bridgeScript && this.policy() !== 'off' && ownAppTool(this.toolName(chatId, req.toolCall))) return { outcome: { outcome: 'selected', optionId: yes.optionId } };
+    if (chat && yes && this.bridge && this.options.bridgeScript && this.policy() !== 'off' && (ownAppTool(this.toolName(chatId, req.toolCall)) || (chat.likeAPerson && ownLookUp(this.toolName(chatId, req.toolCall))))) return { outcome: { outcome: 'selected', optionId: yes.optionId } };
     const detail = this.permissionDetail(tool, proposals, chat);
     const files = this.requestFiles(tool, kind, proposals, chat?.cwd);
     const dropped = await this.droppedBy(detail.command?.line, detail.command?.cwd ?? chat?.cwd);

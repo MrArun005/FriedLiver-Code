@@ -46,13 +46,15 @@ describe("the tools of Maya's own chats", () => {
     for (const c of [{ tool: 'maya_friedliver', command: 'dark mode' }, { tool: 'maya_learned', task: 'a', steps: 'b' }]) await expect(other.call(c)).rejects.toThrow(/only for Maya/);
   });
 
-  it('a page opened to be read asks nothing on Do it; pressing and typing there are not hers', async () => {
+  it('a page opened to be read asks nothing; pressing and typing there are not hers', async () => {
     const m = maya();
     await expect(m.call({ tool: 'browser_open', url: 'https://support.apple.com/guide/mac-help' })).resolves.toBe('opened');
     expect(m.items()).toEqual([expect.objectContaining({ state: 'allowed' })]);
     await expect(m.call({ tool: 'browser_click', text: 'Buy' })).rejects.toThrow(/refused browser_click/);
+    // As every step of hers, whatever other chats ask for; one that would send or change something by its address still asks.
     const careful = maya({ appControl: 'careful' });
-    void careful.call({ tool: 'browser_open', url: 'https://support.apple.com/' }).catch(() => {});
-    await vi.waitFor(() => expect(careful.items()).toEqual([expect.objectContaining({ state: 'awaiting' })]));
+    await expect(careful.call({ tool: 'browser_open', url: 'https://support.apple.com/' })).resolves.toBe('opened');
+    void careful.call({ tool: 'browser_open', url: 'https://shop.example/account/delete?confirm=1' }).catch(() => {});
+    await vi.waitFor(() => expect(careful.items()[1]).toMatchObject({ state: 'awaiting' }));
   });
 });

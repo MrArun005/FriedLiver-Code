@@ -74,6 +74,9 @@ export function friedLiverScreenToolName(name: string | undefined, title?: strin
   return [name, title].some((text) => !!text && /friedliver/i.test(text) && (text.match(/system_[a-z_]+|task_checkpoint|maya_[a-z_]+|browser_[a-z_]+/g) ?? []).some(screenTool));
 }
 
+/** The same for a page she reads in FriedLiver's browser (FriedLiver itself asks where that page needs it, bridgeRequests.ts), and for the note of how far she is. */
+export const ownLookUp = (name: string | undefined): boolean => [...LOOK_UP, 'task_checkpoint'].some((t) => name === `mcp__friedliver__${t}`);
+
 /** Whether a tool is one of the app-control tools of the server FriedLiver gives the chat, by its exact name; not one of another server called much the same. */
 export const ownAppTool = (name: string | undefined): boolean => !!name && /^mcp__friedliver__(?:system_|maya_)[a-z_]+$/.test(name);
 
