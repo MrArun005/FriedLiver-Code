@@ -42,7 +42,6 @@
         "button.file-row",
         "button.file-row:hover",
         "button.image-thumb",
-        "button.inbox-entry[data-waiting]",
         "button.jump-item",
         "button.jump-item:hover",
         "button.jump-item[aria-current='true']",
@@ -82,7 +81,7 @@
     "colour": 9,
     "px": 105,
     "effect": 3,
-    "restyle": 50,
+    "restyle": 49,
     "rawControls": 38
   }
 }

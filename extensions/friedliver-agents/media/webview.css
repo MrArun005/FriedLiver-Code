@@ -1834,6 +1834,13 @@ pre.code code {
   font-family: var(--mono);
   font-size: var(--t-small);
   color: var(--fg-2);
+  white-space: nowrap;
+}
+/* A narrow side bar: the buttons first, the language's name only where it fits. */
+@media (max-width: 420px) {
+  .code-lang {
+    display: none;
+  }
 }
 .run-short {
   display: none;

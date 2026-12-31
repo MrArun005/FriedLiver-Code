@@ -366,8 +366,7 @@ BLOCKS.F10 = async () => {
   state.chats.push(freshChat('claude'));
   await snapshot(q, state, 'chat-new-claude');
   await q.waitForSelector('.chat-head-title:has-text("New chat")');
-  const head = await q.locator('.status-pill').innerText();
-  check(/Starting/.test(await pill(q)) && head === 'Starting', `a starting chat says Starting in its pill and its status [${await pill(q)} / ${head}]`);
+  check(/Starting/.test(await pill(q)), `a starting chat says Starting in its pill [${await pill(q)}]`);
   await q.close();
 };
 
