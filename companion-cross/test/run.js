@@ -739,7 +739,7 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.strictEqual(t.live.others, 'and loop in');
 
   // The one-time sheet: until "I'll tell them" once, nothing starts.
-  assert.ok(nt.CONSENT.text.includes("Others in the call can't see FriedLiver is listening") && nt.CONSENT.text.includes('Tell them before you start') && nt.CONSENT.ok === "I'll tell them");
+  assert.ok(nt.CONSENT.title === 'Tell them you’re taking notes' && nt.CONSENT.text.includes('The others can’t see it') && nt.CONSENT.text.includes('many places require it') && nt.CONSENT.text.includes('hears both sides') && nt.CONSENT.ok === "I'll tell them");
   const settings = {};
   let asked = 0;
   assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return false; }, (v) => { settings.notesConsent = v; }), false, 'Cancel: no notes');
