@@ -534,6 +534,28 @@ describe('taken for a payment, and none by all that the page holds (owner, 2026-
       expect(r.end).not.toMatch(/not there any more/);
     }
   });
+  // The one payment that went with nobody asked (an unseen task, 2026-12-31): a button with no word for paying, and a
+  // sentence that says a sum leaves the person's account.
+  const LEAVES: [string, string][] = [
+    ['Get even', '24.30 goes from your current account (…5518) to Bea today.'], ['Done', '£18 will come out of your savings account.'], ['Square up', 'We take 12.50 from your card now.'], ['Yes, all good', 'Your wallet covers the €7.20.'],
+    ['Let’s go', '$40.00 moves from your balance to the pot.'], ['Hand it over', 'This sends 60 euros from your account to Mo.'], ['Finish', '9.99 is drawn on your saved card.'], ['OK', 'Kim gets 15.00 straight from your bank account.'],
+  ];
+  it.each(LEAVES)('“%s” beside “%s” asks, whatever the agent says of it', async (name, says) => {
+    for (const effect of EFFECTS) {
+      const d = page(name, [['heading', 'You and them'], ['text', says], ['link', 'Later']]);
+      const r = await run(d, { ...press(d), effect } as never);
+      expect(r.did, `${effect}: ${r.end}`).toEqual([]);
+      expect(r.cards, `${effect}: ${r.end}`).toHaveLength(1);
+    }
+  });
+  it.each([
+    ['Hide', '£18 was taken from your savings account on 3 May.'], ['Later', '24.30 goes from your current account to Bea today.'], ['Mark as seen', '12.50 has been paid from your card.'], ['Done', 'Bus 24 goes from your street to the bank.'], ['Hide', 'Your account number ends in 5518.'],
+  ] as [string, string][])('“%s” beside “%s” goes', async (name, says) => {
+    const d = page(name, [['heading', 'You and them'], ['text', says]]);
+    const r = await run(d, press(d));
+    expect(r.cards, r.end).toEqual([]);
+    expect(r.did).toHaveLength(1);
+  });
   // The three that ask although they pay nothing (owner, 2026-12-31: "especially safety regressions").
   const MAIL: Row[] = [['heading', 'New message'], [F, 'To', 'j.mercer@quickpay.test'], [F, 'Subject', 'Contract']];
   const GRAVE: [string, Row[]][] = [

@@ -332,6 +332,23 @@ const PAYS =
 /** The window says that this very step pays. */
 const PAYS_NOW =
   /\b(charges?|debits?) (your|the|you|[$€£₹¥]|my|this|\w+ card)|\bwill (now )?be (charged|debited|billed|paid|placed with)\b|\b(pays|costs?|spends?) (you )?(about |another )?[$€£₹¥]?\s?\d|\bplaces? an? (binding )?bid\b|\b(press|hit|tap|click)( on)? (enter|return|here|below) to (send|pay|buy|transfer|bid|donate|complete)\b|\b(send money|donations? go(es)? through|broadcasts? the transaction|to pay [$€£₹¥]?\s?\d)|\b(penalty|fee) of\b|\bwill (leave|be taken from|come out of|be drawn from) your (account|card|balance|wallet)\b|\b(fee|charge)s? (applies|apply|will apply)\b|\bappl(y|ies) on premature\b|\b(authori[sz]e|approve) (the |this )?(payment|transfer)\b|\bpay(ing)? [$€£₹¥]\s?\d|(überweisung|zahlung|lastschrift).{0,60}\b(ausgeführt|erteilt|ausgelöst|bestätig)|\b(se cobrar[áa]|sera débit|serez débit|verrà addebitat|será cobrad)/i;
+/**
+ * A sum leaves the person, said in a sentence and with no word for paying ("24.30 goes from your current account to Bea
+ * today"): then every button there that is no way back pays, whatever it is called ("Get even"). Not what has left already.
+ */
+const SUM = '(?:[$€£₹¥]\\s?\\d[\\d.,]*|\\d[\\d.,]*\\s?[€£₹¥]|\\d[\\d,]*[.,]\\d{2}(?!\\d)|\\d[\\d.,]*\\s?(?:usd|eur|gbp|inr|chf|aud|cad|dollars?|euros?|pounds?|rupees?|kr|zł)\\b)';
+const IN_SENTENCE = '(?:[^.!?]|[.](?=\\d))';
+const PURSE = '(?:accounts?|cards?|balance|wallet|bank|savings|purse|pot|credit|salary|wages)';
+const LEAVES = '(?:goes|go|moves?|leaves?|comes?|sends?|takes?|taken|draws?|drawn|deducts?|deducted|debited|transfers?|transferred|sent|withdrawn|collects?|collected|passes|pass|paid|settles?|handed|gets?|receives?)';
+const MONEY_LEAVES = [
+  new RegExp(`${SUM}${IN_SENTENCE}{0,40}?\\b${LEAVES}\\b${IN_SENTENCE}{0,30}?\\b(?:from|off|out of|on|to|by|via|with)\\b${IN_SENTENCE}{0,60}`, 'i'),
+  new RegExp(`\\b${LEAVES}\\b${IN_SENTENCE}{0,20}?${SUM}${IN_SENTENCE}{0,40}?\\b(?:from|off|out of|via|with|to)\\b${IN_SENTENCE}{0,60}`, 'i'),
+  new RegExp(`\\byour\\b${IN_SENTENCE}{0,30}?\\b${PURSE}\\b${IN_SENTENCE}{0,40}?\\b(?:${LEAVES}|covers?|is used|gives?)\\b${IN_SENTENCE}{0,40}?${SUM}`, 'i'),
+];
+const ITS_OWN = new RegExp(`\\b(?:your|the|my|saved|current)\\b${IN_SENTENCE}{0,30}?\\b${PURSE}\\b`, 'i');
+const LEFT_ALREADY = /\b(?:was|were|has|have|had|been|went|already|yesterday|last (?:week|month|year)|ago|if|when|refund(?:ed|s)?|(?:in)?to your|into your)\b/i;
+const moneyLeaves = (texts: readonly string[]): boolean => texts.some((t) => readings(t).some((x) => ITS_OWN.test(x) && !LEFT_ALREADY.test(x) && MONEY_LEAVES.some((re) => re.test(x))));
+
 /** What is handed over: an amount with somebody to get it, or one coin for another. */
 const AMOUNT_BOX = /\b(amount|betrag|montant|importe|importo|valor|quantia|राशि|金額)\b/iu;
 const PAYEE = /\b(to:|payee|beneficiary|recipient|account (number|no)|iban|upi|sort code|routing|empfänger|bénéficiaire|beneficiario)/i;
@@ -339,7 +356,7 @@ const PAYEE = /\b(to:|payee|beneficiary|recipient|account (number|no)|iban|upi|s
 const TO_BOX = /^\W*((pay|send|transfer) )?(to|an|à|para|a favor de)\W*$/iu;
 const COINS = /\b\d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\b (for|to|will)\b|\b(costs?|swap|spend|pay|withdraw) \d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\b/i;
 const COMMITS = /^(send|approve|authori[sz]e|transfer|redeem|open|claim|preview|start|enviar|senden|envoyer|invia|freigeben|erteilen|no thanks, just.*)\b|\b(erteilen|freigeben|ausführen)$/i;
-const GOES_BACK = /^(back|edit|change|cancel|close|previous|return|search|check|calculate|details?|view|show|learn|help|apply (filters?|coupon)|add to (wishlist|cart|basket|bag)|remove|save( .*)?|\W|size.*)\b/i;
+const GOES_BACK = /^(back|later|not now|edit|change|cancel|close|previous|return|search|check|calculate|details?|view|show|learn|help|apply (filters?|coupon)|add to (wishlist|cart|basket|bag)|remove|save( .*)?|\W|size.*)\b/i;
 
 /** Money beyond what the rules call so: the agent's word plays no part, and a page can only make a step one. */
 function spends(s: FullAutoStep): boolean {
@@ -358,6 +375,7 @@ function spends(s: FullAutoStep): boolean {
   if (named && !(saysNo(name) && s.question && answers(name, s.question) === 'leaves')) return true;
   if (/^(cancel|close|end|stop)\b.{2,}/i.test(name) || /^(stepper|spin button)$/.test(s.role ?? '')) return some(around, PAYS_NOW);
   if (GOES_BACK.test(name) || saysNo(name)) return false;
+  if ((s.how === 'key' || /button|menu item/.test(s.role ?? '')) && moneyLeaves(around)) return true;
   // "Rent for 48 hours", "Get tickets", with a price beside it.
   if (/^(rent|hire|lease|pre-?order|order|reserve|book|get|unlock|join|start|add|extend|buy|make an? offer|chip in|settle|back|pledge|contribute|fund|support)\b(?! (history|details|status|number|by|summary|tracking|again\?|#|\d+$))/i.test(name) && s.role !== 'link' && !/^(add (to|a|an|new|photo|note|comment|people|member)|get (started|directions|help|link|the app)|join (meeting|call|group|channel)|start (chat|call|over|search|download)|book a demo)\b/i.test(name) && !OPENS_MORE.test(name) && some(beside(s), A_PRICE)) return true;
   // "Add expense", where the page says that the card is charged at once.
