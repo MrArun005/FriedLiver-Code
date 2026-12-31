@@ -5,6 +5,8 @@
 # done, and the same step asked for again waits on a card that says so. Her name, the words and her voice go through a sound
 # device with no loudspeaker; the person's click is xdotool's. The agent is agent.mjs and the mail app paper-mail.py.
 #   test/only-maya/linux.sh <folder of the built app> <out folder>
+# ONLY_MAYA_PART=talk or =before runs talk.sh or before.sh instead, with all of this set up. It ends every Mousepad of its user:
+# run it where nobody else has one, or with processes of its own (unshare --pid --fork --mount-proc).
 # Needs: Xvfb openbox xdotool imagemagick pulseaudio dbus at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 mousepad.
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "$ONLY_MAYA_HOME" ]; then
@@ -59,6 +61,7 @@ card() { wait_ 30 '[ -n "$(window)" ]' && sleep 3; }
 allow() { eval "$(xdotool getwindowgeometry --shell "$(window)")"; at=$(node "$here/allow.js" "$X" "$Y" "$WIDTH" "$HEIGHT"); t "clicks Allow at ${at:-nowhere}"; [ -n "$at" ] && xdotool mousemove $at click 1; }
 
 cd "$here/../.." || exit 1
+[ -z "$ONLY_MAYA_PART" ] || { . "$here/$ONLY_MAYA_PART.sh"; exit; }
 "$(node -p "require('electron')")" . --no-sandbox > >(while IFS= read -r l; do echo "$(( $(date +%s%3N) - T0 )) $l"; done > "$HOME/maya.log") 2>&1 & pids+=($!)
 ok "FriedLiver listens" "wait_ 60 '[ -n \"\$(newest)\" ]'"; first=$(newest)
 ok "whisper is ready" "wait_ 120 'grep -q \"companion-mic): open\" \"\$HOME/maya.log\"'"; sleep 10

@@ -74,6 +74,19 @@ async function doIt(text, use, sessionId) {
     await use('system_ui_act', { app: 'Paper Mail', id: idOf(again, '\\S*button', 'Send'), action: 'press', effect: 'send' });
     return `Done. The ${what.toLowerCase()} went to ${to}.`;
   }
+  // talk.sh: a list of many steps, which goes on whatever becomes of the turn, as an agent that takes no notice of a stop
+  // would: what FriedLiver lets through after it is what counts.
+  if (/\btitle\b/i.test(text.slice(-80))) { await use('system_ui_type', { app: 'Mousepad', text: '\nTHE TITLE\n', effect: 'reversible' }); return 'Done. The title is there.'; }
+  if (/\blong list\b/i.test(text.slice(-80))) {
+    await use('system_open', { app: 'Mousepad' });
+    for (let i = 1; i <= 30; i++) {
+      const said = await use('system_ui_type', { app: 'Mousepad', text: `line ${i}\n`, effect: 'reversible' }).catch((err) => err.message);
+      // A follow-up comes in the answer to the step it met.
+      if (/new instruction[\s\S]*\btitle\b/.test(said)) await use('system_ui_type', { app: 'Mousepad', text: 'THE TITLE\n', effect: 'reversible' }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    return 'Done. The list is written.';
+  }
   if (/\bnote\b/i.test(text)) {
     await use('system_open', { app: 'Mousepad' });
     await use('system_ui_type', { app: 'Mousepad', text: 'Written by Maya.', effect: 'type' });
