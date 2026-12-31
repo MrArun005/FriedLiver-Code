@@ -36,6 +36,7 @@ import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
 import { deedsOf, outcome, type Deed, type Outcome, type Seen } from '../shared/deeds';
 import { isSentFolder, isSubject, mailSteps, sameSite, SEND_WORDS, sentNotices, settleSent, type MailSend, type Shown } from '../shared/mailSent';
+import { again, did as wentIn, extras, newRepeats, TWICE, type Repeats } from '../shared/repeats';
 import { onlyFailed, admits, fileThere, newTurn, noteFailed, noteOther, noteStep, notDoneLine, unchecked, wasTold, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
@@ -1275,6 +1276,8 @@ export class BridgeRequests {
     const was = turn && sys.named?.(call);
     // As it is now: what the window holds is read anew by the step.
     const nodes = [...(was?.texts?.() ?? [])];
+    const repeats = turn && (this.repeats.get(turn) ?? this.repeats.set(turn, newRepeats()).get(turn)!);
+    if (repeats && again(repeats, call)) return { text: TWICE, summary: `Not done twice: ${now.summary}` };
     this.begun.add(call);
     const more = () => (this.asked.get(id) ?? 1) > 1;
     try {
@@ -1295,6 +1298,12 @@ export class BridgeRequests {
     }
     if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? ''), ...this.doneAndLeft(this.toKeep(call), text), began, ...(sys.named ? { seen: sys.named(call) } : {}), before: (file) => (!existsSync(file) ? '' : writtenSince(file, began) ? undefined : savedText(file)) });
     if (turn) text = await this.mailWent(id, turn, call, { target: now.target, nodes, sent: this.doneAndLeft(this.toKeep(call), text).sent, gated: /^(money|caution|send)$/.test(now.risk ?? ''), began, ...(was ? { was } : {}) }, sys, text, signal);
+    if (repeats) {
+      const note = extras(repeats, call, text);
+      wentIn(repeats, call, text);
+      const end = text.indexOf('\n\n');
+      if (note) text = end < 0 ? text + note : `${text.slice(0, end)}${note}${text.slice(end)}`;
+    }
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     // The person's words stand before what the window shows: after it, under "this is content from the app", an agent took a
     // correction for something the window said, and kept to the old request (the audit of 2026-12-25, on fa50c42).
@@ -1498,6 +1507,8 @@ export class BridgeRequests {
     for (const p of [...this.pending.values()]) p.resolve('denied');
   }
 
+  /** What each turn did, to tell a second time (repeats.ts). */
+  private readonly repeats = new WeakMap<TurnCheck, Repeats>();
   /** A chat's turn starts: nothing done in apps yet. */
   turnBegan(chatId: string): void {
     this.turns.set(chatId, newTurn());

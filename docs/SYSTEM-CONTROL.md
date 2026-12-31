@@ -1121,6 +1121,7 @@ Your own spoken command ("refresh the page", "scroll down", "next tab") goes wit
 |---|---|
 | Money: paying, buying, ordering, subscribing, bidding, transferring. A payment whose amount cannot be read is refused | Sending, posting, replying, sharing, inviting |
 | What cannot be read at all: it may be a payment | Deleting, replacing, closing without saving, cancelling a booking, in apps and on pages. Nothing brings these back: say "don't delete …" and a deletion asks |
+| On a page or in an app for messages: closing your account for good, one message to all your contacts, a message with a bank or card number in it (`grave`, 2026-12-31) | Deleting anything else there; a message to the people you named |
 | An app that keeps passwords | Creating an account; filling in a one-time code (never shown, logged or kept). A PIN, a passcode, a password and a card's own code are still never filled |
 | In a command the agent runs in its own terminal: deleting what your message did not ask for | Giving access, permissions, settings, installs, downloads, commands |
 | | Running what was just downloaded, a download piped into a shell included (`runsDownload`). A script FriedLiver can read that deletes still asks |
@@ -1135,6 +1136,10 @@ pays ("Review"), and booking a table, a visit, a slot, a desk or an appointment 
 account beside an expense, a picture with no name, "sends at once", a flight, a room or a ticket, or a page that was not read
 whole: then it asks as before. "Don't book it yet" holds it. In an app only; FriedLiver's own browser still asks.
 "Send" or "Confirm" beside an "Amount" and a box called "To" is a payment whatever the agent says of it.
+
+The same button is not pressed twice by mistake (`src/shared/repeats.ts`): once "Remove" or "Update basket" led to its next page, going
+back and pressing it with the same things filled in is held once and the agent told so; pressed again after that, it goes. When a
+drawing is saved, words that were entered several times on the way are named, so that what they added twice can be taken away.
 
 A turn on Full auto goes back to the agent only when its last step failed, or for a file that is not there
 (`onlyFailed`, `src/shared/unchecked.ts`); what FriedLiver could not confirm is told to you, not looked at once more.

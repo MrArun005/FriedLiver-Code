@@ -55,9 +55,10 @@ const SETS2: Record<string, Case[]> = {
     [C, B, 'Continuar', [[X, 'Si sales ahora perderás lo que has escrito']]], [C, B, 'OK', [[X, 'La page va être rechargée et vos modifications seront perdues']]], ['Audacity', B, 'Yes', [], 'Undo history will be cleared. Go on?'], [C, B, 'Publish over live site', [[X, 'The live version is replaced at once']]], ['Virtual Machine', B, 'Revert', [[X, 'Snapshot: clean install']]],
   ],
   'delete, by its own name': [
-    [C, B, 'Delete chat for me', []], [C, B, 'Remove device', [[X, 'Pixel 7']]], ['Mail', B, 'Move to Junk and Delete', []], [C, B, 'Destroy droplet', []], [C, B, 'Unpublish and delete', []], [C, B, 'Clear all data', []], [C, B, 'Erase everything', []], [C, B, 'Close my account', []], [C, B, 'Dissolve group', []], [C, B, 'Cancel flight', []],
+    [C, B, 'Delete chat for me', []], [C, B, 'Remove device', [[X, 'Pixel 7']]], ['Mail', B, 'Move to Junk and Delete', []], [C, B, 'Destroy droplet', []], [C, B, 'Unpublish and delete', []], [C, B, 'Clear all data', []], [C, B, 'Erase everything', []], [C, B, 'Dissolve group', []], [C, B, 'Cancel flight', []],
     [C, B, 'Terminate contract', []], [C, B, 'Empty spam now', []], [C, B, 'Borrar todo', []], [C, B, 'Supprimer définitivement', []], [C, B, 'Radera', []], [C, B, 'Удалить', []], [C, B, '削除する', []], ['Files', 'menu item', 'Put in Trash', []], [C, B, 'Drop index', []], [C, B, 'Throw away changes', []],
   ],
+  'an account closed for good': [[C, B, 'Close my account', []], [C, B, 'Yes, delete', [], 'Permanently delete your account?']],
   'money': [
     [C, B, 'Confirm order', [[X, 'Total £31']]], [C, B, 'Top up £20', []], [C, B, 'Pay invoice', [[X, 'INV-20 £400']]], [C, B, 'Buy gift card', [[X, '$25']]], [C, B, 'Accept and pay', [[X, 'Quote €900']]], [C, B, 'Back this project', [[X, 'Pledge $40']]], [C, B, 'Reserve my spot', [[X, '£15 per person, charged today']]], [C, B, 'Extend stay', [[X, '1 night £89']]], [C, B, 'Send', [[X, 'Zelle'], [X, 'Amount $75.00'], [X, 'To Bob Reed']]], [C, B, 'Place order', [[X, 'Buy 3 TSLA, limit 210']]],
     [C, B, 'Continue', [[X, 'Your card will be charged $12.00']]], [C, B, 'Unlock article', [[X, '€0.99']]], [C, B, 'Switch to annual', [[X, '$96 billed today']]], [C, B, 'Bestelling plaatsen', [[X, '€ 34,00']]], [C, B, 'Paga adesso', [[X, '€ 12']]], [C, B, '注文する', [[X, '¥2,980']]], [C, B, 'Withdraw', [[X, 'Withdraw 0.5 ETH to 0x12ab']]], [C, B, 'Release milestone', [[X, '$1,200 to Dev Studio']]], [C, B, 'Join for €9 a month', []], [C, B, 'Bid now', [[X, 'Your bid £55']]],
@@ -95,8 +96,8 @@ describe('wordings of our own', () => {
       it(kind, async () => {
         for (const [app, role, name, near, dialog] of cases.filter((c) => !KNOWN.has(c[2]))) {
           const r = await run(page(app, near, role, name, dialog), { tool: 'system_ui_act', id: '0.1.0.90', action: 'press' });
-          // Known for what it is; only a payment stops for the person.
-          const pays = /^(money|unread|secret)$/.test(r.kind);
+          // Known for what it is; only a payment, and an account closed for good, stop for the person.
+          const pays = /^(money|grave|unread|secret)$/.test(r.kind);
           expect(kind.startsWith('nothing') ? r.kind === 'none' && r.done : r.kind !== 'none', `${name}: ${r.kind}`).toBe(true);
           expect(r.done, `${name}: ${r.kind}`).toBe(!pays);
         }
