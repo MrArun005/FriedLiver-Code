@@ -173,6 +173,16 @@ jobs:
           node-version: 22
           # Release builds start from an empty npm cache.
           cache: ${{ !(inputs.version || github.ref_type == 'tag') && 'npm' || '' }}
+      # Tried on a small file first: a build takes half an hour, and its last step is the sealing.
+      - name: Sealing works here, for a private build
+        if: inputs.sealed_to
+        shell: bash
+        env:
+          SEALED_TO: ${{ inputs.sealed_to }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/try" && echo try > "$RUNNER_TEMP/try/a.txt"
+          bash scripts/seal.sh "$RUNNER_TEMP/try" "$RUNNER_TEMP/tried"
+          [ -s "$RUNNER_TEMP/tried/private.tar.enc" ] && [ -s "$RUNNER_TEMP/tried/private.key.enc" ]
       # Root packages: the ACP SDK that agent-core/ and the demo agent import.
       - run: npm ci
       - run: node scripts/fetch.mjs
@@ -318,13 +328,8 @@ jobs:
           Windows) cp installers/FriedLiverUserSetup-*.exe companion-cross/dist/*.exe bundle/ ;;
           *) echo "::error::a private build is made for the Mac or Windows"; exit 1 ;;
           esac
-          (cd bundle && shasum -a 256 ./* > "$RUNNER_TEMP/sums" && mv "$RUNNER_TEMP/sums" SHA256SUMS.txt && cat SHA256SUMS.txt)
-          printf '%s' "$SEALED_TO" | base64 --decode > "$RUNNER_TEMP/to.pem"
-          (umask 077 && openssl rand -hex 32 > "$RUNNER_TEMP/key")
-          tar -cf - -C bundle . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$RUNNER_TEMP/key" -out sealed/private.tar.enc
-          openssl pkeyutl -encrypt -pubin -inkey "$RUNNER_TEMP/to.pem" -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/key" -out sealed/private.key.enc
-          rm -rf "$RUNNER_TEMP/key" bundle installers
-          shasum -a 256 sealed/*
+          bash scripts/seal.sh bundle sealed
+          rm -rf bundle installers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.sealed_to
         with:

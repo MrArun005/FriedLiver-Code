@@ -63,7 +63,8 @@ describe('the keycap lint over every webview', () => {
   });
 
   it('finds the keys it lints', () => {
-    expect(written.length).toBeGreaterThan(10);
+    // Few are drawn since the redesign of 2026-12-31: most shortcuts are in the tooltips.
+    expect(written.length).toBeGreaterThanOrEqual(3);
   });
 
   it.each(written)('%s: "%s" is one combo in ⌃⌥⇧⌘ order, no repeats', (_file, keys) => {
