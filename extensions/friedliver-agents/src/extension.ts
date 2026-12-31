@@ -2912,6 +2912,10 @@ export class Controller {
       },
       // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
       separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', false) === true,
+      kept: {
+        get: () => this.context.workspaceState.get<{ chatId: string; at: number }>(VOICE_CHAT),
+        set: (chat) => void this.context.workspaceState.update(VOICE_CHAT, chat),
+      },
       // A card a voice chat waits on: a spoken "yes" is told where to click (it never approves), and the card comes forward.
       waitingAsk: (chatId) => {
         const chat = this.core.chat(chatId);
@@ -3008,6 +3012,7 @@ export class Controller {
     const link = new VoiceLink({
       message: (m) => {
         if ((m.type === 'partial' || m.type === 'final' || m.type === 'typed') && this.appControlOn()) this.systemControl?.warm();
+        if (m.type === 'partial') run.warm();
         if (m.type === 'typed' && m.assistant) {
           const control = assistantControl(m.text);
           if (project.busy && control) void project.take(control, '');
@@ -3040,6 +3045,7 @@ export class Controller {
           setTimeout(() => this.voiceLink?.reply({ type: 'said', agent: 'FriedLiver', text: crashedLine(crashed) }), 300);
         }
         this.mayaLinked.fire();
+        if (open) run.warm();
         this.leftBehind?.linked(open > 0);
         if (!open) run.left();
       },
@@ -3223,6 +3229,8 @@ export class Controller {
 /** Which steps of saved jobs the person said yes to: in the editor's secret storage, on this computer and out of every file (jobProofs.ts). */
 const JOB_PROOFS = 'friedliver.jobProofs';
 const SAVED_JOBS = 'friedliver.savedJobs';
+/** The chat voice goes on in (workspaceState): kept over a restart. */
+const VOICE_CHAT = 'friedliver.voice.chat';
 /** Where a task typed with no folder open waits for the folder (globalState). */
 const PENDING_TASK = 'friedliver.pendingTask';
 

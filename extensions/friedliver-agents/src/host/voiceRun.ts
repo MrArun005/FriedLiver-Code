@@ -48,6 +48,8 @@ export interface VoiceCore {
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
   clearQueue(chatId: string): void;
+  /** Starts the chat's agent and session ahead of the next words (AgentCore.prepare). */
+  prepare?(chatId: string, stopped?: boolean): void;
   /** Resolves once the chat's turn has ended (a cancelled turn takes a moment). */
   whenIdle?(chatId: string): Promise<void>;
   /** The agent's words since the person last wrote (shared/model.ts lastReply): what "Done" says. */
@@ -120,6 +122,8 @@ export interface VoiceRunDeps {
    * back to its chat (shared/dispatch.ts). Without it (or false), every request goes to the one voice chat.
    */
   separateTasks?(): boolean;
+  /** Where the voice chat is kept, so it goes on after FriedLiver was closed and opened again. */
+  kept?: { get(): { chatId: string; at: number } | undefined; set(chat: { chatId: string; at: number } | undefined): void };
   /** What a card in this chat waits on the person for (its first, one short line), or undefined when none waits. */
   waitingAsk?(chatId: string): string | undefined;
   /** The steps in apps these chats ended since then (host/stepLog.ts): with it, a stop says what was already done. */
@@ -140,10 +144,15 @@ function openRunOn(text: string): Instant | undefined {
 }
 
 /**
- * An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. An hour: the
- * first answer of a new chat took 6.3 s where a chat already going took 1.9 s (Claude, 27 tasks, 2026-12-29).
+ * An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. A
+ * working day: the first answer of a new chat took 6.3 s where a chat already going took 1.9 s (Claude, 27 tasks,
+ * 2026-12-29). "New chat" starts one sooner.
  */
-export const VOICE_CONTINUE_MS = 60 * 60_000;
+export const VOICE_CONTINUE_MS = 12 * 60 * 60_000;
+/** "New chat", "start a new chat", "start fresh": the next request begins a chat of its own. */
+export function wantsNewChat(text: string): boolean {
+  return /^(?:(?:please|can you|maya) )*(?:(?:start|open|begin|make) )?(?:(?:a |the )?(?:new|fresh) (?:chat|conversation)|(?:start )?(?:fresh|over again))(?: please)?$/.test(text.toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/ +/g, ' ').trim());
+}
 /** A task that asked the person a question waits this long for the answer: what they say next goes to it. */
 export const ANSWER_WAIT_MS = 10 * 60_000;
 
@@ -195,6 +204,7 @@ export class VoiceRun {
   private readonly session: VoiceSession;
   private chatId: string | undefined;
   private lastAt = 0;
+  private keptRead = false;
   /**
    * How many times "stop" was said: a turn that began before the latest ends stopped, not done. A count, not a time: a
    * request said in the same breath as the stop ("Stop. Open Notes instead") began in the same millisecond, and was
@@ -253,6 +263,16 @@ export class VoiceRun {
   /** The chat voice is working in, if any. */
   get voiceChat(): string | undefined {
     return this.chatId;
+  }
+
+  /**
+   * The voice chat's agent and session are started now, before the words are all said: an agent stopped while idle, or
+   * a FriedLiver just opened, would else start them after the request.
+   */
+  warm(): void {
+    if (this.deps.separateTasks?.()) return;
+    const id = this.current();
+    if (id && !this.deps.core.chat(id)?.busy) this.deps.core.prepare?.(id, true);
   }
 
   /** The chat the person last spoke a request to, and when: its screen steps go first (desktopLock.ts). */
@@ -409,7 +429,7 @@ export class VoiceRun {
       this.chatId = id;
       this.deps.show(id);
     }
-    this.lastAt = this.now();
+    this.used(id);
     await this.go(id);
     return id;
   }
@@ -885,6 +905,14 @@ export class VoiceRun {
     const drops = this.drops;
     const stopped = () => this.stops !== began || this.drops !== drops;
     if (this.deps.separateTasks?.()) return this.task(action, failed);
+    if (wantsNewChat(action.text)) {
+      this.current(); // Reads the kept one, so it is let go too.
+      this.chatId = undefined;
+      this.asking = undefined;
+      this.deps.kept?.set(undefined);
+      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: 'New chat. What should I do?' });
+      return;
+    }
     // One chat: everything said goes to the voice chat while it goes on (current), never to an older chat by its words.
     let id = this.current();
     await this.go(id);
@@ -895,7 +923,7 @@ export class VoiceRun {
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
-      this.lastAt = this.now();
+      this.used(id);
       this.deps.show(id);
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
       if (!stopped()) await core.lookFirst?.(chat.id, this.front);
@@ -907,7 +935,7 @@ export class VoiceRun {
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
-    this.lastAt = this.now();
+    this.used(id);
     if (!core.chat(id)?.busy) await core.lookFirst?.(id, this.front);
     await this.unheld();
     if (stopped()) return;
@@ -1034,8 +1062,18 @@ export class VoiceRun {
     return false;
   }
 
-  /** The voice chat, while it is still the one to talk to: running, used in the last few minutes, or waiting for an answer. */
+  private used(chatId: string): void {
+    this.lastAt = this.now();
+    this.deps.kept?.set({ chatId, at: this.lastAt });
+  }
+
+  /** The voice chat, while it is still the one to talk to: running, used today (VOICE_CONTINUE_MS), or waiting for an answer. */
   private current(): string | undefined {
+    if (!this.keptRead) {
+      this.keptRead = true;
+      const kept = this.chatId ? undefined : this.deps.kept?.get();
+      if (kept) [this.chatId, this.lastAt] = [kept.chatId, kept.at];
+    }
     const id = this.chatId;
     const chat = id ? this.deps.core.chat(id) : undefined;
     if (!id || !chat || chat.archived) return (this.chatId = undefined);

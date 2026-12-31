@@ -815,9 +815,10 @@ export class AgentCore {
    * first message doesn't wait for them. Quietly: nothing is said in the chat when it can't start (the message
    * that needs it says why), and never in place of another running agent (maxRunningAgents).
    */
-  prepare(chatId: string): void {
+  prepare(chatId: string, stopped = false): void {
     const chat = this.chat(chatId);
-    if (!chat || chat.busy || chat.archived || chat.session?.live || chat.session?.starting || this.preparing.has(chatId)) return;
+    // `stopped`: also one whose agent was stopped while idle (its settings still show as live).
+    if (!chat || chat.busy || chat.archived || (chat.session?.live && !stopped) || chat.session?.starting || this.preparing.has(chatId)) return;
     if (!this.hub.getChat(chatId) || this.hub.hasSession(chatId) || !this.hub.hasRoomFor(chat.agent)) return;
     this.preparing.add(chatId);
     perfMark('chat:prepare', { chat: chatId });

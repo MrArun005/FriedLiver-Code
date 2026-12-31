@@ -1,3 +1,4 @@
+import { VOICE_CONTINUE_MS } from './voiceRun';
 import { modelProblem } from '../shared/modelProblem';
 import { traceRequest, type MayaTiming } from './mayaTiming';
 import { deletionTarget, type Deletion } from './mayaDeletion';
@@ -333,7 +334,7 @@ export class MayaSession {
           this.deps.reply({ type: 'said', agent: 'Maya', text: 'Review the permission card in FriedLiver. Voice cannot approve it.' });
           return;
         }
-        const fresh = !this.id || !this.deps.available(this.id) || (!this.turn && Date.now() - this.used > 600000);
+        const fresh = !this.id || !this.deps.available(this.id) || (!this.turn && Date.now() - this.used > VOICE_CONTINUE_MS);
         if (fresh) trace?.mark('creating');
         const id = fresh ? await this.deps.create() : this.id!;
         this.owned.add(id);
@@ -424,7 +425,13 @@ export class MayaSession {
     this.turn = undefined;
     this.id = undefined;
     if (id) {
-      try { await this.deps.cancel(id); }
+      const epoch = this.epoch;
+      try {
+        await this.deps.cancel(id);
+        // The next request goes on in the same chat: a new one costs a new session.
+        if (epoch === this.epoch && this.id === undefined) this.id = id;
+        this.used = Date.now();
+      }
       catch { this.deps.reply({ type: 'error', message: 'Check FriedLiver. Cancellation was not confirmed.' }); return; }
     }
     if (announce) this.deps.reply({ type: 'stopped' });

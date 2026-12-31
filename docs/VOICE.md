@@ -263,8 +263,8 @@ Codex keeps its default), so clicks and keys come quickly; `default` keeps the a
 "fix the login bug", "refactor the API") starts on the agent's own model instead: quick hands for opening, clicking,
 searching and drawing, the bigger brain for building. Chats a voice chat hands work to, such as named agents, keep their own models. It starts a chat of its
 own, shown in the editor. More speech goes to that chat while it works (into the running turn where the agent takes
-that, else queued; during an app-control step, at that step's redirect), and for an hour after; after that,
-a new request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
+that, else queued; during an app-control step, at that step's redirect), and for twelve hours after, also when FriedLiver was closed in between; after that, or once you say
+"new chat", a request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
 raises it, and nothing on this channel can approve an edit or a command. The one exception is **hands-free**
 (`friedliver.system.handsFree`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md#hands-free-friedliversystemhandsfree)): turned on
 with a click, never by voice, it starts voice chats on Full auto; what always asks still asks, on screen.
@@ -1278,7 +1278,7 @@ page count, cites pages), and whether a real agent's web search arrives as a per
 ## Separate tasks: the brain in front of the agents
 
 With `friedliver.voice.separateTasks` on (it is off by default: then everything said goes into one voice chat, as its
-next turn, until it has been quiet for an hour, `VOICE_CONTINUE_MS` in `src/host/voiceRun.ts`), each new spoken request that names no agent is a task of its
+next turn, until it has been quiet for twelve hours, `VOICE_CONTINUE_MS` in `src/host/voiceRun.ts`), each new spoken request that names no agent is a task of its
 own, in a chat of its own, and the tasks work at once. A later request about one of them goes back to its chat
 (`src/shared/dispatch.ts`, wired in `src/host/voiceRun.ts`):
 

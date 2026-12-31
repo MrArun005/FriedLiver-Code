@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VoiceLink, voiceAddress, voiceLinkPath, type VoiceLinkFile } from '../src/host/voiceLink';
-import { ANSWER_WAIT_MS, VOICE_CONTINUE_MS, VoiceRun, type VoiceCore } from '../src/host/voiceRun';
+import { ANSWER_WAIT_MS, VOICE_CONTINUE_MS, VoiceRun, wantsNewChat, type VoiceCore } from '../src/host/voiceRun';
 import {
   DEFAULT_VOICE_TIMING,
   HOLD_MAX_MS,
@@ -645,7 +645,7 @@ describe('what voice does in the editor', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(calls.filter((c) => /^(create|send|followUp)/.test(c))).toEqual(['create claude "email Dana the receipt"', 'send chat-1 email Dana the receipt', 'followUp chat-1 Dana Park']);
     expect(replies.at(-2)).toEqual({ type: 'said', agent: 'Claude', text: 'Done. Sent the receipt to Dana Park.' });
-    // Answered: a later request, after the usual few minutes, starts a new chat again.
+    // Answered: a later request, the next day, starts a new chat again.
     now += VOICE_CONTINUE_MS * 2;
     chats.get('chat-1')!.busy = false;
     await run.take({ type: 'typed', text: 'open mail' });
@@ -664,6 +664,32 @@ describe('what voice does in the editor', () => {
     expect(calls.filter((c) => c.startsWith('create'))).toHaveLength(1);
     run.dispose();
   });
+
+  it('the chat goes on after FriedLiver was closed and opened again, and is started before the words are all said', async () => {
+    const { core, calls } = fakeCore();
+    core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
+    core.prepare = (id) => void calls.push(`prepare ${id}`);
+    let held: { chatId: string; at: number } | undefined;
+    const kept = { get: () => held, set: (c: typeof held) => void (held = c) };
+    const deps = { core, agent: () => 'claude' as const, show: () => {}, reply: () => {}, now: () => 1000, kept };
+    const first = new VoiceRun(deps);
+    await first.take({ type: 'typed', text: 'open notes' });
+    first.dispose();
+    const second = new VoiceRun(deps);
+    core.chat('chat-1')!.busy = false;
+    second.warm();
+    expect(calls.at(-1)).toBe('prepare chat-1');
+    await second.take({ type: 'typed', text: 'open mail' });
+    expect(calls.at(-1)).toBe('followUp chat-1 open mail');
+    await second.take({ type: 'typed', text: 'start a new chat' });
+    expect(held).toBeUndefined();
+    await second.take({ type: 'typed', text: 'open the calculator' });
+    expect(calls.filter((c) => c.startsWith('create'))).toHaveLength(2);
+    second.dispose();
+  });
+
+  it.each(['new chat', 'Start a new chat, please.', 'open a new conversation', 'start fresh'])('"%s" begins a new chat', (t) => expect(wantsNewChat(t)).toBe(true));
+  it.each(['open a new chat with Dana on Teams', 'start', 'start the new chat app', 'new note', 'fresh coffee'])('"%s" is a request', (t) => expect(wantsNewChat(t)).toBe(false));
 
   it('a new job of its own after a question is not taken for its answer', async () => {
     const { core, calls } = fakeCore();
@@ -687,7 +713,7 @@ describe('what voice does in the editor', () => {
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
     await run.take({ type: 'typed', text: 'email Dana' });
     await new Promise((r) => setTimeout(r, 0));
-    // Past the question's wait, though within the hour the chat goes on: one more request in it, not an answer.
+    // Past the question's wait, though the chat goes on all day: one more request in it, not an answer.
     now += ANSWER_WAIT_MS;
     await run.take({ type: 'typed', text: 'open notes' });
     expect(calls.at(-1)).toBe('followUp chat-1 open notes');
@@ -805,7 +831,7 @@ describe('what voice does in the editor', () => {
     run.dispose();
   });
 
-  it('takes an idle chat for a few minutes, then starts a new one', async () => {
+  it('takes an idle chat all day, then starts a new one', async () => {
     const { core, calls, chats } = fakeCore();
     let now = 0;
     const run = new VoiceRun({ core, agent: () => 'codex', show: () => {}, reply: () => {}, now: () => now });
