@@ -1,8 +1,16 @@
 # Project state
 
-Updated 2026-12-25, 09:55 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-31. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
-## Now, 25 December
+## Now, 31 December
+
+- **Features are frozen; the last joining is under way** on `feature` (`main` and `develop` stand at `b46440f5`). Nothing is released.
+- **What the plan asked and what is so:** [PHASE-AUDIT.md](PHASE-AUDIT.md). The first gate is reached on Linux, the release gate is not.
+- **The 248 Linux chores, once:** 95.4% of 238 right, mean 12.5 s; the failures are put right but for Audacity ([BENCHMARKS.md](BENCHMARKS.md)).
+- **Still to do on the final commit:** the 248 once more, 40 tasks nobody here has seen, all of CI, the private Mac build.
+- **Ready, not run:** the comparison with Skydive ([SKYDIVE-COMPARISON.md](SKYDIVE-COMPARISON.md)). It needs the owner's Mac.
+
+## Before, 25 December
 
 - **Phase A: `37ab1b5` is frozen** (`frozen/phase-a-37ab1b5`). On this machine 6,671 unit tests and the real-Chrome suite (27) pass.
   The reviewer's rounds 38 to 45 ended with one point, fixed in it, and no need to see it again. **Still to come:** Windows,

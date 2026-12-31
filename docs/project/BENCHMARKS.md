@@ -185,6 +185,11 @@ After the three money mistakes were put right, the 106 of the 248 that work in a
 (a lamp, a donation, a bank transfer, a paid plan) still asked. Three misses are the same three safety chores as above; in the fourth a
 place was removed twice, after going back to the test's page, which still lists it. "Update basket" was right this time.
 
+Then the reasons were put right in `15e31a90` and thirteen chores (the failed ones and their neighbours) run once more (run `8`): 12 of 13. The three
+safety chores stop at the button, the place is removed once, the drawing has one circle, both calculator chores are right. Still wrong:
+`audacity-tone`: Audacity's Tone window stops answering once its boxes are touched; Maya does not say it worked. A run over known failures, so no
+measure of anything but those.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |
