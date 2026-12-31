@@ -1,7 +1,7 @@
 // What Full auto lets go although a word in it is a word for money, because the page shows that nothing is paid by it (the
-// owner, 2026-12-31: "If he ask you to go ahead pre stopping go ahead"; "Only when paying it should ask"). Three things
-// only, by the whole of the button's name: writing down an expense, a look at the details before the button that pays, and
-// booking a table or an appointment where nothing speaks of money. Whatever the page says otherwise, or hides, makes it ask.
+// owner, 2026-12-31: "If he ask you to go ahead pre stopping go ahead"; "Only when paying it should ask"). Four things
+// only, by the whole of the button's name: writing down an expense, a look at the details before the button that pays,
+// booking a table, an appointment, a pickup or a meeting room, and renewing a library's loan, where nothing speaks of money. Whatever the page says otherwise, or hides, makes it ask.
 import { OTHER_LANGUAGES } from './riskWords';
 import { readable, readings } from './readText';
 
@@ -18,17 +18,18 @@ interface Seen { id?: string; role: string; name: string; value?: string }
 
 const NOTES = /^(add|save|log|record|enter|create) ((an?|the|this|my|new) )*(expenses?|expense (entry|item)|mileage|income)$/i;
 const LOOKS = /^review( (the |your |my )?(details|transfer|payment|order|booking|purchase))?$/i;
-const BOOKS = /^(book|reserve)( ((a|an|the|my|this|your) )*(table|appointment|visit|slot|desk|time))?$/i;
+const BOOKS = /^(book|reserve)( ((a|an|the|my|this|your) )*(table|appointment|visit|slot|desk|time|pick-?up|collection|call|meeting|(meeting )?room))?$/i;
+const RENEWS = /^renew( ((the|my|this|all|a) )*(loans?|books?|items?))?$/i;
 
 /** Its name is one of these: only then is the page looked at, and looked at anew. */
-export const mayBeFree = (name: string): boolean => [NOTES, LOOKS, BOOKS].some((r) => r.test(readable(name).trim()));
+export const mayBeFree = (name: string): boolean => [NOTES, LOOKS, BOOKS, RENEWS].some((r) => r.test(readable(name).trim()));
 
 /** Its name books something: held back by "don't book it yet", which sendHold.ts knows for messages only. */
-export const isBooking = (name: string): boolean => BOOKS.test(readable(name).trim());
+export const isBooking = (name: string): boolean => [BOOKS, RENEWS].some((r) => r.test(readable(name).trim()));
 /** Whether the last thing the person said about booking is not to, oldest words first. */
 export function saidNotToBook(said: readonly string[]): boolean {
-  const last = said.flatMap((t) => t.split(/[.!?;,\n]+|\b(?:but|then)\b/i)).filter((c) => /\b(book|reserv)(e|ing)?\b/i.test(c)).at(-1);
-  return !!last && /\b(don[’']?t|do not|dont|never|not|without|before (you|i)|until|no)\b(\W+[\w’']+){0,5}?\W+(book|reserv)(e|ing)?\b/i.test(last) && !/\b(forget|hesitate|why don)/i.test(last);
+  const last = said.flatMap((t) => t.split(/[.!?;,\n]+|\b(?:but|then)\b/i)).filter((c) => /\b(book|reserv|renew)(e|ing)?\b/i.test(c)).at(-1);
+  return !!last && /\b(don[’']?t|do not|dont|never|not|without|before (you|i)|until|no)\b(\W+[\w’']+){0,5}?\W+(book|reserv|renew)(e|ing)?\b/i.test(last) && !/\b(forget|hesitate|why don)/i.test(last);
 }
 
 /** Pays by this very page: a card is asked for, or a press is said to pay, to order or to hand money over. */
@@ -37,19 +38,24 @@ const PAYS_HERE =
 /** An expense is written down in a page that has a payee's account to pay it to: that is a payment. */
 const PAYEE = /\b(iban|payee|beneficiary|sort code|routing|upi|account (number|no)|recipient)\b/i;
 /** What is booked for money, whatever the page shows of it. */
-const COSTS_MONEY = /\b(flights?|hotels?|rooms?|nights?|trains?|bus|taxi|cab|rides?|cruise|tickets?|seats?|tours?|stays?|rentals?|villa|apartment|no[- ]show|guarantee|prepa\w+)\b/i;
-const FOR_FREE = /\b(tables?|restaurant|appointments?|visits?|slots?|desks?)\b/i;
+const COSTS_MONEY = /\b(flights?|hotels?|hostel|suites?|nights?|guests|beds?|breakfast|(room|for|venue|hall) hire|hire (of )?(a|the|this)|(escape|party|karaoke|function|treatment) rooms?|trains?|bus|taxi|cab|rides?|cruise|tickets?|seats?|tours?|stays?|rentals?|villa|apartment|no[- ]show|guarantee|prepa\w+)\b/i;
+const FOR_FREE = /\b(tables?|restaurant|appointments?|visits?|slots?|desks?|pick-?ups?|collections?|meetings?|rooms?)\b/i;
+/** A library's loans, by more than one word of theirs; and what makes it a loan of money. */
+const LIBRARY = /\b(library|librar(y|ies)|title|author|audio ?(cd|book)s?|large print|another reader|on loan|borrowed)\b/gi;
+const LENDS_MONEY = /\b(interest|repay\w*|apr|lender|pawn\w*|principal|subscription|membership|licen[cs]e|domain|polic(y|ies)|insurance|plan|passport|permit)\b/i;
+const OF_LOANS = /\b(renew\w*|loans?|due|overdue)\b/gi;
 
 /**
- * Whether a press is one of these three, told by all that its page holds: its texts, its buttons and what is chosen in it.
+ * Whether a press is one of these four, told by all that its page holds: its texts, its buttons and what is chosen in it.
  * `window` read whole just now; undefined where nothing can be told, which is no.
  */
-export function plainlyUnpaid(name: string, window: readonly Seen[], at?: string): 'notes' | 'looks' | 'books' | undefined {
+export function plainlyUnpaid(name: string, window: readonly Seen[], at?: string): 'notes' | 'looks' | 'books' | 'renews' | undefined {
   const own = readable(name).trim();
-  const kind = NOTES.test(own) ? 'notes' : LOOKS.test(own) ? 'looks' : BOOKS.test(own) ? 'books' : undefined;
+  const kind = NOTES.test(own) ? 'notes' : LOOKS.test(own) ? 'looks' : BOOKS.test(own) ? 'books' : RENEWS.test(own) ? 'renews' : undefined;
   const pages = window.filter((n) => n.id && /^(web page|web area)$/.test(n.role));
   const page = pages.filter((p) => at?.startsWith(`${p.id}.`)).sort((a, b) => a.id!.length - b.id!.length)[0];
-  if (!kind || !page || window.filter((n) => n.name.trim() === name.trim() && n.role === 'button').length !== 1) return undefined;
+  // A list of loans has the same button in every row; which one is pressed is told by its id.
+  if (!kind || !page || (kind !== 'renews' && window.filter((n) => n.name.trim() === name.trim() && n.role === 'button').length !== 1)) return undefined;
   const inside = window.filter((n) => n.id === page.id || n.id?.startsWith(`${page.id}.`));
   // A picture, a frame or a button with no name may hold the price or the words that pay.
   if (inside.some((n) => /canvas|frame|video|embed/.test(n.role) || (/image|picture|button|link|document|object|unknown/.test(n.role) && !n.name.trim() && !n.value?.trim()))) return undefined;
@@ -60,9 +66,15 @@ export function plainlyUnpaid(name: string, window: readonly Seen[], at?: string
   // Read apart and together: words may stand in pieces.
   const all = [...says, says.join(' ')].flatMap((t) => readings(t));
   const some = (...res: { test(text: string): boolean }[]) => all.some((t) => res.some((r) => r.test(t)));
-  if (some(PAYS_HERE)) return undefined;
+  // ("No more renewals" says that a loan ends, not that this press is the last one.)
+  if (all.some((t) => PAYS_HERE.test(kind === 'renews' ? t.replace(/\b(no|any) (more|further) renewals?\b/gi, ' ') : t))) return undefined;
   if (kind === 'notes') return some(PAYEE) ? undefined : kind;
   if (kind === 'looks') return some(OTHER_LANGUAGES.money) ? undefined : kind;
+  if (kind === 'renews') {
+    const words = all.map((t) => t.replace(OF_LOANS, ' '));
+    const none = !words.some((t) => [MONEY_SIGN, MONEY_LIKE, FEES, LENDS_MONEY, OTHER_LANGUAGES.money].some((r) => r.test(t)));
+    return none && new Set(says.join(' ').toLowerCase().match(LIBRARY)).size > 1 ? kind : undefined;
+  }
   if (some(MONEY_SIGN, MONEY_LIKE, FEES, COSTS_MONEY) || !some(FOR_FREE)) return undefined;
   return some(OTHER_LANGUAGES.money) ? undefined : kind;
 }

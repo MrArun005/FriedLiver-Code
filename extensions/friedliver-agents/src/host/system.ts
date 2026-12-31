@@ -4582,7 +4582,7 @@ export class SystemControl {
     // Free after all (unpaid.ts): a look at the details sends nothing; a booking goes to somebody, so "don't book it yet" still holds it.
     const free = found === 'none' && (risk === 'money' || risk === 'send') ? unpaid(step) : undefined;
     const out = is(found);
-    return free ? { ...out, risk: free === 'books' ? 'send' : 'caution' } : out;
+    return free ? { ...out, risk: free === 'books' || free === 'renews' ? 'send' : 'caution' } : out;
   }
   /** All that a terminal shows now, for what its program asks. */
   private async shownIn(name: string): Promise<string> {
@@ -4638,7 +4638,9 @@ export class SystemControl {
       if (prepared.hands && !prepared.blind) return prepared.hands();
       if (!reads) return { details: [], shows: [] };
       if (prepared.blind) return { details: [], shows: [], missing: 'what this presses' };
-      const seen = await this.inspectWindow(name, risk, on, scope, keyboard);
+      let seen = await this.inspectWindow(name, risk, on, scope, keyboard);
+      // Never a dead end for want of a price that the page, read whole, does not have: the person is told so, and decides.
+      if (auto && seen.noPrice) seen = { details: seen.details, shows: ['FriedLiver finds no price on this page. It may cost money.', ...seen.shows], ...(seen.scope ? { scope: seen.scope } : {}) };
       const only = seen.missing === 'what the page shows';
       if ((seen.missing && !only) || risk !== 'caution' || !prepared.drawn) return seen;
       // A page that is only a picture: what its picture says is what there is to approve, all of it, and it is read again

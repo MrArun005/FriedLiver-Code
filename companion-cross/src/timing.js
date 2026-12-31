@@ -46,7 +46,9 @@ class Timing {
   }
 
   keep(r) {
-    const { from, wants, ...rest } = r;
+    const rest = { ...r };
+    delete rest.from;
+    delete rest.wants;
     this.done = [...this.done, rest].slice(-KEEP);
     this.print?.(`timing: ${JSON.stringify(rest)}`);
   }

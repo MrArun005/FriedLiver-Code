@@ -21,13 +21,13 @@ const rows = [];
 const row = (name, ok, more) => { rows.push({ name, ok: !!ok, ...more }); console.log(`${ok ? 'ok  ' : 'BAD '} ${name} ${JSON.stringify(more ?? {})}`); };
 const closeForm = () => { run('pkill', '-f', 'paper-form.py'); };
 
-let app, got = [], say, n = 0;
+let got = [], say, n = 0;
 async function start() {
   const had = new Set(fs.existsSync(LINK) ? fs.readdirSync(LINK) : []);
   fs.mkdirSync(LINK, { recursive: true });
   fs.writeFileSync(path.join(LINK, 'start-hidden'), JSON.stringify({ at: Date.now(), behind: true }));
   const log = fs.openSync(path.join(out, 'app.log'), 'a');
-  app = spawn(program, ['--behind-maya'], { stdio: ['ignore', log, log] });
+  spawn(program, ['--behind-maya'], { stdio: ['ignore', log, log] });
   const file = await wait(() => fs.readdirSync(LINK).find((f) => /^voice-\d+\.json$/.test(f) && !had.has(f)), 90_000);
   const o = JSON.parse(fs.readFileSync(path.join(LINK, file), 'utf8'));
   const socket = net.connect(o.address);

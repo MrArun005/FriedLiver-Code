@@ -33,6 +33,8 @@ export interface Inspected {
   shows: string[];
   /** What could not be read; with it, the step is refused. */
   missing?: string;
+  /** A payment by its words, on a page read whole that shows no price. */
+  noPrice?: true;
   /** Weighed as money for its words, it is a form with no sign of any. */
   form?: true;
   /** The part of the window the step is about (a compose window, a form): looked at again in the same place. */
@@ -557,7 +559,9 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
       return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...goesTo.slice(0, most), ...fields(lines), mayCost && inPage.some((n) => n !== at && !HOLDS.test(n.role) && (mayBePrice(n) || (/button|link|cell/.test(n.role) && /\d{2}/.test(`${n.name} ${n.value ?? ''}`.replace(/\b\d{1,2}[:.]\d{2}\b|^\W*([12]\d|3[01])\W*$/g, ' '))))) ? 'There are numbers here, and FriedLiver cannot tell whether one is a price.' : 'No price is shown that FriedLiver can read.'], form: true, ...(unread || held.length > 12 || goesTo.length > most || [...lines, ...goesTo].some((l) => l.length > 158) ? { missing: 'all of what it would submit' } : {}) };
     }
     const missing = !priced ? 'how much it would spend' : o.truncated || details.length >= 400 || nodes.some((n) => HOLDS.test(n.role) && cutShort(n.value ?? '', WHOLE_TEXT)) ? 'all of what it would pay for' : undefined;
-    return { details, shows: fields(details), ...(missing ? { missing } : {}) };
+    // The page was read whole and shows no price: Full auto then asks the person instead of refusing (system.ts).
+    const noPrice = !priced && !unread && !!page && !saysHidden(inPage);
+    return { details, shows: fields(details), ...(missing ? { missing } : {}), ...(noPrice ? { noPrice: true as const } : {}) };
   }
   // Deleting in a list of files: which ones, or nobody knows what goes.
   if (isFileManager(app) && isDeletion(label)) {

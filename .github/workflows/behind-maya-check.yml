@@ -4,7 +4,7 @@ name: FriedLiver behind Maya, checked
 # as Maya starts it on real Windows, Mac and Linux desktops: what shows and what does not (behind-live.js).
 on:
   push:
-    branches: [feat/a-plus-ears]
+    branches: [feature]
     paths: ['companion-cross/test/only-maya/**', 'extensions/friedliver-agents/src/host/cardBeside.ts', '.github/workflows/behind-maya-check.yml']
 
 permissions:
