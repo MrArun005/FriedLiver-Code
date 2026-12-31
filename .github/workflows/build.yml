@@ -278,6 +278,9 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           npm ci
+          # The newest release's number, so this copy does not offer to go back to that release.
+          tag=$(git tag -l 'companion-v*' --sort=-v:refname | head -1)
+          [ -z "$tag" ] || npm version "${tag#companion-v}" --no-git-tag-version --allow-same-version
           node test/run.js
           node scripts/fetch-maya.js
           scripts/build-whisper.sh
