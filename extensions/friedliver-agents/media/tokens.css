@@ -264,7 +264,7 @@
   --zone-shell: var(--vscode-sideBar-background, #0b0b0b);
   --zone-prompt-bg: var(--input-bg);
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 9%, transparent);
-  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 24%, transparent);
+  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 14%, transparent);
   --zone-prompt-glow: 0 0 0 0 transparent;
   --zone-prompt-lift: 0 0 0 0 transparent;
   --zone-prompt-fade: 40px;
@@ -427,7 +427,7 @@ body.vscode-high-contrast-light {
   --ambient: transparent;
   --zone-prompt-bg: #ffffff;
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 12%, transparent);
-  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 24%, transparent);
+  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 14%, transparent);
   --zone-prompt-glow: 0 0 0 0 transparent;
   --zone-prompt-lift: 0 1px 2px #0000000d;
   --zone-you-bg: color-mix(in srgb, var(--sel-fg) 5%, var(--bg));
@@ -466,7 +466,7 @@ body.vscode-high-contrast-light {
   --primary-bg: var(--fg);
   --primary-fg: var(--bg);
   --zone-prompt-edge: var(--border);
-  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 24%, transparent);
+  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 14%, transparent);
   --zone-prompt-lift: none;
   --zone-prompt-glow: 0 0 0 0 transparent;
   --zone-you-edge: var(--border);

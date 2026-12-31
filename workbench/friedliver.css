@@ -71,6 +71,65 @@
 	box-shadow: inset var(--fl-line) 0 0 var(--fl-border);
 }
 
+/* ---- One card (patch 0260; the owner's design, 2026-12-31): what you work on stands in the frame with a line and round
+   corners on every side. The layout keeps the frame's 8px at the right and the bottom free. */
+
+.monaco-workbench.fl-inset:not(.hc-black):not(.hc-light) {
+	background-color: var(--vscode-sideBar-background);
+}
+
+.monaco-workbench.fl-inset:not(.hc-black):not(.hc-light) .part.titlebar {
+	width: calc(100% + var(--fl-sp-2));
+	border-bottom: 0 !important;
+}
+
+.monaco-workbench.fl-inset.noauxiliarybar:not(.hc-black):not(.hc-light) .part.editor,
+.monaco-workbench.fl-inset:not(.hc-black):not(.hc-light) .part.auxiliarybar {
+	border-top-right-radius: var(--fl-r-12);
+}
+
+.monaco-workbench.fl-inset.noauxiliarybar:not(.hc-black):not(.hc-light) .part.editor::after,
+.monaco-workbench.fl-inset:not(.hc-black):not(.hc-light) .part.auxiliarybar::after {
+	border-right-width: var(--fl-line);
+	border-top-right-radius: var(--fl-r-12);
+}
+
+.monaco-workbench.fl-inset-bottom.nopanel:not(.hc-black):not(.hc-light) .part.editor,
+.monaco-workbench.fl-inset-bottom:not(.hc-black):not(.hc-light) .part.panel.bottom {
+	border-bottom-left-radius: var(--fl-r-12);
+}
+
+.monaco-workbench.fl-inset-bottom.nopanel:not(.hc-black):not(.hc-light) .part.editor::after {
+	border-bottom-width: var(--fl-line);
+	border-bottom-left-radius: var(--fl-r-12);
+}
+
+.monaco-workbench.fl-inset-bottom:not(.hc-black):not(.hc-light) .part.panel.bottom {
+	overflow: hidden;
+	box-shadow: inset var(--fl-line) calc(-1 * var(--fl-line)) 0 var(--fl-border), inset 0 var(--fl-line) 0 var(--fl-border);
+}
+
+.monaco-workbench.fl-inset-bottom.nopanel.noauxiliarybar:not(.hc-black):not(.hc-light) .part.editor,
+.monaco-workbench.fl-inset-bottom.nopanel.noauxiliarybar:not(.hc-black):not(.hc-light) .part.editor::after,
+.monaco-workbench.fl-inset-bottom.noauxiliarybar:not(.hc-black):not(.hc-light) .part.panel.bottom,
+.monaco-workbench.fl-inset-bottom:not(.hc-black):not(.hc-light) .part.auxiliarybar,
+.monaco-workbench.fl-inset-bottom:not(.hc-black):not(.hc-light) .part.auxiliarybar::after {
+	border-bottom-right-radius: var(--fl-r-12);
+}
+
+.monaco-workbench.fl-inset-bottom:not(.hc-black):not(.hc-light) .part.auxiliarybar::after {
+	border-bottom-width: var(--fl-line);
+}
+
+/* The Agent view: the list of tasks and one page, and nothing of the editor's own frame. The title bar only moves the
+   window and holds its buttons and its menu: search is in the list. */
+.monaco-workbench.fl-agent-view:not(.hc-black):not(.hc-light) .part.sidebar > .title,
+.monaco-workbench.fl-agent-view:not(.hc-black):not(.hc-light) .part.titlebar > .titlebar-container > .titlebar-center > .window-title,
+.monaco-workbench.fl-agent-view:not(.hc-black):not(.hc-light) .part.titlebar > .titlebar-container > .titlebar-right > .action-toolbar-container,
+.monaco-workbench.fl-agent-view:not(.hc-black):not(.hc-light) .part.titlebar .fl-title-project {
+	display: none;
+}
+
 /* An empty editor is quiet: the few keys to start with, no picture. */
 .monaco-workbench:not(.hc-black):not(.hc-light) .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .letterpress {
 	display: none;
@@ -616,10 +675,11 @@
 	font-style: italic;
 }
 
-/* Editor tabs without Modern UI: a rounded top. */
+/* Editor tabs without Modern UI: pills in the row, the open one filled. */
 .monaco-workbench:not(.modern-ui):not(.hc-black):not(.hc-light) .part.editor > .content .editor-group-container > .title .tabs-container > .tab {
-	border-top-left-radius: var(--fl-r-ctl);
-	border-top-right-radius: var(--fl-r-ctl);
+	--editor-group-tab-height: var(--fl-h-md);
+	margin: var(--fl-sp-1) 0 0 var(--fl-sp-1);
+	border-radius: var(--fl-r-row);
 }
 
 /* ---- Breadcrumbs §6.5: 12px fg-2, the last segment fg, chevrons at 70% ------------------------ */

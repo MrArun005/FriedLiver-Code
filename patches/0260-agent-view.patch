@@ -1,0 +1,238 @@
+diff --git a/src/vs/sessions/browser/workbench.ts b/src/vs/sessions/browser/workbench.ts
+index 538acd34..3cb5834f 100644
+--- a/src/vs/sessions/browser/workbench.ts
++++ b/src/vs/sessions/browser/workbench.ts
+@@ -3088,6 +3088,9 @@ export abstract class Workbench extends Disposable implements IAgentWorkbenchLay
+ 		this._onDidChangeEditorMaximized.fire();
+ 	}
+ 
++	isAgentView(): boolean { return false; }
++	setAgentView(): void { }
++
+ 	toggleZenMode(): void {
+ 		// No-op: Zen mode not supported in this layout
+ 	}
+diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
+index 841710ee..e1878df2 100644
+--- a/src/vs/workbench/browser/layout.ts
++++ b/src/vs/workbench/browser/layout.ts
+@@ -3,7 +3,7 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { Disposable, DisposableMap, DisposableStore, IDisposable, toDisposable } from '../../base/common/lifecycle.js';
++import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../base/common/lifecycle.js';
+ import { Event, Emitter } from '../../base/common/event.js';
+ import { alert } from '../../base/browser/ui/aria/aria.js';
+ import { EventType, addDisposableListener, getClientArea, size, IDimension, isAncestorUsingFlowTo, computeScreenAwareSize, getActiveDocument, getWindows, getActiveWindow, isActiveDocument, getWindow, getWindowId, getActiveElement, Dimension } from '../../base/browser/dom.js';
+@@ -819,6 +819,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 				viewContainerToRestore = this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.Sidebar)?.id;
+ 			}
+ 
++			// FriedLiver: the Agent view opens on the list of chats, never first on the files.
++			if (this.storageService.getBoolean(Layout.AGENT_VIEW_KEY, StorageScope.WORKSPACE, true) && !this.isFloatingPanelsEnabled()) {
++				viewContainerToRestore = 'workbench.view.extension.friedliver-chats';
++			}
++
+ 			if (viewContainerToRestore) {
+ 				this.state.initialization.views.containerToRestore.sideBar = viewContainerToRestore;
+ 			} else {
+@@ -1199,6 +1204,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 		const zenModeWasActive = this.isZenModeActive();
+ 		const restoreZenMode = getZenModeConfiguration(this.configurationService).restore;
+ 
++		// FriedLiver: the Agent view as it was left; a new window opens in it.
++		if (this.storageService.getBoolean(Layout.AGENT_VIEW_KEY, StorageScope.WORKSPACE, true)) {
++			this.setAgentView(true);
++		}
++
+ 		if (zenModeWasActive) {
+ 			this.setZenModeActive(!restoreZenMode);
+ 			this.toggleZenMode(false, true);
+@@ -1627,6 +1637,84 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 		this._onDidChangeZenMode.fire(this.isZenModeActive());
+ 	}
+ 
++	//#region FriedLiver: the Agent view
++
++	private static readonly AGENT_VIEW_KEY = 'friedliver.agentView';
++	private agentView = false;
++	private agentViewWas: { panel: boolean; auxiliaryBar: boolean; sideBarWidth: number } | undefined;
++	private readonly agentViewTabs = this._register(new MutableDisposable());
++
++	isAgentView(): boolean {
++		return this.agentView;
++	}
++
++	/**
++	 * One quiet list and one page, as in the design: nothing of the editor's own frame. What was visible before comes back
++	 * when it ends; the settings are not touched. Kept for the workspace, so that a window opens as it was left.
++	 */
++	setAgentView(on: boolean): void {
++		if (this.isFloatingPanelsEnabled()) {
++			return; // Modern UI lays its own cards out
++		}
++		if (on === this.agentView) {
++			return;
++		}
++		this.agentView = on;
++		this.storageService.store(Layout.AGENT_VIEW_KEY, on, StorageScope.WORKSPACE, StorageTarget.MACHINE);
++		this.mainContainer.classList.toggle('fl-agent-view', on);
++		if (on) {
++			this.agentViewWas = {
++				panel: this.isVisible(Parts.PANEL_PART),
++				auxiliaryBar: this.isVisible(Parts.AUXILIARYBAR_PART),
++				sideBarWidth: this.workbenchGrid.getViewSize(this.sideBarPartView).width
++			};
++			this.setPanelHidden(true, true);
++			this.setAuxiliaryBarHidden(true, true);
++			this.setActivityBarHidden(true);
++			this.setStatusBarHidden(true);
++			this.setSideBarHidden(false);
++			this.workbenchGrid.resizeView(this.sideBarPartView, { width: 256, height: this.workbenchGrid.getViewSize(this.sideBarPartView).height });
++			const tabs = this.agentViewTabs.value = new DisposableStore();
++			// The files, search or another view opened in the side bar: that is the Code view.
++			tabs.add(this.paneCompositeService.onDidPaneCompositeOpen(e => {
++				if (e.viewContainerLocation === ViewContainerLocation.Sidebar && e.composite.getId() !== 'workbench.view.extension.friedliver-chats') {
++					this.setAgentView(false);
++				}
++			}));
++			// A page of FriedLiver's own needs no tabs; a file opened from it does, or there would be no way back.
++			const hideTabs = tabs.add(new MutableDisposable());
++			const updateTabs = () => {
++				const editor = this.editorGroupService.mainPart.activeGroup.activeEditor;
++				const page = !editor || (editor.typeId === 'workbench.editors.webviewInput' && editor.editorId?.includes('friedliver'));
++				if (page && !hideTabs.value) {
++					hideTabs.value = this.editorGroupService.mainPart.enforcePartOptions({ showTabs: EditorTabsMode.NONE, editorActionsLocation: EditorActionsLocation.HIDDEN });
++				} else if (!page) {
++					hideTabs.clear();
++				}
++			};
++			tabs.add(this.mainPartEditorService.onDidActiveEditorChange(updateTabs));
++			updateTabs();
++		} else {
++			const was = this.agentViewWas;
++			this.agentViewTabs.clear();
++			this.setActivityBarHidden(this.configurationService.getValue<ActivityBarPosition>(LayoutSettings.ACTIVITY_BAR_LOCATION) !== ActivityBarPosition.DEFAULT);
++			this.setStatusBarHidden(this.configurationService.getValue<boolean>('workbench.statusBar.visible') === false);
++			if (was?.panel) {
++				this.setPanelHidden(false, true);
++			}
++			if (was?.auxiliaryBar) {
++				this.setAuxiliaryBarHidden(false, true);
++			}
++			if (was && was.sideBarWidth > 0) {
++				this.workbenchGrid.resizeView(this.sideBarPartView, { width: was.sideBarWidth, height: this.workbenchGrid.getViewSize(this.sideBarPartView).height });
++			}
++			this.agentViewWas = undefined;
++		}
++		this.layout();
++	}
++
++	//#endregion
++
+ 	private setStatusBarHidden(hidden: boolean): void {
+ 		this.stateModel.setRuntimeValue(LayoutStateKeys.STATUSBAR_HIDDEN, hidden);
+ 
+@@ -1763,7 +1851,12 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 			size(this.mainContainer, this._mainContainerDimension.width, this._mainContainerDimension.height);
+ 
+ 			// Layout the grid widget
+-			this.workbenchGrid.layout(this._mainContainerDimension.width, this._mainContainerDimension.height);
++			// FriedLiver: the page stands 8px from the window's right and bottom edges, as one card (friedliver.css .fl-inset).
++			const inset = this.isFloatingPanelsEnabled() ? 0 : 8;
++			const below = this.isVisible(Parts.STATUSBAR_PART) ? 0 : inset;
++			this.mainContainer.classList.toggle('fl-inset', inset > 0);
++			this.mainContainer.classList.toggle('fl-inset-bottom', below > 0);
++			this.workbenchGrid.layout(this._mainContainerDimension.width - inset, this._mainContainerDimension.height - below);
+ 			this.initialized = true;
+ 
+ 			// Emit as event
+diff --git a/src/vs/workbench/browser/part.ts b/src/vs/workbench/browser/part.ts
+index 05922169..68de26c2 100644
+--- a/src/vs/workbench/browser/part.ts
++++ b/src/vs/workbench/browser/part.ts
+@@ -17,6 +17,8 @@ import { IDisposable, toDisposable } from '../../base/common/lifecycle.js';
+ 
+ export interface IPartOptions {
+ 	readonly hasTitle?: boolean;
++	/** FriedLiver: false leaves the title out in the Agent view. */
++	readonly agentViewTitle?: boolean;
+ 	readonly borderWidth?: () => number;
+ }
+ 
+@@ -233,7 +235,7 @@ class PartLayout {
+ 	layout(width: number, height: number): ILayoutContentResult {
+ 		// Title Size: Width (Fill), Height (Variable).
+ 		let titleSize: Dimension;
+-		if (this.options.hasTitle) {
++		if (this.options.hasTitle && !(this.layoutService.isAgentView() && this.options.agentViewTitle === false)) { // FriedLiver: the chat list needs no "Chats" above it
+ 			const titleHeight = this.layoutService.isFloatingPanelsEnabled() ? PartLayout.AREA_HEIGHT_MODERN_UI : PartLayout.TITLE_HEIGHT;
+ 			titleSize = new Dimension(width, Math.min(height, titleHeight));
+ 		} else {
+diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+index cd93a447..ad7c32f3 100644
+--- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
++++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+@@ -91,7 +91,7 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 	) {
+ 		super(
+ 			Parts.SIDEBAR_PART,
+-			{ hasTitle: true, trailingSeparator: false, borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
++			{ hasTitle: true, agentViewTitle: false, trailingSeparator: false, borderWidth: () => (this.getColor(SIDE_BAR_BORDER) || this.getColor(contrastBorder)) ? 1 : 0 },
+ 			SidebarPart.activeViewletSettingsKey,
+ 			ActiveViewletContext.bindTo(contextKeyService),
+ 			SidebarFocusContext.bindTo(contextKeyService),
+diff --git a/src/vs/workbench/browser/workbench.zenMode.contribution.ts b/src/vs/workbench/browser/workbench.zenMode.contribution.ts
+index 44f387fc..e8e0509f 100644
+--- a/src/vs/workbench/browser/workbench.zenMode.contribution.ts
++++ b/src/vs/workbench/browser/workbench.zenMode.contribution.ts
+@@ -13,6 +13,7 @@ import { ServicesAccessor } from '../../platform/instantiation/common/instantiat
+ import { KeybindingsRegistry, KeybindingWeight } from '../../platform/keybinding/common/keybindingsRegistry.js';
+ import { Registry } from '../../platform/registry/common/platform.js';
+ import { InEditorZenModeContext, IsAuxiliaryWindowFocusedContext } from '../common/contextkeys.js';
++import { CommandsRegistry } from '../../platform/commands/common/commands.js';
+ import { IWorkbenchLayoutService } from '../services/layout/browser/layoutService.js';
+ import { ZenHideEditorTabsAction, ZenShowMultipleEditorTabsAction, ZenShowSingleEditorTabAction } from './actions/layoutActions.js';
+ 
+@@ -140,3 +141,12 @@ KeybindingsRegistry.registerCommandAndKeybindingRule({
+ 	when: InEditorZenModeContext,
+ 	primary: KeyChord(KeyCode.Escape, KeyCode.Escape)
+ });
++
++// FriedLiver: the Agent view and the Code view, switched by its extension (friedliver.moveToCenter, friedliver.moveToSide).
++CommandsRegistry.registerCommand('_friedliver.agentView', (accessor, on: unknown) => {
++	const layoutService = accessor.get(IWorkbenchLayoutService);
++	if (typeof on === 'boolean') {
++		layoutService.setAgentView(on);
++	}
++	return layoutService.isAgentView();
++});
+diff --git a/src/vs/workbench/services/layout/browser/layoutService.ts b/src/vs/workbench/services/layout/browser/layoutService.ts
+index cb87551d..86603ea4 100644
+--- a/src/vs/workbench/services/layout/browser/layoutService.ts
++++ b/src/vs/workbench/services/layout/browser/layoutService.ts
+@@ -687,6 +687,10 @@ export interface IWorkbenchLayoutService extends ILayoutService {
+ 	 */
+ 	toggleZenMode(): void;
+ 
++	/** FriedLiver: the Agent view: the chat list and one page beside it, with no activity bar, tabs, panel or status bar. */
++	isAgentView(): boolean;
++	setAgentView(on: boolean): void;
++
+ 	/**
+ 	 * Returns whether the centered editor layout is active on the main editor part.
+ 	 */
+diff --git a/src/vs/workbench/test/browser/workbenchTestServices.ts b/src/vs/workbench/test/browser/workbenchTestServices.ts
+index 61e83b5c..1b243369 100644
+--- a/src/vs/workbench/test/browser/workbenchTestServices.ts
++++ b/src/vs/workbench/test/browser/workbenchTestServices.ts
+@@ -702,6 +702,8 @@ export class TestLayoutService implements IWorkbenchLayoutService {
+ 	removeClass(_clazz: string): void { }
+ 	getMaximumEditorDimensions(): IDimension { throw new Error('not implemented'); }
+ 	toggleZenMode(): void { }
++	isAgentView(): boolean { return false; }
++	setAgentView(): void { }
+ 	isMainEditorLayoutCentered(): boolean { return false; }
+ 	centerMainEditorLayout(_active: boolean): void { }
+ 	resizePart(_part: Parts, _sizeChangeWidth: number, _sizeChangeHeight: number): void { }

@@ -53,7 +53,9 @@ function press(key) {
 
 (async () => {
   fs.mkdirSync(USER_DATA, { recursive: true });
-  fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ setupDone: true, wakeWord: false, wakeMuted: false, accurateSpeech: true, hearing: 'fast', speakReplies: true, voice: 'maya', autoUpdate: false }));
+  // windowsEar: requests through Windows' helper, which hears nothing here. Heard with the app's own microphone (hears-file.js), that
+  // one would play the file from its beginning too, and take its first "Stop." for one said later.
+  fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ windowsEar: true, setupDone: true, wakeWord: false, wakeMuted: false, accurateSpeech: true, hearing: 'fast', speakReplies: true, voice: 'maya', autoUpdate: false }));
   fs.mkdirSync(LINK_DIR, { recursive: true });
   const address = WIN ? `\\\\.\\pipe\\friedliver-voice-${process.pid}-c0ffee` : path.join(LINK_DIR, `voice-${process.pid}.sock`);
   const seen = [];

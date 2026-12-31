@@ -86,12 +86,14 @@ function composerActive(): void {
   send({ type: 'composerActive' });
 }
 import { AskMenu, HandoffTargets, PipeTargets } from './connect';
+import type { SettingsSection } from '../shared/accounts';
 import { syncDecisionTarget, usageSamples, EditsBar, PermissionCard, QuestionCard, QueueList, WaitingCard, decisionKey, decisionKeyUp, decisionTarget } from './controls';
 import { Steps } from './steps';
 import { TextSize } from './textSize';
 import { chatImages } from '../shared/stepImages';
 import { RunningAgents, SubagentCard } from './subagents';
 import { AgentMap, AttachmentChip, ComposerPills, ModeButton, ModelMenu, ModesMenu, SlashMenu, currentMode, type ComposerMenu } from './composerMenus';
+import { SettingsNav } from './settingsNav';
 import { RefChip, RefList, refsOf, sameRef } from './refs';
 import { AgentMark, Banner, Button, Card, CardHead, ChipButton, IconButton, PlainButton, type IconName, MenuItem, MenuRow, Tab, Timestamp, Toast, ToastRegion } from './ui';
 import { MAX_TOASTS, TOAST_SECONDS, addToasts, isToastNotice, standingError, type NoticeItem } from '../shared/toasts';
@@ -122,10 +124,13 @@ function App() {
   const [focusTick, setFocusTick] = useState(0);
   const [viewer, setViewer] = useState<{ path: string; from: HTMLElement } | null>(null);
   const [found, setFound] = useState<{ chatId: string; query: string; files: string[] } | null>(null);
+  /** Settings is on screen: its sections stand here in place of the chats (the side bar's list only). */
+  const [settingsAt, setSettingsAt] = useState<SettingsSection>();
   const shown = useRef<string | undefined>(undefined);
   const resync = useRef(false);
   const { state, selected, setSelected } = useHost((m) => {
     if (m.type === 'snapshot') resync.current = true;
+    if (m.type === 'settingsNav') setSettingsAt(m.at);
     if (m.type === 'foundFiles') setFound({ chatId: m.chatId, query: m.query, files: m.files });
     if (m.type === 'attached') {
       const to = m.chatId ?? shown.current;
@@ -208,7 +213,7 @@ function App() {
     return (
       <LiveState.Provider value={state}>
         <aside className="chat-side chat-list-view" aria-label="Chats">
-          <AllChats state={state} active={chat?.id} onPick={(chatId) => send({ type: 'openChat', chatId })} />
+          {settingsAt ? <SettingsNav at={settingsAt} onBack={() => send({ type: 'closeSettings' })} onGo={(section) => send({ type: 'openAccounts', section })} /> : <AllChats state={state} active={chat?.id} onPick={(chatId) => send({ type: 'openChat', chatId })} />}
         </aside>
       </LiveState.Provider>
     );
@@ -545,6 +550,7 @@ function AllChats({ state, active, onPick, newAgent, tabs }: { state: AppState; 
       </div>
       <div className="pop-foot">
         <NavRow icon="mic" label="Maya" title="Maya: open her, hands-free, spending limit" onClick={() => send({ type: 'maya' })} />
+        <IconButton icon="code" label="Code view" muted title="Files and code, the agent beside them" onClick={() => send({ type: 'moveToSide' })} />
         <IconButton icon="sliders" label="Settings" muted title="Settings" onClick={() => send({ type: 'openAccounts' })} />
       </div>
     </div>

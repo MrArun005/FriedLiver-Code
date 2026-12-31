@@ -116,6 +116,15 @@ let controller: Controller | undefined;
 /** Claude Code's user-scope config, where its MCP servers for every project live. */
 const CLAUDE_CONFIG = () => path.join(os.homedir(), '.claude.json');
 
+/** The editor's own frame away, or back; which it is now, without `on` (patches/0260-agent-view.patch). Plain VS Code, as in the tests, has no such command. */
+async function agentView(on?: boolean): Promise<boolean | undefined> {
+  try {
+    return await vscode.commands.executeCommand<boolean>('_friedliver.agentView', on);
+  } catch {
+    return undefined; // not in this editor
+  }
+}
+
 export async function activate(context: vscode.ExtensionContext) {
   // Restricted Mode: only the views that say why nothing starts and offer to trust the folder (src/restricted.ts).
   if (!vscode.workspace.isTrusted) return activateRestricted(context);
@@ -825,6 +834,11 @@ export class Controller {
     // An empty window opens on the Welcome page (§6.15: the stock walkthrough can't show live agents).
     if (context.extensionMode !== vscode.ExtensionMode.Test && !vscode.workspace.workspaceFolders?.length && !vscode.window.visibleTextEditors.length && vscode.workspace.getConfiguration('friedliver.welcome').get<boolean>('onEmptyWindow', true))
       void hidden.then((h) => h || this.openWelcome());
+    // The Agent view opens on a page: the chat you were in, or New task.
+    else if (context.extensionMode !== vscode.ExtensionMode.Test)
+      void hidden.then(async (h) => {
+        if (!h && (await agentView()) && !vscode.window.tabGroups.all.some((g) => g.tabs.length)) await this.moveToCenter();
+      });
     command('friedliver.nextDecision', () => this.nextDecision());
     command('friedliver.openInbox', () => this.openInbox());
     command('friedliver.review.accept', (reviewId?: unknown) => {
@@ -1081,6 +1095,15 @@ export class Controller {
       };
     }
     this.addSurface(surface, title, view);
+    if (list) {
+      this.accountsPage.navigator = { visible: () => view.visible && surface.ready, show: (at) => surface.ready && post(surface, { type: 'settingsNav', at }) };
+      view.onDidChangeVisibility(() => {
+        this.accountsPage.syncNav();
+        // Its icon in the code view: the tasks, and the page beside them.
+        if (view.visible) void agentView().then((on) => (on === false ? this.moveToCenter() : undefined));
+      });
+      view.onDidDispose(() => (this.accountsPage.navigator = undefined));
+    }
     this.retitle();
     this.updateDecisions();
   }
@@ -1466,6 +1489,13 @@ export class Controller {
           if (ok) await this.core.removeWorktree(m.chatId);
           return;
         }
+        case 'closeSettings':
+          this.accountsPage.close();
+          if (!vscode.window.tabGroups.all.some((g) => g.tabs.length)) await this.moveToCenter();
+          return;
+        case 'moveToSide':
+          await this.moveToSide();
+          return;
         case 'moveToCenter':
           await this.moveToCenter();
           return;
@@ -1616,7 +1646,7 @@ export class Controller {
           this.accountsPage.show({ form: true });
           return;
         case 'openAccounts':
-          this.accountsPage.show(m.agent ? { agent: m.agent } : 'agents');
+          this.accountsPage.show(m.section ?? (m.agent ? { agent: m.agent } : 'agents'));
           return;
         case 'answerQuestion':
           this.core.answerQuestion(m.requestId, m.action, m.values);
@@ -1772,6 +1802,7 @@ export class Controller {
     if (id) this.chatTabs.open(id, column);
     else await vscode.commands.executeCommand('friedliver.welcome');
     await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
+    if (!column) await agentView(true);
   }
 
   /**
@@ -1790,6 +1821,7 @@ export class Controller {
 
   /** The code view: the files, the code, and the agent in its panel beside them. */
   async moveToSide(): Promise<void> {
+    await agentView(false);
     for (const p of this.chatTabs.all()) p.dispose();
     const start = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.input instanceof vscode.TabInputWebview && t.input.viewType.endsWith('friedliver.welcome'));
     if (start.length) await vscode.window.tabGroups.close(start);

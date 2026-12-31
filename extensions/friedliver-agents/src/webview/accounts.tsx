@@ -3,7 +3,7 @@
 // The page shows what the host sends and asks it to act; it never sees a key.
 import { createRoot } from 'react-dom/client';
 import { useEffect, useRef, useState } from 'react';
-import { SETTINGS_SECTIONS, SIGN_IN_TEXT, type AccountCard, type AccountsView, type CliLine, type CliWhat, type DefaultKey, type KeyView, type LineKey, type MethodView, type RulesView, type SettingsPlace, type SettingsSection, type VendorKey } from '../shared/accounts';
+import { SIGN_IN_TEXT, type AccountCard, type AccountsView, type CliLine, type CliWhat, type DefaultKey, type KeyView, type LineKey, type MethodView, type RulesView, type SettingsPlace, type VendorKey } from '../shared/accounts';
 import type { HistoryView } from '../shared/actionHistory';
 import { AGENT_EXAMPLE, AGENT_GLYPHS, EMPTY_DRAFT, idFromName, looksSecret, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors, type EnvRow } from '../shared/agentForm';
 import { age, setCustomAgents, type AgentKey } from '../shared/model';
@@ -12,13 +12,13 @@ import { APPROVAL_HINTS, type ApprovalLevel, type SessionOption } from '../share
 import { Icon, send, usePersisted } from './common';
 import { HistorySection } from './history';
 import { RulesSection } from './rules';
-import { COMPUTER, ComputerSection, GeneralSection, MayaSection, More, Pick, SetRow } from './settings';
+import { SettingsNav } from './settingsNav';
+import { ComputerSection, GeneralSection, MayaSection, More, Pick, SetRow } from './settings';
 import { Button, Field, IconButton, Input, MarkSvg, Segmented } from './ui';
 
 const KIND_TEXT: Record<MethodView['kind'], string> = { browser: 'In your browser', terminal: 'In a terminal', key: 'API key' };
-const SECTION_NAMES: Record<SettingsSection, string> = { agents: 'Agents', computer: `Your ${COMPUTER}`, maya: 'Maya', rules: 'Rules', history: 'History', general: 'General' };
 
-type HostMessage = { type: 'accounts'; view: AccountsView } | { type: 'rules'; view: RulesView } | { type: 'permissions'; rules: Remembered[] } | { type: 'history'; view: HistoryView };
+type HostMessage = { type: 'nav'; beside: boolean } | { type: 'accounts'; view: AccountsView } | { type: 'rules'; view: RulesView } | { type: 'permissions'; rules: Remembered[] } | { type: 'history'; view: HistoryView };
 
 function Page() {
   const [view, setView] = useState<AccountsView | null>(null);
@@ -29,6 +29,8 @@ function Page() {
   const [at, setAt] = usePersisted<SettingsPlace & { n: number }>('settings', { section: 'agents', n: 0 });
   /** The agent the form edits; undefined for a new one. */
   const [editing, setEditing] = useState<AgentDraft>();
+  /** The side bar shows the sections. */
+  const [beside, setBeside] = useState(false);
   const main = useRef<HTMLElement>(null);
   const go = (to: SettingsPlace) => {
     if (!to.form) setEditing(undefined);
@@ -41,7 +43,8 @@ function Page() {
         // Custom agents' names and marks.
         setCustomAgents(m.view.custom ?? []);
         setView(m.view);
-      } else if (m?.type === 'rules' && m.view) setRules(m.view);
+      } else if (m?.type === 'nav') setBeside(m.beside);
+      else if (m?.type === 'rules' && m.view) setRules(m.view);
       else if (m?.type === 'permissions' && m.rules) setGrants(m.rules);
       else if (m?.type === 'history' && m.view) setHistory(m.view);
     };
@@ -71,16 +74,7 @@ function Page() {
   const card = at.agent && view.cards.find((c) => c.agent === at.agent);
   return (
     <div className="set-page">
-      <nav className="set-nav fl-nav" aria-label="Settings">
-        <Button variant="quiet" size="lg" icon="back" onClick={() => send({ type: 'run', what: 'tasks' })}>
-          Back to tasks
-        </Button>
-        {SETTINGS_SECTIONS.map((id) => (
-          <Button key={id} variant="quiet" size="lg" data-section={id} aria-current={id === at.section ? 'page' : undefined} onClick={() => go({ section: id })}>
-            {SECTION_NAMES[id]}
-          </Button>
-        ))}
-      </nav>
+      {!beside && <SettingsNav at={at.section} onBack={() => send({ type: 'run', what: 'tasks' })} onGo={(section) => go({ section })} />}
       <main className="set-main" ref={main} data-section={at.section}>
         <div className="set-column">
           {at.section === 'agents' && at.form ? (

@@ -1,6 +1,6 @@
 // Messages between the webviews and the extension host. Webview content is
 // treated as untrusted: every message is checked here before it is acted on.
-import type { AgentRoster } from './accounts';
+import { isSettingsSection, type AgentRoster, type SettingsSection } from './accounts';
 import { isAgentKey, type Action, type AgentKey, type AppState, type CodeRef, type NoticeAction } from './model';
 import type { DictationUpdate } from './dictation';
 import type { DiscussLayout } from './discussView';
@@ -161,7 +161,11 @@ export type WebviewMessage =
   /** Agents & Accounts on its "Add an agent" form (the last item of every agent picker). */
   | { type: 'addAgent' }
   /** Agents & Accounts, on the agent's card when given. */
-  | { type: 'openAccounts'; agent?: AgentKey }
+  | { type: 'openAccounts'; agent?: AgentKey; section?: SettingsSection }
+  /** Settings put away, from its list in the side bar: back to the tasks. */
+  | { type: 'closeSettings' }
+  /** The files and the code, the agent beside them. */
+  | { type: 'moveToSide' }
   /** Continue a Claude Code session started outside FriedLiver in a new chat. */
   | { type: 'openClaudeSession'; sessionId: string }
   /** Follow that session's subagent for the Manager's detail sheet (subagentDetail updates); without ids, stop. */
@@ -175,6 +179,8 @@ export type HostMessage =
   /** Several actions in order; the host batches them when agents stream fast. */
   | { type: 'actions'; actions: Action[] }
   | { type: 'select'; chatId: string }
+  /** Settings is on screen, on this section: the side bar shows its sections in place of the chats; none, the chats. */
+  | { type: 'settingsNav'; at?: SettingsSection }
   | { type: 'attached'; images: Attachment[]; chatId?: string }
   /** `src` (a data: URI the host vetted) only when the image may be shown; else the webview shows its name. */
   | { type: 'imageSrc'; path: string; src?: string }
@@ -512,7 +518,12 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return { type: 'openRules' };
     case 'showLog':
       return { type: 'showLog' };
+    case 'closeSettings':
+      return { type: 'closeSettings' };
+    case 'moveToSide':
+      return { type: 'moveToSide' };
     case 'openAccounts':
+      if (m.section !== undefined) return isSettingsSection(m.section) ? { type: 'openAccounts', section: m.section } : null;
       if (m.agent === undefined) return { type: 'openAccounts' };
       return isAgentKey(m.agent) ? { type: 'openAccounts', agent: m.agent } : null;
     case 'star':

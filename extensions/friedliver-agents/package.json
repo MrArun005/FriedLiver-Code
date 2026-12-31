@@ -465,7 +465,7 @@
         {
           "command": "friedliver.commandCenter",
           "when": "view == friedliver.agents",
-          "group": "navigation@2"
+          "group": "1_more@0"
         },
         {
           "command": "friedliver.openTasks",
@@ -548,22 +548,22 @@
         },
         {
           "command": "friedliver.newChatFromTitle",
-          "group": "navigation@90"
+          "group": "0_friedliver@1"
         },
         {
           "command": "friedliver.openBrowser",
           "when": "activeEditor != 'workbench.editor.browser'",
-          "group": "navigation@91"
+          "group": "0_friedliver@2"
         },
         {
           "command": "friedliver.moveToSide",
           "when": "activeWebviewPanelId == 'friedliver.chatPanel' || activeWebviewPanelId == 'friedliver.welcome'",
-          "group": "navigation@92"
+          "group": "0_friedliver@3"
         },
         {
           "command": "friedliver.moveToCenter",
           "when": "activeEditor && activeWebviewPanelId != 'friedliver.chatPanel' && activeWebviewPanelId != 'friedliver.welcome'",
-          "group": "navigation@92"
+          "group": "0_friedliver@3"
         }
       ],
       "commandPalette": [

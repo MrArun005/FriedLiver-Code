@@ -415,7 +415,7 @@ export function AskBox({ value, onInput, onSubmit, placeholder, label, send = 'S
       />
       <div className="fl-ask__foot">
         {children}
-        <IconButton icon="up" variant="primary" size="lg" round className="fl-ask__send" label={send} disabled={rest.disabled || !value.trim()} onClick={onSubmit} />
+        <IconButton icon="up" variant="primary" size="lg" round className="fl-ask__send" label={send} disabled={rest.disabled} onClick={(e) => (value.trim() ? onSubmit() : e.currentTarget.closest('.fl-ask')?.querySelector('textarea')?.focus())} />
       </div>
     </div>
   );

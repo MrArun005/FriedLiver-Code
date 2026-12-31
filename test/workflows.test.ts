@@ -31,7 +31,7 @@ function runScripts(text: string): string[] {
 
 describe('GitHub workflows', () => {
   it('exist', () => {
-    expect(workflows.sort()).toEqual(['behind-maya-check.yml', 'build.yml', 'chores.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'demo.yml', 'index-bench.yml', 'live-model.yml', 'maya-demo.yml', 'release-check.yml', 'release.yml', 'speed-bench.yml', 'tinyasr-bench.yml', 'update-prs.yml', 'upstream.yml', 'voice-bench.yml', 'win-update.yml', 'workbench-shots.yml']);
+    expect(workflows.sort()).toEqual(['app-sweep.yml', 'behind-maya-check.yml', 'build.yml', 'chores.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'demo.yml', 'index-bench.yml', 'live-model.yml', 'maya-demo.yml', 'release-check.yml', 'release.yml', 'speed-bench.yml', 'tinyasr-bench.yml', 'update-prs.yml', 'upstream.yml', 'voice-bench.yml', 'win-update.yml', 'workbench-shots.yml']);
   });
 
   for (const file of workflows) {

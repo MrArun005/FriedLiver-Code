@@ -49,6 +49,8 @@ const TITLE = 'FriedLiver Settings';
 
 type HostToPage =
   | { type: 'accounts'; view: AccountsView }
+  /** The side bar shows the sections: the page keeps to its column. */
+  | { type: 'nav'; beside: boolean }
   | { type: 'agentSaved'; ok: true; id: string }
   | { type: 'agentSaved'; ok: false; errors: DraftErrors }
   | { type: 'agentTest'; result: AgentTestResult }
@@ -99,6 +101,8 @@ export class AccountsPage implements vscode.Disposable {
   private place?: SettingsPlace & { n: number };
   /** The section on screen, as the page said. */
   private shown?: SettingsSection;
+  /** The side bar's list, which shows this page's sections while the page is on screen (extension.ts). */
+  navigator?: { visible(): boolean; show(at?: SettingsSection): void };
   private timer?: ReturnType<typeof setInterval>;
   private readonly disposables: vscode.Disposable[] = [];
 
@@ -144,14 +148,27 @@ export class AccountsPage implements vscode.Disposable {
       }
       void this.handle(m).catch((err: unknown) => void vscode.window.showErrorMessage(plainText(messageOf(err))));
     });
+    panel.onDidChangeViewState(() => this.syncNav());
     panel.onDidDispose(() => {
       sub.dispose();
       if (this.panel !== panel) return;
       this.panel = undefined;
+      this.syncNav();
       clearInterval(this.timer);
       this.timer = undefined;
     });
     this.timer ??= setInterval(() => this.shown === 'history' && this.panel?.visible && void this.refreshShown(), HISTORY_MS);
+  }
+
+  /** The sections in the side bar while this page and that list both show; in the page itself otherwise. */
+  syncNav(): void {
+    const on = !!this.panel?.visible && !!this.navigator?.visible();
+    if (this.panel && this.ready) this.post({ type: 'nav', beside: on });
+    this.navigator?.show(on ? (this.shown ?? this.place?.section ?? 'agents') : undefined);
+  }
+
+  close(): void {
+    this.panel?.dispose();
   }
 
   /** Draws the page again: a record, a key, a default or a setting changed. */
@@ -421,10 +438,12 @@ export class AccountsPage implements vscode.Disposable {
       case 'ready':
         this.ready = true;
         this.shown = undefined;
+        this.syncNav();
         this.refresh();
         return;
       case 'section':
         this.shown = m.section;
+        this.syncNav();
         return this.refreshShown();
       case 'setPlain':
         return this.setPlain(m.key, m.value);

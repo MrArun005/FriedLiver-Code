@@ -80,5 +80,5 @@ it('the theme extension contributes both icon themes and makes them the defaults
   expect(manifest.contributes.productIconThemes).toEqual([{ id: 'friedliver-icons', label: 'FriedLiver Icons', path: './icons/friedliver-icons.json' }]);
   expect(manifest.contributes.iconThemes).toEqual([{ id: 'friedliver-files', label: 'FriedLiver Files', path: './icons/friedliver-files.json' }]);
   expect(manifest.contributes.configurationDefaults['workbench.productIconTheme']).toBe('friedliver-icons');
-  expect(manifest.contributes.configurationDefaults['workbench.iconTheme']).toBe('friedliver-files');
+  expect(manifest.contributes.configurationDefaults['workbench.iconTheme']).toBe(null) /* the owner's design: names only in the tree */;
 });

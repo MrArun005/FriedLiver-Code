@@ -206,6 +206,10 @@
   opacity: 0.4;
   cursor: default;
 }
+/* A box's round send with nothing written yet keeps its look (the owner's design). */
+.fl-btn--primary.fl-btn--round:disabled {
+  opacity: 1;
+}
 /* The trigger of an open menu keeps its pressed fill (a disclosure's aria-expanded doesn't). */
 .fl-btn[aria-haspopup][aria-expanded='true'] {
   background: var(--btn-bg-active);
@@ -3784,10 +3788,9 @@ button.send-btn[data-stop] {
 button.send-btn[data-stop]:hover:not(:disabled) {
   background: var(--pill-hover);
 }
+/* Nothing to send yet: it keeps its look (the owner's design), and only the cursor says it does nothing. */
 button.send-btn:disabled {
   opacity: 1;
-  background: var(--pill-bg);
-  color: var(--fg-2);
   box-shadow: none;
 }
 /* Narrow: labels go before anything overlaps (the controls keep their tooltips). */

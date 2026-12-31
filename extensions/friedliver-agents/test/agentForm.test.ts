@@ -140,11 +140,11 @@ describe('Add an agent and New chat from anywhere: contributions', () => {
     expect(cmd('friedliver.newChat').title).toBe('New Chat with…');
   });
 
-  it('puts New chat and Browser on every editor tab’s title bar, before Split Editor', () => {
+  it('puts New chat and Browser in every editor tab’s … menu: the tab row shows only what the file needs', () => {
     const items = contributes.menus['editor/title'].filter((m: { command: string }) => m.command === 'friedliver.newChatFromTitle' || m.command === 'friedliver.openBrowser');
     expect(items).toEqual([
-      { command: 'friedliver.newChatFromTitle', group: 'navigation@90' },
-      { command: 'friedliver.openBrowser', when: "activeEditor != 'workbench.editor.browser'", group: 'navigation@91' },
+      { command: 'friedliver.newChatFromTitle', group: '0_friedliver@1' },
+      { command: 'friedliver.openBrowser', when: "activeEditor != 'workbench.editor.browser'", group: '0_friedliver@2' },
     ]);
     expect(cmd('friedliver.newChatFromTitle')).toMatchObject({ title: 'New Chat', icon: '$(comment)' });
     expect(cmd('friedliver.openBrowser')).toMatchObject({ title: 'Open Browser', icon: '$(globe)' });

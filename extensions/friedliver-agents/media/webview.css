@@ -277,7 +277,6 @@ button.ref:hover:not(:disabled) {
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-1) 0;
   margin-top: var(--sp-half);
-  border-top: 1px solid var(--border);
   font-size: var(--t-small);
 }
 
@@ -3746,11 +3745,13 @@ body[data-view='list'] {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  margin: var(--sp-2) var(--sp-2) var(--sp-2) 0;
   padding: var(--sp-12) var(--sp-6);
-  border: var(--line) solid var(--border);
-  border-radius: var(--r-12);
-  background: var(--bg);
+}
+body[data-view='list'] .set-nav {
+  flex: 1;
+  flex-direction: column;
+  width: auto;
+  padding: var(--sp-2) 0;
 }
 .set-column {
   max-width: 640px;
@@ -3965,17 +3966,16 @@ body[data-view='list'] {
     overflow: auto hidden;
     padding: var(--sp-2);
   }
-  .set-nav > :first-child {
+  .set-page .set-nav > :first-child {
     margin: 0;
   }
   .set-main {
-    margin: 0 var(--sp-2) var(--sp-2);
     padding: var(--sp-6) var(--sp-4);
   }
 }
 
 body[data-surface='accounts'] {
-  background: var(--zone-shell);
+  background: var(--bg);
 }
 
 /* ---- The first-run setup (setup.tsx): one centred column, a step at a time; its rows are Settings' ---- */

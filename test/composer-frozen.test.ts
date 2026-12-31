@@ -28,7 +28,9 @@ const END = '/* ---- Banners above the composer';
 // light): its sizes and spaces moved to the new tokens, and focus is its edge alone, with no halo. DOM and controls unchanged.
 // 2026-12-31: owner-approved redesign ("the design is good do the changes"): one + for adding and commands, the agent's
 // name and the mode as plain words, the mic beside Send, quiet neutrals and one thin edge.
-const APPROVED = '0bb4f06ced88830211bef48b2b5f0d3a801196a0faa9287c70732833722e3247';
+// 2026-12-31: the same approved boards, now matched by the app ("the design is clean but the app you implemented on top of
+// it is really yuck"): the send is white with nothing written too, as every board draws it. DOM and controls unchanged.
+const APPROVED = '38cc41f1ab281fd47f4cc8db5e73d830f06d25030ddd32081ac616799caf5ef4';
 
 describe('approved composer', () => {
   it('keeps its styles', () => {
