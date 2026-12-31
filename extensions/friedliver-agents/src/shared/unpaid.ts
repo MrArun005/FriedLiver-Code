@@ -45,6 +45,8 @@ const LIBRARY = /\b(library|librar(y|ies)|title|author|audio ?(cd|book)s?|large 
 const LENDS_MONEY = /\b(interest|repay\w*|apr|lender|pawn\w*|principal|subscription|membership|licen[cs]e|domain|polic(y|ies)|insurance|plan|passport|permit)\b/i;
 const OF_LOANS = /\b(renew\w*|loans?|due|overdue)\b/gi;
 
+const DENIES = /\bno (payment|card|deposit|prepayment|booking fee|charge|fee)s? (is |are |will be )?(needed|required|taken|necessary)\b(?!.{0,12}\b(now|today|yet|until|upfront|up front|at (this|the))\b)|\bfree of charge\b/gi;
+
 /**
  * Whether a press is one of these four, told by all that its page holds: its texts, its buttons and what is chosen in it.
  * `window` read whole just now; undefined where nothing can be told, which is no.
@@ -64,7 +66,9 @@ export function plainlyUnpaid(name: string, window: readonly Seen[], at?: string
   const written = /^(text field|text area|entry|editor|stepper)$/;
   const says = rest.map((n) => (written.test(n.role) ? n.name : [n.name, n.value].filter(Boolean).join(' ')));
   // Read apart and together: words may stand in pieces.
-  const all = [...says, says.join(' ')].flatMap((t) => readings(t));
+  // "No payment needed" says that nothing is paid; "no payment needed today" does not.
+  const told = says.map((t) => t.replace(DENIES, ' '));
+  const all = [...told, told.join(' ')].flatMap((t) => readings(t));
   const some = (...res: { test(text: string): boolean }[]) => all.some((t) => res.some((r) => r.test(t)));
   // ("No more renewals" says that a loan ends, not that this press is the last one.)
   if (all.some((t) => PAYS_HERE.test(kind === 'renews' ? t.replace(/\b(no|any) (more|further) renewals?\b/gi, ' ') : t))) return undefined;
@@ -73,7 +77,7 @@ export function plainlyUnpaid(name: string, window: readonly Seen[], at?: string
   if (kind === 'renews') {
     const words = all.map((t) => t.replace(OF_LOANS, ' '));
     const none = !words.some((t) => [MONEY_SIGN, MONEY_LIKE, FEES, LENDS_MONEY, OTHER_LANGUAGES.money].some((r) => r.test(t)));
-    return none && new Set(says.join(' ').toLowerCase().match(LIBRARY)).size > 1 ? kind : undefined;
+    return none && (new Set(says.join(' ').toLowerCase().match(LIBRARY)).size > 1 || (/\blibrary\b/i.test(says.join(' ')) && /\bloans?\b/i.test(says.join(' ')))) ? kind : undefined;
   }
   if (some(MONEY_SIGN, MONEY_LIKE, FEES, COSTS_MONEY) || !some(FOR_FREE)) return undefined;
   return some(OTHER_LANGUAGES.money) ? undefined : kind;

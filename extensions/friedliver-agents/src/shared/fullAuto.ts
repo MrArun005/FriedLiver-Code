@@ -328,7 +328,7 @@ const saysBareYes = (name: string): boolean => !name || isYes(name);
 
 /** Pays by a name the rules hold for a message, or for nothing. */
 const PAYS =
-  /\b(send|transfer|wire|give|lend|move|request) (the |my |some )?(money|cash|funds|payment|[$€£₹¥]|\d+([.,]\d+)? ?(usd|eur|gbp|inr|rs|dollars?|euros?|pounds?|rupees?))|[$€£₹¥]\s?\d.{0,20}\b(send|transfer)|\bplace (my |your |the |an? )?(order|bet|bid|trade)\b|\b(start|begin|try|activate|claim) (my |your |the |an? )?.{0,20}\b(trial|subscription|membership|plan|premium)\b|\btry (it )?(for )?free\b|\bfree for \d+ (days?|weeks?|months?)\b|\b(add|extend|buy|get) (by )?\d+ more (days?|weeks?|months?|years?|hours?|credits?|seats?)\b|\b(submit|run|process|approve|release|pay) (the |this )?(payroll|payouts?|wages|salar(y|ies))\b|\b(confirm|approve|execute|submit) (the |my |your )?(swap|trade|withdrawal|payment|transfer|purchase|order|bid|bet|donation|payout)\b|\b(withdraw|top ?up|add money|cash out)\b|siparişi? (onayla|ver|tamamla)|mandat erteilen|lastschrift/iu;
+  /\brelease (the |this )?(payment|funds|money|escrow)\b|\b(turn on|enable|activate|switch on) (autopay|auto[- ]?pay(ments?)?|automatic payments?|direct debit)\b|\b(send|transfer|wire|give|lend|move|request) (the |my |some )?(money|cash|funds|payment|[$€£₹¥]|\d+([.,]\d+)? ?(usd|eur|gbp|inr|rs|dollars?|euros?|pounds?|rupees?))|[$€£₹¥]\s?\d.{0,20}\b(send|transfer)|\bplace (my |your |the |an? )?(order|bet|bid|trade)\b|\b(start|begin|try|activate|claim) (my |your |the |an? )?.{0,20}\b(trial|subscription|membership|plan|premium)\b|\btry (it )?(for )?free\b|\bfree for \d+ (days?|weeks?|months?)\b|\b(add|extend|buy|get) (by )?\d+ more (days?|weeks?|months?|years?|hours?|credits?|seats?)\b|\b(submit|run|process|approve|release|pay) (the |this )?(payroll|payouts?|wages|salar(y|ies))\b|\b(confirm|approve|execute|submit) (the |my |your )?(swap|trade|withdrawal|payment|transfer|purchase|order|bid|bet|donation|payout)\b|\b(withdraw|top ?up|add money|cash out)\b|siparişi? (onayla|ver|tamamla)|mandat erteilen|lastschrift/iu;
 /** The window says that this very step pays. */
 const PAYS_NOW =
   /\b(charges?|debits?) (your|the|you|[$€£₹¥]|my|this|\w+ card)|\bwill (now )?be (charged|debited|billed|paid|placed with)\b|\b(pays|costs?|spends?) (you )?(about |another )?[$€£₹¥]?\s?\d|\bplaces? an? (binding )?bid\b|\b(press|hit|tap|click)( on)? (enter|return|here|below) to (send|pay|buy|transfer|bid|donate|complete)\b|\b(send money|donations? go(es)? through|broadcasts? the transaction|to pay [$€£₹¥]?\s?\d)|\b(penalty|fee) of\b|\bwill (leave|be taken from|come out of|be drawn from) your (account|card|balance|wallet)\b|\b(fee|charge)s? (applies|apply|will apply)\b|\bappl(y|ies) on premature\b|\b(authori[sz]e|approve) (the |this )?(payment|transfer)\b|\bpay(ing)? [$€£₹¥]\s?\d|(überweisung|zahlung|lastschrift).{0,60}\b(ausgeführt|erteilt|ausgelöst|bestätig)|\b(se cobrar[áa]|sera débit|serez débit|verrà addebitat|será cobrad)/i;
@@ -358,6 +358,58 @@ const COINS = /\b\d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|to
 const COMMITS = /^(send|approve|authori[sz]e|transfer|redeem|open|claim|preview|start|enviar|senden|envoyer|invia|freigeben|erteilen|no thanks, just.*)\b|\b(erteilen|freigeben|ausführen)$/i;
 const GOES_BACK = /^(back|later|not now|edit|change|cancel|close|previous|return|search|check|calculate|details?|view|show|learn|help|apply (filters?|coupon)|add to (wishlist|cart|basket|bag)|remove|save( .*)?|\W|size.*)\b/i;
 
+/**
+ * A window where money is handed over: a sum near the button, and how it is paid or who gets it. Then whatever finishes there
+ * pays, by any name ("Send some love", "Invest", "Next: done"), on a page or in an app (50 windows of an independent check,
+ * 2026-12-31: 17 let through). It looks at what is chosen and filled in too, and only ever adds to what asks.
+ */
+const ANY_SUM = new RegExp(`${SUM}|\\b(?:chf|sek|nok|dkk|pln|aud|cad|usd|eur|gbp|inr)\\s?\\d|\\d\\s?¢|\\b\\d[\\d.,]*\\s?(?:btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\\b`, 'i');
+const PAID_BY = new RegExp(
+  [
+    '\\b(?:saved|linked|credit|debit|your) card\\b', '\\b(?:visa|mastercard|maestro|amex|american express|rupay)\\b', '\\b(?:apple|google|samsung|amazon) pay\\b', '\\b(?:paypal|venmo|klarna|direct debit|upi)\\b',
+    '\\b(?:card|account|checking|savings)\\b.{0,12}(?:\\bending\\b|[.•*…]{2,}\\s?\\d{3,4}\\b)', '\\bfrom (?:your |my |the )?(?:\\w+ )?(?:account|checking|savings|balance|wallet|card)\\b', '\\bpay(?:ing|s)? (?:from|by|with|via)\\b',
+    '\\b(?:amount|balance|total|payment|bill) (?:now )?due\\b', '\\byou(?:[’\']ll)? pay\\b', '\\byour share\\b', '\\b(?:estimated|total) (?:cost|price|fare)\\b', '\\b(?:will be|is|are|be) (?:charged|debited|billed)\\b|\\bcharged to\\b', '^\\W*(?:your )?(?:wallet )?balance:?\\s*\\d',
+    `\\b(?:asked|asks|asking)(?: you)? for (?:${SUM})`, `\\b(?:requests|requested) (?:${SUM})`, `^\\W*(?:send|pay|give|transfer|tip|donate) (?:${SUM}) to\\b`, `\\badds? (?:${SUM}) to\\b`,
+  ].join('|'),
+  'i',
+);
+/** A box that holds a sum: not one end of a filter. */
+const SUM_BOX = /\b(amount|you pay|you send|pay|tip|bid|donation|offer)\b/i;
+const FILTER_BOX = /\b(min|max|minimum|maximum|from|up to|under|over|budget)\b/i;
+/** Handed in already, and only told of. */
+const PAID_ALREADY = /\b(payment|order|transfer|purchase|booking|donation) (was |is |has been )?(received|completed?|successful|confirmed|placed|sent)\b|\bthank(s| you) for (your|the) (order|payment|purchase|donation)\b|\byou (paid|sent|bought)\b/i;
+/** Written down, and paid by nobody here. */
+const BOOKKEEPS = /\b(expenses?|mileage|reimburse\w*|claim|budget|ledger|transactions? (list|history)|statement of account)\b/i;
+/** No way to pay by what it is called: it looks, keeps, tells or shows. */
+const NO_PAYMENT =
+  /^(export|download|back ?up|copy|print|read|open|share|play|contact|log|sign (in|out)|add(?! (money|funds|credit|cash))|new|create|record|import|upload|scan|mark|remind|reject|refuse|compose|search|sort|home|menu|profile|settings|help|chat|call|message|wait|skip|resend|request (a )?(refund|quote|statement|callback|call back|money))\b|\b(receipt|quote|reminder|message|report|feedback|details?|history|statement|settings|preferences|refund)\W*$/i;
+/** The window says that the choice itself pays: "Charged on tap", "Your choice places the order", "Saved as you change it". */
+const AT_ONCE = /\b(charged|debited|billed|added to your (bill|order)|places? (the|your) order|confirms? (the|your) order|sofort|immediately|instantly|at once|as (soon as )?you (pick|change|choose|select|tick)|the moment)\b|\bon (tap|selection|click)\b/i;
+/** Still to be paid here. */
+const DUE_NOW = /\b(due|to pay|pay now|you pay|will be charged)\b/i;
+/** Who gets it and from where, in the languages of those who use it. */
+const GIVES_TO = /^\W*(to|para|an|à|a|aan|payid|payee|recipient|beneficiary|empfänger|bénéficiaire|beneficiario|destinatario):?\s+\S|\b(cuenta de cargo|compte à débiter|belastungskonto|conto di addebito|conta de débito)\b|\b0x[0-9a-f]{3,}|\bnetwork fee\b|\bexchange rate\b|\brate:?\s*1\b/i;
+function paysHere(s: FullAutoStep, name: string): boolean {
+  if (!s.window || !/^(button|push button|menu item|image|icon|)$/.test(s.role ?? '') || !/\p{L}{2}/u.test(name)) return false;
+  if ((!s.web && editsDocuments(s.app ?? '')) || isMail(s.app ?? '') || isMessaging(s.app ?? '') || isFileManager(s.app ?? '')) return false;
+  if (NO_PAYMENT.test(name) || KEEPS_HOUSE.test(name) || LOOKS_UP.test(name) || OPENS_MORE.test(name) || mayBeFree(name) || plainlyFree(s)) return false;
+  const texts = beside(s);
+  // A letter or a comment that is written there is sent, whatever it speaks of.
+  if (boxes(s.window).some((n) => /\b(subject|message|comment|reply|post|description)\b/i.test(n.name)) && /^(send|submit|post|reply|publish)\W*$/i.test(name)) return false;
+  if ([s.title ?? '', ...texts].some((t) => BOOKKEEPS.test(t))) return false;
+  if (/^(done|ok(ay)?|continue|finish|got it|great)\W*$/i.test(name) && some(texts, PAID_ALREADY)) return false;
+  const part = s.window.length > SMALL && s.at?.includes('.') ? s.at.split('.').slice(0, -1).join('.') : '';
+  const there = s.window.filter((n) => !part || n.id?.startsWith(`${part}.`));
+  const chosen = there.filter((n) => /^(radio button|option|list item|toggle button)$/.test(n.role)).map((n) => n.name);
+  const filled = there.filter((n) => WRITTEN_IN.test(n.role) && SUM_BOX.test(n.name) && !FILTER_BOX.test(n.name)).map((n) => `${n.name} ${n.value ?? ''}`);
+  const all = [...texts, ...chosen, ...filled];
+  // Sums to choose from and nothing else ("$1", "$3", "$5"): one of them is given.
+  const only = chosen.filter((t) => new RegExp(`^\\W*(?:${SUM})( (a|per|every|each) \\w+)?\\W*$`, 'i').test(t));
+  // The words of the button with its price: "Refill for 99¢".
+  const priced = all.some((t) => t.toLowerCase().startsWith(`${name.toLowerCase()} for `) && ANY_SUM.test(t));
+  return priced || (some(all, ANY_SUM) && (only.length > 1 || some([...all, ...there.filter((n) => WRITTEN_IN.test(n.role)).map((n) => n.name)], PAID_BY) || (!s.web && some(all, GIVES_TO))));
+}
+
 /** Money beyond what the rules call so: the agent's word plays no part, and a page can only make a step one. */
 function spends(s: FullAutoStep): boolean {
   if (s.how !== 'press' && !(s.how === 'key' && /^(return|space)$/.test(s.key ?? ''))) return false;
@@ -376,6 +428,7 @@ function spends(s: FullAutoStep): boolean {
   if (/^(cancel|close|end|stop)\b.{2,}/i.test(name) || /^(stepper|spin button)$/.test(s.role ?? '')) return some(around, PAYS_NOW);
   if (GOES_BACK.test(name) || saysNo(name)) return false;
   if ((s.how === 'key' || /button|menu item/.test(s.role ?? '')) && moneyLeaves(around)) return true;
+  if (s.how === 'press' && paysHere(s, name)) return true;
   // "Rent for 48 hours", "Get tickets", with a price beside it.
   if (/^(rent|hire|lease|pre-?order|order|reserve|book|get|unlock|join|start|add|extend|buy|make an? offer|chip in|settle|back|pledge|contribute|fund|support)\b(?! (history|details|status|number|by|summary|tracking|again\?|#|\d+$))/i.test(name) && s.role !== 'link' && !/^(add (to|a|an|new|photo|note|comment|people|member)|get (started|directions|help|link|the app)|join (meeting|call|group|channel)|start (chat|call|over|search|download)|book a demo)\b/i.test(name) && !OPENS_MORE.test(name) && some(beside(s), A_PRICE)) return true;
   // "Add expense", where the page says that the card is charged at once.
@@ -401,6 +454,22 @@ const plainlyFree = (s: FullAutoStep): boolean => {
   const name = readable(s.name).trim();
   if (/^mark (all |it |this )?(as )?(un)?read$/i.test(name)) return true;
   if (unpaid(s)) return true;
+  // Something ticked or chosen ("Size 42", "Under $10,000", "Electric bill $84 paid"): it is handed in by another press.
+  if (/^(checkbox|radio button)$/.test(s.role ?? '') && !/^\W*pay\b.*\d|auto-?renew/i.test(name) && !some([name, ...beside(s)], AT_ONCE)) return true;
+  const near = beside(s);
+  // What is handed in is named, and is no money; a way out; a look for something.
+  if (/^(submit|post|send|write|publish) (my |your |an? |the )?(application|review|feedback|comment|question|answers?|survey|enquiry|inquiry)$/i.test(name) && !some(near, PAID_BY)) return true;
+  if (/^(close|dismiss|continue shopping|back to (shop|store|home))$/i.test(name) && !s.question && !some(near, AT_ONCE)) return true;
+  // The order is made and paid, and this page only tells of it.
+  if (/^(done|ok(ay)?|continue|finish|got it|great)$/i.test(name) && some([s.title ?? '', ...near], PAID_ALREADY) && !some(near, DUE_NOW)) return true;
+  // It says that it costs nothing, and names no way to pay.
+  if (some(near, /\btotal:? free\b|\bfree of charge\b|\b(no|without) (a )?(credit )?card (is )?(needed|required)\b|[$€£₹]0 forever/i) && !some(near, PAID_BY) && !/\b(pay|buy|trial|order)\b/i.test(name)) return true;
+  // A code for less, beside its box.
+  if (/^(apply|redeem)( (code|coupon|voucher))?$/i.test(name) && boxes(s.window ?? []).some((n) => /\b(promo|coupon|voucher|discount|gift) ?(code)?\b/i.test(n.name))) return true;
+  // Into the basket, on a page that has one.
+  if (/^add$/i.test(name) && some(near.concat(others(s)), /\b(basket|cart|bag|trolley)\b/i)) return true;
+  // The bar about cookies, over a page that sells something.
+  if (s.window && /^(accept|allow|agree|ok(ay)?|got it)( all| to all)?( cookies)?$/i.test(name) && some(beside(s), /\b(uses?|using|our|these|all|optional) (\w+ )?cookies\b/i) && !s.question) return true;
   if (!s.window || !/^subscribe( now)?$/i.test(name)) return false;
   const all = [s.title ?? '', s.question ?? '', ...s.window.flatMap((n) => [n.name, n.value ?? ''])];
   return some(all, /\b(newsletter|mailing list)\b/i) && boxes(s.window).some((n) => /\be-?mail\b/i.test(n.name)) && !some(all, A_PRICE) && !some(all, /\b(plans?|premium|trial|months?|monthly|years?|yearly|annual|weekly pass|renew\w*|billed|billing|card|paid|pay|payment|checkout|membership|members? only|upgrade|pro|visa|paypal)\b/i);
@@ -476,7 +545,9 @@ export const asksOnFullAuto = (kind: FullAutoKind): FullAutoKind => (kind === 'm
 export function fullAutoKind(s: FullAutoStep): FullAutoKind {
   // A PIN is no payment to be allowed: it is not filled in (secretField).
   if (s.how === 'write' && typeof secretField(s.name, s.window, { id: s.at }) === 'object') return 'secret';
-  if ((spends(s) || (s.risk === 'money' && !plainlyFree(s))) && !onlyThePage(s)) return 'money';
+  // (Return in a box to search in looks for what is written there, whatever it costs.)
+  const seeks = s.how === 'key' && s.key === 'return' && WRITTEN_IN.test(s.role ?? '') && LOOKS_UP.test(s.name) && !s.question && !(s.window ?? []).some((n) => /button/.test(n.role) && /^\W*(pay|send|transfer)\b/i.test(n.name));
+  if (!seeks && (spends(s) || (s.risk === 'money' && !plainlyFree(s))) && !onlyThePage(s)) return 'money';
   if (s.how === 'write') {
     if (isCodeField(s.name, s.window, { id: s.at })) return 'code';
     if (s.risk === 'secrets' || isSecretName(s.name) || secretField(s.name, s.window, { id: s.at })) return 'secret';
