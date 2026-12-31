@@ -310,8 +310,9 @@ FriedLiver's own words for each step, never what was typed (`host/journal.ts`). 
 disk before it is begun, or it is not begun. The file is emptied when the request is over. FriedLiver closed by you takes
 its link file away; ended in any other way it leaves it. Then Maya starts it again, at most 3 times in 10 minutes, and it
 says what was done, and first of all what may have gone through. **Nothing is done again by itself.** Where such a step was
-under way, the next one in the same app or on the same site that cannot be taken back asks on a card in every mode, Full auto too,
-until you answered one: "This may already be done: at 14:03, …. Look there first."
+under way, the next one in the same app or on the same site that cannot be taken back asks on a card until you answered one: "This may already be done: at 14:03, …. Look there first."
+On Full auto there is no card more: that step is refused once with the same words, so the agent looks before it does it
+again. A payment asks as always, and its card says so too.
 
 A window of its own is neither opened again nor remembered in a run Maya started, so a card's does not come back empty.
 
