@@ -5235,7 +5235,7 @@ export class SystemControl {
         if (call.action === 'set_value' && isSecretName(label) && !code) throw new Error(PASSWORD_FIELD);
         // A PIN, a passcode or a card's own code is a password under any longer name ("mPIN to approve payment"), in every mode.
         if (call.action === 'set_value' && this.neverFilled(app.pid, label)) throw new Error(PIN_REFUSED);
-        this.noteControl(call.app, call.id, role, label, this.onlyText(app.pid) === call.id);
+        this.noteControl(call.app, call.id, role, label, this.onlyText(app.pid) === call.id, this.oneOf(app.pid, role, label));
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         // The window changed after the agent's last read (an earlier step did something): an id from that read must
         // still name the same control, or nothing is done until the window is read again.
@@ -6324,24 +6324,28 @@ export class SystemControl {
   }
 
   /** What each id a step used was at the time, the latest last (shared/savedJobs.ts keeps controls by what they are). */
-  private readonly controls: { at: number; app: string; id: string; role: string; name: string; only?: true }[] = [];
+  private readonly controls: { at: number; app: string; id: string; role: string; name: string; only?: true; one?: true }[] = [];
 
+  /** Whether the window last read has one control of that role and name, where it was read whole. */
+  private oneOf(pid: number, role: string, name: string): boolean {
+    return !!name && !this.cut.has(pid) && [...(this.known.get(pid)?.values() ?? [])].filter((n) => plain(n.role ?? 'control', 40) === role && plain(n.name ?? '', 120) === name).length === 1;
+  }
   /** The one place to write a text in of the window last read, where it was read whole and has no other. */
   private onlyText(pid: number): string | undefined {
     if (this.cut.has(pid)) return undefined;
     const texts = [...(this.known.get(pid) ?? [])].filter(([, n]) => /^(text area|document)$/.test(plain(n.role ?? '', 40)));
     return texts.length === 1 ? texts[0][0] : undefined;
   }
-  private noteControl(app: string, id: string, role: string, name: string, only = false): void {
-    this.controls.push({ at: Date.now(), app, id, role, name, ...(only ? { only: true } : {}) });
+  private noteControl(app: string, id: string, role: string, name: string, only = false, one = false): void {
+    this.controls.push({ at: Date.now(), app, id, role, name, ...(only ? { only: true } : {}), ...(one ? { one: true } : {}) });
     if (this.controls.length > 400) this.controls.splice(0, 100);
   }
 
   /** What `id` was in `app` in the steps since `since`; undefined when it was two different things, or not used. */
-  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string; only?: true } | undefined {
+  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string; only?: true; one?: true } | undefined {
     const seen = this.controls.filter((c) => c.at >= since && c.app === app && c.id === id);
     const last = seen.at(-1);
-    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name, ...(seen.every((c) => c.only) ? { only: true as const } : {}) } : undefined;
+    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name, ...(seen.every((c) => c.only) ? { only: true as const } : {}), ...(seen.every((c) => c.one) ? { one: true as const } : {}) } : undefined;
   }
 
   /** Whether an app of that name is running (the window list, at most 2 s old). */

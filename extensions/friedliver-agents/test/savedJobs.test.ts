@@ -49,6 +49,14 @@ describe('saved jobs', () => {
     expect(findControl({ id: '0.1', role: 'button', name: '' }, new Map([['0.3', { role: 'button', name: '' }]]))).toBeUndefined();
   });
 
+  it('where a second one of its name has come since, its old place does not say which was meant', () => {
+    const two = new Map([['0.2', { role: 'button', name: 'Save' }], ['0.3', { role: 'button', name: 'Save' }]]);
+    expect(findControl({ ...save, one: true }, two)).toBeUndefined();
+    expect(findControl({ ...save, one: true }, new Map([['0.2', { role: 'button', name: 'Save' }]]))).toBe('0.2');
+    // There were two when it was taught: the place is what told them apart.
+    expect(findControl(save, two)).toBe('0.2');
+  });
+
   it('finds the only place to write in again, though it has no name and stands in another tab', () => {
     const area = { id: '0.0.4.0.0.0', role: 'text area', name: '', only: true as const };
     const there = (id: string, more: object = {}) => [id, { role: 'text area', name: '', ...more }] as [string, { role: string; name: string; only?: true }];

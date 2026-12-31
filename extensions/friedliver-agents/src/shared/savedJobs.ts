@@ -14,6 +14,8 @@ export interface JobControl {
   name: string;
   /** It was the window's only place to write a text in: found again as that, though it has no name and its id moved (another tab). */
   only?: true;
+  /** It was the only one of its role and name: where there are two now, its place does not say which was meant. */
+  one?: true;
 }
 export type JobStep =
   | { do: 'call'; call: SystemCall }
@@ -171,10 +173,14 @@ export function reusesWindow(steps: readonly JobStep[]): boolean {
   return app !== undefined && rest.length > 0 && rest.every((s) => (s.do === 'press' || s.do === 'select' || s.do === 'focus' || s.do === 'wait') && s.app === app);
 }
 
-/** Where the control is now: the same place when it still is that control, else the only one of that role and name. */
+/**
+ * Where the control is now: the same place when it still is that control, else the only one of that role and name. Not the
+ * same place where another of that name has come since: a new "Add" put in front of the old one stands there.
+ */
 export function findControl(at: JobControl, now: ReadonlyMap<string, { role: string; name: string; only?: true }>): string | undefined {
   const same = (n: { role: string; name: string } | undefined) => !!n && n.role === at.role && n.name === at.name;
-  if (same(now.get(at.id))) return at.id;
+  const twin = !!at.one && !!at.name && [...now.values()].filter(same).length > 1;
+  if (same(now.get(at.id)) && !twin) return at.id;
   if (!at.name) return at.only ? [...now].find(([, n]) => n.only && n.role === at.role && !n.name)?.[0] : undefined;
   const hits = [...now].filter(([, n]) => same(n));
   return hits.length === 1 ? hits[0][0] : undefined;
