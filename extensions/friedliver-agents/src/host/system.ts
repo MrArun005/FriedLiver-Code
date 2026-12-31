@@ -7678,7 +7678,25 @@ export class SystemControl {
     if (this.uiHost) this.uiOps.set(e, { op: 'running', data: {} });
     const r = await this.checked(e, signal);
     const list = (JSON.parse(r.stdout || '[]') as { id: number; name: string; title: string }[]).slice(0, 500);
+    for (const x of list) this.meet(x.id, x.name);
     return { apps: list.map((x) => ({ name: x.name, pid: x.id })), windows: list.map((x) => ({ id: x.id, app: x.name, pid: x.id, title: x.title ?? '' })) };
+  }
+
+  /** Windows: the program last seen under each process number. */
+  private readonly metAs = new Map<number, string>();
+
+  /**
+   * Windows gives a closed program's number to the next one that starts (CI: Settings got Notepad's, and a read of
+   * Settings answered that Notepad's window was gone). What was kept of the old one, its window, what was typed or
+   * started there, says nothing of the new one, and is forgotten.
+   */
+  private meet(pid: number, name: string): void {
+    const was = this.metAs.get(pid);
+    this.metAs.set(pid, name);
+    if (was === undefined || was === name) return;
+    for (const kept of [this.treeless, this.sitesBehind, this.webPids, this.barren, this.fronts, this.observed, this.seen, this.drewLast, this.stale, this.known, this.cut, this.written, this.correspondents, this.linesLost, this.startedHere, this.windowsOf, this.docs, this.saves, this.windowStates, this.selectedAll, this.ownDocs, this.typedInto, this.onlyInWindow]) kept.delete(pid);
+    for (const key of [...this.lines.keys()]) if (key.startsWith(`${pid} `)) this.lines.delete(key);
+    this.identities.clear();
   }
 
   /** The running apps and on-screen windows from friedliver-screen (`apps`), or undefined when it cannot say. */

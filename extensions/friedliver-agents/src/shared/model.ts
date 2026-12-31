@@ -559,7 +559,7 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'update':
       if (action.update.sessionUpdate === 'session_info_update') {
         const title = action.update.title?.trim();
-        return title ? reduce(state, { t: 'title', chatId: action.chatId, title: titleFrom(title), auto: 'topic' }) : state;
+        return title && !isMachineTitle(title) ? reduce(state, { t: 'title', chatId: action.chatId, title: titleFrom(title), auto: 'topic' }) : state;
       }
       if (isSessionUpdate(action.update)) {
         const update = action.update;
@@ -833,6 +833,9 @@ export function applyUpdate(items: Item[], update: acp.SessionUpdate, at?: numbe
 }
 
 /** One line from the first message, for tabs and cards. */
+/** A title an agent made of what FriedLiver or the agent itself put before the first message (“<friedliver-project-map> …”): not the person's words. */
+export const isMachineTitle = (title: string): boolean => /^<[a-z][\w-]*>/i.test(title);
+
 export function titleFrom(text: string): string {
   const line = text.split('\n')[0].trim();
   return line.length > 60 ? `${line.slice(0, 57)}…` : line || 'Untitled task';
@@ -939,6 +942,9 @@ export const BROWSER_VERBS: Partial<Record<BridgeTool, string>> = {
   browser_download: 'download a file',
 };
 
+/** The tools whose words end where the app's (or Shortcut's) name goes. */
+const NAMES_ITS_APP = new Set<BridgeTool>(['system_open', 'system_focus', 'system_shortcut', 'system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_save', 'system_ui_annotate', 'system_window']);
+
 /** A chat's topic in a sentence: quoted, cut to a phrase. */
 export const topic = (title: string): string => `“${title.length > 40 ? `${title.slice(0, 39).trimEnd()}…` : title}”`;
 
@@ -954,7 +960,9 @@ export function bridgeTitle(state: Pick<AppState, 'chats'>, chat: ChatView, item
   if ('system' in item.target) {
     const what = item.target.system;
     const verb = isSystemTool(item.tool) ? SYSTEM_VERBS[item.tool] : 'use your computer';
-    return `${wants} ${verb}${what && (item.tool === 'system_open' || item.tool === 'system_focus' || item.tool === 'system_shortcut') ? ` ${what.length > 60 ? `${what.slice(0, 59)}…` : what}` : ''}`;
+    // "see what is on screen in Chrome"; with no app known, never a sentence that stops at its "in".
+    if (NAMES_ITS_APP.has(item.tool) && what) return `${wants} ${verb} ${what.length > 60 ? `${what.slice(0, 59)}…` : what}`;
+    return `${wants} ${verb === 'use' ? 'use an app' : verb.replace(/ (?:in|of|over)$/, '')}`;
   }
   const other = 'chatId' in item.target ? state.chats.find((c) => c.id === (item.target as { chatId: string }).chatId) : undefined;
   const target = 'agent' in item.target ? agentFace(item.target.agent).name : other ? topic(other.title) : 'another chat';

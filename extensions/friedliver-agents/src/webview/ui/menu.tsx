@@ -3,7 +3,7 @@
 // outside, and focus back on the trigger. The look is ours (components.css).
 import { Menu } from '@base-ui/react/menu';
 import { Popover as Pop } from '@base-ui/react/popover';
-import { createContext, useContext, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Icon, type IconName } from './icon';
 import { cx } from './controls';
 
@@ -20,6 +20,7 @@ export function Popover({
   buttonClass,
   className,
   disabled,
+  rightClickIn,
   children,
 }: {
   /** The panel's accessible name. */
@@ -33,15 +34,36 @@ export function Popover({
   buttonClass?: string;
   className?: string;
   disabled?: boolean;
+  /** The row this menu is of (a selector for an element around it): a right-click there opens it at the pointer. */
+  rightClickIn?: string;
   children: (close: (refocus?: boolean) => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const refocus = useRef(true);
   const panel = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLSpanElement>(null);
+  /** Where the menu opens, when that is not at its button: a button that shows only under the pointer has no place once the pointer is on the menu. */
+  const [at, setAt] = useState<{ getBoundingClientRect(): DOMRect }>();
+  const openAt = (box: DOMRect) => {
+    refocus.current = true;
+    setAt({ getBoundingClientRect: () => box });
+    setOpen(true);
+  };
   const change = (next: boolean) => {
+    if (next && rightClickIn) return openAt(own.current!.getBoundingClientRect());
     if (next) refocus.current = true;
     setOpen(next);
   };
+  useEffect(() => {
+    const row = rightClickIn ? own.current?.closest<HTMLElement>(rightClickIn) : undefined;
+    if (!row) return;
+    const listener = (e: MouseEvent) => {
+      e.preventDefault();
+      openAt(new DOMRect(e.clientX, e.clientY, 0, 0));
+    };
+    row.addEventListener('contextmenu', listener);
+    return () => row.removeEventListener('contextmenu', listener);
+  }, [rightClickIn]);
   const close = (back = true) => {
     refocus.current = back;
     setOpen(false);
@@ -54,7 +76,7 @@ export function Popover({
         {trigger}
       </P.Trigger>
       <P.Portal>
-        <P.Positioner className="fl-pos" align={align} sideOffset={4} collisionPadding={8}>
+        <P.Positioner className="fl-pos" anchor={at} align={at && !at.getBoundingClientRect().width ? 'start' : align} sideOffset={4} collisionPadding={8}>
           <P.Popup
             ref={panel}
             className={cx('fl-menu', kind === 'dialog' && 'fl-menu--form')}
@@ -69,7 +91,7 @@ export function Popover({
       </P.Portal>
     </>
   );
-  return <span className={cx('pop', className)}>{kind === 'menu' ? <Menu.Root {...root}>{inside}</Menu.Root> : <Pop.Root {...root}>{inside}</Pop.Root>}</span>;
+  return <span ref={own} className={cx('pop', className)}>{kind === 'menu' ? <Menu.Root {...root}>{inside}</Menu.Root> : <Pop.Root {...root}>{inside}</Pop.Root>}</span>;
 }
 
 /** A menu's row with whatever is in it. MenuItem lays out the usual one. */

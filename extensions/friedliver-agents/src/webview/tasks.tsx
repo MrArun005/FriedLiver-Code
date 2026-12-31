@@ -426,7 +426,7 @@ function More({ chat, part, expanded, onToggle, onCompare }: { chat: ChatView; p
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-details="${CSS.escape(chat.id)}"] [aria-haspopup="dialog"]`)?.click());
   };
   return (
-    <Popover label={`More for ${chat.title}`} title="More" align="end" buttonClass={MORE} trigger={<Icon name="more" />}>
+    <Popover label={`More for ${chat.title}`} title="More" align="end" rightClickIn=".pr" buttonClass={MORE} trigger={<Icon name="more" />}>
       {(close) => (
         <>
           <MenuItem icon="open" label="Open chat" onSelect={() => (close(false), open(chat.id))} />

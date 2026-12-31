@@ -413,11 +413,11 @@ describe('a request said with pauses: one request', () => {
     expect(s.tick(2000 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'In the South region, last quarter Which product had the lowest margin?', first: true }]);
   });
 
-  it('sends an unfinished request alone once nothing more comes in 2.5 s', () => {
+  it('sends an unfinished request alone once nothing more comes in 4 s', () => {
     const s = new VoiceSession();
     expect(s.take(final('u1', 'open the'), 0)).toEqual([]);
-    expect(s.tick(2499)).toEqual([]);
-    expect(s.tick(2500)).toEqual([{ kind: 'send', text: 'open the', first: true }]);
+    expect(s.tick(3999)).toEqual([]);
+    expect(s.tick(4000)).toEqual([{ kind: 'send', text: 'open the', first: true }]);
   });
 
   it('joins words that go on from a finished request in 1.5 s; other words send it at once and wait their turn', () => {
@@ -434,7 +434,7 @@ describe('a request said with pauses: one request', () => {
     expect(s.tick(12_500)).toEqual([{ kind: 'send', text: 'Make a game.', first: true }]);
   });
 
-  it('waits for the rest while it is still being said, past the 2.5 s', () => {
+  it('waits for the rest while it is still being said, past the 4 s', () => {
     const s = new VoiceSession();
     s.take(final('u1', 'Hi, please open'), 0);
     s.take(partial('u2', 0, 'YouTube'), 2000);

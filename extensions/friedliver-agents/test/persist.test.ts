@@ -75,6 +75,13 @@ describe('saving chats', () => {
     expect(trimForSave(set, 1600).state.chats.map((c) => c.id)).toEqual(['chat-2']);
   });
 
+  it('a chat saved under FriedLiver\'s own words gets its title from what the person asked', () => {
+    const [c, kept] = settleRestored({ ...EMPTY_STATE, chats: [chat('chat-1', { title: '<friedliver-project-map> FriedLiver\'s index', items: [{ kind: 'user', text: 'Maya, open the cricket match', images: [] }] }), chat('chat-2', { title: 'Errands' })] }).chats;
+    expect(c.title).not.toContain('<');
+    expect(c.title).toMatch(/cricket match/);
+    expect(kept.title).toBe('Errands');
+  });
+
   it('closes everything that was waiting when the window closed', () => {
     const items: Item[] = [
       { kind: 'permission', requestId: 'perm-1', title: 'Edit', options: [] },

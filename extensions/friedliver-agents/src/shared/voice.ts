@@ -443,7 +443,7 @@ export interface VoiceTiming {
 
 // A request goes at its final, not while the person may still be talking (a pause of a second split one request into
 // four). Stopping stays quick: a "stop" holding still for half a second stops.
-export const DEFAULT_VOICE_TIMING: VoiceTiming = { stopStableMs: 500, minWords: 2, unfinishedMs: 2500, continueMs: 1500 };
+export const DEFAULT_VOICE_TIMING: VoiceTiming = { stopStableMs: 500, minWords: 2, unfinishedMs: 4000, continueMs: 1500 };
 /** However the next utterance goes on, a held request goes after this long (its words then go as a follow-up). */
 export const HOLD_MAX_MS = 15_000;
 /**

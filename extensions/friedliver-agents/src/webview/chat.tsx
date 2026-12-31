@@ -550,7 +550,7 @@ function AllChats({ state, active, around, onPick, newAgent, tabs }: { state: Ap
                 </span>
                 <span className="chat-item-time">{needsYou(c) || c.busy || statusOf(c) === 'error' ? <Dot state={statusOf(c)} /> : age(c.lastActivity, now)}</span>
                 <span className="chat-item-more" onClick={(e) => e.stopPropagation()}>
-                  <Popover label={`More for ${c.title}`} title="More" align="end" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted fl-btn--sm" trigger={<Icon name="more" />}>
+                  <Popover label={`More for ${c.title}`} title="More" align="end" rightClickIn=".chat-item" buttonClass="fl-btn fl-btn--quiet fl-btn--icon fl-btn--muted fl-btn--sm" trigger={<Icon name="more" />}>
                     {(close) => (
                       <>
                         <MenuItem icon="rename" label="Rename" onSelect={() => {
@@ -578,7 +578,7 @@ function AllChats({ state, active, around, onPick, newAgent, tabs }: { state: Ap
       <div className="pop-foot">
         <NavRow icon="mic" label="Maya" end={around?.listening ? <span className="nav-count">Listening</span> : undefined} title="Maya: open her, hands-free, spending limit" onClick={() => send({ type: 'maya' })} />
         <IconButton icon="code" label="Code view" muted title="Files and code, the agent beside them" onClick={() => send({ type: 'moveToSide' })} />
-        <IconButton icon="gear" label="Settings" muted title="Settings" onClick={() => send({ type: 'openAccounts' })} />
+        <IconButton icon="gear" label="Settings" muted title="Settings" onClick={() => send({ type: 'openAccounts', section: 'general' })} />
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { agentFace, EMPTY_STATE, EXPIRED, isStoredAgentKey, MAX_CHECKPOINTS, MAX_USAGE_LOG, type Checkpoint, type TurnUsage, type AppState, type ChatLink, type ChatView, type Item } from '../shared/model';
+import { agentFace, EMPTY_STATE, EXPIRED, isMachineTitle, isStoredAgentKey, MAX_CHECKPOINTS, MAX_USAGE_LOG, titleFrom, topicTitle, type Checkpoint, type TurnUsage, type AppState, type ChatLink, type ChatView, type Item } from '../shared/model';
 import type { ChatSession, SessionOption } from '../shared/session';
 import { savedDiscussion } from '../shared/discuss';
 
@@ -111,6 +111,12 @@ function trimItems(chat: ChatView): ChatView {
   return { ...chat, items };
 }
 
+/** What the person asked, for a chat saved under a title an agent made of FriedLiver's own words. */
+function ownTitle(items: readonly Item[]): string {
+  const said = items.flatMap((i) => (i.kind === 'user' ? [i.text] : []));
+  return said.map(topicTitle).find(Boolean) ?? titleFrom(said[0] ?? '');
+}
+
 /**
  * Nothing restored is waiting any more: the agent that asked is gone. Open
  * questions, reviews, commands and tool requests are closed as stopped, and
@@ -151,6 +157,7 @@ export function settleRestored(state: AppState): AppState {
     // The agent process is gone; queued messages went with the window; Full auto asks again.
     return {
       ...chat,
+      ...(isMachineTitle(chat.title) ? { title: ownTitle(items) } : {}),
       busy: false,
       items,
       session: chat.session && { ...chat.session, live: false, starting: undefined, usage: undefined },

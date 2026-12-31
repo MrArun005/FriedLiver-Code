@@ -43,6 +43,22 @@ describe('a chat does not rename itself after its first title', () => {
     s = reduce(s, { t: 'title', chatId: 'c', title: 'Mine', pinned: true });
     expect(s.chats[0].title).toBe('Mine');
   });
+
+  it('a title an agent made of FriedLiver\'s own words before the message is not taken', () => {
+    const chat = { id: 'c', agent: 'codex' as const, label: 'Codex', title: 'Open cricket match', cwd: '/w', createdAt: 0, busy: false, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0 } as ChatView;
+    const s = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'update', chatId: 'c', update: { sessionUpdate: 'session_info_update', title: "<friedliver-project-map> FriedLiver's index of this project" } as never });
+    expect(s.chats[0].title).toBe('Open cricket match');
+  });
+
+  it('a request says which app it is about, and never stops at its "in"', () => {
+    const chat = { id: 'c', title: 'Open cricket match' } as ChatView;
+    const says = (tool: string, system: string) => bridgeTitle({ chats: [chat] }, chat, { kind: 'bridge', requestId: 'b', tool, target: { system }, text: '', state: 'allowed' } as BridgeItem, true);
+    expect(says('system_ui_read', 'Google Chrome')).toBe('Wants to see what is on screen in Google Chrome');
+    expect(says('system_ui_act', 'Google Chrome')).toBe('Wants to use Google Chrome');
+    expect(says('system_window', 'Google Chrome')).toBe('Wants to arrange the window of Google Chrome');
+    expect(says('system_ui_read', '')).toBe('Wants to see what is on screen');
+    expect(says('system_ui_act', '')).toBe('Wants to use an app');
+  });
 });
 
 describe('cards keep the title they were made under', () => {

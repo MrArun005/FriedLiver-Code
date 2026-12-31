@@ -137,7 +137,7 @@ index 538acd34..3cb5834f 100644
  		// No-op: Zen mode not supported in this layout
  	}
 diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
-index 841710ee..4e3843d9 100644
+index 841710ee..b691d67f 100644
 --- a/src/vs/workbench/browser/layout.ts
 +++ b/src/vs/workbench/browser/layout.ts
 @@ -3,7 +3,8 @@
@@ -214,7 +214,7 @@ index 841710ee..4e3843d9 100644
 +	 * views' titles do (friedliver.css). True when the page starts 8px from the window's top.
 +	 */
 +	private updateFrameless(): boolean {
-+		const on = isFrameless(this.configurationService) && !this.isVisible(Parts.TITLEBAR_PART) && !isFullscreen(mainWindow) && !this.isFloatingPanelsEnabled();
++		const on = isFrameless(this.configurationService) && !this.isVisible(Parts.TITLEBAR_PART) && !this.isFloatingPanelsEnabled();
 +		this.mainContainer.classList.toggle('fl-frameless', on);
 +		if (on && !this.frameless) {
 +			const strip = (name: string) => {
@@ -415,10 +415,10 @@ index 841710ee..4e3843d9 100644
  
 diff --git a/src/vs/workbench/browser/media/frameless.css b/src/vs/workbench/browser/media/frameless.css
 new file mode 100644
-index 00000000..27570552
+index 00000000..6cf1ed53
 --- /dev/null
 +++ b/src/vs/workbench/browser/media/frameless.css
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,189 @@
 +/*---------------------------------------------------------------------------------------------
 + *  Copyright (c) Microsoft Corporation. All rights reserved.
 + *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -473,10 +473,10 @@ index 00000000..27570552
 +}
 +
 +/* Windows and Linux: the window's three buttons float over the page's top right corner. */
-+.monaco-workbench.fl-frameless.windows.noauxiliarybar .editor-group-container.fl-corner > .title > .tabs-and-actions-container,
-+.monaco-workbench.fl-frameless.linux.noauxiliarybar .editor-group-container.fl-corner > .title > .tabs-and-actions-container,
-+.monaco-workbench.fl-frameless.windows .part.auxiliarybar > .title,
-+.monaco-workbench.fl-frameless.linux .part.auxiliarybar > .title {
++.monaco-workbench.fl-frameless.windows:not(.fullscreen).noauxiliarybar .editor-group-container.fl-corner > .title > .tabs-and-actions-container,
++.monaco-workbench.fl-frameless.linux:not(.fullscreen).noauxiliarybar .editor-group-container.fl-corner > .title > .tabs-and-actions-container,
++.monaco-workbench.fl-frameless.windows:not(.fullscreen) .part.auxiliarybar > .title,
++.monaco-workbench.fl-frameless.linux:not(.fullscreen) .part.auxiliarybar > .title {
 +	padding-right: 144px;
 +}
 +
@@ -509,14 +509,23 @@ index 00000000..27570552
 +}
 +
 +/* macOS has its three buttons there: beside them over the list, under them over the rail. */
-+.monaco-workbench.fl-has-side-toggle.mac > .fl-side-toggle.codicon {
++.monaco-workbench.fl-has-side-toggle.mac:not(.fullscreen) > .fl-side-toggle.codicon {
 +	top: 48px;
 +	left: 26px;
 +}
 +
-+.monaco-workbench.fl-has-side-toggle.mac.fl-agent-view:not(.fl-strip) > .fl-side-toggle.codicon {
++.monaco-workbench.fl-has-side-toggle.mac:not(.fullscreen).fl-agent-view:not(.fl-strip) > .fl-side-toggle.codicon {
 +	top: 8px;
 +	left: 84px;
++}
++
++/* In full screen the window has no buttons: the corner is its own, in the middle of the rail's width. */
++.monaco-workbench.fl-has-side-toggle.mac.fullscreen > .fl-side-toggle.codicon {
++	left: 26px;
++}
++
++.monaco-workbench.fl-has-side-toggle.mac.fullscreen.fl-agent-view:not(.fl-strip) > .fl-side-toggle.codicon {
++	left: 14px;
 +}
 +
 +.monaco-workbench.fl-frameless.fl-strip > .monaco-grid-view {
@@ -541,7 +550,7 @@ index 00000000..27570552
 +	padding-top: 40px;
 +}
 +
-+.monaco-workbench.fl-frameless.fl-has-side-toggle.mac .part.activitybar > .content {
++.monaco-workbench.fl-frameless.fl-has-side-toggle.mac:not(.fullscreen) .part.activitybar > .content {
 +	padding-top: 82px;
 +}
 +
@@ -953,7 +962,7 @@ index 64c6b1a5..d6f76bcf 100644
  	readonly when = TimelineHasProviderContext;
  
 diff --git a/src/vs/workbench/contrib/webview/browser/themeing.ts b/src/vs/workbench/contrib/webview/browser/themeing.ts
-index fd4af39d..e6da3099 100644
+index fd4af39d..f96fb95a 100644
 --- a/src/vs/workbench/contrib/webview/browser/themeing.ts
 +++ b/src/vs/workbench/contrib/webview/browser/themeing.ts
 @@ -4,6 +4,8 @@
@@ -997,7 +1006,7 @@ index fd4af39d..e6da3099 100644
  
 +	private _corner(): string {
 +		const classes = this._layoutService.mainContainer.classList;
-+		return !isMacintosh && classes.contains('fl-frameless') && classes.contains('fl-agent-page') ? '144px' : '0px';
++		return !isMacintosh && classes.contains('fl-frameless') && !classes.contains('fullscreen') && classes.contains('fl-agent-page') ? '144px' : '0px';
 +	}
 +
  	private _reset() {

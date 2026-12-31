@@ -62,6 +62,15 @@ describe('the window app control works in (Windows)', () => {
     expect(PS.uiRead).toMatch(/if \(Pin != 0\) \{\s+if \(PinGone\(pid\)\) return null;/);
   });
 
+  it('a closed app\'s number given to another app: nothing of the old one is held against the new (CI: Settings got Notepad\'s)', async () => {
+    const running = [{ id: 601, name: 'notepad', title: '*edit.txt - Notepad' }];
+    const { sys, calls } = twoNotepads((call, d) => (call !== 'Read' ? {} : d.window === '2002' && running[0].name !== 'notepad' ? { error: 'window-gone' } : { title: running[0].title, window: running[0].name === 'notepad' ? '2002' : '3003', nodes: [{ id: '0', role: 'window', name: running[0].title }] }), running);
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).run(signal);
+    running[0] = { id: 601, name: 'SystemSettings', title: 'Settings' };
+    await expect((await sys.prepare({ tool: 'system_ui_read', app: 'SystemSettings' })).run(signal)).resolves.toContain('Settings');
+    expect(calls.at(-1)!.data.window).toBeUndefined();
+  });
+
   it('a window that is gone: refused with a clear message, nothing done in the other window; a fresh read picks again', async () => {
     let gone = false;
     const { sys, calls } = twoNotepads((call, d) =>
