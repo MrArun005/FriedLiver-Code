@@ -77,6 +77,8 @@ const SWALLOWED = 0.8;
  * is here.
  */
 const MISHEARD = ['pay', 'a'];
+/** Below this, whisper was not sure that it heard that word. */
+const DOUBTED = 0.5;
 
 /**
  * What whisper heard, { text, words }, with a misheard greeting put right ("Pay Maya. Open Notes." → "Hey Maya. Open
@@ -91,8 +93,10 @@ function mendGreeting({ text, words } = {}, names) {
   if (!first || !MISHEARD.includes(fold(first[1]))) return null;
   const after = heard.slice(first[0].length);
   const forms = (names || []).flatMap((n) => wake.nameForms(n)).map(fold);
-  if (!forms.some((f) => fold(after).startsWith(f) && /^\s*(?:[,.!?;:]|$)/.test(fold(after).slice(f.length)))) return null;
   const lined = Array.isArray(words) && words.length && fold(words[0].word) === fold(first[1]);
+  // No mark: only where whisper itself doubted the word and a request follows ("Pay Maya write a short note…", pay 0.40).
+  const doubted = !!lined && words[0].p < DOUBTED;
+  if (!forms.some((f) => { const rest = fold(after).startsWith(f) ? fold(after).slice(f.length) : null; return rest !== null && (/^\s*(?:[,.!?;:]|$)/.test(rest) || (doubted && /^\s/.test(rest) && opensRequest(rest.trim()))); })) return null;
   return { text: `Hey ${after}`, after, words: lined ? words.slice(1) : undefined };
 }
 

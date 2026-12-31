@@ -194,6 +194,11 @@ module.exports = (async () => {
     assert.strictEqual(voiceWin.stripWake('Pay Maya. Open the text editor and type hello.', ['Maya']), 'Open the text editor and type hello.', 'and the name is taken off it, misheard again');
     const alone = await spot([[500, false], [900, true], [800, false]], ['Pay Maya.']);
     assert.deepStrictEqual(alone.woke.map((e) => e.heard), ['Hey Maya.']);
+    // With no mark after her name: only a word whisper doubted, before a request (a played clip, 2026-12-31: pay 0.40).
+    const doubt = (text, p) => wl.mendGreeting({ text, words: text.split(' ').map((word, i) => ({ word, p: i ? 0.9 : p })) }, ['Maya'])?.text;
+    assert.strictEqual(doubt('Pay Maya write a short note in the text.', 0.4), 'Hey Maya write a short note in the text.');
+    assert.strictEqual(doubt('Pay Maya write a short note in the text.', 0.9), undefined);
+    assert.deepStrictEqual(['Pay Maya back tomorrow.', 'Pay Maya ten pounds.', 'Pay Mayan taxes.', 'A Maya temple.'].map((t) => doubt(t, 0.3)), [undefined, undefined, undefined, undefined]);
     const unsure = wl.mendGreeting({ text: 'Pay Maya.', words: [{ word: 'Maya', p: 0.9 }] }, ['Maya']);
     assert.strictEqual(unsure.words, undefined, 'words that do not line up: unknown, as without the misheard word');
     for (const text of ['Pay Maya back tomorrow.', "I'll pay Maya.", 'Pay Mayan.', 'Pay Mayan taxes.', 'Pay the bill, Maya.', 'Pay.', 'Say Maya.']) {
