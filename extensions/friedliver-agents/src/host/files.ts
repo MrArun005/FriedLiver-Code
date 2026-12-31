@@ -103,6 +103,9 @@ async function place(asked: string, deps: FilesDeps): Promise<string> {
   // "C:/Users/YourUsername/Desktop": a made-up person's folder is not made.
   const homes = path.dirname(await realpath(deps.home).catch(() => deps.home));
   if (rest.length && /^(?:users|home)$/i.test(path.basename(homes)) && path.relative(homes, path.dirname(path.join(real, ...rest.map(() => '..'), 'x'))) === '') throw new Error(`There is no person's folder at ${path.join(homes, rest[0])}. This person's own folder is ${deps.home}.`);
+  // The same where homes are kept elsewhere: a Desktop in a folder that is not there is nobody's.
+  const own = rest.slice(1).find((n) => /^(?:desktop|documents|downloads)$/i.test(n));
+  if (own) throw new Error(`There is no ${own} there: the folder it would be in does not exist. This person's own is ${path.join(deps.home, own)}.`);
   if (deps.sensitive(real, 'write')) throw new Error(PRIVATE);
   return real;
 }

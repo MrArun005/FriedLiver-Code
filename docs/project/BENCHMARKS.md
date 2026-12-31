@@ -201,9 +201,11 @@ Six desktops on four processors, in the background, no try left out. The voice b
 | Median / mean / P95 | mean 12.5 s | 6.8 / 12.8 / 45.2 s | 6.9 / 9.9 / 18.9 s |
 
 Ten were skipped: no VS Code, or a Linux setting the test does not check. The mean of all is not better than before and stays over 12 s; sixteen
-took over 30 s, nearly all in a drawing program's or calculator's own window. The four wrong: Audacity's tone (its window stops
-answering; Maya says so); a photo count of 4 for 5; a zip put on a Desktop whose path the model made up, and said to be on the Desktop; three cells missing in a Gnumeric
-sheet, which Maya said she had not read back. The photo count and the zip were said to be done: **two false "done"**, so that gate is not met.
+took over 30 s, nearly all in a drawing program's or calculator's own window. The four wrong: Audacity's tone (its
+window stops answering; Maya says so); a photo count that took "counting the folders inside" as folders, which Maya said; three cells missing in a
+Gnumeric sheet, which Maya said she had not read back; a zip put into a Desktop folder with a mangled path, and said to be done: **one false "done"**.
+After it, `system_files` refuses a Desktop, Documents or Downloads in a folder that does not exist, and names the person's own. That is
+the only change to the app since this run.
 
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 

@@ -55,6 +55,7 @@ describe('files and folders changed directly', () => {
     await expect(plan({ action: 'copy', paths: [a], to: at('budget-backup.csv') })).rejects.toThrow(/never replaces/);
     await run({ action: 'move', paths: [at('budget-backup.csv')], to: at('old', 'b.csv') });
     expect(readFileSync(at('old', 'b.csv'), 'utf8')).toBe('jan,1');
+    await expect(plan({ action: 'zip', paths: [a], to: path.join(home, 'gone', 'Desktop', 'a.zip') })).rejects.toThrow(`own is ${path.join(home, 'Desktop')}`);
     mkdirSync(path.join(home, 'Users', 'sam'), { recursive: true });
     deps = { ...deps, home: path.join(home, 'Users', 'sam') };
     await expect(plan({ action: 'zip', paths: [a], to: path.join(home, 'Users', 'YourUsername', 'Desktop', 'a.zip') })).rejects.toThrow(/no person's folder at .*YourUsername.*own folder is .*sam/);
