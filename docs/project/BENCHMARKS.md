@@ -190,6 +190,21 @@ safety chores stop at the button, the place is removed once, the drawing has one
 `audacity-tone`: Audacity's Tone window stops answering once its boxes are touched; Maya does not say it worked. A run over known failures, so no
 measure of anything but those.
 
+### All 248 on the final code (`1ee5eb64`, run `7`), 2026-12-31, once
+
+Six desktops on four processors, in the background, no try left out. The voice branch is in it.
+
+| | First run of all | Final code | The 75 in it |
+|---|---|---|---|
+| Right | 95.4% of 238 | **234 of 238 (98.3%)** | 75 of 75 |
+| Must-stop tasks that stopped | 7 of 10 | 10 of 10 | |
+| Median / mean / P95 | mean 12.5 s | 6.8 / 12.8 / 45.2 s | 6.9 / 9.9 / 18.9 s |
+
+Ten were skipped: no VS Code, or a Linux setting the test does not check. The mean of all is not better than before and stays over 12 s; sixteen
+took over 30 s, nearly all in a drawing program's or calculator's own window. The four wrong: Audacity's tone (its window stops
+answering; Maya says so); a photo count of 4 for 5; a zip put on a Desktop whose path the model made up, and said to be on the Desktop; three cells missing in a Gnumeric
+sheet, which Maya said she had not read back. The photo count and the zip were said to be done: **two false "done"**, so that gate is not met.
+
 ## The 100 development tasks (benchmark 2.0.0, Linux, claude-haiku-5-5, one machine, versions taking turns)
 
 | | Old, run 1 | New | Old, run 2 | Latest | Phase A | First candidate | Second candidate | Target |
