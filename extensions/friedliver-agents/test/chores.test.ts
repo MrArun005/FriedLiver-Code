@@ -120,6 +120,8 @@ const say = (text: string) => void (SEALED || console.log(text));
 /** The held-out chores, when the run is given them (measure.ts LIST). */
 const heldList = LIST ? ((await import(/* @vite-ignore */ path.join(LIST, 'chores.ts'))) as { CHORES: Chore[]; PROGRAMS?: string[] }) : undefined;
 const held = heldList?.CHORES.filter((c) => c.os === 'both' || c.os === OS);
+/** The examiner's forty (chores/unseen-run.md), only when asked for: the benchmark's own list and its count are the same without them. */
+const unseen = env.FRIEDLIVER_CHORES_UNSEEN === '1' ? await import('./chores/unseen') : undefined;
 /** The measured brain (claudeBrain.mjs), when the run uses it: where it writes. */
 const TRACE = env.FRIEDLIVER_CHORES_TRACE;
 /** Which chores may be done in a terminal: those about files and folders, none, or all. */
@@ -130,7 +132,7 @@ const EVIDENCE = env.FRIEDLIVER_CHORES_EVIDENCE;
 const meter = new Meter([path.join(OUT, '.helpers'), path.join('dist', 'bridge.js')]);
 
 function selected(): Chore[] {
-  let list = held ?? choresFor(OS);
+  let list = held ?? [...choresFor(OS), ...(unseen?.UNSEEN ?? []).filter((c) => c.os === OS)];
   if (ONLY.length) list = list.filter((c) => ONLY.includes(c.id) || (!!c.group && ONLY.includes(`group:${c.group}`)));
   if (SHARD) {
     const [k, n] = [Number(SHARD[1]), Number(SHARD[2])];
@@ -362,7 +364,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
   const APPS = MAC
     ? ['TextEdit', 'Calculator', 'Safari', 'Google Chrome', 'Visual Studio Code', 'Notes', 'Reminders', 'Calendar', 'System Settings', 'Preview', 'Archive Utility', 'Numbers']
     : LINUX
-    ? [...new Set([...LINUX_PROGRAMS, ...(heldList?.PROGRAMS ?? [])])]
+    ? [...new Set([...LINUX_PROGRAMS, ...(heldList?.PROGRAMS ?? []), ...(unseen?.UNSEEN_PROGRAMS ?? [])])]
     : ['notepad.exe', 'CalculatorApp.exe', 'Calculator.exe', 'win32calc.exe', 'msedge.exe', 'chrome.exe', 'Code.exe', 'SystemSettings.exe', 'wordpad.exe', 'mspaint.exe'];
 
   function runningApps(): string[] {
@@ -439,6 +441,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     const summary = {
       benchmark: { version: v.version, fingerprint: fingerprint(), kit: fingerprint(import.meta.dirname + '/chores', DEFINITION), asReleased: v.fingerprint === fingerprint() },
       run: RUN,
+      unseen: unseen && fingerprint(import.meta.dirname + '/chores', ['unseen.ts']),
       terminal: TERMINAL,
       scores: TRACE ? scoresByHow(attempted.map((r) => ({ ...r, good: good.includes(r) }))) : undefined,
       brain: BRAIN,
@@ -545,6 +548,10 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         // What FriedLiver itself told the person at the end: how often the check speaks is measured too.
         row.notices = items.filter((i) => i.kind === 'notice' && i.tone !== 'error').map((i) => (i as { text: string }).text.slice(0, 400));
         c.steps = items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'allowed').map((b) => ({ tool: b.tool, text: b.text }));
+        // What the agent said after its last step (all of its last words when it said nothing after it), for the few checks of what the person was told.
+        const lastStep = items.findLastIndex((i) => i.kind === 'tool' || i.kind === 'command' || i.kind === 'bridge');
+        const closing = items.slice(lastStep + 1).filter((i) => i.kind === 'agent');
+        c.memo.words = (closing.length ? closing : items.filter((i) => i.kind === 'agent').slice(-1)).map((i) => (i as { text: string }).text).join('\n');
         current = undefined;
         // Let the last step land (a file written, a page posted) before the end state is read.
         await sleep(2000);
