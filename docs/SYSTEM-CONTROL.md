@@ -1129,6 +1129,13 @@ Your own spoken command ("refresh the page", "scroll down", "next tab") goes wit
 What is a payment is told by the button and what hands it in, not by a price somewhere on the page: "Flag", "More" or "Save
 draft" beside "$29 a month" is none, and nor is "OK" in a spreadsheet that lists payments.
 
+Three buttons are taken for a payment by their words and go ahead where the whole page shows that they are none
+(`src/shared/unpaid.ts`, 2026-12-31): writing down an expense ("Add expense"), a look at the details before the button that
+pays ("Review"), and booking a table, a visit, a slot, a desk or an appointment where nothing speaks of money. A price, a card field, a payee's
+account beside an expense, a picture with no name, "sends at once", a flight, a room or a ticket, or a page that was not read
+whole: then it asks as before. "Don't book it yet" holds it. In an app only; FriedLiver's own browser still asks.
+"Send" or "Confirm" beside an "Amount" and a box called "To" is a payment whatever the agent says of it.
+
 A turn on Full auto goes back to the agent only when its last step failed, or for a file that is not there
 (`onlyFailed`, `src/shared/unchecked.ts`); what FriedLiver could not confirm is told to you, not looked at once more.
 

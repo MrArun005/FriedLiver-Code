@@ -43,7 +43,7 @@ import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { stepKinds } from '../shared/secondCheck';
 import { saysExactly } from '../shared/instant';
-import { answersDeletion, asksOnFullAuto, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, saysNothing, PIN_REFUSED, secretField, urlKind, type FullAutoKind, type Seen as SeenControl } from '../shared/fullAuto';
+import { answersDeletion, asksOnFullAuto, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, saysNothing, PIN_REFUSED, secretField, urlKind, type FullAutoKind, type Seen as SeenControl, unpaid, type FullAutoStep } from '../shared/fullAuto';
 import { editsDocuments } from '../shared/deletes';
 import { commandKind } from './commandKind';
 import { wentHow } from '../shared/savedJobs';
@@ -4550,9 +4550,9 @@ export class SystemControl {
     }
     const writes = (call.tool === 'system_ui_act' && call.action === 'set_value') || (call.tool === 'system_ui_type' && !key);
     const tell = (nodes: readonly UiNode[]): SeenControl[] => nodes.map((n) => ({ id: n.id, role: n.role, name: n.name, ...(n.value ? { value: n.value } : {}) }));
-    const read = async () => (pid === undefined ? null : this.wholeWindow(pid).then((v) => ({ title: plain(v.title ?? '', 200), nodes: tell(tidyNodes(v.nodes ?? [])) }), (err: unknown) => unlessGone(err) ?? null));
+    const read = async () => (pid === undefined ? null : this.wholeWindow(pid).then((v) => ({ title: plain(v.title ?? '', 200), nodes: tell(tidyNodes(v.nodes ?? [])), ...(v.truncated ? { cut: true } : {}) }), (err: unknown) => unlessGone(err) ?? null));
     // As the agent read it a moment ago, with nothing done since, where the control's own name says what it does; else anew.
-    const kept = (): { title: string; nodes: SeenControl[] } => ({ title: plain(this.seen.get(pid ?? -1)?.title ?? '', 200), nodes: tell([...(this.known.get(pid ?? -1)?.values() ?? [])]) });
+    const kept = (): { title: string; nodes: SeenControl[]; cut?: boolean } => ({ title: plain(this.seen.get(pid ?? -1)?.title ?? '', 200), nodes: tell([...(this.known.get(pid ?? -1)?.values() ?? [])]) });
     const window = (writes && !saysNothing(on?.name ?? '')) || (!key && !!on?.id && pid !== undefined && this.readLately(pid, on.id) && !meansByWindow(asks?.name || on.name)) ? kept() : await read();
     const field = on?.name ?? '';
     const written = call.tool === 'system_ui_type' ? call.text : (window?.nodes.find((n) => n.id === on?.id || (!on?.id && n.name === field && !!n.value))?.value ?? '');
@@ -4573,13 +4573,16 @@ export class SystemControl {
     }
     // Typed with its Return, a code is a code all the same.
     const coded = call.tool === 'system_ui_type' && isCodeField(field, window?.nodes ?? null, on?.id ? { id: on.id } : undefined);
-    return is(
-      fullAutoKind({
-        risk, app: name, how: writes || coded ? 'write' : key ? 'key' : 'press', role: on?.role ?? '', name: asks?.name || on?.label?.replace(asks?.question ?? '', '').trim() || field,
-        ...(asks?.question ? { question: asks.question } : {}), ...(key ? { key } : {}), window: window?.nodes.length ? window.nodes : null, title: window?.title ?? '',
-        web: appRisk(name) === 'browser' || isMessaging(name), ...(asks?.unsaved || quits ? { unsaved: true } : {}), ...(key ? { written } : {}), ...(prepared.blind ? { blind: true } : {}), ...(on?.id ? { at: on.id } : {}), ...('effect' in call && effectOf(call.effect) === 'irreversible' ? { said: true } : {}),
-      }),
-    );
+    const step: FullAutoStep = {
+      risk, app: name, how: writes || coded ? 'write' : key ? 'key' : 'press', role: on?.role ?? '', name: asks?.name || on?.label?.replace(asks?.question ?? '', '').trim() || field,
+      ...(asks?.question ? { question: asks.question } : {}), ...(key ? { key } : {}), window: window?.nodes.length ? window.nodes : null, title: window?.title ?? '',
+      web: appRisk(name) === 'browser' || isMessaging(name), ...(asks?.unsaved || quits ? { unsaved: true } : {}), ...(key ? { written } : {}), ...(prepared.blind ? { blind: true } : {}), ...(on?.id ? { at: on.id } : {}), ...('effect' in call && effectOf(call.effect) === 'irreversible' ? { said: true } : {}), ...(window && 'cut' in window && window.cut ? { cut: true } : {}),
+    };
+    const found = fullAutoKind(step);
+    // Free after all (unpaid.ts): a look at the details sends nothing; a booking goes to somebody, so "don't book it yet" still holds it.
+    const free = found === 'none' && (risk === 'money' || risk === 'send') ? unpaid(step) : undefined;
+    const out = is(found);
+    return free ? { ...out, risk: free === 'books' ? 'send' : 'caution' } : out;
   }
   /** All that a terminal shows now, for what its program asks. */
   private async shownIn(name: string): Promise<string> {

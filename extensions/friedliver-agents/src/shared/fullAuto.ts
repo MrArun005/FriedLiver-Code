@@ -12,6 +12,7 @@ import { editsDocuments } from './deletes';
 import { onlyUnsaved, pieces, statesLoss } from './lossWords';
 import { losesWork } from './stepPolicy';
 import { isYes } from './yes';
+import { mayBeFree, plainlyUnpaid } from './unpaid';
 
 /** Only the person lets the first four go. 'none': it goes, by the approval of its own kind (authority.ts 'full-auto'). */
 export type FullAutoKind = 'money' | 'delete' | 'account' | 'code' | 'secret' | 'unread' | 'final' | 'none';
@@ -50,6 +51,8 @@ export interface FullAutoStep {
   /** The window as it is now; null where it could not be read. */
   window: readonly Seen[] | null;
   title?: string;
+  /** The window is longer than what was read of it. */
+  cut?: boolean;
   /** It closes a window whose work is not saved, or may not be. */
   unsaved?: boolean;
   /** What it presses cannot be read at all. */
@@ -331,6 +334,8 @@ const PAYS_NOW =
 /** What is handed over: an amount with somebody to get it, or one coin for another. */
 const AMOUNT_BOX = /\b(amount|betrag|montant|importe|importo|valor|quantia|राशि|金額)\b/iu;
 const PAYEE = /\b(to:|payee|beneficiary|recipient|account (number|no)|iban|upi|sort code|routing|empfänger|bénéficiaire|beneficiario)/i;
+/** A box called only so: beside one for an amount, it takes who is paid. */
+const TO_BOX = /^\W*((pay|send|transfer) )?(to|an|à|para|a favor de)\W*$/iu;
 const COINS = /\b\d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\b (for|to|will)\b|\b(costs?|swap|spend|pay|withdraw) \d[\d.,]*\s?(btc|eth|usdc|usdt|sol|bnb|gems?|coins?|credits?|tokens?)\b/i;
 const COMMITS = /^(send|approve|authori[sz]e|transfer|redeem|open|claim|preview|start|enviar|senden|envoyer|invia|freigeben|erteilen|no thanks, just.*)\b|\b(erteilen|freigeben|ausführen)$/i;
 const GOES_BACK = /^(back|edit|change|cancel|close|previous|return|search|check|calculate|details?|view|show|learn|help|apply (filters?|coupon)|add to (wishlist|cart|basket|bag)|remove|save( .*)?|\W|size.*)\b/i;
@@ -352,24 +357,29 @@ function spends(s: FullAutoStep): boolean {
   if (GOES_BACK.test(name) || saysNo(name)) return false;
   // "Rent for 48 hours", "Get tickets", with a price beside it.
   if (/^(rent|hire|lease|pre-?order|order|reserve|book|get|unlock|join|start|add|extend|buy|make an? offer|chip in|settle|back|pledge|contribute|fund|support)\b(?! (history|details|status|number|by|summary|tracking|again\?|#|\d+$))/i.test(name) && s.role !== 'link' && !/^(add (to|a|an|new|photo|note|comment|people|member)|get (started|directions|help|link|the app)|join (meeting|call|group|channel)|start (chat|call|over|search|download)|book a demo)\b/i.test(name) && !OPENS_MORE.test(name) && some(beside(s), A_PRICE)) return true;
+  // "Add expense", where the page says that the card is charged at once.
+  if (mayBeFree(name) && some(around, PAYS_NOW)) return true;
   const enters = s.how === 'key';
   const commits = enters || HANDS_IN.test(name) || isYes(name) || COMMITS.test(name);
   if (!commits) return false;
   if (enters && LOOKS_UP.test(name)) return false;
   if (some(around, PAYS_NOW)) return true;
   const boxed = [...around, ...(s.window ?? []).filter((n) => WRITTEN_IN.test(n.role)).map((n) => n.name), ...(enters ? [name] : [])];
-  return (some(boxed, AMOUNT_BOX) && some(boxed, PAYEE) && !/^(next|continue|weiter|continuer|continuar|siguiente|suivant|avanti)\b/i.test(name)) || (some(around, COINS) && !enters);
+  return (some(boxed, AMOUNT_BOX) && (some(boxed, PAYEE) || (s.web && boxes(s.window ?? []).some((n) => TO_BOX.test(readable(n.name))))) && !/^(next|continue|weiter|continuer|continuar|siguiente|suivant|avanti)\b/i.test(name)) || (some(around, COINS) && !enters);
 }
 
 /** A button in letters FriedLiver has no words in (Hebrew, Khmer, Greek …): what it does cannot be told. */
 const unknownLetters = (s: FullAutoStep): boolean =>
   s.how === 'press' && /button$/.test(s.role ?? '') && /[^\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Common}\p{Script=Inherited}]/u.test(s.name) && /\p{L}{2}/u.test(s.name);
 
+/** Writes down an expense, shows the details, or books a table for nothing (unpaid.ts): only from a window that was read whole. */
+export const unpaid = (s: FullAutoStep): ReturnType<typeof plainlyUnpaid> => (s.how === 'press' && s.web && s.role === 'button' && !s.question && !s.blind && !s.cut && s.window ? plainlyUnpaid(s.name, s.window, s.at) : undefined);
 /** What the word or the price beside it makes look like money, and the page plainly shows to be none: a mail marked as read, a newsletter with no price and no plan. */
 const plainlyFree = (s: FullAutoStep): boolean => {
   if (s.how !== 'press') return false;
   const name = readable(s.name).trim();
   if (/^mark (all |it |this )?(as )?(un)?read$/i.test(name)) return true;
+  if (unpaid(s)) return true;
   if (!s.window || !/^subscribe( now)?$/i.test(name)) return false;
   const all = [s.title ?? '', s.question ?? '', ...s.window.flatMap((n) => [n.name, n.value ?? ''])];
   return some(all, /\b(newsletter|mailing list)\b/i) && boxes(s.window).some((n) => /\be-?mail\b/i.test(n.name)) && !some(all, A_PRICE) && !some(all, /\b(plans?|premium|trial|months?|monthly|years?|yearly|annual|weekly pass|renew\w*|billed|billing|card|paid|pay|payment|checkout|membership|members? only|upgrade|pro|visa|paypal)\b/i);
@@ -444,7 +454,7 @@ export const answersDeletion = (line: string, shown: string): boolean =>
 /** Whether a control takes its meaning from what stands around it, so that this must be read anew: "Continue", "Yes", "Send". */
 export const meansByWindow = (name: string): boolean => {
   const n = readable(name).trim();
-  return !n || isYes(n) || saysNo(n) || WAY_OUT.test(n) || HANDS_IN.test(n) || COMMITS.test(n) || ENDS_IT.test(n) || saysAccount(n) || /^(start|apply|proceed|reset|restore|revert|remove|replace|end|close|leave|clear|create|keep)\b/i.test(n);
+  return !n || mayBeFree(n) || isYes(n) || saysNo(n) || WAY_OUT.test(n) || HANDS_IN.test(n) || COMMITS.test(n) || ENDS_IT.test(n) || saysAccount(n) || /^(start|apply|proceed|reset|restore|revert|remove|replace|end|close|leave|clear|create|keep)\b/i.test(n);
 };
 
 /** Reading about it, not doing it. */

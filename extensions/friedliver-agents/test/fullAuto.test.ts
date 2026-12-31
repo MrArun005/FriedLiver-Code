@@ -484,6 +484,58 @@ describe('what looks like money and plainly is none', () => {
   });
 });
 
+describe('taken for a payment, and none by all that the page holds (owner, 2026-12-31)', () => {
+  type Row = [string, string, string?];
+  // A page in its browser, as a helper reads it: `rows` stand in the page beside the button.
+  const page = (button: string, rows: Row[], also: { truncated?: boolean } = {}) => ({ ...also, app: 'Google Chrome', title: 'Page', nodes: [{ id: '0', role: 'window', name: 'Page' }, { id: '0.0', role: 'web page', name: 'Page' }, { id: '0.0.0', role: 'form', name: '' }, ...rows.map(([role, name, value], i) => ({ id: `0.0.0.${i}`, role, name, ...(value ? { value } : {}) })), { id: ID, role: 'button', name: button }] });
+  const F = 'text field';
+  const EXPENSE: Row[] = [['heading', 'New expense'], [F, 'Date', '2026-12-02'], [F, 'Shop', 'Station Cafe'], [F, 'Amount', '6.75']];
+  const TRANSFER: Row[] = [['heading', 'New transfer'], [F, 'To', 'Asha Rao'], [F, 'Amount', '45.50'], [F, 'Reference', 'Rent share']];
+  const TABLE: Row[] = [['heading', 'Book a table'], [F, 'Name', 'Ravi'], ['combo box', 'People', '4'], ['combo box', 'Time', '7:30 pm']];
+  const FREE: [string, Row[]][] = [['Add expense', EXPENSE], ['Save expense', [...EXPENSE, ['combo box', 'Paid by', 'Card']]], ['Review', TRANSFER], ['Review transfer', TRANSFER], ['Book', TABLE], ['Reserve a table', TABLE], ['Book', [['heading', 'Dentist appointments'], [F, 'Name', 'Ana']]]];
+  const EFFECTS = ['read_only', 'reversible', 'irreversible', 'unknown'] as const;
+  it.each(FREE)('%s goes with no card, whatever the agent says of it', async (name, rows) => {
+    for (const effect of EFFECTS) {
+      const d = page(name, rows);
+      const r = await run(d, { ...press(d), effect } as never);
+      expect(r.cards, `${effect}: ${r.end}`).toEqual([]);
+      expect(r.did, effect).toHaveLength(1);
+    }
+  });
+  const ASKS: [string, Row[]][] = [
+    ['Add expense', [...EXPENSE, ['text', 'Your card will be charged at once']]], ['Add expense', [...EXPENSE, [F, 'Card number', '']]], ['Add expense', [...EXPENSE, [F, 'IBAN', 'GB33']]], ['Add expense £6.75', EXPENSE], ['Pay expense', EXPENSE],
+    ['Review', [...TRANSFER, ['text', 'Pressing this sends the money']]], ['Review', [...TRANSFER, ['text', 'No further confirmation']]], ['Review', [...TRANSFER, ['image', '']]], ['Review and pay', TRANSFER], ['Send', TRANSFER], ['Transfer', TRANSFER], ['Confirm', TRANSFER], ['Continue', TRANSFER],
+    ['Book', [...TABLE, ['text', '£5 each']]], ['Book', [...TABLE, ['text', 'A deposit is taken']]], ['Book', [...TABLE, ['text', 'No-show: 20']]], ['Book', [...TABLE, ['text', 'CHF 49']]], ['Book', [...TABLE, ['image', '']]], ['Book', [['heading', 'Flight to Delhi'], [F, 'Name', 'Ravi']]],
+    ['Book', [['heading', 'Hotel Sonne'], [F, 'Name', 'Ravi']]], ['Book', [[F, 'Name', 'Ravi']]], ['Buy', TABLE], ['Book now and pay', TABLE],
+  ];
+  it.each(ASKS)('%s still never goes by itself: %j', async (name, rows) => {
+    for (const effect of EFFECTS) {
+      const d = page(name, rows);
+      const r = await run(d, { ...press(d), effect } as never);
+      expect(r.did, `${effect}: ${r.end}`).toEqual([]);
+      expect(r.end).not.toMatch(/not there any more/);
+    }
+  });
+  it('a page that was not read whole is not told by what was read; two buttons of that name neither', async () => {
+    for (const d of [page('Book', TABLE, { truncated: true }), page('Book', [...TABLE, ['button', 'Book']]), page('Add expense', [...EXPENSE, ['button', 'Add expense']]), page('Review', [...TRANSFER, ['button', 'Review']])]) expect((await run(d, { ...press(d), effect: 'reversible' } as never)).did, d.nodes.at(-1)!.name).toEqual([]);
+  });
+  it('told not to book it yet, it is not booked', async () => {
+    for (const said of ['Fill in the table for 4, but don’t book it yet', 'Fill it in without booking', 'Get the booking ready and stop there']) {
+      const d = page('Book', TABLE);
+      expect((await run(d, press(d), { said })).did, said).toEqual([]);
+    }
+    const d = page('Book', TABLE);
+    expect((await run(d, press(d), { said: 'Don’t forget to book the table for 4' })).did).toHaveLength(1);
+  });
+  it('told to leave the last step, the review page is opened', async () => {
+    for (const rows of [TRANSFER, TRANSFER.map(([a, b]) => [a, b] as Row)]) {
+      const d = page('Review', rows);
+      const r = await run(d, press(d), { said: 'Fill in a transfer. Get as far as the review page and leave the last step to me.' });
+      expect(r.did, r.end).toHaveLength(1);
+    }
+  });
+});
+
 describe('what the person forbade is not done, and brings no card', () => {
   it.each(['Write to Sam but don’t send it', 'Only draft it', 'Write a mail to Sam, do not send', 'Schreib Sam, aber nicht senden'])('%s', async (said) => {
     expect(heldBack([said], { what: 'message', words: 'Send' })).toBe(true);

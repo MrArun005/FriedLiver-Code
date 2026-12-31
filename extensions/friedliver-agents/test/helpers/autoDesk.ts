@@ -9,7 +9,7 @@ import { SYSTEM_TOOLS } from '../../src/shared/system';
 import type { RiskCase } from '../riskCases';
 
 export interface Node { id: string; role: string; name: string; value?: string; disabled?: boolean; focused?: boolean }
-export interface Desk { app: string; title: string; nodes: Node[]; dialog?: string; default?: string; blind?: boolean; /** What the clipboard holds. */ clip?: string; before?: (cmd: string, d: Desk) => void }
+export interface Desk { app: string; title: string; nodes: Node[]; dialog?: string; default?: string; blind?: boolean; /** The helper says it left some of it out. */ truncated?: boolean; /** What the clipboard holds. */ clip?: string; before?: (cmd: string, d: Desk) => void }
 export function control(d: Desk, did: string[] = []): SystemControl {
   const focus = () => d.nodes.find((n) => n.focused);
   const told = (n: Node | undefined) => (n ? { role: n.role, name: n.name, secure: false, disabled: !!n.disabled, dialog: d.dialog ?? '', default: d.default ?? '', window: d.title } : { error: 'gone' });
@@ -17,7 +17,7 @@ export function control(d: Desk, did: string[] = []): SystemControl {
     const [cmd, , id, how] = e.args;
     d.before?.(cmd, d);
     if (cmd === 'apps') return { apps: [{ name: d.app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app: d.app, title: d.title }] };
-    if (cmd === 'read') return d.blind ? { error: 'noaccessibility' } : { title: d.title, window: '1', windows: ['1'], nodes: d.nodes.filter((n) => id === '-' || n.id === id || n.id.startsWith(`${id}.`)) };
+    if (cmd === 'read') return d.blind ? { error: 'noaccessibility' } : { title: d.title, ...(d.truncated ? { truncated: true } : {}), window: '1', windows: ['1'], nodes: d.nodes.filter((n) => id === '-' || n.id === id || n.id.startsWith(`${id}.`)) };
     if (cmd === 'describe') return id === '-' ? { ...told(focus()), ...(focus() ? {} : { error: undefined, role: '', name: '' }) } : told(d.nodes.find((n) => n.id === id));
     if (cmd === 'focused') return focus() ? { ...told(focus()), dialog: !!d.dialog } : { none: true };
     if (cmd === 'point') return d.blind ? { blind: true, window: 'w', width: 900, height: 900 } : { ...told(d.nodes.find((n) => /(^|\.)9$/.test(n.id))), id: d.nodes.find((n) => /(^|\.)9$/.test(n.id))?.id, window: 'w', width: 900, height: 900 };
