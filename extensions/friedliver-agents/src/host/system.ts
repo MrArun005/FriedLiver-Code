@@ -3122,6 +3122,8 @@ const PLAN_APP_MS = 3000;
 const SAVED_MS = 6000;
 /** How long a plan's check is asked again for, before what it found wrong is said. */
 const PLAN_CHECK_MS = 900;
+/** What a window is made of before its controls are there. */
+const FRAME_ROLES = /^(window|frame|pane|panel|group|filler|image|title bar|custom|unknown|static text|label|progress bar|document web|web page|web area|scroll pane|layered pane|root pane)$/i;
 /** How long until something is looked at again that is about to be there: soon at first, then less often. */
 export const lookAgainMs = (tries: number): number => Math.min(250, 40 * 2 ** tries);
 /** How long the app a name was found to mean is used without listing the windows again (SystemControl.identity). */
@@ -5795,6 +5797,9 @@ export class SystemControl {
     return this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), 'frame']), signal);
   }
 
+  /** Apps whose window still had nothing to use after a wait, and how often: they are not waited for again and again. */
+  private readonly barren = new Map<number, number>();
+
   /** Which window of an app was read last, and which dialogs it held. */
   private readonly fronts = new Map<number, string>();
 
@@ -5817,6 +5822,19 @@ export class SystemControl {
       waited += wait;
       await waitForControl(wait, signal);
       v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
+    }
+    // Any other app just opened: its splash, or a frame whose controls are not there yet (18 of 141 Windows apps, run
+    // 52938154283: Eclipse, GitKraken, Postman). Looked at again until there is something to use, for at most 2.5 s, and
+    // no more than twice for an app that never shows any (one that draws its own controls).
+    const bare = () => !(v.nodes ?? []).some((n) => !FRAME_ROLES.test(n.role));
+    if (most && !from && bare() && (this.barren.get(app.pid) ?? 0) < 2) {
+      for (let again = 0, waited = 0; waited < 2500 && bare(); again++) {
+        const wait = lookAgainMs(again);
+        waited += wait;
+        await waitForControl(wait, signal);
+        v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
+      }
+      if (bare()) this.barren.set(app.pid, (this.barren.get(app.pid) ?? 0) + 1);
     }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
     const title = plain(v.title ?? '', 200);

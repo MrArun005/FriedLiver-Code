@@ -54,7 +54,9 @@ it.runIf(!!LIST)('every app of the list is opened, read, used and closed', async
   const sys = new SystemControl({ home: os.homedir(), shotsBase: path.join(OUT, 'shots'), ...(uiHelper ? { uiHelper } : {}), appControl: () => 'doit' });
   const act = async (call: SystemCall, ms = 60_000) => {
     const signal = AbortSignal.timeout(ms);
-    return (await sys.prepare(call)).run(signal);
+    const p = await sys.prepare(call);
+    p.authorize?.('plan'); // as a person's yes: these are throw-away machines
+    return p.run(signal);
   };
   const windows = async () => (await sys.running(AbortSignal.timeout(20_000))).windows;
   const first = (e: unknown) => String(e instanceof Error ? e.message : e).split('\n')[0].slice(0, 200);
@@ -100,12 +102,20 @@ it.runIf(!!LIST)('every app of the list is opened, read, used and closed', async
       }
       const box = ls.map((l) => WRITTEN.exec(l)).find((m) => !!m && m[2] !== 'text');
       if (box) {
-        await step('type', () => act({ tool: 'system_ui_act', app, id: box[1], action: 'set_value', value: SAID, effect: 'reversible' }));
+        // A box that takes no value is typed into, as its refusal tells the agent to.
+        await step('type', async () => {
+          try {
+            return await act({ tool: 'system_ui_act', app, id: box[1], action: 'set_value', value: SAID, effect: 'reversible' });
+          } catch {
+            await act({ tool: 'system_ui_act', app, id: box[1], action: 'focus', effect: 'read_only' });
+            return act({ tool: 'system_ui_type', app, text: SAID, effect: 'reversible' });
+          }
+        });
         const again = await step('read again', () => act({ tool: 'system_ui_read', app }));
         row.typed = again?.includes(SAID) ? 'read back' : 'not read back';
       }
       try {
-        row.closed = (await act({ tool: 'system_ui_keys', app, keys: 'cmd+q', effect: 'reversible' }, 15_000)).split('\n')[0].slice(0, 80);
+        row.closed = (await act({ tool: 'system_ui_keys', app, keys: process.platform === 'darwin' ? 'cmd+q' : 'alt+f4', effect: 'reversible' }, 15_000)).split('\n')[0].slice(0, 80);
       } catch (e) {
         row.closed = `refused: ${first(e)}`;
       }
