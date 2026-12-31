@@ -5,6 +5,16 @@
 
 /** How long the voice stays loaded after it last spoke: a conversation keeps it, a quiet afternoon does not. */
 const IDLE_MS = 5 * 60_000;
+/** Samples a second, as maya.js makes them (not taken from there: that would load the voice's runtime here). */
+const RATE = 24_000;
+
+/**
+ * An answer that broke off after its first pieces ends there, with a moment of quiet as its last one: with no last piece the
+ * player waited for it for ever, and she took herself to be speaking still and no longer heard her name.
+ */
+function cutShort(c) {
+  if (c.pieces) c.onPiece?.({ samples: new Float32Array(RATE / 10), rate: RATE, text: '', last: true });
+}
 
 class MayaHost {
   /** fork(): a process with postMessage, on('message'), on('exit') and kill(). */
@@ -32,7 +42,7 @@ class MayaHost {
       // It ended before saying anything (its runtime would not load, say): the system's voice takes over for this run.
       clearTimeout(c?.timer);
       if (c && !c.pieces) this.broken = this.broken || "Maya's voice could not start";
-      if (c) c.onError?.(new Error("Maya's voice stopped"), c.pieces);
+      if (c) { cutShort(c); c.onError?.(new Error("Maya's voice stopped"), c.pieces); }
     });
     this.touch();
     return child;
@@ -91,7 +101,12 @@ class MayaHost {
       return;
     }
     if (m.kind === 'done') { this.current = null; c.onDone?.(); return; }
-    if (m.kind === 'error') { this.current = null; this.broken = this.broken || (c.pieces ? null : m.message); c.onError?.(new Error(m.message), c.pieces); }
+    if (m.kind === 'error') {
+      this.current = null;
+      this.broken = this.broken || (c.pieces ? null : m.message);
+      cutShort(c);
+      c.onError?.(new Error(m.message), c.pieces);
+    }
   }
 
   touch() {

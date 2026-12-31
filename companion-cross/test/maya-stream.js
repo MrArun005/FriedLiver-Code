@@ -57,6 +57,16 @@ module.exports = (async () => {
   first(start());
   await new Promise(resolve => setTimeout(resolve, 180));
   assert.deepEqual(heard, [false, true, false]);
+  // Broken off after its first piece, the answer still has a last one: the player ends, and she hears her name again.
+  heard.length = 0;
+  const broken = start();
+  host.message({ kind: 'piece', id: broken, last: false });
+  host.message({ kind: 'error', id: broken, message: 'Maya returned invalid audio' });
+  assert.deepEqual(heard, [false, true]);
+  // Before the first one nothing is said: the system's voice says it instead.
+  heard.length = 0;
+  host.message({ kind: 'error', id: start(), message: 'no model' });
+  assert.deepEqual(heard, []);
   host.stop();
   console.log('Maya streaming and bounded cache: ok');
 })();
