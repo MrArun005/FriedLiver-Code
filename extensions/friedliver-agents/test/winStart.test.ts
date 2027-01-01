@@ -24,6 +24,11 @@ describe.skipIf(!REAL)('opening apps from Start, on a real Windows desktop', () 
     note(`- open ${app}: **${Date.now() - at} ms** ${said.replace(/\s+/g, ' ').slice(0, 260)}`);
     return said;
   };
+  it('says what Start shows when it is not understood', async () => {
+    const said = await (sys as unknown as { ui(e: unknown, s: AbortSignal): Promise<object> }).ui((sys as unknown as { hostable(op: string, d: object, ms: number): unknown }).hostable('uiStart', { name: 'Character Map' }, 30_000), new AbortController().signal);
+    console.log(`START ${JSON.stringify(said)}`);
+    quit('charmap.exe');
+  }, 90_000);
   for (const [app, exe] of [['Notepad', 'notepad.exe'], ['Character Map', 'charmap.exe'], ['Notepad', 'notepad.exe']] as const)
     it(`${app}: its window comes up, and Start is closed`, async () => {
       quit(exe);

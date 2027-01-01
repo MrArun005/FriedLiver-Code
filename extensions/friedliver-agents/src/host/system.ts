@@ -2249,6 +2249,14 @@ const PS_UI_POINTER_CS = String.raw`
     var s = (said ?? "").Trim();
     return s.Equals(want, StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + ", App", StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + " App,", StringComparison.OrdinalIgnoreCase);
   }
+  /// What the window in front shows, for the trace where Start was not understood.
+  static string Seen() {
+    var b = new StringBuilder();
+    var h = GetForegroundWindow(); uint p; GetWindowThreadProcessId(h, out p);
+    b.Append(ProcessName((int)p)).Append(" ").Append(ClassOf(h)).Append(": ");
+    try { foreach (AutomationElement e in FromHandle(h).FindAll(TreeScope.Descendants, Condition.TrueCondition)) { if (b.Length > 1500) break; b.Append(e.Current.ControlType.ProgrammaticName.Replace("ControlType.", "")).Append("=").Append(e.Current.Name).Append(e.Current.IsOffscreen ? " (off)" : "").Append(" | "); } } catch (Exception) { }
+    return b.ToString();
+  }
   /// Opens an app as a person does: the Windows key, its name, and Enter once Start lists it first by exactly its name; listed
   /// further down, it is clicked. In one request. "why" when it was not done, with search closed again.
   public static string PtStart(string want) {
@@ -2290,7 +2298,7 @@ const PS_UI_POINTER_CS = String.raw`
         // First in the list now; further down only once the list has had time to put it first.
         if (hit != null && (first || clock.ElapsedMilliseconds - typed > 1200)) break;
       }
-      if (hit == null) { CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\"")); }
+      if (hit == null) { string seen = Seen(); CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\""), "seen", seen); }
       long listed = clock.ElapsedMilliseconds;
       if (first) TypeOne((char)10);
       else {

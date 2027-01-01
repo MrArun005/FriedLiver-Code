@@ -1,7 +1,7 @@
 // How long what a person asks for most takes on a real Mac, and whether it was done: an app opened, a page, a window
 // minimized. Run on CI's Mac (.github/workflows/mac-speed.yml) whenever its helper or system.ts changes, so that a step that
 // became slow shows at once (a page took 18 s to open, 2027-01-01). Never on a person's own computer.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
@@ -59,7 +59,11 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       },
     });
   }, 400_000);
-  afterAll(() => server.close());
+  afterAll(() => {
+    quit('Google Chrome');
+    server.closeAllConnections();
+    server.close();
+  });
 
   it('an app that does not run: Spotlight, its name, Return', async () => {
     quit('TextEdit');
@@ -79,7 +83,8 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
   }, 60_000);
 
   it('a page, in Chrome that is open', async () => {
-    execFileSync('/usr/bin/open', ['-a', 'Google Chrome', '--args', '--no-first-run', '--no-default-browser-check', `http://127.0.0.1:${port}/`]);
+    // Started itself and left running: `open` did not come back on this machine, and the page is served from here.
+    spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--no-first-run', '--no-default-browser-check', '--use-mock-keychain', `--user-data-dir=${mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-'))}`, `http://127.0.0.1:${port}/`], { stdio: 'ignore', detached: true }).unref();
     for (let i = 0; i < 60 && !asked.includes('/'); i++) await new Promise((r) => setTimeout(r, 500));
     await new Promise((r) => setTimeout(r, 3000));
     await timed('open Chrome, running', { tool: 'system_open', app: 'Google Chrome' });
