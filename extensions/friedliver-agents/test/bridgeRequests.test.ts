@@ -360,6 +360,15 @@ describe('the external client (Claude Code outside FriedLiver)', () => {
     }
   });
 
+  it('may paint without asking, but keeps no file among the person\'s own', async () => {
+    const { done, requests, signal } = ext(true);
+    const marks = [{ box: [0, 0, 9, 9] as [number, number, number, number], fill: '#000000' }];
+    await expect(requests.call(S1, { tool: 'browser_draw', marks, saveAs: 'x' }, signal)).rejects.toThrow(/Only FriedLiver's own chats/);
+    await expect(requests.call(S1, { tool: 'browser_blender', scene: { things: [{ shape: 'cube' }] }, saveAs: 'x' }, signal)).rejects.toThrow(/Only FriedLiver's own chats/);
+    expect(done).toEqual([]);
+    await expect(requests.call(S1, { tool: 'browser_draw', marks }, signal)).resolves.toBe('ok');
+  });
+
   it('asks before acting, saying what and where, and does nothing when denied', async () => {
     const { done, asks, requests, signal } = ext();
     await expect(requests.call(S1, { tool: 'browser_snapshot' }, signal)).resolves.toBe('ok');

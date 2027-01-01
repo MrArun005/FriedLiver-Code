@@ -891,6 +891,8 @@ export class BridgeRequests {
    */
   private async external(id: string, call: BrowserCall, signal: AbortSignal): Promise<string> {
     if (!this.host.browser) throw new Error("FriedLiver's built-in browser isn't available in this editor.");
+    // Painting asks nobody, so a program outside FriedLiver puts no files among the person's own with it.
+    if ((call.tool === 'browser_draw' || call.tool === 'browser_blender') && call.saveAs !== undefined) throw new Error('Only FriedLiver\'s own chats can keep a picture with save_as. Nothing was made; ask again without it.');
     if (call.tool === 'browser_open') call = { ...call, url: checkBrowserUrl(call.url) };
     const askDownload = (d: DownloadInfo) => this.externalDownload(id, d, signal);
     if (browserNeedsApproval(call.tool, undefined)) {
