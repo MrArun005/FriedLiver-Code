@@ -1,10 +1,8 @@
 // An app opened from Start as a person does (the Windows key, its name, Enter), on CI's own Windows desktop, timed; and that
 // Start is never left open, which broke every step after it once (run 50579872061). Never on a person's own computer.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { SystemControl } from '../src/host/system';
 
