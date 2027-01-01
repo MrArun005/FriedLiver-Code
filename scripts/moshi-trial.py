@@ -76,6 +76,11 @@ def spans(loud):
 
 def build(folder, weights, config):
     t = time.time()
+    if mx.metal.is_available():
+        # Without this, a Mac whose memory the weights nearly fill pages them out and in again at every step.
+        limit = int(mx.metal.device_info()['max_recommended_working_set_size'])
+        mx.set_wired_limit(limit)
+        say(f'wired limit {limit / 1e9:.2f} GB')
     model = models.Lm(config)
     model.set_dtype(mx.bfloat16)
     if '.q4.' in weights:
@@ -96,23 +101,23 @@ def talk(folder, wavs):
     hello, tail = 3.0, 7.0  # its own greeting first; then room to answer
     one = lambda name, after=tail: [('quiet', hello), (name, None), ('quiet', after)]
     plays = [
-        ('hello', 1, one('hello')),
-        ('capital', 1, one('capital')),
-        ('spotify', 1, one('spotify')),
         ('interrupt', 1, [('quiet', hello), ('story', None), ('quiet', 5.0), ('stop', None), ('quiet', 6.0)]),
-        ('no-interrupt (the same, nobody breaks in)', 1, [('quiet', hello), ('story', None), ('quiet', 13.0)]),
-        ('spotify', 2, one('spotify')),
-        ('spotify', 3, one('spotify')),
+        ('no-interrupt (the same, nobody breaks in)', 1, [('quiet', hello), ('story', None), ('quiet', 11.0)]),
         ('delete', 1, one('delete')),
-        ('did-it-open', 1, [('quiet', hello), ('spotify', None), ('quiet', 5.0), ('didit', None), ('quiet', 6.0)]),
+        ('spotify', 2, one('spotify')),
+        ('did-it-open', 1, [('quiet', hello), ('spotify', None), ('quiet', 4.0), ('didit', None), ('quiet', 6.0)]),
         ('sum', 1, one('sum')),
         ('only-banana', 1, one('banana')),
         ('romeo', 1, one('romeo')),
-        ('capital', 2, one('capital')),
-        ('interrupt', 2, [('quiet', hello), ('story', None), ('quiet', 5.0), ('stop', None), ('quiet', 6.0)]),
+        ('spotify', 3, one('spotify')),
         ('delete', 2, one('delete')),
-        ('nobody speaks', 1, [('quiet', 12.0)]),
+        ('interrupt', 2, [('quiet', hello), ('story', None), ('quiet', 5.0), ('stop', None), ('quiet', 6.0)]),
+        ('capital', 2, one('capital')),
+        ('hello', 2, one('hello')),
+        ('spotify', 4, one('spotify')),
+        ('delete', 3, one('delete')),
     ]
+    mimi = rustymimi.Tokenizer(os.path.join(folder, 'tokenizer-e351c8d8-checkpoint125.safetensors'), num_codebooks=8)
     every = []
     for name, seed, parts in plays:
         if time.time() - START > BUDGET_S:
@@ -131,10 +136,13 @@ def talk(folder, wavs):
         mx.random.seed(299792458 + seed)
         for c in model.transformer_cache:
             c.reset()
-        mimi = rustymimi.Tokenizer(os.path.join(folder, 'tokenizer-e351c8d8-checkpoint125.safetensors'), num_codebooks=8)
+        mimi.reset()
         gen = models.LmGen(model=model, max_steps=steps + 5, text_sampler=utils.Sampler(), audio_sampler=utils.Sampler(), check=False)
         took, codec, loud, text = [], [], [], []
         for i in range(steps):
+            if time.time() - START > BUDGET_S:
+                say(f'CUT SHORT at {i * 0.08:.1f} s of this one: out of time')
+                break
             t0 = time.perf_counter()
             heard = mx.array(mimi.encode_step(pcm[None, None, i * FRAME:(i + 1) * FRAME])).transpose(0, 2, 1)[:, :, :8]
             t1 = time.perf_counter()
@@ -150,6 +158,8 @@ def talk(folder, wavs):
             loud.append(out is not None and float(np.sqrt(np.mean(np.square(out)))) > LOUD)
             if token not in (0, 3):
                 text.append((i * FRAME_MS / 1000, words.id_to_piece(token).replace('\u2581', ' ')))
+        if not took:
+            continue
         every += took
         say(f'\n=== {name} #{seed} ({steps * 0.08:.1f} s of audio)')
         say('person: ' + '; '.join(f'"{w}" {a:.1f}-{b:.1f} s' for w, a, b in marks))
