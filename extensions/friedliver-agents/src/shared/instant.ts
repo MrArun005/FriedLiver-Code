@@ -10,6 +10,7 @@
 // cannot see the pointer. ("Stop" is voice.ts's own and stops the agent.)
 import type { PointerHereAction, SystemCall } from '../bridge/protocol';
 import { macFolder, macKeys, macPane } from './mac';
+import type { MediaKey } from './screenRisk';
 import { matchOpenSite } from './sites';
 import { isBrowserApp, isDangerousApp, parseKeys, type WindowAction } from './system';
 
@@ -32,9 +33,13 @@ export type Instant =
   /** The computer's own volume, whatever is in front. */
   | { kind: 'volume'; to: number | 'up' | 'down' | 'mute' | 'unmute' }
   /** The front window of the app in front. */
-  | { kind: 'window'; action: WindowAction }
+  | { kind: 'window'; action: WindowAction; app?: string }
+  /** A Mac keyboard's own keys: what plays, and the screen's brightness. */
+  | { kind: 'media'; key: MediaKey }
+  /** A new folder in one of the person's own folders. */
+  | { kind: 'folder'; path: string }
   /** In a browser only: the same keys do other things elsewhere (F5 writes the time in Notepad and starts a debugger). */
-  | { kind: 'browse'; go: 'back' | 'forward' | 'refresh' | 'new_tab' | 'reopen_tab' }
+  | { kind: 'browse'; go: 'back' | 'forward' | 'refresh' | 'new_tab' | 'reopen_tab'; app?: string }
   /** A few keys that mean the same in nearly every app; never in a terminal, where Ctrl+C stops what runs. */
   | { kind: 'edit'; do: 'undo' | 'redo' | 'copy' | 'paste' | 'select_all' | 'find' }
   /** The top or the end of what is in front. */
@@ -184,6 +189,10 @@ function matchWindow(said: string): Instant | null {
   const it = '(?:(?:this|the|my) window|this|it|window)';
   let m = new RegExp(`^(minimi[sz]e|maximi[sz]e)(?: ${it})?$`).exec(said);
   if (m) return { kind: 'window', action: m[1].startsWith('min') ? 'minimize' : 'maximize' };
+  // "Minimise Chrome": that app's window, whichever is in front.
+  const one = /^(minimi[sz]e|maximi[sz]e|hide) (?:the )?([\p{L}\p{N}' ]{2,30}?) (?:window|app)$/u.exec(said) ?? /^(minimi[sz]e|maximi[sz]e|hide) (?!the )([\p{L}\p{N}' ]{2,30})$/u.exec(said);
+  const app = one && anApp(one[2]);
+  if (app) return { kind: 'window', action: one[1].startsWith('max') ? 'maximize' : 'minimize', app };
   if (/^restore (?:(?:this|the|my) )?window$/.test(said)) return { kind: 'window', action: 'restore' };
   if (/^(?:make|put) (?:this|the|my) window (?:in )?full ?screen$|^full ?screen (?:this|the|my) window$/.test(said)) return { kind: 'window', action: 'full_screen' };
   m = new RegExp(`^(?:(?:snap|tile) (?:${it} )?|(?:move|put) (?:this|the|my) window )(?:to |on )?(?:the )?(left|right)(?: (?:side|half))?$`).exec(said);
@@ -195,7 +204,8 @@ function matchBrowse(said: string): Instant | null {
   const m = /^(?:go |page )(back|forward)(?: (?:a|one) page)?$/.exec(said);
   if (m) return { kind: 'browse', go: m[1] as 'back' | 'forward' };
   if (/^(?:refresh|reload)(?: (?:(?:the|this) )?(?:page|tab|site|website))?$/.test(said)) return { kind: 'browse', go: 'refresh' };
-  if (/^(?:open )?(?:a )?new tab$/.test(said)) return { kind: 'browse', go: 'new_tab' };
+  const tab = /^(?:open |make )?(?:a )?new (?:browser |empty |blank )?tab(?: in (?:the |my )?([\p{L}\p{N} ]{2,30}))?$/u.exec(said);
+  if (tab) return { kind: 'browse', go: 'new_tab', ...(tab[1] && tab[1] !== 'browser' ? { app: named(tab[1]) } : {}) };
   return /^(?:reopen|open) (?:the )?(?:last )?closed tab$|^reopen (?:the |that )?(?:last )?tab$/.test(said) ? { kind: 'browse', go: 'reopen_tab' } : null;
 }
 
@@ -212,6 +222,29 @@ function matchEdit(said: string): Instant | null {
   for (const [re, does] of EDITS) if (re.test(said)) return { kind: 'edit', do: does };
   const m = /^(?:scroll|go|jump) (?:all the way )?(?:to the |back to the )?(top|bottom|very top|very bottom)(?: of (?:the|this) page)?$/.exec(said);
   return m ? { kind: 'ends', to: m[1].endsWith('top') ? 'top' : 'bottom' } : null;
+}
+
+const named = (app: string): string => app.trim().replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+/** A few words that can be an app's name, as one; undefined for a thing ("the report", "all windows", "every tab"). */
+function anApp(text: string): string | undefined {
+  const app = text.trim();
+  const first = app.split(' ')[0];
+  return !app || app.split(' ').length > 3 || NOT_APPS.has(first) || THINGS.has(app) || /\b(?:every|everything|all|both|windows?|tabs?|apps?|screen|page|file|folder|in|on|with|and|to|for|from|of)\b/.test(app) ? undefined : named(app);
+}
+
+/** "Pause the video", "next song", "turn the brightness down": a Mac keyboard's own keys. */
+const MEDIA: readonly [RegExp, MediaKey][] = [
+  [/^(?:pause|resume|unpause)(?: (?:the |this |my )?(?:video|song|music|track|movie|film|playback|podcast|it))?(?: in [\p{L} ]{2,20})?$|^play pause$/u, 'play_pause'],
+  [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this |the )?(?:song|track)$/, 'next_track'],
+  [/^(?:play |go back to )?(?:the )?(?:previous|last) (?:song|track)$/, 'previous_track'],
+  [/^(?:turn|put) (?:the |my )?(?:screen )?brightness up$|^turn up (?:the |my )?(?:screen )?brightness$|^(?:increase|raise) (?:the |my )?(?:screen )?brightness$|^(?:make (?:the |my )?screen )?brighter$/, 'brightness_up'],
+  [/^(?:turn|put) (?:the |my )?(?:screen )?brightness down$|^turn down (?:the |my )?(?:screen )?brightness$|^(?:decrease|lower|reduce|dim) (?:the |my )?(?:screen )?(?:brightness|screen)$|^(?:make (?:the |my )?screen )?(?:dimmer|darker)$/, 'brightness_down'],
+];
+
+/** "Create a folder called Trips on my desktop", on the words as said: the name keeps its case. Only where the place is said. */
+function matchFolder(raw: string): Instant | null {
+  const m = /^(?:create|make|add) (?:a |an )?(?:new |empty )*folder (?:called |named )?["“'‘]?([^"”'’/\\:*?<>|]{1,60}?)["”'’]? (?:on|in|inside) (?:the |my )?(desktop|documents|downloads|pictures|movies|music)(?: folder)?[.!]?$/i.exec(raw.trim().replace(LEAD, '').replace(TAIL, ''));
+  return m && !/^(?:for|with|and|in|on)\b/i.test(m[1]) && !/[. ]$/.test(m[1]) ? { kind: 'folder', path: `~/${m[2][0].toUpperCase()}${m[2].slice(1).toLowerCase()}/${m[1]}` } : null;
 }
 
 /** "Switch to Chrome": an app's name, never a mode, a tab, a theme or an account. */
@@ -240,6 +273,8 @@ export function matchInstant(spoken: string): Instant | null {
   // On the words as said: what is typed keeps its case and punctuation, and a web address its dots.
   const typed = matchType(text);
   if (typed !== undefined) return { kind: 'type', text: typed };
+  const made = matchFolder(text);
+  if (made) return made;
   const url = matchSite(text);
   if (url) return { kind: 'site', url };
   // Two sentences are a request, never one command: "Open Notes. Type hello." opened an app named "Notes Type Hello".
@@ -248,6 +283,8 @@ export function matchInstant(spoken: string): Instant | null {
   if (!said || said.split(' ').length > 10) return null;
   const mac = matchMac(said);
   if (mac) return mac;
+  const media = MEDIA.find(([re]) => re.test(said));
+  if (media) return { kind: 'media', key: media[1] };
   const own = matchVolume(said) ?? matchWindow(said) ?? matchBrowse(said) ?? matchEdit(said) ?? matchFocus(said);
   if (own) return own;
   if (said.split(' ').length > 6 && !matchOpenSite(said)) return null;
@@ -318,6 +355,8 @@ export function instantSaid(did: Instant, result: string): string | undefined {
     return m ? (m[2] ? 'Muted.' : `Volume ${m[1]}.`) : undefined;
   }
   if (did.kind === 'mac') return did.keys === 'cmd+shift+3' ? 'I pressed the screenshot keys: it goes to your Desktop.' : did.pane ? `Here are the ${did.pane}.` : did.folder ? `Here is ${did.folder.slice(2)}.` : 'Done.';
+  if (did.kind === 'media') return /^Pressed /.test(result) ? (did.key === 'play_pause' ? 'I pressed play/pause.' : did.key.startsWith('brightness') ? 'I pressed the brightness key.' : 'I skipped it.') : undefined;
+  if (did.kind === 'folder') return /^Created /.test(result) ? `Made the folder ${did.path.split('/').pop()}.` : undefined;
   if (did.kind !== 'window') return undefined;
   const placed = PLACED[did.action];
   if (placed) return placed[0].test(result) ? placed[1] : "I tried, but the window isn't quite where you asked.";
@@ -347,6 +386,11 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
     if (cmd.folder) return { call: { tool: 'system_open', path: cmd.folder }, did: cmd };
     return front && parseKeys(cmd.keys!) && !runsCommands(front) ? { call: { tool: 'system_ui_keys', app: front, keys: cmd.keys! }, did: cmd } : undefined;
   }
+  // To the system, whatever is in front; an app is only named because the call has one.
+  if (cmd.kind === 'media') return mac ? { call: { tool: 'system_ui_keys', app: 'Finder', keys: cmd.key }, did: cmd } : undefined;
+  if (cmd.kind === 'folder') return { call: { tool: 'system_files', action: 'create_folder', paths: [cmd.path] }, did: cmd };
+  if (cmd.kind === 'window' && cmd.app) return { call: { tool: 'system_window', app: cmd.app, action: cmd.action }, did: cmd };
+  if (cmd.kind === 'browse' && cmd.app) return isBrowserApp(cmd.app) ? { call: { tool: 'system_ui_keys', app: cmd.app, keys: BROWSE_KEYS[cmd.go][mac ? 1 : 0] }, did: cmd } : undefined;
   if (cmd.kind === 'focus') return { call: { tool: 'system_focus', app: cmd.app }, did: cmd };
   // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).
   if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };

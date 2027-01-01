@@ -54,7 +54,7 @@ import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
-import { planFiles, planDocument, planTable, type FilesDeps } from './files';
+import { keepShot, planFiles, planDocument, planTable, type FilesDeps, shotPlace } from './files';
 import { officeWorker } from './office';
 import { realPath } from './paths';
 import { userSetting, type InspectedSetting } from './settings';
@@ -2231,6 +2231,78 @@ const PS_UI_POINTER_CS = String.raw`
   /// A search on a web page as a person does it, in one go: waits for the page (its address holds the site), moves the
   /// person's own cursor to the page's search box, clicks once, types, presses Enter. Nothing is read back between: each
   /// key goes down only while this app is in front, and never into a password field.
+  static readonly string[] Shell = { "SearchHost", "SearchApp", "SearchUI", "StartMenuExperienceHost", "ShellExperienceHost" };
+  static bool Searching() {
+    uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p);
+    return Array.IndexOf(Shell, ProcessName((int)p)) >= 0;
+  }
+  static void Tap(byte vk, bool extended) {
+    uint ext = extended ? 1u : 0u; byte scan = (byte)(MapVirtualKey(vk, 0) & 0xFF);
+    keybd_event(vk, scan, ext, new UIntPtr((uint)Mark)); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, scan, ext | 2u, new UIntPtr((uint)Mark));
+  }
+  [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")] static extern uint MapVirtualKey(uint code, uint type);
+  /// Start's search closed again, whatever it shows.
+  static void CloseSearch() { for (int i = 0; i < 3 && Searching(); i++) { Tap(0x1B, false); for (int n = 0; n < 10 && Searching(); n++) System.Threading.Thread.Sleep(30); } }
+  /// Exactly that app in Start's list: "Notepad, App, Press right to switch preview", "Notepad"; never "Notepad++" or a web page.
+  static bool IsApp(string said, string want) {
+    var s = (said ?? "").Trim();
+    return s.Equals(want, StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + ", App", StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + " App,", StringComparison.OrdinalIgnoreCase);
+  }
+  /// Opens an app as a person does: the Windows key, its name, and Enter once Start lists it first by exactly its name; listed
+  /// further down, it is clicked. In one request. "why" when it was not done, with search closed again.
+  public static string PtStart(string want) {
+    try {
+      Aware();
+      if (string.IsNullOrEmpty(want)) return Answer("error", "nothing to type");
+      foreach (char ch in want) if (ch < (char)32 || ch == (char)127) return Answer("error", "not text FriedLiver types");
+      var clock = Stopwatch.StartNew();
+      if (!Searching()) Tap(0x5B, true);
+      while (!Searching() && clock.ElapsedMilliseconds < 2500) System.Threading.Thread.Sleep(20);
+      if (!Searching()) return Answer("why", "Start did not open");
+      // Drawn first, then it takes keys: what is typed before that is lost.
+      System.Threading.Thread.Sleep(150);
+      long open = clock.ElapsedMilliseconds;
+      foreach (char ch in want) {
+        // Start hands over to search at the first letter: another window for a moment.
+        for (int n = 0; !Searching() && n < 15; n++) System.Threading.Thread.Sleep(20);
+        if (!Searching()) return Answer("why", "Start closed while its name was typed");
+        if (!TypeOne(ch)) { CloseSearch(); return Answer("why", "the keys could not be sent"); }
+        System.Threading.Thread.Sleep(25);
+      }
+      var rows = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem));
+      AutomationElement hit = null; bool first = false; string top = ""; long typed = clock.ElapsedMilliseconds;
+      while (clock.ElapsedMilliseconds - typed < 4000) {
+        System.Threading.Thread.Sleep(80);
+        if (!Searching()) return Answer("why", "Start closed before it listed anything");
+        hit = null; top = "";
+        try {
+          var window = FromHandle(GetForegroundWindow());
+          if (window == null) continue;
+          foreach (AutomationElement e in window.FindAll(TreeScope.Descendants, rows)) {
+            if (e.Current.IsOffscreen) continue;
+            string name = e.Current.Name ?? "";
+            bool item = e.Current.ControlType != ControlType.Button;
+            if (item && top == "" && name.Trim() != "") top = name;
+            if (item && IsApp(name, want)) { hit = e; first = top == name; break; }
+          }
+        } catch (ElementNotAvailableException) { hit = null; }
+        // First in the list now; further down only once the list has had time to put it first.
+        if (hit != null && (first || clock.ElapsedMilliseconds - typed > 1200)) break;
+      }
+      if (hit == null) { CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\"")); }
+      long listed = clock.ElapsedMilliseconds;
+      if (first) TypeOne((char)10);
+      else {
+        var f = FrameOf(hit);
+        if (f == null || !GlideTo(f[0] + Math.Min(f[2] / 2, 120), f[1] + f[3] / 2) || !Searching() || !Press(MLeftDown, MLeftUp)) { CloseSearch(); return Answer("why", "its row in Start could not be clicked"); }
+      }
+      for (long at = clock.ElapsedMilliseconds; Searching() && clock.ElapsedMilliseconds - at < 2500; ) System.Threading.Thread.Sleep(30);
+      if (Searching()) { CloseSearch(); return Answer("why", "Start stayed open after Enter"); }
+      return Answer("ok", true, "how", first ? "enter" : "click", "open", (int)open, "typed", (int)typed, "listed", (int)listed, "ms", (int)clock.ElapsedMilliseconds);
+    } catch (Exception x) { try { CloseSearch(); } catch (Exception) { } return Failed(x); }
+  }
+
   public static string PtSearch(string among, string site, string text, int waitMs) {
     try {
       Aware();
@@ -2650,6 +2722,8 @@ const UI_CALLS = {
   uiHand: psHeld(String.raw`[FlUi]::PtHand([int]$d.x, [int]$d.y, [int]$d.moves)`),
   /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
   uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([string]$d.pids, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
+  /** An app from Start, as a person opens it. */
+  uiStart: String.raw`[FlUi]::PtStart([string]$d.name)`,
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** After typing as keys that read back wrong: the field's value put right, while it still holds what was read. */
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
@@ -2765,6 +2839,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiWindow: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiWindow}`,
   uiHand: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiHand}`,
   uiSearch: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiSearch}`,
+  uiStart: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiStart}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPoint}`,
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
@@ -4462,6 +4537,29 @@ export class SystemControl {
   readonly fullAutoTally: Partial<Record<FullAutoKind, number>> = {};
   /** One-time codes that were filled in lately: shown nowhere, also not where the window is read again. */
   private readonly codes = new Map<string, number>();
+  private filesDeps(): FilesDeps {
+    const helper = this.platform === 'mac' ? this.screenHelper : undefined;
+    return {
+      platform: this.platform!, home: this.deps.home, documents: OPEN_EXTENSIONS, trash: (file, signal) => this.trash(file, signal),
+      sensitive: (real, access) => isSensitive(real, this.deps.home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], access),
+      ...(helper ? { media: async (job, signal) => {
+        const r = await this.run({ file: helper, args: ['media'], input: JSON.stringify(job), timeoutMs: 120_000 }, signal);
+        const v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as { error?: string; text?: string; width?: number; height?: number; seconds?: number };
+        if (r.code !== 0 || v.error) throw new Error(plain(v.error ?? 'the helper did not answer', 200));
+        return v;
+      } } : {}),
+    };
+  }
+
+  /**
+   * Work done on a file directly is shown to a person who watches: their Finder, in front, with the file picked out. They
+   * asked to see what is done, not for it to take a click a file (2026-12-31; the 100 jobs of 2027-01-01).
+   */
+  private async reveal(file: string, signal: AbortSignal): Promise<void> {
+    if (this.platform !== 'mac' || this.workMode() !== 'pause') return;
+    await this.run({ file: MAC_BIN.open, args: ['-R', file], timeoutMs: 5_000 }, signal).catch(() => undefined);
+  }
+
   private hidden(text: string): string {
     for (const [c, at] of this.codes) {
       if (Date.now() - at > CODE_KEPT_MS) this.codes.delete(c);
@@ -5020,8 +5118,13 @@ export class SystemControl {
             // As a person opens it, where they can see it; when that does not work, directly, saying why.
             const byHand = p === 'mac' && this.byHand() ? await this.launch(app.name, app.path, call.app, before, signal) : undefined;
             if (byHand?.window) return `Opened ${app.name}${named}: its window is up${byHand.title ? ` (${quote(byHand.title)})` : ''}. (${byHand.how})`;
+            const start = p === 'win' && this.byHand() ? await this.fromStart(app.name, signal) : undefined;
+            if (start && 'how' in start) {
+              const said = this.openWaitMs() ? await this.openedApp(call.app, app.name, before, signal, named) : `Opened ${app.name}${named}.`;
+              if (!/is still starting/.test(said)) return `${said} (${start.how})`;
+            }
             if (!byHand && (await this.openedPlainly(exec, store ? `shell:AppsFolder\\${store}` : app.path, signal))) return `Opened ${app.name}${named}. ${NOT_READ}`;
-            const why = byHand ? ` (${byHand.how})` : this.byHand() && p === 'linux' ? ' (Opened directly: each Linux desktop has its own app launcher, and FriedLiver does not drive them yet.)' : '';
+            const why = byHand ? ` (${byHand.how})` : start ? ` (Opened directly: ${'why' in start ? start.why : 'no window came up from Start'}.)` : this.byHand() && p === 'linux' ? ' (Opened directly: each Linux desktop has its own app launcher, and FriedLiver does not drive them yet.)' : '';
             if (!this.openWaitMs()) return `Opened ${app.name}${named}.${why}`;
             return `${await this.openedApp(call.app, app.name, before, signal, named)}${why}`;
           }), app.name, call.app);
@@ -5672,8 +5775,19 @@ export class SystemControl {
           return this.screen.preparePointer(call);
         }
         return 'screen' in call ? this.screen.preparePoint(call) : this.preparePoint(call);
-      case 'system_screen':
-        return this.screen.prepareShot();
+      case 'system_screen': {
+        const shot = this.screen.prepareShot();
+        if (!call.to) return shot;
+        const file = await shotPlace(call.to, new Date(), this.filesDeps());
+        return { ...shot, target: `file:${path.dirname(file)}`, text: `The screen, saved as ${file}`, summary: `Save a screenshot as ${path.basename(file)}`, run: async (signal) => {
+          const said = await shot.run(signal);
+          const main = /\(main\)[^]*?(\/[^\n]+\.png|[A-Z]:\\[^\n]+\.png)/.exec(said)?.[1];
+          if (!main) throw new Error('No picture of the screen was taken.');
+          const done = await keepShot(main, file);
+          await this.reveal(file, signal);
+          return done;
+        } };
+      }
       case 'system_ui_type':
         return this.prepareType(call);
       case 'system_ui_plan':
@@ -5716,8 +5830,15 @@ export class SystemControl {
       case 'system_table':
       case 'system_document':
       case 'system_files': {
-        const deps: FilesDeps = { platform: p, home: this.deps.home, documents: OPEN_EXTENSIONS, trash: (file, signal) => this.trash(file, signal), sensitive: (real, access) => isSensitive(real, this.deps.home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], access) };
-        return { tool, ...(await (call.tool === 'system_table' ? planTable(call, deps) : call.tool === 'system_document' ? planDocument(call, { ...deps, office: await officeWorker(this.platform!, this.env, (e, sig) => this.run(e, sig)) }) : planFiles(call, deps))) };
+        const deps = this.filesDeps();
+        const documents = call.tool === 'system_document' || (call.tool === 'system_files' && call.action === 'read' && call.paths.some((f) => /\.(?:ods|xlsx?|odt|docx?|rtf|odp|pptx?)$/i.test(f)));
+        const office = documents ? { office: await officeWorker(this.platform!, this.env, (e, sig) => this.run(e, sig)) } : {};
+        const { shows, run, ...plan } = await (call.tool === 'system_table' ? planTable(call, deps) : call.tool === 'system_document' ? planDocument(call, { ...deps, ...office }) : planFiles(call, { ...deps, ...office }));
+        return { tool, ...plan, run: async (signal) => {
+          const said = this.hidden(await run(signal));
+          if (shows) await this.reveal(shows, signal);
+          return said;
+        } };
       }
       case 'system_ui_say': {
         // A reply on the screen, by the corner pill: never a click or a key, never over where the pointer acts.
@@ -6974,12 +7095,12 @@ export class SystemControl {
   }
 
   /**
-   * Whether an app is opened the way a person does (friedliver.system.openLikeAPerson): on the Mac, not in the
-   * background. Not on Windows yet: on CI's runner Start found Notepad and Enter was pressed, but no window came up in
-   * time and Search stayed in front, so every desktop step after it failed (run 50579872061). Windows opens directly.
+   * Whether an app is opened the way a person does (friedliver.system.openLikeAPerson): from Spotlight on the
+   * Mac and Start on Windows (each in one request, closed again where it does not work), not in the background. Linux has
+   * no one launcher to drive.
    */
   private byHand(): boolean {
-    if (this.platform !== 'mac' && this.platform !== 'linux') return false;
+    if (!this.platform) return false;
     if (this.workMode() === 'background') return false;
     try {
       return this.deps.openLikeAPerson?.() === true;
@@ -7006,6 +7127,20 @@ export class SystemControl {
     if (r.window) await this.pinFront(app, asked, signal);
     const how = r.how === 'front' ? 'It was running, and is in front now.' : r.how === 'spotlight' ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : `Opened directly: ${plain(r.why ?? 'the visible way did not work', 160)}.`;
     return { app, title: plain(r.title ?? '', 80), window: !!r.window, how };
+  }
+
+  /** The same on Windows, from Start: the Windows key, its name, Enter, in one request (PtStart). `why` when it was not done. */
+  private async fromStart(name: string, signal: AbortSignal): Promise<{ how: string } | { why: string }> {
+    const exec = this.hostable('uiStart', { name }, 15_000);
+    this.actingExecs.add(exec);
+    try {
+      const r = await this.ui<{ how?: string; why?: string }>(exec, signal);
+      perfMark(`start ${JSON.stringify(r)}`);
+      return r.how ? { how: `Opened from Start (the Windows key, its name, ${r.how === 'enter' ? 'Enter' : 'a click on it'}), as a person would.` } : { why: plain(r.why ?? 'Start did not answer', 160) };
+    } catch (err) {
+      if (signal.aborted || this.halted) throw err;
+      return { why: plain(err instanceof Error ? err.message : String(err), 160) };
+    }
   }
 
   /** The person's browser on a Mac, as macOS keeps it (its https handler); Safari when none was chosen. */

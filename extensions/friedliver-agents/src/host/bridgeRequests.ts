@@ -19,7 +19,6 @@ import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
 import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
 import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode, isMail } from '../shared/appControlMode';
-import { DOCUMENT_IN_FRONT } from '../shared/documentCall';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool, isBrowserApp } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
@@ -33,7 +32,7 @@ import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
 import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } from '../shared/usageMeter';
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
-import { behindTheScenes, inFrontRefusal, screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
+import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
@@ -1008,8 +1007,6 @@ export class BridgeRequests {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
     const log = (result: string) => this.host.system?.audit(auditLine({ at: Date.now(), agent, chat: caller?.id ?? id, call, result }));
     const info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {};
-    // In front of the person it is done where they can see it; in the background, the direct way.
-    if (caller?.likeAPerson && behindTheScenes(call.tool) && this.host.system?.personMode?.() === 'pause') throw new Error(inFrontRefusal(call.tool));
     const record = (ok: boolean, more: { error?: string; result?: string }) =>
       this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call: this.toKeep(call), target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
     try {
@@ -1104,8 +1101,6 @@ export class BridgeRequests {
     const said = this.heard.get(call);
     const latest = said ?? this.latestWords(caller);
     if ((searches || TEACH_REFUSES.has(call.tool)) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
-    // In front of the person a document changes where they see it: in its app's window.
-    if (call.tool === 'system_document' && settings.whileIWork === 'pause' && (call.steps || call.save_as)) throw new Error(DOCUMENT_IN_FRONT);
     if (call.tool === 'system_ui_read') {
       // Reading a part of a window (from a control in it) counts a quarter: exploring one deep page is not 120 windows.
       if (!this.readRate.take(id, 'from' in call && call.from ? SYSTEM_LIMITS.partReadWeight : 1)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute (a part of a window counts a quarter). Wait a moment before the next.`);

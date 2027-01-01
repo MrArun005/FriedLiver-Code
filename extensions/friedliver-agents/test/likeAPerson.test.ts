@@ -31,7 +31,7 @@ describe('the setting and what a like-a-person chat keeps', () => {
     for (const t of ['index_search', 'browser_click', 'browser_type', 'ask_agent', 'send_to_chat', 'read_chat', 'remember', 'list_chats']) expect(screenTool(t), t).toBe(false);
     const off = offScreenTools();
     expect(off).toEqual(expect.arrayContaining(['index_search', 'browser_click', 'ask_agent', 'remember']));
-    // Every system_* tool is kept: the ones with nothing to see are for the background (behindTheScenes).
+    // Every system_* tool is kept.
     expect(off.filter((t) => t.startsWith('system_'))).toEqual([]);
     expect(off).not.toContain('task_checkpoint');
     // However an agent prefixes FriedLiver's tools, they are FriedLiver's; a tool of the same name elsewhere is not.

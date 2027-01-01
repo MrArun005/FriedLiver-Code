@@ -2,7 +2,7 @@
 // minimized. Run on CI's Mac (.github/workflows/mac-speed.yml) whenever its helper or system.ts changes, so that a step that
 // became slow shows at once (a page took 18 s to open, 2027-01-01). Never on a person's own computer.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -97,6 +97,31 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(r.ms).toBeLessThan(4000);
     expect(helper('focused', '1')).toBeDefined();
   }, 60_000);
+
+  it('pictures, a PDF, folders and a screenshot, each in one call, shown in Finder', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-batch-'));
+    try {
+      for (const n of ['a', 'b', 'c']) execFileSync('/usr/bin/sips', ['-s', 'format', 'jpeg', '/System/Library/CoreServices/DefaultDesktop.heic', '--resampleWidth', '1600', '--out', path.join(dir, `${n}.jpg`)], { stdio: 'ignore' });
+      const small = await timed('resize three pictures', { tool: 'system_files', action: 'resize', paths: ['a', 'b', 'c'].map((n) => path.join(dir, `${n}.jpg`)), size: 400, to: path.join(dir, 'small') });
+      expect(small.said).toMatch(/a\.jpg: 400 × \d+, b\.jpg: 400 × \d+, c\.jpg: 400 × \d+/);
+      const cut = await timed('crop a picture', { tool: 'system_files', action: 'crop', paths: [path.join(dir, 'a.jpg')], area: { x: 10, y: 20, width: 300, height: 200 } });
+      expect(cut.said).toMatch(/a \(cropped\)\.jpg: 300 × 200/);
+      writeFileSync(path.join(dir, 'bill.txt'), 'Water bill\nTotal 41.20\n');
+      execFileSync('/bin/sh', ['-c', `/usr/sbin/cupsfilter "${path.join(dir, 'bill.txt')}" > "${path.join(dir, 'bill.pdf')}" 2>/dev/null`]);
+      const read = await timed('read a PDF and a text', { tool: 'system_files', action: 'read', paths: [path.join(dir, 'bill.pdf'), path.join(dir, 'bill.txt')] });
+      expect(read.said.match(/Total 41\.20/g)).toHaveLength(2);
+      const shot = await timed('save a screenshot', { tool: 'system_screen', to: path.join(dir, 'shots', 'now.png') });
+      expect(shot.said).toMatch(/Saved the screenshot/);
+      expect(existsSync(path.join(dir, 'shots', 'now.png'))).toBe(true);
+      const made = await timed('create a folder', { tool: 'system_files', action: 'create_folder', paths: [path.join(dir, 'New')] });
+      await timed('rename a file', { tool: 'system_files', action: 'rename', paths: [path.join(dir, 'c.jpg')], to: 'd.jpg' });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(inFront()).toBe('Finder');
+      expect(made.ms).toBeLessThan(2000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it('whose the clipboard is: told by the Mac itself', async () => {
     execFileSync('/usr/bin/pbcopy', { input: 'theirs' });

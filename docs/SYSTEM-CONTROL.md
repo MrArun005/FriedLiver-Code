@@ -528,9 +528,12 @@ Spotlight, and Return once Spotlight lists the app first by exactly that name (e
 answers when the app's window is up. A page is opened the same way (`friedliver-ui visit`): the browser in front, a new
 tab, the address typed into its address field and read back from it, Return. The open itself is the one approval. If that
 way does not work, the app or page is opened directly and the agent is told why ("Opened directly: …"). A Stop or a
-take-over ends it, and the app is not opened behind your back. While agents work in the background, with the setting off, and on Windows, apps are opened directly. On
-Linux the setting is honoured by opening directly and saying why ("Opened directly: each Linux desktop has its own app launcher …"): GNOME Activities, KDE KRunner and the rest have no one way to drive and check. Windows is off for now: on CI's runner Start found Notepad and Enter was pressed, but
-no window came up in time and Search stayed in front, which broke every step after it.
+take-over ends it, and the app is not opened behind your back. While agents work in the background, or with the setting off, apps are opened directly. On
+Linux the setting is honoured by opening directly and saying why ("Opened directly: each Linux desktop has its own app launcher …"): GNOME Activities, KDE KRunner and the rest have no one way to drive and check.
+
+On Windows an app is opened from Start, in one request too: the Windows key, its name, and Enter once Start lists it first
+by exactly its name; listed further down, its row is clicked. Where Start does not list it or stays open, it is closed
+again and the app is opened directly, and the agent is told why.
 
 ### A chat voice started like a person (`friedliver.voice.mode`, docs/VOICE.md)
 

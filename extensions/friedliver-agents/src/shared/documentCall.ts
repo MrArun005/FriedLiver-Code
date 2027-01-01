@@ -107,8 +107,6 @@ export const stepWords = (s: DocumentStep): string => {
   return `${what}: ${Object.entries(rest).map(([k, v]) => `${k} ${typeof v === 'string' ? v : JSON.stringify(v)}`).join(', ')}`;
 };
 
-/** Said for a change while the person watches: then it is done in the window. */
-export const DOCUMENT_IN_FRONT = 'The person wants to watch this chat work, so FriedLiver changes no document out of sight: open it with system_open and work in its window. (system_document without steps only reads, and may be used.)';
 
 /** Every field of a step by its name: with no names given, small models wrote a whole step into `do`. */
 const S = { type: 'string' };

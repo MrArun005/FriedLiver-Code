@@ -1,11 +1,12 @@
-name: Mac speed
+name: Speed on real desktops
 
-# How long an app, a page and a window take on a real Mac (extensions/friedliver-agents/test/macSpeed.test.ts), within minutes
+# How long an app, a page and a window take on a real Mac and a real Windows (extensions/friedliver-agents/test/macSpeed.test.ts
+# and winStart.test.ts), within minutes
 # of a change to what does them. The full checks are ci.yml's.
 on:
   push:
     branches: [feature]
-    paths: ['.github/workflows/mac-speed.yml', 'extensions/friedliver-agents/native/friedliver-*.swift', 'extensions/friedliver-agents/src/host/system.ts', 'extensions/friedliver-agents/test/macSpeed.test.ts']
+    paths: ['.github/workflows/mac-speed.yml', 'extensions/friedliver-agents/native/friedliver-*.swift', 'extensions/friedliver-agents/src/host/system.ts', 'extensions/friedliver-agents/test/macSpeed.test.ts', 'extensions/friedliver-agents/test/winStart.test.ts']
   workflow_dispatch:
 
 permissions:
@@ -16,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  speed:
+  mac:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -35,3 +36,21 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npx vitest run test/macSpeed.test.ts
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Timed on a real Windows desktop
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+        run: |
+          npm ci --ignore-scripts
+          npx vitest run test/winStart.test.ts

@@ -17,9 +17,12 @@ export interface FilesDeps {
   documents: ReadonlySet<string>;
   /** Puts one file or folder in the Recycle Bin or Trash; never deletes it for good. */
   trash: (real: string, signal: AbortSignal) => Promise<void>;
+  /** The Mac's own picture, video and PDF work (friedliver-screen media); absent elsewhere. */
+  media?: (job: MediaJob, signal: AbortSignal) => Promise<{ text?: string; width?: number; height?: number; seconds?: number }>;
   /** LibreOffice with no window (officeHelper.ts), on copies in a private folder; absent where it is not installed. */
   office?: (job: OfficeJob, signal: AbortSignal) => Promise<OfficeAnswer>;
 }
+export type MediaJob = { do: 'pdf'; from: string } | { do: 'picture'; from: string; to: string; size?: number; area?: FilesCall['area'] } | { do: 'trim'; from: string; to: string; start: number; seconds: number };
 /** `bytes` are the document as it was (none: a new one); `as` is the ending it is written with (none: only read). */
 export interface OfficeJob {
   bytes?: Buffer;
@@ -38,6 +41,8 @@ export interface FilesPlan {
   target: string;
   text: string;
   summary: string;
+  /** What is there afterwards, for the person to see (system.ts reveal). */
+  shows?: string;
   /** Asked every time: the bin. */
   once?: boolean;
   run: (signal: AbortSignal) => Promise<string>;
@@ -190,6 +195,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
       target: `file:${path.dirname(dirs[0])}`,
       text: dirs.join('\n'),
       summary: `Create ${names(dirs)}`,
+      shows: dirs[0],
       run: async () => {
         for (const d of dirs) await mkdir(d, { recursive: true });
         return `Created ${dirs.join(', ')}.`;
@@ -207,6 +213,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
       target: `file:${path.dirname(file)}`,
       text: `${file}\n\n${text}`,
       summary: `Create ${name}`,
+      shows: file,
       run: async (signal) => {
         signal.throwIfAborted();
         await mkdir(path.dirname(file), { recursive: true });
@@ -235,6 +242,9 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
       }, `Moved to the ${bin}`),
     };
   }
+
+  if (action === 'read') return readAll(from, deps);
+  if (action === 'resize' || action === 'crop' || action === 'trim') return planMade(call, from, deps);
 
   let pairs: [string, string][] = [];
   if (action === 'rename') {
@@ -265,6 +275,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
     return {
       target: `file:${where}${to === where ? '' : ` → ${to}`}`,
       text: pairs.map(([f, t]) => `${f} → ${t}`).join('\n'),
+      shows: pairs[0][1],
       summary: pairs.length === 1 && action !== 'rename' && path.basename(pairs[0][1]) !== path.basename(from[0]) ? `${verb} ${path.basename(from[0])} to ${pairs[0][1]}` : action === 'rename' ? `Rename ${path.basename(from[0])} to ${path.basename(pairs[0][1])}` : `${verb} ${names(from)} to ${to}`,
       run: async (signal) => {
         await mkdir(to, { recursive: true });
@@ -290,6 +301,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
       target: `file:${where}${path.dirname(zip) === where ? '' : ` → ${path.dirname(zip)}`}`,
       text: `${from.join('\n')}\n→ ${zip}`,
       summary: `Zip ${names(from)} into ${path.basename(zip)}`,
+      shows: zip,
       run: async (signal) => {
         const items: ZipItem[] = [];
         for (const f of from) items.push(...(await gather(f, deps)));
@@ -309,6 +321,7 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
     target: `file:${where}${path.dirname(to) === where ? '' : ` → ${to}`}`,
     text: `${zip}\n→ ${to}`,
     summary: `Unzip ${path.basename(zip)} into ${to}`,
+    shows: to,
     run: async (signal) => {
       if ((await stat(zip)).size > ZIP_LIMITS.bytes) throw new Error('That zip is too big for FriedLiver to open.');
       const all = unzipped(await readFile(zip));
@@ -334,6 +347,99 @@ export async function planFiles(call: FilesCall, deps: FilesDeps): Promise<Files
       }
       const files = items.filter((i) => i.data).map((i) => i.name);
       return `Took ${files.length} file(s) out into ${to}: ${names(files)}. The zip is still there.`;
+    },
+  };
+}
+
+/** As much of several files as one answer holds, and as large a file as is read for it. */
+const READ_CHARS = 60_000;
+const READ_BYTES = 50 * 1024 * 1024;
+
+/** The words of text files and PDFs, several in one answer: a folder of bills took a step for each. */
+async function readAll(files: readonly string[], deps: FilesDeps): Promise<FilesPlan> {
+  for (const f of files) if (!(await stat(f)).isFile()) throw new Error(`${f} is a folder: list it, then name its files.`);
+  return {
+    target: `Look in ${path.dirname(files[0])}`,
+    text: files.join('\n'),
+    summary: `Read ${names(files)}`,
+    run: async (signal) => {
+      const each = Math.floor(READ_CHARS / files.length);
+      const parts: string[] = [];
+      for (const f of files) {
+        signal.throwIfAborted();
+        let text: string;
+        if ((await stat(f)).size > READ_BYTES) text = '(too big to read here)';
+        else if (/\.pdf$/i.test(f)) {
+          if (!deps.media) throw new Error('PDFs are read this way on a Mac only: open it with system_open and read its window.');
+          text = (await deps.media({ do: 'pdf', from: f }, signal)).text || '(no words in it: pictures of pages. Open it and read its window with ocr)';
+        } else if (documentKind(f) && !/\.csv$/i.test(f)) {
+          if (!deps.office) throw new Error(`${path.basename(f)} is read in its app here: LibreOffice was not found.`);
+          text = (await deps.office({ bytes: await readFile(f), from: extensionOf(f), steps: [] }, signal)).holds;
+        } else {
+          const bytes = await readFile(f);
+          text = bytes.subarray(0, 8000).includes(0) ? '(not a text file)' : bytes.toString('utf8');
+        }
+        parts.push(`${path.basename(f)}:\n${text.slice(0, each).trim()}${text.length > each ? `\n… ${text.length - each} more characters: read this file alone` : ''}`);
+      }
+      return `${parts.join('\n\n')}\n${DATA_NOTE}`;
+    },
+  };
+}
+
+/** Where a picture of the screen is kept: the .png named, or the folder, under the time it was taken. */
+export async function shotPlace(to: string, now: Date, deps: FilesDeps): Promise<string> {
+  const asked = await place(to, deps);
+  const file = /\.png$/i.test(asked) ? asked : path.join(await folder(to, deps), `Screenshot ${day(now).replace(':', '.')}.${String(now.getSeconds()).padStart(2, '0')}.png`);
+  await free('', file);
+  return file;
+}
+export async function keepShot(shot: string, file: string): Promise<string> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await copyFile(shot, file, constants.COPYFILE_EXCL);
+  return `Saved the screenshot as ${file} (${size((await stat(file)).size)}).`;
+}
+
+const PICTURE = /\.(?:png|jpe?g|heic|tiff?|gif|bmp)$/i;
+const VIDEO = /\.(?:mp4|mov|m4v)$/i;
+
+/** Pictures made smaller or cut, a video cut shorter: each a new file beside the original, which stays, or in the folder `to`. */
+async function planMade(call: FilesCall, from: readonly string[], deps: FilesDeps): Promise<FilesPlan> {
+  const media = deps.media;
+  if (!media) throw new Error(`${call.action} works on a Mac only: do it in an app.`);
+  const takes = call.action === 'trim' ? VIDEO : PICTURE;
+  const odd = from.find((f) => !takes.test(f));
+  if (odd) throw new Error(`${path.basename(odd)} is not a ${call.action === 'trim' ? 'video (.mp4, .mov or .m4v)' : 'picture'} it works on.`);
+  const asked = call.to === undefined ? undefined : await place(call.to, deps);
+  const named = from.length === 1 && !!asked && takes.test(asked);
+  const to = asked && !named ? await folder(call.to!, deps) : undefined;
+  const mark = call.action === 'resize' ? `${call.size}px` : call.action === 'crop' ? 'cropped' : 'trimmed';
+  const pairs = from.map((f): [string, string] => {
+    if (named) return [f, asked];
+    const dir = to ?? path.dirname(f);
+    const ext = path.extname(f);
+    return [f, path.join(dir, dir === path.dirname(f) ? `${path.basename(f, ext)} (${mark})${ext}` : path.basename(f))];
+  });
+  if (named && path.extname(asked).toLowerCase() !== path.extname(from[0]).toLowerCase()) throw new Error(`Keep the file's ending: ${path.extname(from[0])}.`);
+  if (new Set(pairs.map(([, t]) => t.toLowerCase())).size !== pairs.length) throw new Error('Two of those have the same name: they cannot both go in one folder.');
+  for (const [f, t] of pairs) await free(f, t);
+  const verb = call.action === 'resize' ? 'Resize' : call.action === 'crop' ? 'Crop' : 'Trim';
+  return {
+    target: `file:${path.dirname(pairs[0][1])}`,
+    text: pairs.map(([f, t]) => `${f} → ${t}`).join('\n'),
+    summary: `${verb} ${names(from)}`,
+    shows: pairs[0][1],
+    run: async (signal) => {
+      await mkdir(path.dirname(pairs[0][1]), { recursive: true });
+      const dest = new Map(pairs);
+      const sizes: string[] = [];
+      const said = await each(from, signal, async (f) => {
+        const t = dest.get(f)!;
+        await free(f, t);
+        const r = await media(call.action === 'trim' ? { do: 'trim', from: f, to: t, start: call.start ?? 0, seconds: call.seconds! } : { do: 'picture', from: f, to: t, ...(call.size ? { size: call.size } : {}), ...(call.area ? { area: call.area } : {}) }, signal);
+        if (!(await there(t))) throw new Error('nothing was written');
+        sizes.push(`${path.basename(t)}: ${r.seconds !== undefined ? `${r.seconds.toFixed(1)} s` : `${r.width} × ${r.height}`}`);
+      }, `${verb === 'Trim' ? 'Trimmed' : verb === 'Crop' ? 'Cropped' : 'Resized'} into ${path.dirname(pairs[0][1])}`);
+      return `${said} Made, as read back from each: ${sizes.join(', ')}. The originals are as they were.`;
     },
   };
 }
@@ -379,6 +485,7 @@ export async function planTable(call: TableCall, deps: FilesDeps): Promise<Files
     target: `file:${path.dirname(file)}`,
     text: `${file}\n${said}\nThe file as it was goes to the ${bin}.`,
     summary: `${call.action === 'sort' ? 'Sort' : call.action === 'total' ? 'Add a total row to' : call.action === 'add_row' ? 'Add a row to' : 'Add a column to'} ${name}`,
+    shows: file,
     run: async (signal) => {
       signal.throwIfAborted();
       if (!(await readFile(file)).equals(before.bytes)) throw new Error(`${name} was changed meanwhile, so nothing was done. Try again.`);
@@ -451,6 +558,7 @@ export async function planDocument(call: DocumentCall, deps: FilesDeps): Promise
     target: `file:${path.dirname(to)}`,
     text: `${to}${to === file ? '' : ` (from ${file}, which stays as it is)`}\n${steps.map(stepWords).join('\n')}${over ? `\nThe file as it was goes to the ${binName(deps.platform)}.` : ''}`.trimEnd(),
     summary: `${isNew ? 'Make' : steps.length ? 'Change' : 'Save'} ${path.basename(to)}`,
+    shows: to,
     run: async (signal) => {
       signal.throwIfAborted();
       const done = await office({ bytes, from: extensionOf(file), as: extensionOf(to), steps }, signal);

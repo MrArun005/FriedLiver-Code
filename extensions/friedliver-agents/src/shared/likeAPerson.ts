@@ -20,9 +20,6 @@ export function voiceModeOf(v: unknown): VoiceMode {
   return v === 'agent' ? 'agent' : 'likeAPerson';
 }
 
-/** What works with nothing to see on the screen: for the background only. */
-const UNSEEN: ReadonlySet<string> = new Set(['system_files', 'system_table', 'system_document', 'system_setting', 'system_shortcut', 'system_notify']);
-
 /** The FriedLiver tools a like-a-person chat keeps: the ones that work on the screen, and its progress notes. */
 export function screenTool(tool: string): boolean {
   return tool.startsWith('system_') || tool === 'task_checkpoint' || MAYA_ONLY.includes(tool) || LOOK_UP.includes(tool);
@@ -32,18 +29,6 @@ export function screenTool(tool: string): boolean {
 export const MAYA_ONLY: readonly string[] = ['maya_friedliver', 'maya_learned'];
 /** Looking something up in FriedLiver's own browser: opening and reading, never pressing or typing there. */
 export const LOOK_UP: readonly string[] = ['browser_open', 'browser_snapshot', 'browser_back'];
-
-/**
- * Whether a tool works with nothing to see: files, tables, documents and settings changed directly. The owner,
- * 2026-12-31: "it should use the laptop like I use it", not "behind, like black magic", and "don't remove a thing, if I
- * ask it to work in the background how will it do it?". So a like-a-person chat has them all, and uses these only while
- * it works in the background (SystemControl.personMode).
- */
-export const behindTheScenes = (tool: string): boolean => UNSEEN.has(tool);
-
-/** Said to the agent for one of those while it works in front. */
-export const inFrontRefusal = (tool: string): string =>
-  `FriedLiver did not run ${tool}: you are working in front of the person, who wants to see it done. Do it in the app itself (Finder or File Explorer, the spreadsheet or document app, System Settings) with system_open and system_ui_plan. ${tool} works once they ask for the background.`;
 
 /** Said to the agent for a FriedLiver tool that does not work on the screen (the index, the built-in browser, other chats, memory). */
 export function screenOnlyRefusal(tool: string): string {

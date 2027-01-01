@@ -139,7 +139,7 @@ export interface SystemKeys {
   /** Windows: the virtual key pressed with the Windows key, and the other modifiers held (VK_CONTROL, VK_SHIFT, VK_MENU). */
   win?: { vk: number; mods: number[]; extended: boolean };
   /** Mac: the helper's fixed hotkey name (friedliver-screen hotkey). */
-  mac?: 'mission_control' | 'app_windows' | 'space_left' | 'space_right';
+  mac?: 'mission_control' | 'app_windows' | 'space_left' | 'space_right' | MediaKey;
 }
 
 const WIN_VK: Record<string, number> = { up: 0x26, down: 0x28, left: 0x25, right: 0x27, home: 0x24, tab: 0x09, ...Object.fromEntries('abcdefghijklmnopqrstuvwxyz0123456789'.split('').map((c) => [c, c.toUpperCase().charCodeAt(0)])) };
@@ -176,6 +176,10 @@ const WIN_REFUSED: Record<string, string> = {
   'win+v': 'Win+V opens the clipboard history: FriedLiver never touches the clipboard that way.',
   'win+r': 'Win+R opens the Run box, which runs any command: FriedLiver does not use it. Open apps with system_open.',
 };
+/** A keyboard's own keys for what plays and the screen's brightness, on a Mac. */
+const MEDIA_KEYS = { play_pause: 'press play/pause', next_track: 'go to the next track', previous_track: 'go to the track before', brightness_up: 'make the screen brighter', brightness_down: 'make the screen darker' } as const;
+export type MediaKey = keyof typeof MEDIA_KEYS;
+export const isMediaKey = (text: string): text is MediaKey => Object.hasOwn(MEDIA_KEYS, text);
 const MAC_COMBOS: Record<string, { words: string; mac: NonNullable<SystemKeys['mac']> }> = {
   'ctrl+up': { words: 'open Mission Control (⌃↑)', mac: 'mission_control' },
   'ctrl+down': { words: 'show the app\'s windows (⌃↓)', mac: 'app_windows' },
@@ -214,6 +218,7 @@ export function systemKeys(text: string, platform: 'mac' | 'win' | 'other'): Sys
     return { combo: win, words: c.words, risk: c.risk ?? 'none', win: { vk: WIN_VK[key], mods, extended: ['up', 'down', 'left', 'right', 'home'].includes(key) } };
   }
   if (platform === 'mac') {
+    if (isMediaKey(text)) return { combo: text, words: MEDIA_KEYS[text], risk: 'none', mac: text };
     const k = text.toLowerCase().replace(/\s+/g, '').replace(/control|⌃/g, 'ctrl').replace(/↑/g, 'up').replace(/↓/g, 'down').replace(/←/g, 'left').replace(/→/g, 'right');
     if (Object.hasOwn(MAC_COMBOS, k)) return { combo: k, words: MAC_COMBOS[k].words, risk: 'none', mac: MAC_COMBOS[k].mac };
   }

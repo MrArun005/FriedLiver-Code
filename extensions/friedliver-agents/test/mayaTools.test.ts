@@ -1,5 +1,5 @@
 // What Maya's own chats may do that others may not, and the other way about: FriedLiver itself, what she learned, a page
-// to read in FriedLiver's browser, and the tools with nothing to see only while she works in the background.
+// to read in FriedLiver's browser; and files worked on directly, in front as well.
 import { describe, expect, it, vi } from 'vitest';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { EMPTY_STATE, reduce, type AppState } from '../src/shared/model';
@@ -25,10 +25,10 @@ function maya(o: { mode?: 'pause' | 'background'; appControl?: 'doit' | 'careful
 const files = { tool: 'system_files', action: 'list', paths: ['/tmp'] };
 
 describe("the tools of Maya's own chats", () => {
-  it('in front, what has nothing to see is done in the app instead; in the background it is there', async () => {
+  it('files and documents are worked on directly in front too (48 steps of clicking were one call, 2027-01-01)', async () => {
     const front = maya();
-    await expect(front.call(files)).rejects.toThrow(/in front of the person.*Finder/s);
-    expect(front.prepare).not.toHaveBeenCalled();
+    await front.call(files).catch(() => {});
+    expect(front.prepare).toHaveBeenCalled();
     const back = maya({ mode: 'background' });
     await back.call(files).catch(() => {});
     expect(back.prepare).toHaveBeenCalled();

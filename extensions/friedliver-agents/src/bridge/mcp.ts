@@ -550,9 +550,9 @@ function systemTools() {
       name: 'system_screen',
       title: 'Screenshot the whole screen',
       description:
-        'Saves a PNG of each display (the whole desktop: the Dock or taskbar, the menu bar and its extras or the tray, notifications, every window) to private files and returns their paths, sizes and scales; read the files to see them. FriedLiver\'s own windows are left out where the system allows. Use it for what is outside one app\'s window, then system_ui_point with screen: true. Asked for every time. macOS and Windows.' +
+        'Saves a PNG of each display (the whole desktop: the Dock or taskbar, the menu bar and its extras or the tray, notifications, every window) to private files and returns their paths, sizes and scales; read the files to see them. FriedLiver\'s own windows are left out where the system allows. Use it for what is outside one app\'s window, then system_ui_point with screen: true. To keep a picture of the screen for the person, give `to`: the folder or .png file; one call, nothing else. macOS and Windows.' +
         ASKS,
-      inputSchema: schema({}, []),
+      inputSchema: schema({ to: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name } }, []),
       annotations: { readOnlyHint: true },
     },
     {
@@ -616,7 +616,8 @@ function systemTools() {
       name: 'system_files',
       title: 'Files and folders',
       description:
-        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `create_file` (a new text file, .txt, .md or .csv for one, with all of its `text`: one call instead of an editor, unless the user named the app to write it in; never a sheet, a deck or a document of an office app, written as text or renamed to be one: those are made in their app), `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, " +
+        "Works with the user's files and folders directly: far quicker and surer than clicking in File Explorer or Finder. `list` a folder (names, sizes, dates), `create_folder`, `create_file` (a new text file, .txt, .md or .csv for one, with all of its `text`: one call instead of an editor, unless the user named the app to write it in; never a sheet, a deck or a document of an office app, written as text or renamed to be one: those are made with system_document or in their app), `move` or `copy` files into the folder `to` (made when it is not there; for one file, `to` may be its new path and name), `rename` one to the name `to`, `read` the words of several text files, documents and PDFs in one answer, " +
+        'on a Mac `resize` pictures (`size`: the longest side in pixels) or `crop` them (`area`, in pixels), and `trim` a video (`start`, `seconds`): each makes a new file beside the original or in `to`, ' +
         '`zip` files or a folder (`to`: the zip to make; beside them by default), `unzip` one (`to`: the folder), `trash` to the Recycle Bin or Trash (asked every time). ' +
         `Several files at once in \`paths\`, up to ${FILES_MAX}; move, copy and zip also take D:/work/*.pdf. It never replaces a file that is there, never deletes for good, and does not touch system folders, settings or keys.` +
         ASKS,
@@ -626,7 +627,11 @@ function systemTools() {
           path: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'The file or folder: an absolute path.' },
           paths: { type: 'array', items: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name }, maxItems: FILES_MAX, description: 'Several, instead of `path`.' },
           text: { type: 'string', maxLength: NEW_FILE_MAX, description: 'create_file: all that the file holds.' },
-          to: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'move, copy, unzip: the folder. rename: the new name. zip: the zip file.' },
+          to: { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name, description: 'move, copy, unzip, resize, crop, trim: the folder. rename: the new name. zip: the zip file.' },
+          size: { type: 'integer', minimum: 1, maximum: 20_000 },
+          area: { type: 'object', additionalProperties: false, required: ['x', 'y', 'width', 'height'], properties: { x: { type: 'integer' }, y: { type: 'integer' }, width: { type: 'integer' }, height: { type: 'integer' } } },
+          start: { type: 'number', minimum: 0 },
+          seconds: { type: 'number', minimum: 0.1 },
         },
         ['action'],
       ),

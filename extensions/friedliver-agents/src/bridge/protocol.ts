@@ -1,7 +1,7 @@
 // Lines between the FriedLiver MCP server an agent session runs (dist/bridge.js)
 // and the extension host, over a local socket: one JSON object per line.
 // The host treats every line as untrusted and checks it here first.
-import { isWinShortcut, searchKeys } from '../shared/screenRisk';
+import { isMediaKey, isWinShortcut, searchKeys } from '../shared/screenRisk';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
@@ -68,7 +68,9 @@ export type SystemCall =
   | { tool: 'system_open'; path: string; in?: string }
   /** `search`: typed into that page's own search box. FriedLiver's own (host/quickTask.ts): parseCall never passes it on. */
   | { tool: 'system_open'; url: string; in?: string; search?: string; effect?: Effect }
-  | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
+  | { tool: 'system_apps' | 'system_clipboard_read' }
+  /** `to`: a folder or .png file the picture of the main display is kept in. */
+  | { tool: 'system_screen'; to?: string }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
   | { tool: 'system_shortcut'; name: string; effect?: Effect }
@@ -259,8 +261,9 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return relPath(a.path) ? { tool, path: a.path } : null;
     case 'system_apps':
     case 'system_clipboard_read':
-    case 'system_screen':
       return { tool };
+    case 'system_screen':
+      return a.to === undefined ? { tool } : name(a.to) ? { tool, to: a.to } : null;
     case 'system_open': {
       const a = openArgs(args as Obj);
       const key = oneOf(a, ['app', 'path', 'url']);
@@ -324,7 +327,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_ui_keys':
       // The search shortcuts (cmd+space, the Windows key, Win+S) and the Windows key's own shortcuts are their own small
       // path (screenRisk.ts); a Windows-key combination not on that list (Win+R, Win+V) is not taken.
-      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && (parseKeys(a.keys) || searchKeys(a.keys) || isWinShortcut(a.keys)) ? { tool, app: a.app, keys: a.keys } : null;
+      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && (parseKeys(a.keys) || searchKeys(a.keys) || isWinShortcut(a.keys) || isMediaKey(a.keys)) ? { tool, app: a.app, keys: a.keys } : null;
     case 'system_ui_point':
       // `at: 'pointer'` (where the person's own pointer is) is FriedLiver's, for a spoken "click": never an agent's.
       if (a.at !== undefined) return null;

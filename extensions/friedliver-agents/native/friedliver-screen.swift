@@ -24,8 +24,10 @@
 // FriedLiver's own windows (the excluded pids), or over the processes that draw macOS's security and privacy
 // prompts. It decides nothing: FriedLiver asks the person before it runs this.
 
+import AVFoundation
 import AppKit
 import ApplicationServices
+import PDFKit
 import Vision
 
 func finish(_ object: [String: Any]) -> Never {
@@ -368,6 +370,53 @@ case "clipboard":
     // How often what is copied has changed on this Mac: told apart is who copied last, not what it holds.
     finish(["change": NSPasteboard.general.changeCount])
 
+case "media":
+    // system_files' picture, video and PDF work: what to do on standard input. Writes only a new file, `to`.
+    guard let job = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String: Any],
+          let what = job["do"] as? String, let from = job["from"] as? String else { usage() }
+    let source = URL(fileURLWithPath: from)
+    let to = (job["to"] as? String).map { URL(fileURLWithPath: $0) }
+    if let to = to, FileManager.default.fileExists(atPath: to.path) { finish(["error": "a file is there already"]) }
+    if what == "pdf" {
+        guard let pdf = PDFDocument(url: source) else { finish(["error": "it could not be read as a PDF"]) }
+        if pdf.isLocked { finish(["error": "it is locked with a password"]) }
+        var words = ""
+        for i in 0..<pdf.pageCount where words.utf16.count < 200_000 { words += (pdf.page(at: i)?.string ?? "") + "\n" }
+        finish(["text": words, "pages": pdf.pageCount])
+    } else if what == "picture", let to = to {
+        guard let image = CGImageSourceCreateWithURL(source as CFURL, nil), let kind = CGImageSourceGetType(image),
+              let first = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+              let wide = first[kCGImagePropertyPixelWidth] as? Int, let high = first[kCGImagePropertyPixelHeight] as? Int else { finish(["error": "it could not be read as a picture"]) }
+        // Turned as it is shown (a phone's photo says how), at most as large as it is: never made bigger.
+        let side = min(job["size"] as? Int ?? max(wide, high), max(wide, high))
+        let asked: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side]
+        guard var made = CGImageSourceCreateThumbnailAtIndex(image, 0, asked as CFDictionary) else { finish(["error": "the picture could not be drawn"]) }
+        if let area = job["area"] as? [String: Int], let x = area["x"], let y = area["y"], let width = area["width"], let height = area["height"] {
+            guard x + width <= made.width, y + height <= made.height, let cut = made.cropping(to: CGRect(x: x, y: y, width: width, height: height)) else { finish(["error": "that area is not inside the picture, which is \(made.width) × \(made.height)"]) }
+            made = cut
+        }
+        guard let out = CGImageDestinationCreateWithURL(to as CFURL, kind, 1, nil) else { finish(["error": "this Mac does not write that kind of picture"]) }
+        CGImageDestinationAddImage(out, made, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(out), let again = CGImageSourceCreateWithURL(to as CFURL, nil),
+              let now = CGImageSourceCopyPropertiesAtIndex(again, 0, nil) as? [CFString: Any] else { finish(["error": "the picture was not written"]) }
+        finish(["ok": true, "width": now[kCGImagePropertyPixelWidth] as? Int ?? 0, "height": now[kCGImagePropertyPixelHeight] as? Int ?? 0])
+    } else if what == "trim", let to = to, let seconds = job["seconds"] as? Double {
+        let video = AVURLAsset(url: source)
+        let start = job["start"] as? Double ?? 0
+        guard video.duration.seconds > start else { finish(["error": "the video is only \(String(format: "%.1f", video.duration.seconds)) s long"]) }
+        // Written anew, so that it begins and ends where asked: as it is, it can be cut only at whole pictures, seconds apart.
+        guard let export = AVAssetExportSession(asset: video, presetName: AVAssetExportPresetHighestQuality) else { finish(["error": "the video could not be read"]) }
+        export.outputURL = to
+        export.outputFileType = to.pathExtension.lowercased() == "mov" ? .mov : to.pathExtension.lowercased() == "m4v" ? .m4v : .mp4
+        export.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600), duration: CMTime(seconds: min(seconds, video.duration.seconds - start), preferredTimescale: 600))
+        let done = DispatchSemaphore(value: 0)
+        export.exportAsynchronously { done.signal() }
+        done.wait()
+        guard export.status == .completed else { finish(["error": export.error?.localizedDescription ?? "the video was not written"]) }
+        finish(["ok": true, "seconds": AVURLAsset(url: to).duration.seconds])
+    }
+    usage()
+
 case "displays":
     finish(["displays": displays().map(describe)])
 
@@ -383,6 +432,18 @@ case "hotkey":
         "space_left": (123, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
         "space_right": (124, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
     ]
+    // The keyboard's own keys for what plays and for the screen's brightness (IOKit's NX_KEYTYPE numbers).
+    let special: [String: Int] = ["play_pause": 16, "next_track": 17, "previous_track": 18, "brightness_up": 2, "brightness_down": 3]
+    if arguments.count == 3, let key = special[arguments[2]] {
+        guard AXIsProcessTrusted() else { finish(["trusted": false]) }
+        for state in [0xa, 0xb] {
+            guard let e = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)), timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: (key << 16) | (state << 8), data2: -1)?.cgEvent else { finish(["error": "the key event could not be made"]) }
+            e.setIntegerValueField(.eventSourceUserData, value: FL_MARK)
+            e.post(tap: .cghidEventTap)
+            usleep(30_000)
+        }
+        finish(["trusted": true, "ok": true])
+    }
     guard arguments.count == 3, let hotkey = hotkeys[arguments[2]] else { usage() }
     let (code, keyFlags) = hotkey
     guard AXIsProcessTrusted() else { finish(["trusted": false]) }

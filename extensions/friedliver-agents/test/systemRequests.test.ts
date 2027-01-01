@@ -587,14 +587,13 @@ describe('app control: careful and Do it', () => {
     expect(await p).not.toContain(DOIT_INSTRUCTIONS);
   });
 
-  it('a document is changed out of sight in the background only: in front it is done in its window', async () => {
+  it('a document is changed directly in front and in the background: what it became is shown afterwards (system.ts reveal)', async () => {
     const s = setup();
     s.setPrepared((() => ({ target: 'file:/x' })) as never);
     s.settings.appControl = 'doit';
     const change = { tool: 'system_document' as const, path: '/x/a.ods', steps: [{ do: 'freeze', rows: 1 }] };
     s.settings.whileIWork = 'pause';
-    await expect(s.requests.call('chat-1', change, s.signal)).rejects.toThrow(/wants to watch.*system_open/);
-    await expect(s.requests.call('chat-1', { tool: 'system_document', path: '/x/a.ods', save_as: '/x/a.pdf' }, s.signal)).rejects.toThrow(/wants to watch/);
+    expect(await s.requests.call('chat-1', change, s.signal)).toBe('done');
     expect(await s.requests.call('chat-1', { tool: 'system_document', path: '/x/a.ods' }, s.signal)).toBe('done');
     s.settings.whileIWork = 'background';
     expect(await s.requests.call('chat-1', change, s.signal)).toBe('done');
