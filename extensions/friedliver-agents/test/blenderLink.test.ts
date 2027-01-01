@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BLENDER_ALLOWED, BLENDER_ASKS, BLENDER_ASKS_AGAIN, blenderStep, onlyModels } from '../src/shared/blenderLink';
+import { BLENDER_ALLOWED, BLENDER_ASKS, BLENDER_ASKS_AGAIN, BLENDER_TOO_LONG, blenderStep, onlyModels } from '../src/shared/blenderLink';
 import { disposeCores, gitRepo, makeCore } from './helpers';
 
 afterEach(disposeCores);
@@ -20,7 +20,8 @@ describe('what the code may do on an earlier yes', () => {
     'import os', 'import bpy, subprocess', 'import bpy; import shutil', 'from urllib import request', 'if 1: import socket', 'from os import path', 'import\\\n os', 'import bpy as b, os as c', '(lambda: 0)()\nx = 1; import pty',
     "open('/etc/passwd')", 'e = eval\ne("1")', "exec(bpy.data.texts['h'].as_string())", "__import__('os')", "().__class__", "getattr(bpy, 'a' + 'pp')",
     "bpy.ops.wm.save_as_mainfile(filepath='/x')", 'bpy.ops.wm.quit_blender()', 'from bpy import ops as o', "bpy.ops . script.python_file_run()", 'bpy.ops.render.render(write_still=True)', 'bpy.app.timers.register(f)', "bpy.utils.register_class(X)",
-    "bpy.data.libraries.load('/x')", "import numpy\nnumpy.load('/x')", "import numpy\nnumpy.savetxt('/x', a)", "o.driver_add('location')", 'bpy.ops.export_scene.gltf()', '', '\uff4fpen("/x")',
+    "bpy.data.libraries.load('/x')", "import numpy\nnumpy.savez_compressed('/x', a)", "import random\nrandom._os.system('x')", 'from random import _os', "import collections\ncollections._sys.modules['os']", 'g = (x for x in [1])\ng.gi_frame.f_builtins["op" + "en"]', 'f.func_code', 'import functools',
+    "bpy.data.images.load('/x')", 'bpy.context.window_manager.clipboard', 'from bpy import app as a', 'bpy.app.driver_namespace', "n.new('ShaderNodeScript')", "nodes.new('CompositorNodeOutputFile')", 'import mathutils.os', "o.driver_add('location')", 'bpy.ops.export_scene.gltf()', '', '\uff4fpen("/x")',
   ])('is not %j', (code) => expect(onlyModels(code)).toBe(false));
 
   it('looking is no such step; what is not the one code tool asks each time', () => {
@@ -74,6 +75,18 @@ describe('on Full auto', () => {
     expect(card2?.detail?.guard).toBe(BLENDER_ASKS);
     answer(card2!.requestId, 'no');
     await next;
+  });
+
+  it('a long step is shown whole, and one too long to show is refused without a card', async () => {
+    const { ask, cards, waiting, answer } = await setup();
+    const long = `${CUBE}\n${'x = 1\n'.repeat(2000)}import os`;
+    const out = ask(long);
+    const card = await waiting();
+    expect(card?.detail?.text).toBe(long);
+    answer(card!.requestId, 'no');
+    await out;
+    expect((await ask('x = 1\n'.repeat(8000))).outcome.optionId).toBe('no');
+    expect(cards().at(-1)?.auto).toBe(BLENDER_TOO_LONG);
   });
 
   it('a yes to a step that reaches further covers nothing after it', async () => {

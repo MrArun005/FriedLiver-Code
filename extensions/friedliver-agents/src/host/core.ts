@@ -18,7 +18,7 @@ import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { commandKind, type CommandKind } from './commandKind';
 import { ownServer } from './externalBrowser';
-import { BLENDER_ALLOWED, BLENDER_ASKS, BLENDER_ASKS_AGAIN, blenderStep } from '../shared/blenderLink';
+import { BLENDER_ALLOWED, BLENDER_ASKS, BLENDER_ASKS_AGAIN, BLENDER_CODE_MAX, BLENDER_TOO_LONG, blenderStep } from '../shared/blenderLink';
 import { askedFor, type FullAutoKind } from '../shared/fullAuto';
 import { ASKS_EVERY_TIME, commandGuard, runsDownload, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
@@ -3154,8 +3154,7 @@ export class AgentCore {
     const covered = !!blender?.covered && this.blenderYes.has(chatId);
     if (blender) {
       detail.guard = blender.covered ? BLENDER_ASKS : BLENDER_ASKS_AGAIN;
-      const code = visibleText(blender.code);
-      detail.text = code.length > 4000 ? `${code.slice(0, 3900)}\n… ${code.length - 3900} more characters` : code;
+      detail.text = visibleText(blender.code);
     }
     for (const p of proposals) this.noteFile(chatId, p.path, p.before);
     const title = tool.title?.trim() || fallbackTitle(kind, detail);
@@ -3174,6 +3173,11 @@ export class AgentCore {
     // A delete or move shows no diff, so the card's risk can't see its files: the paths the request names count too.
     const secrets = files.access === 'write' && filesRisk(files.paths, 'write', chat?.cwd).tone === 'careful';
     const careful = risk.tone === 'careful' || !!detail.guard || secrets;
+    const no = options.find((o) => o.kind === 'reject_once');
+    if (blender && blender.code.length > BLENDER_CODE_MAX) {
+      this.items(chatId, [{ ...item, detail: { guard: BLENDER_ASKS_AGAIN }, answer: no?.name ?? 'Refused', auto: BLENDER_TOO_LONG }]);
+      return no ? { outcome: { outcome: 'selected', optionId: no.optionId } } : { outcome: { outcome: 'cancelled' } };
+    }
     const yesOnce = covered ? options.find((o) => o.kind === 'allow_once' && !ESCALATING.test(o.name)) : undefined;
     const auto = yesOnce ? { option: yesOnce, reason: BLENDER_ALLOWED } : this.autoAnswer(chat, kind, detail, options, files, careful, !!own);
     if (auto) {

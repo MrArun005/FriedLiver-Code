@@ -5,16 +5,27 @@
 
 /** Steps that only look; they go by the chat's level like any other tool. */
 const LOOKS: ReadonlySet<string> = new Set(['get_addon_status', 'get_scene_info', 'get_object_info', 'get_viewport_screenshot', 'look', 'search_assets']);
-const MODELLING: ReadonlySet<string> = new Set(['bpy', 'bmesh', 'math', 'mathutils', 'random', 'numpy', 'colorsys', 'time', 'itertools', 'functools', 'collections']);
-/** Ways out of the scene: other code run from text or by name, files, add-ons, and code left behind to run later. */
-const WAYS_OUT =
-  /__|\b(?:open|exec|eval|compile|getattr|vars|globals|locals|breakpoint|input)\b|\bimport_|\bexport_|\b(?:load|loads|save|savez|savetxt|loadtxt|genfromtxt|fromfile|tofile|memmap|ctypeslib|lib|f2py|testing|save_render|save_as|write|write_still|as_module|as_string|from_string|driver_add|drivers|driver_namespace|handlers|timers|register|register_class|binary_path|python_exit_code|expression|filepath|filepath_raw|directory|libraries|texts|fonts|sounds|movieclips|cache_files|sys|os)\b|\bbpy\s*\.\s*(?:utils|path)\b|(?<!\bbmesh\.)\bops\b(?!\s*\.\s*(?:mesh|object|curve|transform|material|uv|surface|geometry)\b)/;
+/** Blender's own modules and plain maths, written in C: none hands on `os` or `sys`, as `random`, `collections` and numpy do. */
+const MODELLING: ReadonlySet<string> = new Set(['bpy', 'bmesh', 'math', 'mathutils', 'mathutils.bvhtree', 'mathutils.geometry', 'mathutils.kdtree', 'mathutils.noise']);
+/** Ways out of the scene, each enough to ask again. A word too many here costs a card; one too few would cost more. */
+const WAYS_OUT = [
+  // Names Python keeps inside, and the ways from a function or generator to its builtins.
+  /\b_\w/, /__/, /\b(?:f|gi|cr|ag|tb|co|func)_\w+/, /\b\w*(?:frame|globals|builtins|traceback)\b(?<!\bframe)/,
+  // Code run from text, by a name made up as it goes, or later.
+  /\b(?:open|exec|eval|compile|getattr|vars|locals|breakpoint|input|help|system|popen|spawn\w*|modules|os|sys|lib)\b/,
+  /\b(?:app|msgbus|handlers|timers|drivers?|driver_\w+|expression|register\w*|script\w*|texts?_new|texts|as_module|as_string|from_string)\b/i, /Node(?:Script|Import|OutputFile)/,
+  // Files, settings, the clipboard, and what reads or writes them.
+  /\b(?:load|save|write|read|import|export|bake|cache|pack|unpack)_?\w*(?=\s*\()/, /\w*(?:filepath|directory|base_path|clipboard|preferences|sequence_editor)\w*/,
+  /\b(?:libraries|fonts|sounds|movieclips|cache_files)\b/, /\bbpy\s*\.\s*(?:utils|path)\b/, /\bfrom\s+bpy\b/,
+  // Blender's operators, but for the ones that model.
+  /(?<!\bbmesh\.)\bops\b(?!\s*\.\s*(?:mesh|object|curve|transform|material|uv|surface|geometry)\b)/,
+];
 
 /** Whether the code keeps to modelling: known imports only, and none of the ways out. What cannot be told is not. */
 export function onlyModels(written: string): boolean {
   // As Python reads names: a lookalike letter is the plain one.
   const code = written.normalize('NFKC');
-  if (!code.trim() || /\\\r?\n/.test(code) || WAYS_OUT.test(code)) return false;
+  if (!code.trim() || /\\\r?\n/.test(code) || WAYS_OUT.some((w) => w.test(code))) return false;
   for (const [, from, names] of code.matchAll(/(?:^|[\n;:])[ \t]*(?:from[ \t]+(\S+)[ \t]+)?import[ \t]+([^\n;#]+)/g)) {
     for (const m of from ? [from] : names.split(',').map((n) => n.trim().split(/\s+/)[0])) if (!MODELLING.has(m)) return false;
   }
@@ -22,6 +33,9 @@ export function onlyModels(written: string): boolean {
   const seen = [...code.matchAll(/(?:^|[\n;:])[ \t]*(?:from[ \t]+\S+[ \t]+)?import[ \t]/g)].length;
   return [...code.matchAll(/\bimport\b/g)].length === seen;
 }
+
+/** More code than a card can show whole is not asked about at all: nobody can say yes to what they cannot see. */
+export const BLENDER_CODE_MAX = 40_000;
 
 /** A step of the Blender link that is more than a look: its code, and whether an earlier yes of this request can cover it. */
 export function blenderStep(tool: string | undefined, input: unknown): { code: string; covered: boolean } | undefined {
@@ -34,4 +48,5 @@ export function blenderStep(tool: string | undefined, input: unknown): { code: s
 
 export const BLENDER_ASKS = 'This runs code in your Blender. Your yes covers the rest of this request, for code that only models.';
 export const BLENDER_ASKS_AGAIN = 'This Blender step can reach files, the internet or other programs, or may cost money, so it asks each time.';
+export const BLENDER_TOO_LONG = 'Refused: more Blender code than a card can show. It has to come in smaller steps';
 export const BLENDER_ALLOWED = 'You allowed Blender code for this request';
