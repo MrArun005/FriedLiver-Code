@@ -104,7 +104,7 @@ jobs:
       - name: Give the runner a virtual sound card (Windows)
         if: runner.os == 'Windows'
         continue-on-error: true
-        uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a # v1.0.5
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
       # Notes on Windows: a sentence played through the speakers must be heard through loopback (the "Others" side),
       # no audio file may appear, and pictures of the consent sheet and the indicator are kept. A runner without a
       # sound output skips the loopback part, with the reason as a warning.
