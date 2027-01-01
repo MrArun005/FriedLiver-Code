@@ -1,0 +1,28 @@
+// Maya with no editor (src/standalone/maya.ts) keeps to the person's settings: a setting she is not handed is silently off.
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { expect, it } from 'vitest';
+import { systemSettings, TEACH_REFUSAL } from '../src/host/system';
+import { startMaya } from '../src/standalone/maya';
+
+it.skipIf(process.platform === 'win32')('with "Show me how" on she shows and does not do; off, she does', async () => {
+  // Short: a Unix socket's path may hold only about a hundred characters.
+  const home = mkdtempSync(path.join('/tmp', 'fl-m-'));
+  let showMeHow = true;
+  const ran: string[] = [];
+  const maya = await startMaya({
+    root: path.join(__dirname, '..'), home, data: mkdtempSync(path.join(os.tmpdir(), 'fl-maya-')),
+    settings: () => ({ ...systemSettings(() => undefined), showMeHow }),
+    run: async (e) => (ran.push(e.file), { code: 1, stdout: '', stderr: 'no desktop here' }),
+  });
+  try {
+    const press = () => maya.system.prepare({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+n' }).then(() => '', (e: Error) => e.message);
+    expect(await press()).toBe(TEACH_REFUSAL);
+    expect(ran).toEqual([]);
+    showMeHow = false;
+    expect(await press()).not.toBe(TEACH_REFUSAL);
+  } finally {
+    await maya.stop();
+  }
+});

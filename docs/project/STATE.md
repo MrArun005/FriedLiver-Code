@@ -9,6 +9,8 @@ Updated 2027-01-01. Facts are measured unless marked *estimate*. Rules: [AGENTS.
 - Maya's Claude starts clean there (defect 87). Two new defects are open: 88 and 89, apps that come forward for a moment in the background.
 - A first try at Maya with no FriedLiver at all: `src/standalone/maya.ts`, a plain Node process that the Companion finds as it finds a window. Five requests over the real voice link were answered right. Not in any build. Missing: cards (what needs a yes is refused), settings, and a way to start it from the Companion.
 
+- New there: `browser_draw` and `browser_blender`, a picture painted or a 3D scene made in FriedLiver's own browser. One real model, each request once per wording, on the owner's Mac: a fox in 40 s, a car in Blender in 77 s, each with one correction by itself. Not in any build; not tried by voice.
+
 ## Now, 31 December
 
 - **Features are frozen; the last joining is under way** on `feature` (`main` and `develop` stand at `b46440f5`). Nothing is released.

@@ -8,6 +8,7 @@
 // (FriedLiver: Open Browser) or allows an agent's browser_open.
 import { linkDestination, linkTarget } from '../shared/links';
 import { mkdir } from 'node:fs/promises';
+import os from 'node:os';
 import * as vscode from 'vscode';
 import type { BrowserCall } from '../bridge/protocol';
 import { userSetting } from './settings';
@@ -18,6 +19,8 @@ import { webStepRisk } from '../shared/stepPolicy';
 import { webAsksEveryTime, type UiRisk, type WebTarget } from '../shared/appControlMode';
 import { changes, NotAuthorized } from './authority';
 import { settled } from './transaction';
+import { EASEL, paintMarks, type Mark } from '../shared/easel';
+import { keepPicture, renderScene } from './blender';
 import { ConsoleLog, clampBrowserWidth, imageTokens, ownTab, saveScreenshot, shotParams, relaxLocalhostCors, type PausedResponse } from './browserRules';
 
 const WIDTH_KEY = 'friedliver.browser.width';
@@ -328,6 +331,8 @@ export function snapshotHeader(hidden: number): string {
 export class BrowserPanel implements vscode.Disposable {
   private tab?: vscode.BrowserTab;
   private cdp?: Promise<Cdp>;
+  /** The easel's own tab (browser_draw, browser_blender), so that painting never takes a page away. */
+  private easel?: { tab: vscode.BrowserTab; cdp: Cdp };
   private readonly subscriptions: vscode.Disposable[] = [];
   /** Told, per chat, what a snapshot or screenshot would have cost the naive way and what it cost. */
   onSaved?: (chatId: string, naive: number, sent: number) => void;
@@ -354,6 +359,7 @@ export class BrowserPanel implements vscode.Disposable {
     for (const t of vscode.window.browserTabs) this.dropRestored(t);
     this.subscriptions.push(
       vscode.window.onDidCloseBrowserTab((t) => {
+        if (t === this.easel?.tab) this.easel = undefined;
         if (t !== this.tab) return;
         this.tab = undefined;
         this.cdp = undefined;
@@ -438,6 +444,9 @@ export class BrowserPanel implements vscode.Disposable {
    * an acting call starts waits for `askDownload`; the answer, and where the file went, end the output.
    */
   async call(call: BrowserCall, signal: AbortSignal, expectOrigin?: string, chatId = '', askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: ExpectTarget): Promise<string> {
+    if (call.tool === 'browser_draw') return this.inTurn(() => this.paint(call.marks, signal, { add: call.add, saveAs: call.saveAs }));
+    // Made before the browser is taken: a page can be used while Blender works.
+    if (call.tool === 'browser_blender') return renderScene(call.scene, signal, ({ png, blend }) => this.inTurn(() => this.paint([], signal, { picture: png, blend, saveAs: call.saveAs })));
     const run = () => this.inTurn(() => this.run(call, signal, expectOrigin, chatId, expect));
     if (!ACTS.has(call.tool) || !this.supported()) return run();
     return withAgentDownloads(this.downloads, run, { ask: askDownload, signal });
@@ -472,7 +481,44 @@ export class BrowserPanel implements vscode.Disposable {
     }
   }
 
-  private async run(call: BrowserCall, signal: AbortSignal, expectOrigin: string | undefined, chatId: string, expect?: ExpectTarget): Promise<string> {
+  /** Paints on the easel, in a tab of its own beside the code, and gives the picture to the agent (bridge/mcp.ts toolAnswer). */
+  private async paint(marks: Mark[], signal: AbortSignal, o: { add?: boolean; picture?: Buffer; blend?: string; saveAs?: string }): Promise<string> {
+    if (!this.supported()) throw new Error("FriedLiver's built-in browser isn't available in this editor.");
+    if (signal.aborted) throw new Error('Cancelled.');
+    const open = this.easel && !this.easel.cdp.closed && vscode.window.browserTabs.includes(this.easel.tab);
+    const NONE = 'There is no painting to add to (its tab was closed, or shows a page now). Paint the whole picture again, without add.';
+    if (o.add && !open) throw new Error(NONE);
+    const openEasel = async () => {
+      const tab = await this.openBrowser('about:blank', { viewColumn: vscode.ViewColumn.Two, preserveFocus: true, background: false });
+      this.easel = { tab, cdp: await Cdp.attach(tab, () => false) };
+    };
+    if (open) await front(this.easel!.cdp);
+    else await openEasel();
+    const ask = { add: !!o.add, width: EASEL.width, height: EASEL.height, ...(o.picture ? { picture: `data:image/png;base64,${o.picture.toString('base64')}` } : {}) };
+    const painted = () => this.easel!.cdp.evaluate<string>(`(${paintMarks.toString()})(${JSON.stringify(marks)}, ${JSON.stringify(ask)})`);
+    let url = await painted();
+    if (!url) {
+      // The person went to a page in the easel's tab: it is theirs now, and the easel gets another.
+      this.easel = undefined;
+      if (o.add) throw new Error(NONE);
+      await openEasel();
+      url = await painted();
+      if (!url) throw new Error('The easel could not be opened; nothing was painted.');
+    }
+    const behind = await this.easel!.cdp.evaluate<boolean>('document.hidden').catch(() => true);
+    const png = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+    const base = this.context.globalStorageUri.fsPath;
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    const file = await saveScreenshot(base, png);
+    if (signal.aborted) throw new Error('Cancelled.');
+    const kept = o.saveAs ? await keepPicture(os.homedir(), o.saveAs, [{ from: png, ext: 'png' }, ...(o.blend ? [{ from: o.blend, ext: 'blend' }] : [])]) : [];
+    return (
+      `${o.picture ? 'Made in Blender, and put' : `Painted ${marks.length} mark${marks.length === 1 ? '' : 's'}`} on the easel in FriedLiver's browser${behind ? ', whose tab is behind another one: tell the person it is there' : ''}.${kept.length ? ` Kept for the person: ${kept.join(' and ')}.` : ''}\n` +
+      `Saved to ${file}. Read that file to see it now: ${EASEL.width}×${EASEL.height}.`
+    );
+  }
+
+  private async run(call: Exclude<BrowserCall, { tool: 'browser_draw' | 'browser_blender' }>, signal: AbortSignal, expectOrigin: string | undefined, chatId: string, expect?: ExpectTarget): Promise<string> {
     // An OK given for one origin never acts on another: checked right before acting, after the target is found again.
     const sameOrigin = async (cdp: Cdp) => {
       if (expectOrigin === undefined) return;

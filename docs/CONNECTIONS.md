@@ -166,6 +166,8 @@ closed.
 | `browser_click {selector \| text}` | Clicks with real mouse events, after checking nothing covers the control; says what followed (a navigation, the page changing, requests) and fails if the click didn't reach it | Yes, unless Full auto; money, sending and deleting for good always |
 | `browser_type {selector, text}` | Replaces a field's text (a selector, an id from a snapshot, or the field's label), then reads it back and fails if it doesn't hold what was typed | Yes, unless Full auto; passwords and card or UPI fields always |
 | `browser_screenshot` | Saves a PNG in a private per-session folder under the extension's storage and returns its path | No |
+| `browser_draw {marks, add?, save_as?}` | Paints a whole picture on FriedLiver's own easel, a canvas in a tab of its own, and answers with the picture. No web page, mouse or app is touched. With `save_as`, kept in Pictures/FriedLiver, never over another file | No |
+| `browser_blender {scene, save_as?}` | Makes a described 3D scene with the installed Blender, with no window, and shows it on the easel. The scene is data: FriedLiver's own fixed script builds it, and no code from an agent runs | No |
 | `browser_console` | The last 100 console messages and uncaught errors | No |
 | `browser_back`, `browser_reload` | History back, reload | Yes, unless Full auto |
 

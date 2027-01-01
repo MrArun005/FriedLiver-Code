@@ -31,7 +31,7 @@ export interface MayaOptions {
 
 const NO_CARD = 'That needs your OK, and I cannot ask for it without FriedLiver yet. I left it undone.';
 
-export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; link: VoiceLink; stop(): Promise<void> }> {
+export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; system: SystemControl; link: VoiceLink; stop(): Promise<void> }> {
   const home = o.home ?? os.homedir();
   const say = (m: VoiceOut) => {
     link.reply(m);
@@ -42,7 +42,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; link
     home: os.homedir(), shotsBase: o.data, uiHelper: path.join(o.root, 'bin', 'friedliver-ui'),
     // FriedLiver itself, its data and hers: never opened for an agent, as in the editor.
     sensitive: ['/Applications/FriedLiver.app', path.join(os.homedir(), 'Library', 'Application Support', 'FriedLiver'), o.root, o.data],
-    appControl: () => o.settings().appControl, whileIWork: () => 'background', ...(o.run ? { run: o.run } : {}),
+    appControl: () => o.settings().appControl, teach: () => o.settings().showMeHow, whileIWork: () => 'background', ...(o.run ? { run: o.run } : {}),
   });
   system.switchTo('background');
   const core: AgentCore = new AgentCore({
@@ -78,5 +78,5 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; link
   const feed = new CompanionFeedFile(() => core.snapshot, () => true, o.log, companionFeedPath(home));
   const off = core.onAction(() => feed.schedule());
   await link.start(true);
-  return { core, link, stop: async () => { off(); await link.dispose(); await feed.dispose(); await core.dispose(); await system.dispose(); } };
+  return { core, system, link, stop: async () => { off(); await link.dispose(); await feed.dispose(); await core.dispose(); await system.dispose(); } };
 }

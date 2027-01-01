@@ -51,8 +51,11 @@ export function isLocalhost(url: string): boolean {
   }
 }
 
-/** Tools that only look: they never need the user's OK. The rest act on the page. */
-export const BROWSER_READ_TOOLS = new Set(['browser_snapshot', 'browser_screenshot', 'browser_console']);
+/**
+ * Tools that only look, or paint on FriedLiver's own easel, which is no page of the web: they never need the user's OK.
+ * The rest act on the page.
+ */
+export const BROWSER_READ_TOOLS = new Set(['browser_snapshot', 'browser_screenshot', 'browser_console', 'browser_draw', 'browser_blender']);
 
 /** Whether a browser tool call waits for the user: anything that acts, unless the chat is on Full auto. */
 export function browserNeedsApproval(tool: string, level: ApprovalLevel | undefined): boolean {

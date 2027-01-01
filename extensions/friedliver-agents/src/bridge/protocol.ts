@@ -15,6 +15,8 @@ import { parseSay, type SayCall } from '../shared/say';
 import { parseFiles, type FilesCall } from '../shared/filesCall';
 import { parseDocument, type DocumentCall } from '../shared/documentCall';
 import { parseTable, type TableCall } from '../shared/tableCall';
+import { isPictureName, marksProblem, type Mark } from '../shared/easel';
+import { sceneProblem, type Scene } from '../shared/scene';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -58,6 +60,9 @@ export type BridgeCall =
   | { tool: 'browser_type'; selector: string; text: string }
   | { tool: 'browser_snapshot'; elements?: boolean; budget?: number; full?: boolean }
   | { tool: 'browser_screenshot'; selector?: string; maxWidth?: number }
+  /** A painting, or a 3D scene by Blender, on FriedLiver's own easel: no page of the web is touched. */
+  | { tool: 'browser_draw'; marks: Mark[]; add?: boolean; saveAs?: string }
+  | { tool: 'browser_blender'; scene: Scene; saveAs?: string }
   | { tool: 'browser_console' | 'browser_back' | 'browser_reload' }
   | IndexCall
   | SystemCall;
@@ -236,6 +241,14 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       const maxWidth = a.max_width;
       if ((selector !== undefined && !short(selector)) || !int(maxWidth, SHOT.minWidth, SHOT.maxMaxWidth)) return null;
       return { tool, ...(selector !== undefined ? { selector: selector as string } : {}), ...(maxWidth !== undefined ? { maxWidth: maxWidth as number } : {}) };
+    }
+    case 'browser_draw':
+    case 'browser_blender': {
+      const saveAs = a.save_as;
+      if (saveAs !== undefined && !isPictureName(saveAs)) return null;
+      const kept = saveAs !== undefined ? { saveAs } : {};
+      if (tool === 'browser_blender') return sceneProblem(a.scene) ? null : { tool, scene: a.scene as Scene, ...kept };
+      return marksProblem(a.marks) || (a.add !== undefined && typeof a.add !== 'boolean') ? null : { tool, marks: a.marks as Mark[], ...(a.add ? { add: true } : {}), ...kept };
     }
     case 'browser_console':
     case 'browser_back':

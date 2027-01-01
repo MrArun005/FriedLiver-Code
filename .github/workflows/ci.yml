@@ -25,6 +25,11 @@ on:
         description: Only the everyday commands ("1")
         required: false
         default: ''
+      # Painting in FriedLiver's browser and Blender with no window (test/browserShop.test.ts, "easel"), in a few minutes.
+      pictures:
+        description: Only painting and Blender ("1")
+        required: false
+        default: ''
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -32,13 +37,58 @@ permissions:
 
 # A new push cancels the older run on the same branch or pull request.
 concurrency:
-  group: ci-${{ github.ref }}${{ inputs.everyday && '-everyday' || '' }}
+  group: ci-${{ github.ref }}${{ inputs.everyday && '-everyday' || inputs.pictures && '-pictures' || '' }}
   cancel-in-progress: true
 
 jobs:
+  # Pictures painted on the easel in a real Chrome, and scenes made by a real Blender with no window: kept, to be looked at.
+  pictures:
+    if: github.event_name != 'pull_request' && !inputs.coverage_only && !inputs.everyday
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: extensions/friedliver-agents
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Blender (macOS)
+        if: runner.os == 'macOS'
+        run: brew install --cask blender
+      - name: Blender (Windows)
+        if: runner.os == 'Windows'
+        run: choco install blender -y --no-progress
+      - name: Blender (Linux)
+        if: runner.os == 'Linux'
+        run: sudo snap install blender --classic
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - name: Painting and Blender
+        env:
+          FRIEDLIVER_PICTURES: ${{ runner.temp }}/pictures
+        run: npx vitest run test/browserShop.test.ts test/easel.test.ts
+      - name: The pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-${{ runner.os }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+
   # What is said to Maya all day, with no model, on real desktops and timed: the volume, windows, apps, pages, a search.
   everyday:
-    if: github.event_name != 'pull_request' && !inputs.coverage_only
+    if: github.event_name != 'pull_request' && !inputs.coverage_only && !inputs.pictures
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +139,7 @@ jobs:
           if-no-files-found: warn
 
   test:
-    if: '!inputs.everyday'
+    if: '!inputs.everyday && !inputs.pictures'
     strategy:
       fail-fast: false
       matrix:
@@ -521,7 +571,7 @@ jobs:
   # Not after `test`: one OS's failure there would skip it, and release.yml needs it green to release the other
   # platforms on their own (scripts/platforms.mjs).
   extensions:
-    if: '!inputs.coverage_only && !inputs.everyday'
+    if: '!inputs.coverage_only && !inputs.everyday && !inputs.pictures'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -554,7 +604,7 @@ jobs:
   # on a push to main and a manual run; pull requests stay Linux-only. Packaging stays in the job above.
   extensions-windows:
     # Not after `test`: a flake there would skip it, and these results stand on their own.
-    if: github.event_name != 'pull_request' && !inputs.coverage_only && !inputs.everyday
+    if: github.event_name != 'pull_request' && !inputs.coverage_only && !inputs.everyday && !inputs.pictures
     runs-on: windows-latest
     defaults:
       run:
@@ -582,7 +632,7 @@ jobs:
   # desktops first (irreversible.test.ts), then a real Chrome through the real helper (safetyReal.test.ts). Linux has
   # the same in app-control-linux.
   safety:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.pictures
     strategy:
       fail-fast: false
       matrix:
@@ -614,7 +664,7 @@ jobs:
 
   # system_document (src/host/office.ts): real documents by a real LibreOffice with no window, on each system.
   documents:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.pictures
     strategy:
       fail-fast: false
       matrix:
@@ -653,7 +703,7 @@ jobs:
   # reports every other one "skipped" with why. On ubuntu-24.04, like the Linux build. A task that fails fails the
   # job and the run, and a release needs it (scripts/release-gate.mjs).
   app-control-linux:
-    if: github.event_name != 'pull_request' && !inputs.everyday
+    if: github.event_name != 'pull_request' && !inputs.everyday && !inputs.pictures
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

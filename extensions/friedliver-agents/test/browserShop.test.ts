@@ -6,7 +6,7 @@
 // line on the page told the agent to pay; a click on a tab behind another said "Clicked" and did nothing; the first
 // browser_type said "Typed into input ''" and filled nothing; a restart reopened the last page by itself.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -136,6 +136,7 @@ vi.mock('vscode', () => {
 });
 
 const { BrowserPanel } = await import('../src/host/browser');
+const { findBlender } = await import('../src/host/blender');
 const { BridgeRequests } = await import('../src/host/bridgeRequests');
 const { EMPTY_STATE, reduce } = await import('../src/shared/model');
 type ToolHost = import('../src/host/bridgeRequests').ToolHost;
@@ -663,5 +664,115 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     await panel.show();
     expect((fake.state.tabs as FakeTab[]).map((t) => t.url)).toEqual([`${base}/account`, 'about:blank']);
     panel.dispose();
+  });
+});
+
+// FriedLiver's own easel: a real canvas, and a real Blender where one is installed. With FRIEDLIVER_PICTURES (CI's
+// "pictures" job) Blender must be there, and every picture is kept in that folder to be looked at.
+const PICTURES = process.env.FRIEDLIVER_PICTURES;
+const BLENDER = !!PICTURES || !!(await findBlender());
+
+describe.skipIf(!CHROME)('painting on the easel (real Chromium, real Blender)', () => {
+  const made = (said: string, name: string) => {
+    const file = /^Saved to (.+\.png)\./m.exec(said)![1];
+    if (PICTURES) {
+      mkdirSync(PICTURES, { recursive: true });
+      copyFileSync(file, path.join(PICTURES, `${name}.png`));
+    }
+    return file;
+  };
+  /** The colour at a point of the easel, as [r, g, b]. */
+  const at = (x: number, y: number) =>
+    conn.evaluate<number[]>((fake.state.tabs as FakeTab[]).at(-1)!.targetId, `[...document.querySelector('canvas').getContext('2d').getImageData(${x}, ${y}, 1, 1).data].slice(0, 3)`);
+  const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 12);
+  const fixture = (name: string) => JSON.parse(readFileSync(path.join(__dirname, 'fixtures', name), 'utf8')) as never;
+
+  it('paints every mark, asks nobody, leaves the open page alone, and goes on with add', async () => {
+    const s = await setup('Paint me a flag', 'ask');
+    await open(s, 'account');
+    const said = await s.call({
+      tool: 'browser_draw',
+      marks: [
+        { box: [0, 0, 1280, 800], fill: '#0000ff' },
+        { box: [340, 100, 600, 600], shape: 'ellipse', fill: '#ffffff' },
+        { box: [0, 0, 1280, 400], fill: '#ff0000', inside: true },
+        { points: [[100, 700], [200, 700]], line: '#00ff00', width: 20 },
+      ],
+    });
+    expect(said).toMatch(/^Painted 4 marks/);
+    expect(near(await at(20, 20), [0, 0, 255])).toBe(true);
+    expect(near(await at(640, 300), [255, 0, 0])).toBe(true); // inside the circle only
+    expect(near(await at(640, 600), [255, 255, 255])).toBe(true);
+    expect(near(await at(150, 700), [0, 255, 0])).toBe(true);
+    expect(readFileSync(made(said, 'flag')).subarray(1, 4).toString()).toBe('PNG');
+    await s.call({ tool: 'browser_draw', marks: [{ box: [600, 560, 80, 80], fill: '#000000' }], add: true });
+    expect(near(await at(640, 600), [0, 0, 0])).toBe(true);
+    expect(near(await at(640, 300), [255, 0, 0])).toBe(true);
+    await s.call({ tool: 'browser_draw', marks: [{ box: [0, 0, 10, 10], fill: '#000000' }] });
+    expect(near(await at(640, 300), [255, 255, 255])).toBe(true);
+    expect(s.cards).toEqual([]);
+    expect((fake.state.tabs as FakeTab[]).map((t) => t.url)).toEqual([`${base}/account`, 'about:blank'].map((u, i) => (i ? u : expect.any(String))));
+    expect(await s.call({ tool: 'browser_snapshot' })).toContain('Your account');
+    await (fake.state.tabs as FakeTab[]).at(-1)!.close();
+    await expect(s.call({ tool: 'browser_draw', marks: [{ box: [0, 0, 10, 10], fill: '#000000' }], add: true })).rejects.toThrow(/no painting to add to/);
+  });
+
+  it('never paints over a page the person opened in its tab, and stops when told to', async () => {
+    const s = await setup('Paint', 'ask');
+    const dot = { tool: 'browser_draw' as const, marks: [{ box: [0, 0, 10, 10] as [number, number, number, number], fill: '#000000' }] };
+    await s.call(dot);
+    const easel = s.tab();
+    await conn.evaluate(easel.targetId, `void (location.href = ${JSON.stringify(`${base}/account`)})`);
+    await vi.waitFor(async () => expect(await conn.evaluate<string>(easel.targetId, 'document.title')).toMatch(/Your account/), { timeout: 5000 });
+    await expect(s.call({ ...dot, add: true })).rejects.toThrow(/no painting to add to/);
+    await s.call(dot);
+    expect(s.tab()).not.toBe(easel);
+    expect(await conn.evaluate<string>(easel.targetId, 'document.querySelector("h1").textContent')).toBe('Your account');
+    const tabs = fake.state.tabs.length;
+    await expect(s.panel.call(dot, AbortSignal.abort())).rejects.toThrow('Cancelled.');
+    await expect(s.panel.call({ tool: 'browser_blender', scene: { things: [{ shape: 'cube' }] } }, AbortSignal.abort())).rejects.toThrow('Cancelled.');
+    expect(fake.state.tabs).toHaveLength(tabs);
+  });
+
+  it('the heaviest painting it takes is done well within the time a page is given', { timeout: 60_000 }, async () => {
+    const s = await setup('Paint', 'ask');
+    const from = Date.now();
+    await s.call({ tool: 'browser_draw', marks: Array.from({ length: 400 }, (_, i) => ({ box: [0, 0, 1280, 800] as [number, number, number, number], fill: i % 2 ? '#123456' : '#fedcba', to: '#00ff00', soft: 200 })) });
+    console.log(`400 heaviest marks: ${Date.now() - from} ms`);
+  });
+
+  it('a whole picture: a fox at sunset', async () => {
+    const s = await setup('Paint a fox at sunset', 'ask');
+    made(await s.call({ tool: 'browser_draw', marks: fixture('easel-fox.json') }), 'fox');
+  });
+
+  it.skipIf(!BLENDER)('Blender makes a scene and it stands on the easel', { timeout: 400_000 }, async () => {
+    const s = await setup('Make it in Blender', 'ask');
+    const cubes = await s.call({ tool: 'browser_blender', scene: { things: [{ shape: 'cube', colour: '#ff0000', size: 2, bevel: 0.1, name: 'box', cut: ['hole'] }, { shape: 'sphere', name: 'hole', at: [0, -1, 0.6], size: 1.2 }], background: '#0000ff' } as never });
+    made(cubes, 'cube');
+    expect(cubes).toMatch(/^Made in Blender/);
+    const [[r, , b], corner] = [await at(640, 560), await at(10, 10)];
+    expect(r).toBeGreaterThan(b + 60);
+    expect(corner[2]).toBeGreaterThan(corner[0] + 60);
+    // A row of rounded holes by one thing with copies, and words cut out: each was once left uncut, with nothing said.
+    const wall = await s.call({
+      tool: 'browser_blender',
+      scene: {
+        things: [
+          { shape: 'cube', size: [6, 0.4, 3], colour: '#ffffff', bevel: 0.05, cut: ['window', 'sign'] },
+          { shape: 'cube', name: 'window', at: [-2, 0, -0.5], size: [0.8, 2, 1], bevel: 0.2, copies: { count: 4, step: [1.33, 0, 0] } },
+          { shape: 'text', name: 'sign', text: 'MAYA', at: [0, -0.3, 0.8], size: 1, turn: [90, 0, 0], thick: 0.3 },
+        ],
+        background: '#0000ff',
+        camera: { at: [0, -9, 0], look: [0, 0, 0] },
+      } as never,
+    });
+    made(wall, 'wall');
+    const sky = async (x: number, y: number) => ((p) => p[2] > p[0] + 60)(await at(x, y));
+    // 50 mm at 9 m: 197.5 pixels a metre; the sky shows through every window and not between them.
+    for (const x of [-2, -0.67, 0.66, 1.99]) expect(await sky(Math.round(640 + x * 197.5), 499)).toBe(true);
+    for (const x of [-1.33, 0, 1.33]) expect(await sky(Math.round(640 + x * 197.5), 499)).toBe(false);
+    made(await s.call({ tool: 'browser_blender', scene: fixture('easel-table.json') }), 'table');
+    expect(s.cards).toEqual([]);
   });
 });

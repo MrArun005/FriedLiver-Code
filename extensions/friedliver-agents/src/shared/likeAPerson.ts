@@ -27,8 +27,8 @@ export function screenTool(tool: string): boolean {
 
 /** Tools of hers alone: FriedLiver itself, and what she learned. No other chat is offered them, and none may use them. */
 export const MAYA_ONLY: readonly string[] = ['maya_friedliver', 'maya_learned'];
-/** Looking something up in FriedLiver's own browser: opening and reading, never pressing or typing there. */
-export const LOOK_UP: readonly string[] = ['browser_open', 'browser_snapshot', 'browser_back'];
+/** In FriedLiver's own browser: opening and reading, never pressing or typing on a page; and painting on its easel (shared/easel.ts). */
+export const LOOK_UP: readonly string[] = ['browser_open', 'browser_snapshot', 'browser_back', 'browser_draw', 'browser_blender'];
 
 /** Said to the agent for a FriedLiver tool that does not work on the screen (the index, the built-in browser, other chats, memory). */
 export function screenOnlyRefusal(tool: string): string {

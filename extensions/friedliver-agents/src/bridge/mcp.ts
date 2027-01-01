@@ -20,6 +20,8 @@ import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { EFFECTS, EFFECT_WORDS } from '../shared/stepPolicy';
 import { screenTool } from '../shared/likeAPerson';
+import { EASEL, isPictureName, marksProblem } from '../shared/easel';
+import { LIGHTS, SCENE, sceneProblem, SHAPES } from '../shared/scene';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
@@ -59,6 +61,10 @@ const INSTRUCTIONS = {
     'take its window\'s screenshot to see the canvas, then draw stroke by stroke with system_ui_point (action "path", one stroke a call, ' +
     'outline first, then details), so they watch it appear. Write an image or a code file for it only if they ask for a file. ' +
     'Likewise when they ask for a document in an app they have open: write in it with system_ui_type or system_ui_act set_value.',
+  // The owner (2027-01-01): "use FriedLiver's in browser to paint and if possible use Blender in there."
+  easel:
+    'When they ask for a picture to be drawn or painted and name no app for it and have none open, paint it with browser_draw, on the easel in FriedLiver\'s browser, rather than in an app; ' +
+    'for something in 3D, or when they say Blender, use browser_blender. Both show the person the picture as you make it: look at what comes back, and put right what is off at least once before you say it is done.',
   // The owner (2026-12-18): to use installed apps, little should go over the internet.
   see:
     'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
@@ -102,7 +108,7 @@ export function instructionsFor(tools: readonly { name: string }[], livePanel = 
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
   const see = tools.some((t) => t.name === 'system_ui_read') && (omit.includes(NO_OCR) ? INSTRUCTIONS.seeNoOcr : INSTRUCTIONS.see);
   const start = tools.some((t) => t.name === 'system_open') && tools.some((t) => t.name === 'system_apps');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, tools.some((t) => t.name === 'system_document') && (omit.includes(IN_FRONT) ? INSTRUCTIONS.documentInFront : INSTRUCTIONS.document), has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('system_') && INSTRUCTIONS.asks, start && INSTRUCTIONS.start, tools.some((t) => t.name === 'system_document') && (omit.includes(IN_FRONT) ? INSTRUCTIONS.documentInFront : INSTRUCTIONS.document), has('system_ui_') && APP_HABITS, see, live && INSTRUCTIONS.live, has('browser_draw') && INSTRUCTIONS.easel, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -336,6 +342,7 @@ function browserTools() {
   });
   const SELECTOR = { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'An element id from browser_snapshot with elements: true, like "e12", or a CSS selector like "#submit".' };
   const ASKS = ' The user is asked to allow it first unless the chat is in Full auto.';
+  const SAVE_AS = { type: 'string', maxLength: 60, description: 'Only when the person wants to keep it: a name with no ending. It goes into FriedLiver in their Pictures folder (a 3D scene as its .blend too), never over another.' };
   const DOWNLOADS = ' If it starts a download, the user is asked to allow that too; the result then gives the saved file\'s path, size and sha256.';
   return [
     tool('browser_open', 'Open a page', 'Opens an http or https URL in FriedLiver\'s browser (opening the browser if needed) and waits for it to load. localhost:3000 works too.' + ASKS + DOWNLOADS, {
@@ -375,6 +382,99 @@ function browserTools() {
       },
       [],
       true,
+    ),
+    tool(
+      'browser_draw',
+      'Paint a picture',
+      `Paints a whole picture at once on an easel in FriedLiver's browser, mark after mark, while the person watches, and answers with the picture. The canvas is ${EASEL.width} wide and ${EASEL.height} high, 0,0 at its top left; later marks cover earlier ones. ` +
+        'Send everything you can in one call (up to ' + EASEL.marks + ' marks): the background first, then big shapes, then their light and shade (inside: true with soft), then details. A good picture takes 80 to 250 marks: make what it is about large (over half the height), draw it from many parts, each with its own light side, shade and edge light, and give fur, leaves, water or cloth their strokes. Let shapes that touch share exact points, use gradients rather than flat colours, and take backgrounds and soft shapes 100 or more past the edges, or the border shows. ' +
+        'Then look at the picture that comes back. add: true paints more on top of it; to change or move something, send the whole picture again without add, or the old one shows behind it.',
+      {
+        marks: {
+          type: 'array',
+          minItems: 1,
+          maxItems: EASEL.marks,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              points: { type: 'array', minItems: 2, maxItems: EASEL.points, items: { type: 'array', items: { type: 'number' } }, description: '[[x, y], …]: a smooth curve through these points. This or box.' },
+              box: { type: 'array', items: { type: 'number' }, description: '[x, y, width, height] of a rectangle or, with shape "ellipse", an ellipse.' },
+              shape: { type: 'string', enum: ['rect', 'ellipse'] },
+              round: { type: 'number', description: "A rectangle's corner radius." },
+              turn: { type: 'number', description: 'Degrees, clockwise, about its middle.' },
+              closed: { type: 'boolean', description: 'Joins the last point to the first. With fill it always is.' },
+              sharp: { type: 'boolean', description: 'Straight lines between the points, not a curve.' },
+              fill: { type: 'string', description: '#rrggbb' },
+              to: { type: 'string', description: 'A second colour: the fill becomes a gradient from fill to this.' },
+              angle: { type: 'number', description: "The gradient's way: 90 (the default) from top to bottom, 0 from left to right." },
+              radial: { type: 'boolean', description: 'The gradient goes from the middle outwards.' },
+              line: { type: 'string', description: 'The colour of its line or outline, #rrggbb.' },
+              width: { type: 'number', description: "The line's width; 3 when not given." },
+              alpha: { type: 'number', description: '0 (not seen) to 1.' },
+              soft: { type: 'number', description: 'Blurs its edge by this many pixels: shadows, glows, clouds, shading.' },
+              inside: { type: 'boolean', description: 'Only within the last mark that was not inside itself: shading and patterns that never spill over the shape.' },
+            },
+          },
+        },
+        add: { type: 'boolean', description: 'Paints on the picture already on the easel.' },
+        save_as: SAVE_AS,
+      },
+      ['marks'],
+    ),
+    tool(
+      'browser_blender',
+      'Make a 3D scene',
+      "Makes a 3D scene with the Blender installed on this computer, with no window of its own, shows the picture on the easel in FriedLiver's browser and answers with it (some seconds to a minute). Describe the whole scene each time; no code. " +
+        'Sizes are in metres, z is up, every simple shape is 1 across before size, and stands with its middle at `at`. A good thing has 25 to 100 parts, the small ones that make it real among them (frames, seams, handles, lights); `cut` openings where something sits in a hollow. Let parts overlap a little, give edges a bevel, and choose metal, rough and glass as the real material has them. Then look at the picture and send the scene again with what was off put right.',
+      {
+        scene: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            things: {
+              type: 'array',
+              minItems: 1,
+              maxItems: SCENE.things,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  shape: { type: 'string', enum: [...SHAPES] },
+                  name: { type: 'string', description: 'For cut.' },
+                  at: { type: 'array', items: { type: 'number' }, description: '[x, y, z] of its middle.' },
+                  size: { anyOf: [{ type: 'number' }, { type: 'array', items: { type: 'number' } }], description: 'One number, or [x, y, z].' },
+                  turn: { type: 'array', items: { type: 'number' }, description: 'Degrees about x, y, z.' },
+                  profile: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'lathe: [[radius, z], …] from the bottom up, turned round z (a vase, a bottle, a wheel).' },
+                  path: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'tube: [[x, y, z], …], a smooth pipe through them (a handle, a stem, a cable).' },
+                  thick: { type: 'number', description: "A tube's or torus's radius, a text's depth." },
+                  closed: { type: 'boolean', description: 'tube: its end joins its start.' },
+                  verts: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'mesh: its corners.' },
+                  faces: { type: 'array', items: { type: 'array', items: { type: 'integer' } }, description: 'mesh: each face as the numbers of its corners, from 0.' },
+                  text: { type: 'string', description: 'text: the words. It lies flat; turn [90, 0, 0] stands it up.' },
+                  colour: { type: 'string', description: '#rrggbb' },
+                  metal: { type: 'number', description: '0 to 1.' },
+                  rough: { type: 'number', description: '0 (a mirror) to 1 (chalk).' },
+                  glass: { type: 'number', description: '0 to 1: clear.' },
+                  glow: { type: 'number', description: 'Gives light of its colour: 5 a lamp, 30 bright.' },
+                  bevel: { type: 'number', description: 'Rounds its edges by this many metres.' },
+                  smooth: { type: 'integer', minimum: 0, maximum: 3, description: 'Makes a coarse mesh round (subdivision).' },
+                  cut: { type: 'array', items: { type: 'string' }, description: 'Names of things whose shape is taken out of this one; they are not shown themselves. One with copies cuts a hole with each (a row of windows).' },
+                  copies: { type: 'object', description: '{count, step: [x, y, z]} for a row, or {count, ring: [x, y, z]} for a ring round an upright line through that point. The count holds the first one.' },
+                },
+                required: ['shape'],
+              },
+            },
+            light: { type: 'string', enum: [...LIGHTS], description: 'studio when not given.' },
+            background: { type: 'string', description: '#rrggbb' },
+            floor: { type: 'string', description: '#rrggbb: a wide floor under everything.' },
+            camera: { type: 'object', description: '{at: [x, y, z], look: [x, y, z], lens: millimetres}. Not given: everything in view, from the front right and a little above.' },
+          },
+          required: ['things'],
+        },
+        save_as: SAVE_AS,
+      },
+      ['scene'],
     ),
     tool('browser_console', 'Console', 'The open page\'s console messages and uncaught errors since you last asked, repeats collapsed, the newest ~6,000 characters.', {}, [], true),
     tool('browser_back', 'Go back', 'Goes back one page in the browser\'s history.' + ASKS),
@@ -767,7 +867,8 @@ const PICTURE_MAX = 4 * 1024 * 1024;
  */
 export function toolAnswer(tool: string, text: string, read: (file: string) => Buffer = readFileSync): ToolResult {
   const line = tool === 'system_screenshot_window' ? /^Saved to (.+?\.png)\. Read that file to see it now: /m : /^Saved to ([^\n]*\bfriedliver-window-shots-\w+[/\\]window-\d+\.png)\. Read that file to see it now: /m;
-  const file = tool === 'system_screenshot_window' || /^system_(open|ui_(point|keys|type|plan|save))$/.test(tool) ? line.exec(text)?.[1] : undefined;
+  const painted = /^browser_(draw|blender)$/.test(tool) ? /^Saved to ([^\n]*[/\\]shots-\w+[/\\]screenshot-\d+\.png)\. Read that file to see it now: /m.exec(text)?.[1] : undefined;
+  const file = painted ?? (tool === 'system_screenshot_window' || /^system_(open|ui_(point|keys|type|plan|save))$/.test(tool) ? line.exec(text)?.[1] : undefined);
   if (file) {
     try {
       const png = read(file);
@@ -947,6 +1048,8 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
         if (table) why.push(table);
         const document = tool.name === 'system_document' && isObj(args) ? documentProblem(args) : undefined;
         if (document) why.push(document);
+        const drawn = isObj(args) ? (tool.name === 'browser_draw' ? marksProblem(args.marks) : tool.name === 'browser_blender' ? sceneProblem(args.scene) : undefined) ?? (args.save_as !== undefined && /^browser_(draw|blender)$/.test(tool.name) && !isPictureName(args.save_as) ? 'save_as must be a plain name: letters, digits, spaces, - and _, with no ending' : undefined) : undefined;
+        if (drawn) why.push(drawn);
         const files = tool.name === 'system_files' && isObj(args) && !why.length ? filesProblem(args) : undefined;
         if (files) why.push(files);
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : tool.name === 'system_open' ? ': give exactly one of `app`, `path` or `url`; to open a file or link in a certain app, give `path` or `url` with `in`' : '; see its input schema'}.`)) };

@@ -627,7 +627,7 @@ export class BridgeRequests {
     // Awaited only when the chat already saw a remote page or there is a page to look at.
     const guard = this.guardsOn() && (this.remote.has(caller.id) || this.host.browserPage) ? await this.localPivot(caller.id, call) : this.noteRemote(caller.id, call);
     // Reading such a page is going there as well.
-    if (this.onFullAuto(caller) && this.guardsOn() && call.tool !== 'browser_open' && call.tool !== 'browser_back' && this.remote.has(caller.id)) {
+    if (this.onFullAuto(caller) && this.guardsOn() && call.tool !== 'browser_open' && call.tool !== 'browser_back' && call.tool !== 'browser_draw' && call.tool !== 'browser_blender' && this.remote.has(caller.id)) {
       const page = (await this.host.browserPage?.().catch(() => undefined))?.origin ?? '';
       if (page && isLocalName(page) === true && !this.namedByPerson(caller, page)) throw new Error(LEADS_HOME(`: a page from outside this computer led here, and this is ${clean(page, 80)}, on this computer or its network`));
     }
