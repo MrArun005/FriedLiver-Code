@@ -27,6 +27,12 @@
 //       system_window: the app's main window on its screen's visible frame (no menu bar or Dock), through
 //       AXPosition, AXSize, AXFullScreen and AXMinimized only; "frame" moves nothing. Answers the window's frame
 //       and the visible frame in screen points (top-left origin), with fullScreen and minimized.
+//   friedliver-ui launch <1> <app's name> <path of its .app>
+//       Opens an app where the person can see it, in one go: one that runs comes to the front; another is found with
+//       Spotlight (⌘Space, its name, Return once it is listed first by exactly that name). Where that does not work it is
+//       opened directly, and "why" says what did not. Answers when its window is up ("how", "pid", "title", "ms" a stage).
+//   friedliver-ui visit <browser's pid>              opens the address on standard input in a new tab, typed into the
+//       address field, and answers once the page shows ("title"); "error" "address" when the field did not take it
 //   friedliver-ui focused <pid>                      what has the keyboard focus in that app
 //   friedliver-ui type <pid>                         types the text on standard input there ("\n" is Return)
 //   friedliver-ui watch <pid> [<own pid>…]           until standard input closes: one line for each moment the
@@ -1197,7 +1203,221 @@ func raisePinned() {
     usleep(150_000)
 }
 
+// ---- Opening an app or a page in one go (system_open, in front of the person) ----
+
+/// Looks every 15 ms until `ready`, or the time is up; stops with FriedLiver's own stop.
+func await_(_ seconds: Double, _ ready: () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+    while true {
+        if ready() { return true }
+        if stopAsked != 0 { exit(143) }
+        if Date() >= end { return false }
+        usleep(15_000)
+    }
+}
+/// How long each stage took, in ms, for the trace.
+var stages: [String: Int] = [:]
+var stageFrom = Date()
+func stage(_ name: String) {
+    stages[name] = Int(Date().timeIntervalSince(stageFrom) * 1000)
+    stageFrom = Date()
+}
+func tapKey(_ code: CGKeyCode, _ flags: CGEventFlags = [], to: pid_t? = nil) {
+    let source = CGEventSource(stateID: .hidSystemState)
+    for down in [true, false] {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+        e.flags = flags
+        if let to = to { marked(e).postToPid(to) } else { marked(e).post(tap: .cghidEventTap) }
+        usleep(down ? 20_000 : 5_000)
+    }
+}
+func windowTitle(_ pid: pid_t) -> String {
+    let element = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(element, 1)
+    let window: AXUIElement? = attribute(element, kAXFocusedWindowAttribute as String) ?? attribute(element, kAXMainWindowAttribute as String)
+    return window.flatMap { text(attribute($0, kAXTitleAttribute as String) as String?, max: 200) } ?? ""
+}
+func hasWindow(_ pid: pid_t) -> Bool { windowsInOrder().contains { $0.owner == pid && $0.frame.width > 60 && $0.frame.height > 60 } }
+
+/// What Spotlight lists first: what Return opens (system.ts firstHit says the same of a read window).
+func firstListed(_ spotlight: AXUIElement) -> String? {
+    var boxSeen = false
+    var found: String? = nil
+    var seen = 0
+    let skip: Set<String> = ["window", "dialog", "image", "button", "group", "scroll area", "list", "table", "outline", "heading", "menu button"]
+    let heading = try? NSRegularExpression(pattern: "^((top hits?|best match|apps|applications|suggest(ed|ions))|(indexing|searching|loading)( .{0,40})?(…|\\.{3}))$", options: [.caseInsensitive])
+    func walk(_ element: AXUIElement, _ depth: Int) {
+        if found != nil || depth > 14 || seen > 250 { return }
+        seen += 1
+        let f = facts(element)
+        let role = roleWord(role: f.role, subrole: f.subrole)
+        let name = nameOf(f, role: role)
+        let says = name.isEmpty ? (f.value as? String ?? "") : name
+        if ["search field", "text field", "combo box"].contains(role) { boxSeen = true; return }
+        let trimmed = says.trimmingCharacters(in: .whitespacesAndNewlines)
+        if boxSeen && !trimmed.isEmpty && !skip.contains(role),
+           heading?.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) == nil { found = trimmed; return }
+        for kid in f.kids { walk(kid, depth + 1) }
+    }
+    if let window = roots(spotlight)[0] { walk(window, 0) }
+    return found
+}
+/// Exactly that app: "TextEdit", "TextEdit.app", "TextEdit, App"; never "TextEdit Help".
+func isHit(_ said: String, _ name: String) -> Bool {
+    let t = said.lowercased(), want = name.lowercased()
+    return t == want || t == "\(want).app" || t.hasPrefix("\(want), app") || t.hasPrefix("\(want) app,")
+}
+
+/// Through Spotlight, as a person would: nil when Return was pressed on the app; else why it was not.
+func bySpotlight(_ name: String) -> String? {
+    if IsSecureEventInputEnabled() { return "a password field has the keyboard" }
+    guard let spot = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Spotlight").first?.processIdentifier else { return "Spotlight isn't running" }
+    let search = AXUIElementCreateApplication(spot)
+    AXUIElementSetMessagingTimeout(search, 1)
+    let shown = { focusedPid() == spot }
+    if !shown() { tapKey(49, .maskCommand) }
+    guard await_(1.5, shown) else { return "Spotlight did not come up" }
+    stage("spotlight")
+    func box() -> String { (attribute(search, kAXFocusedUIElementAttribute as String) as AXUIElement?).flatMap { attribute($0, kAXValueAttribute as String) as String? } ?? "" }
+    func write() {
+        // What was searched for last is still there, selected: it is written over.
+        if !box().isEmpty { tapKey(0, .maskCommand) }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        let units = Array(name.utf16)
+        for from in stride(from: 0, to: units.count, by: 20) {
+            guard shown(), !IsSecureEventInputEnabled() else { return }
+            let part = Array(units[from..<min(from + 20, units.count)])
+            for down in [true, false] {
+                guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+                e.flags = []
+                e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
+                marked(e).post(tap: .cghidEventTap)
+                usleep(8_000)
+            }
+        }
+    }
+    func close(_ why: String) -> String {
+        if shown() { tapKey(53); usleep(60_000); if shown() { tapKey(53) } }
+        return why
+    }
+    write()
+    if !await_(0.5, { box().lowercased().hasPrefix(name.lowercased()) }) {
+        write()
+        guard await_(0.5, { box().lowercased().hasPrefix(name.lowercased()) }) else { return close("Spotlight did not take its name") }
+    }
+    stage("typed")
+    var first = ""
+    guard await_(2, { first = firstListed(search) ?? ""; return isHit(first, name) }) else {
+        return close("Spotlight did not list “\(name)” first\(first.isEmpty ? "" : ", but “\(String(first.prefix(60)))”")")
+    }
+    stage("listed")
+    guard shown(), !IsSecureEventInputEnabled() else { return close("something else took the keyboard") }
+    tapKey(36)
+    return nil
+}
+
 switch command {
+case "launch":
+    guard arguments.count == 5, arguments[4].hasSuffix(".app") else { usage() }
+    let appName = arguments[3]
+    let bundle = URL(fileURLWithPath: arguments[4])
+    signal(SIGTERM) { _ in stopAsked = 1 }
+    // Asked anew each time: NSWorkspace's own list only changes with a run loop, which this helper never runs.
+    let id = Bundle(url: bundle)?.bundleIdentifier
+    func itsPid() -> pid_t? { id.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first { !$0.isTerminated }?.processIdentifier } }
+    /// As `open -a` and a click in the Dock do it: to the front, with a window again where it has none.
+    func directly() -> String? {
+        let setup = NSWorkspace.OpenConfiguration()
+        setup.activates = true
+        setup.addsToRecentItems = false
+        let done = DispatchSemaphore(value: 0)
+        var failed: String? = nil
+        NSWorkspace.shared.openApplication(at: bundle, configuration: setup) { _, error in
+            failed = error?.localizedDescription
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 15) == .timedOut ? "macOS did not say that it opened" : failed
+    }
+    let ran = itsPid()
+    var how = "front"
+    var why: String? = nil
+    if let running = ran {
+        if !(isFront(running) && hasWindow(running)), let failed = directly() { finish(["trusted": true, "error": failed]) }
+        stage("front")
+    } else {
+        how = "spotlight"
+        why = bySpotlight(appName)
+        if why == nil && !await_(4, { itsPid() != nil }) { why = "Return in Spotlight did not start it" }
+        stage("started")
+        if why != nil {
+            how = "direct"
+            if let failed = directly() { finish(["trusted": true, "error": failed]) }
+            stage("direct")
+        }
+    }
+    // Its window, in front: one that runs with none may have none to show; one that starts takes its time.
+    var its = itsPid()
+    let up = await_(ran != nil ? 1.5 : 10) { its = its ?? itsPid(); return its.map { hasWindow($0) && isFront($0) } ?? false }
+    stage("window")
+    // Spotlight may stay open over it (macOS 27).
+    if how == "spotlight", let spot = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Spotlight").first?.processIdentifier, focusedPid() == spot { tapKey(53) }
+    var said: [String: Any] = ["trusted": true, "ok": true, "how": how, "window": up || (its.map { hasWindow($0) } ?? false), "ms": stages]
+    if let its = its {
+        said["pid"] = Int(its)
+        said["app"] = NSRunningApplication(processIdentifier: its)?.localizedName ?? appName
+        said["title"] = windowTitle(its)
+    }
+    if let why = why { said["why"] = why }
+    finish(said)
+
+case "visit":
+    guard arguments.count == 3, let address = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8), !address.isEmpty, !address.contains("\n") else { usage() }
+    signal(SIGTERM) { _ in stopAsked = 1 }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    stage("front")
+    let was = windowTitle(pid)
+    /// The field that has the keyboard, when it is one line to write in.
+    func field() -> AXUIElement? {
+        guard let on: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { return nil }
+        let role: String = attribute(on, kAXRoleAttribute as String) ?? ""
+        return role == "AXTextField" || role == "AXComboBox" ? on : nil
+    }
+    func written() -> String { field().flatMap { attribute($0, kAXValueAttribute as String) as String? } ?? "" }
+    let before = field()
+    tapKey(17, .maskCommand, to: pid)
+    // The new tab's address field has the keyboard, and is empty.
+    if !await_(1.5, { field() != nil && written().isEmpty }) {
+        // Not said by every browser: the address field is asked for by its own shortcut.
+        tapKey(37, .maskCommand, to: pid)
+        guard await_(0.8, { field() != nil && (before == nil || written() != "") }) else { finish(["trusted": true, "error": "address", "ms": stages]) }
+    }
+    stage("tab")
+    guard typeText(address, to: pid, system: false) else { finish(["trusted": true, "error": "address", "why": typingLost ?? "", "ms": stages]) }
+    /// As the field shows it: a browser may leave its scheme out.
+    let bare = address.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression).lowercased()
+    func holds() -> Bool { written().replacingOccurrences(of: "^https?://", with: "", options: .regularExpression).lowercased().hasPrefix(bare) }
+    guard await_(1, holds) else { finish(["trusted": true, "error": "address", "ms": stages]) }
+    // What the browser added of itself (a page visited before), selected after what was typed, is taken off.
+    if written().count > address.count { tapKey(117, to: pid); usleep(30_000) }
+    stage("typed")
+    tapKey(36, to: pid)
+    /// Its title is the page's own: not a new tab's, not the address while it loads.
+    let host = (URL(string: address)?.host ?? "").lowercased()
+    func own(_ t: String) -> Bool {
+        let l = t.lowercased()
+        return !t.isEmpty && !["untitled", "new tab", "start page", "about:blank"].contains { l.hasPrefix($0) } && !(l.hasPrefix(host) && !host.isEmpty && !l.contains(" "))
+    }
+    var title = ""
+    var since = Date()
+    let there = await_(8) {
+        let now = windowTitle(pid)
+        if now != title { title = now; since = Date() }
+        // Another page of a site may have the same title: then the address field lost the keyboard to the page, a while ago.
+        return own(title) && (title != was || Date().timeIntervalSince(stageFrom) > 0.7) && Date().timeIntervalSince(since) > 0.1
+    }
+    stage("page")
+    finish(["trusted": true, "ok": true, "title": title, "shown": there, "ms": stages])
+
 case "read":
     // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).
     guard arguments.count == 7 || arguments.count == 8, let depthLimit = Int(arguments[5]), let nodeLimit = Int(arguments[6]) else { usage() }
@@ -1702,13 +1922,20 @@ case "arrange":
     case "maximize": place(visible)
     case "full_screen": set("AXFullScreen", true); waitFor("AXFullScreen", true, 4); usleep(700_000)
     case "minimize":
+        // It is down when the window server shows it no more, whatever the app says of it.
+        let number = windowNumber(win)
+        func down() -> Bool { number.map { n in !windowsInOrder().contains { $0.number == n } } ?? flag(kAXMinimizedAttribute as String) }
         set(kAXMinimizedAttribute as String, true)
-        waitFor(kAXMinimizedAttribute as String, true, 4)
-        // Some windows take it only from their own minimize button (an Accessibility action, not a key).
-        if !flag(kAXMinimizedAttribute as String), let button: AXUIElement = attribute(win, kAXMinimizeButtonAttribute as String) {
+        if !await_(1.2, down), let button: AXUIElement = attribute(win, kAXMinimizeButtonAttribute as String) {
+            // Some windows take it only from their own minimize button, or from the app's shortcut.
             AXUIElementPerformAction(button, kAXPressAction as CFString)
-            waitFor(kAXMinimizedAttribute as String, true, 4)
+            _ = await_(1.2, down)
         }
+        if !down() && isFront(pid) { tapKey(46, .maskCommand, to: pid) }
+        let isDown = await_(1.2, down)
+        var last = state()
+        last["minimized"] = isDown
+        finish(last)
     default: break // restore: out of the Dock and full screen, above
     }
     usleep(250_000)

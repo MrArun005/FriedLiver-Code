@@ -419,7 +419,13 @@ export class VoiceRun {
    */
   private finished(chatId: string, began: number): void {
     const chat = this.deps.core.chat(chatId);
-    if (!chat || chat.busy || chat.archived || this.stops !== began) return;
+    if (this.disposed || this.stops !== began) return;
+    // Closed meanwhile: nothing more comes of it, and the Companion still hears that it is over.
+    if (!chat || chat.archived) return this.over(began);
+    // Its words went into a turn that still runs (a correction), or the turn is just being ended: told once it is over.
+    // Given up here, the end was never told (a job done in 40 s was waited for 3 minutes, 2027-01-01).
+    if (chat.busy) return this.watch(chatId, began);
+    this.unwatch(chatId);
     const reply = this.deps.core.lastReplyOf?.(chatId) ?? '';
     // What the agent answered is part of what the task is known by ("the button" it made).
     const card = this.cards.find((c) => c.chatId === chatId);
@@ -432,11 +438,33 @@ export class VoiceRun {
     this.undone = leftUndone(reply);
     // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
     // session shortcut starts anew instead of stopping (Companion voice.runningAfter, VoiceSession.running).
+    this.over(began);
+  }
+
+  private over(began: number): void {
     setTimeout(() => {
       if (this.disposed || this.stops !== began) return;
       this.owesDone = true;
       this.settle();
     }, 0);
+  }
+
+  /** Chats whose end is still to be told, each looked at until it is idle. */
+  private readonly watched = new Map<string, ReturnType<typeof setInterval>>();
+  private watch(chatId: string, began: number): void {
+    this.unwatch(chatId);
+    const look = setInterval(() => {
+      if (this.disposed || this.stops !== began) return this.unwatch(chatId);
+      if (this.deps.core.chat(chatId)?.busy) return;
+      this.unwatch(chatId);
+      this.finished(chatId, began);
+    }, HOLD_LOOK_MS);
+    look.unref?.();
+    this.watched.set(chatId, look);
+  }
+  private unwatch(chatId: string): void {
+    clearInterval(this.watched.get(chatId));
+    this.watched.delete(chatId);
   }
 
   /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */
@@ -511,6 +539,7 @@ export class VoiceRun {
   private async instant(plan: { call: SystemCall; did: Instant } | QuickTask, text: string, utterance: string): Promise<void> {
     const { core } = this.deps;
     const stop = (this.instantStop = new AbortController());
+    const began = this.stops;
     let id = '';
     try {
       id = await this.chatFor(text);
@@ -531,6 +560,7 @@ export class VoiceRun {
       const done = await core.bridgeCall!(id, plan.call, stop.signal, text);
       this.lastInstant = plan.did;
       this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(plan.did, done) ?? done.slice(0, 300) });
+      this.over(began);
     } catch (err) {
       // Stopped: not the agent's to do instead.
       if (stop.signal.aborted) return;
@@ -548,6 +578,7 @@ export class VoiceRun {
           const done = await core.bridgeCall!(id, { tool: 'system_open', url: page }, stop.signal, text);
           this.lastInstant = { kind: 'site', url: page };
           this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+          this.over(began);
           return;
         } catch {
           if (stop.signal.aborted) return;
@@ -561,6 +592,7 @@ export class VoiceRun {
           const done = await core.bridgeCall!(id, { tool: 'system_open', app: meant }, stop.signal, text);
           this.lastInstant = { kind: 'open', app: meant };
           this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+          this.over(began);
           return;
         } catch {
           if (stop.signal.aborted) return;
@@ -582,6 +614,7 @@ export class VoiceRun {
   dispose(): void {
     this.disposed = true;
     this.clearUpdates();
+    for (const id of [...this.watched.keys()]) this.unwatch(id);
     clearTimeout(this.timer);
     this.left();
   }

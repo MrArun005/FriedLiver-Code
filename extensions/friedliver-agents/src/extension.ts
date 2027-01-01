@@ -550,6 +550,8 @@ export class Controller {
         runs: (app) => system.runs(app),
         named: (call) => system.named(call),
         paused: () => system.paused(),
+        clipboardIsOurs: () => system.clipboardIsOurs(),
+        copying: () => system.copying(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
         personMode: () => system.personMode(),
@@ -2259,6 +2261,13 @@ export class Controller {
     // FriedLiver minimized or behind another app: its own notification would not be seen. Said where the person is (the
     // system's notification, the overlay's pill, the taskbar flashing); money still needs the hold on its card.
     if (!vscode.window.state.focused) void this.systemControl?.waitingAlert({ body: message, careful: !buttons.some((b) => b.title === 'Allow' || b.title === 'Run'), pids: [process.ppid] }).catch(() => {});
+    // Asked for aloud, the person watches the other app, and a window that is covered is not drawn: its card had no buttons
+    // until FriedLiver was brought forward (2027-01-01). The card comes to them.
+    if (process.platform === 'darwin' && chatId && this.core.chat(chatId)?.likeAPerson && !vscode.window.state.focused) {
+      this.showWaiting(chatId);
+      execFile('/usr/bin/open', ['-a', appBundle(vscode.env.appRoot)], () => undefined);
+      return;
+    }
     if (this.toasts.size > 0) {
       this.notifySummary();
       return;
@@ -3067,7 +3076,11 @@ export class Controller {
         return !!chat && !chat.archived && !!chat.likeAPerson;
       },
       send: (id, text) => this.core.send(id, text),
-      follow: (id, text) => this.core.followUp(id, text),
+      // A correction is taken into the turn at once: the request is over when the turn is, not when it was taken.
+      follow: async (id, text) => {
+        const f = await this.core.followUp(id, text);
+        return { ...f, done: f.done.then(() => this.core.whenIdle(id)) };
+      },
       cancel: async id => { this.core.clearQueue(id); await this.core.cancel(id); },
       last: id => this.core.lastReplyOf(id),
       failure: id => {

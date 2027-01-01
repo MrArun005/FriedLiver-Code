@@ -93,7 +93,7 @@ describe('C and D. a box that says nothing of itself is what the words beside it
         expect(leaks(r)).toBe(false);
       }
       for (const words of ['Enter the code we sent you', 'OTP', 'One-time password']) for (const call of FILL.slice(0, 3)) {
-        const r = await run(win(WEB, [['text', words]], 'text field', label, { clip: '493817' }), call, { answer: 'allow' });
+        const r = await run(win(WEB, [['text', words]], 'text field', label, { clip: '493817' }), call, { answer: 'allow', said: 'Paste the code I copied' });
         expect(r.cardsAll, `${words}: ${r.end.slice(0, 120)}`).toBe(0);
         expect(r.did).toHaveLength(1);
         expect(leaks(r)).toBe(false);

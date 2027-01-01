@@ -694,13 +694,13 @@ await bridge.mustRefuse({ tool: 'system_ui_act', app: browser, id: send!.id, act
       expect(first).not.toMatch(/Opened directly/);
       expect(first).toMatch(/Opened TextEdit.*with Spotlight/);
       await a.find(editor, (n) => n.role === 'window' || /text area|text field/.test(n.role), { what: `${editor}'s window` });
-      // Another app in front (the harness, not an agent step): TextEdit is found with Spotlight again.
+      // Another app in front (the harness, not an agent step): TextEdit comes to the front, with no search.
       execFileSync('/usr/bin/open', ['-a', 'Finder']);
       await sleep(1500);
       const again = await a.do({ tool: 'system_open', app: 'TextEdit' });
       a.log(again);
       expect(again).not.toMatch(/Opened directly/);
-      expect(again).toMatch(/with Spotlight/);
+      expect(again).toMatch(/in front now/);
     }, ['TextEdit'], 'pause', () => ({ openLikeAPerson: () => true }));
 
     // What Maya knows of a Mac by heart (shared/mac.ts): a settings page by its name.

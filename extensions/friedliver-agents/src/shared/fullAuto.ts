@@ -4,7 +4,7 @@
 // page's words can only make a step one of them. Every other mode is as it was: nothing here is asked there.
 // Where what a step would do cannot be read at all it is 'unread', and asked for; what holds passwords stays as it is ('secret').
 // Pure, for system.ts, bridgeRequests.ts, core.ts and the tests.
-import { controlRisk, answers, asksOfWork, isFileManager, isMail, isMessaging, saysNo, type UiRisk } from './appControlMode';
+import { ADD_TO_CART, controlRisk, answers, asksOfWork, isFileManager, isMail, isMessaging, saysNo, type UiRisk } from './appControlMode';
 import { saysDeletes } from './deletes';
 import { readable, readings } from './readText';
 import { isSecretName, OTHER_LANGUAGES } from './riskWords';
@@ -12,7 +12,7 @@ import { editsDocuments } from './deletes';
 import { onlyUnsaved, pieces, statesLoss } from './lossWords';
 import { losesWork } from './stepPolicy';
 import { isYes } from './yes';
-import { mayBeFree, plainlyUnpaid } from './unpaid';
+import { addsToCart, mayBeFree, plainlyUnpaid } from './unpaid';
 
 /** Only the person lets the first four go. 'none': it goes, by the approval of its own kind (authority.ts 'full-auto'). */
 export type FullAutoKind = 'money' | 'grave' | 'delete' | 'account' | 'code' | 'secret' | 'unread' | 'final' | 'none';
@@ -415,9 +415,12 @@ function spends(s: FullAutoStep): boolean {
   if (s.how !== 'press' && !(s.how === 'key' && /^(return|space)$/.test(s.key ?? ''))) return false;
   // "Renew" pays for a plan; for a library's loan, on a page with no sign of money, it does not.
   if (unpaid(s) === 'renews') return false;
+  // "Add" beside a product and its price, on a page with a cart (a card held a job up for three minutes, 2027-01-01).
+  if (s.how === 'press' && s.web && !s.question && s.window && addsToCart(s.name, s.window, s.title)) return false;
   const name = readable(s.name).trim();
   const squeezed = /^(\p{L}\s){2,}\p{L}$/u.test(name) ? name.replace(/\s/g, '') : name;
   const around = aroundOf(s);
+  if (s.how === 'press' && ADD_TO_CART.test(name) && controlRisk(name) !== 'money' && !some(around, AT_ONCE)) return false;
   // Something chosen, not handed in: only where the window says that choosing it pays.
   if (/^(checkbox|radio button|combo box|list item|option)$/.test(s.role ?? '')) return some(around, /\b(choos|select|tap|pick|tick|chang)\w* .{0,60}\b(pays|charges|costs|buys|uses (one|\d+) of your)\b/i);
   if ((s.how === 'press' || !WRITTEN_IN.test(s.role ?? '')) && (PAYS.test(name) || (squeezed !== name && /^(order|pay|buy|checkout)$/i.test(squeezed))) && !OPENS_MORE.test(name) && name.length < 60) return !/^(add money|withdraw|top ?up)$/i.test(name) || some(around, AMOUNT_BOX);

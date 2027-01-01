@@ -57,7 +57,7 @@ const SEND = words(['^(video|voice) call$', 'call now', '^request (leave|time of
  * "Add to Cart", "Add to Bag", "Add to basket", and a shop's list of results' `Add "TOBISFISK Mug" to cart`: putting something in a cart spends nothing (the owner, 2026-12-15), even
  * with its price on the button or the page around it. Buy now, Place order, Checkout and Pay stay money.
  */
-export const ADD_TO_CART = /^\s*add\s+(it\s+|this\s+|one\s+|item\s+|["“'‘][^"“”'‘’]{1,120}["”'’]\s+)?to\s+(the\s+|your\s+|my\s+)?(cart|bag|basket|trolley)\b/i;
+export const ADD_TO_CART = /^\s*add\s+(it\s+|this\s+|one\s+|item\s+|["“'‘][^"“”'‘’]{1,120}["”'’]\s+|(?:(?!and\b|then\b|to\b)[^\s$€£₹¥·|]{1,40}\s+){1,8})?to\s+(the\s+|your\s+|my\s+)?(cart|bag|basket|trolley)\b/i;
 
 /**
  * A control whose name says little about what pressing it does ("Continue", "OK", "Next", "Go", an icon with no name):

@@ -522,13 +522,13 @@ stays sharp, in the same private file. The answer says how a point in it maps ba
 
 ### Opening an app as a person does (`friedliver.system.openLikeAPerson`, on by default, the Mac)
 
-On a Mac, `system_open` with an app goes the way you would, where you can see it, step by step with the FriedLiver
-pointer: if the app is running, its icon in the Dock is pressed (which leaves an app already in front where it is);
-if it is not running, ⌘Space, its name typed into Spotlight, and Return once Spotlight lists the app by
-exactly that name (else search is closed with Escape). FriedLiver then waits for its window as before. Each step is one
-of the ordinary tools, shown and checked as they are; the open itself was the one approval. If that way does not work,
-the app is opened directly and the agent is told why ("Opened directly: …"). A Stop or a take-over ends it, and the
-app is not opened behind your back. While agents work in the background, with the setting off, and on Windows, apps are opened directly. On
+On a Mac, `system_open` with an app goes the way you would, where you can see it, in one request to the helper
+(`friedliver-ui launch`): an app that is running comes to the front; if it is not running, ⌘Space, its name typed into
+Spotlight, and Return once Spotlight lists the app first by exactly that name (else search is closed with Escape). It
+answers when the app's window is up. A page is opened the same way (`friedliver-ui visit`): the browser in front, a new
+tab, the address typed into its address field and read back from it, Return. The open itself is the one approval. If that
+way does not work, the app or page is opened directly and the agent is told why ("Opened directly: …"). A Stop or a
+take-over ends it, and the app is not opened behind your back. While agents work in the background, with the setting off, and on Windows, apps are opened directly. On
 Linux the setting is honoured by opening directly and saying why ("Opened directly: each Linux desktop has its own app launcher …"): GNOME Activities, KDE KRunner and the rest have no one way to drive and check. Windows is off for now: on CI's runner Start found Notepad and Enter was pressed, but
 no window came up in time and Search stayed in front, which broke every step after it.
 

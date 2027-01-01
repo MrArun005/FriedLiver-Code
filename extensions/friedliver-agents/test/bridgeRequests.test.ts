@@ -64,7 +64,7 @@ describe('agent requests waiting on the user', () => {
     if (latest?.kind === 'bridge') requests.answer(latest.requestId, 'allow');
     await expect(next).resolves.toContain('chat-2');
     requests.settle('chat-2', true);
-    await expect(other).rejects.toThrow(/did not allow/);
+    await expect(other).rejects.toThrow(/ended before the user answered/);
   });
 
   it('never waits under "allow"', async () => {
@@ -324,7 +324,7 @@ describe('browser requests whose world changed while the user decided', () => {
     const s = setup();
     s.off();
     s.requests.refuseAll();
-    await expect(s.pending).rejects.toThrow(/did not allow/);
+    await expect(s.pending).rejects.toThrow(/ended before the user answered/);
     expect(s.done).toEqual([]);
   });
 

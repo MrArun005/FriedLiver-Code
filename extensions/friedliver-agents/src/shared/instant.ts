@@ -429,7 +429,7 @@ export function matchModeChange(text: string): ModeChange | null {
 }
 
 /** The person said no, or nobody answered: not a reason to hand the words to an agent instead. */
-export const refused = (message: string): boolean => /^(?:The user did not allow|Nobody answered)/.test(message);
+export const refused = (message: string): boolean => /^(?:The user did not allow|Nobody answered|This run ended before)/.test(message);
 
 /** Whether this very call is what the person's words are the command for ("refresh the page"): theirs, and no agent's reading of them. */
 export function saysExactly(said: string, call: SystemCall, mac: boolean): boolean {

@@ -13,6 +13,7 @@ import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, decisionOf, l
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
+import { asksForClipboard, clipboardUse, pastesFirst, THEIR_CLIPBOARD } from '../shared/theirClipboard';
 import { isBooking, saidNotToBook } from '../shared/unpaid';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
@@ -157,6 +158,9 @@ export interface ToolHost {
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
 export interface SystemHost {
+  /** Whose the clipboard is (shared/theirClipboard.ts). */
+  clipboardIsOurs?(): Promise<boolean>;
+  copying?(): Promise<() => Promise<void>>;
   /** What the ids of a step are, as the window was last read for the agent, and that window's title (shared/deeds.ts). */
   named?(call: SystemCall): Seen;
   /** One look at an app's window that leaves the agent's own reading of it as it is. */
@@ -270,7 +274,8 @@ type Always = { grant: Grant; agent: string };
 
 type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { tool: 'list_agents' | 'list_chats' | 'remember' | 'maya_friedliver' | 'maya_learned' | 'task_checkpoint' }>;
 
-type Answer = 'allowed' | 'denied' | 'timeout';
+/** `stopped`: the run ended before the person answered, which is no answer of theirs (said as a refusal, she told them "you declined that step three times"). */
+type Answer = 'allowed' | 'denied' | 'timeout' | 'stopped';
 
 /** FriedLiver's notes are said whole again after this many window reads in a chat, or this long. */
 const NOTES_AGAIN_READS = 15;
@@ -676,7 +681,7 @@ export class BridgeRequests {
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
     const answer = await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful);
-    if (before && answer !== 'timeout') this.host.journal?.settled(place);
+    if (before && (answer === 'allowed' || answer === 'denied')) this.host.journal?.settled(place);
     settled(answer);
     if (!auto) this.clickedOn();
     const holds = this.host.holds?.();
@@ -1246,7 +1251,7 @@ export class BridgeRequests {
       // That very card, and no other reason on it.
       if (this.clicks.delete(item.requestId) && !auto && answer === 'allowed' && prepared.unsaid && why === prepared.why) this.toldHarmless.add(call);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
-      if (before && answer !== 'timeout') this.host.journal?.settled(prepared.target);
+      if (before && (answer === 'allowed' || answer === 'denied')) this.host.journal?.settled(prepared.target);
       settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
       if (spend) sys.spent?.add({ at: Date.now(), ...spend });
@@ -1408,6 +1413,10 @@ export class BridgeRequests {
     const nodes = [...(was?.texts?.() ?? [])];
     const repeats = turn && (this.repeats.get(turn) ?? this.repeats.set(turn, newRepeats()).get(turn)!);
     if (repeats && again(repeats, call)) return { text: TWICE, summary: `Not done twice: ${now.summary}` };
+    // The person's own clipboard is put nowhere unless they ask for it.
+    const clip = clipboardUse(call, now.asks?.name || now.on?.name || '');
+    if (caller && pastesFirst(clip) && sys.clipboardIsOurs && !asksForClipboard([...this.allWords(caller).slice(-3), this.heard.get(call) ?? '']) && !(await sys.clipboardIsOurs())) throw new Error(THEIR_CLIPBOARD);
+    const copied = clip.includes('copies') ? await sys.copying?.() : undefined;
     this.begun.add(call);
     const more = () => (this.asked.get(id) ?? 1) > 1;
     let cut = false;
@@ -1426,6 +1435,7 @@ export class BridgeRequests {
       throw err;
     }
     ended({ ok: true, result: text });
+    await copied?.();
     // A document whose whole text was replaced, and that is then saved: no card for it, but the person is told.
     if (now.kind !== undefined && caller && isUiTool(call.tool)) {
       const at = `${caller.id} ${now.target}`;
@@ -1585,11 +1595,11 @@ export class BridgeRequests {
         signal.removeEventListener('abort', onAbort);
         resolve(answer);
       };
-      const onAbort = () => done('denied');
+      const onAbort = () => done('stopped');
       const timer = setTimeout(() => done('timeout'), APPROVAL_TIMEOUT_MS);
       timer.unref?.();
       this.pending.set(requestId, { chatId, allowKey, always, careful, once, resolve: done });
-      if (signal.aborted) return done('denied');
+      if (signal.aborted) return done('stopped');
       signal.addEventListener('abort', onAbort, { once: true });
       this.host.notify({ chatId, requestId, title, detail, ...(always && !careful && !once ? { always: alwaysWords(always.grant) } : {}), ...(careful ? { careful } : {}), ...(once ? { once: true } : {}) });
     });
@@ -1597,7 +1607,7 @@ export class BridgeRequests {
 
   /** Every external session's token use stops: nothing of theirs waits, nothing stays allowed. */
   forgetExternal(): void {
-    for (const p of [...this.pending.values()]) if (isExternal(p.chatId)) p.resolve('denied');
+    for (const p of [...this.pending.values()]) if (isExternal(p.chatId)) p.resolve('stopped');
     for (const key of [...this.allowedChats]) if (isExternal(key.split(' ')[0])) this.allowedChats.delete(key);
   }
 
@@ -1634,7 +1644,7 @@ export class BridgeRequests {
    * the user. When stopped, the consultations it waits on stop too.
    */
   settle(chatId: string, stopped: boolean): void {
-    for (const p of [...this.pending.values()]) if (p.chatId === chatId) p.resolve('denied');
+    for (const p of [...this.pending.values()]) if (p.chatId === chatId) p.resolve('stopped');
     if (!stopped) return;
     for (const target of this.waits.get(chatId) ?? []) void this.host.cancel(target);
     for (const [target, asker] of this.left) if (asker === chatId) void this.host.cancel(target);
@@ -1642,7 +1652,7 @@ export class BridgeRequests {
 
   /** The tools were turned off: nothing still waiting on the user goes ahead. */
   refuseAll(): void {
-    for (const p of [...this.pending.values()]) p.resolve('denied');
+    for (const p of [...this.pending.values()]) p.resolve('stopped');
   }
 
   /** What each turn did, to tell a second time (repeats.ts). */
@@ -1801,14 +1811,14 @@ export class BridgeRequests {
         this.host.dispatch({ t: 'bridge', requestId, state: answer === 'allowed' ? 'allowed' : 'denied' });
         resolve(answer);
       };
-      const onAbort = () => done('denied');
+      const onAbort = () => done('stopped');
       const timer = setTimeout(() => done('timeout'), APPROVAL_TIMEOUT_MS);
       timer.unref?.();
       const allowKey = systemKey ?? ('browser' in item.target ? `${caller.id} browser` : 'memory' in item.target ? `${caller.id} memory` : caller.id);
       const always = grant && !item.once ? { grant, agent: agentFace(caller.agent).name } : undefined;
       this.pending.set(requestId, { chatId: caller.id, allowKey, always, careful, once: !!item.once, resolve: done });
       this.host.dispatch({ t: 'items', chatId: caller.id, items: [item], at: Date.now() });
-      if (signal.aborted) return done('denied');
+      if (signal.aborted) return done('stopped');
       signal.addEventListener('abort', onAbort, { once: true });
       // Money is held on its card: its notification offers no Allow either.
       this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful || item.money ? { careful: true } : {}), ...(item.once ? { once: true } : {}) });
@@ -1870,8 +1880,11 @@ function blockedWords(chat: ChatView, card: string, from: number): string {
   ].filter(Boolean).join('\n');
 }
 
+const ENDED_UNANSWERED = 'This run ended before the user answered, so the step was not done. They did not say no: when they ask to go on, ask for this step again.';
+
 /** Throws, for the agent, unless the user allowed it. */
 function settled(answer: Answer): void {
   if (answer === 'timeout') throw new Error('Nobody answered within 10 minutes, so FriedLiver did not allow it. Carry on without it.');
+  if (answer === 'stopped') throw new Error(ENDED_UNANSWERED);
   if (answer === 'denied') throw new Error('The user did not allow this. Carry on without it, or ask the user about it in your reply.');
 }

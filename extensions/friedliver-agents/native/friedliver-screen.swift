@@ -364,6 +364,10 @@ case "apps":
     }.map { info -> [String: Any] in ["id": info[kCGWindowNumber as String] as? Int ?? 0, "pid": info[kCGWindowOwnerPID as String] as? Int ?? 0] }
     finish(["apps": apps, "windows": windows, "tips": tips])
 
+case "clipboard":
+    // How often what is copied has changed on this Mac: told apart is who copied last, not what it holds.
+    finish(["change": NSPasteboard.general.changeCount])
+
 case "displays":
     finish(["displays": displays().map(describe)])
 

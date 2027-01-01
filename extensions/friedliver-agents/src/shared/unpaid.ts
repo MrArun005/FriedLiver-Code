@@ -39,6 +39,9 @@ const PAYS_HERE =
 const PAYEE = /\b(iban|payee|beneficiary|sort code|routing|upi|account (number|no)|recipient)\b/i;
 /** What is booked for money, whatever the page shows of it. */
 const COSTS_MONEY = /\b(flights?|hotels?|hostel|suites?|nights?|guests|beds?|breakfast|(room|for|venue|hall) hire|hire (of )?(a|the|this)|(escape|party|karaoke|function|treatment) rooms?|trains?|bus|taxi|cab|rides?|cruise|tickets?|seats?|tours?|stays?|rentals?|villa|apartment|no[- ]show|guarantee|prepa\w+)\b/i;
+/** A restaurant's form asks how many come and where they sit: that is no price ("Guests", "Seat: Indoor"; the owner's table, 2027-01-01). A stay ("2 guests, 3 nights") is another thing. */
+const AT_A_TABLE = /\b(guests?|seat(s|ing)?)\b/gi;
+const A_TABLE = /\b(tables?|restaurant)\b/i;
 const FOR_FREE = /\b(tables?|restaurant|appointments?|visits?|slots?|desks?|pick-?ups?|collections?|meetings?|rooms?)\b/i;
 /** A library's loans, by more than one word of theirs; and what makes it a loan of money. */
 const LIBRARY = /\b(library|librar(y|ies)|title|author|audio ?(cd|book)s?|large print|another reader|on loan|borrowed)\b/gi;
@@ -79,6 +82,17 @@ export function plainlyUnpaid(name: string, window: readonly Seen[], at?: string
     const none = !words.some((t) => [MONEY_SIGN, MONEY_LIKE, FEES, LENDS_MONEY, OTHER_LANGUAGES.money].some((r) => r.test(t)));
     return none && (new Set(says.join(' ').toLowerCase().match(LIBRARY)).size > 1 || (/\blibrary\b/i.test(says.join(' ')) && /\bloans?\b/i.test(says.join(' ')))) ? kind : undefined;
   }
-  if (some(MONEY_SIGN, MONEY_LIKE, FEES, COSTS_MONEY) || !some(FOR_FREE)) return undefined;
+  const table = [own, ...all].some((t) => A_TABLE.test(t));
+  const plain = table ? all.map((t) => t.replace(AT_A_TABLE, ' ')) : all;
+  if (plain.some((t) => [MONEY_SIGN, MONEY_LIKE, FEES, COSTS_MONEY].some((r) => r.test(t))) || !some(FOR_FREE)) return undefined;
   return some(OTHER_LANGUAGES.money) ? undefined : kind;
+}
+
+/** A page where "Add" may hand over money or a saved card: a wallet, a tip, a gift, one-tap buying. */
+const ADDS_MONEY = /\b(top.?up|wallet|balance|tips?|donat\w*|gift cards?|card (number|details)|cvv|cvc|iban|payee|auto.?pay|one.?(tap|click)|charged|debited|instantly|immediately|at once|added to your (bill|order|room)|subscri\w*|plan|per month|monthly)\b/i;
+/** "Add" beside a product, on a page that has a cart: it goes into the cart, and nothing is bought by it. */
+export function addsToCart(name: string, window: readonly Seen[], title = ''): boolean {
+  if (!/^add$/i.test(readable(name).trim())) return false;
+  const says = [title, ...window.flatMap((n) => [n.name, n.value ?? ''])].flatMap((t) => readings(t));
+  return says.some((t) => /\b(cart|basket|shopping bag|trolley)\b/i.test(t)) && !says.some((t) => ADDS_MONEY.test(t));
 }

@@ -50,7 +50,7 @@ export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | '
     dispatch: (a: never) => { state = reduce(state, a); },
     system: {
       settings: () => ({ enabled: true, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), secondCheck: 'rules', appControl: mode.appControl, fullAutoAllowed: mode.fullAutoAllowed, ...(mode.handsFree ? { handsFree: true } : {}), ...(mode.fullAutoConfirmed ? { fullAutoConfirmed: true } : {}) }),
-      prepare: (c: SystemCall, own?: string) => sys.prepare(c, own), offerFullAuto: () => void offers++, audit: (l: string) => void log.push(l), done: () => {}, record: (r: Asked['history'][number]) => void history.push(r),
+      prepare: (c: SystemCall, own?: string) => sys.prepare(c, own), clipboardIsOurs: () => sys.clipboardIsOurs(), copying: () => sys.copying(), offerFullAuto: () => void offers++, audit: (l: string) => void log.push(l), done: () => {}, record: (r: Asked['history'][number]) => void history.push(r),
       ...('onFullAuto' in sys ? { hide: (x: string) => (sys as unknown as { hide?(t: string): string }).hide?.(x) ?? x, onFullAuto: (run: never, still: never) => (sys as unknown as { onFullAuto(r: never, s: never): Promise<never> }).onFullAuto(run, still) } : {}),
     },
     ...o.browser,
