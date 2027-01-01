@@ -2782,7 +2782,7 @@ $eyes = [Func[int,int,int,int,string]] {
     $soft = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
     $result = Await ($engine.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
     $stream.Dispose()
-    (@($result.Lines | ForEach-Object { $r = $_.Words[0].BoundingRect; ('{0}{3}{1}{3}{2}' -f [int]($y + $r.Y / $k), [int]($r.Height / $k), (([string]$_.Text) -replace '\s+', ' '), [char]9) }) -join [string][char]10)
+    (@($result.Lines | ForEach-Object { $r = $null; foreach ($word in $_.Words) { $r = $word.BoundingRect; break }; ('{0}{3}{1}{3}{2}' -f [int]($y + $r.Y / $k), [int]($r.Height / $k), (([string]$_.Text) -replace '\s+', ' '), [char]9) }) -join [string][char]10)
   } catch { 'The list could not be read: ' + $_ } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
 }
 [FlUi]::PtStart([string]$d.name, $eyes)`,
