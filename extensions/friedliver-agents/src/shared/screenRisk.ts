@@ -176,8 +176,8 @@ const WIN_REFUSED: Record<string, string> = {
   'win+v': 'Win+V opens the clipboard history: FriedLiver never touches the clipboard that way.',
   'win+r': 'Win+R opens the Run box, which runs any command: FriedLiver does not use it. Open apps with system_open.',
 };
-/** A keyboard's own keys for what plays and the screen's brightness, on a Mac. */
-const MEDIA_KEYS = { play_pause: 'press play/pause', next_track: 'go to the next track', previous_track: 'go to the track before', brightness_up: 'make the screen brighter', brightness_down: 'make the screen darker' } as const;
+/** A keyboard's own keys for what plays and the screen's brightness, and lock and sleep, on a Mac: nothing open is closed or lost by any. */
+const MEDIA_KEYS = { play_pause: 'press play/pause', next_track: 'go to the next track', previous_track: 'go to the track before', brightness_up: 'make the screen brighter', brightness_down: 'make the screen darker', lock_screen: 'lock the screen', sleep_computer: 'put the computer to sleep' } as const;
 export type MediaKey = keyof typeof MEDIA_KEYS;
 export const isMediaKey = (text: string): text is MediaKey => Object.hasOwn(MEDIA_KEYS, text);
 const MAC_COMBOS: Record<string, { words: string; mac: NonNullable<SystemKeys['mac']> }> = {

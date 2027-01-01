@@ -255,7 +255,7 @@ export class MayaSession {
     if (repeat && !last) return false;
     // The volume is the computer's: no app has to be in front, for it or for its repeat.
     const what = repeat ? last!.command : cmd;
-    const anywhere = what.kind === 'volume' || (what.kind === 'mac' && !what.keys);
+    const anywhere = what.kind === 'volume' || what.kind === 'setting' || (what.kind === 'mac' && !what.keys);
     const stop = new AbortController();
     this.shortcut = stop;
     const { signal } = stop;

@@ -130,6 +130,23 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     }
   }, 120_000);
 
+  it('an app quit has gone', async () => {
+    const runs = () => { try { return execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+    expect(runs()).not.toBe('');
+    const r = await timed('quit TextEdit', { tool: 'system_window', app: 'TextEdit', action: 'quit' });
+    expect(r.said).toBe('Done: TextEdit has quit.');
+    expect(runs()).toBe('');
+    expect(r.ms).toBeLessThan(5000);
+  }, 60_000);
+
+  it('dark mode and back, and Wi-Fi said as it is', async () => {
+    for (const on of [true, false]) expect((await timed(`dark mode ${on ? 'on' : 'off'}`, { tool: 'system_setting', name: 'dark_mode', on })).said).toMatch(on ? /reports dark mode/ : /reports the light look/);
+    // This machine is reached over its cable, and may have no Wi-Fi at all: then that is what is said.
+    const wifi = await timed('Wi-Fi on', { tool: 'system_setting', name: 'wifi', on: true }).then((r) => r.said, (e: Error) => e.message);
+    note(`- Wi-Fi on: ${wifi}`);
+    expect(wifi).toMatch(/^Done: Wi-Fi is on\.$|^This Mac has no Wi-Fi\.$/);
+  }, 60_000);
+
   it('whose the clipboard is: told by the Mac itself', async () => {
     execFileSync('/usr/bin/pbcopy', { input: 'theirs' });
     expect(await sys.clipboardIsOurs()).toBe(false);
@@ -140,4 +157,12 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     execFileSync('/usr/bin/pbcopy', { input: 'theirs' });
     expect(await sys.clipboardIsOurs()).toBe(false);
   });
+
+  it('last: the screen locked', async () => {
+    const r = await timed('lock the screen', { tool: 'system_ui_keys', app: 'Finder', keys: 'lock_screen' });
+    expect(r.said).toMatch(/^Pressed lock_screen/);
+    const locked = () => /CGSSessionScreenIsLocked/.test(execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a'], { encoding: 'utf8' }));
+    for (let i = 0; i < 20 && !locked(); i++) await new Promise((done) => setTimeout(done, 250));
+    expect(locked(), 'the Mac itself says that its screen is locked').toBe(true);
+  }, 30_000);
 });

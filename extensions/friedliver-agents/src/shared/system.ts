@@ -36,7 +36,7 @@ export const SYSTEM_TOOLS = [
   'system_document',
 ] as const;
 /** The computer's settings changed in one step, not by finding them in the Settings app. */
-export const SETTING_NAMES = ['dark_mode', 'file_extensions'] as const;
+export const SETTING_NAMES = ['dark_mode', 'file_extensions', 'wifi'] as const;
 export type SettingName = (typeof SETTING_NAMES)[number];
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -65,7 +65,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_say: 'Show short replies on the screen',
   system_screen: 'Screenshot the whole screen',
   system_files: 'Organise files and folders (move, copy, rename, zip, bin)',
-  system_setting: 'Switch dark mode and file extensions on or off',
+  system_setting: 'Switch dark mode, file extensions and Wi-Fi on or off',
   system_table: 'Sort and add up spreadsheet files (.csv)',
   system_document: 'Read and change office documents without a window',
 };
@@ -370,7 +370,7 @@ export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 's
  * by the window system's own attributes, never by keys. Moves and sizes only: nothing in the app is pressed.
  */
 // The quarters split one screen four ways (owner, 2026-12-19: "one screen but 4 split screen").
-export const WINDOW_ACTIONS = ['tile_left', 'tile_right', 'tile_top_left', 'tile_top_right', 'tile_bottom_left', 'tile_bottom_right', 'full_screen', 'maximize', 'restore', 'minimize'] as const;
+export const WINDOW_ACTIONS = ['tile_left', 'tile_right', 'tile_top_left', 'tile_top_right', 'tile_bottom_left', 'tile_bottom_right', 'full_screen', 'maximize', 'restore', 'minimize', 'quit'] as const;
 export type WindowAction = (typeof WINDOW_ACTIONS)[number];
 export const WINDOW_WORDS: Record<WindowAction, string> = {
   tile_left: 'Tile {app}\'s window to the left half of the screen',
@@ -383,6 +383,7 @@ export const WINDOW_WORDS: Record<WindowAction, string> = {
   maximize: 'Maximize {app}\'s window to fill the screen',
   restore: 'Restore {app}\'s window (out of full screen or the Dock/taskbar)',
   minimize: 'Minimize {app}\'s window',
+  quit: 'Quit {app} (it asks first about anything not saved)',
 };
 
 /**

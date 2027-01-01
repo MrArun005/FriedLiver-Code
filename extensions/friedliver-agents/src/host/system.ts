@@ -158,6 +158,7 @@ export const MAC_BIN = {
   pbcopy: '/usr/bin/pbcopy',
   pbpaste: '/usr/bin/pbpaste',
   screencapture: '/usr/sbin/screencapture',
+  networksetup: '/usr/sbin/networksetup',
 } as const;
 
 /** PowerShell itself did not run: not there, or refused by a rule of the computer's (Group Policy, AppLocker, language mode). */
@@ -5874,6 +5875,7 @@ export class SystemControl {
       case 'system_window':
         return this.prepareWindow(call);
       case 'system_setting': {
+        if (call.name === 'wifi') return this.prepareWifi(call.on);
         const what = call.name === 'dark_mode' ? (call.on ? 'dark mode' : 'the light look') : `file extensions ${call.on ? 'shown' : 'hidden'}`;
         if (call.name === 'file_extensions' && p !== 'win') throw new Error(p === 'mac' ? 'On the Mac this is in Finder: Settings, Advanced, "Show all filename extensions".' : 'File managers here always show file extensions.');
         return done('', `Switch to ${what}`, `Switch to ${what}`, async (signal) => {
@@ -6001,6 +6003,7 @@ export class SystemControl {
   private async prepareWindow(call: Extract<SystemCall, { tool: 'system_window' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
     const text = WINDOW_WORDS[call.action].replace('{app}', app.name);
+    if (call.action === 'quit') return this.prepareQuit(app, text);
     return {
       tool: call.tool,
       target: `app:${app.name}`,
@@ -6022,6 +6025,56 @@ export class SystemControl {
         const undo = windowUndoable(this.platform, call.action, before);
         this.lastAction = { seq: ++this.undoSeq, at: Date.now(), app, what: `${app.name}'s window`, ...(undo ? { how: { kind: 'window' as const, state: undo } } : {}) };
         return `Done: ${text}. ${windowWords(app.name, r)}`;
+      },
+    };
+  }
+
+  /**
+   * The app is asked to quit as its own menu does, never forced: one with something not saved asks the person, and is
+   * then reported as still open. Said to have quit only once its process is gone.
+   */
+  private prepareQuit(app: RunningApp, text: string): Prepared {
+    if (this.platform !== 'mac') throw new Error("Quitting an app in one step is only on the Mac. Close it from its own window's menu.");
+    return {
+      tool: 'system_window',
+      target: `app:${app.name}`,
+      text,
+      summary: text,
+      risk: 'none',
+      once: asksEveryTime('careful', 'none'),
+      run: async (signal) => {
+        const script = `ObjC.import('AppKit');
+const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(d.pid);
+const gone = () => app.isNil() || app.terminated;
+if (!gone()) app.terminate;
+for (let i = 0; i < 60 && !gone(); i++) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+JSON.stringify({ gone: !!gone() })`;
+        const { gone } = JSON.parse((await this.checked(jxa(script, { pid: app.pid }), signal)).stdout.trim()) as { gone: boolean };
+        if (!gone) throw new Error(`${app.name} was asked to quit and is still open: it may be asking about something not saved. Look at it, and leave that question to the person.`);
+        return `Done: ${app.name} has quit.`;
+      },
+    };
+  }
+
+  /** The Mac's Wi-Fi, switched by macOS's own networksetup, and read back. */
+  private prepareWifi(on: boolean): Prepared {
+    if (this.platform !== 'mac') throw new Error('Wi-Fi is switched in one step only on the Mac. Here use the Settings app.');
+    const text = `Turn Wi-Fi ${on ? 'on' : 'off'}`;
+    return {
+      tool: 'system_setting',
+      target: '',
+      text,
+      summary: text,
+      risk: 'none',
+      once: asksEveryTime('careful', 'none'),
+      run: async (signal) => {
+        const ask = async (...args: string[]): Promise<string> => (await this.checked({ file: MAC_BIN.networksetup, args }, signal)).stdout;
+        const device = /Hardware Port: (?:Wi-Fi|AirPort)\s+Device: (\w+)/.exec(await ask('-listallhardwareports'))?.[1];
+        if (!device) throw new Error('This Mac has no Wi-Fi.');
+        await ask('-setairportpower', device, on ? 'on' : 'off');
+        const now = /: (On|Off)\s*$/i.exec(await ask('-getairportpower', device))?.[1].toLowerCase();
+        if (now !== (on ? 'on' : 'off')) throw new Error(`The Mac did not take it: Wi-Fi ${now ? `is still ${now}` : 'could not be read'}.`);
+        return `Done: Wi-Fi is ${now}.`;
       },
     };
   }

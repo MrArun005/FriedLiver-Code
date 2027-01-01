@@ -36,6 +36,8 @@ export type Instant =
   | { kind: 'window'; action: WindowAction; app?: string }
   /** A Mac keyboard's own keys: what plays, and the screen's brightness. */
   | { kind: 'media'; key: MediaKey }
+  /** The Mac's own look and Wi-Fi. */
+  | { kind: 'setting'; name: 'dark_mode' | 'wifi'; on: boolean }
   /** A new folder in one of the person's own folders. */
   | { kind: 'folder'; path: string }
   /** In a browser only: the same keys do other things elsewhere (F5 writes the time in Notepad and starts a debugger). */
@@ -189,6 +191,9 @@ function matchWindow(said: string): Instant | null {
   const it = '(?:(?:this|the|my) window|this|it|window)';
   let m = new RegExp(`^(minimi[sz]e|maximi[sz]e)(?: ${it})?$`).exec(said);
   if (m) return { kind: 'window', action: m[1].startsWith('min') ? 'minimize' : 'maximize' };
+  const quit = /^quit (?:the )?([\p{L}\p{N}' ]{2,30}?)(?: app)?$/u.exec(said);
+  const gone = quit && !/^(?:this|that|it|me|now|talking|listening|working|without|maya|friedliver|fried liver|companion)\b/.test(quit[1]) && anApp(quit[1]);
+  if (gone) return { kind: 'window', action: 'quit', app: gone };
   // "Minimise Chrome": that app's window, whichever is in front.
   const one = /^(minimi[sz]e|maximi[sz]e|hide) (?:the )?([\p{L}\p{N}' ]{2,30}?) (?:window|app)$/u.exec(said) ?? /^(minimi[sz]e|maximi[sz]e|hide) (?!the )([\p{L}\p{N}' ]{2,30})$/u.exec(said);
   const app = one && anApp(one[2]);
@@ -234,6 +239,8 @@ function anApp(text: string): string | undefined {
 
 /** "Pause the video", "next song", "turn the brightness down": a Mac keyboard's own keys. */
 const MEDIA: readonly [RegExp, MediaKey][] = [
+  [/^lock (?:(?:the|my|this) )?(?:screen|mac|computer|laptop)$/, 'lock_screen'],
+  [/^(?:put (?:the|my|this) (?:mac|computer|laptop) to sleep|sleep (?:the|my|this) (?:mac|computer|laptop))$/, 'sleep_computer'],
   [/^(?:pause|resume|unpause)(?: (?:the |this |my )?(?:video|song|music|track|movie|film|playback|podcast|it))?(?: in [\p{L} ]{2,20})?$|^play pause$/u, 'play_pause'],
   [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this |the )?(?:song|track)$/, 'next_track'],
   [/^(?:play |go back to )?(?:the )?(?:previous|last) (?:song|track)$/, 'previous_track'],
@@ -260,6 +267,11 @@ function matchMac(said: string): Instant | null {
   if (pane) return { kind: 'mac', pane: `${pane.name} settings` };
   const folder = macFolder(said);
   if (folder) return { kind: 'mac', folder };
+  const wifi = /^(?:turn|switch) (on|off) (?:the |my )?wi ?fi$|^(?:turn|switch) (?:the |my )?wi ?fi (on|off)$|^wi ?fi (on|off)$/.exec(said);
+  if (wifi) return { kind: 'setting', name: 'wifi', on: (wifi[1] ?? wifi[2] ?? wifi[3]) === 'on' };
+  // Only with the Mac named: "dark mode" alone is FriedLiver's own look (shared/ownSettings.ts).
+  const look = /^(?:(?:turn|switch) (on|off) |(?:put|switch|set|change) (?:the|my|this) (?:mac|computer|laptop) (?:to|in|into) |use )?(dark|light) mode(?: (?:on|for) (?:the|my|this) (mac|computer|laptop))?$/.exec(said);
+  if (look && (look[3] || /^(?:put|switch|set|change) (?:the|my|this) /.test(said))) return { kind: 'setting', name: 'dark_mode', on: (look[2] === 'dark') !== (look[1] === 'off') };
   const keys = macKeys(said);
   return keys ? { kind: 'mac', keys } : null;
 }
@@ -343,6 +355,7 @@ const PLACED: Readonly<Partial<Record<WindowAction, [RegExp, string]>>> = {
   full_screen: [/, full screen;/, 'Full screen.'],
   tile_left: [/, the left half;/, 'On the left.'],
   tile_right: [/, the right half;/, 'On the right.'],
+  quit: [/ has quit\.$/, 'It has quit.'],
 };
 
 /**
@@ -355,7 +368,8 @@ export function instantSaid(did: Instant, result: string): string | undefined {
     return m ? (m[2] ? 'Muted.' : `Volume ${m[1]}.`) : undefined;
   }
   if (did.kind === 'mac') return did.keys === 'cmd+shift+3' ? 'I pressed the screenshot keys: it goes to your Desktop.' : did.pane ? `Here are the ${did.pane}.` : did.folder ? `Here is ${did.folder.slice(2)}.` : 'Done.';
-  if (did.kind === 'media') return /^Pressed /.test(result) ? (did.key === 'play_pause' ? 'I pressed play/pause.' : did.key.startsWith('brightness') ? 'I pressed the brightness key.' : 'I skipped it.') : undefined;
+  if (did.kind === 'setting') return /^Done: /.test(result) ? (did.name === 'wifi' ? `Wi-Fi is ${did.on ? 'on' : 'off'}.` : `Your Mac is in ${did.on ? 'dark' : 'light'} mode.`) : undefined;
+  if (did.kind === 'media') return /^Pressed /.test(result) ? (did.key === 'lock_screen' ? 'I pressed lock.' : did.key === 'sleep_computer' ? 'I asked your Mac to sleep.' : did.key === 'play_pause' ? 'I pressed play/pause.' : did.key.startsWith('brightness') ? 'I pressed the brightness key.' : 'I skipped it.') : undefined;
   if (did.kind === 'folder') return /^Created /.test(result) ? `Made the folder ${did.path.split('/').pop()}.` : undefined;
   if (did.kind !== 'window') return undefined;
   const placed = PLACED[did.action];
@@ -389,6 +403,8 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   // To the system, whatever is in front; an app is only named because the call has one.
   if (cmd.kind === 'media') return mac ? { call: { tool: 'system_ui_keys', app: 'Finder', keys: cmd.key }, did: cmd } : undefined;
   if (cmd.kind === 'folder') return { call: { tool: 'system_files', action: 'create_folder', paths: [cmd.path] }, did: cmd };
+  if (cmd.kind === 'setting') return mac ? { call: { tool: 'system_setting', name: cmd.name, on: cmd.on }, did: cmd } : undefined;
+  if (cmd.kind === 'window' && cmd.action === 'quit' && !mac) return undefined;
   if (cmd.kind === 'window' && cmd.app) return { call: { tool: 'system_window', app: cmd.app, action: cmd.action }, did: cmd };
   if (cmd.kind === 'browse' && cmd.app) return isBrowserApp(cmd.app) ? { call: { tool: 'system_ui_keys', app: cmd.app, keys: BROWSE_KEYS[cmd.go][mac ? 1 : 0] }, did: cmd } : undefined;
   if (cmd.kind === 'focus') return { call: { tool: 'system_focus', app: cmd.app }, did: cmd };

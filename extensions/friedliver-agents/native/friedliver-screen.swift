@@ -15,7 +15,7 @@
 //       them; if anything differs now, nothing happens.
 //   friedliver-screen here                                       where the pointer is: its display, and x, y in
 //       pixels of that display's PNG (as point takes them); nothing is moved or pressed
-//   friedliver-screen hotkey spotlight|mission_control|app_windows|space_left|space_right
+//   friedliver-screen hotkey spotlight|lock_screen|sleep_computer|mission_control|app_windows|space_left|space_right
 //       cmd+space, ctrl+up, ctrl+down, ctrl+left, ctrl+right, to the system (nothing else)
 //   friedliver-screen ocr <pid> <png of its front window>         text lines read from that screenshot, in its
 //       pixels, with password fields blacked out first
@@ -427,6 +427,7 @@ case "hotkey":
     // system's shortcuts do not match them.
     let hotkeys: [String: (CGKeyCode, CGEventFlags)] = [
         "spotlight": (49, .maskCommand),
+        "lock_screen": (12, [.maskControl, .maskCommand]),
         "mission_control": (126, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
         "app_windows": (125, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
         "space_left": (123, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
@@ -443,6 +444,16 @@ case "hotkey":
             usleep(30_000)
         }
         finish(["trusted": true, "ok": true])
+    }
+    if arguments.count == 3, arguments[2] == "sleep_computer" {
+        // macOS's own way, which needs no password; a job that keeps the Mac awake does not stop it.
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+        task.arguments = ["sleepnow"]
+        task.standardOutput = FileHandle.nullDevice
+        do { try task.run() } catch { finish(["error": "the Mac did not take sleep"]) }
+        task.waitUntilExit()
+        finish(task.terminationStatus == 0 ? ["trusted": true, "ok": true] : ["error": "the Mac did not take sleep"])
     }
     guard arguments.count == 3, let hotkey = hotkeys[arguments[2]] else { usage() }
     let (code, keyFlags) = hotkey

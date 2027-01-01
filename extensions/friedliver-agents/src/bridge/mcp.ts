@@ -605,7 +605,7 @@ function systemTools() {
       title: "Arrange an app's window",
       description:
         "Moves or sizes a running app's front window on its screen, without touching anything inside it: `tile_left` or `tile_right` (half the screen's usable area: no menu bar, Dock or taskbar), `tile_top_left`, `tile_top_right`, `tile_bottom_left` or `tile_bottom_right` (a quarter of it), " +
-        '`maximize` (all of that area), `full_screen` (macOS full screen; on Windows the whole monitor), `restore` (out of full screen or minimized), `minimize`. ' +
+        '`maximize` (all of that area), `full_screen` (macOS full screen; on Windows the whole monitor), `restore` (out of full screen or minimized), `minimize`, `quit` (Mac: asks the whole app to quit, as its own menu does; only when the person asked). ' +
         'Use it when the person asks to split, tile, maximize or full-screen windows: "split the window and open Chrome" is `tile_left` on the app they work in and `tile_right` on Chrome; "split the screen four ways" is a quarter each. On Windows it moves the window of the app you last read or worked in (one of Chrome\'s several windows); on the Mac, its front window. ' +
         "FriedLiver's own windows are refused; while the person is using the computer (in the background) it is asked for unless their own words asked to arrange windows. macOS and Windows." +
         ASKS,
@@ -640,7 +640,7 @@ function systemTools() {
       name: 'system_setting',
       title: 'Change a setting',
       description:
-        "Switches one of the computer's settings on or off in one step, without opening the Settings app: `dark_mode` (off is the light look), or `file_extensions` (Windows: whether File Explorer shows endings like .pdf). The answer says what the computer reports afterwards. For any other setting use the Settings app." +
+        "Switches one of the computer's settings on or off in one step, without opening the Settings app: `dark_mode` (off is the light look), `wifi` (Mac; off also cuts you off from your own model, so only when the person asked for exactly that), or `file_extensions` (Windows: whether File Explorer shows endings like .pdf). The answer says what the computer reports afterwards. For any other setting use the Settings app." +
         ASKS,
       inputSchema: schema({ name: { type: 'string', enum: [...SETTING_NAMES] }, on: { type: 'boolean' } }, ['name', 'on']),
     },
