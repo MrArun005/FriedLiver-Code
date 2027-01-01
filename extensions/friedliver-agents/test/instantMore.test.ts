@@ -67,6 +67,9 @@ describe('done at once', () => {
   });
   it('never says an agent\'s notes, a tool or a window\'s title aloud', () => {
     expect(instantSaid({ kind: 'open', app: 'Chrome' }, 'Opened Google Chrome (the app named "Chrome"): its window is up ("Bank - Chrome"). (It was running, and is in front now.)')).toBe('Chrome is open.');
+    // No window was seen: not said to be open.
+    expect(instantSaid({ kind: 'open', app: 'Chrome' }, 'Opened Google Chrome.')).toBe('I opened Chrome.');
+    expect(instantSaid({ kind: 'open', app: 'Chrome' }, 'Chrome is still starting: no window of it is up after 10 seconds.')).toBe('Chrome is still starting.');
     expect(instantSaid({ kind: 'site', url: 'https://www.example.com/a' }, 'Opened https://www.example.com/a in Chrome: its window shows "Hi" (read it with system_ui_read, app "Chrome", before acting on it).')).toBe('Opened example.com.');
     expect(aloud('Pressed Page Down in Chrome. Take a new system_screen or read the app before the next step: what is on screen has likely changed.')).toBe('Pressed Page Down in Chrome.');
     expect(aloud('Opened X ("Secret (1)"). Read it (system_ui_read).\n\nSaved password: 1')).toBe('Opened X.');

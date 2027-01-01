@@ -168,7 +168,8 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
   }, 60_000);
 
   it.runIf(WIN || MAC)('an app and its window', async () => {
-    expect(await say(`open ${EDITOR}`, undefined, 3000)).toMatch(/its window is up/);
+    // "… is open" is said only of a window that was seen (instantSaid); without one it is "I opened …".
+    expect(await say(`open ${EDITOR}`, undefined, 3000)).toMatch(/^\S.* is open\.$/);
     const front = (await windows()).find((w) => w.app.toLowerCase() === EDITOR.toLowerCase())?.app;
     expect(front).toBeDefined();
     expect(await say('move this window to the left', front, 1000)).toBe('On the left.');
@@ -179,7 +180,7 @@ describe.runIf(ON)('everyday commands on a real desktop', () => {
   }, 120_000);
 
   it.runIf(WIN)('File Explorer is seen to open, by its name and with a folder', async () => {
-    expect(await say('open File Explorer', undefined, 3000)).toMatch(/its window is up/);
+    expect(await say('open File Explorer', undefined, 3000)).toBe('File Explorer is open.');
     expect((await titles()).filter((t) => /^explorer: ./.test(t))).not.toEqual([]);
   }, 60_000);
 
