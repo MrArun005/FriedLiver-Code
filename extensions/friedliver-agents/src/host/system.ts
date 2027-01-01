@@ -2292,7 +2292,7 @@ const PS_UI_POINTER_CS = String.raw`
         System.Threading.Thread.Sleep(25);
       }
       var rows = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem));
-      AutomationElement hit = null; bool first = false, read = false; string top = ""; long typed = clock.ElapsedMilliseconds;
+      AutomationElement hit = null; bool first = false, read = false; string saw = "", top = ""; long typed = clock.ElapsedMilliseconds;
       while (clock.ElapsedMilliseconds - typed < 3000) {
         System.Threading.Thread.Sleep(80);
         if (!Searching()) return Answer("why", "Start closed before it listed anything");
@@ -2320,9 +2320,10 @@ const PS_UI_POINTER_CS = String.raw`
           if (!at.IsEmpty) below = (int)at.Bottom;
         } catch (ElementNotAvailableException) { }
         // The list is on the left; on the right is what can be done with the first one.
-        if (Listed(eyes(w.Left, below, (int)((w.Right - w.Left) * 0.42), w.Bottom - below), below, want, out top) && Searching()) { read = true; break; }
+        saw = eyes(w.Left, below, (int)((w.Right - w.Left) * 0.42), w.Bottom - below);
+        if (Listed(saw, below, want, out top) && Searching()) { read = true; break; }
       }
-      if (hit == null && !read) { CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\"")); }
+      if (hit == null && !read) { CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\""), "saw", saw.Length > 600 ? saw.Substring(0, 600) : saw); }
       long listed = clock.ElapsedMilliseconds;
       if (first || read) TypeOne((char)10);
       else {
@@ -2782,7 +2783,7 @@ $eyes = [Func[int,int,int,int,string]] {
     $result = Await ($engine.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
     $stream.Dispose()
     (@($result.Lines | ForEach-Object { $r = $_.Words[0].BoundingRect; ('{0}{3}{1}{3}{2}' -f [int]($y + $r.Y / $k), [int]($r.Height / $k), (([string]$_.Text) -replace '\s+', ' '), [char]9) }) -join [string][char]10)
-  } catch { '' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+  } catch { 'The list could not be read: ' + $_ } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
 }
 [FlUi]::PtStart([string]$d.name, $eyes)`,
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),

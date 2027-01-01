@@ -28,6 +28,11 @@ describe.skipIf(!REAL)('opening apps from Start, on a real Windows desktop', () 
   it('Search is loaded, as on a computer in use', () => {
     execFileSync('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; 1..2 | % { [Windows.Forms.SendKeys]::SendWait('^{ESC}'); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('paint'); Start-Sleep 12; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 }"], { stdio: 'inherit' });
   }, 90_000);
+  it('answers how it went', async () => {
+    const inside = sys as unknown as { ui(e: unknown, s: AbortSignal): Promise<object>; hostable(op: string, d: object, ms: number): unknown };
+    console.log(`START ${JSON.stringify(await inside.ui(inside.hostable('uiStart', { name: 'Character Map' }, 30_000), new AbortController().signal))}`);
+    quit('charmap.exe');
+  }, 60_000);
   for (const [app, exe] of [['Notepad', 'notepad.exe'], ['Character Map', 'charmap.exe'], ['Notepad', 'notepad.exe']] as const)
     it(`${app}: its window comes up, and Start is closed`, async () => {
       quit(exe);
