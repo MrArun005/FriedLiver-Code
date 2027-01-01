@@ -394,7 +394,9 @@ function Risks({ a }: { a: Approval }) {
 /** What saying yes would do: the command, the diff, the site and element, the message and what it shares. */
 function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable; chat: ChatView; state?: Pick<AppState, 'chats'>; diff?: WebviewMessage }) {
   const line = commandLine(item);
-  const why = item.kind === 'permission' ? item.detail?.text : undefined;
+  // Code that would run as the person is shown whole, as code: a yes to part of it is no yes (shared/blenderLink.ts).
+  const code = item.kind === 'permission' && item.detail?.code ? item.detail.text : undefined;
+  const why = item.kind === 'permission' && !code ? item.detail?.text : undefined;
   const dropped = item.kind === 'permission' ? item.detail?.dropped : item.kind === 'command' ? item.dropped : undefined;
   const guard = item.kind === 'permission' ? item.detail?.guard : item.kind === 'command' || item.kind === 'bridge' ? item.guard : undefined;
   return (
@@ -414,6 +416,12 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
       {why && (
         <div className="apv-why">
           <b>Why:</b> {why.length > 300 ? `${why.slice(0, 299)}…` : why}
+        </div>
+      )}
+      {code && (
+        <div data-code="">
+          <b>The code it runs</b> ({code.split('\n').length.toLocaleString('en')} lines, all of them here)
+          <CommandPre line={code} />
         </div>
       )}
       {line !== undefined && !a.plain && <CommandPre line={line} />}

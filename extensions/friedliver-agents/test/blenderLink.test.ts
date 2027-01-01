@@ -22,6 +22,7 @@ describe('what the code may do on an earlier yes', () => {
     "bpy.ops.wm.save_as_mainfile(filepath='/x')", 'bpy.ops.wm.quit_blender()', 'from bpy import ops as o', "bpy.ops . script.python_file_run()", 'bpy.ops.render.render(write_still=True)', 'bpy.app.timers.register(f)', "bpy.utils.register_class(X)",
     "bpy.data.libraries.load('/x')", "import numpy\nnumpy.savez_compressed('/x', a)", "import random\nrandom._os.system('x')", 'from random import _os', "import collections\ncollections._sys.modules['os']", 'g = (x for x in [1])\ng.gi_frame.f_builtins["op" + "en"]', 'f.func_code', 'import functools',
     "b = bpy\nb.utils.execfile('/x')", 'import bpy as b', 'f(bpy)', 'u = bpy.context\nu.x.utils.execfile', 'f = img.save\nf()', "setattr(img, 'file' + 'path_raw', '/x')", 'x = [bpy]',
+    "(img. # c\nsave_render('/x'))", "(bpy.data.images. # c\nload('/x'))", 'match img:\n  case T(save=f): f()', "(bpy # c\n.utils)",
     "bpy.data.images.load('/x')", 'bpy.context.window_manager.clipboard', 'from bpy import app as a', 'bpy.app.driver_namespace', "n.new('ShaderNodeScript')", "nodes.new('CompositorNodeOutputFile')", 'import mathutils.os', "o.driver_add('location')", 'bpy.ops.export_scene.gltf()', '', '\uff4fpen("/x")',
   ])('is not %j', (code) => expect(onlyModels(code)).toBe(false));
 

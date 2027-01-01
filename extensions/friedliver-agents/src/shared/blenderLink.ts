@@ -15,6 +15,8 @@ const WAYS_OUT = [
   // Code run from text, by a name made up as it goes, or later.
   /\b(?:open|exec|execfile|eval|compile|getattr|setattr|delattr|reload|vars|locals|breakpoint|input|help|system|popen|spawn\w*|modules|os|sys|lib)\b/,
   /\b(?:app|msgbus|handlers|timers|drivers?|driver_\w+|expression|register\w*|script\w*|texts?_new|texts|as_module|as_string|from_string)\b/i, /Node(?:Script|Import|OutputFile)/,
+  // A pattern reads an attribute with no dot.
+  /\b(?:match|case)\b/,
   // Files, settings, the clipboard, and what reads or writes them.
   /\.\s*(?:load|save|write|read|import|export|bake|cache|pack|unpack)\w*/, /\w*(?:filepath|directory|base_path|clipboard|preferences|sequence_editor)\w*/,
   /\b(?:libraries|fonts|sounds|movieclips|cache_files)\b/, /\.\s*(?:utils|path)\b/, /\bfrom\s+bpy\b/, /\bimport\b[^\n;#]*\bas\b/,
@@ -28,7 +30,9 @@ const WAYS_OUT = [
 export function onlyModels(written: string): boolean {
   // As Python reads names: a lookalike letter is the plain one.
   const code = written.normalize('NFKC');
-  if (!code.trim() || /\\\r?\n/.test(code) || WAYS_OUT.some((w) => w.test(code))) return false;
+  // Looked at as written and without comments, which Python allows between a dot and the name after it.
+  const bare = code.replace(/#[^\n]*/g, '');
+  if (!code.trim() || /\\\r?\n/.test(code) || WAYS_OUT.some((w) => w.test(code) || w.test(bare))) return false;
   for (const [, from, names] of code.matchAll(/(?:^|[\n;:])[ \t]*(?:from[ \t]+(\S+)[ \t]+)?import[ \t]+([^\n;#]+)/g)) {
     for (const m of from ? [from] : names.split(',').map((n) => n.trim().split(/\s+/)[0])) if (!MODELLING.has(m)) return false;
   }
