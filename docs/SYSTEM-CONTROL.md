@@ -523,7 +523,7 @@ stays sharp, in the same private file. The answer says how a point in it maps ba
 ### Opening an app as a person does (`friedliver.system.openLikeAPerson`, on by default, the Mac)
 
 On a Mac, `system_open` with an app goes the way you would, where you can see it, in one request to the helper
-(`friedliver-ui launch`): an app that is running comes to the front; if it is not running, ⌘Space, its name typed into
+(`friedliver-ui launch`): an app that is running comes to the front; one with an icon in the Dock is opened by that icon; else ⌘Space, its name typed into
 Spotlight, and Return once Spotlight lists the app first by exactly that name (else search is closed with Escape). It
 answers when the app's window is up. A page is opened the same way (`friedliver-ui visit`): the browser in front, a new
 tab, the address typed into its address field and read back from it, Return. The open itself is the one approval. If that
@@ -893,6 +893,12 @@ below or above what it names and never over the tip: `Click · button "Save"`,
 stays during it and fades about 0.6 s after. Labels are a role and a name only
 (40 characters at most), never what is typed; password fields are refused
 before anything is drawn.
+
+On the Mac, working in front of you, it also goes where you would click for a step that presses no control of an app: the
+app's icon in the Dock (`system_open`), the window's own yellow or green button (`system_window` minimize, full screen, maximize),
+the browser's address bar (`system_open` with a page). `friedliver-ui aim` says where that is and presses nothing. Where there is no such place
+(no Dock icon, a hidden Dock, a covered button) or it is not found within a second, the step is done at once with no pointer. In the
+background there is none of this. Quitting an app, snapping a window and work on files show no pointer. Not on Windows yet.
 
 It never takes the focus or a click: on macOS borderless non-activating panels
 that ignore the mouse, above other windows, on every Space, not in the Dock or

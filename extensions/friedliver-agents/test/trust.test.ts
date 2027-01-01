@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl } from '../src/host/system';
-import { addsToCart, plainlyUnpaid } from '../src/shared/unpaid';
+import { addsToCart, addsToList, ordersBooking, plainlyUnpaid } from '../src/shared/unpaid';
 import { asksForClipboard, clipboardUse, pastesFirst } from '../src/shared/theirClipboard';
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import { DEFAULT_VOICE_TIMING, type VoiceOut } from '../src/shared/voice';
@@ -36,6 +36,27 @@ describe('what costs nothing has no card on Full auto, and what pays keeps it', 
     expect(await cards(page('Restaurant', TABLE), press(6))).toBe(0);
     for (const more of [['text', 'Deposit £10 per person'], ['text', '2 guests, 3 nights'], ['text', 'Pay at the venue']] as Row[]) expect(await cards(page('Restaurant', [...TABLE, more]), press(6)), more[1]).toBe(1);
     expect(plainlyUnpaid('Book', [{ id: '0', role: 'web page', name: 'Hotel' }, { id: '0.1', role: 'popup', name: 'Guests' }, { id: '0.2', role: 'button', name: 'Book' }], '0.2')).toBeUndefined();
+  });
+  const TODO: Row[] = [['heading', 'Practice Tasks'], ['text field', 'New task', 'Water plants'], ['button', 'Add'], ['checkbox', 'Pay rent', '1'], ['checkbox', 'Book dentist', '1']];
+  it('“Add” on a list to tick, whatever its items are called; with a sum, a card or a way to pay it asks', async () => {
+    expect(await cards(page('Practice Tasks', TODO, 'Safari'), press(2))).toBe(0);
+    for (const more of [['text', 'Top up £20'], ['text', 'Payment'], ['checkbox', 'Extra cheese £2'], ['checkbox', 'Charged monthly'], ['text field', 'Amount', '20'], ['button', ''], ['popup', 'Card']] as Row[])
+      expect(addsToList('Add', page('Practice Tasks', [...TODO, more]).nodes), more[1]).toBe(false);
+    expect(await cards(page('Wallet', [...TODO, ['text', 'Top up £20']]), press(2))).toBe(1);
+    expect(addsToList('Add money', page('Practice Tasks', TODO).nodes)).toBe(false);
+  });
+  it('a table ordered now is booked, though nothing was to be sent for an earlier job; held back with it, it is not', async () => {
+    const book = async (...said: string[]) => {
+      const chat = chatIn(FULL, control(page('Restaurant', TABLE)), { said: said[0] });
+      for (const t of said.slice(1)) chat.say(t);
+      await chat.call({ tool: 'system_ui_read', app: 'Google Chrome' } as SystemCall);
+      return (await chat.call({ app: 'Google Chrome', ...press(6) } as SystemCall)).end;
+    };
+    const reminders = 'Write a payment reminder for each person into emails.txt. Do not send anything';
+    expect(await book(reminders, 'Book a table for 5 on 5 March at 7 pm, name Ann')).toMatch(/^done/);
+    for (const said of [[reminders, 'Fill in the table form for 5 people'], [reminders, 'Book a table for 5, but do not send it yet'], [reminders, 'Book a table for 5 and ask me before you submit'], ['Book a table for 5', "Don't book it yet"]]) expect(await book(...said), said.at(-1)).toMatch(/nothing was sent/);
+    for (const t of ['Book a table for 5', 'Open the page and reserve a table', 'Maya, book the slot']) expect(ordersBooking(t), t).toBe(true);
+    for (const t of ['Read my book', "Don't book it", 'Fill in the booking form', 'Open the book and read it']) expect(ordersBooking(t), t).toBe(false);
   });
   it('reading a terminal is no look at passwords; a password manager is', async () => {
     expect(await cards(page('zsh', [['text area', 'shell', '% npm test']], 'Terminal'), { tool: 'system_ui_read' })).toBe(0);

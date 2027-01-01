@@ -65,7 +65,8 @@ export function chatIn(mode: Mode, sys: SystemControl, o: { answer?: 'allow' | '
     const end = await requests.call('c', c, new AbortController().signal).then((t) => `done: ${t}`, (e: Error) => e.message).finally(() => clearInterval(timer));
     return { cards: cards.slice(was), end, notices: state.chats[0].items.flatMap((i) => (i.kind === 'notice' ? [i.text] : [])), history, log, offers };
   };
-  return { call, requests, setApproval };
+  const say = (text: string) => void (state = reduce(state, { t: 'items', chatId: 'c', items: [{ kind: 'user', text }], at: 2 } as never));
+  return { call, requests, setApproval, say };
 }
 
 /** A labelled case as a window, and the step it is about. */

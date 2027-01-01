@@ -1054,7 +1054,7 @@ them in `extension.ts` `applyVoiceMode`, to your user settings), with no agent t
 | "use auto mode", "switch to automatic mode", "go auto" | `friedliver.system.appControl` → `doit` | **Asks for a click** (a modal in FriedLiver; the system's notification says it waits). Words alone never make agents ask less |
 | "be careful", "careful mode", "ask me first" | `appControl` → `careful`, and hands-free off | At once |
 | "do it in front", "work in the foreground", "do it in front of me" | `friedliver.system.whileIWork` → `pause` | At once |
-| "do it in the background", "in the background" | `whileIWork` → `background` | At once |
+| "do it in the background", "in the background" | `whileIWork` → `background`, kept after FriedLiver is closed, until "in front of me" | At once |
 | "I just want to see it on the screen", "show me how", "just show me" | `friedliver.system.showMeHow` → on | At once |
 | "stop showing me", "do it yourself", "you do it" | `showMeHow` → off | At once |
 

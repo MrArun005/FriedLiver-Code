@@ -431,6 +431,8 @@ export class Controller {
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       teach: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).showMeHow,
       // Apps opened as a person opens them (the Dock or taskbar, else Spotlight or Start), where they can see it.
+      // "Work in the background" holds until "in front of me", also after FriedLiver is closed and opened again.
+      staysBack: { get: () => context.globalState.get<boolean>('friedliver.staysBack', false), set: (on) => void context.globalState.update('friedliver.staysBack', on) },
       openLikeAPerson: () => vscode.workspace.getConfiguration('friedliver.system').get<boolean>('openLikeAPerson', true) !== false,
       // After the person takes over in "pause": resume by itself once they are quiet, or wait for them (Skydive parity).
       autoResume: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).autoResume,

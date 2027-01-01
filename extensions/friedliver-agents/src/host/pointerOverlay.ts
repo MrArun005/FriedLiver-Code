@@ -256,6 +256,12 @@ export function keysShow(t: Target, words: string, frame: unknown): PointerShow 
   return framed(t, `Keys · ${clean(words, 30)}`, frame, { aim: 'left' });
 }
 
+/** What is done without a control of the app (an app opened, a window put away, an address typed): at the place a person would click for it (friedliver-ui aim). */
+export function aimShow(t: Target, verb: string, role: string, name: string, frame: unknown): PointerShow | undefined {
+  const show = framed(t, pointerLabel(verb, role, name), frame, { click: true });
+  return show.kind === 'frame' ? show : undefined;
+}
+
 /** One message as a line of ASCII-only JSON (Windows reads stdin in its console code page). */
 export function overlayLine(msg: OverlayMessage): string {
   return `${JSON.stringify(msg).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`;

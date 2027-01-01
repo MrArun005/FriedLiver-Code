@@ -31,6 +31,11 @@
 //       Opens an app where the person can see it, in one go: one that runs comes to the front; another is found with
 //       Spotlight (⌘Space, its name, Return once it is listed first by exactly that name). Where that does not work it is
 //       opened directly, and "why" says what did not. Answers when its window is up ("how", "pid", "title", "ms" a stage).
+//       One that does not run and has an icon in the Dock is opened by pressing that icon ("how" "dock").
+//   friedliver-ui aim <pid> minimize|full_screen|address <path of its .app, or ->
+//   friedliver-ui aim <1> dock <path of its .app>
+//       Presses nothing: where a person's cursor would go for it, for the FriedLiver pointer ("frame", and "what" it is:
+//       "button", "address" or "dock"). No frame where it does not show: covered, hidden, or not there.
 //   friedliver-ui visit <browser's pid>              opens the address on standard input in a new tab, typed into the
 //       address field, and answers once the page shows ("title"); "error" "address" when the field did not take it
 //   friedliver-ui focused <pid>                      what has the keyboard focus in that app
@@ -1444,6 +1449,44 @@ func isHit(_ said: String, _ name: String) -> Bool {
     return t == want || t == "\(want).app" || t.hasPrefix("\(want), app") || t.hasPrefix("\(want) app,")
 }
 
+/// An app's icon in the Dock, by the app's own path.
+func dockIcon(_ bundle: URL) -> (dock: pid_t, icon: AXUIElement)? {
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier else { return nil }
+    let element = AXUIElementCreateApplication(dock)
+    AXUIElementSetMessagingTimeout(element, 1)
+    let wanted = bundle.resolvingSymlinksInPath().standardizedFileURL.path
+    for list in children(element) {
+        for item in children(list) {
+            guard let url: NSURL = attribute(item, kAXURLAttribute as String), let path = (url as URL).path as String?, !path.isEmpty else { continue }
+            if URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path == wanted { return (dock, item) }
+        }
+    }
+    return nil
+}
+/// Its frame when its middle is on a screen and it is really what is there: a Dock that hides itself is off the edge.
+func seen(_ element: AXUIElement, of owner: pid_t) -> [Double]? {
+    guard let rect = rectOf(element), rect.width > 1, rect.height > 1 else { return nil }
+    let middle = CGPoint(x: rect.midX, y: rect.midY)
+    let top = NSScreen.screens.first?.frame.maxY ?? 0
+    guard NSScreen.screens.contains(where: { CGRect(x: $0.frame.minX, y: top - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height).contains(middle) }), ownerAt(middle) == owner else { return nil }
+    return [Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height)]
+}
+/// A browser's address field: the widest line of text in the window that is no part of its page.
+func addressField(_ window: AXUIElement) -> AXUIElement? {
+    var best: (element: AXUIElement, width: CGFloat)? = nil
+    var looked = 0
+    func walk(_ e: AXUIElement, _ depth: Int) {
+        looked += 1
+        if depth > 12 || looked > 300 { return }
+        let role: String = attribute(e, kAXRoleAttribute as String) ?? ""
+        if role == "AXWebArea" || role == "AXTabGroup" && depth > 0 && children(e).isEmpty { return }
+        if role == "AXTextField" || role == "AXComboBox", let width = rectOf(e)?.width, width > (best?.width ?? 100) { best = (e, width) }
+        for kid in children(e) { walk(kid, depth + 1) }
+    }
+    walk(window, 0)
+    return best?.element
+}
+
 /// Through Spotlight, as a person would: nil when Return was pressed on the app; else why it was not.
 func bySpotlight(_ name: String) -> String? {
     if IsSecureEventInputEnabled() { return "a password field has the keyboard" }
@@ -1508,6 +1551,9 @@ case "launch":
     if let running = ran {
         if !(isFront(running) && hasWindow(running)), let failed = directly() { finish(["trusted": true, "error": failed]) }
         stage("front")
+    } else if let icon = dockIcon(bundle)?.icon, AXUIElementPerformAction(icon, kAXPressAction as CFString) == .success, await_(3, { itsPid() != nil }) {
+        how = "dock"
+        stage("dock")
     } else {
         how = "spotlight"
         why = bySpotlight(appName)
@@ -1533,6 +1579,35 @@ case "launch":
     }
     if let why = why { said["why"] = why }
     finish(said)
+
+case "aim":
+    guard arguments.count == 5 else { usage() }
+    let bundle = arguments[4].hasSuffix(".app") ? URL(fileURLWithPath: arguments[4]) : nil
+    func icon() -> [String: Any] {
+        guard let bundle = bundle, let found = dockIcon(bundle), let frame = seen(found.icon, of: found.dock) else { return [:] }
+        return ["what": "dock", "pid": Int(found.dock), "frame": frame]
+    }
+    var place: [String: Any] = [:]
+    if arguments[3] == "dock" {
+        let id = bundle.flatMap { Bundle(url: $0)?.bundleIdentifier }
+        let runs = id.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first { !$0.isTerminated }?.processIdentifier }
+        // In front already: nothing is clicked for it.
+        if !(runs.map { isFront($0) && hasWindow($0) } ?? false) { place = icon() }
+    } else {
+        AXUIElementSetMessagingTimeout(app, 1)
+        let window: AXUIElement? = attribute(app, kAXMainWindowAttribute as String) ?? attribute(app, kAXFocusedWindowAttribute as String)
+        var at: AXUIElement? = nil
+        switch arguments[3] {
+        case "minimize": at = window.flatMap { attribute($0, kAXMinimizeButtonAttribute as String) }
+        case "full_screen": at = window.flatMap { attribute($0, kAXFullScreenButtonAttribute as String) ?? attribute($0, kAXZoomButtonAttribute as String) }
+        case "address": at = window.flatMap { addressField($0) }
+        default: usage()
+        }
+        if let frame = at.flatMap({ seen($0, of: pid) }) { place = ["what": arguments[3] == "address" ? "address" : "button", "pid": Int(pid), "frame": frame] }
+        // The browser is behind: a person brings it up from the Dock first.
+        else if arguments[3] == "address" { place = icon() }
+    }
+    finish(place.merging(["trusted": true, "ok": true]) { $1 })
 
 case "visit":
     guard arguments.count == 3, let address = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8), !address.isEmpty, !address.contains("\n") else { usage() }

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { firstHit, macBrowserOf, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { PointerOverlay, type OverlayMessage } from '../src/host/pointerOverlay';
 import type { WorkMode } from '../src/shared/appControlMode';
 
 const signal = new AbortController().signal;
@@ -104,4 +105,54 @@ it('what is typed in a search box, and what the search says of itself, is no res
   const box = { role: 'search field', name: 'Spotlight Search', value: 'Notes' };
   expect(firstHit([{ role: 'window', name: 'Spotlight' }, box])).toBeUndefined();
   expect(firstHit([box, { role: 'heading', name: 'Top Hit' }, { role: 'text', name: 'Indexing…' }, { role: 'text', name: 'Applications' }, { role: 'row', name: '' }, { role: 'text', name: 'Notes' }])?.name).toBe('Notes');
+});
+
+describe('the FriedLiver pointer goes where a person would click for it', () => {
+  // The owner, 2027-01-01: "they use cursor everywhere but here thing open up like magic".
+  const at = { dock: { what: 'dock', pid: 9, frame: [600, 1000, 50, 50] }, address: { what: 'address', pid: 703, frame: [300, 80, 600, 30] }, minimize: { what: 'button', pid: 703, frame: [120, 60, 14, 14] } } as Record<string, object>;
+  function seen(o: { mode?: WorkMode; aim?: (what: string) => object; stays?: boolean } = {}) {
+    const order: string[] = [];
+    const shown: Extract<OverlayMessage, { op: 'show' }>[] = [];
+    const pointer = Object.assign(new PointerOverlay({ platform: 'darwin' as never, settings: () => ({ show: true, speed: 'fast', color: '#2457e6', ink: '#ffffff', mode: 'pause' }) } as never), {
+      enabled: () => true, warm: () => {},
+      around: async (show: never, act: () => Promise<unknown>) => { if (show) { shown.push(show); order.push('pointer'); } return act(); },
+    });
+    const c = control({ byHand: true, chromeRunning: true, mode: o.mode ?? 'pause' });
+    const run = (c.sys as unknown as { deps: { run: (e: Exec, s: AbortSignal) => Promise<ExecResult> } }).deps;
+    const was = run.run;
+    let kept = o.stays ?? false;
+    const sys = new SystemControl({ ...(run as object), pointer, staysBack: { get: () => kept, set: (on: boolean) => void (kept = on) }, run: async (e: Exec, s: AbortSignal) => {
+      if (e.file === UI) order.push(e.args[0] === 'aim' ? `aim ${e.args[2]}` : e.args[0]);
+      if (e.file === UI && e.args[0] === 'aim') return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ok: true, ...(o.aim ?? ((w: string) => at[w] ?? {}))(e.args[2]) })}\n` };
+      if (e.file === UI && e.args[0] === 'arrange') return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ok: true, x: 0, y: 0, width: 0, height: 0, screen: { x: 0, y: 0, width: 10, height: 10 }, minimized: true })}\n` };
+      return was(e, s);
+    } } as never);
+    return { sys, order, shown, kept: () => kept };
+  }
+  const minimize = { tool: 'system_window', app: 'Google Chrome', action: 'minimize' } as const;
+  it('to the Dock icon, the address bar and the yellow button, before the step itself', async () => {
+    const c = seen();
+    await (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal);
+    await (await c.sys.prepare({ tool: 'system_open', url: 'http://localhost:8765/shop', in: 'Google Chrome' })).run(signal);
+    await (await c.sys.prepare(minimize)).run(signal);
+    expect(c.order.filter((s) => s !== 'read')).toEqual(['aim dock', 'pointer', 'launch', 'aim address', 'pointer', 'visit', 'aim minimize', 'pointer', 'arrange']);
+    expect(c.shown.map((s) => [s.label, s.kind, s.click])).toEqual([['Open · “Notes”', 'frame', true], ['Click · address bar', 'frame', true], ['Minimize', 'frame', true]]);
+  });
+  it('where there is no such place the step is done at once; in the background nothing is looked for', async () => {
+    const none = seen({ aim: () => ({}) });
+    await (await none.sys.prepare(minimize)).run(signal);
+    expect(none.order).toEqual(['aim minimize', 'arrange']);
+    const back = seen({ mode: 'background' });
+    await (await back.sys.prepare(minimize)).run(signal);
+    expect(back.order).toEqual(['arrange']);
+  });
+  it('“in the background” still holds after FriedLiver was closed, until “in front of me”', () => {
+    const c = seen({ mode: 'background', stays: true });
+    expect(c.sys.personMode()).toBe('background');
+    c.sys.switchTo('pause');
+    expect(c.kept()).toBe(false);
+    c.sys.switchTo('background');
+    expect(c.kept()).toBe(true);
+    expect(seen({ mode: 'background' }).sys.personMode()).toBe('pause');
+  });
 });

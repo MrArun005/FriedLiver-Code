@@ -96,3 +96,26 @@ export function addsToCart(name: string, window: readonly Seen[], title = ''): b
   const says = [title, ...window.flatMap((n) => [n.name, n.value ?? ''])].flatMap((t) => readings(t));
   return says.some((t) => /\b(cart|basket|shopping bag|trolley)\b/i.test(t)) && !says.some((t) => ADDS_MONEY.test(t));
 }
+
+/**
+ * "Add" on a list of things to tick, with a box for the next one: a word for money in an item's own name ("Pay rent") is what
+ * the person has to do, and nothing that this button does (a card held such a job up for three minutes, 2027-01-01). Any sum,
+ * and any word for money outside the items and what is written in the box, leaves it asking.
+ */
+export function addsToList(name: string, window: readonly Seen[], title = ''): boolean {
+  if (!/^add( (an? )?(new )?(task|item|to-?do|reminder))?$/i.test(readable(name).trim())) return false;
+  const items = window.filter((n) => n.role === 'checkbox' && n.name.trim());
+  const entry = window.filter((n) => /^(text field|text area|entry|editor)$/.test(n.role));
+  // A picture or a button with no name may be what pays.
+  if (!items.length || entry.length !== 1 || window.some((n) => /canvas|frame|video|embed|popup|combo box|radio button/.test(n.role) || (/image|picture|button/.test(n.role) && !n.name.trim() && !n.value?.trim()))) return false;
+  const own = new Set(items.map((n) => n.name.trim().toLowerCase()));
+  const sums = (t: string) => readings(t).some((r) => /[$€£₹¥₩₿฿₫₺₴₦¢]/.test(r) || MONEY_LIKE.test(r) || ADDS_MONEY.test(r));
+  if (items.some((n) => sums(n.name))) return false;
+  const rest = [title, ...window.filter((n) => !items.includes(n)).flatMap((n) => (entry.includes(n) ? [n.name] : [n.name, n.value ?? '']))].filter((t) => !own.has(t.trim().toLowerCase()));
+  return !rest.some((t) => sums(t) || readings(t).some((r) => [MONEY_SIGN, FEES, COSTS_MONEY, OTHER_LANGUAGES.money].some((m) => m.test(r))));
+}
+
+/** Whether these words order a booking ("Book a table for 5", "… and reserve it"), and do not hold it back. */
+export function ordersBooking(text: string): boolean {
+  return /(?:^\W*|\b(?:please|and|then|now|maya|can you|could you),? )(?:book|reserve|renew)\b(?! (?:it |this |that )?(?:yet|myself)\b)/i.test(text) && !saidNotToBook([text]);
+}

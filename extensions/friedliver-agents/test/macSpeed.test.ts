@@ -96,6 +96,24 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(r.ms).toBeLessThan(6000);
   }, 120_000);
 
+  it('where a person would click for it: the Dock, the address bar, the window’s own buttons', () => {
+    const pid = execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { encoding: 'utf8' }).trim().split('\n')[0];
+    const aim = (...a: string[]) => {
+      const at = Date.now();
+      const r = helper('aim', ...a);
+      note(`- aim ${a[1]}: ${Date.now() - at} ms ${JSON.stringify(r)}`);
+      return r as { what?: string; frame?: number[] };
+    };
+    expect(aim(pid, 'address', '/Applications/Google Chrome.app')).toMatchObject({ what: 'address', frame: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)] });
+    expect(aim(pid, 'minimize', '-')).toMatchObject({ what: 'button' });
+    expect(aim(pid, 'full_screen', '-')).toMatchObject({ what: 'button' });
+    // In front already: there is nothing to click for it. An app that is not there has no icon.
+    expect(aim('1', 'dock', '/Applications/Google Chrome.app').frame).toBeUndefined();
+    expect(aim('1', 'dock', '/Applications/Not There.app').frame).toBeUndefined();
+    // Whatever runs has an icon in the Dock while it runs.
+    expect(aim('1', 'dock', '/System/Applications/TextEdit.app')).toMatchObject({ what: 'dock' });
+  }, 60_000);
+
   it('a window minimized is off the screen', async () => {
     const r = await timed('minimize Chrome', { tool: 'system_window', app: 'Google Chrome', action: 'minimize' });
     expect(r.said).toMatch(/is minimized/);

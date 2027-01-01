@@ -59,7 +59,7 @@ import { officeWorker } from './office';
 import { realPath } from './paths';
 import { userSetting, type InspectedSetting } from './settings';
 import { NO_SEARCH_BOX } from '../shared/siteSearch';
-import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
+import { actShow, aimShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns, type SayRun } from '../shared/say';
 import { PS_SCREEN, ScreenControl } from './screen';
@@ -3336,6 +3336,8 @@ export interface SystemDeps {
    * Spotlight or Start), on the Mac and Windows, unless agents work in the background. Without it, opened directly.
    */
   openLikeAPerson?(): boolean;
+  /** Whether the person last asked for the background (switchTo), kept after FriedLiver is closed. */
+  staysBack?: { get(): boolean; set(on: boolean): void };
   home: string;
   /** The private folder screenshots go in (the extension's global storage). */
   shotsBase: string;
@@ -3697,6 +3699,7 @@ export class SystemControl {
   constructor(private readonly deps: SystemDeps) {
     this.env = deps.env ?? process.env;
     const os = deps.platform ?? process.platform;
+    this.stayBack = deps.staysBack?.get() ?? false;
     this.platform = systemPlatform(os) ?? (linuxControl(os, deps.uiHelper, this.env) ? 'linux' : null);
     if (this.platform === 'linux' && !deps.platform) setLinuxControl(true);
     this.screenHelper = deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined);
@@ -3900,6 +3903,7 @@ export class SystemControl {
    */
   switchTo(mode: WorkMode): void {
     this.stayBack = mode === 'background';
+    this.deps.staysBack?.set(this.stayBack);
     this.handsOffAt = mode === 'pause' ? Date.now() : Number.NEGATIVE_INFINITY;
     if (mode === 'pause') {
       // Which window is theirs, before the next step brings its app forward (guarded waits for this).
@@ -6019,7 +6023,9 @@ export class SystemControl {
         // No extra look at the window before acting (it would come in the middle of the window system's animations):
         // what it was is what the last arrange in this session left, else taken as neither full screen nor minimized.
         const before = this.windowStates.get(app.pid) ?? {};
-        const r = await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
+        const arrange = () => this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
+        const button = call.action === 'maximize' ? 'full_screen' : call.action;
+        const r = button === 'minimize' || button === 'full_screen' ? await this.aimed([String(app.pid), button, '-'], call.action === 'minimize' ? 'Minimize' : call.action === 'maximize' ? 'Maximize' : 'Full screen', signal, arrange) : await arrange();
         this.windowStates.set(app.pid, r);
         // Said to be done only when the window is so ("Minimize" was told as done twice with the window still up, 2027-01-01).
         if (call.action === 'minimize' && r.minimized === false) throw new Error(`${app.name}'s window did not minimize: it is still on the screen. Nothing else was done.`);
@@ -7227,13 +7233,30 @@ JSON.stringify({ gone: !!gone() })`;
   }
 
   /**
+   * Does a step that presses no control of the app, with the FriedLiver pointer first going where a person would click for
+   * it (the owner, 2027-01-01: "they use cursor everywhere but here thing open up like magic"). Only on the Mac, in front
+   * of the person; only for the eye: where there is no such place, or it is not found in time, the step is done at once.
+   */
+  private async aimed<T>([pid, what, bundle]: [string, string, string], name: string, signal: AbortSignal, act: () => Promise<T>): Promise<T> {
+    const pointer = this.actPointer();
+    if (this.platform !== 'mac' || this.workMode() === 'background' || !pointer?.enabled()) return act();
+    pointer.warm();
+    const at = await this.ui<{ what?: string; pid?: number; frame?: unknown }>({ ...this.uiExec(['aim', pid, what, bundle]), timeoutMs: 1_000 }, signal).catch(() => undefined);
+    signal.throwIfAborted();
+    if (this.halted) return act();
+    const t = { pid: at?.pid ?? Number(pid), app: name };
+    const show = !at ? undefined : at.what === 'dock' ? aimShow(t, 'Open', '', name, at.frame) : at.what === 'address' ? aimShow(t, 'Click', 'address bar', '', at.frame) : aimShow(t, name, '', '', at.frame);
+    return pointer.around(show, act, this.followsStep());
+  }
+
+  /**
    * Opens an app as a person would, where they can see it, in one request to the helper (friedliver-ui launch): one that
    * runs comes to the front, another is found with Spotlight (⌘Space, its name, Return once it is listed first by exactly
    * its name), and is opened directly where that does not work, saying why. It was ten steps of app control, each looked
    * at on its own, and took 10 to 33 seconds (the 100 jobs of 2027-01-01).
    */
   private async launch(name: string, bundle: string, asked: string, before: { apps: RunningApp[]; windows: RunningWindow[] } | undefined, signal: AbortSignal): Promise<{ app: RunningApp; title: string; window: boolean; how: string } | undefined> {
-    const r = await this.ui<{ how?: string; why?: string; pid?: number; app?: string; title?: string; window?: boolean; ms?: object }>(this.uiExec(['launch', '1', name, bundle]), signal);
+    const r = await this.aimed(['1', 'dock', bundle], name, signal, () => this.ui<{ how?: string; why?: string; pid?: number; app?: string; title?: string; window?: boolean; ms?: object }>(this.uiExec(['launch', '1', name, bundle]), signal));
     perfMark(`launch ${r.how} ${JSON.stringify(r.ms ?? {})}`);
     if (!r.pid) return undefined;
     const app: RunningApp = { name: r.app ? plain(r.app, 80) : name, pid: r.pid, path: bundle };
@@ -7242,7 +7265,7 @@ JSON.stringify({ gone: !!gone() })`;
     this.remember(name, app);
     if (before && !before.apps.some((a) => a.pid === app.pid)) this.startedHere.add(app.pid);
     if (r.window) await this.pinFront(app, asked, signal);
-    const how = r.how === 'front' ? 'It was running, and is in front now.' : r.how === 'spotlight' ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : `Opened directly: ${plain(r.why ?? 'the visible way did not work', 160)}.`;
+    const how = r.how === 'front' ? 'It was running, and is in front now.' : r.how === 'dock' ? 'Opened from its icon in the Dock, as a person would.' : r.how === 'spotlight' ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : `Opened directly: ${plain(r.why ?? 'the visible way did not work', 160)}.`;
     return { app, title: plain(r.title ?? '', 80), window: !!r.window, how };
   }
 
@@ -7276,10 +7299,11 @@ JSON.stringify({ gone: !!gone() })`;
     if (href.length > 120) return { why: 'the address is too long to type' };
     try {
       const up = before && runningMatch(browser, before.apps, before.windows);
-      const open = up && before.windows.some((w) => w.pid === up.pid) ? { app: up } : await this.launch(browser, (await this.installedApp(browser)).path, asked, before, signal);
+      const { path: bundle } = await this.installedApp(browser);
+      const open = up && before.windows.some((w) => w.pid === up.pid) ? { app: up } : await this.launch(browser, bundle, asked, before, signal);
       if (!open || ('window' in open && !open.window)) return { why: `${browser} did not show a window in time` };
       const exec = { ...this.uiExec(['visit', String(open.app.pid)], href), timeoutMs: 20_000 };
-      const r = await this.ui<{ title?: string; shown?: boolean; ms?: object }>(exec, signal);
+      const r = await this.aimed([String(open.app.pid), 'address', bundle], open.app.name, signal, () => this.ui<{ title?: string; shown?: boolean; ms?: object }>(exec, signal));
       perfMark(`visit ${JSON.stringify(r.ms ?? {})}`);
       this.remember(asked, open.app);
       this.remember(browser, open.app);

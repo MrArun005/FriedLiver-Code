@@ -14,7 +14,7 @@ import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { asksForClipboard, clipboardUse, pastesFirst, THEIR_CLIPBOARD } from '../shared/theirClipboard';
-import { isBooking, saidNotToBook } from '../shared/unpaid';
+import { isBooking, ordersBooking, saidNotToBook } from '../shared/unpaid';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
 import { asksForAgent, DO_IT_FIRST, HELD_SEND, holdsSend, onlyFills, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
@@ -23,7 +23,7 @@ import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTE
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
 import { askedFor, asksOnFullAuto, saidNotToDelete, FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
-import { heldBack, type Going } from '../shared/sendHold';
+import { heldBack, holds as holdsNow, type Going } from '../shared/sendHold';
 import { wentHow } from '../shared/savedJobs';
 import type { Journal, MayHave } from './journal';
 import { endedStep, LOOKS } from './stepLog';
@@ -1150,7 +1150,9 @@ export class BridgeRequests {
     const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
     // Said not to be sent: on Full auto no card would ask, so it is not done.
     if (kind !== undefined && prepared.risk === 'send' && isBooking(prepared.asks?.name || prepared.on?.name || '') && saidNotToBook(this.allWords(caller))) throw new Error(ONLY_PREPARE);
-    if (kind !== undefined && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
+    // "Do not send anything", said of an earlier job, is no word on the table they ask to have booked now (the 100 jobs, 2027-01-01).
+    const orderedNow = isBooking(prepared.asks?.name || prepared.on?.name || '') && ordersBooking(latest) && !holdsNow([latest]).length;
+    if (kind !== undefined && !orderedNow && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
     // It may have been done already, just before FriedLiver crashed: the person decides on its card; on Full auto, where only
     // a payment has one, it is not done this once and the agent looks first.
     const before = cannotUndo(prepared.risk, prepared.text) ? this.host.journal?.mayHave(prepared.target) : undefined;

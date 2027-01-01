@@ -12,7 +12,7 @@ import { editsDocuments } from './deletes';
 import { onlyUnsaved, pieces, statesLoss } from './lossWords';
 import { losesWork } from './stepPolicy';
 import { isYes } from './yes';
-import { addsToCart, mayBeFree, plainlyUnpaid } from './unpaid';
+import { addsToCart, addsToList, mayBeFree, plainlyUnpaid } from './unpaid';
 
 /** Only the person lets the first four go. 'none': it goes, by the approval of its own kind (authority.ts 'full-auto'). */
 export type FullAutoKind = 'money' | 'grave' | 'delete' | 'account' | 'code' | 'secret' | 'unread' | 'final' | 'none';
@@ -473,6 +473,7 @@ const plainlyFree = (s: FullAutoStep): boolean => {
   if (/^(apply|redeem)( (code|coupon|voucher))?$/i.test(name) && boxes(s.window ?? []).some((n) => /\b(promo|coupon|voucher|discount|gift) ?(code)?\b/i.test(n.name))) return true;
   // Into the basket, on a page that has one.
   if (/^add$/i.test(name) && some(near.concat(others(s)), /\b(basket|cart|bag|trolley)\b/i)) return true;
+  if (s.web && s.role === 'button' && !s.question && !s.blind && !s.cut && s.window && addsToList(s.name, s.window, s.title)) return true;
   // The bar about cookies, over a page that sells something.
   if (s.window && /^(accept|allow|agree|ok(ay)?|got it)( all| to all)?( cookies)?$/i.test(name) && some(beside(s), /\b(uses?|using|our|these|all|optional) (\w+ )?cookies\b/i) && !s.question) return true;
   if (!s.window || !/^subscribe( now)?$/i.test(name)) return false;
