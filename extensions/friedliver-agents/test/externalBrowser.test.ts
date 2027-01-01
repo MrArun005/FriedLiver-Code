@@ -2,7 +2,7 @@ import { lstat, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SERVER_NAME, claudeEntry, isOurEntry, registerClaude, removeTokenFile, unregisterClaude, writeTokenFile } from '../src/host/externalBrowser';
+import { SERVER_NAME, claudeEntry, isOurEntry, ownServer, registerClaude, removeTokenFile, unregisterClaude, writeTokenFile } from '../src/host/externalBrowser';
 
 /** Windows has no POSIX mode bits (stat says 0o666 whatever was asked), so file modes are checked elsewhere only. */
 const POSIX_MODES = process.platform !== 'win32';
@@ -39,6 +39,16 @@ describe("Claude Code's config", () => {
   it('gets a stdio entry with no token or port in it', () => {
     expect(E1).toEqual({ type: 'stdio', command: '/app/FriedLiver', args: ['/ext/dist/externalStdio.js', '/store/external/browser-token.json'], env: { ELECTRON_RUN_AS_NODE: '1' } });
     expect(JSON.stringify(E1)).not.toMatch(/127\.0\.0\.1|Bearer|[0-9a-f]{64}|:\d{2,5}\b/);
+  });
+
+  it("gives one of the person's own stdio servers as a session takes it, and nothing it cannot be sure of", async () => {
+    const file = path.join(await tmp(), '.claude.json');
+    expect(await ownServer(file, 'blender')).toBeUndefined();
+    await writeFile(file, JSON.stringify({ mcpServers: { ...fixture.mcpServers, blender: { command: 'uvx', args: ['blender-mcp'], env: { PORT: 9876 } }, bad: { args: [] } } }));
+    expect(await ownServer(file, 'blender')).toEqual({ name: 'blender', command: 'uvx', args: ['blender-mcp'], env: [{ name: 'PORT', value: '9876' }] });
+    for (const n of ['github', 'bad', 'none']) expect(await ownServer(file, n), n).toBeUndefined();
+    await writeFile(file, 'not json');
+    expect(await ownServer(file, 'blender')).toBeUndefined();
   });
 
   it('gains our entry and keeps everything else; re-registering is idempotent', async () => {

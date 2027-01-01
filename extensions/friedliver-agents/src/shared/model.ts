@@ -1059,6 +1059,17 @@ export function lastReply(chat: ChatView): string {
     .trim();
 }
 
+/**
+ * What the agent said once its last step was over: how the turn ended. What it said on the way ("Removing that stray
+ * part and retrying.") is no outcome, and was read out as one ("Done. Removing that stray part…", 2027-01-01). All of
+ * lastReply where it ended on a step without a word.
+ */
+export function endReply(chat: ChatView): string {
+  const last = chat.items.findLastIndex((i) => i.kind === 'tool' || givenToAgent(i));
+  const end = chat.items.slice(last + 1).flatMap((i) => (i.kind === 'agent' ? [i.text] : []));
+  return end.join('\n\n').trim() || lastReply(chat);
+}
+
 export function chatStatus(chat: ChatView): ChatStatus {
   if (waitingItems(chat.items).length > 0) return 'needs-you';
   if (chat.busy) return 'working';

@@ -64,7 +64,7 @@ const INSTRUCTIONS = {
   // The owner (2027-01-01): "use FriedLiver's in browser to paint and if possible use Blender in there."
   easel:
     'When they ask for a picture to be drawn or painted and name no app for it and have none open, paint it with browser_draw, on the easel in FriedLiver\'s browser, rather than in an app; ' +
-    'for something in 3D, or when they say Blender, use browser_blender. Both show the person the picture as you make it: look at what comes back, and put right what is off at least once before you say it is done.',
+    'for something in 3D, or when they say Blender, use browser_blender; but when they speak of the Blender they have open and you have tools named mcp__blender__, work in that window with those. Both show the person the picture as you make it: look at what comes back, and put right what is off at least once before you say it is done.',
   // The owner (2026-12-18): to use installed apps, little should go over the internet.
   see:
     'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +

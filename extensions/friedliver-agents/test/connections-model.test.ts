@@ -4,7 +4,7 @@ import {
   EMPTY_STATE,
   decisions,
   fileConflicts,
-  lastReply,
+  endReply, lastReply,
   linksOf,
   parseMention,
   reduce,
@@ -111,6 +111,10 @@ describe('lastReply', () => {
       ],
     });
     expect(lastReply(c)).toBe('first\n\nsecond');
+    // What a voice chat reads out: how it ended, not what it said on the way; all of it where it ended on a step.
+    expect(endReply(c)).toBe('second');
+    expect(endReply({ ...c, items: c.items.slice(0, -1) })).toBe('first');
+    expect(endReply({ ...c, items: c.items.slice(0, 3) })).toBe('');
   });
 });
 

@@ -17,6 +17,7 @@ import { allowedSignInUrl, signInMethods } from '@friedliver/main/agents/signIn'
 import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { commandKind, type CommandKind } from './commandKind';
+import { ownServer } from './externalBrowser';
 import { askedFor, type FullAutoKind } from '../shared/fullAuto';
 import { ASKS_EVERY_TIME, commandGuard, runsDownload, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
@@ -73,6 +74,7 @@ import {
   EMPTY_STATE,
   MAX_COMMAND_OUTPUT,
   decisions,
+  endReply,
   lastReply,
   lineStats,
   parseMention,
@@ -227,6 +229,8 @@ export interface CoreOptions {
   limits(): { maxRunning: number; idleStopMinutes: number };
   /** The FriedLiver tools' MCP server (dist/bridge.js). Without it, agents get no FriedLiver tools. */
   bridgeScript?: string;
+  /** Claude Code's own settings (~/.claude.json), read for the person's Blender link only. */
+  claudeConfig?: string;
   /** Does the browser_* tools' calls (browser.ts); without it they say there is no browser. */
   browser?: ToolHost['browser'];
   /** Whether read_chat between linked chats skips the user's OK (friedliver.chat.autoAllowLinkedReads). */
@@ -552,7 +556,7 @@ export class AgentCore {
         write: (chatId, req) => this.reviewWrite(chatId, req),
       },
       terminalListener: (agentId) => this.commandHooks(agentId),
-      mcpServersFor: (chatId, agent) => this.mcpServersFor(chatId, agent.http),
+      mcpServersFor: (chatId, agent) => this.serversFor(chatId, agent.http),
       rulesFor: (chatId) => this.rulesFor(chatId),
       // The map shares the rules' cap: rules first, the map gets what is left (~4 bytes a token), at most PRIMER_TOKENS.
       // The map tells the agent to use the index_* tools: only for a session that is offered them.
@@ -1305,10 +1309,10 @@ export class AgentCore {
     if (level !== 'full') this.saveDefaults(chat.agent, { approval: level });
   }
 
-  /** The agent's words since the person last wrote in the chat ('' when none): what voice says when it is done. */
+  /** How the agent's turn ended, in its words ('' when none): what voice says when it is done. */
   lastReplyOf(chatId: string): string {
     const chat = this.chat(chatId);
-    return chat ? lastReply(chat) : '';
+    return chat ? endReply(chat) : '';
   }
 
   /** The models `agent` reported (its cached options and every chat's session), as /discuss resolves them. */
@@ -2534,6 +2538,18 @@ export class AgentCore {
     if (!this.mustStayReadOnly(chatId)) return false;
     this.items(chatId, [{ kind: 'notice', tone: 'info', text: LEVEL_LOCKED }]);
     return true;
+  }
+
+  /**
+   * FriedLiver's own server, and in a chat of Maya's the person's Blender link: her Claude starts without the servers they
+   * set up (session.ts LEAN), but Blender is an app on their screen, and with the link she builds in the window they have
+   * open. Its steps ask like any other server's.
+   */
+  private async serversFor(chatId: string, http: boolean): Promise<acp.McpServer[]> {
+    const own = await this.mcpServersFor(chatId, http);
+    const file = own.length && this.likeAPerson(chatId) && this.chat(chatId)?.agent === 'claude' ? this.options.claudeConfig : undefined;
+    const blender = file ? await ownServer(file, 'blender') : undefined;
+    return blender ? [...own, blender] : own;
   }
 
   private async mcpServersFor(chatId: string, http: boolean): Promise<acp.McpServer[]> {

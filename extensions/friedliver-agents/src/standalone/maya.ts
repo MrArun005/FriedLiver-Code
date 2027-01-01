@@ -47,7 +47,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
   system.switchTo('background');
   const core: AgentCore = new AgentCore({
     folders: () => [], noFolderCwd: o.data, clientVersion: 'maya', demoAgentScript: path.join(o.root, 'dist', 'demo-agent.js'),
-    bridgeScript: path.join(o.root, 'dist', 'bridge.js'), openAiAgentScript: path.join(o.root, 'dist', 'openai-agent.js'),
+    claudeConfig: path.join(os.homedir(), '.claude.json'), bridgeScript: path.join(o.root, 'dist', 'bridge.js'), openAiAgentScript: path.join(o.root, 'dist', 'openai-agent.js'),
     agentCommand: (id) => ({ command: id === 'codex' ? 'codex-acp' : 'claude-agent-acp', args: [] }), apiKey: () => undefined, customAgent: () => undefined,
     limits: () => ({ maxRunning: 2, idleStopMinutes: 10 }), log: o.log,
     system: {

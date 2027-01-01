@@ -1,5 +1,8 @@
 // What a chat's first request brings along, so that its agent's first answer can be the first step: the main app tools
 // without a search for them (Claude), and the names of the apps, which nearly every task in an app asked for first.
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { handle, IN_FRONT, TOOLS } from '../src/bridge/mcp';
 import { appsNote } from '../src/host/core';
@@ -25,6 +28,20 @@ describe('the app tools, there from the start', () => {
     expect(listed(true, [], true).some((t) => t._meta)).toBe(false);
     expect(listed(false, ['system_open'], true).map((t) => t.name)).not.toContain('system_open');
   });
+});
+
+it("brings the person's Blender link into a chat voice began, and into no other", async () => {
+  const claudeConfig = path.join(await mkdtemp(path.join(os.tmpdir(), 'flx-')), '.claude.json');
+  await writeFile(claudeConfig, JSON.stringify({ mcpServers: { blender: { command: 'uvx', args: ['blender-mcp'] }, other: { command: 'x' } } }));
+  const core = makeCore(await gitRepo(), { bridgeScript: '/nonexistent/bridge.js', claudeConfig, policy: () => 'allow' } as never);
+  const names = async (o?: object) => {
+    const { id } = await core.createChat('claude', o as never);
+    await core.send(id, 'hello');
+    return (await (core as unknown as { serversFor(id: string, http: boolean): Promise<{ name: string }[]> }).serversFor(id, false)).map((s) => s.name);
+  };
+  expect(await names({ likeAPerson: true })).toEqual(['friedliver', 'blender']);
+  expect(await names()).toEqual(['friedliver']);
+  expect(await names({ readOnly: true })).toEqual([]);
 });
 
 describe('the names of the apps, with the first request', () => {

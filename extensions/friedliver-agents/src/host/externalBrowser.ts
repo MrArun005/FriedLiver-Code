@@ -10,6 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type * as acp from '@agentclientprotocol/sdk';
 
 export const SERVER_NAME = 'friedliver-browser';
 const DIR = 'external';
@@ -58,6 +59,17 @@ async function readConfig(file: string): Promise<{ config: Config; exists: boole
   const servers = (config as Config).mcpServers;
   if (servers !== undefined && (typeof servers !== 'object' || servers === null || Array.isArray(servers))) throw new Error(`mcpServers in ${file} is not an object; left it alone.`);
   return { config: config as Config, exists: true };
+}
+
+/**
+ * A stdio server the person set up for Claude in all their folders (`claude mcp add --scope user`), as a session takes it;
+ * undefined when they have none of that name, it is not a stdio one, or the file can't be read.
+ */
+export async function ownServer(file: string, name: string): Promise<acp.McpServer | undefined> {
+  const s = await readConfig(file).then(({ config }) => config.mcpServers?.[name], () => undefined) as { type?: unknown; command?: unknown; args?: unknown; env?: unknown } | undefined;
+  if (!s || typeof s !== 'object' || typeof s.command !== 'string' || !s.command || (s.type !== undefined && s.type !== 'stdio')) return undefined;
+  const env = typeof s.env === 'object' && s.env ? Object.entries(s.env) : [];
+  return { name, command: s.command, args: Array.isArray(s.args) ? s.args.map(String) : [], env: env.map(([k, v]) => ({ name: k, value: String(v) })) };
 }
 
 /** The new file is always 0600 (it holds bearer tokens). Backup of the old file, then a write to a temp file beside it and a rename, so a crash never leaves half a config. */

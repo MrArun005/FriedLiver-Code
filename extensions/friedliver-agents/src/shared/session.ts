@@ -568,7 +568,7 @@ const OUTSIDE_BROWSER = 'mcp__friedliver-browser';
 /**
  * A chat that works for the person on their screen starts without what they set up for writing code: no plugins' skills,
  * servers or hooks, and no connectors. She cannot use them there (shared/likeAPerson.ts), and they were some 20,000
- * tokens of each request. Their own settings are still read (the model, how they sign in). Low effort unless the person
+ * tokens of each request; only their Blender link comes along (core.ts serversFor). Their own settings are still read (the model, how they sign in). Low effort unless the person
  * chose one: most steps are one plain call.
  */
 const LEAN = { skills: [] as string[], strictMcpConfig: true, settings: { disableAllHooks: true }, effort: 'low' };
