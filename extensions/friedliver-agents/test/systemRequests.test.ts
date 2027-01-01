@@ -1242,6 +1242,14 @@ describe('the person\'s latest words: "don\'t click" shows only, "don\'t send" s
     await expect(p).resolves.toBe('done');
   });
 
+  it('a spoken command gets no notes and no window to read, and the agent after it still gets its notes whole', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    const open: SystemCall = { tool: 'system_open', app: 'Spotify' };
+    s.requests.hears(open, 'Open Spotify.');
+    expect(await s.whole('chat-1', open, s.signal)).toBe('done');
+    expect(await s.whole('chat-1', { tool: 'system_ui_read', app: 'Notes' }, s.signal)).toMatch(/turned on "Do it"/);
+  });
   it("FriedLiver's notes are said whole with the first read, then only that they stand, and whole again after a while or when they change", async () => {
     const s = setup();
     s.settings.appControl = 'doit';

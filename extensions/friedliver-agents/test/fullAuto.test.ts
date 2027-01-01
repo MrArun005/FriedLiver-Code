@@ -67,6 +67,12 @@ const run = async (d: Desk, call: SystemCall | BrowserCall, o: Parameters<typeof
   return { ...r, did, tally: sys.fullAutoTally };
 };
 
+it('“call it sales.txt” is a name, not a word to wait for; “my call” still is', () => {
+  const held = (said: string) => heldBack([said], { what: 'any', words: 'Send' });
+  for (const said of ['Put the totals in a text file on my Desktop, call it sales.txt', 'Make a folder on my Desktop and call it Trips']) expect(held(said), said).toBe(false);
+  for (const said of ['Write the mail, the last step is my call', 'Write it and wait for my ok', 'When it goes out is my decision']) expect(held(said), said).toBe(true);
+});
+
 describe('what asks on Full auto', () => {
   for (const [kind, name, make] of ASKS)
     for (const [way, of] of WAYS)

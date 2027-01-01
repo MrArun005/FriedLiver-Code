@@ -140,6 +140,8 @@ export interface SystemKeys {
   win?: { vk: number; mods: number[]; extended: boolean };
   /** Mac: the helper's fixed hotkey name (friedliver-screen hotkey). */
   mac?: 'mission_control' | 'app_windows' | 'space_left' | 'space_right' | MediaKey;
+  /** How often it is pressed (once when left out). */
+  times?: number;
 }
 
 const WIN_VK: Record<string, number> = { up: 0x26, down: 0x28, left: 0x25, right: 0x27, home: 0x24, tab: 0x09, ...Object.fromEntries('abcdefghijklmnopqrstuvwxyz0123456789'.split('').map((c) => [c, c.toUpperCase().charCodeAt(0)])) };
@@ -179,7 +181,12 @@ const WIN_REFUSED: Record<string, string> = {
 /** A keyboard's own keys for what plays and the screen's brightness, and lock and sleep, on a Mac: nothing open is closed or lost by any. */
 const MEDIA_KEYS = { play_pause: 'press play/pause', next_track: 'go to the next track', previous_track: 'go to the track before', brightness_up: 'make the screen brighter', brightness_down: 'make the screen darker', lock_screen: 'lock the screen', sleep_computer: 'put the computer to sleep' } as const;
 export type MediaKey = keyof typeof MEDIA_KEYS;
-export const isMediaKey = (text: string): text is MediaKey => Object.hasOwn(MEDIA_KEYS, text);
+/** One of them, or several times ("brightness_down*3"): only what may be pressed again without undoing itself. */
+const mediaKey = (text: string): { key: MediaKey; times: number } | undefined => {
+  const m = /^([a-z_]+?)(?:\*([1-9]))?$/.exec(text.trim());
+  return m && Object.hasOwn(MEDIA_KEYS, m[1]) && (!m[2] || /^(?:brightness|next|previous)_/.test(m[1])) ? { key: m[1] as MediaKey, times: Number(m[2] ?? 1) } : undefined;
+};
+export const isMediaKey = (text: string): boolean => !!mediaKey(text);
 const MAC_COMBOS: Record<string, { words: string; mac: NonNullable<SystemKeys['mac']> }> = {
   'ctrl+up': { words: 'open Mission Control (⌃↑)', mac: 'mission_control' },
   'ctrl+down': { words: 'show the app\'s windows (⌃↓)', mac: 'app_windows' },
@@ -218,7 +225,8 @@ export function systemKeys(text: string, platform: 'mac' | 'win' | 'other'): Sys
     return { combo: win, words: c.words, risk: c.risk ?? 'none', win: { vk: WIN_VK[key], mods, extended: ['up', 'down', 'left', 'right', 'home'].includes(key) } };
   }
   if (platform === 'mac') {
-    if (isMediaKey(text)) return { combo: text, words: MEDIA_KEYS[text], risk: 'none', mac: text };
+    const media = mediaKey(text);
+    if (media) return { combo: text.trim(), words: MEDIA_KEYS[media.key], risk: 'none', mac: media.key, ...(media.times > 1 ? { times: media.times } : {}) };
     const k = text.toLowerCase().replace(/\s+/g, '').replace(/control|⌃/g, 'ctrl').replace(/↑/g, 'up').replace(/↓/g, 'down').replace(/←/g, 'left').replace(/→/g, 'right');
     if (Object.hasOwn(MAC_COMBOS, k)) return { combo: k, words: MAC_COMBOS[k].words, risk: 'none', mac: MAC_COMBOS[k].mac };
   }

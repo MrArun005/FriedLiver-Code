@@ -608,7 +608,8 @@ const WIN_RUNNING = JSON.stringify([
   { id: 601, name: 'notepad', title: 'Untitled - Notepad' },
   { id: 602, name: 'msedge', title: 'Inbox' },
   { id: 603, name: 'FriedLiver', title: 'FriedLiver' },
-  { id: 604, name: 'WindowsTerminal', title: 'pwsh' },
+  // Odd: Windows numbers its processes in fours, so the test run itself can be 604, and its own window is refused.
+  { id: 605, name: 'WindowsTerminal', title: 'pwsh' },
 ]);
 
 /**
@@ -789,6 +790,20 @@ describe('SystemControl: inside an app, on Windows', () => {
       expect(ui().filter((c) => c.script === PS.uiKeys).at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
     }
     expect(await sys.prepare({ tool: 'system_ui_keys', app: 'WindowsTerminal', keys: 'return' }), 'Return outside an editor').toMatchObject({ text: 'Press Enter', once: true });
+  });
+
+  it('"browser" is the one that is open, whatever is in front; with none open it says so', async () => {
+    expect(await winControl().sys.prepare({ tool: 'system_ui_keys', app: 'browser', keys: 'ctrl+t' })).toMatchObject({ target: 'app:msedge' });
+    await expect(winControl(undefined, { running: JSON.stringify([{ id: 601, name: 'notepad', title: 'x' }]) }).sys.prepare({ tool: 'system_ui_keys', app: 'browser', keys: 'ctrl+t' })).rejects.toThrow(/browser/);
+  });
+
+  it('brightness keys several times in one call, on a Mac; play/pause only once', async () => {
+    const { sys, runs } = control(() => ({ ok: true }));
+    expect(parseCall('system_ui_keys', { app: 'Notes', keys: 'brightness_down*3' })).toMatchObject({ keys: 'brightness_down*3' });
+    for (const keys of ['play_pause*2', 'lock_screen*2', 'brightness_down*99']) expect(parseCall('system_ui_keys', { app: 'Notes', keys }), keys).toBeNull();
+    const p = await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'brightness_down*3' });
+    await p.run(signal);
+    expect(runs.filter((r) => r.args[0] === 'hotkey').map((r) => r.args[1])).toEqual(['brightness_down', 'brightness_down', 'brightness_down']);
   });
 
   it('builds SendKeys text only from the table: every key, escaped, and nothing else', () => {

@@ -547,7 +547,7 @@ export function keysRefusal(text: string): string {
   const key = keyNamed(parts.at(-1) ?? '');
   const held = parts.slice(0, -1).some((m) => m !== 'shift');
   if (key.length === 1 && !held) return 'a letter or digit on its own is typed with system_ui_type, not pressed';
-  if (!KEY_NAMES.has(key)) return `"${key.slice(0, 20)}" is not a key it knows (return, tab, escape, delete, up, down, home, end, pageup, pagedown, f1 to f12, a letter with ctrl, alt or cmd)`;
+  if (!KEY_NAMES.has(key)) return `"${key.slice(0, 20)}" is not a key it knows (return, tab, escape, delete, up, down, home, end, pageup, pagedown, f1 to f12, a letter with ctrl, alt or cmd; on a Mac also play_pause, next_track, previous_track, brightness_up and brightness_down)`;
   return 'it closes, quits or switches windows, which this tool never does: to close a document or a dialog, press its button or its menu item with system_ui_act';
 }
 

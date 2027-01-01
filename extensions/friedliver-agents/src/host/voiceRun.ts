@@ -2,11 +2,13 @@
 // pause the Companion cut: VoiceSession) starts an agent's work in a chat of its own, later words go into that running
 // request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
+import { existsSync } from 'node:fs';
+import os from 'node:os';
 import type { SystemCall } from '../bridge/protocol';
 import { matchQuick, quickRun, type QuickTask } from './quickTask';
 import { withDone } from './watchRun';
 import { JOBS_MAX, jobKey, matchJob, takeOver, type JobCommand, type JobStep, type SavedJob } from '../shared/savedJobs';
-import { instantCall, instantSaid, matchInstant, matchModeChange, modeWithin, refused, type Instant, type ModeChange } from '../shared/instant';
+import { aloud, instantCall, instantNeeds, instantSaid, matchInstant, matchModeChange, modeWithin, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { matchOwn, type Own, type OwnDone } from '../shared/own';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, leftUndone, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
@@ -557,9 +559,11 @@ export class VoiceRun {
         this.deps.reply({ type: 'done' });
         return;
       }
+      const missing = instantNeeds(plan.did).find((p) => !existsSync(p.replace(/^~/, os.homedir())));
+      if (missing) throw new Error(`There is no folder at ${missing}.`);
       const done = await core.bridgeCall!(id, plan.call, stop.signal, text);
       this.lastInstant = plan.did;
-      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(plan.did, done) ?? done.slice(0, 300) });
+      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(plan.did, done) ?? aloud(done) });
       this.over(began);
     } catch (err) {
       // Stopped: not the agent's to do instead.
@@ -577,7 +581,7 @@ export class VoiceRun {
         try {
           const done = await core.bridgeCall!(id, { tool: 'system_open', url: page }, stop.signal, text);
           this.lastInstant = { kind: 'site', url: page };
-          this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+          this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(this.lastInstant, done) ?? aloud(done) });
           this.over(began);
           return;
         } catch {
@@ -591,7 +595,7 @@ export class VoiceRun {
         try {
           const done = await core.bridgeCall!(id, { tool: 'system_open', app: meant }, stop.signal, text);
           this.lastInstant = { kind: 'open', app: meant };
-          this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+          this.deps.reply({ type: 'said', agent: 'FriedLiver', text: instantSaid(this.lastInstant, done) ?? aloud(done) });
           this.over(began);
           return;
         } catch {

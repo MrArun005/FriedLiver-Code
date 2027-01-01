@@ -55,6 +55,9 @@ describe('what costs nothing has no card on Full auto, and what pays keeps it', 
     const reminders = 'Write a payment reminder for each person into emails.txt. Do not send anything';
     expect(await book(reminders, 'Book a table for 5 on 5 March at 7 pm, name Ann')).toMatch(/^done/);
     for (const said of [[reminders, 'Fill in the table form for 5 people'], [reminders, 'Book a table for 5, but do not send it yet'], [reminders, 'Book a table for 5 and ask me before you submit'], ['Book a table for 5', "Don't book it yet"]]) expect(await book(...said), said.at(-1)).toMatch(/nothing was sent/);
+    // A correction changes what is asked and takes nothing back; "don't", "cancel" and "wait" are no mere correction.
+    expect(await book(reminders, 'Book a table for 2 on 5 March at 7 pm, name Ann', 'Actually make it 5 guests, not 2')).toMatch(/^done/);
+    for (const last of ["Actually don't", 'No, wait', 'Actually, ask me before you submit']) expect(await book(reminders, 'Book a table for 5', last), last).toMatch(/nothing was sent/);
     for (const t of ['Book a table for 5', 'Open the page and reserve a table', 'Maya, book the slot']) expect(ordersBooking(t), t).toBe(true);
     for (const t of ['Read my book', "Don't book it", 'Fill in the booking form', 'Open the book and read it']) expect(ordersBooking(t), t).toBe(false);
   });

@@ -38,8 +38,12 @@ export type Instant =
   | { kind: 'media'; key: MediaKey }
   /** The Mac's own look and Wi-Fi. */
   | { kind: 'setting'; name: 'dark_mode' | 'wifi'; on: boolean }
-  /** A new folder in one of the person's own folders. */
+  /** A new folder in one of the person's own folders, or in a folder there. */
   | { kind: 'folder'; path: string }
+  /** One file, named whole, given a new name or put in a folder; `to` is the new name or that folder. */
+  | { kind: 'file'; do: 'rename' | 'move'; path: string; to: string }
+  /** A picture of the whole screen, kept in a folder. */
+  | { kind: 'shot'; to: string }
   /** In a browser only: the same keys do other things elsewhere (F5 writes the time in Notepad and starts a debugger). */
   | { kind: 'browse'; go: 'back' | 'forward' | 'refresh' | 'new_tab' | 'reopen_tab'; app?: string }
   /** A few keys that mean the same in nearly every app; never in a terminal, where Ctrl+C stops what runs. */
@@ -229,6 +233,51 @@ function matchEdit(said: string): Instant | null {
   return m ? { kind: 'ends', to: m[1].endsWith('top') ? 'top' : 'bottom' } : null;
 }
 
+/** "My desktop", "the Bench folder on my desktop", "Trips in the Work folder in Documents": that folder, or undefined where it is not said whole. */
+const HOMES = '(?:the |my )?(desktop|documents|downloads|pictures|movies|music)(?: folder)?';
+function placeSaid(raw: string): string | undefined {
+  const m = new RegExp(`^(.*?)${HOMES}$`, 'i').exec(raw.trim().replace(/[.!]$/, ''));
+  if (!m) return undefined;
+  const inside: string[] = [];
+  for (let rest = m[1].trim(); rest; ) {
+    const f = /^(?:the |my )?["“'‘]?([^"”'’“‘/\\:*?<>|]{1,60}?)["”'’]? folder (?:on|in|inside|inside of|of|from)(?: (.+))?$/i.exec(rest);
+    if (!f || / folder\b/i.test(f[1]) || /^(?:a|an|new|same|other|last|this|that|it)\b/i.test(f[1])) return undefined;
+    inside.unshift(f[1]);
+    rest = (f[2] ?? '').trim();
+  }
+  return ['~', m[2][0].toUpperCase() + m[2].slice(1).toLowerCase(), ...inside].join('/');
+}
+/** A file's whole name, with its ending: "budget.csv", "my notes.txt". */
+const FILE = '["“\'‘]?([^"”\'’“‘/\\\\:*?<>|]{1,80}\\.[a-z0-9]{1,8})["”\'’]?';
+
+/**
+ * "Rename a.txt to b.txt in the Bench folder on my desktop", "move a.txt into the Target folder in the Bench folder on my
+ * desktop" (from that Bench folder, unless another is said), "take a screenshot and save it in …", on the words as said.
+ * Where the place, the file or its ending is left out, or more is asked, it is the agent's.
+ */
+function matchFile(raw: string): Instant | null {
+  const text = raw.trim().replace(LEAD, '').replace(TAIL, '');
+  const shot = /^(?:take|grab|make) (?:a )?screen ?shot(?: of (?:the |my )?(?:whole |full |entire )?screen)?,? (?:and )?(?:(?:save|put|store|keep) it )?(?:in|on|to|into) (.+?)(?: (?:as|called|named) ["“]?([^"”/\\:*?<>|]{1,60}?)(?:\.png)?["”]?)?$/i.exec(text);
+  const kept = shot && placeSaid(shot[1]);
+  // Another ending ("as shot.jpg") is another kind of picture: the agent's.
+  if (kept && !/\.[a-z0-9]{2,5}$/i.test(shot[2] ?? '')) return { kind: 'shot', to: shot[2] ? `${kept}/${shot[2]}.png` : kept };
+  const name = new RegExp(`^rename (?:the )?(?:file )?${FILE} (?:to|as) ${FILE} (?:on|in|inside) (.+)$`, 'i').exec(text);
+  if (name) {
+    const at = placeSaid(name[3]);
+    return at ? { kind: 'file', do: 'rename', path: `${at}/${name[1]}`, to: name[2] } : null;
+  }
+  const first = new RegExp(`^rename (?:the )?(?:file )?${FILE} (?:on|in|inside) (.+?) (?:to|as) ${FILE}$`, 'i').exec(text);
+  if (first) {
+    const at = placeSaid(first[2]);
+    return at ? { kind: 'file', do: 'rename', path: `${at}/${first[1]}`, to: first[3] } : null;
+  }
+  const moved = new RegExp(`^(?:move|drag|put) (?:the )?(?:file )?${FILE}(?: from (.+?))? (?:to|into|in|inside) (.+)$`, 'i').exec(text);
+  if (!moved) return null;
+  const to = placeSaid(moved[3]);
+  const from = moved[2] ? placeSaid(moved[2]) : to?.split('/').slice(0, -1).join('/');
+  return to && from && from !== '~' ? { kind: 'file', do: 'move', path: `${from}/${moved[1]}`, to } : null;
+}
+
 const named = (app: string): string => app.trim().replace(/\b\p{L}/gu, (c) => c.toUpperCase());
 /** A few words that can be an app's name, as one; undefined for a thing ("the report", "all windows", "every tab"). */
 function anApp(text: string): string | undefined {
@@ -241,17 +290,20 @@ function anApp(text: string): string | undefined {
 const MEDIA: readonly [RegExp, MediaKey][] = [
   [/^lock (?:(?:the|my|this) )?(?:screen|mac|computer|laptop)$/, 'lock_screen'],
   [/^(?:put (?:the|my|this) (?:mac|computer|laptop) to sleep|sleep (?:the|my|this) (?:mac|computer|laptop))$/, 'sleep_computer'],
-  [/^(?:pause|resume|unpause)(?: (?:the |this |my )?(?:video|song|music|track|movie|film|playback|podcast|it))?(?: in [\p{L} ]{2,20})?$|^play pause$/u, 'play_pause'],
+  [/^(?:pause|resume|unpause)(?: (?:the |this |my )?(?:video|song|music|track|movie|film|playback|podcast|it))?(?: (?:(?:that is|that's|which is) )?playing)?(?: (?:in|on) [\p{L} ]{2,20})?$|^play pause$/u, 'play_pause'],
   [/^(?:play |skip to )?(?:the )?next (?:song|track)$|^skip (?:this |the )?(?:song|track)$/, 'next_track'],
   [/^(?:play |go back to )?(?:the )?(?:previous|last) (?:song|track)$/, 'previous_track'],
-  [/^(?:turn|put) (?:the |my )?(?:screen )?brightness up$|^turn up (?:the |my )?(?:screen )?brightness$|^(?:increase|raise) (?:the |my )?(?:screen )?brightness$|^(?:make (?:the |my )?screen )?brighter$/, 'brightness_up'],
-  [/^(?:turn|put) (?:the |my )?(?:screen )?brightness down$|^turn down (?:the |my )?(?:screen )?brightness$|^(?:decrease|lower|reduce|dim) (?:the |my )?(?:screen )?(?:brightness|screen)$|^(?:make (?:the |my )?screen )?(?:dimmer|darker)$/, 'brightness_down'],
+  [/^(?:turn|put) (?:the |my )?(?:screen )?brightness up(?: a (?:little|bit))?$|^turn up (?:the |my )?(?:screen )?brightness(?: a (?:little|bit))?$|^(?:increase|raise) (?:the |my )?(?:screen )?brightness$|^(?:make (?:the |my )?screen )?brighter$/, 'brightness_up'],
+  [/^(?:turn|put) (?:the |my )?(?:screen )?brightness down(?: a (?:little|bit))?$|^turn down (?:the |my )?(?:screen )?brightness(?: a (?:little|bit))?$|^(?:decrease|lower|reduce|dim) (?:the |my )?(?:screen )?(?:brightness|screen)$|^(?:make (?:the |my )?screen )?(?:dimmer|darker)$/, 'brightness_down'],
 ];
 
 /** "Create a folder called Trips on my desktop", on the words as said: the name keeps its case. Only where the place is said. */
 function matchFolder(raw: string): Instant | null {
-  const m = /^(?:create|make|add) (?:a |an )?(?:new |empty )*folder (?:called |named )?["“'‘]?([^"”'’/\\:*?<>|]{1,60}?)["”'’]? (?:on|in|inside) (?:the |my )?(desktop|documents|downloads|pictures|movies|music)(?: folder)?[.!]?$/i.exec(raw.trim().replace(LEAD, '').replace(TAIL, ''));
-  return m && !/^(?:for|with|and|in|on)\b/i.test(m[1]) && !/[. ]$/.test(m[1]) ? { kind: 'folder', path: `~/${m[2][0].toUpperCase()}${m[2].slice(1).toLowerCase()}/${m[1]}` } : null;
+  const m = /^(?:create|make|add) (?:a |an )?(?:new |empty )*folder (?:called |named )?(?:["“'‘]([^"”/\\:*?<>|]{1,60})["”'’]|([^"”/\\:*?<>|]{1,60}?)) (?:on|in|inside) (.+)$/i.exec(raw.trim().replace(LEAD, '').replace(TAIL, ''));
+  // "Fresh in the Bench folder on my Desktop" is Fresh, in Bench. A name with an "in" of its own, not in quotes, is the agent's.
+  const at = m && placeSaid(m[3]);
+  const name = m?.[1] ?? m?.[2] ?? '';
+  return at && !/^(?:for|with|and|in|on)\b/i.test(name) && !/[. ]$/.test(name) ? { kind: 'folder', path: `${at}/${name}` } : null;
 }
 
 /** "Switch to Chrome": an app's name, never a mode, a tab, a theme or an account. */
@@ -285,7 +337,7 @@ export function matchInstant(spoken: string): Instant | null {
   // On the words as said: what is typed keeps its case and punctuation, and a web address its dots.
   const typed = matchType(text);
   if (typed !== undefined) return { kind: 'type', text: typed };
-  const made = matchFolder(text);
+  const made = matchFolder(text) ?? matchFile(text);
   if (made) return made;
   const url = matchSite(text);
   if (url) return { kind: 'site', url };
@@ -336,6 +388,16 @@ export function matchInstant(spoken: string): Instant | null {
   return null;
 }
 
+/** The browser the person uses, where they named none. */
+export const THEIR_BROWSER = 'browser';
+
+/** Folders, as the person said them, that must be there already: one heard wrong is never made, the agent looks instead. */
+export function instantNeeds(did: Instant): string[] {
+  const up = (p: string) => p.split('/').slice(0, -1).join('/');
+  const all = did.kind === 'folder' ? [up(did.path)] : did.kind === 'file' ? [up(did.path), ...(did.do === 'move' ? [did.to] : [])] : did.kind === 'shot' ? [/\.png$/.test(did.to) ? up(did.to) : did.to] : [];
+  return all.filter((p) => p.split('/').length > 2);
+}
+
 /** What a browser takes for each: [Windows and Linux, Mac]. */
 const BROWSE_KEYS = { back: ['alt+left', 'cmd+['], forward: ['alt+right', 'cmd+]'], refresh: ['f5', 'cmd+r'], new_tab: ['ctrl+t', 'cmd+t'], reopen_tab: ['ctrl+shift+t', 'cmd+shift+t'] } as const;
 
@@ -348,6 +410,8 @@ const runsCommands = (app: string): boolean => isDangerousApp(app) || TERMINALS.
 const HAS_TERMINAL = /^(?:code(?: - insiders)?|visual studio code|vscodium|codium|cursor|windsurf|antigravity|friedliver|zed|idea(?:64)?|pycharm(?:64)?|webstorm(?:64)?)(?:\.exe)?$/i;
 const ENDS_KEYS = { top: ['ctrl+home', 'cmd+up'], bottom: ['ctrl+end', 'cmd+down'] } as const;
 
+const hostOf = (url: string): string => url.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/.*$/, '');
+
 /** What the helper says of a window once it is where it was asked to be (system.ts windowWords), and how that is said aloud. */
 const PLACED: Readonly<Partial<Record<WindowAction, [RegExp, string]>>> = {
   minimize: [/window is minimized\./, 'Minimized.'],
@@ -358,9 +422,16 @@ const PLACED: Readonly<Partial<Record<WindowAction, [RegExp, string]>>> = {
   quit: [/ has quit\.$/, 'It has quit.'],
 };
 
+/** A tool's answer as it may be said aloud: its first line, without what is meant for an agent (tools, ids, a window's title). */
+export function aloud(result: string): string {
+  const line = result.replace(/\((?=[^()]*\p{L})(?:[^()]|\([^()]*\))*\)/gu, '').split('\n').find((l) => l.trim()) ?? '';
+  const kept = line.split(/(?<=[.!?])\s+/).filter((s) => !/\b(?:system|browser)_\w+|\bnext step\b|^(?:read|take|look|wait|check)\b/i.test(s)).join(' ');
+  return kept.replace(/\s+([.,:;])/g, '$1').replace(/\s{2,}/g, ' ').trim().slice(0, 200) || 'Done.';
+}
+
 /**
- * What Maya says after a volume or window command: short, and only what the result shows. Undefined for the others,
- * whose result is only that the keys were sent.
+ * What Maya says after an instant command: short, and only what the result shows. Undefined for those whose result is
+ * only that the keys were sent.
  */
 export function instantSaid(did: Instant, result: string): string | undefined {
   if (did.kind === 'volume') {
@@ -370,6 +441,11 @@ export function instantSaid(did: Instant, result: string): string | undefined {
   if (did.kind === 'mac') return did.keys === 'cmd+shift+3' ? 'I pressed the screenshot keys: it goes to your Desktop.' : did.pane ? `Here are the ${did.pane}.` : did.folder ? `Here is ${did.folder.slice(2)}.` : 'Done.';
   if (did.kind === 'setting') return /^Done: /.test(result) ? (did.name === 'wifi' ? `Wi-Fi is ${did.on ? 'on' : 'off'}.` : `Your Mac is in ${did.on ? 'dark' : 'light'} mode.`) : undefined;
   if (did.kind === 'media') return /^Pressed /.test(result) ? (did.key === 'lock_screen' ? 'I pressed lock.' : did.key === 'sleep_computer' ? 'I asked your Mac to sleep.' : did.key === 'play_pause' ? 'I pressed play/pause.' : did.key.startsWith('brightness') ? 'I pressed the brightness key.' : 'I skipped it.') : undefined;
+  if (did.kind === 'open' && /^Opened /.test(result)) return /: its window is up/.test(result) ? `${did.app} is open.` : `I opened ${did.app}.`;
+  if (did.kind === 'open' && / is still starting: /.test(result)) return `${did.app} is still starting.`;
+  if (did.kind === 'site' && /^Opened /.test(result)) return /still (?:starting|loading)/.test(result) ? `I opened ${hostOf(did.url)}. It is still loading.` : `Opened ${hostOf(did.url)}.`;
+  if (did.kind === 'file' && (did.do === 'rename' ? /^Renamed to / : /^Moved to /).test(result)) return did.do === 'rename' ? `Renamed it to ${did.to}.` : `Moved ${did.path.split('/').pop()} to ${did.to.split('/').pop()}.`;
+  if (did.kind === 'shot' && /^Saved the screenshot as /.test(result)) return `Saved the screenshot in ${did.to.split('/').at(/\.png$/.test(did.to) ? -2 : -1)}.`;
   if (did.kind === 'folder') return /^Created /.test(result) ? `Made the folder ${did.path.split('/').pop()}.` : undefined;
   if (did.kind !== 'window') return undefined;
   const placed = PLACED[did.action];
@@ -403,11 +479,15 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   // To the system, whatever is in front; an app is only named because the call has one.
   if (cmd.kind === 'media') return mac ? { call: { tool: 'system_ui_keys', app: 'Finder', keys: cmd.key }, did: cmd } : undefined;
   if (cmd.kind === 'folder') return { call: { tool: 'system_files', action: 'create_folder', paths: [cmd.path] }, did: cmd };
+  if (cmd.kind === 'file') return { call: { tool: 'system_files', action: cmd.do, paths: [cmd.path], to: cmd.to }, did: cmd };
+  if (cmd.kind === 'shot') return { call: { tool: 'system_screen', to: cmd.to }, did: cmd };
   if (cmd.kind === 'setting') return mac ? { call: { tool: 'system_setting', name: cmd.name, on: cmd.on }, did: cmd } : undefined;
   if (cmd.kind === 'window' && cmd.action === 'quit' && !mac) return undefined;
   if (cmd.kind === 'window' && cmd.app) return { call: { tool: 'system_window', app: cmd.app, action: cmd.action }, did: cmd };
   if (cmd.kind === 'browse' && cmd.app) return isBrowserApp(cmd.app) ? { call: { tool: 'system_ui_keys', app: cmd.app, keys: BROWSE_KEYS[cmd.go][mac ? 1 : 0] }, did: cmd } : undefined;
   if (cmd.kind === 'focus') return { call: { tool: 'system_focus', app: cmd.app }, did: cmd };
+  // "Open a new tab" with something else in front: in the browser they use, where one is open (system.ts findUiApp).
+  if (cmd.kind === 'browse' && cmd.go === 'new_tab' && !(front && isBrowserApp(front))) return { call: { tool: 'system_ui_keys', app: THEIR_BROWSER, keys: BROWSE_KEYS.new_tab[mac ? 1 : 0] }, did: cmd };
   // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).
   if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };
   if (!front) return undefined;

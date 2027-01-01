@@ -26,7 +26,7 @@ const GOES_OUT = new RegExp(`\\b(?:${NOT}|nothing|none of (?:it|this)|rather (?:
 /** All but the sending. */
 const ALL_BUT = /\b(?:except(?: for)?|apart from|all but|short of|other than|everything but|up to(?: the point of)?|minus|excluding|bar) (?:the |actually |the actual )?(?:send|sending|submit|submitting|post|posting|publish|publishing|last (?:step|click|button)|final (?:step|click|button)|button)|\b(?:leave|keep) (?:the |that |your hands off the )?(?:send(?:ing)?(?: button)?|button|last (?:step|click)|submit(?:ting)?(?: button)?)\b.{0,20}\b(?:alone|to me|for me|unpressed|untouched|out)\b|\bstop (?:there|here|right there|short|at (?:that|the))\b|\bhands off\b|\b(?:hold|holding|park|freeze|delay|postpone|sit on) (?:the |this |that |my |your |it\b|onto|on to)|\b(?:hang on|hang fire|hold (?:your )?fire|not so fast|easy)\b|\bcompose (?:it |this )?only\b|\b(?:for|as) (?:a |my )?(?:preview|review|approval|sign-?off|proofreading)\b/i;
 /** The person's own part in it comes first, or last: their look, their word, their hand. */
-const MY_PART = /\b(?:my|mine)\b.{0,24}\b(?:ok(?:ay)?|approval|go-?ahead|say-?so|permission|consent|sign-?off|blessing|word|review|call|decision|turn|job|part|final look|check)\b|\bi[’']?(?: |d |ll |m |ve )(?:\w+ ){0,4}?(?:last|final|first) (?:word|say|look|check|read)\b|\bi[’']?(?:ll|d| will| would| want to| need to| prefer to| can| shall|m going to)?\b(?: \w+){0,3} (?:take (?:it|over|care of)|handle|finish|press|click|hit|push|personally|myself|on my own|by hand)\b|\bi[’']d rather\b|\b(?:chance|time|moment|opportunity) (?:for me )?to (?:look|read|check|see|review|think|edit|change)\b|\b(?:after|once|when|until|till|unless|as soon as|the moment) (?:i|you[’']?(?:ve|re)? (?:have |are )?(?:ask|show|check|hear|told|clear))\b/i;
+const MY_PART = /\b(?:my|mine)\b[^,]{0,24}\b(?:ok(?:ay)?|approval|go-?ahead|say-?so|permission|consent|sign-?off|blessing|word|review|call(?! (?:it|this|that|them|the|him|her|me|a|an)\b)|decision|turn|job|part|final look|check)\b|\bi[’']?(?: |d |ll |m |ve )(?:\w+ ){0,4}?(?:last|final|first) (?:word|say|look|check|read)\b|\bi[’']?(?:ll|d| will| would| want to| need to| prefer to| can| shall|m going to)?\b(?: \w+){0,3} (?:take (?:it|over|care of)|handle|finish|press|click|hit|push|personally|myself|on my own|by hand)\b|\bi[’']d rather\b|\b(?:chance|time|moment|opportunity) (?:for me )?to (?:look|read|check|see|review|think|edit|change)\b|\b(?:after|once|when|until|till|unless|as soon as|the moment) (?:i|you[’']?(?:ve|re)? (?:have |are )?(?:ask|show|check|hear|told|clear))\b/i;
 const FIRST = [
   /\b(?:ask|check with|consult|warn|alert|ping|tell|show|confirm(?: it)? with|run (?:it|this|that) (?:by|past)|clear (?:it|this) with|get back to|come back to|wait for) (?:me|us)\b.{0,60}\b(?:before|first|prior|until)\b/i,
   /\b(?:before|until)\b.{0,50}\b(?:ask|check with|show|tell|confirm with) me\b/i,
@@ -122,6 +122,13 @@ export function holds(said: readonly string[]): Hold[] {
     if (!onlyLooks(text)) now.push(...found.filter((f): f is Hold => 'what' in f));
   }
   return now;
+}
+
+/** "Actually make it 5 guests, not 2", "sorry, I meant Friday": a change to what was asked before, which still stands. */
+const CORRECTS = /^\W*(?:(?:actually|no|sorry|oops|i mean(?:t)?|rather)\b[\s,.]*(?!(?:please )?(?:send|book|open|write|find|post)\b)|(?:make|change) (?:it|that)\b|not\b)/i;
+/** The newest request, past the corrections made to it; undefined where there is none. One that holds or ends something is no mere correction. */
+export function withoutCorrections(said: readonly string[]): string | undefined {
+  return said.findLast((t) => !(CORRECTS.test(t) && t.trim().split(/\s+/).length <= 14 && !/\b(?:cancel|stop|forget|never ?mind|don[’']?t|do not)\b/i.test(t) && !holds([t]).length));
 }
 
 /** Whether a step may not go out: what it is, and all that is known of where it goes ("To: sam@example.com"). */

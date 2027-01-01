@@ -983,7 +983,9 @@ it on a Mac):
 | "play Dangal on JioHotstar" (a film or show by its exact name) | its search page, the result with exactly that name, its play button: see below |
 | "volume 30", "volume up" / "turn it down", "mute" / "unmute" | `system_volume` (a step is 10) |
 | "minimize" / "maximize this window", "make this window full screen", "move this window to the left" / "right" | `system_window` on the front window of the app in front |
-| "go back", "go forward", "refresh", "new tab", "reopen the closed tab" (in a browser only; elsewhere the agent gets it) | `system_ui_keys` Alt+← / Alt+→ / F5 / Ctrl+T / Ctrl+Shift+T (Cmd+[ / Cmd+] / Cmd+R / Cmd+T / Cmd+Shift+T on a Mac) |
+| "create a folder called Fresh in the Bench folder on my desktop", "rename a.txt to b.txt in …", "move a.txt into the Target folder in …" (the file by its whole name, in folders that are there already) | `system_files` |
+| "take a screenshot and save it in the Bench folder on my desktop as shot.png" | `system_screen` with `to` |
+| "go back", "go forward", "refresh", "new tab", "reopen the closed tab" (in a browser only; elsewhere the agent gets it, but "new tab" goes to the browser that is open) | `system_ui_keys` Alt+← / Alt+→ / F5 / Ctrl+T / Ctrl+Shift+T (Cmd+[ / Cmd+] / Cmd+R / Cmd+T / Cmd+Shift+T on a Mac) |
 | "again", "do that again" | the last instant command |
 | "a little more", "more" | the last scroll or zoom, again (a scroll a little: arrow keys) |
 | "click", "left click" (… "here") | `system_ui_point` `at: 'pointer'`, `click`, where your pointer is |

@@ -23,7 +23,7 @@ import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTE
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
 import { askedFor, asksOnFullAuto, saidNotToDelete, FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
-import { heldBack, holds as holdsNow, type Going } from '../shared/sendHold';
+import { heldBack, holds as holdsNow, withoutCorrections, type Going } from '../shared/sendHold';
 import { wentHow } from '../shared/savedJobs';
 import type { Journal, MayHave } from './journal';
 import { endedStep, LOOKS } from './stepLog';
@@ -1050,7 +1050,7 @@ export class BridgeRequests {
       const settings = this.host.system?.settings();
       const chatKey = caller?.id ?? id;
       const look = settings?.enabled ? await this.lookAfter(message, id, settings, caller, call, signal) : '';
-      if (settings?.enabled && this.notesDue(chatKey, call, settings, caller)) {
+      if (settings?.enabled && !this.heard.has(call) && this.notesDue(chatKey, call, settings, caller)) {
         const notes = this.ownNotes(settings, caller).join('\n\n');
         this.notesStand(chatKey, notes);
         throw new Error(`${message}\n\n(FriedLiver's notes, from the user's settings:)\n\n${notes}${look}`, { cause: err });
@@ -1151,7 +1151,8 @@ export class BridgeRequests {
     // Said not to be sent: on Full auto no card would ask, so it is not done.
     if (kind !== undefined && prepared.risk === 'send' && isBooking(prepared.asks?.name || prepared.on?.name || '') && saidNotToBook(this.allWords(caller))) throw new Error(ONLY_PREPARE);
     // "Do not send anything", said of an earlier job, is no word on the table they ask to have booked now (the 100 jobs, 2027-01-01).
-    const orderedNow = isBooking(prepared.asks?.name || prepared.on?.name || '') && ordersBooking(latest) && !holdsNow([latest]).length;
+    const asked = withoutCorrections(this.allWords(caller)) ?? latest;
+    const orderedNow = isBooking(prepared.asks?.name || prepared.on?.name || '') && ordersBooking(asked) && !holdsNow([asked]).length;
     if (kind !== undefined && !orderedNow && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
     // It may have been done already, just before FriedLiver crashed: the person decides on its card; on Full auto, where only
     // a payment has one, it is not done this once and the agent looks first.
@@ -1399,7 +1400,9 @@ export class BridgeRequests {
       if (!this.host.holding?.() && looked === this.host.holds?.()) break;
     }
     // An app being opened is read as its own reads would be: in the person's mode for apps.
-    const covered = !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
+    // A spoken command with no agent behind it: nobody is there to read the window or the notes.
+    const spoken = this.heard.has(call);
+    const covered = !spoken && !!now.thenRead && this.readCovered(id, settings, call.tool === 'system_open' ? this.appMode(settings, caller) : mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
     now.follows?.(prepared);
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
@@ -1471,7 +1474,7 @@ export class BridgeRequests {
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
     const progress = call.tool === 'system_ui_read' && caller ? progressNote(this.chat(caller.id)?.progress) : '';
     const shows = call.tool === 'system_ui_read' || (call.tool === 'system_open' && covered);
-    if (!shows && !this.notesDue(meterKey, call, settings, caller)) return { text, summary: now.summary };
+    if (spoken || (!shows && !this.notesDue(meterKey, call, settings, caller))) return { text, summary: now.summary };
     const notes = [...this.ownNotes(settings, caller), progress].filter(Boolean);
     // The recorded progress is the agent's own words, not the person's settings: said apart, so neither is taken for the other.
     const whose = progress ? (notes.length > 1 ? "from the user's settings, and the progress you recorded yourself" : 'the progress you recorded yourself') : "from the user's settings";

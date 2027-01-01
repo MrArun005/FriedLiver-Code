@@ -551,8 +551,10 @@ export class ScreenControl {
         let front = '';
         await this.d.guarded(signal, async (s) => {
           if (keys.mac) {
-            const v = await this.answer<{ ok?: boolean }>(this.exec(['hotkey', keys.mac]), s);
-            if (v.error) throw new Error(`The key could not be pressed: ${plain(v.error, 100)}`);
+            for (let n = 0; n < (keys.times ?? 1); n++) {
+              const v = await this.answer<{ ok?: boolean }>(this.exec(['hotkey', keys.mac]), s);
+              if (v.error) throw new Error(`The key could not be pressed: ${plain(v.error, 100)}`);
+            }
           } else if (keys.win) {
             const r = await this.d.run(this.d.ps(PS_SCREEN.winCombo, keys.win), s);
             if (r.code !== 0 || !/ok/.test(r.stdout)) throw new Error(`The key could not be pressed${r.stderr.trim() ? `: ${plain(r.stderr, 200)}` : '.'}`);

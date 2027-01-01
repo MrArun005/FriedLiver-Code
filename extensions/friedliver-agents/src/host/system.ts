@@ -41,7 +41,7 @@ import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, 
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { stepKinds } from '../shared/secondCheck';
-import { saysExactly } from '../shared/instant';
+import { saysExactly, THEIR_BROWSER } from '../shared/instant';
 import { answersDeletion, asksOnFullAuto, FULL_AUTO_WORDS, fullAutoKind, isCodeField, meansByWindow, saysNothing, PIN_REFUSED, secretField, urlKind, type FullAutoKind, type Seen as SeenControl, unpaid, type FullAutoStep } from '../shared/fullAuto';
 import { editsDocuments } from '../shared/deletes';
 import { commandKind } from './commandKind';
@@ -7160,6 +7160,15 @@ JSON.stringify({ gone: !!gone() })`;
     if (started) for (const n of [name, app.name]) this.identities.set(n.trim().toLowerCase(), { app, started, at: Date.now() });
   }
 
+  /** The browser a page opens in, where it runs; else the first that has a window. */
+  private async openBrowser(): Promise<RunningApp | undefined> {
+    const signal = AbortSignal.timeout(5000);
+    const now = await this.running(signal).catch(() => undefined);
+    const mine = this.platform === 'mac' ? await this.macBrowser(signal).catch(() => undefined) : undefined;
+    const browsers = now?.apps.filter((a) => appRisk(a.name) === 'browser' && now.windows.some((w) => w.pid === a.pid)) ?? [];
+    return browsers.find((a) => a.name === mine) ?? now?.windows.map((w) => browsers.find((a) => a.pid === w.pid)).find(Boolean);
+  }
+
   private async findUiApp(name: string): Promise<RunningApp> {
     const same = this.identity(name);
     if (same) return same;
@@ -7169,7 +7178,7 @@ JSON.stringify({ gone: !!gone() })`;
       const m = matchApp(name, (await this.running(new AbortController().signal)).apps);
       return m.kind === 'one' ? m.app : undefined;
     };
-    const found = (await this.findApp(name)) ?? (await loose());
+    const found = (name.trim().toLowerCase() === THEIR_BROWSER ? await this.openBrowser() : undefined) ?? (await this.findApp(name)) ?? (await loose());
     const app = found && (await this.asWeb(found));
     if (!app) {
       // A file opened by its default app a moment ago, and Windows asking which app should open it instead.
