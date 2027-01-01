@@ -40,6 +40,8 @@ const sleep = (ms: number, signal: AbortSignal) =>
   });
 
 const PASSWORD = 'That is a password field. FriedLiver does not draw on those.';
+/** A chart, a picture or a canvas is one control, whatever it shows: marked by its id, all of it is. */
+const PICTURE = /^(?:image|picture|figure|canvas|graphic|graphics object|chart|group|pane|scroll area|layout area|web area|document|unknown)$/i;
 const SHAPE_WORDS = { circle: 'Circle', arrow: 'Arrow', highlight: 'Highlight', text: 'Note' } as const;
 
 export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext): Promise<Prepared> {
@@ -57,7 +59,7 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
   const app = await ctx.uiApp(call.app);
 
   /** One end on screen, and how the card names it. */
-  const resolve = async (end: AnnotateEnd, size?: { width: number; height: number }): Promise<{ anchor: NoteAnchor; words: string }> => {
+  const resolve = async (end: AnnotateEnd, size?: { width: number; height: number }): Promise<{ anchor: NoteAnchor; words: string; whole?: true }> => {
     if ('id' in end) {
       const c = await ctx.describe(app.pid, end.id);
       if (c.secure) throw new Error(PASSWORD);
@@ -65,7 +67,7 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
       if (!rect) throw new Error(`#${end.id} has no place on screen to draw at in ${app.name}. Read the window again.`);
       const role = clean(c.role ?? '', 40) || 'control';
       const name = clean(c.name ?? '', 60);
-      return { anchor: { rect }, words: name ? `${role} “${name}”` : `#${end.id}` };
+      return { anchor: { rect }, words: name ? `${role} “${name}”` : `#${end.id}`, ...(PICTURE.test(role) && rect[2] >= 240 && rect[3] >= 160 ? { whole: true as const } : {}) };
     }
     const under = await ctx.point(app.pid, end.x, end.y);
     if (under.secure) throw new Error(PASSWORD);
@@ -113,7 +115,7 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
         });
       } else r = await draw();
       if (r.drawn && taught) return taught;
-      if (r.drawn) return `Drawn: ${said} in ${app.name}. It stays for ${seconds} seconds, until the next action in an app, until you clear it (shape "clear"), or until the person clears it with the × on it.${look ? look.words : ''}`;
+      if (r.drawn) return `Drawn: ${said} in ${app.name}. It stays for ${seconds} seconds, until the next action in an app, until you clear it (shape "clear"), or until the person clears it with the × on it.${look ? look.words : ''}${from?.whole && call.shape !== 'text' ? ` This marks all of that ${Math.round((from.anchor as { rect: number[] }).rect[2])} × ${Math.round((from.anchor as { rect: number[] }).rect[3])} area. If one thing inside it was meant (a bar in a chart, a face in a picture), take system_screenshot_window and draw again with x, y, width and height around just that.` : ''}`;
       switch (r.why) {
         case 'off':
           return 'Nothing was drawn: the person turned the FriedLiver pointer off (friedliver.system.showPointer). Say it in words instead.';

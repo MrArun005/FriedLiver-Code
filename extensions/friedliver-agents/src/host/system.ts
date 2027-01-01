@@ -2249,26 +2249,30 @@ const PS_UI_POINTER_CS = String.raw`
     var s = (said ?? "").Trim();
     return s.Equals(want, StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + ", App", StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + " App,", StringComparison.OrdinalIgnoreCase);
   }
-  /// What the window in front shows, for the trace where Start was not understood.
-  static string StartShows() {
-    var b = new StringBuilder();
-    var h = GetForegroundWindow(); uint p; GetWindowThreadProcessId(h, out p);
-    b.Append(ProcessName((int)p)).Append(" ").Append(ClassOf(h)).Append(": ");
-    try { foreach (AutomationElement e in FromHandle(h).FindAll(TreeScope.Descendants, Condition.TrueCondition)) { if (b.Length > 1500) break; b.Append(e.Current.ControlType.ProgrammaticName.Replace("ControlType.", "")).Append("=").Append(e.Current.Name).Append(e.Current.IsOffscreen ? " (off)" : "").Append(" | "); } } catch (Exception) { }
-    try {
-      b.Append(" RAW ");
-      var q = new Queue<AutomationElement>(); q.Enqueue(FromHandle(h));
-      while (q.Count > 0 && b.Length < 3000) {
-        var e = q.Dequeue();
-        b.Append(e.Current.ControlType.ProgrammaticName.Replace("ControlType.", "")).Append("=").Append(e.Current.Name).Append("/").Append(e.Current.ClassName).Append("#").Append(e.Current.ProcessId).Append(" | ");
-        for (var k = TreeWalker.RawViewWalker.GetFirstChild(e); k != null; k = TreeWalker.RawViewWalker.GetNextSibling(k)) q.Enqueue(k);
-      }
-    } catch (Exception x) { b.Append(x.Message); }
-    return b.ToString();
+  /// Start's list read from the picture of it: on Windows 11 the list is a web page whose words no control tells. "lines" are
+  /// y, height and words by tabs, a line each. Yes when the first row under its heading is exactly that app's name.
+  public static bool Listed(string lines, int below, string want, out string top) {
+    top = "";
+    var rows = new List<KeyValuePair<int, string>>();
+    foreach (var line in (lines ?? "").Split('\n')) {
+      var c = line.Split('\t'); int y, h;
+      if (c.Length != 3 || !int.TryParse(c[0], out y) || !int.TryParse(c[1], out h) || y < below || c[2].Trim() == "") continue;
+      rows.Add(new KeyValuePair<int, string>(y + h / 2, c[2].Trim()));
+    }
+    rows.Sort((a, b) => a.Key.CompareTo(b.Key));
+    // Lines at one height are one row: the kinds on top ("All", "Apps"), the heading, the first app, and what it is.
+    var bands = new List<string>(); int last = -1000;
+    foreach (var row in rows) { if (row.Key - last > 9) bands.Add(row.Value); else bands[bands.Count - 1] += " " + row.Value; last = row.Key; }
+    if (bands.Count < 3) return false;
+    top = bands[2];
+    string what = bands.Count > 3 ? bands[3].ToLowerInvariant() : "";
+    if (what.Contains("folder") || what.Contains("document") || what.Contains("web") || what.Contains("file")) return false;
+    return Plain(top) == Plain(want);
   }
+  static string Plain(string s) { var b = new StringBuilder(); foreach (char c in s) if (char.IsLetterOrDigit(c) || c == '+' || c == '#') b.Append(char.ToLowerInvariant(c)); return b.ToString(); }
   /// Opens an app as a person does: the Windows key, its name, and Enter once Start lists it first by exactly its name; listed
   /// further down, it is clicked. In one request. "why" when it was not done, with search closed again.
-  public static string PtStart(string want) {
+  public static string PtStart(string want, Func<int, int, int, int, string> eyes) {
     try {
       Aware();
       if (string.IsNullOrEmpty(want)) return Answer("error", "nothing to type");
@@ -2288,8 +2292,8 @@ const PS_UI_POINTER_CS = String.raw`
         System.Threading.Thread.Sleep(25);
       }
       var rows = new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem));
-      AutomationElement hit = null; bool first = false; string top = ""; long typed = clock.ElapsedMilliseconds;
-      while (clock.ElapsedMilliseconds - typed < 4000) {
+      AutomationElement hit = null; bool first = false, read = false; string top = ""; long typed = clock.ElapsedMilliseconds;
+      while (clock.ElapsedMilliseconds - typed < 3000) {
         System.Threading.Thread.Sleep(80);
         if (!Searching()) return Answer("why", "Start closed before it listed anything");
         hit = null; top = "";
@@ -2306,17 +2310,28 @@ const PS_UI_POINTER_CS = String.raw`
         } catch (ElementNotAvailableException) { hit = null; }
         // First in the list now; further down only once the list has had time to put it first.
         if (hit != null && (first || clock.ElapsedMilliseconds - typed > 1200)) break;
+        if (hit != null || top != "" || clock.ElapsedMilliseconds - typed < 200) continue;
+        PtRect w; var front = GetForegroundWindow();
+        if (!GetWindowRect(front, out w)) continue;
+        int below = w.Top + 60;
+        try {
+          var box = FromHandle(front).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+          var at = box == null ? System.Windows.Rect.Empty : box.Current.BoundingRectangle;
+          if (!at.IsEmpty) below = (int)at.Bottom;
+        } catch (ElementNotAvailableException) { }
+        // The list is on the left; on the right is what can be done with the first one.
+        if (Listed(eyes(w.Left, below, (int)((w.Right - w.Left) * 0.42), w.Bottom - below), below, want, out top) && Searching()) { read = true; break; }
       }
-      if (hit == null) { string seen = StartShows(); CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\""), "seen", seen); }
+      if (hit == null && !read) { CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\"")); }
       long listed = clock.ElapsedMilliseconds;
-      if (first) TypeOne((char)10);
+      if (first || read) TypeOne((char)10);
       else {
         var f = FrameOf(hit);
         if (f == null || !GlideTo(f[0] + Math.Min(f[2] / 2, 120), f[1] + f[3] / 2) || !Searching() || !Press(MLeftDown, MLeftUp)) { CloseSearch(); return Answer("why", "its row in Start could not be clicked"); }
       }
       for (long at = clock.ElapsedMilliseconds; Searching() && clock.ElapsedMilliseconds - at < 2500; ) System.Threading.Thread.Sleep(30);
       if (Searching()) { CloseSearch(); return Answer("why", "Start stayed open after Enter"); }
-      return Answer("ok", true, "how", first ? "enter" : "click", "open", (int)open, "typed", (int)typed, "listed", (int)listed, "ms", (int)clock.ElapsedMilliseconds);
+      return Answer("ok", true, "how", first || read ? "enter" : "click", "read", read, "open", (int)open, "typed", (int)typed, "listed", (int)listed, "ms", (int)clock.ElapsedMilliseconds);
     } catch (Exception x) { try { CloseSearch(); } catch (Exception) { } return Failed(x); }
   }
 
@@ -2740,7 +2755,36 @@ const UI_CALLS = {
   /** Find the page's search box, click it, type, Enter: one request, so it takes a person's time and not ten round trips. */
   uiSearch: pinned(psHeld(String.raw`[FlUi]::PtSearch([string]$d.pids, [string]$d.site, [string]$d.text, [int]$d.wait)`)),
   /** An app from Start, as a person opens it. */
-  uiStart: String.raw`[FlUi]::PtStart([string]$d.name)`,
+  uiStart: String.raw`Add-Type -AssemblyName System.Drawing, System.Runtime.WindowsRuntime
+[void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+[void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language 'en-US')) }
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation?1' })[0]
+function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); [void]$task.Wait(5000); $task.Result }
+$eyes = [Func[int,int,int,int,string]] {
+  param($x, $y, $w, $h)
+  if ($null -eq $engine -or $w -lt 40 -or $h -lt 40) { return '' }
+  # Small words are read better at twice their size. The picture is gone again as soon as it is read.
+  $k = if ([Math]::Max($w, $h) * 2 -gt [Windows.Media.Ocr.OcrEngine]::MaxImageDimension) { 1 } else { 2 }
+  $file = Join-Path ([IO.Path]::GetTempPath()) ('fl-start-' + [Guid]::NewGuid().ToString('N') + '.png')
+  try {
+    $shot = New-Object Drawing.Bitmap $w, $h
+    $g = [Drawing.Graphics]::FromImage($shot); $g.CopyFromScreen($x, $y, 0, 0, $shot.Size); $g.Dispose()
+    $big = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
+    $g = [Drawing.Graphics]::FromImage($big); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($shot, 0, 0, $w * $k, $h * $k); $g.Dispose(); $shot.Dispose()
+    $big.Save($file, [Drawing.Imaging.ImageFormat]::Png); $big.Dispose()
+    $sf = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($file)) ([Windows.Storage.StorageFile])
+    $stream = Await ($sf.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $soft = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $result = Await ($engine.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
+    $stream.Dispose()
+    (@($result.Lines | ForEach-Object { $r = $_.Words[0].BoundingRect; ('{0}{3}{1}{3}{2}' -f [int]($y + $r.Y / $k), [int]($r.Height / $k), (([string]$_.Text) -replace '\s+', ' '), [char]9) }) -join [string][char]10)
+  } catch { '' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
+[FlUi]::PtStart([string]$d.name, $eyes)`,
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** After typing as keys that read back wrong: the field's value put right, while it still holds what was read. */
   uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
