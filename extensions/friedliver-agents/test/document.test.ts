@@ -176,6 +176,15 @@ describe.skipIf(!has)('LibreOffice itself', () => {
     expect(readFileSync(f, 'utf8')).toBe('a,b\n1,2\n');
     expect(readdirSync(dir).filter((n) => n !== 'x.csv')).toEqual([]);
   }, 90_000);
+  it('puts pictures in a report and on a slide, and they stay in the file it is saved as', async () => {
+    const shot = path.join(dir, 'shot.png');
+    writeFileSync(shot, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAYCAIAAAAH5iiXAAAAKElEQVR4nGNQSDgwIIhh1OJRi0ctHrV41OJRi0ctHrV41OJRi4ePxQCCE7A9LNAl6gAAAABJRU5ErkJggg==', 'base64'));
+    const t = path.join(dir, 'r.docx');
+    expect(await run({ path: t, steps: [{ do: 'write', text: '# Report\nFirst' }, { do: 'picture', file: shot, title: 'The page' }, { do: 'write', text: 'Second' }, { do: 'picture', file: shot }] })).toMatch(/Pictures: 2/);
+    const said = await run({ path: path.join(dir, 'p.pptx'), steps: [{ do: 'slides', slides: [{ title: 'One', lines: ['a'], picture: shot }, { title: 'Two', picture: shot }] }] });
+    expect(said).toMatch(/Slide 1 \(1 picture\): One \| a[^]*Slide 2 \(1 picture\): Two/);
+    await expect(plan({ path: t, steps: [{ do: 'picture', file: path.join(dir, 'none.png') }] })).rejects.toThrow(/no file/);
+  }, 90_000);
   it('takes LibreOffice with it when it is stopped', async () => {
     const stop = new AbortController();
     const p = await plan({ path: path.join(dir, 'q.odt'), steps: [{ do: 'write', text: 'x' }] });

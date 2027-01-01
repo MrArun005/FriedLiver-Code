@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { SystemControl } from '../src/host/system';
 
@@ -25,8 +26,10 @@ describe.skipIf(!REAL)('opening apps from Start, on a real Windows desktop', () 
     return said;
   };
   it('says what Start shows when it is not understood', async () => {
+    const look = new Promise((r) => setTimeout(r, 3200)).then(async () => (await sys.prepare({ tool: 'system_screen', to: path.join(process.env.FRIEDLIVER_SHOTS ?? os.tmpdir(), 'start.png') })).run(new AbortController().signal)).then(console.log, console.log);
     const said = await (sys as unknown as { ui(e: unknown, s: AbortSignal): Promise<object> }).ui((sys as unknown as { hostable(op: string, d: object, ms: number): unknown }).hostable('uiStart', { name: 'Character Map' }, 30_000), new AbortController().signal);
     console.log(`START ${JSON.stringify(said)}`);
+    await look;
     quit('charmap.exe');
   }, 90_000);
   for (const [app, exe] of [['Notepad', 'notepad.exe'], ['Character Map', 'charmap.exe'], ['Notepad', 'notepad.exe']] as const)

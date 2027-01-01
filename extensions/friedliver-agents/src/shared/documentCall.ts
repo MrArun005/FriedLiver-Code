@@ -35,7 +35,9 @@ const either = (...is: Is[]): Is => (v) => is.some((f) => f(v));
 const cell: Is = (v) => v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 8000 && !HIDDEN.test(v));
 const grid: Is = (v) => Array.isArray(v) && v.length > 0 && v.every((r) => Array.isArray(r) && r.every(cell)) && v.reduce((n: number, r) => n + (r as unknown[]).length, 0) <= CELLS_MAX;
 const lines: Is = (v) => Array.isArray(v) && v.length <= 40 && v.every((l) => typeof l === 'string' && l.length <= 2000 && !HIDDEN.test(l));
-const slide: Is = (v) => typeof v === 'object' && v !== null && Object.keys(v).every((k) => ['title', 'lines', 'notes'].includes(k)) && text(500)((v as { title: unknown }).title) && ['lines', 'notes'].every((k) => (v as Record<string, unknown>)[k] === undefined || (k === 'lines' ? lines : words)((v as Record<string, unknown>)[k]));
+/** A picture file by its whole path (host/files.ts checks the place itself). */
+const PICTURE_FILE: Is = (v) => text(1000)(v) && /\.(?:png|jpe?g|gif|bmp|tiff?|svg|webp)$/i.test(v as string);
+const slide: Is = (v) => typeof v === 'object' && v !== null && Object.keys(v).every((k) => ['title', 'lines', 'notes', 'picture'].includes(k)) && ((v as { picture?: unknown }).picture === undefined || PICTURE_FILE((v as { picture: unknown }).picture)) && text(500)((v as { title: unknown }).title) && ['lines', 'notes'].every((k) => (v as Record<string, unknown>)[k] === undefined || (k === 'lines' ? lines : words)((v as Record<string, unknown>)[k]));
 
 const LOOKS: Record<string, Is> = { bold: flag, italic: flag, font: name, size: from(4, 200), color: name, align: one('left', 'center', 'right', 'justify') };
 /** Each step: what it must have, and what it may have. */
@@ -57,6 +59,7 @@ const TEXT: typeof SHEET = {
   format: [{}, { find: either(text(2000), list(text(2000), 200)), as: name, ...LOOKS, spacing: from(0.5, 5) }],
   replace: SHEET.replace,
   contents: [{}, { title: name }],
+  picture: [{ file: PICTURE_FILE }, { title: name }],
 };
 const SLIDES: typeof SHEET = { slides: [{ slides: list(slide, 100) }, {}], replace: SHEET.replace };
 const STEPS: Record<DocumentKind, typeof SHEET> = { sheet: SHEET, text: TEXT, slides: SLIDES };
@@ -117,11 +120,11 @@ export const DOCUMENT_STEP_SCHEMA = {
   properties: {
     do: { type: 'string', enum: [...new Set(Object.values(STEPS).flatMap((k) => Object.keys(k)))] },
     at: S, range: S, sheet: S, title: S, when: S, to: S, sum: S, count: S, average: S, number: S, name: S,
-    font: S, color: S, background: S, as: S, text: S, where: S, type: S, align: S, with: S,
+    font: S, color: S, background: S, as: S, text: S, where: S, type: S, align: S, with: S, file: S,
     rows: {}, columns: {}, by: {}, fill: {}, find: {},
     size: { type: 'number' }, spacing: { type: 'number' },
     bold: { type: 'boolean' }, italic: { type: 'boolean' }, fit: { type: 'boolean' }, descending: { type: 'boolean' },
-    slides: { type: 'array', items: names({ title: S, lines: { type: 'array', items: S }, notes: S }) },
+    slides: { type: 'array', items: names({ title: S, lines: { type: 'array', items: S }, notes: S, picture: S }) },
   },
   required: ['do'],
 };
@@ -130,6 +133,6 @@ export const DOCUMENT_DESCRIPTION =
   'Reads or changes a spreadsheet, text document or presentation in LibreOffice without a window, all in one call of a second or two: use it instead of opening the app for any such work on a file, and put every change into one `steps`. Without steps it tells what the file holds; after steps it opens the saved file again and tells what it holds now, so do not check again. A `path` that is not there yet is made. The file as it was goes to the Trash. Steps, each {"do": its name, and the fields named here}:\n' +
   'Spreadsheets (.ods .xlsx .xls .csv). Ranges are like B2:D9, D2:D (to the last row), C, 1, or a column by the name in its first row. ' +
   '{do:"cells", at:A1, rows:[[..]]} (numbers as numbers, dates as 2027-01-31, formulas as "=SUM(B2:B9)", null empties) or {do:"cells", at:D2:D, fill:"=B2-C2"} filled down; {do:"sort", by, descending} (the names stay on top, a Total row at the bottom); {do:"format", range, bold, italic, font, size, color, background, align, number:"MM/DD/YYYY", fit}; {do:"freeze", rows, columns}; {do:"highlight", range, when:">30" or a formula, background, color} (conditional formatting); {do:"pivot", rows:[..], columns:["Date by month"], sum|count|average, to}; {do:"chart", range, type:bar|bar_sideways|line|pie|area, title}; {do:"sheet", name} (new; with `sheet` renamed); {do:"insert"|remove, range:"5:6"}; {do:"replace", find, with}. Any takes `sheet`.\n' +
-  'Text (.odt .docx .doc .rtf). {do:"write", text, where:end|start|instead}: each line a paragraph, "# " to "###### " headings, "- " and "1. " lists, **bold**, *italic*; {do:"format", find (words, or a list; without it the whole text), as:"Heading 1" (paragraphs that are just those words), font, size, bold, italic, color, spacing:2, align}; {do:"replace", find, with}; {do:"contents", title} (a table of contents at the top; after the headings).\n' +
-  'Presentations (.odp .pptx .ppt). {do:"slides", slides:[{title, lines:[..], notes}]}; {do:"replace", find, with}.\n' +
-  '`save_as`: another file or kind (.pdf too), which must not be there yet; the first file stays as it is. If the person wants to watch, work in the window instead.';
+  'Text (.odt .docx .doc .rtf). {do:"write", text, where:end|start|instead}: each line a paragraph, "# " to "###### " headings, "- " and "1. " lists, **bold**, *italic*; {do:"format", find (words, or a list; without it the whole text), as:"Heading 1" (paragraphs that are just those words), font, size, bold, italic, color, spacing:2, align}; {do:"replace", find, with}; {do:"contents", title} (a table of contents at the top; after the headings); {do:"picture", file (its absolute path), title} at the end, so write, picture, write in the order they come.\n' +
+  'Presentations (.odp .pptx .ppt). {do:"slides", slides:[{title, lines:[..], notes, picture: a file}]}; {do:"replace", find, with}.\n' +
+  '`save_as`: another file or kind (.pdf too), which must not be there yet; the first file stays as it is.';

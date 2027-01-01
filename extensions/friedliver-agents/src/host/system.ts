@@ -2255,6 +2255,15 @@ const PS_UI_POINTER_CS = String.raw`
     var h = GetForegroundWindow(); uint p; GetWindowThreadProcessId(h, out p);
     b.Append(ProcessName((int)p)).Append(" ").Append(ClassOf(h)).Append(": ");
     try { foreach (AutomationElement e in FromHandle(h).FindAll(TreeScope.Descendants, Condition.TrueCondition)) { if (b.Length > 1500) break; b.Append(e.Current.ControlType.ProgrammaticName.Replace("ControlType.", "")).Append("=").Append(e.Current.Name).Append(e.Current.IsOffscreen ? " (off)" : "").Append(" | "); } } catch (Exception) { }
+    try {
+      b.Append(" RAW ");
+      var q = new Queue<AutomationElement>(); q.Enqueue(FromHandle(h));
+      while (q.Count > 0 && b.Length < 3000) {
+        var e = q.Dequeue();
+        b.Append(e.Current.ControlType.ProgrammaticName.Replace("ControlType.", "")).Append("=").Append(e.Current.Name).Append("/").Append(e.Current.ClassName).Append("#").Append(e.Current.ProcessId).Append(" | ");
+        for (var k = TreeWalker.RawViewWalker.GetFirstChild(e); k != null; k = TreeWalker.RawViewWalker.GetNextSibling(k)) q.Enqueue(k);
+      }
+    } catch (Exception x) { b.Append(x.Message); }
     return b.ToString();
   }
   /// Opens an app as a person does: the Windows key, its name, and Enter once Start lists it first by exactly its name; listed

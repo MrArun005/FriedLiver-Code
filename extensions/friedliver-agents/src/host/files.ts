@@ -553,7 +553,12 @@ export async function planDocument(call: DocumentCall, deps: FilesDeps): Promise
     if (over && (await openInApp(file))) throw new Error(`${name} is open in an app, which would write its own version over this one: work in that window, or close it first.`);
   };
   await busy();
-  const steps = call.steps ?? [];
+  // The pictures it takes in are looked at as any file is: never one from a private place, by a link or otherwise.
+  const steps = await Promise.all((call.steps ?? []).map(async (s): Promise<DocumentStep> => {
+    if (s.do === 'picture') return { ...s, file: await source(s.file as string, deps, 'read') };
+    if (s.do !== 'slides') return s;
+    return { ...s, slides: await Promise.all((s.slides as { picture?: string }[]).map(async (one) => (one.picture ? { ...one, picture: await source(one.picture, deps, 'read') } : one))) };
+  }));
   return {
     target: `file:${path.dirname(to)}`,
     text: `${to}${to === file ? '' : ` (from ${file}, which stays as it is)`}\n${steps.map(stepWords).join('\n')}${over ? `\nThe file as it was goes to the ${binName(deps.platform)}.` : ''}`.trimEnd(),

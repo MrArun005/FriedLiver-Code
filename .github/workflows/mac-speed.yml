@@ -51,6 +51,13 @@ jobs:
         shell: bash
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_SHOTS: ${{ runner.temp }}/shots
         run: |
           npm ci --ignore-scripts
           npx vitest run test/winStart.test.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: start
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

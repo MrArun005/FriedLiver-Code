@@ -684,6 +684,41 @@ def do_replace(doc, step, notes):
         raise Told('“%s” is not in the document.' % step['find'][:80])
     notes.append('replaced in %d places' % n)
 
+def graphic(path):
+    # The picture itself, and its size in 1/100 mm.
+    ctx = uno.getComponentContext()
+    g = ctx.ServiceManager.createInstanceWithContext('com.sun.star.graphic.GraphicProvider', ctx).queryGraphic((prop('URL', uno.systemPathToFileUrl(path)),))
+    if g is None:
+        raise Told('That picture could not be read: %s' % os.path.basename(path))
+    size = g.Size100thMM
+    if not size.Width or not size.Height:
+        size.Width, size.Height = g.SizePixel.Width * 26, g.SizePixel.Height * 26
+    return g, size
+
+def fitted(size, width, height):
+    by = min(width / size.Width, height / size.Height, 1 if size.Width > 3000 else 4)
+    s = uno.createUnoStruct('com.sun.star.awt.Size')
+    s.Width, s.Height = int(size.Width * by), int(size.Height * by)
+    return s
+
+def do_picture(doc, step, notes):
+    g, size = graphic(step['file'])
+    text = doc.Text
+    cur = text.createTextCursor()
+    cur.gotoEnd(False)
+    if text.String.strip() or doc.GraphicObjects.Count:
+        text.insertControlCharacter(cur, PARAGRAPH_BREAK, False)
+    cur.ParaStyleName = 'Text body'
+    cur.NumberingStyleName = ''
+    shape = doc.createInstance('com.sun.star.text.TextGraphicObject')
+    shape.Graphic = g
+    shape.AnchorType = uno.Enum('com.sun.star.text.TextContentAnchorType', 'AS_CHARACTER')
+    shape.Size = fitted(size, 16500, 11000)
+    text.insertTextContent(cur, shape, False)
+    if step.get('title'):
+        text.insertControlCharacter(cur, PARAGRAPH_BREAK, False)
+        run_in(text, cur, step['title'])
+
 def do_contents(doc, step, notes):
     ix = doc.createInstance('com.sun.star.text.ContentIndex')
     ix.CreateFromOutline = True
@@ -710,6 +745,23 @@ def do_slides(doc, step, notes):
         title.String = s['title']
         if lines:
             body.String = '\n'.join(lines)
+        if s.get('picture'):
+            g, size = graphic(s['picture'])
+            shape = doc.createInstance('com.sun.star.drawing.GraphicObjectShape')
+            pg.add(shape)
+            shape.Graphic = g
+            # Beside its lines, or alone under the title.
+            top = int(pg.Height * 0.25)
+            wide, high = int(pg.Width * (0.44 if lines else 0.86)), int(pg.Height * 0.65)
+            if lines:
+                half = body.Size
+                half.Width = int(pg.Width * 0.44)
+                body.Size = half
+            shape.Size = fitted(size, wide, high)
+            at = uno.createUnoStruct('com.sun.star.awt.Point')
+            at.X = int(pg.Width * 0.52) if lines else (pg.Width - shape.Size.Width) // 2
+            at.Y = top
+            shape.Position = at
         if s.get('notes'):
             np = pg.NotesPage
             n = next((np.getByIndex(k) for k in range(np.Count) if np.getByIndex(k).supportsService('com.sun.star.presentation.NotesShape')), None)
@@ -719,7 +771,7 @@ def do_slides(doc, step, notes):
 DO = {
     'sheet': {'cells': do_cells, 'sort': do_sort, 'format': do_format, 'freeze': do_freeze, 'highlight': do_highlight, 'pivot': do_pivot, 'chart': do_chart, 'sheet': do_sheet, 'replace': do_replace,
               'insert': lambda d, s, n: do_lines(d, s, n, True), 'remove': lambda d, s, n: do_lines(d, s, n, False)},
-    'text': {'write': do_write, 'format': do_text_format, 'replace': do_replace, 'contents': do_contents},
+    'text': {'write': do_write, 'format': do_text_format, 'replace': do_replace, 'contents': do_contents, 'picture': do_picture},
     'slides': {'slides': do_slides, 'replace': do_replace},
 }
 
@@ -751,7 +803,7 @@ def tell_text(doc, room):
         except Exception:
             pass
     usual = max(looks, key=looks.get) if looks else ''
-    out.append('A text document, %d paragraphs%s. Contents tables: %d.' % (len(paras), ', mostly ' + usual if usual else '', doc.DocumentIndexes.Count))
+    out.append('A text document, %d paragraphs%s. Contents tables: %d. Pictures: %d.' % (len(paras), ', mostly ' + usual if usual else '', doc.DocumentIndexes.Count, doc.GraphicObjects.Count))
     for p in paras:
         if not p.String.strip():
             continue
@@ -826,7 +878,8 @@ def tell_slides(doc, room):
     out = ['A presentation, %d slides.' % doc.DrawPages.Count]
     for i in range(doc.DrawPages.Count):
         pg = doc.DrawPages.getByIndex(i)
-        out.append('Slide %d: %s' % (i + 1, ' | '.join(getattr(pg.getByIndex(k), 'String', '').replace('\n', ' / ') for k in range(pg.Count) if getattr(pg.getByIndex(k), 'String', '').strip())))
+        n = sum(1 for k in range(pg.Count) if pg.getByIndex(k).supportsService('com.sun.star.drawing.GraphicObjectShape'))
+        out.append('Slide %d%s: %s' % (i + 1, ' (%d picture%s)' % (n, '' if n == 1 else 's') if n else '', ' | '.join(getattr(pg.getByIndex(k), 'String', '').replace('\n', ' / ') for k in range(pg.Count) if getattr(pg.getByIndex(k), 'String', '').strip())))
     return '\n'.join(out)[:room]
 
 def tell(desktop, path, room=9000):
