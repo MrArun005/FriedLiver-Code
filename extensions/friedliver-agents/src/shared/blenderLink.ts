@@ -1,7 +1,8 @@
 // The person's own Blender link (an MCP server they set up, named blender) in a chat voice began (core.ts serversFor).
 // Its execute_blender_code runs any Python as the person, which such a chat may not do by any other way (likeAPerson.ts
 // OFF_SCREEN_KINDS). So no level, rule or hands-free answers for it: the first code of each request asks with the code on
-// the card, and that yes covers the rest of the request only while the code keeps to modelling. Pure; core.ts enforces it.
+// the card, which says plainly that it can do anything they can, and that yes covers the rest of the request. WAYS_OUT is a
+// second net under that yes, not a sandbox: no list of words holds Python in. Pure; core.ts enforces it.
 
 /** Steps that only look; they go by the chat's level like any other tool. */
 const LOOKS: ReadonlySet<string> = new Set(['get_addon_status', 'get_scene_info', 'get_object_info', 'get_viewport_screenshot', 'look', 'search_assets']);
@@ -12,11 +13,13 @@ const WAYS_OUT = [
   // Names Python keeps inside, and the ways from a function or generator to its builtins.
   /\b_\w/, /__/, /\b(?:f|gi|cr|ag|tb|co|func)_\w+/, /\b\w*(?:frame|globals|builtins|traceback)\b(?<!\bframe)/,
   // Code run from text, by a name made up as it goes, or later.
-  /\b(?:open|exec|eval|compile|getattr|vars|locals|breakpoint|input|help|system|popen|spawn\w*|modules|os|sys|lib)\b/,
+  /\b(?:open|exec|execfile|eval|compile|getattr|setattr|delattr|reload|vars|locals|breakpoint|input|help|system|popen|spawn\w*|modules|os|sys|lib)\b/,
   /\b(?:app|msgbus|handlers|timers|drivers?|driver_\w+|expression|register\w*|script\w*|texts?_new|texts|as_module|as_string|from_string)\b/i, /Node(?:Script|Import|OutputFile)/,
   // Files, settings, the clipboard, and what reads or writes them.
-  /\b(?:load|save|write|read|import|export|bake|cache|pack|unpack)_?\w*(?=\s*\()/, /\w*(?:filepath|directory|base_path|clipboard|preferences|sequence_editor)\w*/,
-  /\b(?:libraries|fonts|sounds|movieclips|cache_files)\b/, /\bbpy\s*\.\s*(?:utils|path)\b/, /\bfrom\s+bpy\b/,
+  /\.\s*(?:load|save|write|read|import|export|bake|cache|pack|unpack)\w*/, /\w*(?:filepath|directory|base_path|clipboard|preferences|sequence_editor)\w*/,
+  /\b(?:libraries|fonts|sounds|movieclips|cache_files)\b/, /\.\s*(?:utils|path)\b/, /\bfrom\s+bpy\b/, /\bimport\b[^\n;#]*\bas\b/,
+  // Blender under another name: bpy is only ever followed by a dot, but in the line that imports it.
+  /(?<!\bimport\b[^\n;#]*)\bbpy\b(?!\s*\.)/,
   // Blender's operators, but for the ones that model.
   /(?<!\bbmesh\.)\bops\b(?!\s*\.\s*(?:mesh|object|curve|transform|material|uv|surface|geometry)\b)/,
 ];
@@ -46,7 +49,7 @@ export function blenderStep(tool: string | undefined, input: unknown): { code: s
   return { code: code || JSON.stringify(input ?? {}), covered: name === 'execute_blender_code' && onlyModels(code) };
 }
 
-export const BLENDER_ASKS = 'This runs code in your Blender. Your yes covers the rest of this request, for code that only models.';
+export const BLENDER_ASKS = 'This runs code in your Blender, which can do anything you can do on this computer. Your yes covers the rest of this request; a step that looks like it reaches further asks again.';
 export const BLENDER_ASKS_AGAIN = 'This Blender step can reach files, the internet or other programs, or may cost money, so it asks each time.';
 export const BLENDER_TOO_LONG = 'Refused: more Blender code than a card can show. It has to come in smaller steps';
 export const BLENDER_ALLOWED = 'You allowed Blender code for this request';

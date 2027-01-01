@@ -130,7 +130,7 @@ function phoneItem(
         verb: verb || clip(i.title, 120),
         ...(verb && target ? { target: clip(visible(target), 200) } : {}),
         risk,
-        ...(once ? { once: once.optionId } : {}),
+        ...(once && !d?.code ? { once: once.optionId } : {}),
         ...(chatScope ? { chat: chatScope.optionId } : {}),
         ...(deny ? { deny: deny.optionId } : {}),
         options: i.options.filter((o) => !mapped.has(o) && !(careful && o.kind.startsWith('allow'))).map((o) => ({ id: o.optionId, name: o.name, kind: o.kind, escalates: o.kind === 'allow_always' || ESCALATING.test(o.name) })),
@@ -142,6 +142,7 @@ function phoneItem(
           : {}),
         ...(d?.plan ? { plan: clip(d.plan, MAX_TEXT) } : {}),
         ...(d?.text ? { text: clip(d.text, 2000) } : {}),
+        ...(d?.code ? { onMac: true } : {}),
         ...(d?.url ? { url: d.url } : {}),
         always,
       };

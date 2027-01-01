@@ -355,6 +355,16 @@ describe('a disguised command on the phone', () => {
     const item = phoneChat(core.snapshot, core.snapshot.chats[0]).items[0];
     expect(item).toMatchObject({ k: 'command', line: 'ls ⟨U+202E⟩exe.sh', onMac: true });
   });
+
+  it('code for the person\'s Blender can be denied there, never allowed', async () => {
+    const options = [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }];
+    const { core } = fakeCore([{ kind: 'permission', requestId: 'p1', toolCallId: 't', title: 'Blender', options, detail: { guard: 'why', text: 'import bpy', code: true } }]);
+    expect(phoneChat(core.snapshot, core.snapshot.chats[0]).items[0]).toMatchObject({ k: 'permission', onMac: true, deny: 'no' });
+    expect(phoneChat(core.snapshot, core.snapshot.chats[0]).items[0]).not.toHaveProperty('once');
+    const actions = new RemoteActions({ core, folders: () => [], agents: () => [], reviews: { accept: () => true, reject: () => true }, confirm: async () => true });
+    expect(await actions.run({ type: 'permission', requestId: 'p1', optionId: 'yes' }, PHONE)).toMatchObject({ ok: false });
+    expect(await actions.run({ type: 'permission', requestId: 'p1', optionId: 'no' }, PHONE)).toEqual({ ok: true });
+  });
 });
 
 describe('parsing what the phone sends', () => {

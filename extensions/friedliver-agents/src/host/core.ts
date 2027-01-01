@@ -3155,6 +3155,7 @@ export class AgentCore {
     if (blender) {
       detail.guard = blender.covered ? BLENDER_ASKS : BLENDER_ASKS_AGAIN;
       detail.text = visibleText(blender.code);
+      detail.code = true;
     }
     for (const p of proposals) this.noteFile(chatId, p.path, p.before);
     const title = tool.title?.trim() || fallbackTitle(kind, detail);

@@ -117,7 +117,7 @@ export class RemoteActions {
         if (a.optionId !== null && !option) return refused('The agent did not offer that answer.');
         const allows = option?.kind.startsWith('allow');
         const line = found.item.detail?.command?.line;
-        if (allows && line !== undefined && !plainCommand(line)) return refused(ON_MAC);
+        if (allows && (found.item.detail?.code || (line !== undefined && !plainCommand(line)))) return refused(ON_MAC);
         if (allows && option !== primaryOption(found.item.options) && requestRisk(found.item.detail).level === 'careful') return refused('This one can only be allowed once.');
         // The phone allows only the command it showed: the same text, whole.
         if (allows && line !== undefined && a.shown !== line) return refused(CHANGED);

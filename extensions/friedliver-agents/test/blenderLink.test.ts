@@ -8,7 +8,7 @@ import { disposeCores, gitRepo, makeCore } from './helpers';
 
 afterEach(disposeCores);
 
-const CUBE = "import bpy, bmesh, math\nfrom mathutils import Vector\nbm = bmesh.new()\nbmesh.ops.create_cube(bm, size=1)\nbpy.ops.mesh.primitive_plane_add(size=2)\nsetattr(bpy.context.object, 'name', 'Body')";
+const CUBE = "import bpy, bmesh, math\nfrom mathutils import Vector\nbm = bmesh.new()\nbmesh.ops.create_cube(bm, size=1)\nbpy.ops.mesh.primitive_plane_add(size=2)\nbpy.context.object.name = 'Body'";
 
 describe('what the code may do on an earlier yes', () => {
   it('is modelling', () => {
@@ -21,6 +21,7 @@ describe('what the code may do on an earlier yes', () => {
     "open('/etc/passwd')", 'e = eval\ne("1")', "exec(bpy.data.texts['h'].as_string())", "__import__('os')", "().__class__", "getattr(bpy, 'a' + 'pp')",
     "bpy.ops.wm.save_as_mainfile(filepath='/x')", 'bpy.ops.wm.quit_blender()', 'from bpy import ops as o', "bpy.ops . script.python_file_run()", 'bpy.ops.render.render(write_still=True)', 'bpy.app.timers.register(f)', "bpy.utils.register_class(X)",
     "bpy.data.libraries.load('/x')", "import numpy\nnumpy.savez_compressed('/x', a)", "import random\nrandom._os.system('x')", 'from random import _os', "import collections\ncollections._sys.modules['os']", 'g = (x for x in [1])\ng.gi_frame.f_builtins["op" + "en"]', 'f.func_code', 'import functools',
+    "b = bpy\nb.utils.execfile('/x')", 'import bpy as b', 'f(bpy)', 'u = bpy.context\nu.x.utils.execfile', 'f = img.save\nf()', "setattr(img, 'file' + 'path_raw', '/x')", 'x = [bpy]',
     "bpy.data.images.load('/x')", 'bpy.context.window_manager.clipboard', 'from bpy import app as a', 'bpy.app.driver_namespace', "n.new('ShaderNodeScript')", "nodes.new('CompositorNodeOutputFile')", 'import mathutils.os', "o.driver_add('location')", 'bpy.ops.export_scene.gltf()', '', '\uff4fpen("/x")',
   ])('is not %j', (code) => expect(onlyModels(code)).toBe(false));
 

@@ -127,6 +127,8 @@ export interface ProposedFile {
 
 /** What a permission request asks to approve, shown on its card. */
 export interface PermissionDetail {
+  /** `text` is code that would run as the person (shared/blenderLink.ts): allowed on this computer only, where all of it shows. */
+  code?: true;
   command?: { line: string; cwd?: string };
   files?: ProposedFile[];
   /** Markdown. */
