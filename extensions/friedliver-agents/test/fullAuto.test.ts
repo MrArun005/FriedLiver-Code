@@ -217,6 +217,8 @@ describe('one-time codes', () => {
     // LibreOffice's Save dialog on a Mac: the go-to-folder box has no name and is not in the window that was read.
     const save = (tick: string) => [{ role: 'text', name: 'Save As:' }, { role: 'text field', name: 'Save As:' }, { role: 'text', name: 'File type:' }, { role: 'checkbox', name: tick }];
     for (const tick of ['Save with password', 'Encrypt with password']) expect(secretField('', save(tick)), tick).toBeUndefined();
+    // The box that follows it in the window may be that password's own.
+    for (const tick of ['Save with password', 'Protect with password', 'Encrypt with password']) expect(secretField('', [...save(tick), { role: 'text field', name: '' }]), tick).toEqual({ refuse: expect.any(String) });
     for (const tick of ['Show password', 'Save password']) expect(secretField('', save(tick)), tick).toEqual({ refuse: expect.any(String) });
   });
   const SENT = [{ role: 'text', name: 'We texted a code to •••12' }];
