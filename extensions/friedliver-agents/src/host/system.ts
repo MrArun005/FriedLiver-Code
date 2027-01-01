@@ -3063,6 +3063,8 @@ export const OPEN_EXTENSIONS = new Set(
 );
 
 /** Folders that macOS runs or installs rather than shows (apps, preference panes, plug-ins): refused as folders. */
+/** Apple's apps that save by themselves, where Save As takes the Option key. */
+const APPLE_DOCUMENTS = /^(?:Numbers|Pages|Keynote|TextEdit|Preview|Script Editor|Grapher)$/;
 const BUNDLE_EXT = /\.(app|bundle|prefpane|kext|plugin|framework|workflow|action|appex|xpc|saver|qlgenerator|mdimporter|service|systemextension|wdgt|dext|driver|pkg|mpkg|scptd|osax|component|vst3?|shortcut)$/i;
 
 async function exists(file: string): Promise<boolean> {
@@ -8719,7 +8721,7 @@ JSON.stringify({ gone: !!gone() })`;
       }
     };
     let before = await windows();
-    await send({ tool: 'system_ui_keys', app: name, keys: step.keys ?? (PICTURE_FILE.test(file) ? 'cmd+shift+e' : 'cmd+shift+s'), effect: 'reversible' });
+    await send({ tool: 'system_ui_keys', app: name, keys: step.keys ?? (PICTURE_FILE.test(file) ? 'cmd+shift+e' : this.saveAsKeys(app)), effect: 'reversible' });
     let dialog = await fresh(before, NAMED_MS);
     if (!dialog) return { stop: `No dialog to save a file came in ${app.name}: open it another way, then type the whole path in it.` };
     await send({ tool: 'system_ui_keys', app: name, keys: 'cmd+a', effect: 'reversible' });
@@ -8732,6 +8734,12 @@ JSON.stringify({ gone: !!gone() })`;
     for (const until = Date.now() + FILE_MS; Date.now() < until && !(await stat(file).catch(() => undefined))?.size; ) await waitForControl(100, signal);
     const size = (await stat(file).catch(() => undefined))?.size;
     return size ? { saved: `Saved as ${quote(file, 200)}: the file is there now, ${size} bytes.` } : { stop: `${quote(file, 200)} is not there yet: see what ${app.name} shows, and do not say that it is saved.` };
+  }
+
+  /** What opens Save As. In Apple's own document apps ⇧⌘S is Duplicate: each try left one more copy open (Numbers, 2027-01-01). */
+  private saveAsKeys(app: RunningApp): string {
+    const own = this.platform === 'mac' && APPLE_DOCUMENTS.test(app.path ? path.posix.basename(app.path, '.app') : app.name);
+    return own ? 'cmd+alt+shift+s' : 'cmd+shift+s';
   }
 
   /**
@@ -8824,7 +8832,7 @@ JSON.stringify({ gone: !!gone() })`;
         return { stop: `Another document is in front in ${app.name} now (${quote(plain(now.title, 120))})${document === undefined ? '' : `, not ${quote(plain(document, 120))}, which was there when this was asked for`}: nothing was saved. See which one is meant, then save_as again.` };
       if (st.at === 'new') {
         st.at = 'asked';
-        return press(step.keys ?? 'cmd+shift+s');
+        return press(step.keys ?? this.saveAsKeys(app));
       }
       // No keys for it (Geany): its menu has it by name.
       if (st.at === 'asked' && !step.keys && !st.menu) {

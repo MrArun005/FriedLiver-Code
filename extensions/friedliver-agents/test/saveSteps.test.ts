@@ -9,6 +9,7 @@ import { jobSteps } from '../src/shared/savedJobs';
 import { lostInSaving, isSaveDialog, neverSaved, otherType, typesFor } from '../src/shared/saveSteps';
 import type { UiNode } from '../src/shared/system';
 import { appWith, type Win } from './helpers/appWindow';
+import { SystemControl } from '../src/host/system';
 
 // The made-up desktop is a Linux one, with real files: on Windows their names (C:\\…) are none it knows. Saving on Windows
 // needs tests of its own (docs/project/DEFECTS.md, 77): what is left out here does not count as passed there.
@@ -330,6 +331,15 @@ onPosix('what the second review found', () => {
     await a.read();
     return { said: await (await a.plan([first, as(file)])).said(), did: a.state.did, there: existsSync(file) };
   };
+  it('Save As takes the Option key in Apple’s own document apps, where the plain keys make a copy', () => {
+    const keys = (platform: NodeJS.Platform, name: string, at?: string) =>
+      (new SystemControl({ platform, home: '/h' } as never) as unknown as { saveAsKeys(a: object): string }).saveAsKeys({ name, pid: 1, ...(at ? { path: at } : {}) });
+    expect(keys('darwin', 'Numbers')).toBe('cmd+alt+shift+s');
+    // By the bundle, whatever the app is called in the person's language.
+    expect(keys('darwin', 'Vorschau', '/System/Applications/Preview.app')).toBe('cmd+alt+shift+s');
+    expect(keys('darwin', 'LibreOffice', '/Applications/LibreOffice.app')).toBe('cmd+shift+s');
+    expect(keys('win32', 'Numbers')).toBe('cmd+shift+s');
+  });
   it('another document that came in front since is not saved under this one’s name', async () => {
     const r = await after('letter - Writer', 'salaries - Writer');
     expect(r.said).toMatch(/^Stopped at step 2 of 2.*Another document is in front in Notes now \(“salaries - Writer”\), not “letter - Writer”/);
