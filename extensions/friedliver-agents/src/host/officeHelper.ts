@@ -684,10 +684,14 @@ def do_replace(doc, step, notes):
         raise Told('“%s” is not in the document.' % step['find'][:80])
     notes.append('replaced in %d places' % n)
 
+OFFICE = {}
+
 def graphic(path):
     # The picture itself, and its size in 1/100 mm.
-    ctx = uno.getComponentContext()
-    g = ctx.ServiceManager.createInstanceWithContext('com.sun.star.graphic.GraphicProvider', ctx).queryGraphic((prop('URL', uno.systemPathToFileUrl(path)),))
+    # Read by LibreOffice itself: this helper's own side has no reader of pictures, and falls over when asked.
+    ctx = OFFICE['ctx']
+    stream = ctx.ServiceManager.createInstanceWithContext('com.sun.star.ucb.SimpleFileAccess', ctx).openFileRead(uno.systemPathToFileUrl(path))
+    g = ctx.ServiceManager.createInstanceWithContext('com.sun.star.graphic.GraphicProvider', ctx).queryGraphic((prop('InputStream', stream),))
     if g is None:
         raise Told('That picture could not be read: %s' % os.path.basename(path))
     size = g.Size100thMM
@@ -912,6 +916,7 @@ def main():
                 # It answers a moment before it is whole.
                 desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
                 if desktop is not None:
+                    OFFICE['ctx'] = ctx
                     break
                 raise OSError('not whole yet')
             except Exception:

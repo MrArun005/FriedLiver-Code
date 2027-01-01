@@ -1,6 +1,7 @@
 // An app opened from Start as a person does (the Windows key, its name, Enter), on CI's own Windows desktop, timed; and that
 // Start is never left open, which broke every step after it once (run 50579872061). Never on a person's own computer.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { appendFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,7 +27,14 @@ describe.skipIf(!REAL)('opening apps from Start, on a real Windows desktop', () 
     return said;
   };
   it('says what Start shows when it is not understood', async () => {
-    const look = new Promise((r) => setTimeout(r, 3200)).then(async () => (await sys.prepare({ tool: 'system_screen', to: path.join(process.env.FRIEDLIVER_SHOTS ?? os.tmpdir(), 'start.png') })).run(new AbortController().signal)).then(console.log, console.log);
+    const shots = process.env.FRIEDLIVER_SHOTS ?? os.tmpdir();
+    mkdirSync(shots, { recursive: true });
+    // A picture a second by a process of its own, while Start is searched.
+    const look = new Promise<void>((done) => {
+      const p = spawn('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing,System.Windows.Forms; 1..14 | % { $b = New-Object Drawing.Bitmap 1024,768; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${shots}\\start' + $_ + '-' + (Get-Date -f 'mmssfff') + '.png'); Start-Sleep -m 700 }`], { stdio: 'inherit' });
+      p.on('exit', () => done());
+    });
+    await new Promise((r) => setTimeout(r, 1500));
     const said = await (sys as unknown as { ui(e: unknown, s: AbortSignal): Promise<object> }).ui((sys as unknown as { hostable(op: string, d: object, ms: number): unknown }).hostable('uiStart', { name: 'Character Map' }, 30_000), new AbortController().signal);
     console.log(`START ${JSON.stringify(said)}`);
     await look;
