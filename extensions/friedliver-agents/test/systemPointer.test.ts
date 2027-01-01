@@ -277,6 +277,7 @@ describe('SystemControl: the pointer', () => {
     await expect(nowindow.sys.prepare({ tool: 'system_ui_point', app: 'Final Cut Pro', action: 'click', x: 1, y: 1 })).rejects.toThrow(/no window on screen.*system_focus/);
     const refusals: [object, RegExp][] = [
       [{ error: 'background' }, /did not come to the front.*system_focus/],
+      [{ error: 'locked' }, /The Mac is locked.*Do not try again/],
       [{ error: 'covered', by: 'Mess‮ages' }, /Another app's window \(Mess ages\) is on top of Final Cut Pro there.*never clicks through/],
       [{ error: 'changed' }, /changed after the user approved it/],
       [{ error: 'outside', width: 10, height: 20 }, /outside Final Cut Pro's front window, which is 10 × 20 pixels/],

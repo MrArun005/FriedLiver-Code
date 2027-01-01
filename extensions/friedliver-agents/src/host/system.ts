@@ -7705,6 +7705,7 @@ JSON.stringify({ gone: !!gone() })`;
     // Asked of the app, with no answer: it may have been done all the same (a menu that opened a dialog).
     if (v.error === 'noreply') throw new Error('The app did not answer in time, so it may have been done or not. Read the window (system_ui_read) to see which before asking for it again.');
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
+    if (v.error === 'locked') throw new Error(SCREEN_LOCKED);
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
     // The Linux helper's own refusals (native/linux/friedliver-linux.py).
     if (v.error === 'wayland') throw new Error(LINUX_WAYLAND);
@@ -9915,6 +9916,9 @@ function partTyped(v: { error?: string; typed?: number; of?: number }, where: st
   return `Only the first ${typed} of ${of} characters were typed in ${where}: ${why}. Do not type the whole text again. ${look}, then type only what is missing.`;
 }
 
+/** The lock screen is in front: every app stays behind it until the person unlocks the Mac (job 94, 2027-01-01: retried for two minutes). */
+const SCREEN_LOCKED = 'The Mac is locked, so no app can come to the front and nothing was done. Only the user can unlock it. Do not try again or try another app: say that the Mac is locked and what is left to do.';
+
 function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string {
   const shot = Number.isSafeInteger(v.shot) ? v.shot : v.window;
   const size = Number.isSafeInteger(v.width) && Number.isSafeInteger(v.height) ? `, which is ${v.width} × ${v.height} pixels in its screenshot${Number.isSafeInteger(shot) ? ` (window ${shot})` : ''}` : '';
@@ -9923,6 +9927,8 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
       return `That point is outside ${app}'s front window${size}, so nothing was done. x and y are pixels of a system_screenshot_window PNG of that window at its full size, from its top-left corner.`;
     case 'nowindow':
       return `${app} has no window on screen. Bring it to the front with system_focus, then take a screenshot.`;
+    case 'locked':
+      return SCREEN_LOCKED;
     case 'background':
       return `${app} did not come to the front, so nothing was done. Bring it to the front with system_focus and try again.`;
     case 'covered':

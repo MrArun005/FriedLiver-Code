@@ -664,6 +664,12 @@ func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     return false
 }
 
+/// Why no app came to the front: the lock screen has it ("locked"), which no retry gets past, else "background".
+func notInFront() -> String {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?["CGSSessionScreenIsLocked"] as? Bool == true ? "locked" : "background"
+}
+
 /// The menu open from an item of the Dock (the Trash's, an app's), or nil.
 func dockMenu(_ dock: AXUIElement) -> AXUIElement? {
     let menu = kAXMenuRole as String
@@ -1531,7 +1537,7 @@ case "launch":
 case "visit":
     guard arguments.count == 3, let address = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8), !address.isEmpty, !address.contains("\n") else { usage() }
     signal(SIGTERM) { _ in stopAsked = 1 }
-    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": notInFront()]) }
     stage("front")
     let was = windowTitle(pid)
     /// The field that has the keyboard, when it is one line to write in.
@@ -1815,7 +1821,7 @@ case "keys":
     if !isFront(pid) && !closesDock {
         running.activate(options: [])
         usleep(200_000)
-        guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+        guard bringToFront(app, pid) else { finish(["trusted": true, "error": notInFront()]) }
     }
     let source = CGEventSource(stateID: .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
@@ -1893,7 +1899,7 @@ case "pointer":
     }
     guard frontWindow(pid) != nil else { finish(["trusted": true, "error": "nowindow"]) }
     raisePinned()
-    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": notInFront()]) }
     // In front now: the window and the point are worked out again, as they are on screen.
     guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
     let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
@@ -2154,7 +2160,7 @@ case "type":
     let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
     if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
     raisePinned()
-    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": notInFront()]) }
     // Checked again in front: focus may have moved to a password field.
     let target: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
     if let element = target, isSecure(element) { finish(["trusted": true, "error": "secure"]) }

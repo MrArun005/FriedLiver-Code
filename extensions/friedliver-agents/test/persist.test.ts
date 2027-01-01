@@ -217,7 +217,7 @@ describe('restoring chats', () => {
     vi.stubEnv('FAKE_AGENT_CLOSE_SESSION', '1');
     try {
       const log: string[] = [];
-      const core = makeCore(await gitRepo(), { limits: () => ({ maxRunning: 4, idleStopMinutes: 0.01 }), log: (l) => log.push(l) });
+      const core = makeCore(await gitRepo(), { limits: () => ({ maxRunning: 4, idleStopMinutes: 0.05 }), log: (l) => log.push(l) }); // 3 s: at 0.6 s a slow Windows runner left both chats idle that long
       const done = await core.createChat('demo');
       const going = await core.createChat('demo');
       await core.send(done.id, 'hello');
