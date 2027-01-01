@@ -18,6 +18,7 @@ import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { commandKind, type CommandKind } from './commandKind';
 import { ownServer } from './externalBrowser';
+import { BLENDER_ALLOWED, BLENDER_ASKS, BLENDER_ASKS_AGAIN, blenderStep } from '../shared/blenderLink';
 import { askedFor, type FullAutoKind } from '../shared/fullAuto';
 import { ASKS_EVERY_TIME, commandGuard, runsDownload, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
@@ -486,6 +487,8 @@ export class AgentCore {
   private readonly approvedWrites = new Map<string, Map<string, string>>();
   /** Reject all: the rest of the turn's edits are rejected too. (Accept all answers only what waits now.) */
   private readonly turnDecision = new Map<string, 'accept' | 'reject'>();
+  /** Chats whose person allowed Blender code for the request under way (shared/blenderLink.ts). */
+  private readonly blenderYes = new Map<string, true>();
   /** Files each chat's running turn said it touches, for checkpoints shared with another chat. */
   private readonly reported = new Map<string, Set<string>>();
   /** New tasks whose first message is on its way: their turn, not the warm start, reports a failure to start. */
@@ -1688,7 +1691,7 @@ export class AgentCore {
     this.trail.forget(chatId);
     void this.checkpoints.forget(chatId);
     for (const q of this.queues.get(chatId) ?? []) q.done();
-    for (const map of [this.queues, this.chosen, this.openTools, this.approvedWrites, this.turnDecision, this.reported, this.appSteps]) map.delete(chatId);
+    for (const map of [this.queues, this.chosen, this.openTools, this.approvedWrites, this.turnDecision, this.blenderYes, this.reported, this.appSteps]) map.delete(chatId);
     this.confirmedFull.delete(chatId);
     this.handsFreeChats.delete(chatId);
     this.drainAfterSteer.delete(chatId);
@@ -2727,7 +2730,7 @@ export class AgentCore {
     for (const f of files) this.trail.add(chatId, f);
     this.trail.endTurn(chatId);
     this.options.indexTurnEnded?.(chatId);
-    for (const map of [this.turnDecision, this.approvedWrites, this.reported]) map.delete(chatId);
+    for (const map of [this.turnDecision, this.blenderYes, this.approvedWrites, this.reported]) map.delete(chatId);
     this.dispatch({ t: 'busy', chatId, busy: false, at: Date.now() });
     if (files.length) {
       this.dispatch({ t: 'changes', chatId, turnId, files });
@@ -3146,9 +3149,18 @@ export class AgentCore {
     const own = this.fullAutoRule(chat) ? this.fullAutoStop(chatId, kind, detail, chat?.cwd) : undefined;
     const guard = own ? own.why : detail.command ? this.commandGuard(chatId, detail.command.line, this.toolName(chatId, req.toolCall)) : undefined;
     if (guard) detail.guard = guard;
+    // Code in the person's Blender, in a chat that runs no code any other way: no level, rule or hands-free answers it.
+    const blender = chat?.likeAPerson ? blenderStep(this.toolName(chatId, req.toolCall), tool.rawInput) : undefined;
+    const covered = !!blender?.covered && this.blenderYes.has(chatId);
+    if (blender) {
+      detail.guard = blender.covered ? BLENDER_ASKS : BLENDER_ASKS_AGAIN;
+      const code = visibleText(blender.code);
+      detail.text = code.length > 4000 ? `${code.slice(0, 3900)}\n… ${code.length - 3900} more characters` : code;
+    }
     for (const p of proposals) this.noteFile(chatId, p.path, p.before);
     const title = tool.title?.trim() || fallbackTitle(kind, detail);
-    const options = req.options;
+    // Its own "always" would let the agent run any code there from then on, unasked.
+    const options = blender ? req.options.filter((o) => o.kind.endsWith('_once')) : req.options;
     const item: Item = {
       kind: 'permission',
       requestId,
@@ -3161,8 +3173,9 @@ export class AgentCore {
     const risk = approvalOf(item as Approvable, chat ?? { agent: 'demo', label: '', cwd: '' }).risk;
     // A delete or move shows no diff, so the card's risk can't see its files: the paths the request names count too.
     const secrets = files.access === 'write' && filesRisk(files.paths, 'write', chat?.cwd).tone === 'careful';
-    const careful = risk.tone === 'careful' || !!guard || secrets;
-    const auto = this.autoAnswer(chat, kind, detail, options, files, careful, !!own);
+    const careful = risk.tone === 'careful' || !!detail.guard || secrets;
+    const yesOnce = covered ? options.find((o) => o.kind === 'allow_once' && !ESCALATING.test(o.name)) : undefined;
+    const auto = yesOnce ? { option: yesOnce, reason: BLENDER_ALLOWED } : this.autoAnswer(chat, kind, detail, options, files, careful, !!own);
     if (auto) {
       this.items(chatId, [{ ...item, answer: auto.option.name, auto: auto.reason }]);
       if (auto.option.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
@@ -3185,6 +3198,7 @@ export class AgentCore {
           const chosen = answer.outcome.outcome === 'selected' ? options.find((o) => o.optionId === (answer.outcome as { optionId: string }).optionId) : undefined;
           if (chosen?.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
           if (chosen?.kind.startsWith('allow')) this.approveCommand(chatId, detail.command);
+          if (chosen?.kind.startsWith('allow') && blender?.covered) this.blenderYes.set(chatId, true);
           this.dispatch({ t: 'permissionAnswered', requestId, answer: chosen?.name ?? 'Cancelled', ...(autoFired ? { auto: 'Routine, allowed after the countdown' } : {}) });
           resolve(answer);
         },
@@ -3199,7 +3213,7 @@ export class AgentCore {
         ? inside(detail.command.cwd ?? chat?.cwd)
         : files.complete && files.paths.length > 0 && [...files.paths, ...(detail.locations ?? [])].every(inside);
       // Only the exact command list ever counts down; nothing the classifier says does.
-      const routine = !guard && inWorkspace && !!detail.command && autoRoutineCommand(detail.command.line);
+      const routine = !detail.guard && inWorkspace && !!detail.command && autoRoutineCommand(detail.command.line);
       const autoAt =
         allow && !detail.plan && kind !== 'switch_mode'
           ? this.autoRoutine(requestId, routine, () => {
