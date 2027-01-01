@@ -687,12 +687,13 @@ await bridge.mustRefuse({ tool: 'system_ui_act', app: browser, id: send!.id, act
   // one taken: a fall back to opening it directly fails.
   // Not on Windows (system.ts byHand): there Start left Search in front and broke every step after it (run 50579872061).
   if (MAC) {
-    task('open an app as a person does: Spotlight, whether it runs or not', 'TextEdit', async (a) => {
+    task('open an app as a person does: its Dock icon or Spotlight, whether it runs or not', 'TextEdit', async (a) => {
       quit([editor]);
       const first = await a.do({ tool: 'system_open', app: 'TextEdit' });
       a.log(first);
       expect(first).not.toMatch(/Opened directly/);
-      expect(first).toMatch(/Opened TextEdit.*with Spotlight/);
+      // An app used lately has an icon in the Dock.
+      expect(first).toMatch(/Opened TextEdit.*(?:with Spotlight|from its icon in the Dock)/);
       await a.find(editor, (n) => n.role === 'window' || /text area|text field/.test(n.role), { what: `${editor}'s window` });
       // Another app in front (the harness, not an agent step): TextEdit comes to the front, with no search.
       execFileSync('/usr/bin/open', ['-a', 'Finder']);

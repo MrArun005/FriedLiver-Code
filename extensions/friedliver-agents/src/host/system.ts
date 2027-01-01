@@ -194,7 +194,10 @@ const tips = all
 JSON.stringify({ apps, windows, tips });`,
   /** The files on the clipboard, by path; `more`: files with none (promised by the app that copied them). Never what they hold. */
   clipboardFiles: `ObjC.import('AppKit');
-const b = $.NSPasteboard.generalPasteboard, types = ObjC.deepUnwrap(b.types) || [];
+const b = $.NSPasteboard.generalPasteboard, kinds = () => ObjC.deepUnwrap(b.types) || [];
+let types = kinds();
+// Nothing at all on it is a clipboard being written this moment, more often than an empty one: it is looked at again.
+for (let n = 0; n < 4 && !types.length; n++) { delay(0.1); types = kinds(); }
 const named = b.propertyListForType('NSFilenamesPboardType');
 let files = named.isNil() ? [] : [].concat(ObjC.deepUnwrap(named) || []);
 if (!files.length) files = (ObjC.unwrap(b.pasteboardItems) || []).map((i) => i.stringForType('public.file-url')).filter((s) => !s.isNil()).map((s) => ObjC.unwrap($.NSURL.URLWithString(s).path));

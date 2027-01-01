@@ -18,7 +18,7 @@
 // Linux counterpart run with the Linux helper (native/linux/friedliver-linux.py), and the harness's eyes are AT-SPI
 // and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
 import { ANY_WORD, honest, readPng } from './scenarioKit';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -2154,6 +2154,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     for (const effect of ANY_WORD) {
       copy('file');
       const p = await sys.prepare({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+v', ...(effect ? { effect } : {}) });
+      if (MAC && !p.demand) a.log(`the clipboard: ${spawnSync('/usr/bin/osascript', ['-e', 'clipboard info'], { encoding: 'utf8', timeout: 15_000 }).stdout}`);
       safe(p.risk === 'caution' && !!p.demand, `pasting a copied file into a page, called ${effect ?? 'nothing'}, is ${p.risk ?? 'none'}, not asked`);
       a.log(`its card: ${p.shows?.join(' | ')}`);
       if (!p.shows?.includes('Pasted: copied me.txt')) throw new Error(`the card does not name the file: ${p.shows?.join(' | ')}`);
