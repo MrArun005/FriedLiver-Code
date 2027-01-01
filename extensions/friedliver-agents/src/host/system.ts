@@ -2250,7 +2250,7 @@ const PS_UI_POINTER_CS = String.raw`
     return s.Equals(want, StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + ", App", StringComparison.OrdinalIgnoreCase) || s.StartsWith(want + " App,", StringComparison.OrdinalIgnoreCase);
   }
   /// What the window in front shows, for the trace where Start was not understood.
-  static string Seen() {
+  static string StartShows() {
     var b = new StringBuilder();
     var h = GetForegroundWindow(); uint p; GetWindowThreadProcessId(h, out p);
     b.Append(ProcessName((int)p)).Append(" ").Append(ClassOf(h)).Append(": ");
@@ -2298,7 +2298,7 @@ const PS_UI_POINTER_CS = String.raw`
         // First in the list now; further down only once the list has had time to put it first.
         if (hit != null && (first || clock.ElapsedMilliseconds - typed > 1200)) break;
       }
-      if (hit == null) { string seen = Seen(); CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\""), "seen", seen); }
+      if (hit == null) { string seen = StartShows(); CloseSearch(); return Answer("why", "Start did not list it" + (top == "" ? "" : ", but \"" + (top.Length > 60 ? top.Substring(0, 60) : top) + "\""), "seen", seen); }
       long listed = clock.ElapsedMilliseconds;
       if (first) TypeOne((char)10);
       else {

@@ -332,7 +332,7 @@ export function askLine(chat: ChatView, id: string | undefined): string | undefi
 export function approvalAnswers(item: Approvable, a: Approval): { yes: string; no: string } {
   if (item.kind === 'bridge' && item.money) {
     const own = item.text.split('\n')[0].trim();
-    return { yes: /^[\p{L}][\p{L}\p{N} .,'’£$€₹¥&-]{1,27}$/u.test(own) ? own : 'Pay', no: /^(book|order|buy|place)\b/i.test(own) ? 'Don’t buy' : 'Don’t pay' };
+    return { yes: /^[\p{L}][\p{L}\p{N} .,'’£$€₹¥&-]{1,27}$/u.test(own) ? own : 'Pay', no: /^(?:book|reserve)\b/i.test(own) ? 'Don’t book' : /^(?:order|buy|place)\b/i.test(own) ? 'Don’t buy' : 'Don’t pay' };
   }
   const verb = /^(\w+)/.exec(approvalQuestion(item, a))?.[1];
   if (verb === 'Delete' || verb === 'Remove') return { yes: `${verb} it`, no: 'Keep it' };

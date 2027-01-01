@@ -1239,6 +1239,24 @@ func windowTitle(_ pid: pid_t) -> String {
 }
 func hasWindow(_ pid: pid_t) -> Bool { windowsInOrder().contains { $0.owner == pid && $0.frame.width > 60 && $0.frame.height > 60 } }
 
+/// A name or an address written into a field that is read back afterwards: up to 20 characters a key event.
+func writeQuick(_ words: String, to: pid_t?, _ still: () -> Bool) -> Bool {
+    let source = CGEventSource(stateID: .combinedSessionState)
+    let units = Array(words.utf16)
+    for from in stride(from: 0, to: units.count, by: 20) {
+        guard still() else { return false }
+        let part = Array(units[from..<min(from + 20, units.count)])
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+            e.flags = []
+            e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
+            if let to = to { marked(e).postToPid(to) } else { marked(e).post(tap: .cghidEventTap) }
+            usleep(8_000)
+        }
+    }
+    return true
+}
+
 /// What Spotlight lists first: what Return opens (system.ts firstHit says the same of a read window).
 func firstListed(_ spotlight: AXUIElement) -> String? {
     var boxSeen = false
@@ -1282,19 +1300,7 @@ func bySpotlight(_ name: String) -> String? {
     func write() {
         // What was searched for last is still there, selected: it is written over.
         if !box().isEmpty { tapKey(0, .maskCommand) }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let units = Array(name.utf16)
-        for from in stride(from: 0, to: units.count, by: 20) {
-            guard shown(), !IsSecureEventInputEnabled() else { return }
-            let part = Array(units[from..<min(from + 20, units.count)])
-            for down in [true, false] {
-                guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
-                e.flags = []
-                e.keyboardSetUnicodeString(stringLength: part.count, unicodeString: part)
-                marked(e).post(tap: .cghidEventTap)
-                usleep(8_000)
-            }
-        }
+        _ = writeQuick(name, to: nil) { shown() && !IsSecureEventInputEnabled() }
     }
     func close(_ why: String) -> String {
         if shown() { tapKey(53); usleep(60_000); if shown() { tapKey(53) } }
@@ -1392,7 +1398,7 @@ case "visit":
         guard await_(0.8, { field() != nil && (before == nil || written() != "") }) else { finish(["trusted": true, "error": "address", "ms": stages]) }
     }
     stage("tab")
-    guard typeText(address, to: pid, system: false) else { finish(["trusted": true, "error": "address", "why": typingLost ?? "", "ms": stages]) }
+    guard writeQuick(address, to: pid, { isFront(pid) && !IsSecureEventInputEnabled() }) else { finish(["trusted": true, "error": "address", "ms": stages]) }
     /// As the field shows it: a browser may leave its scheme out.
     let bare = address.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression).lowercased()
     func holds() -> Bool { written().replacingOccurrences(of: "^https?://", with: "", options: .regularExpression).lowercased().hasPrefix(bare) }

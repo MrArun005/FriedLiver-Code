@@ -59,8 +59,10 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       },
     });
   }, 400_000);
-  afterAll(() => {
+  afterAll(async () => {
     quit('Google Chrome');
+    // It writes its profile as it goes: gone first, or the folder cannot be cleared away.
+    await new Promise((r) => setTimeout(r, 3000));
     server.closeAllConnections();
     server.close();
   });
