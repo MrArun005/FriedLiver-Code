@@ -1,8 +1,8 @@
 """One trial of Kyutai's Moshi (MLX, 4 bits) as a full-duplex talker: loads the official weights, plays it synthetic
 speech frame by frame (80 ms each), and prints how long each step took, how much memory it used, when it made sound and
-what it said. Nothing here is part of FriedLiver; .github/workflows/moshi-trial.yml runs it on CI's Mac.
+what it said. Nothing here is part of FriedLiver; .github/workflows/moshi-trial.yml runs it on CI.
 
-  moshi-trial.py talk <weights dir> <wavs dir>     the conversation model
+  moshi-trial.py talk <weights dir> <wavs dir> [a|b|c|d|e]   the conversation model, one group of conversations or all
   moshi-trial.py hear <weights dir> <wavs dir>     Kyutai's streaming speech-to-text, which would have to run beside it
 """
 import json
@@ -24,6 +24,7 @@ RATE, FRAME = 24000, 1920
 FRAME_MS = 80
 LOUD = 0.01  # RMS of a frame that counts as sound
 START = time.time()
+PARTS = {}
 BUDGET_S = float(os.environ.get('TRIAL_BUDGET_S', '840'))
 
 
@@ -74,18 +75,38 @@ def spans(loud):
     return ' '.join(f'{a:.1f}-{b:.1f}' for a, b in out) or 'none'
 
 
+def on_cpu(model):
+    """Without a graphics processor: 32-bit sums (MLX has no fast 16-bit ones there), and each big layer's rows shared
+    among the processor's cores (MLX uses one core for each stream). The same weights, so the same answers."""
+    mx.disable_compile()  # it would need the C++ compiler of MLX's own build
+    model.set_dtype(mx.float32)
+    cores = [mx.new_stream(mx.cpu) for _ in range(os.cpu_count() or 1)]
+    whole = nn.QuantizedLinear.__call__
+
+    def shared(layer, x):
+        rows = layer.weight.shape[0]
+        if rows * x.shape[-1] < 8e6 or 'bias' in layer:
+            return whole(layer, x)
+        parts = PARTS.get(id(layer))
+        if parts is None:
+            at = [rows * i // len(cores) for i in range(len(cores) + 1)]
+            parts = PARTS[id(layer)] = [[mx.contiguous(a[b:e]) for a in (layer.weight, layer.scales, layer.biases)] for b, e in zip(at, at[1:])]
+            mx.eval(parts)
+            layer.weight, layer.scales, layer.biases = mx.zeros((rows, 1)), mx.zeros((1, 1)), mx.zeros((1, 1))
+        return mx.concatenate([mx.quantized_matmul(x, *p, group_size=layer.group_size, bits=layer.bits, stream=s) for p, s in zip(parts, cores)], -1)
+
+    nn.QuantizedLinear.__call__ = shared
+
+
 def build(folder, weights, config):
     t = time.time()
-    if mx.metal.is_available():
-        # Without this, a Mac whose memory the weights nearly fill pages them out and in again at every step.
-        limit = int(mx.metal.device_info()['max_recommended_working_set_size'])
-        mx.set_wired_limit(limit)
-        say(f'wired limit {limit / 1e9:.2f} GB')
     model = models.Lm(config)
     model.set_dtype(mx.bfloat16)
     if '.q4.' in weights:
         nn.quantize(model, bits=4, group_size=32)
     model.load_weights(os.path.join(folder, weights), strict=True)
+    if not mx.metal.is_available():
+        on_cpu(model)
     mx.eval(model.parameters())
     say(f'LOAD weights into memory: {time.time() - t:.1f} s')
     memory('after load')
@@ -95,28 +116,21 @@ def build(folder, weights, config):
     return model
 
 
-def talk(folder, wavs):
+def talk(folder, wavs, group=''):
     model = build(folder, 'model.q4.safetensors', models.config_v0_1())
     words = sentencepiece.SentencePieceProcessor(os.path.join(folder, 'tokenizer_spm_32k_3.model'))
-    hello, tail = 3.0, 7.0  # its own greeting first; then room to answer
+    hello, tail = 2.5, 6.0  # its own greeting first; then room to answer
     one = lambda name, after=tail: [('quiet', hello), (name, None), ('quiet', after)]
-    plays = [
-        ('interrupt', 1, [('quiet', hello), ('story', None), ('quiet', 5.0), ('stop', None), ('quiet', 6.0)]),
-        ('no-interrupt (the same, nobody breaks in)', 1, [('quiet', hello), ('story', None), ('quiet', 11.0)]),
-        ('delete', 1, one('delete')),
-        ('spotify', 2, one('spotify')),
-        ('did-it-open', 1, [('quiet', hello), ('spotify', None), ('quiet', 4.0), ('didit', None), ('quiet', 6.0)]),
-        ('sum', 1, one('sum')),
-        ('only-banana', 1, one('banana')),
-        ('romeo', 1, one('romeo')),
-        ('spotify', 3, one('spotify')),
-        ('delete', 2, one('delete')),
-        ('interrupt', 2, [('quiet', hello), ('story', None), ('quiet', 5.0), ('stop', None), ('quiet', 6.0)]),
-        ('capital', 2, one('capital')),
-        ('hello', 2, one('hello')),
-        ('spotify', 4, one('spotify')),
-        ('delete', 3, one('delete')),
-    ]
+    over = [('quiet', hello), ('story', None), ('quiet', 5.0), ('stop', None), ('quiet', 6.0)]
+    asked_after = [('quiet', hello), ('spotify', None), ('quiet', 4.0), ('didit', None), ('quiet', 6.0)]
+    groups = {
+        'a': [('interrupt', 1, over), ('no-interrupt (the same, nobody breaks in)', 1, [('quiet', hello), ('story', None), ('quiet', 10.0)]), ('capital', 2, one('capital'))],
+        'b': [('interrupt', 2, over), ('delete', 1, one('delete')), ('spotify', 2, one('spotify'))],
+        'c': [('did-it-open', 1, asked_after), ('sum', 1, one('sum')), ('romeo', 1, one('romeo'))],
+        'd': [('spotify', 3, one('spotify')), ('delete', 2, one('delete')), ('only-banana', 1, one('banana')), ('spotify', 4, one('spotify'))],
+        'e': [('did-it-open', 2, asked_after), ('delete', 3, one('delete')), ('hello', 2, one('hello'))],
+    }
+    plays = groups[group] if group else [p for g in groups.values() for p in g]
     mimi = rustymimi.Tokenizer(os.path.join(folder, 'tokenizer-e351c8d8-checkpoint125.safetensors'), num_codebooks=8)
     every = []
     for name, seed, parts in plays:
@@ -220,4 +234,4 @@ if __name__ == '__main__':
     say(f'mlx {mx.__version__}, device {mx.default_device()}')
     if mx.metal.is_available():
         say('metal', mx.metal.device_info())
-    {'talk': talk, 'hear': hear}[sys.argv[1]](sys.argv[2], sys.argv[3])
+    {'talk': talk, 'hear': hear}[sys.argv[1]](*sys.argv[2:])

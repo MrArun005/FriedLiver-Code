@@ -1,7 +1,7 @@
 name: Moshi trial
 
-# Kyutai's Moshi (open weights, full duplex, no key) tried as the talking half of Maya, on CI's Mac: how fast a step is,
-# how much memory it takes, what it answers to a synthetic voice (macOS `say`), and whether it stops when spoken over.
+# Kyutai's Moshi (open weights, full duplex, no key) tried as the talking half of Maya: how fast a step is, how much
+# memory it takes, what it answers to a synthetic voice (macOS `say`), and whether it stops when spoken over.
 # Only a measurement: nothing of it is built into the app. The numbers are in the log.
 on:
   push:
@@ -41,51 +41,15 @@ jobs:
           path: ${{ runner.temp }}/wavs
           retention-days: 3
 
-  mac:
-    needs: voice
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The machine
-        run: |
-          sw_vers
-          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu vm.swapusage
-          df -h / | tail -1
-      - name: Install Kyutai's package
-        run: |
-          brew list python@3.12 >/dev/null 2>&1 || brew install -q python@3.12
-          "$(brew --prefix)/bin/python3.12" -m venv "$RUNNER_TEMP/moshi"
-          "$RUNNER_TEMP/moshi/bin/pip" install -q moshi_mlx==0.3.0
-          "$RUNNER_TEMP/moshi/bin/pip" list 2>/dev/null | grep -i -E 'mlx|mimi|sphn|numpy'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: moshi-trial-voice
-          path: ${{ runner.temp }}/wavs
-      - name: Fetch the official weights
-        run: |
-          get() { # repository, revision, file, sha256, folder
-            mkdir -p "$RUNNER_TEMP/$5"
-            curl -fsSL --retry 8 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/$5/$3" "https://huggingface.co/$1/resolve/$2/$3"
-            [ "$4" = - ] || echo "$4  $RUNNER_TEMP/$5/$3" | shasum -a 256 -c
-          }
-          q4=ce562a51ae571c1a7b70e8230b9af53ecc0bee5b
-          time get kyutai/moshika-mlx-q4 $q4 model.q4.safetensors f98f2b4055823b2836d24a8db519492e4cf0a9a9f605d7fd1a41f46360457dcf talk
-          get kyutai/moshika-mlx-q4 $q4 tokenizer-e351c8d8-checkpoint125.safetensors 09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50 talk
-          get kyutai/moshika-mlx-q4 $q4 tokenizer_spm_32k_3.model 78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d talk
-      - name: Talk with Moshi
-        if: ${{ !cancelled() }}
-        timeout-minutes: 22
-        env:
-          TRIAL_BUDGET_S: '1140'
-        run: |
-          "$RUNNER_TEMP/moshi/bin/python" scripts/moshi-trial.py talk "$RUNNER_TEMP/talk" "$RUNNER_TEMP/wavs"
-
-  # More memory and no graphics processor: too slow to judge speed, the same words and behaviour.
+  # CI's Mac (7 GB, 5 GB of it for the graphics processor) cannot hold the 4.8 GB of weights without paging; the first
+  # runs of this workflow measured that. Here there is memory but no graphics processor: too slow to judge speed by, the
+  # same words and behaviour. One machine for each group of conversations.
   linux:
     needs: voice
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [a, b, c, d, e]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -96,8 +60,11 @@ jobs:
         run: lscpu | grep -E 'Model name|^CPU\(s\)'; free -g; df -h /; python3 --version
       - name: Install Kyutai's package
         run: |
-          python3 -m venv "$RUNNER_TEMP/moshi"
-          "$RUNNER_TEMP/moshi/bin/pip" install -q moshi_mlx==0.3.0
+          pipx install -q uv==0.14.0
+          PATH="$HOME/.local/bin:/opt/pipx_bin:$PATH"
+          uv venv -q --python 3.12 "$RUNNER_TEMP/moshi"
+          uv pip install -q --python "$RUNNER_TEMP/moshi/bin/python" moshi_mlx==0.3.0 mlx==0.26.5 mlx-cpu==0.26.5
+          "$RUNNER_TEMP/moshi/bin/python" -c 'import mlx.core as mx; print(mx.__version__, mx.default_device())'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: moshi-trial-voice
@@ -115,8 +82,9 @@ jobs:
           get kyutai/moshika-mlx-q4 $q4 tokenizer_spm_32k_3.model 78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d talk
       - name: Talk with Moshi
         if: ${{ !cancelled() }}
-        timeout-minutes: 22
+        timeout-minutes: 25
         env:
-          TRIAL_BUDGET_S: '1140'
+          TRIAL_BUDGET_S: '1380'
+          GROUP: ${{ matrix.group }}
         run: |
-          "$RUNNER_TEMP/moshi/bin/python" scripts/moshi-trial.py talk "$RUNNER_TEMP/talk" "$RUNNER_TEMP/wavs"
+          "$RUNNER_TEMP/moshi/bin/python" scripts/moshi-trial.py talk "$RUNNER_TEMP/talk" "$RUNNER_TEMP/wavs" "$GROUP"
