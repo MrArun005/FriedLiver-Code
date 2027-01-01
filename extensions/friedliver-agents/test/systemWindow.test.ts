@@ -40,6 +40,7 @@ function control(reply: (e: Exec) => object | undefined, platform: NodeJS.Platfo
         if (script === PS.uiRead && weighs(data.depth)) return { code: 0, stdout: JSON.stringify({ trusted: true, ...plainWindow({ words: 'A board to draw on' }) }) + '\r\n', stderr: '' };
         return { code: 0, stdout: JSON.stringify(reply({ ...e, input: JSON.stringify({ script, data }) }) ?? {}) + '\r\n', stderr: '' };
       }
+      if (e.args.join(' ').includes('NSRunningApplication.running')) return { code: 0, stdout: JSON.stringify(reply(e)), stderr: '' };
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
       if (e.args[0] === 'read' && weighs(e.args[4])) return { code: 0, stdout: JSON.stringify({ trusted: true, ...plainWindow() }) + '\n', stderr: '' };
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(e) }) + '\n', stderr: '' };
@@ -99,9 +100,25 @@ describe('SystemControl: system_window', () => {
     expect(helper()).toEqual([]);
     expect(await p.run(signal)).toBe("Done: Tile Google Chrome's window to the left half of the screen. Google Chrome's window is now 960 × 1050 at (0, 25), the left half; the screen's usable area is 1920 × 1050.");
     expect(helper()[0].args).toEqual(['arrange', '601', 'tile_left']);
-    for (const action of WINDOW_ACTIONS) expect((await sys.prepare({ tool: 'system_window', app: 'Code', action })).text).toMatch(/Code's window/);
+    for (const action of WINDOW_ACTIONS.filter((a) => a !== 'quit')) expect((await sys.prepare({ tool: 'system_window', app: 'Code', action })).text).toMatch(/Code's window/);
     expect(await sys.windowState('Code')).toMatchObject({ width: 960 });
     expect(helper().at(-1)!.args).toEqual(['arrange', '602', 'frame']);
+  });
+
+  it('quits an app by asking it, never by force, and says so only once it has gone', async () => {
+    let gone = true;
+    let script = '';
+    const { sys } = control((e) => ((script = e.args.join(' ')), { gone }));
+    const quit = await sys.prepare({ tool: 'system_window', app: 'Code', action: 'quit' });
+    expect(quit).toMatchObject({ target: 'app:Code', text: 'Quit Code (it asks first about anything not saved)' });
+    expect(await quit.run(signal)).toBe('Done: Code has quit.');
+    expect(script).toMatch(/app\.terminate;/);
+    expect(script).not.toMatch(/forceTerminate/);
+    gone = false;
+    await expect((await sys.prepare({ tool: 'system_window', app: 'Code', action: 'quit' })).run(signal)).rejects.toThrow(/still open.*not saved/);
+    await expect(sys.prepare({ tool: 'system_window', app: 'FriedLiver', action: 'quit' })).rejects.toThrow(/its own windows/);
+    const win = control(() => ({ ok: true }), 'win32');
+    await expect(win.sys.prepare({ tool: 'system_window', app: 'chrome', action: 'quit' })).rejects.toThrow(/only on the Mac/);
   });
 
   it("refuses FriedLiver's own windows and says what the helper refused", async () => {
@@ -461,5 +478,27 @@ describe('Undo last action for system_window (appUndo.ts windowUndoable)', () =>
     expect(sys.undoable()).toBeUndefined();
     await (await sys.prepare({ tool: 'system_window', app: 'Code', action: 'tile_left' })).run(signal);
     expect(sys.undoable()).toBeUndefined();
+  });
+});
+
+describe("the Mac's Wi-Fi", () => {
+  const wifi = (ports: string, state: string) => {
+    const ran: string[][] = [];
+    const sys = new SystemControl({
+      platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: HELPER,
+      run: async (e): Promise<ExecResult> => {
+        ran.push([e.file, ...e.args]);
+        return { code: 0, stdout: e.args[0] === '-listallhardwareports' ? ports : e.args[0] === '-getairportpower' ? `Wi-Fi Power (en1): ${state}\n` : '', stderr: '' };
+      },
+    });
+    return { ran, turn: async (on: boolean) => (await sys.prepare({ tool: 'system_setting', name: 'wifi', on })).run(signal) };
+  };
+  const PORTS = 'Hardware Port: Ethernet\nDevice: en0\nEthernet Address: 00\n\nHardware Port: Wi-Fi\nDevice: en1\nEthernet Address: 01\n';
+  it('is switched on its own device, and said only as the Mac then reports it', async () => {
+    const off = wifi(PORTS, 'Off');
+    expect(await off.turn(false)).toBe('Done: Wi-Fi is off.');
+    expect(off.ran[1]).toEqual(['/usr/sbin/networksetup', '-setairportpower', 'en1', 'off']);
+    await expect(off.turn(true)).rejects.toThrow(/did not take it: Wi-Fi is still off/);
+    await expect(wifi('Hardware Port: Ethernet\nDevice: en0\n', 'On').turn(true)).rejects.toThrow('This Mac has no Wi-Fi.');
   });
 });
