@@ -566,11 +566,19 @@ export const CLAUDE_NO_WEB_META = {
 const OUTSIDE_BROWSER = 'mcp__friedliver-browser';
 
 /**
+ * A chat that works for the person on their screen starts without what they set up for writing code: no plugins' skills,
+ * servers or hooks, and no connectors. She cannot use them there (shared/likeAPerson.ts), and they were some 20,000
+ * tokens of each request. Their own settings are still read (the model, how they sign in). Low effort unless the person
+ * chose one: most steps are one plain call.
+ */
+const LEAN = { skills: [] as string[], strictMcpConfig: true, settings: { disableAllHooks: true }, effort: 'low' };
+
+/**
  * Claude's session options for a chat (not read-only), by whether voice started it like a person and how it
  * researches (shared/research.ts researchOf). Never the browser server meant for Claude Code outside FriedLiver.
  */
-export function claudeOptionsFor(likeAPerson: boolean, research: ResearchMode): { claudeCode: { options: { disallowedTools: string[] } } } {
-  return { claudeCode: { options: { disallowedTools: [...(claudeMetaFor(likeAPerson, research)?.claudeCode.options.disallowedTools ?? []), OUTSIDE_BROWSER] } } };
+export function claudeOptionsFor(likeAPerson: boolean, research: ResearchMode): { claudeCode: { options: { disallowedTools: string[] } & Partial<typeof LEAN> } } {
+  return { claudeCode: { options: { ...(likeAPerson ? LEAN : {}), disallowedTools: [...(claudeMetaFor(likeAPerson, research)?.claudeCode.options.disallowedTools ?? []), OUTSIDE_BROWSER] } } };
 }
 
 /** What claudeOptionsFor adds the outside browser server to: undefined for a typed chat that uses its own tools. */

@@ -1,6 +1,6 @@
 # Known defects and limits
 
-Updated 2026-12-23. In a published version unless said otherwise.
+Updated 2027-01-01. In a published version unless said otherwise.
 
 | # | Defect | Where | State |
 |---|---|---|---|
@@ -81,3 +81,15 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 75 | Not a defect of FriedLiver: the audit's `qa-v-saved-note` counted windows, and the second note was a tab ("Untitled 2", picture kept) | the audit's own check | Check corrected 25 Dec. Scores given before (56 and 58 of 64) stay as they were counted |
 | 76 | Spoken answers always began with "Done.", also when she said that she could not do it | second judge and the words of `qa-correct-midway`, `qa-plain-divs` | Fixed in `ac97229`, with tests; a false "done" said aloud. In every version with voice before it |
 | 77 | Saving in one step has no test on Windows: its tests use a Linux desktop with real files, and 53 of them failed on a Windows host for the names of the files only (run 51766299036) | `b7867ea` and after | Open: a Windows test is asked for. Until then it counts as **not tested on Windows** |
+| 78 | Mac: Word, sheet and slides work without a window always failed ("LibreOffice's helper ended early"), with a macOS crash report each time: macOS lets only LibreOffice start its own Python (26.8) | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`: `bin/friedliver-office` runs it from its library. The real-LibreOffice tests pass on a Mac with 26.8.4 |
+| 79 | Agents that take the tools over HTTP (Claude) got a window's screenshot as a file name only, never the picture | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`, with a test |
+| 80 | Each finished chat kept its own Claude process for as long as any chat was in use: 14 on an 8 GB Mac | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`, with a test: a chat's session is closed after the idle minutes and loaded again for its next message. Not measured with the real Claude yet |
+| 81 | LibreOffice's Save dialog was refused as a password box for its tick box "Save with password" | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`, with a test; "Show password" and "Save password" still count |
+| 82 | Mac with Stage Manager: a window that was minimized was reported as not minimized | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`; seen on a real Mac, 2 of 2 (the old helper failed the same step) |
+| 83 | Mac: a web page's drop-down could not be set | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`. On a practice booking page, by the helper alone: 3 of 3 in Safari and 3 of 3 in Chrome |
+| 84 | Mac: a web page's date or time box could not be filled; in Safari it stayed "Invalid value" when stepped | `8f4c843b`, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs`: its parts are stepped (Safari) or typed (Chrome) and read back; the same 6 bookings. Only where the system language is English; elsewhere it says so and changes nothing |
+| 85 | Mac: OCR said only "ocr failed" | `8f4c843b`, the owner's Mac, 1 Jan 2027 | `fix/maya-failed-jobs`: the system's reason is given. The cause of the failures seen is not known |
+| 86 | Mac: every new build asked for the keychain password again, "Always Allow" or not: with no Apple team, macOS binds the saved key to one exact build | all, the owner's Mac | `fix/maya-failed-jobs`: `bin/keep-key.sh <old app> <new app>`, run by the installer before the new one takes its place, hands the key over. Shown with two real builds on a throwaway keychain: refused before (-25293), read after; put back when the new one dies half way. Not done with the real key yet |
+| 87 | Maya's Claude started with the person's own Claude Code plugins, hooks and connectors: about 20,000 more tokens in each request, and slower | `fix/maya-failed-jobs` before this change, the owner's Mac, 1 Jan 2027 | Fixed on `fix/maya-failed-jobs` (`claudeOptionsFor`), with a test: a clean start, and low effort unless the person chose one. Numbers in BENCHMARKS.md |
+| 88 | Mac, in the background: another app (TextEdit) came in front of the person's for about a second as Maya minimized a window | `fix/maya-failed-jobs`, the owner's Mac with Stage Manager, 1 Jan 2027, once | Open. Minimizing is the likely cause by the time it happened; not repeated |
+| 89 | Mac, in the background: LibreOffice came in front for about 2 seconds while a spreadsheet was made, though started with `--headless` | `fix/maya-failed-jobs`, the owner's Mac, 1 Jan 2027, once; two Word memos made the same way did not show it | Open. Likely the hidden LibreOffice itself: nothing else had opened it |

@@ -6,6 +6,8 @@
 # - friedliver-ui: reads and uses the controls in another app's window (the system_ui_* tools).
 # - friedliver-pointer: the FriedLiver pointer, which shows on screen where and what app control acts on.
 # - friedliver-screen: the whole desktop (system_screen, system_ui_point with screen) and OCR (system_ui_read ocr).
+# - friedliver-office: LibreOffice's own Python, run from its library (system_document).
+# - keep-key: gives the saved key to the build that replaces this one, so an update asks for no keychain password.
 # `build.sh --check` only type-checks (CI on every push).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -14,6 +16,8 @@ if [ "${1:-}" = "--check" ]; then
 	swiftc -swift-version 5 -typecheck "$here/friedliver-ui.swift"
 	swiftc -swift-version 5 -typecheck "$here/friedliver-pointer.swift"
 	swiftc -swift-version 5 -typecheck "$here/friedliver-screen.swift"
+	swiftc -swift-version 5 -typecheck "$here/friedliver-office.swift"
+	cc -Wall -Werror -fsyntax-only "$here/keep-key.c"
 	exec swiftc -swift-version 5 -typecheck "$here/friedliver-fsevents.swift"
 fi
 out=${1:-"$here/../bin/friedliver-dictate"}
@@ -44,3 +48,12 @@ swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos12" -o "$scr" "$here/
 chmod 755 "$scr"
 codesign --force --sign - --identifier com.friedliver.screen "$scr"
 echo "built $scr"
+office="$(dirname "$out")/friedliver-office"
+swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos12" -o "$office" "$here/friedliver-office.swift"
+chmod 755 "$office"
+codesign --force --sign - --identifier com.friedliver.office "$office"
+echo "built $office"
+cc -Wall -Werror -O2 -dynamiclib -mmacosx-version-min=12.0 -framework Security -framework CoreFoundation -o "$(dirname "$out")/keep-key.dylib" "$here/keep-key.c"
+install -m 755 "$here/keep-key.sh" "$(dirname "$out")/keep-key.sh"
+codesign --force --sign - --identifier com.friedliver.keep-key "$(dirname "$out")/keep-key.dylib"
+echo "built $(dirname "$out")/keep-key.dylib"

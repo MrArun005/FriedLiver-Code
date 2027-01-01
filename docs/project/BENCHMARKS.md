@@ -3,6 +3,19 @@
 Conditions and raw results are kept; numbers from different conditions are not compared. No result here is of `8b8a4aa`.
 No comparison with Skydive has been measured.
 
+## Maya's Claude with a clean start, ten file jobs, the owner's Mac, 2027-01-01
+
+Real Claude (Opus 5.5) through the extension's own code with no editor window, three jobs at a time, apps blocked because the owner was using the screen. Order: before, after, after, before.
+
+| | Before | After |
+|---|---|---|
+| Right | 9 and 9 of 10 | 9 and 9 of 10 |
+| All ten jobs, added up | 161 s and 141 s | 102 s and 100 s |
+| Median job | 14.4 s and 12.9 s | 7.7 s and 6.9 s |
+| Tokens in the first request | about 66,000 | about 46,000 |
+
+The job that failed each time (trim a video) needed an app. The clean start and low effort were changed together, so their shares are not known. File jobs only: says nothing of jobs in apps or on web pages, nor whether low effort is worse at long jobs.
+
 ## 75 chores from Skydive prompts (chores 5.0.0, Linux, a small Claude model, Full auto), 2026-12-30
 
 | | Before the cards were trimmed (`f`, unfinished) | After (`g`) | Final build (`h`, `i`; the app as in `b7b26ebd`) |

@@ -13,7 +13,6 @@ The first release decision is whether Maya can complete ordinary tasks faster wh
 | One additional isolated Budget search, 27.279 s | Session creation 1.755 s. First app lookup at 10.234 s, window read at 13.193 s, actions at 19.310 and 24.071 s. Four simulated handlers totaled 5.13 ms. The remaining gaps include transport, tool orchestration and inference. Their individual costs are unknown. |
 | Linux desktop suite and separate Firefox ESR probe | Four of eight attempted actions worked, 35 skipped. Missing MIME utilities affected one failure. The partial rerun is diagnostic only. Six of nine shortcuts worked with the registered browser name, zero with the alias. History and address-bar commands failed. |
 | [Companion CI](https://github.com/MrArun005/FriedLiver-Code/actions/runs/52084678397) | Windows passed. Linux voice delivery failed. macOS Accessibility was unavailable locally. The temporary Electron home triggered Keychain and invalidated startup timing. |
-| [Freefall raw rows](https://github.com/walidboulanouar/freefall/blob/f5e19abac1d4d8f6868625b83ff0ccc30ab6e65d/benchmarks/models/partial.json) | Luna scored 26/30, 12/12 safety, median 3.8405 s. The original prompts and equivalent timing boundaries were unavailable. These independent results cannot establish a speed ratio or winner. |
 
 **Three hypotheses to test first**
 
@@ -114,7 +113,7 @@ Use fixed seeds for fixtures and randomized order for paired variants. Keep the 
 
 The 1,000 distinct requests comprise 100 desktop control, 100 navigation, 100 screen understanding, 150 coding, 100 browser, 100 research, 100 documents, 75 voice, 100 multi-step, 50 recovery and 25 context tasks. Repeats and OS variants do not increase the distinct request count. Keep real-world outcomes separate from synthetic planner and scripted executor results. Freeze a development set and a separate held-out release set. Use independent graders such as a saved file hash, document parser, browser event log, actual selection, app state or local service receipt.
 
-For a direct Freefall or Skydive comparison, preregister shared tasks and scoring before any measured run. Compare defaults first and matched models as a separate experiment. Include onboarding, recovery, prompts for help, privacy exposure and required subscriptions. If the reference build or access is unavailable, publish a Maya-only result. Do not infer parity from the public benchmark.
+For a direct Skydive comparison, preregister shared tasks and scoring before any measured run. Compare defaults first and matched models as a separate experiment. Include onboarding, recovery, prompts for help, privacy exposure and required subscriptions. If the reference build or access is unavailable, publish a Maya-only result. Do not infer parity from the public benchmark.
 
 ## 7. Suggested delivery order
 

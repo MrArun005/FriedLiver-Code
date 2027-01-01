@@ -93,7 +93,7 @@ export function readings(text: string): string[] {
 export const hasLineBreak = (text: string): boolean => /[\n\r\u0085\u2028\u2029\u000b\u000c]/.test(text);
 
 /**
- * Buttons that back out of a dialog (after Freefall's BACKS_OUT): Cancel, Not now, Keep editing, Back, Dismiss, Never
+ * Buttons that back out of a dialog: Cancel, Not now, Keep editing, Back, Dismiss, Never
  * mind, and the same in the other languages. Pressing one in "Delete draft?" deletes nothing, so the dialog's question
  * does not make it caution; a name that is itself risky ("Cancel subscription") still is. A bare "No" is not one: in
  * "Keep your changes?" it throws them away.

@@ -105,7 +105,7 @@ it.runIf(process.env.FRIEDLIVER_OFFICE === '1')('LibreOffice is on this machine'
 describe.skipIf(!has)('LibreOffice itself', () => {
   const plan = async (c: Omit<DocumentCall, 'tool'>) =>
     planDocument({ tool: 'system_document', ...c }, {
-      platform: HERE, home: dir, documents: new Set(), sensitive: () => false, trash: (f) => rm(f), office: await officeWorker(HERE, process.env, spawnRunner(HERE)),
+      platform: HERE, home: dir, documents: new Set(), sensitive: () => false, trash: (f) => rm(f), office: await officeWorker(HERE, process.env, spawnRunner(HERE), path.resolve(__dirname, '../bin/friedliver-office')),
     });
   const run = async (c: Omit<DocumentCall, 'tool'>) => (await plan(c)).run(go);
   it('does a sheet: cells, formulas, sorting, looks, freezing, a rule, a chart and a pivot table by month', async () => {

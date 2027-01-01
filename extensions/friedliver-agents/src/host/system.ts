@@ -5896,7 +5896,7 @@ export class SystemControl {
       case 'system_files': {
         const deps = this.filesDeps();
         const documents = call.tool === 'system_document' || (call.tool === 'system_files' && call.action === 'read' && call.paths.some((f) => /\.(?:ods|xlsx?|odt|docx?|rtf|odp|pptx?)$/i.test(f)));
-        const office = documents ? { office: await officeWorker(this.platform!, this.env, (e, sig) => this.run(e, sig)) } : {};
+        const office = documents ? { office: await officeWorker(this.platform!, this.env, (e, sig) => this.run(e, sig), this.deps.uiHelper?.replace(/[^/]*$/, 'friedliver-office')) } : {};
         const { shows, run, ...plan } = await (call.tool === 'system_table' ? planTable(call, deps) : call.tool === 'system_document' ? planDocument(call, { ...deps, ...office }) : planFiles(call, { ...deps, ...office }));
         return { tool, ...plan, run: async (signal) => {
           const said = this.hidden(await run(signal));

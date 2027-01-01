@@ -1,6 +1,13 @@
 # Project state
 
-Updated 2026-12-31. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2027-01-01. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+
+## 1 January: what failed on the owner's Mac
+
+- On `8f4c843b`, 15 of the 19 chores that had failed on the owner's Mac now work. The other 81 were not run again, so this is no new score.
+- The causes found are fixed on `fix/maya-failed-jobs` (from `0285eb7e`), defects 78 to 86. Not reviewed, not merged, not in any build.
+- Maya's Claude starts clean there (defect 87). Two new defects are open: 88 and 89, apps that come forward for a moment in the background.
+- A first try at Maya with no FriedLiver at all: `src/standalone/maya.ts`, a plain Node process that the Companion finds as it finds a window. Five requests over the real voice link were answered right. Not in any build. Missing: cards (what needs a yes is refused), settings, and a way to start it from the Companion.
 
 ## Now, 31 December
 

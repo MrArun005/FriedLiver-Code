@@ -125,9 +125,11 @@ export const saysNothing = (name: string): boolean =>
   !/(?!\p{Script=Latin})\p{L}/u.test(readable(name)) &&
   /^\W*((please )?(enter|type|write|input|tap|click|fill)( (it|here|in|below|text|value|your answer|this))*|your (answer|response|reply|text)|(text|input|entry|edit|form|unnamed|untitled)? ?(field|box|area|entry|input|text ?box|control|value|text)|text|value|answer|required|optional|placeholder|input ?\d+|field ?\d+|x+|[0-9_ .*•-]*)\W*$/i.test(readable(name).trim());
 const CODE_ASKED = /\b(sent|texted|e-?mailed|messaged) (you |him |her |them )?(a |an |the |your )?(\S+ ){0,3}(code|digits)\b|\b(enter|type|input|fill in|use)\b.{0,30}\b(code|digits)\b.{0,60}\b(sent|texted|e-?mailed|received|from (your|the) (phone|sms|e-?mail|app|authenticator))\b|\b(code|digits)\b.{0,40}\b(we|just|was|has been|we just|we[’']ve) (sent|texted|e-?mailed)\b|\bcode (sent|texted|e-?mailed) (to|by|via)\b/i;
+/** A tick box that locks the file being saved ("Save with password", LibreOffice's Save dialog): it says nothing of the boxes beside it. "Show password" and "Save password" do. */
+const LOCKS_THE_FILE = (n: Seen): boolean => /^(checkbox|switch)$/.test(n.role) && /^(save|protect|encrypt)\b.* with (a )?pass ?word$/i.test(n.name);
 /** The words that label an unnamed box: up to three texts before it, back to the box before; else the one after it. */
 function labelOf(name: string, window: readonly Seen[], id?: string): string[] {
-  const texts = (n: Seen) => !WRITTEN_IN.test(n.role) && !/^(window|web page|web area|document)$/.test(n.role) && !/button$|^(link|menu item|tab|image)$/.test(n.role) && !!n.name.trim() && n.name.length < 400;
+  const texts = (n: Seen) => !WRITTEN_IN.test(n.role) && !LOCKS_THE_FILE(n) && !/^(window|web page|web area|document)$/.test(n.role) && !/button$|^(link|menu item|tab|image)$/.test(n.role) && !!n.name.trim() && n.name.length < 400;
   const spots = window.map((n, i) => ({ n, i })).filter(({ n }) => (id ? n.id === id : /^(text field|text area|entry|combo box|editor|textbox|spin button|search field|)$/.test(n.role) && n.name.trim() === name.trim()));
   const out: string[] = [];
   for (const { i } of spots) {

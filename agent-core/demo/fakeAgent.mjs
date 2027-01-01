@@ -100,6 +100,8 @@ const needsTerminalLogin = process.argv.includes('--require-login');
 if (process.argv.includes('--logout')) rmSync(LOGIN_MARKER, { force: true });
 const images = process.env.FAKE_AGENT_IMAGES !== '0';
 const loadSession = process.env.FAKE_AGENT_LOAD_SESSION === '1';
+const closeSession = process.env.FAKE_AGENT_CLOSE_SESSION === '1';
+const closed = new Set();
 const httpMcp = process.env.FAKE_AGENT_MCP_HTTP !== '0';
 let authenticated = false;
 let nextSession = 1;
@@ -1108,6 +1110,8 @@ acp
     protocolVersion: acp.PROTOCOL_VERSION,
     agentCapabilities: {
       loadSession,
+      // Like Claude's adapter (FAKE_AGENT_CLOSE_SESSION=1): a session can be closed, and is gone until it is loaded again.
+      ...(closeSession ? { sessionCapabilities: { close: {} } } : {}),
       promptCapabilities: { image: images },
       mcpCapabilities: { http: httpMcp },
       // Like Claude's and Codex's adapters: it signs out itself, and says which account it runs as.
@@ -1150,8 +1154,13 @@ acp
     announceSession(client, sessionId);
     return { sessionId, ...sessionSetup(state) };
   })
+  .onRequest(acp.methods.agent.session.close, ({ params }) => {
+    closed.add(params.sessionId);
+    return {};
+  })
   .onRequest(acp.methods.agent.session.load, ({ params, client }) => {
     if (!loadSession) throw acp.RequestError.methodNotFound('session/load');
+    closed.delete(params.sessionId);
     sessionCwd.set(params.sessionId, params.cwd);
     sessionMcp.set(params.sessionId, params.mcpServers ?? []);
     sessionMeta.set(params.sessionId, params._meta);
@@ -1203,6 +1212,7 @@ acp
     cancels.get(params.sessionId)?.();
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
+    if (closed.has(params.sessionId)) throw acp.RequestError.resourceNotFound(params.sessionId);
     const { sessionId } = params;
     // The Windows shell note (agentShell.ts shellNote) is for real agents; the echo ignores it, so tests read the same on every OS.
     const texts = params.prompt.filter((b) => b.type === 'text' && !b.text.startsWith('This computer runs Windows.')).map((b) => b.text);

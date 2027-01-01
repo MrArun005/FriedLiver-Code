@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { HttpTools } from '../bridge/http';
-import { toolError } from '../bridge/mcp';
+import { toolAnswer, toolError } from '../bridge/mcp';
 import { BRIDGE_LIMITS, EXTERNAL_CLIENT, isExternal, parseRequest, type BridgeCall, type BridgeResponse } from '../bridge/protocol';
 
 /** Does what a chat's agent asked; throwing sends the message back to the agent as the tool's error. */
@@ -95,7 +95,7 @@ export class BridgeServer {
       externalKey: () => this.chats.get(EXTERNAL_CLIENT),
       call: (chatId, call, signal) =>
         this.handler(chatId, call, signal).then(
-          (text) => ({ content: [{ type: 'text' as const, text: fit(text) }] }),
+          (text) => toolAnswer(call.tool, fit(text)),
           (err: unknown) => toolError(fit(err instanceof Error ? err.message : String(err))),
         ),
       omitFor: this.omitFor,

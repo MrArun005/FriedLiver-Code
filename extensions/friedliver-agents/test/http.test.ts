@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -123,6 +123,15 @@ describe('the FriedLiver tools over HTTP', () => {
       expect(JSON.stringify(got), m.method).toBe(byId.get(m.id));
     }
   }, 20_000);
+
+  it("sends a window's picture with the answer, as the stdio server does", async () => {
+    const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'fl-shot-')), 'window-1.png');
+    const png = Buffer.from('89504e470d0a1a0a00', 'hex');
+    await writeFile(file, png);
+    const { url, token } = await start(async () => `Saved to ${file}. Read that file to see it now: it is private.`);
+    const answer = events(await post(url, token, rpc(1, 'tools/call', { name: 'system_screenshot_window', arguments: { app: 'Notes' } }))).at(-1);
+    expect(answer.result.content[1]).toEqual({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
+  });
 
   it('acts as the chat a token belongs to, and refuses anything else', async () => {
     const calls: string[] = [];

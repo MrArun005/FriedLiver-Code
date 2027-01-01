@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { lastReply, type Item } from '../src/shared/model';
-import { CLAUDE_LIKE_A_PERSON_META } from '../src/shared/session';
+import { CLAUDE_LIKE_A_PERSON_META, claudeOptionsFor } from '../src/shared/session';
 import { LIKE_A_PERSON_BRIEF } from '../src/shared/system';
 import { BACK_TO, LOOKING_UP, OFF_SCREEN_AUTO, friedLiverScreenToolName, lookupChip, ownAppTool, ownLookUp, screenTool, voiceModeOf } from '../src/shared/likeAPerson';
 import { offScreenTools } from '../src/bridge/mcp';
@@ -49,6 +49,11 @@ describe('the setting and what a like-a-person chat keeps', () => {
     expect(friedLiverScreenToolName(undefined, 'system_ui_read (friedliver MCP Server)')).toBe(true);
     expect(friedLiverScreenToolName(undefined, 'Read README.md')).toBe(false);
     expect(friedLiverScreenToolName(undefined, 'friedliver index_search')).toBe(false);
+  });
+
+  it('starts Claude without the plugins, hooks and connectors set up for code; a typed chat keeps them', () => {
+    expect(claudeOptionsFor(true, 'onScreen').claudeCode.options).toMatchObject({ skills: [], strictMcpConfig: true, settings: { disableAllHooks: true }, effort: 'low' });
+    expect(Object.keys(claudeOptionsFor(false, 'onScreen').claudeCode.options)).toEqual(['disallowedTools']);
   });
 
   it('turns off Claude\'s own tools that act off the screen by name, keeping its MCP tools', () => {

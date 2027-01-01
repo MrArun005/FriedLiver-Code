@@ -1,7 +1,7 @@
 import { mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answered, inbox } from '../src/shared/inbox';
 import { parseSaved, SAVE_LIMITS, saveText, settleRestored, StateFile, trimForSave, type SavedState } from '../src/host/persist';
 import { EMPTY_STATE, lastReply, type ChatView, type Item } from '../src/shared/model';
@@ -209,6 +209,33 @@ describe('restoring chats', () => {
     } finally {
       if (before === undefined) delete process.env.FAKE_AGENT_LOAD_SESSION;
       else process.env.FAKE_AGENT_LOAD_SESSION = before;
+    }
+  });
+
+  it("closes a finished chat's session while another chat goes on, and loads it again for its next message", async () => {
+    vi.stubEnv('FAKE_AGENT_LOAD_SESSION', '1');
+    vi.stubEnv('FAKE_AGENT_CLOSE_SESSION', '1');
+    try {
+      const log: string[] = [];
+      const core = makeCore(await gitRepo(), { limits: () => ({ maxRunning: 4, idleStopMinutes: 0.01 }), log: (l) => log.push(l) });
+      const done = await core.createChat('demo');
+      const going = await core.createChat('demo');
+      await core.send(done.id, 'hello');
+      const closing = (id: string) => log.filter((l) => l.startsWith(`Closing ${id}'s idle`)).length;
+      const end = Date.now() + 10_000;
+      while (!closing(done.id) && Date.now() < end) {
+        await core.send(going.id, 'more');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect([closing(done.id), closing(going.id)]).toEqual([1, 0]);
+      const before = core.exportState().chats[done.id].sessionId;
+      await core.send(done.id, 'again');
+      expect(lastReply(core.chat(done.id)!)).toBe('You said: again');
+      expect(core.exportState().chats[done.id].sessionId).toBe(before);
+      expect(core.chat(done.id)!.items.some((i) => i.kind === 'notice')).toBe(false);
+      expect(log.some((l) => l.startsWith('Stopping'))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 });

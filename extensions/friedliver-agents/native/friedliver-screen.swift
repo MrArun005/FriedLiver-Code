@@ -602,7 +602,7 @@ case "ocr":
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = true
-    do { try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request]) } catch { finish(["error": "ocr failed"]) }
+    do { try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request]) } catch { finish(["error": "ocr failed: \(error.localizedDescription)"]) }
     var lines: [[String: Any]] = []
     for observation in (request.results ?? []).prefix(400) {
         guard let candidate = observation.topCandidates(1).first else { continue }

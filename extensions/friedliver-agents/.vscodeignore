@@ -14,4 +14,7 @@
 !bin/friedliver-ui
 !bin/friedliver-pointer
 !bin/friedliver-screen
+!bin/friedliver-office
+!bin/keep-key.dylib
+!bin/keep-key.sh
 media/dist/*.map

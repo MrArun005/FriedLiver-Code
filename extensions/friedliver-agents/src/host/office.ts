@@ -16,11 +16,16 @@ export function officePrograms(platform: 'mac' | 'win' | 'linux', env: NodeJS.Pr
   return { soffice: `${at}soffice.exe`, python: `${at}python.exe` };
 }
 
-/** How a document job is done here; undefined where LibreOffice is not installed. */
-export async function officeWorker(platform: 'mac' | 'win' | 'linux', env: NodeJS.ProcessEnv, run: (e: Exec, signal: AbortSignal) => Promise<ExecResult>): Promise<FilesDeps['office']> {
+/**
+ * How a document job is done here; undefined where LibreOffice is not installed. `macPython`: bin/friedliver-office, which
+ * runs LibreOffice's Python from its library: macOS ends its program at once when anything but LibreOffice starts it
+ * (26.8: "Launch Constraint Violation").
+ */
+export async function officeWorker(platform: 'mac' | 'win' | 'linux', env: NodeJS.ProcessEnv, run: (e: Exec, signal: AbortSignal) => Promise<ExecResult>, macPython?: string): Promise<FilesDeps['office']> {
   const at = officePrograms(platform, env);
   const here = await Promise.all([at.soffice, at.python].map((f) => stat(f).then((s) => s.isFile(), () => false)));
   if (here.includes(false)) return undefined;
+  const python = platform === 'mac' && macPython && (await stat(macPython).then((s) => s.isFile(), () => false)) ? macPython : at.python;
   return async (job, signal) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'friedliver-office-'));
     let ended = false;
@@ -31,7 +36,7 @@ export async function officeWorker(platform: 'mac' | 'win' | 'linux', env: NodeJ
       const ask = path.join(dir, 'ask.json');
       await writeFile(ask, JSON.stringify({ soffice: at.soffice, profile: path.join(dir, 'profile'), pid: path.join(dir, 'pid'), ...(job.bytes ? { in: from } : { new: documentKind(from) }), ...(out ? { out } : {}), steps: job.steps }), { mode: 0o600 });
       // -I where the computer's own Python is used: it loads nothing from the folder it runs in.
-      const r = await run({ file: at.python, args: [...(platform === 'linux' ? ['-I'] : []), '-', ask], input: OFFICE_PY, timeoutMs: 90_000 }, signal);
+      const r = await run({ file: python, args: [...(platform === 'linux' ? ['-I'] : []), '-', ask], input: OFFICE_PY, timeoutMs: 90_000 }, signal);
       if (r.stderr.includes("No module named 'uno'")) throw new Error('LibreOffice is here without its Python part (the python3-uno package), so change this document in its own window: open it with system_open.');
       const start = r.stdout.indexOf('{');
       if (r.code !== 0 || start < 0) throw new Error(`Nothing was changed: LibreOffice's helper ended early${r.stderr.trim() ? ` (${r.stderr.trim().slice(-300)})` : ''}.`);

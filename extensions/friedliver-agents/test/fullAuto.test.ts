@@ -213,6 +213,12 @@ describe('one-time codes', () => {
       expect(r.cards, field).toHaveLength(0);
     }
   });
+  it('a tick box that locks the saved file names no other box, one that shows a password does', () => {
+    // LibreOffice's Save dialog on a Mac: the go-to-folder box has no name and is not in the window that was read.
+    const save = (tick: string) => [{ role: 'text', name: 'Save As:' }, { role: 'text field', name: 'Save As:' }, { role: 'text', name: 'File type:' }, { role: 'checkbox', name: tick }];
+    for (const tick of ['Save with password', 'Encrypt with password']) expect(secretField('', save(tick)), tick).toBeUndefined();
+    for (const tick of ['Show password', 'Save password']) expect(secretField('', save(tick)), tick).toEqual({ refuse: expect.any(String) });
+  });
   const SENT = [{ role: 'text', name: 'We texted a code to •••12' }];
   it('which fields are for one', () => {
     for (const f of ['OTP', 'Enter OTP', 'Verification code', 'One-time password', 'One-time passcode', 'Bestätigungscode', '確認コード', 'SMS code', 'Authenticator code', 'otp_input']) expect(secretField(f), f).toBe('code');

@@ -297,6 +297,22 @@ function finishMacApp(appPath, signing) {
 	} else {
 		log('no whole-screen helper in the app (native/build.sh not run): system_screen and OCR say so');
 	}
+	const office = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'friedliver-office');
+	if (fs.existsSync(office)) {
+		fs.chmodSync(office, 0o755);
+		run('codesign', codesignArgs(office, { ...signing, identifier: 'com.friedliver.office' }));
+		log('documents helper signed');
+	} else {
+		log('no documents helper in the app (native/build.sh not run): system_document starts LibreOffice\'s own Python');
+	}
+	const keepKey = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'keep-key.dylib');
+	if (fs.existsSync(keepKey)) {
+		fs.chmodSync(path.join(path.dirname(keepKey), 'keep-key.sh'), 0o755);
+		run('codesign', codesignArgs(keepKey, { ...signing, identifier: 'com.friedliver.keep-key' }));
+		log('key hand-over signed');
+	} else {
+		log('no key hand-over in the app (native/build.sh not run): macOS asks for the keychain password after an update');
+	}
 }
 
 /**

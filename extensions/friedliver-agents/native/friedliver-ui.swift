@@ -178,7 +178,14 @@ let roleWords: [String: String] = [
 ]
 
 func roleWord(_ element: AXUIElement) -> String {
-    roleWord(role: attribute(element, kAXRoleAttribute as String) ?? "", subrole: attribute(element, kAXSubroleAttribute as String) ?? "")
+    roleWord(element, role: attribute(element, kAXRoleAttribute as String) ?? "", subrole: attribute(element, kAXSubroleAttribute as String) ?? "")
+}
+
+/// Safari's date and time boxes, and Chrome's.
+let dateRoles: Set<String> = ["AXDateTimeArea", "AXDateField", "AXTimeField"]
+/// A page's date or time box is filled whole (fillDate); an app's own is not known to take that, and keeps its name.
+func roleWord(_ element: AXUIElement, role: String, subrole: String) -> String {
+    dateRoles.contains(role) && inWebPage(element) ? "date editor" : roleWord(role: role, subrole: subrole)
 }
 
 func roleWord(role: String, subrole: String) -> String {
@@ -714,6 +721,151 @@ func inWebPage(_ e: AXUIElement) -> Bool {
         up = attribute(current, kAXParentAttribute as String)
     }
     return false
+}
+
+/// Picks a page's drop-down choice (<select>): its value can not be set, so its menu is opened and the choice pressed.
+/// Nil when it holds `value`, else what went wrong, with the menu closed again.
+func choose(_ app: AXUIElement, _ popup: AXUIElement, _ value: String) -> String? {
+    func holds() -> String? { attribute(popup, kAXValueAttribute as String) ?? attribute(popup, kAXTitleAttribute as String) }
+    if holds() == value { return nil }
+    guard AXUIElementPerformAction(popup, kAXPressAction as CFString) == .success else { return "that drop-down did not open" }
+    var items: [AXUIElement] = []
+    // Not the app's own menu bar: a choice named "Copy" or "Close" is not that command.
+    func look(_ e: AXUIElement, _ depth: Int) {
+        let role: String = attribute(e, kAXRoleAttribute as String) ?? ""
+        if role == kAXMenuBarRole as String || depth > 60 || (depth > 0 && CFEqual(e, popup)) { return }
+        if role == kAXMenuItemRole as String { items.append(e) }
+        for child in children(e) { look(child, depth + 1) }
+    }
+    // Chrome's own items say their words as a value, and its closed drop-down has one already: the choice held now.
+    func words(_ e: AXUIElement) -> String {
+        for key in [kAXTitleAttribute, kAXValueAttribute] { if let said: String = attribute(e, key as String), !said.isEmpty { return said.trimmingCharacters(in: .whitespaces) } }
+        return ""
+    }
+    var named: [AXUIElement] = []
+    var choices: [String] = []
+    _ = await_(1.5) {
+        for place in [popup, app] {
+            items = []
+            look(place, 0)
+            for said in items.map(words) where !said.isEmpty && choices.count < 20 && !choices.contains(said) { choices.append(said) }
+            named = items.filter { words($0) == value.trimmingCharacters(in: .whitespaces) }
+            if !named.isEmpty { return true }
+        }
+        return false
+    }
+    if named.count == 1, AXUIElementPerformAction(named[0], kAXPressAction as CFString) == .success {
+        return await_(1.5) { holds() == value } ? nil : "the choice was pressed, but the drop-down holds “\(holds() ?? "nothing")”"
+    }
+    if let menu = items.first.flatMap({ attribute($0, kAXParentAttribute as String) as AXUIElement? }) { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
+    if choices.isEmpty {
+        // Its menu may be open all the same, only not told: left so, the next keys would choose in it.
+        var pid: pid_t = 0
+        if AXUIElementGetPid(app, &pid) == .success { tapKey(53, to: pid) }
+        return "that drop-down showed no choices"
+    }
+    return (named.isEmpty ? "it has no choice “\(value)”" : "more than one choice is called “\(value)”") + "; its choices: " + choices.joined(separator: ", ")
+}
+
+/// The steppers a page's date or time box is made of, each with its name: "month", "minutes", and "" for am/pm. Chrome adds
+/// the box's own name: "Month Departure", "AM/PM Departure".
+func dateParts(_ area: AXUIElement) -> [(name: String, element: AXUIElement)] {
+    var parts: [(name: String, element: AXUIElement)] = []
+    func look(_ e: AXUIElement, _ depth: Int) {
+        if (attribute(e, kAXRoleAttribute as String) as String?) == kAXIncrementorRole as String {
+            let name = (attribute(e, kAXDescriptionAttribute as String) as String? ?? "").lowercased().components(separatedBy: " ")[0]
+            parts.append((["hours": "hour", "am/pm": ""][name] ?? name, e))
+        }
+        if depth < 8 { for child in children(e) { look(child, depth + 1) } }
+    }
+    look(area, 0)
+    return parts
+}
+func partHolds(_ e: AXUIElement) -> Int? {
+    if let number: NSNumber = attribute(e, kAXValueAttribute as String) { return number.intValue }
+    return (attribute(e, kAXValueAttribute as String) as String?).flatMap { Int($0) }
+}
+
+/// What such a box holds, written as fillDate takes it; nil while a part of its date is empty (its own value is then 1970 or today).
+func heldDate(_ area: AXUIElement) -> String? {
+    let parts = dateParts(area)
+    var held: [String: Int] = [:]
+    for part in parts { held[part.name] = partHolds(part.element) }
+    var said: [String] = []
+    if let year = held["year"], let month = held["month"], let day = held["day"] {
+        if year < 1 || month < 1 || day < 1 { return nil }
+        said.append(String(format: "%04d-%02d-%02d", year, month, day))
+    }
+    if var hour = held["hour"], let minutes = held["minutes"] {
+        // Safari: -1 empty, 0 am, 1 pm. Chrome: 0 empty, 1 am, 2 pm.
+        if let half = held[""].map({ (attribute(area, kAXRoleAttribute as String) as String?) == "AXDateTimeArea" ? $0 : $0 - 1 }) {
+            if half < 0 || hour < 1 { return nil }
+            hour = hour % 12 + (half == 1 ? 12 : 0)
+        }
+        said.append(String(format: "%02d:%02d", hour, minutes))
+    }
+    return said.isEmpty ? nil : said.joined(separator: " ")
+}
+
+/// Fills a page's date or time box part by part: Safari takes only steps there, and Chrome only keys.
+/// Nil when each part holds what was asked.
+// ponytail: knows the parts by their English names; in another system language it says so and changes nothing.
+func fillDate(_ area: AXUIElement, _ value: String, _ pid: pid_t) -> String? {
+    let form = try! NSRegularExpression(pattern: "^(?:(\\d{4})-(\\d{2})-(\\d{2}))?[T ]?(?:(\\d{2}):(\\d{2}))?$")
+    let given = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !given.isEmpty, let match = form.firstMatch(in: given, range: NSRange(given.startIndex..., in: given)) else { return "a date is filled as 2027-01-31, a time as 14:30" }
+    let digits = (1...5).map { Range(match.range(at: $0), in: given).flatMap { Int(given[$0]) } }
+    if let year = digits[0], let month = digits[1], let day = digits[2], !DateComponents(calendar: Calendar(identifier: .gregorian), year: year, month: month, day: day).isValidDate { return "there is no such date" }
+    let parts = dateParts(area)
+    let half = parts.contains { $0.name.isEmpty }
+    var want: [String: Int] = [:]
+    for (name, number) in zip(["year", "month", "day", "hour", "minutes"], digits) { if let number = number { want[name] = number } }
+    if let hour = want["hour"], half {
+        want[""] = hour < 12 ? 0 : 1
+        want["hour"] = hour % 12 == 0 ? 12 : hour % 12
+    }
+    guard !parts.isEmpty, Set(parts.map { $0.name }) == Set(want.keys) else {
+        return "that box takes " + (parts.isEmpty ? "no steps" : parts.map { $0.name.isEmpty ? "am/pm" : $0.name }.joined(separator: ", ")) + ": give exactly those, a date as 2027-01-31, a time as 14:30"
+    }
+    let now = partHolds
+    if (attribute(area, kAXRoleAttribute as String) as String?) != "AXDateTimeArea" {
+        for part in parts {
+            guard let number = want[part.name] else { continue }
+            let keys = part.name.isEmpty ? (number == 0 ? "a" : "p") : String(format: part.name == "year" ? "%04d" : "%02d", number)
+            // Keys only while that very part has the keyboard.
+            func ready() -> Bool { attribute(part.element, kAXFocusedAttribute as String) ?? false }
+            AXUIElementSetAttributeValue(part.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            // One at a time: two in one event are not taken. After its last digit the keyboard goes on to the next part.
+            guard await_(0.5, ready), keys.allSatisfy({ key in
+                let written = writeQuick(String(key), to: pid, ready)
+                usleep(30_000)
+                return written
+            }) else { return "its \(part.name.isEmpty ? "am/pm" : part.name) did not take the keyboard" }
+            usleep(60_000)
+        }
+        // "" is an empty answer too: a box that is not full holds nothing.
+        let asked = given.replacingOccurrences(of: "T", with: " ")
+        return await_(1) { heldDate(area) == asked } ? nil : "it holds \(heldDate(area) ?? "no whole date"), not \(asked)"
+    }
+    func step(_ e: AXUIElement, up: Bool) {
+        let before = now(e)
+        AXUIElementPerformAction(e, (up ? kAXIncrementAction : kAXDecrementAction) as CFString)
+        _ = await_(0.3) { now(e) != before }
+    }
+    func fill(_ part: (name: String, element: AXUIElement)) -> Bool {
+        // The first step always: an empty part reads 0, which may be the very number asked for.
+        step(part.element, up: true)
+        for _ in 0..<200 {
+            guard let held = now(part.element), let target = want[part.name] else { return false }
+            if held == target { return true }
+            step(part.element, up: held < target)
+        }
+        return false
+    }
+    // Once more for the last one: Safari calls a box complete only at a change after its last part is filled.
+    for part in parts + parts.suffix(1) where !fill(part) { return "its \(part.name.isEmpty ? "am/pm" : part.name) did not take \(want[part.name] ?? 0)" }
+    for part in parts where now(part.element) != want[part.name] { return "its \(part.name.isEmpty ? "am/pm" : part.name) holds \(now(part.element) ?? 0), not \(want[part.name] ?? 0)" }
+    return nil
 }
 
 /// What the focused field should hold once `value` is typed: its text with the selection replaced, as the text before
@@ -1268,7 +1420,7 @@ func firstListed(_ spotlight: AXUIElement) -> String? {
         if found != nil || depth > 14 || seen > 250 { return }
         seen += 1
         let f = facts(element)
-        let role = roleWord(role: f.role, subrole: f.subrole)
+        let role = roleWord(element, role: f.role, subrole: f.subrole)
         let name = nameOf(f, role: role)
         let says = name.isEmpty ? (f.value as? String ?? "") : name
         if ["search field", "text field", "combo box"].contains(role) { boxSeen = true; return }
@@ -1447,7 +1599,7 @@ case "read":
         let f = facts(element)
         // Never read; only that one is there, which a card may have to say.
         if f.secure { secrets += 1; return }
-        let role = roleWord(role: f.role, subrole: f.subrole)
+        let role = roleWord(element, role: f.role, subrole: f.subrole)
         let name = nameOf(f, role: role)
         let kids = f.kids
         let cut = depth >= depthLimit && !kids.isEmpty
@@ -1458,7 +1610,7 @@ case "read":
         // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
         if !name.isEmpty || shownUnnamed.contains(role) || cut || selected || kids.count > perParent {
             var node: [String: Any] = ["id": id, "role": role, "name": name]
-            if let value = valueOf(f, role: role), value != name { node["value"] = value }
+            if let value = role == "date editor" ? heldDate(element) : valueOf(f, role: role), value != name { node["value"] = value }
             if let enabled = f.enabled, !enabled { node["disabled"] = true }
             if let focused = f.focused, focused { node["focused"] = true }
             if cut || kids.count > perParent { node["more"] = true }
@@ -1595,6 +1747,15 @@ case "act":
         result = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     case "set":
         let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let role: String = attribute(element, kAXRoleAttribute as String) ?? ""
+        if dateRoles.contains(role) && inWebPage(element) {
+            if let why = fillDate(element, value, pid) { finish(["trusted": true, "error": why]) }
+            finish(["trusted": true, "ok": true])
+        }
+        if role == "AXPopUpButton" && inWebPage(element) {
+            if let why = choose(app, element, value) { finish(["trusted": true, "error": why]) }
+            finish(["trusted": true, "ok": true])
+        }
         if !inBackground { AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
         result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString)
     default:
@@ -1930,7 +2091,13 @@ case "arrange":
     case "minimize":
         // It is down when the window server shows it no more, whatever the app says of it.
         let number = windowNumber(win)
-        func down() -> Bool { number.map { n in !windowsInOrder().contains { $0.number == n } } ?? flag(kAXMinimizedAttribute as String) }
+        // With Stage Manager on it stays on the screen, as a small picture at the side: put away all the same.
+        let full = frame()
+        func down() -> Bool {
+            guard let n = number else { return flag(kAXMinimizedAttribute as String) }
+            guard let shown = windowsInOrder().first(where: { $0.number == n })?.frame else { return true }
+            return full.width > 0 && shown.width < full.width * 0.4 && shown.height < full.height * 0.4
+        }
         set(kAXMinimizedAttribute as String, true)
         if !await_(1.2, down), let button: AXUIElement = attribute(win, kAXMinimizeButtonAttribute as String) {
             // Some windows take it only from their own minimize button, or from the app's shortcut.

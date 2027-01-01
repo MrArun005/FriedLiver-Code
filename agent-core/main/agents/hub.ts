@@ -61,7 +61,7 @@ export interface HubOptions {
   cwd: string;
   clientVersion: string;
   resolveSpec(id: AgentId): AgentSpec;
-  /** Stop an agent after this long without a turn. 0 keeps it running. */
+  /** Stop an agent, and close a chat's own session, after this long without a turn. 0 keeps them. */
   idleStopMs: number;
   /** Soft cap on agent processes; the least recently used idle one is stopped first. */
   maxRunning: number;
@@ -112,6 +112,7 @@ interface ChatState extends Chat {
   pendingRules?: string;
   /** A new session whose first message still gets the primer (HubOptions.primerFor). */
   primePending?: boolean;
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface RunningAgent {
@@ -152,6 +153,7 @@ export class AgentHub {
   configure(settings: Partial<Pick<HubOptions, 'idleStopMs' | 'maxRunning'>>): void {
     Object.assign(this.options, settings);
     for (const agent of this.agents.values()) this.scheduleIdleStop(agent);
+    for (const chat of this.chats.values()) this.scheduleIdleClose(chat);
   }
 
   /** `sessionId`: an existing session of that agent to continue, reloaded on the first prompt when the agent can. */
@@ -182,6 +184,7 @@ export class AgentHub {
   removeChat(chatId: string): void {
     const chat = this.chats.get(chatId);
     if (!chat) return;
+    clearTimeout(chat.idleTimer);
     this.chats.delete(chatId);
     if (chat.sessionId) this.sessionToChat.delete(sessionKey(chat.agentId, chat.sessionId));
   }
@@ -220,6 +223,7 @@ export class AgentHub {
     if (chat.busy) throw new Error('This chat is still working on the last message.');
     chat.busy = true;
     chat.cancelled = false;
+    clearTimeout(chat.idleTimer);
     let agent: RunningAgent | undefined;
     try {
       agent = await this.ensureAgent(chat.agentId);
@@ -247,6 +251,7 @@ export class AgentHub {
         agent.activeTurns--;
         agent.lastUsed = Date.now();
         this.scheduleIdleStop(agent);
+        this.scheduleIdleClose(chat);
       }
     }
   }
@@ -268,6 +273,7 @@ export class AgentHub {
       if (agent) {
         agent.lastUsed = Date.now();
         this.scheduleIdleStop(agent);
+        this.scheduleIdleClose(chat);
       }
     }
   }
@@ -603,6 +609,26 @@ export class AgentHub {
       }
     }, ms);
     agent.idleTimer.unref?.();
+  }
+
+  /**
+   * Claude keeps a process for each open session, and the agent itself never idles while any chat is in use: a dozen
+   * finished chats filled an 8 GB Mac (2027-01-01). Only where the next message can load the session again.
+   */
+  private scheduleIdleClose(chat: ChatState): void {
+    clearTimeout(chat.idleTimer);
+    const ms = this.options.idleStopMs;
+    if (ms <= 0) return;
+    chat.idleTimer = setTimeout(() => {
+      const live = this.live(chat);
+      if (!live || chat.busy || chat.starting || this.options.freshSessionFor?.(chat.id)) return;
+      const { conn } = live.agent;
+      if (!conn.supportsCloseSession || !conn.supportsLoadSession) return;
+      chat.sessionGeneration = undefined;
+      this.options.log?.(`Closing ${chat.id}'s idle ${conn.spec.label} session.`);
+      void conn.closeSession(live.sessionId).catch(() => {});
+    }, ms);
+    chat.idleTimer.unref?.();
   }
 
   private clearIdleStop(agent: RunningAgent): void {
