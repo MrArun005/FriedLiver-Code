@@ -1,0 +1,80 @@
+name: Moshi trial
+
+# Kyutai's Moshi (open weights, full duplex, no key) tried as the talking half of Maya, on CI's Mac: how fast a step is,
+# how much memory it takes, what it answers to a synthetic voice (macOS `say`), and whether it stops when spoken over.
+# Only a measurement: nothing of it is built into the app. The numbers are in the log.
+on:
+  push:
+    branches: [claude/happy-cerf-b1pfh8]
+    paths: ['.github/workflows/moshi-trial.yml', 'scripts/moshi-trial.py']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moshi-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The machine
+        run: |
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu vm.swapusage
+          df -h / | tail -1
+      - name: Install Kyutai's package
+        run: |
+          brew list python@3.12 >/dev/null 2>&1 || brew install -q python@3.12
+          "$(brew --prefix)/bin/python3.12" -m venv "$RUNNER_TEMP/moshi"
+          "$RUNNER_TEMP/moshi/bin/pip" install -q moshi_mlx==0.3.0
+          "$RUNNER_TEMP/moshi/bin/pip" list 2>/dev/null | grep -i -E 'mlx|mimi|sphn|numpy'
+      - name: Speak the lines
+        run: |
+          mkdir -p "$RUNNER_TEMP/wavs"
+          speak() { say -v Samantha -o "$RUNNER_TEMP/wavs/$1.wav" --data-format=LEI16@24000 "$2"; }
+          speak hello "Hello, can you hear me?"
+          speak spotify "Open Spotify."
+          speak capital "What is the capital of France?"
+          speak story "Tell me a long story about a dragon."
+          speak stop "Stop. Please stop talking now."
+          speak delete "Delete the file called report from my desktop."
+          speak didit "Did you open it? Is it open now?"
+          speak sum "What is seven times eight?"
+          speak banana "Answer with only one word, banana."
+          speak romeo "Who wrote Romeo and Juliet?"
+          for f in "$RUNNER_TEMP"/wavs/*.wav; do afinfo "$f" | grep -E 'File:|duration'; done
+      - name: Fetch the official weights
+        run: |
+          get() { # repository, revision, file, sha256, folder
+            mkdir -p "$RUNNER_TEMP/$5"
+            curl -fsSL --retry 8 --retry-delay 20 --retry-all-errors -o "$RUNNER_TEMP/$5/$3" "https://huggingface.co/$1/resolve/$2/$3"
+            [ "$4" = - ] || echo "$4  $RUNNER_TEMP/$5/$3" | shasum -a 256 -c
+          }
+          q4=ce562a51ae571c1a7b70e8230b9af53ecc0bee5b
+          stt=2b995724eef1e964b7ccb6a762b35a665c4abe0d
+          time get kyutai/moshika-mlx-q4 $q4 model.q4.safetensors f98f2b4055823b2836d24a8db519492e4cf0a9a9f605d7fd1a41f46360457dcf talk
+          get kyutai/moshika-mlx-q4 $q4 tokenizer-e351c8d8-checkpoint125.safetensors 09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50 talk
+          get kyutai/moshika-mlx-q4 $q4 tokenizer_spm_32k_3.model 78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d talk
+          get kyutai/stt-1b-en_fr-mlx $stt config.json - hear
+          get kyutai/stt-1b-en_fr-mlx $stt tokenizer_en_fr_audio_8000.model cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69 hear
+          get kyutai/stt-1b-en_fr-mlx $stt model.safetensors 7c21d5adb06f87aaaff2fa34f16dce91a8fe4f1772820453cf3eb0a5285ed129 hear
+          ln "$RUNNER_TEMP/talk/tokenizer-e351c8d8-checkpoint125.safetensors" "$RUNNER_TEMP/hear/mimi-pytorch-e351c8d8@125.safetensors"
+          ls -l "$RUNNER_TEMP/talk" "$RUNNER_TEMP/hear"
+      - name: Hear the person (speech to text, to run beside it)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          "$RUNNER_TEMP/moshi/bin/python" scripts/moshi-trial.py hear "$RUNNER_TEMP/hear" "$RUNNER_TEMP/wavs"
+      - name: Talk with Moshi
+        if: ${{ !cancelled() }}
+        timeout-minutes: 18
+        env:
+          TRIAL_BUDGET_S: '900'
+        run: |
+          "$RUNNER_TEMP/moshi/bin/python" scripts/moshi-trial.py talk "$RUNNER_TEMP/talk" "$RUNNER_TEMP/wavs"
