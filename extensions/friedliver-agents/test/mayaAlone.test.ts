@@ -6,7 +6,8 @@ import { expect, it } from 'vitest';
 import { systemSettings, TEACH_REFUSAL } from '../src/host/system';
 import { startMaya } from '../src/standalone/maya';
 
-it.skipIf(process.platform === 'win32')('with "Show me how" on she shows and does not do; off, she does', async () => {
+// On a Mac: the other systems say first that app control is not here, without their helper.
+it.skipIf(process.platform !== 'darwin')('with "Show me how" on she shows and does not do; off, she does', async () => {
   // Short: a Unix socket's path may hold only about a hundred characters.
   const home = mkdtempSync(path.join('/tmp', 'fl-m-'));
   let showMeHow = true;

@@ -494,8 +494,9 @@ export class BrowserPanel implements vscode.Disposable {
     };
     if (open) await front(this.easel!.cdp);
     else await openEasel();
-    const ask = { add: !!o.add, width: EASEL.width, height: EASEL.height, ...(o.picture ? { picture: `data:image/png;base64,${o.picture.toString('base64')}` } : {}) };
-    const painted = () => this.easel!.cdp.evaluate<string>(`(${paintMarks.toString()})(${JSON.stringify(marks)}, ${JSON.stringify(ask)})`);
+    const ask = { add: !!o.add, width: EASEL.width, height: EASEL.height, of: marks.length, ...(o.picture ? { picture: `data:image/png;base64,${o.picture.toString('base64')}` } : {}) };
+    const batch = (from: number, how: object) => this.easel!.cdp.evaluate<string>(`(${paintMarks.toString()})(${JSON.stringify(marks.slice(from, from + EASEL.batch))}, ${JSON.stringify(how)})`);
+    const painted = () => batch(0, ask);
     let url = await painted();
     if (!url) {
       // The person went to a page in the easel's tab: it is theirs now, and the easel gets another.
@@ -504,6 +505,11 @@ export class BrowserPanel implements vscode.Disposable {
       await openEasel();
       url = await painted();
       if (!url) throw new Error('The easel could not be opened; nothing was painted.');
+    }
+    for (let from = EASEL.batch; from < marks.length; from += EASEL.batch) {
+      if (signal.aborted) throw new Error('Cancelled.');
+      url = await batch(from, { ...ask, add: true });
+      if (!url) throw new Error("The easel's tab went to a page while it was painted on, so the picture is not finished. Paint the whole picture again, without add.");
     }
     const behind = await this.easel!.cdp.evaluate<boolean>('document.hidden').catch(() => true);
     const png = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');

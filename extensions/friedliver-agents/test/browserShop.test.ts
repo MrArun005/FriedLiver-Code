@@ -734,11 +734,14 @@ describe.skipIf(!CHROME)('painting on the easel (real Chromium, real Blender)', 
     expect(fake.state.tabs).toHaveLength(tabs);
   });
 
-  it('the heaviest painting it takes is done well within the time a page is given', { timeout: 60_000 }, async () => {
+  it('takes the heaviest painting there can be, on a slow computer too, a batch at a time', { timeout: 300_000 }, async () => {
     const s = await setup('Paint', 'ask');
-    const from = Date.now();
+    // Inside the ellipse of the batch before.
+    const over = [{ box: [340, 100, 600, 600], shape: 'ellipse', fill: '#ffffff' }, ...Array.from({ length: 30 }, () => ({ box: [0, 0, 1280, 800], fill: '#ff0000', inside: true }))] as never;
+    await s.call({ tool: 'browser_draw', marks: over });
+    expect(near(await at(640, 400), [255, 0, 0])).toBe(true);
+    expect(near(await at(20, 20), [255, 255, 255])).toBe(true);
     await s.call({ tool: 'browser_draw', marks: Array.from({ length: 400 }, (_, i) => ({ box: [0, 0, 1280, 800] as [number, number, number, number], fill: i % 2 ? '#123456' : '#fedcba', to: '#00ff00', soft: 200 })) });
-    console.log(`400 heaviest marks: ${Date.now() - from} ms`);
   });
 
   it('a whole picture: a fox at sunset', async () => {

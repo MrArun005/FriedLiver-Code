@@ -3,7 +3,7 @@
 // Pure: what a mark may be, and the function the page runs (paintMarks, sent as text: it uses nothing from outside itself).
 
 /** The canvas, and the size Blender's pictures are made in (host/blender.ts): one surface for both. */
-export const EASEL = { width: 1280, height: 800, marks: 400, points: 200, far: 4000 };
+export const EASEL = { width: 1280, height: 800, marks: 400, batch: 20, points: 200, far: 4000 };
 
 type XY = [number, number];
 export interface Mark {
@@ -75,13 +75,14 @@ export function marksProblem(marks: unknown): string | undefined {
 export const isPictureName = (v: unknown): v is string => typeof v === 'string' && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,59}$/u.test(v) && !/\s$/.test(v) && !/^(con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³])$/i.test(v);
 
 /**
- * Run in the page: paints `marks`, or `picture` (a data: address), on the easel, a new one unless `add`. Gives the
+ * Run in the page, once for each batch of a picture (a slow computer could not answer in time for all of it; `of`: how many
+ * marks there are in all): paints `marks`, or `picture` (a data: address), on the easel, a new one unless `add`. Gives the
  * canvas back as a PNG data: address, or '' with nothing done where the tab shows a page of the web by now: that one is
  * never painted over. Self-contained: it is sent as its own source.
  */
-export async function paintMarks(marks: Mark[], o: { add: boolean; width: number; height: number; picture?: string }): Promise<string> {
+export async function paintMarks(marks: Mark[], o: { add: boolean; width: number; height: number; of: number; picture?: string }): Promise<string> {
   if (location.href !== 'about:blank') return '';
-  let canvas = document.querySelector<HTMLCanvasElement>('canvas#easel');
+  let canvas = document.querySelector<HTMLCanvasElement & { last?: Path2D }>('canvas#easel');
   if (!canvas || !o.add) {
     canvas = document.createElement('canvas');
     canvas.id = 'easel';
@@ -108,8 +109,9 @@ export async function paintMarks(marks: Mark[], o: { add: boolean; width: number
     c.drawImage(img, 0, 0, o.width, o.height);
   }
   // Slow enough to watch, never long; a hidden tab's timers are held back to a second each, so there it is painted at once.
-  const pause = Math.min(60, 3000 / marks.length);
-  let last: Path2D | undefined;
+  const pause = Math.min(60, 3000 / o.of);
+  // Kept with the canvas: the next batch may go on inside it.
+  let last = canvas.last;
   for (const m of marks) {
     const path = new Path2D();
     let [x, y, w, h] = m.box ?? [0, 0, 0, 0];
@@ -164,5 +166,6 @@ export async function paintMarks(marks: Mark[], o: { add: boolean; width: number
     if (!m.inside) last = shape;
     if (!document.hidden) await new Promise((r) => setTimeout(r, pause));
   }
+  canvas.last = last;
   return canvas.toDataURL('image/png');
 }
