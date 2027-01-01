@@ -47,6 +47,7 @@ import { HANDS_FREE_CONFIRM, handsFreeDetail, isUiTool } from './shared/system';
 import { matchModeChange, type ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { MayaSession, assistantControl } from './host/mayaSession';
+import { timingLine } from './host/mayaTiming';
 import { ProjectRun, chatGPTLogin } from './host/projectRun';
 import { matchOwn, OWN_AGENT_NAMES, type Own, type OwnDone, type OwnShow } from './shared/own';
 import { VoiceLink } from './host/voiceLink';
@@ -3052,8 +3053,12 @@ export class Controller {
       error: (err) => this.log.warn(`Meeting notes: ${messageOf(err)}`),
     });
     const signedIn = () => this.mayaSignedIn();
+    const timed = timingLine((line) => this.log.info(line));
     const assistant = new MayaSession({
-      timing: perfOn ? event => perfMark('maya:stage', event) : undefined,
+      timing: (event) => {
+        timed(event);
+        if (perfOn) perfMark('maya:stage', event);
+      },
       quick: {
         create: async () => (await this.core.createChat(this.mayaAgent(), {
           title: 'Maya shortcuts', approval: 'ask', likeAPerson: true, noFolder: true, deferSession: true,

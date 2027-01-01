@@ -24,6 +24,10 @@ describe.skipIf(!REAL)('opening apps from Start, on a real Windows desktop', () 
     note(`- open ${app}: **${Date.now() - at} ms** ${said.replace(/\s+/g, ' ').slice(0, 260)}`);
     return said;
   };
+  // This machine was made a minute ago, and its Search loads for the first time: on a computer in use it has long done so.
+  it('Search is loaded, as on a computer in use', () => {
+    execFileSync('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; 1..2 | % { [Windows.Forms.SendKeys]::SendWait('^{ESC}'); Start-Sleep 2; [Windows.Forms.SendKeys]::SendWait('paint'); Start-Sleep 12; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 }"], { stdio: 'inherit' });
+  }, 90_000);
   it('says what Start shows when it is not understood', async () => {
     const shots = process.env.FRIEDLIVER_SHOTS ?? os.tmpdir();
     mkdirSync(shots, { recursive: true });
