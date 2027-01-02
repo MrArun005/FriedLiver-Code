@@ -75,8 +75,8 @@ jobs:
       - name: A desktop and a room with an echo (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 pulseaudio pulseaudio-utils mousepad gnome-calculator ffmpeg xdotool x11-utils x11-xserver-utils wmctrl imagemagick xinput xclip python3-gi python3-gi-cairo gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core
+          scripts/apt.sh
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils mousepad gnome-calculator ffmpeg python3-gi-cairo
       - name: Check the logic
         run: node --test test/voice/talk.test.js
       - name: Her engine's own tests
@@ -85,6 +85,12 @@ jobs:
       # What is fetched is checked by its SHA-256 as on a person's computer: a fresh folder each run.
       - name: Fetch her voices, her ears and the small brain, as on first use
         run: node test/voice/fetch.js "$RUNNER_TEMP/maya"
+      # GitHub's Windows does not let desktop apps use the microphone: that she says so is checked there for real, first.
+      - name: The microphone turned off in Windows, and then on
+        if: runner.os == 'Windows'
+        run: |
+          node test/voice/run.js "$RUNNER_TEMP/maya" "$RUNNER_TEMP/out" off
+          scripts/mic-on.sh
       - name: Talk to her, and over her
         timeout-minutes: 8
         run: scripts/desktop.sh node test/voice/run.js "$RUNNER_TEMP/maya" "$RUNNER_TEMP/out" talk written quiet none denied

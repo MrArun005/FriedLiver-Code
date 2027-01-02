@@ -75,7 +75,7 @@ final class Guest {
         Scene(ask: "Set my Mac to dark mode."),
         Scene(ask: "Open TextEdit."),
         Scene(ask: "Type hello, I am Maya and I heard every word."),
-        Scene(ask: "Tile this window left."),
+        Scene(ask: "Put this window on the left."),
         Scene(ask: "Open YouTube."),
         Scene(ask: "Scroll down."),
         Scene(ask: "Open a new tab."),
@@ -158,6 +158,8 @@ final class Guest {
             await mic.guest(ask, toHer: true, by: voice)
             // A word of it was not made out at all: once more.
             guard await until(8, { self.maya.busy || !self.maya.trouble.isEmpty || self.maya.request + self.maya.answer != before }) else { continue }
+            // Her window has the request a moment before it has her at work on it.
+            try? await Task.sleep(for: .seconds(0.6))
             if let beside {
                 try? await Task.sleep(for: .seconds(3))
                 if maya.busy, maya.cards.isEmpty, await until(10, { !self.mic.speaking }) { await mic.guest(beside, toHer: true, by: voice) }
