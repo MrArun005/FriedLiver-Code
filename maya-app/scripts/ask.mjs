@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { clearTimeout, setTimeout } from 'node:timers';
 
 const [engine, request] = process.argv.slice(2);
 const began = Date.now();

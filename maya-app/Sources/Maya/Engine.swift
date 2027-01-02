@@ -46,16 +46,18 @@ struct Settings: Codable, Equatable {
     var small = true
 }
 
+/// A job that waits for the one at work.
+struct Later: Decodable, Identifiable, Equatable {
+    var id: String
+    var text: String
+}
+
 private struct Line: Decodable {
     struct Said: Decodable {
         var type: String
         var text: String?
         var message: String?
         var aside: Bool?
-    }
-    struct Later: Decodable, Identifiable, Equatable {
-        var id: String
-        var text: String
     }
     struct Found: Decodable {
         var name: String
@@ -118,7 +120,7 @@ final class Maya: ObservableObject {
     @Published var steps: [Step] = []
     @Published var answer = ""
     /// What waits for the job at work, and what she said beside it (an answer, the list).
-    @Published var next: [Line.Later] = []
+    @Published var next: [Later] = []
     @Published var note = ""
     @Published var trouble = ""
     @Published var settings = Settings()
@@ -286,7 +288,7 @@ final class Maya: ObservableObject {
 
     func stop() { tell(["type": "stop"]) }
 
-    func drop(_ job: Line.Later) { tell(["type": "drop", "id": job.id]) }
+    func drop(_ job: Later) { tell(["type": "drop", "id": job.id]) }
 
     func fresh() {
         tell(["type": "new"])

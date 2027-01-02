@@ -181,8 +181,8 @@ struct StepList: View {
 
 /// What waits for the job at work, each taken off with a click.
 struct NextList: View {
-    let jobs: [Line.Later]
-    let drop: (Line.Later) -> Void
+    let jobs: [Later]
+    let drop: (Later) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
