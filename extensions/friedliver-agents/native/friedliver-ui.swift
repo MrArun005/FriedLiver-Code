@@ -1943,7 +1943,9 @@ case "act":
             if result != .actionUnsupported && result != .attributeUnsupported { break }
         }
     case "select":
-        result = AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+        // A menu's item that is "selected" is only lit up, and the menu stays open: it is chosen by pressing it.
+        let item = (attribute(element, kAXRoleAttribute as String) ?? "") == (kAXMenuItemRole as String)
+        result = item ? .failure : AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue)
         if result != .success { result = AXUIElementPerformAction(element, kAXPressAction as CFString) }
     case "focus":
         result = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)

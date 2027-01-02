@@ -8964,6 +8964,8 @@ JSON.stringify({ gone: !!gone() })`;
       }
       return { stop: `No dialog to save a file came in ${app.name}. Open it another way (its menu: Save As, or Export), then save_as again: it goes on from the open dialog.` };
     }
+    // Chosen, a Mac's list shows it at once: one that still shows another kind would save that, or nothing.
+    if (st.at === 'kind' && otherType(now.nodes, ext)?.role === 'popup' && otherType((await look((nodes) => !otherType(nodes, ext), 1500)).nodes, ext)) return { stop: `The kind of file in ${app.name}'s dialog did not change to .${ext}: nothing was saved. Choose it in the list, then save_as again: it goes on from the open dialog.` };
     const kind = st.at === 'kind' || st.at === 'named' ? undefined : otherType(now.nodes, ext);
     if (kind) {
       st.at = 'kinds';
