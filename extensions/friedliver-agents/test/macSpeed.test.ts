@@ -233,15 +233,21 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       const csv = path.join(dir, 'birds.csv');
       const file = path.join(dir, 'birds.xlsx');
       writeFileSync(csv, 'Bird,Count\nHeron,12\nTern,7\n');
-      execFileSync('/usr/bin/open', ['-a', '/Applications/LibreOffice.app', csv], { timeout: 60_000 });
       const plan = (steps: unknown[]) => parseCall('system_ui_plan', { app: 'LibreOffice', steps }) as SystemCall;
-      // Its first start takes long, and asks how the .csv is to be read.
+      // Its first start takes long, and a file it is started with is lost in it: the app first, then the sheet.
       let shown = '';
-      for (let i = 0; i < 30 && !/Text Import/.test(shown); i++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        shown = await timed('what LibreOffice shows', { tool: 'system_ui_read', app: 'LibreOffice' } as SystemCall, true).then((r) => r.said, (e: Error) => e.message);
-      }
-      console.log(shown.slice(0, 3000));
+      const until = async (what: RegExp) => {
+        for (let i = 0; i < 25 && !what.test(shown); i++) {
+          await new Promise((r) => setTimeout(r, 1000));
+          shown = await timed('what LibreOffice shows', { tool: 'system_ui_read', app: 'LibreOffice' } as SystemCall).then((r) => r.said, (e: Error) => e.message);
+        }
+      };
+      execFileSync('/usr/bin/open', ['-a', '/Applications/LibreOffice.app'], { timeout: 60_000 });
+      await until(/Calc Spreadsheet/);
+      execFileSync('/usr/bin/open', ['-a', '/Applications/LibreOffice.app', csv], { timeout: 60_000 });
+      // It asks how the .csv is to be read.
+      await until(/Text Import|Separat|birds\.csv/);
+      console.log(shown.slice(0, 5000));
       const ok = await sys.onFullAuto(() => timed('the .csv read as it says', plan([{ do: 'press', name: 'OK', role: 'button', effect: 'reversible' }, { do: 'wait', ms: 3000 }])));
       console.log(ok.said.slice(0, 3000));
       const r = await sys.onFullAuto(() => timed('save as .xlsx', plan([{ do: 'save_as', path: file, effect: 'reversible' }])));
