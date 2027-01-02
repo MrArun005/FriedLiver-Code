@@ -122,6 +122,12 @@ describe('opening a page as a person does', () => {
     expect(a.c.opened()).toEqual([]);
     for (const o of [{ goto: { error: 'nowindow' } }, { goto: { ok: true, there: false } }, { mode: 'background' as const }]) expect((await go(o)).c.opened(), JSON.stringify(o)).toHaveLength(1);
   });
+  it.runIf(process.platform !== 'win32')('a file that was made is shown in the Finder window that is open, not in one more', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-made-'));
+    const c = control({ byHand: true, mode: 'pause', handler: '/System/Library/CoreServices/Finder.app/' });
+    await (await c.sys.prepare({ tool: 'system_files', action: 'create_file', paths: [path.join(dir, 'a.txt')], text: 'a' })).run(signal);
+    expect(c.asked('goto').map((r) => [r.args[1], r.args[2], r.input])).toEqual([['701', 'window', dir]]);
+  });
   it('knows the browser macOS opens links with', () => {
     expect(macBrowserOf(JSON.stringify([{ LSHandlerURLScheme: 'mailto', LSHandlerRoleAll: 'com.apple.mail' }, { LSHandlerURLScheme: 'https', LSHandlerRoleAll: 'com.google.chrome' }]))).toBe('Google Chrome');
     for (const none of ['', '[]', 'no such key', '[{"LSHandlerURLScheme":"https","LSHandlerRoleAll":"org.unknown"}]']) expect(macBrowserOf(none)).toBe('Safari');

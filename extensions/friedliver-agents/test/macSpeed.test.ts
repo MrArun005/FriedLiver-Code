@@ -184,10 +184,18 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     const before = finders();
     const r = await timed('open another folder', { tool: 'system_open', path: path.join(dir, 'Second') });
     const after = finders();
+    // A file made in a folder that no window shows: shown to who watches, in the same window.
+    mkdirSync(path.join(dir, 'Third'));
+    await timed('make a file', { tool: 'system_files', action: 'create_file', paths: [path.join(dir, 'Third', 'a.txt')], text: 'a' });
+    await new Promise((done) => setTimeout(done, 1500));
+    const made = finders();
+    note(`- after a file was made: ${made.join(', ')}`);
     note(`- Finder windows: ${before.join(', ')} → ${after.join(', ')}`);
     expect(r.said).toContain('in the Finder window that was open');
     expect(after).toContain('Second');
     expect(after).toHaveLength(before.length);
+    expect(made).toContain('Third');
+    expect(made).toHaveLength(before.length);
     rmSync(dir, { recursive: true, force: true });
   }, 60_000);
 

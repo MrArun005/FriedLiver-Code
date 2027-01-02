@@ -4635,7 +4635,22 @@ export class SystemControl {
    */
   private async reveal(file: string, signal: AbortSignal): Promise<void> {
     if (this.platform !== 'mac' || this.workMode() !== 'pause') return;
+    // Finder opens one more window for a folder that none shows: 13 became 26 in the 100 jobs (2027-01-02). So the one in
+    // front goes to the folder first, and the file is picked out there.
+    await this.finderTo(path.dirname(file), await this.runningBefore(signal), signal).catch(() => undefined);
+    if (signal.aborted) return;
     await this.run({ file: MAC_BIN.open, args: ['-R', file], timeoutMs: 5_000 }, signal).catch(() => undefined);
+  }
+
+  /** The Finder window that is open goes to a folder, as a person goes there; undefined where none is, or one shows it already, or it did not work. */
+  private async finderTo(folder: string, before: Awaited<ReturnType<SystemControl['runningBefore']>>, signal: AbortSignal) {
+    const finder = this.byHand() && before?.windows.some((w) => w.app === 'Finder' && w.title) ? runningMatch('Finder', before.apps, before.windows) : undefined;
+    if (!finder || before!.windows.some((w) => w.pid === finder.pid && w.title === fileName(folder))) return undefined;
+    const went = await this.ui<{ there?: boolean }>(this.uiExec(['goto', String(finder.pid), 'window'], folder), signal).catch((err: unknown) => {
+      if (signal.aborted || this.halted) throw err;
+      return undefined;
+    });
+    return went?.there ? finder : undefined;
   }
 
   private hidden(text: string): string {
@@ -5244,14 +5259,10 @@ export class SystemControl {
             return andRead(done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
               const before = await this.runningBefore(signal);
               // A folder: in the Finder window that is open, as a person goes there, not in one more window.
-              const finder = own.name === 'Finder' && this.byHand() && before?.windows.some((w) => w.app === 'Finder' && w.title) ? runningMatch('Finder', before.apps, before.windows) : undefined;
-              const went = finder && !before!.windows.some((w) => w.pid === finder.pid && w.title === fileName(real)) ? await this.ui<{ there?: boolean }>(this.uiExec(['goto', String(finder.pid), 'window'], real), signal).catch((err: unknown) => {
-                if (signal.aborted || this.halted) throw err;
-                return undefined;
-              }) : undefined;
-              if (went?.there) {
-                this.remember('Finder', finder!);
-                await this.pinFront(finder!, 'Finder', signal);
+              const finder = own.name === 'Finder' ? await this.finderTo(real, before, signal) : undefined;
+              if (finder) {
+                this.remember('Finder', finder);
+                await this.pinFront(finder, 'Finder', signal);
                 return `Opened ${real} in the Finder window that was open.`;
               }
               await this.checked(plainly, signal);
