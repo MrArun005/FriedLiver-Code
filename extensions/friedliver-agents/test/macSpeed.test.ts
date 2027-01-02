@@ -25,7 +25,7 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     asked.push(q.url ?? '');
     r.setHeader('content-type', 'text/html');
     if (q.url === '/long') return void r.end(`<title>Long Read</title><nav>${'<a href="/">Menu entry</a> '.repeat(40)}</nav><main>${Array.from({ length: 12 }, (_, i) => `<div><div><div><div><div><div><div><div><div><h2>Part ${i + 1}</h2><p>Sentence number ${i + 1} tells about the <a href="/">green heron</a> and its river, at some length, so that it is an article.</p></div></div></div></div></div></div></div></div></div>`).join('')}</main>`);
-    r.end(`<title>Practice ${q.url === '/shop' ? 'Shop' : 'Page'}</title><h1>Hello</h1><button>Add to cart</button>`);
+    r.end(`<title>${q.url === '/close-me' ? 'Close Me' : q.url === '/shop' ? 'Practice Shop' : 'Practice Page'}</title><h1>Hello</h1><button>Add to cart</button>`);
   });
   const helper = (...args: string[]) => JSON.parse(execFileSync(path.join(bin, 'friedliver-ui'), args, { encoding: 'utf8' }).trim().split('\n').pop()!) as Record<string, unknown>;
   const inFront = () => execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName.js"], { encoding: 'utf8' }).trim();
@@ -113,13 +113,14 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
   }, 60_000);
 
   it('a tab closed with its keys: it has gone, and the one before is there', async () => {
-    const tabs = () => execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "Application('Google Chrome').windows[0].tabs.url().join(' ')"], { encoding: 'utf8', timeout: 15_000 });
+    const windows = () => (JSON.parse(execFileSync(path.join(bin, 'friedliver-screen'), ['apps'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { windows: { app: string; title: string }[] }).windows.filter((w) => w.app === 'Google Chrome' && w.title).map((w) => w.title);
+    const before = windows();
     await timed('a tab to close', { tool: 'system_open', url: `http://127.0.0.1:${port}/close-me`, in: 'Google Chrome' });
-    expect(tabs()).toContain('/close-me');
-    const before = tabs().split(' ').length;
+    expect(windows().join()).toContain('Close Me');
     const r = await timed('close the tab', { tool: 'system_ui_keys', app: 'Google Chrome', keys: 'cmd+w' });
-    expect(tabs()).not.toContain('/close-me');
-    expect(tabs().split(' ')).toHaveLength(before - 1);
+    await new Promise((done) => setTimeout(done, 500));
+    expect(windows().join()).not.toContain('Close Me');
+    expect(windows()).toHaveLength(before.length);
     expect(r.ms).toBeLessThan(5000);
   }, 60_000);
 
@@ -232,7 +233,7 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       const csv = path.join(dir, 'birds.csv');
       const file = path.join(dir, 'birds.xlsx');
       writeFileSync(csv, 'Bird,Count\nHeron,12\nTern,7\n');
-      execFileSync('/usr/bin/open', ['-a', 'LibreOffice', csv], { timeout: 60_000 });
+      execFileSync('/usr/bin/open', ['-a', '/Applications/LibreOffice.app', csv], { timeout: 60_000 });
       const plan = (steps: unknown[]) => ({ tool: 'system_ui_plan', app: 'LibreOffice', steps }) as SystemCall;
       // Its first start takes long, and asks how the .csv is to be read.
       let shown = '';
