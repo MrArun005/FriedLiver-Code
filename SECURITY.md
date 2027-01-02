@@ -651,6 +651,10 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   note `~/.friedliver/companion/start-hidden`. Any program running as you could write that note; all it does is keep
   the next window's Setup and Welcome pages and voice chats off screen until the window is brought forward. It is
   read only if fresh (60 s), small and not a link, and deleted either way; it never approves or starts anything.
+- **The small brain** (Mac, macOS 26+; `friedliver.voice.smallBrain`, on by default). A short request goes to Apple's
+  on-device model (`native/friedliver-brain.swift`), which says it again as one of the commands done at once; nothing
+  leaves the Mac. It does nothing itself: its answer counts only when your own words bear it out
+  (`src/shared/smallBrain.ts`), and it never types, clicks, quits or touches files.
 - **Apple Intelligence in the Companion** (Mac, macOS 26+). Ask Apple Intelligence… and Listen for Direction… send
   what you type or say to Apple's on-device model (FoundationModels), never to FriedLiver or the network. Its tools open
   apps, read and write the clipboard, start a timer and play the character's act without asking. Running a zsh

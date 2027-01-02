@@ -305,6 +305,14 @@ function finishMacApp(appPath, signing) {
 	} else {
 		log('no documents helper in the app (native/build.sh not run): system_document starts LibreOffice\'s own Python');
 	}
+	const brain = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'friedliver-brain');
+	if (fs.existsSync(brain)) {
+		fs.chmodSync(brain, 0o755);
+		run('codesign', codesignArgs(brain, { ...signing, identifier: 'com.friedliver.brain' }));
+		log('small brain signed');
+	} else {
+		log('no small brain in the app (native/build.sh not run): every request goes to the agent');
+	}
 	const keepKey = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'keep-key.dylib');
 	if (fs.existsSync(keepKey)) {
 		fs.chmodSync(path.join(path.dirname(keepKey), 'keep-key.sh'), 0o755);

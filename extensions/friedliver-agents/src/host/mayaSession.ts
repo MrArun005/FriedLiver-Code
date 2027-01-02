@@ -164,6 +164,8 @@ interface SessionDeps {
     invoke(id: string, call: BridgeCall, signal: AbortSignal, said?: string): Promise<string>;
     front(id: string, signal: AbortSignal): Promise<string | undefined>;
   };
+  /** The Mac's small brain (host/smallBrain.ts): a short request that is an instant command in other words, or null. */
+  small?(text: string): Promise<Instant | null>;
   signedIn(): Promise<boolean>;
   /** The agent Maya works with now (friedliver.voice.agent); Codex when absent. A change begins a new chat. */
   agent?(): string;
@@ -247,7 +249,7 @@ export class MayaSession {
 
   private async shortcutRequest(text: string, front?: string, trace?: ReturnType<typeof traceRequest>): Promise<boolean> {
     const quick = this.deps.quick;
-    const cmd = matchInstant(text);
+    const cmd = matchInstant(text) ?? (quick && await this.deps.small?.(text)) ?? null;
     const last = this.previous;
     this.previous = undefined;
     if (!quick || !cmd || !['open', 'site', 'scroll', 'tab', 'zoom', 'volume', 'window', 'browse', 'browser', 'edit', 'ends', 'focus', 'more', 'again', 'mac', 'press', 'type'].includes(cmd.kind)) return false;

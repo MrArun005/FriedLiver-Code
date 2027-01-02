@@ -119,6 +119,8 @@ export interface VoiceRunDeps {
   now?(): number;
   /** Where the editor runs (process.platform when left out): instant commands' keys differ on the Mac (zooming is Cmd). */
   platform?: NodeJS.Platform;
+  /** The Mac's small brain (host/smallBrain.ts): a short request that is an instant command in other words, or null. */
+  small?(text: string): Promise<Instant | null>;
   timing?: VoiceTiming;
   /** Where saved jobs are kept ("save that as morning setup"). Without it, those words go to the agent. */
   jobs?: { all(): readonly SavedJob[]; set(jobs: SavedJob[]): PromiseLike<void> };
@@ -604,7 +606,7 @@ export class VoiceRun {
       }
       // It could not be done that way (the app isn't installed or running): the agent takes the words instead.
       this.deps.error?.(err);
-      await this.act({ kind: 'send', text, first: true, utterance });
+      await this.act({ kind: 'send', text, first: true, ...(utterance ? { utterance } : {}) }, false);
     } finally {
       if (this.instantStop === stop) this.instantStop = undefined;
     }
@@ -968,7 +970,7 @@ export class VoiceRun {
     } else this.deps.reply({ type: 'sent', text, into });
   }
 
-  private async act(action: VoiceAction): Promise<void> {
+  private async act(action: VoiceAction, small = true): Promise<void> {
     const { core } = this.deps;
     if (await this.crewAct(action)) return;
     if (action.kind === 'stop') {
@@ -985,6 +987,17 @@ export class VoiceRun {
     const began = this.stops;
     const drops = this.drops;
     const stopped = () => this.stops !== began || this.drops !== drops;
+    // A small thing said in their own way ("it's too loud"): done at once, where nothing runs that it could be about.
+    const now = this.current();
+    if (small && this.deps.small && core.bridgeCall && !this.asking && !this.deps.separateTasks?.() && !(now && core.chat(now)?.busy)) {
+      const did = await this.deps.small(action.text);
+      if (stopped()) return;
+      const plan = did && instantCall(did, this.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
+      if (plan) {
+        await this.unheld();
+        return stopped() ? undefined : this.instant(plan, action.text, action.utterance ?? '');
+      }
+    }
     if (this.deps.separateTasks?.()) return this.task(action, failed);
     if (wantsNewChat(action.text)) {
       this.current(); // Reads the kept one, so it is let go too.

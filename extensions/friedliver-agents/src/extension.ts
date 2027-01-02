@@ -54,6 +54,7 @@ import { VoiceLink } from './host/voiceLink';
 import { realMayaSystem } from './host/maya';
 import { MayaButton } from './host/mayaButton';
 import { searchEverything } from './host/searchEverything';
+import { SmallBrain, smallBrainPath } from './host/smallBrain';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { DesktopLock } from './host/desktopLock';
 import { MachineLock } from './host/machineLock';
@@ -282,6 +283,7 @@ export class Controller {
   /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
+  private smallBrain?: SmallBrain;
   private projectRun?: ProjectRun;
   private mayaSession?: MayaSession;
   /** The steps agents just did in apps: what a spoken "stop" says was already done. */
@@ -3007,7 +3009,12 @@ export class Controller {
     const on = vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('companion', true);
     if (!on) return this.stopVoice();
     if (this.voiceLink) return;
+    const brain = smallBrainPath(this.context.extensionPath);
+    const small = brain ? new SmallBrain(brain, { log: (line) => this.log.info(line) }) : undefined;
+    this.smallBrain = small;
+    const understand = small && ((text: string) => (vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('smallBrain', true) ? small.ask(text) : Promise.resolve(null)));
     const run = new VoiceRun({
+      ...(understand ? { small: understand } : {}),
       core: this.core,
       agent: () => this.voiceAgent(),
       chosen: () => this.chosenVoiceAgent(),
@@ -3058,6 +3065,7 @@ export class Controller {
     const signedIn = () => this.mayaSignedIn();
     const timed = timingLine((line) => this.log.info(line));
     const assistant = new MayaSession({
+      ...(understand ? { small: understand } : {}),
       timing: (event) => {
         timed(event);
         if (perfOn) perfMark('maya:stage', event);
@@ -3159,6 +3167,7 @@ export class Controller {
       log: (line) => this.log.warn(line),
       state: () => ({ ...run.state, ...(this.crashed ? { recovered: true } : {}) }),
       linked: (open) => {
+        if (open > 0) small?.warm();
         // Told by Maya once, after her hello: what the FriedLiver before this one had done when it ended.
         const crashed = open > 0 ? this.crashed : undefined;
         if (crashed) {
@@ -3244,6 +3253,8 @@ export class Controller {
   private async stopVoice(): Promise<void> {
     const link = this.voiceLink;
     this.voiceLink = undefined;
+    this.smallBrain?.dispose();
+    this.smallBrain = undefined;
     this.mayaSession?.dispose();
     this.mayaSession = undefined;
     await this.projectRun?.stop().catch(() => undefined);

@@ -7,6 +7,7 @@
 # - friedliver-pointer: the FriedLiver pointer, which shows on screen where and what app control acts on.
 # - friedliver-screen: the whole desktop (system_screen, system_ui_point with screen) and OCR (system_ui_read ocr).
 # - friedliver-office: LibreOffice's own Python, run from its library (system_document).
+# - friedliver-brain: Apple's on-device model, for a small request said in other words (macOS 26; older ones say so).
 # - keep-key: gives the saved key to the build that replaces this one, so an update asks for no keychain password.
 # `build.sh --check` only type-checks (CI on every push).
 set -eu
@@ -17,6 +18,7 @@ if [ "${1:-}" = "--check" ]; then
 	swiftc -swift-version 5 -typecheck "$here/friedliver-pointer.swift"
 	swiftc -swift-version 5 -typecheck "$here/friedliver-screen.swift"
 	swiftc -swift-version 5 -typecheck "$here/friedliver-office.swift"
+	swiftc -swift-version 5 -typecheck "$here/friedliver-brain.swift"
 	cc -Wall -Werror -fsyntax-only "$here/keep-key.c"
 	exec swiftc -swift-version 5 -typecheck "$here/friedliver-fsevents.swift"
 fi
@@ -53,6 +55,11 @@ swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos12" -o "$office" "$he
 chmod 755 "$office"
 codesign --force --sign - --identifier com.friedliver.office "$office"
 echo "built $office"
+brain="$(dirname "$out")/friedliver-brain"
+swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos12" -o "$brain" "$here/friedliver-brain.swift"
+chmod 755 "$brain"
+codesign --force --sign - --identifier com.friedliver.brain "$brain"
+echo "built $brain"
 cc -Wall -Werror -O2 -dynamiclib -mmacosx-version-min=12.0 -framework Security -framework CoreFoundation -o "$(dirname "$out")/keep-key.dylib" "$here/keep-key.c"
 install -m 755 "$here/keep-key.sh" "$(dirname "$out")/keep-key.sh"
 codesign --force --sign - --identifier com.friedliver.keep-key "$(dirname "$out")/keep-key.dylib"

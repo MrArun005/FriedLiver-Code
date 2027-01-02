@@ -946,6 +946,12 @@
           "scope": "application",
           "markdownDescription": "The model a spoken request starts on, and a new typed chat whose first words are plainly a task on this computer (your mail, a spreadsheet, a web form; never your code), unless you chose a model for new chats on the Accounts page. `fast` (the default) is the agent's quick model when it offers one (docs/VOICE.md lists which), for quick clicks and keys; a request to make or fix software (\"make a game\", \"fix the bug\") still starts on the agent's own model. `default` keeps the agent's own model. Or name a model or a family, as you would after an @ in /discuss. Work a voice chat hands to other chats, such as named agents, keeps those chats' own models. A name the agent does not offer keeps its default. See docs/VOICE.md."
         },
+        "friedliver.voice.smallBrain": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "On a Mac with Apple Intelligence: a small request said in your own way (\"it's too loud in here\") is understood on the Mac itself and done at once. Nothing leaves the Mac. Off: your agent does it."
+        },
         "friedliver.voice.separateTasks": {
           "type": "boolean",
           "default": false,
