@@ -81,7 +81,7 @@ app.whenReady().then(async () => {
   if (plan.demo && talk.demoOn) bad.push('the demo did not come to its end');
   for (const w of plan.want ?? []) {
     const hit = said.find((s) => new RegExp(w.said, 'i').test(s.text) && s.at - open - late >= (w.from ?? 0) && s.at - open - late <= w.by);
-    if (!hit) bad.push(`not heard: ${w.said}`); else note(`heard "${hit.text}" ${hit.at - open - late - (w.end ?? 0)} ms after it was said`);
+    if (!hit) bad.push(`not heard: ${w.said}`); else note(`heard "${hit.text}"${w.end ? ` ${hit.at - open - late - w.end} ms after it was said` : ""}`);
   }
   if (plan.only !== undefined && said.length !== plan.only) bad.push(`${said.length} requests heard, not ${plan.only}: ${said.map((s) => s.text).join(' | ')}`);
   for (const w of plan.silent ?? []) {

@@ -1744,7 +1744,22 @@ case "words":
     }
     let until = Date().addingTimeInterval(Double(max(0, min(15_000, waitMs))) / 1000)
     var area = page()
-    func ready() -> Bool { area.map { ((attribute($0, "AXLoaded") as Bool?) ?? true) && !children($0).isEmpty } ?? false }
+    /// A page's address without what does not tell one page from another.
+    func place(_ u: URL?) -> String? {
+        guard let u, let host = u.host?.lowercased() else { return nil }
+        let path = u.path.hasSuffix("/") ? String(u.path.dropLast()) : u.path
+        return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + (u.port.map { ":\($0)" } ?? "") + path
+    }
+    func address(_ e: AXUIElement) -> URL? { (attribute(e, kAXURLAttribute as String) as NSURL?) as URL? }
+    /// The page that was just asked for: the one there before it has loaded too, and was read in its place. One that leads
+    /// elsewhere is taken as it is after a moment.
+    let wanted = place(ProcessInfo.processInfo.environment["FL_UI_HREF"].flatMap { URL(string: $0) })
+    let settle = Date().addingTimeInterval(1.5)
+    func there(_ e: AXUIElement) -> Bool {
+        guard let wanted else { return true }
+        return place(address(e)) == wanted || Date() > settle
+    }
+    func ready() -> Bool { area.map { ((attribute($0, "AXLoaded") as Bool?) ?? true) && !children($0).isEmpty && there($0) } ?? false }
     while !ready() && Date() < until {
         if stopAsked != 0 { exit(143) }
         usleep(100_000)
@@ -1783,7 +1798,9 @@ case "words":
         if block && !said.hasSuffix("\n") { said += "\n" }
     }
     gather(main ?? web, 0)
-    finish(["trusted": true, "ok": true, "text": String(said.prefix(most)), "more": more || said.count > most, "loaded": ready()])
+    let at = address(web)
+    let elsewhere = wanted != nil && place(at) != nil && place(at) != wanted ? at.map { String($0.absoluteString.prefix { $0 != "?" && $0 != "#" }.prefix(200)) } ?? "" : ""
+    finish(["trusted": true, "ok": true, "text": String(said.prefix(most)), "more": more || said.count > most, "loaded": ready(), "elsewhere": elsewhere])
 
 case "read":
     // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).

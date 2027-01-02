@@ -19,6 +19,8 @@ const CALLED = /^(?:(?:hey|hi|hello|ok|okay|so|um|uh|maya)[\s,.!?…]*)+$/i;
 const MIDDLE = /(?:\b(?:and|or|but|then|to|the|a|an|of|with|for|in|on|at|from|by|my|your|called|about)|,)\W*$/i;
 /** Whisper may be this late after the end; then the ear's words are taken. */
 const LATE_MS = 2500;
+/** A busy computer: the words of only a part of it are never taken for the whole before this long. */
+const PATIENT_MS = 12_000;
 /** The ear looks at this much sound at most; what came before it is kept as it was heard. */
 const PART_MS = 12_000;
 const MS = 32; // bytes of 16 kHz 16-bit sound
@@ -44,6 +46,7 @@ class Hearing {
     this.looked = 0;
     this.looking = false;
     this.text = '';
+    this.textMs = 0; // how far into the sound `text` goes
     this.before = '';
     this.cutMs = 0;
     this.best = null; // whisper's words for the sound up to `until`
@@ -73,6 +76,7 @@ class Hearing {
     const { turn, ep } = this;
     this.looking = true;
     this.looked = ep.nowMs;
+    const upTo = ep.speechEndMs;
     const whole = ep.audio(200);
     const pcm = whole.subarray(Math.max(0, this.cutMs * MS));
     const to = this.now();
@@ -87,11 +91,12 @@ class Hearing {
       if (this.onText(all, { pcm, from: to - pcm.length / MS, to }) === 'hers') { if (turn === this.turn) this.forget(whole.length); return; }
       if (turn !== this.turn) return;
       this.text = all;
+      this.textMs = upTo;
       ep.setEnd(CALLED.test(all) ? CALLED_MS : MIDDLE.test(all) ? MIDDLE_MS : this.quietMs);
       // A long request: its first part is settled at a pause, and the ear goes on from there.
       if (pause && pcm.length > PART_MS * MS) { this.before = all; this.cutMs = Math.floor(whole.length / MS); }
     }
-    if (this.again) { this.again = false; void this.look(true); } else if (this.waitsForWords) { const go = this.waitsForWords; this.waitsForWords = null; go(); }
+    if (this.again) { this.again = false; void this.look(true); }
   }
 
   /** Maya's own voice up to here: not the start of what the person says next. */
@@ -122,26 +127,34 @@ class Hearing {
     this.ending = true;
     const { ep, turn } = this;
     const ended = this.now();
+    const late = async (ms, so) => { while (!so() && turn === this.turn && this.now() - ended < ms) await sleep(30); };
+    const whole = () => this.textMs >= ep.speechEndMs - 300;
     // The ear's look at the whole may still be on its way.
-    if (this.looking) await Promise.race([new Promise((r) => { this.waitsForWords = r; }), sleep(LATE_MS)]);
+    await late(LATE_MS, () => !this.looking);
+    await late(PATIENT_MS, () => this.text || !this.looking);
     if (turn !== this.turn) return;
-    const heard = this.text;
     // Nothing that is words: a door, a cough, the room.
-    if (!heard) return this.next();
-    let text = heard;
-    if (!ear.plain(heard, [...ear.SITES, ...ear.APPS])) {
-      if (!this.best || this.best.until !== ep.speechEndMs) this.sure();
+    if (!this.text) return this.next();
+    let exact = '';
+    if (!whole() || !ear.plain(this.text, [...ear.SITES, ...ear.APPS])) {
+      if (!this.best || (this.best.until !== ep.speechEndMs && !this.held)) this.sure();
       const { best } = this;
-      if (best) await Promise.race([best.done, sleep(Math.max(0, LATE_MS - (this.now() - ended)))]);
+      const from = this.now() - ended;
+      if (best) await late(from + LATE_MS, () => best.text !== null || best.failed);
+      await late(PATIENT_MS, () => best?.text || whole() || (!this.looking && (!best || best.text !== null || best.failed)));
       if (turn !== this.turn) return;
-      if (best?.text) text = best.text;
+      exact = best?.text ?? '';
     }
-    this.onOver(text, { ms: this.now() - ended, exact: text !== heard });
+    const text = exact || this.text;
+    this.onOver(text, { ms: this.now() - ended, exact: !!exact });
   }
 
   /** He has said it (see hold): what is still being made of it comes now. */
   async over() {
+    // Whisper's words from his last pause are not all of it, where he spoke on and has not paused again yet.
+    if (!this.ep.paused) this.best = null;
     this.look(true);
+    if (!this.best) this.sure();
     await this.end();
   }
 
@@ -149,7 +162,7 @@ class Hearing {
   get idle() { return !this.ep.heardSpeech || (!this.text && this.ep.paused); }
 }
 
-const sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Whisper here: its program, and its model fetched once into `dir`. */
 class Exact {

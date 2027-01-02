@@ -47,7 +47,7 @@ except Exception:  # noqa: BLE001
             if re.fullmatch(r'/usr/bin/python3\.\d+', cand) and subprocess.run([cand, '-I', '-c', 'import gi,cairo;gi.require_version("Gtk","3.0");from gi.repository import Gtk'], capture_output=True).returncode == 0:
                 ENV['FL_LINUX_REEXEC'] = '1'
                 os.execve(cand, [cand, '-I', os.path.abspath(sys.argv[0]), *ARGS], dict(ENV))
-    print('python3-gi with GTK 3 is missing', file=sys.stderr)
+    print('python3-gi, python3-gi-cairo or gir1.2-gtk-3.0 is missing', file=sys.stderr)
     sys.exit(3)
 
 IDLE_S = max(1.0, float(ARGS[0]) / 1000 if ARGS and re.fullmatch(r'\d+', ARGS[0]) else 60)

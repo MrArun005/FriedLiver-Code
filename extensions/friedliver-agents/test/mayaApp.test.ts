@@ -30,7 +30,18 @@ beforeAll(async () => {
   writeFileSync(agent, win ? `@"${process.execPath}" "${path.join(dir, 'agent.js')}"\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, 'agent.js')}"\n`);
   chmodSync(agent, 0o755);
 }, 60_000);
-afterEach(() => void child?.kill());
+// Ended as her app ends her, which ends her own helpers too: one killed here leaves Windows' PowerShell compiling in the
+// temporary folder that goes next.
+afterEach(async () => {
+  const c = child;
+  child = undefined;
+  if (!c || c.exitCode !== null || c.signalCode) return;
+  const ended = new Promise<boolean>((r) => c.once('exit', () => r(true)));
+  c.stdin!.end();
+  if (await Promise.race([ended, new Promise<boolean>((r) => setTimeout(() => r(false), 10_000))])) return;
+  c.kill();
+  throw new Error('She did not end with her app.');
+}, 20_000);
 
 type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object; found?: string[]; places?: { models: string[] }[]; trouble?: string; next?: { id: string; text: string }[]; asked?: string };
 

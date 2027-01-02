@@ -188,6 +188,20 @@ test('the demo asks its scenes in turn, asks beside a job at work, and ends by i
   assert.equal(talk.live, false);
 });
 
+test('the demo goes on where a question and its answer are the same as before, and done too quickly to be seen', async () => {
+  const asked = [], first = SCENES[0].ask, maya = { busy: false, request: first, answer: `Done: ${first}` };
+  const talk = Object.assign(new EventEmitter(), {
+    live: true, speaking: false, state: {}, demo: null,
+    set(s) { this.demo = s.demo; }, voices: { seat: async () => null }, hushed() {}, close() { this.live = false; },
+    async aside(line, { toHer }) { if (toHer) { asked.push(line); this.emit('said', line, 'demo'); Object.assign(maya, { request: line, answer: `Done: ${line}` }); } },
+  });
+  const guest = new Guest({ talk, maya: () => maya, brain: () => null, slow: 0.01 });
+  guest.start();
+  for (const end = Date.now() + 20_000; guest.run && Date.now() < end; ) await wait(50);
+  assert.deepEqual(asked, SCENES.map((s) => s.ask));
+  assert.equal(talk.listenerCount('said'), 0);
+});
+
 test('a small brain left running by a Maya that was ended by force is ended at the next start, and no other program', { skip: !process.env.MAYA_BRAIN_DIR && 'needs the model: MAYA_BRAIN_DIR' }, async () => {
   const { spawnSync, spawn } = require('node:child_process');
   const dir = process.env.MAYA_BRAIN_DIR;
@@ -202,4 +216,23 @@ test('a small brain left running by a Maya that was ended by force is ended at t
   await wait(500);
   assert.throws(() => process.kill(pid, 0));
   assert.equal(fs.existsSync(path.join(dir, 'brain', 'running.json')), false);
+});
+
+for (const slow of [0, 3000]) test(`a guest who pauses in the middle is heard to the end, not up to his pause${slow ? ', on a busy computer too' : ''}`, async () => {
+  const { Hearing } = require('../../src/voice/hearing.js');
+  const loud = (ms) => { const b = Buffer.alloc(ms * 32); for (let i = 0; i < ms * 16; i++) b.writeInt16LE(Math.round(8000 * Math.sin(i * 0.3)), i * 2); return b; };
+  const quiet = (ms) => Buffer.alloc(ms * 32);
+  const words = (pcm) => (pcm.length > 1600 * 32 ? 'hello I am Maya and I heard every word' : 'hello I am Maya');
+  let whole, busy = false;
+  const h = new Hearing({ ear: { hear: async (pcm) => { if (busy) await wait(slow); return { text: words(pcm) }; } }, exact: () => async (pcm) => { if (busy) await wait(slow); return { text: `${words(pcm)}.` }; }, onText: () => {}, onOver: (t) => { whole = t; } });
+  h.hold();
+  const push = async (pcm) => { for (let i = 0; i < pcm.length; i += 1024) { h.push(pcm.subarray(i, i + 1024)); await new Promise(setImmediate); } };
+  await push(quiet(500));
+  await push(loud(900));
+  await push(quiet(1000));
+  busy = slow > 0;
+  await push(loud(900));
+  await push(quiet(150));
+  await h.over();
+  assert.equal(whole, 'hello I am Maya and I heard every word.');
 });
