@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 shots="$1"
 mkdir -p "$shots"
 app="$PWD/dist/Maya.app"
-for page in rest-dark listening-dark type-dark busy-dark said-dark idle-dark working-dark done-dark pay-dark question-dark settings-dark models-dark welcome-dark held-dark done-light pay-light settings-light; do
+for page in rest-dark listening-dark type-dark busy-dark said-dark needs-dark idle-dark working-dark done-dark pay-dark question-dark settings-dark models-dark welcome-dark held-dark done-light pay-light settings-light; do
   "$app/Contents/MacOS/Maya" --picture "$page" & p=$!
   sleep 2.5
   kill -0 "$p" || { echo "::error::$page ended by itself"; exit 1; }

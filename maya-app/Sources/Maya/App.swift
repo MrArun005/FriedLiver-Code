@@ -32,7 +32,7 @@ struct RootView: View {
         let shape = RoundedRectangle(cornerRadius: Size.corner, style: .continuous)
         Group {
             if !place.open {
-                AskView(maya: maya, allowed: allowed)
+                AskView(maya: maya, allowed: allowed) { place.asked = false }
             } else {
                 Group {
                     switch maya.page {
@@ -58,6 +58,8 @@ struct RootView: View {
 @MainActor
 final class Place: ObservableObject {
     @Published var open = false
+    /// The person clicked her button's line to see what waits for them. Nothing opens by itself.
+    @Published var asked = false
 }
 
 @MainActor
@@ -118,8 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !t.isEmpty { self?.tell(t) }
             }.store(in: &watching)
         }
-        place.$open.removeDuplicates().combineLatest(maya.$cards.map(\.isEmpty).removeDuplicates(), maya.$held.map(\.isEmpty).removeDuplicates())
-            .sink { [weak self] _ in Task { @MainActor in self?.arrange() } }.store(in: &watching)
+        place.$open.combineLatest(place.$asked).sink { [weak self] _ in Task { @MainActor in self?.arrange() } }.store(in: &watching)
+        // Another card, or none: it waits unseen until it is clicked too.
+        maya.$cards.map { $0.first?.id ?? "" }.removeDuplicates().sink { [weak self] _ in self?.place.asked = false }.store(in: &watching)
+        maya.$held.removeDuplicates().sink { [weak self] _ in self?.place.asked = false }.store(in: &watching)
         button()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -222,7 +226,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.send(text)
             done(true)
         }
-        orb.onOpen = { [weak self] in self?.show() }
+        orb.onOpen = { [weak self] in
+            guard let self else { return }
+            guard self.waits else { return self.show() }
+            self.place.asked.toggle()
+            if self.place.asked { Task { @MainActor in self.panel.makeKey() } }
+        }
         orb.onSetUp = { [weak self] in self?.settings() }
         orb.moved = { [weak self] in if let self, !self.place.open { self.arrange() } }
     }
@@ -233,6 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var tasks: [AgentChat] = []
         if let card = maya.cards.first {
             tasks = [AgentChat(id: card.id, title: card.title, agent: "Maya", status: "", ask: card.title, state: "waiting")]
+        } else if !maya.held.isEmpty {
+            tasks = [AgentChat(id: "held", title: "", agent: "Maya", status: "", ask: "let me use your apps", state: "waiting")]
         } else if maya.busy {
             let more = maya.next.isEmpty ? "" : " · \(maya.next.count) next"
             tasks = [AgentChat(id: "now", title: maya.request, agent: "Maya", status: "", state: "working", doing: (maya.step?.title ?? "Thinking…") + more)]
@@ -259,11 +270,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: her window
 
-    /// On screen only when the person has it open, or something waits for them.
+    /// Something waits for the person: a card, or macOS's own switch.
+    private var waits: Bool { !maya.cards.isEmpty || !maya.held.isEmpty }
+
+    /// On screen only when the person has it open, or asked to see what waits for them.
     private func arrange() {
         guard panel != nil else { return }
-        let asks = !maya.cards.isEmpty || !maya.held.isEmpty
-        guard place.open || asks else { return panel.orderOut(nil) }
+        guard place.open || place.asked && waits else { return panel.orderOut(nil) }
         fit(panel.contentView?.fittingSize ?? panel.frame.size)
         panel.orderFrontRegardless()
     }
@@ -296,6 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hide() {
         back = false
         place.open = false
+        place.asked = false
     }
 
     /// ⌥Space: the box under her button, or her open window shut.
@@ -357,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             maya.request = "Put a dentist visit in my calendar for Friday at 10"
             maya.steps = steps.map { Step(id: $0.id, title: $0.title, state: "done") }
             maya.answer = "Done. **Dentist** is in your calendar on Friday, 9 January, from 10:00 to 10:30."
-        case "pay":
+        case "pay", "needs":
             maya.request = "Order the same coffee as last week"
             maya.steps = [Step(id: "1", title: "Open the shop in Chrome", state: "done"), Step(id: "2", title: "Add “House blend, 250 g”", state: "done")]
             maya.busy = true
@@ -380,6 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: break
         }
         orb.show()
+        if !maya.cards.isEmpty || !maya.held.isEmpty, parts.first != "needs" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.place.asked = true }
+        }
         if button { arrange() } else { show() }
     }
 }

@@ -488,8 +488,7 @@ function opensOnly(s: FullAutoStep): boolean {
   if (paysHereNow(AT_A_TILL) || rest.some((n) => OTHER_LANGUAGES.money.test(n.name))) return false;
   if (!/^(button|push button|toggle button)$/.test(s.role ?? '') || s.cut) return false;
   // A channel is followed: nothing there costs anything.
-  if (/^subscribe( to [^$€£₹¥]{1,80})?\W*$/i.test(name)) return !rest.some((n) => ANY_SUM.test(n.name));
-  return controlRisk(name) !== 'money' && !PAYS.test(name) && !spends({ ...s, window: rest }) && !rest.some((n) => ANY_SUM.test(n.name));
+  return /^subscribe( to [^$€£₹¥]{1,80})?\W*$/i.test(name) && !rest.some((n) => ANY_SUM.test(n.name));
 }
 
 /** A button in letters FriedLiver has no words in (Hebrew, Khmer, Greek …): what it does cannot be told. */

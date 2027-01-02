@@ -42,7 +42,6 @@ struct TalkView: View {
     @ObservedObject var mic: Talk
     @ObservedObject var allowed: Allowed
     @State private var draft = ""
-    @State private var allSteps = false
     @FocusState private var typing: Bool
     var send: (String) -> Void
 
@@ -60,7 +59,7 @@ struct TalkView: View {
                     if !maya.held.isEmpty {
                         AllowRow(name: "First, let me use your apps", note: "Turn on Maya under Accessibility. I start as soon as you do.", on: allowed.uses) { allowed.askToUse() }
                     }
-                    if !maya.steps.isEmpty { StepList(steps: maya.steps, busy: maya.busy, all: $allSteps) }
+                    if maya.busy, maya.cards.isEmpty { Text(maya.step?.title ?? "Thinking…").say(Size.body, .regular, Tone.soft).lineLimit(1).truncationMode(.middle) }
                     ForEach(maya.cards) { card in CardView(card: card) { allow, values in maya.answer(card, allow: allow, values: values) }.id(card.id) }
                     if !maya.answer.isEmpty { Answer(text: maya.answer) }
                     if !maya.note.isEmpty { Text(maya.note).say(Size.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
@@ -149,41 +148,6 @@ private struct IdeaRow: View {
     }
 }
 
-struct StepList: View {
-    let steps: [Step]
-    let busy: Bool
-    @Binding var all: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if steps.count > 3 {
-                Button { withAnimation(.snappy(duration: 0.2)) { all.toggle() } } label: {
-                    HStack(spacing: 8) {
-                        Text("\(steps.count) steps").say(Size.small, .medium, Tone.muted)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.muted).rotationEffect(.degrees(all ? 180 : 0))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            ForEach(all ? Array(steps.suffix(12)) : Array(steps.suffix(3))) { step in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    sign(step).frame(width: 16)
-                    Text(step.title).say(Size.body, .regular, step.state == "running" ? Tone.text : Tone.soft).lineLimit(1).truncationMode(.middle)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private func sign(_ step: Step) -> some View {
-        switch step.state {
-        case "done": Image(systemName: "checkmark").font(.system(size: Size.small, weight: .semibold)).foregroundStyle(Tone.ok).accessibilityLabel("Done")
-        case "failed": Image(systemName: "xmark").font(.system(size: Size.small, weight: .semibold)).foregroundStyle(Tone.bad).accessibilityLabel("Did not work")
-        default: Circle().fill(Tone.text).frame(width: 6, height: 6).accessibilityLabel("Now")
-        }
-    }
-}
-
 /// What waits for the job at work, each taken off with a click.
 struct NextList: View {
     let jobs: [Later]
@@ -234,10 +198,11 @@ private struct Tall: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// What waits for the person, alone under her button: one card, or the switch macOS needs first.
+/// What waits for the person, alone under her button once they click that: one card, or the switch macOS needs first.
 struct AskView: View {
     @ObservedObject var maya: Maya
     @ObservedObject var allowed: Allowed
+    var hide: () -> Void
 
     var body: some View {
         Group {
@@ -248,6 +213,7 @@ struct AskView: View {
             }
         }
         .frame(width: 400)
+        .overlay(alignment: .topTrailing) { SignButton(sign: "xmark", name: "Hide", act: hide).scaleEffect(0.8).padding(4) }
     }
 }
 
