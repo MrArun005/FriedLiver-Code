@@ -111,7 +111,7 @@ import { settleRestored, type SavedState } from './persist';
 import { applyDiffs, diffsByFile, proposedFile, type Proposal } from './proposals';
 import { loginExtras } from './signin';
 import { mergeOffered, unavailableOn, type AccountRecord } from '../shared/accounts';
-import { relativeFile, rewoundHistory } from './transcript';
+import { relativeFile, freshHistory, rewoundHistory } from './transcript';
 import { testAgentsOn } from './settings';
 import { RULES_CAP, type Rules } from './sharedRules';
 import { DISCUSS_READ_ONLY, Discussions, discussionAllows, discussionAllowsBridge } from './discuss';
@@ -148,6 +148,11 @@ const MAX_OPEN_TOOLS = 200;
 export const PRIMER_TOKENS = 1500;
 /** The share of the context window past which a chat is offered /compact. */
 export const CONTEXT_FULL = 0.85;
+/**
+ * Maya's chat is one chat all day, and its agent reads all of it again at each step: over the 100 jobs (2027-01-02) it grew
+ * from 60,000 tokens to 938,000, and an answer went from 2.4 s to 5.3 s. Past this it goes on in a fresh session.
+ */
+export const FRESH_AT = 150_000;
 /** Where agents' tool inputs name the files they act on (Claude, Codex, Gemini, and the obvious others). */
 const TARGET_KEYS = ['file_path', 'filePath', 'path', 'abs_path', 'notebook_path', 'old_path', 'new_path', 'source', 'destination', 'target'];
 /** Messages that can wait for a busy chat. */
@@ -297,6 +302,8 @@ export interface CoreOptions {
   mayaDoes?(command: string): Promise<string>;
   learned?(task: string, steps: string): string;
   learnedBrief?(): string | undefined;
+  /** Tokens of context past which a chat that works like a person goes on in a fresh session (FRESH_AT). */
+  freshAt?: number;
   ui: CoreUi;
   log?(line: string): void;
   /** Where checkpoints are kept across windows (global storage); folders outside git need it. */
@@ -481,6 +488,8 @@ export class AgentCore {
   private readonly rulesBytes = new Map<string, number>();
   /** Chats offered /compact on this climb toward a full context. */
   private readonly compactOffered = new Set<string>();
+  /** Tokens of context each chat's agent last said it holds. */
+  private readonly contextUsed = new Map<string, number>();
   /** What a permission request would write, for "Open diff", by request. */
   private readonly proposals = new Map<string, Proposal[]>();
   /** Content the user approved on a permission card that showed its diff: the write that follows isn't asked again. */
@@ -818,7 +827,7 @@ export class AgentCore {
     // Set before the warm start below, so its session starts with Claude's off-screen tools disallowed (sessionMetaFor).
     // A typed chat that looks things up on screen or not at all is told how (shared/research.ts), and Claude's own web
     // tools are off for it too (sessionMetaFor); when it cannot be on screen here, the chat says so.
-    const brief = view.likeAPerson ? likeAPersonBrief(research.settings, researchOf(view), process.platform === 'darwin') + (this.options.learnedBrief?.() ? `\n\n${this.options.learnedBrief()}` : '') : typedResearchBrief(research.settings, researchOf(view));
+    const brief = view.likeAPerson ? this.personBrief(view) : typedResearchBrief(research.settings, researchOf(view));
     if (brief) this.preambles.set(chat.id, brief);
     if (how.notice) view.items = [...view.items, { kind: 'notice', tone: 'info', text: how.notice }];
     // Pickers and "/" show the agent's last known options and commands until its session answers.
@@ -828,6 +837,30 @@ export class AgentCore {
     this.dispatch({ t: 'created', chat: view });
     if (this.options.warmStart !== false && !options.deferSession) void this.warmStart(chat.id);
     return view;
+  }
+
+  /** What a chat that works like a person is told before its first request, and again in each fresh session. */
+  private personBrief(chat: ChatView): string {
+    const learned = this.options.learnedBrief?.();
+    return likeAPersonBrief((this.options.research?.() ?? { settings: DEFAULT_RESEARCH }).settings, researchOf(chat), process.platform === 'darwin') + (learned ? `\n\n${learned}` : '');
+  }
+
+  /**
+   * A chat that works like a person and has grown past FRESH_AT goes on in a fresh session: the same chat to the person, with
+   * the last messages and what was asked before for the agent. Only between requests that ended well, never while the agent
+   * waits for an answer to what it asked.
+   */
+  private freshen(chatId: string, stopReason: acp.StopReason | null): void {
+    const chat = this.chat(chatId);
+    if (!chat?.likeAPerson || stopReason !== 'end_turn' || (this.contextUsed.get(chatId) ?? 0) < (this.options.freshAt ?? FRESH_AT)) return;
+    if (/\?["”’')*\s]*$/.test(lastReply(chat))) return;
+    this.contextUsed.delete(chatId);
+    this.hub.resetSession(chatId);
+    this.appsTold.delete(chatId);
+    this.lastPrompt.delete(chatId);
+    this.preambles.set(chatId, [this.personBrief(chat), this.handsFreeChats.has(chatId) ? HANDS_FREE_BRIEF : '', freshHistory(chat)].filter(Boolean).join('\n\n'));
+    // Ready before the next request comes.
+    if (this.options.warmStart !== false) void this.warmStart(chatId);
   }
 
   /**
@@ -1675,6 +1708,7 @@ export class AgentCore {
   async removeChat(chatId: string): Promise<void> {
     this.rulesBytes.delete(chatId);
     this.compactOffered.delete(chatId);
+    this.contextUsed.delete(chatId);
     this.turnComing.delete(chatId);
     const chat = this.chat(chatId);
     if (!chat) return;
@@ -2483,6 +2517,7 @@ export class AgentCore {
    */
   private checkContext(chatId: string, used: number, size: number): void {
     if (!Number.isFinite(used) || !Number.isFinite(size) || size <= 0) return;
+    this.contextUsed.set(chatId, used);
     const share = used / size;
     if (share < 0.6) this.compactOffered.delete(chatId);
     if (share < CONTEXT_FULL || this.compactOffered.has(chatId)) return;
@@ -2751,6 +2786,7 @@ export class AgentCore {
     // Read the reply before pipes or held forwards give the chat its next message.
     const result: TurnResult = { stopReason, reply: chat ? lastReply(chat) : '' };
     this.links.turnEnded(chatId, result);
+    if (!this.chat(chatId)?.busy) this.freshen(chatId, stopReason);
     // Queued messages go on after a turn that ended normally; after Stop or a failure they wait.
     if (stopReason !== null && stopReason !== 'cancelled') setTimeout(() => this.drainQueue(chatId), 0);
     return result;

@@ -135,6 +135,25 @@ export function rewoundHistory(chat: ChatView, items: Item[]): string {
   ].join('\n\n');
 }
 
+/** Earlier requests named in short, and messages carried whole, when Maya's chat goes on in a fresh session. */
+const FRESH_ASKS = 30;
+const FRESH_WHOLE = 8;
+
+/** What a fresh session is given of a chat that goes on in it (AgentCore.freshen): the last messages whole, what was asked before in short. */
+export function freshHistory(chat: ChatView): string {
+  const late = messages(chat, MAX_MESSAGE).slice(-FRESH_WHOLE);
+  if (!late.length) return '';
+  const asks = messages({ ...chat, items: chat.items.filter((i) => i.kind === 'user') }, 200);
+  const lateAsks = late.filter((l) => l.startsWith('User: ')).length;
+  const before = asks.slice(0, Math.max(0, asks.length - lateAsks)).slice(-FRESH_ASKS);
+  return [
+    '[FriedLiver] This conversation goes on in a new session, so that you stay quick. What was done stays done: do none of it again. What the person told you to keep to still holds. Windows may have changed: read one before you act in it.',
+    ...(before.length ? [`Asked before, oldest first:\n${before.join('\n')}`] : []),
+    `The last messages:\n${late.join('\n\n')}`,
+    "The user's message follows.",
+  ].join('\n\n');
+}
+
 function commandOutcome(i: Extract<Item, { kind: 'command' }>): string {
   if (i.state === 'denied') return 'the user denied it';
   if (i.state === 'exited') return i.exitCode == null ? 'stopped' : `exit ${i.exitCode}`;

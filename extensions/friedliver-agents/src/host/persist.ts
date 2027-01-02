@@ -298,6 +298,8 @@ export class StateFile {
   private timer?: ReturnType<typeof setTimeout>;
   private writing: Promise<void> = Promise.resolve();
   private stopped = false;
+  /** Megabytes of the last save. */
+  private size = 0;
 
   constructor(
     readonly file: string,
@@ -317,7 +319,8 @@ export class StateFile {
 
   schedule(): void {
     if (this.stopped) return;
-    this.timer ??= setTimeout(() => void this.flush(), this.delayMs);
+    // Every save writes the whole file: 8 MB once a second was 8.6 GB in an hour of Maya's work, and macOS took note (2027-01-02).
+    this.timer ??= setTimeout(() => void this.flush(), this.delayMs * Math.max(1, this.size));
   }
 
   /** Writes now, after any write already under way. */
@@ -326,6 +329,7 @@ export class StateFile {
     this.timer = undefined;
     if (this.stopped) return this.writing;
     const json = saveText(this.read());
+    this.size = json.length / 1e6;
     this.writing = this.writing.then(async () => {
       try {
         await mkdir(path.dirname(this.file), { recursive: true });

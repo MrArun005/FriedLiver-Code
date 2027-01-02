@@ -239,3 +239,23 @@ describe('restoring chats', () => {
     }
   });
 });
+
+it('a large file is saved less often, a small one as before', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'flx-often-'));
+  const saves = async (chars: number) => {
+    let n = 0;
+    const text = 'x'.repeat(30_000);
+    const chats = Array.from({ length: chars / 30_000 }, (_, i) => ({ id: `c${i}`, items: [{ kind: 'agent', text }], lastActivity: i }));
+    const store = new StateFile(path.join(dir, `${chars}.json`), () => (n++, { version: 1, state: { chats, images: [], links: [] }, chats: {}, nextId: 1, chatCount: {} }) as unknown as SavedState, undefined, 20);
+    await store.flush();
+    for (let i = 0; i < 30; i++) {
+      store.schedule();
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    store.stop();
+    return n;
+  };
+  const [small, large] = [await saves(30_000), await saves(6_000_000)];
+  expect(small).toBeGreaterThan(5);
+  expect(large).toBeLessThanOrEqual(4);
+});
