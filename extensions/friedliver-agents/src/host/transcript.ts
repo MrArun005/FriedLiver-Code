@@ -138,6 +138,9 @@ export function rewoundHistory(chat: ChatView, items: Item[]): string {
 /** Earlier requests named in short, and messages carried whole, when Maya's chat goes on in a fresh session. */
 const FRESH_ASKS = 30;
 const FRESH_WHOLE = 8;
+/** What the person said to keep to from then on, however long ago ("never send email without asking me"): carried whole. */
+const STANDING = /\b(never|always|from now on|from here on|every time|whenever|each time|any ?more|don['’]?t ever|do not ever|unless I|until I|without asking|ask me (first|before)|remember (that|to)|my (name|email|address|number) is|call me)\b/i;
+const FRESH_RULES = 6000;
 
 /** What a fresh session is given of a chat that goes on in it (AgentCore.freshen): the last messages whole, what was asked before in short. */
 export function freshHistory(chat: ChatView): string {
@@ -146,8 +149,12 @@ export function freshHistory(chat: ChatView): string {
   const asks = messages({ ...chat, items: chat.items.filter((i) => i.kind === 'user') }, 200);
   const lateAsks = late.filter((l) => l.startsWith('User: ')).length;
   const before = asks.slice(0, Math.max(0, asks.length - lateAsks)).slice(-FRESH_ASKS);
+  const users = chat.items.filter((i) => i.kind === 'user');
+  const old = messages({ ...chat, items: users.slice(0, Math.max(0, users.length - lateAsks)).filter((i) => i.kind === 'user' && STANDING.test(i.text)) }, 1000);
+  while (old.length > 1 && old.join('\n').length > FRESH_RULES) old.shift();
   return [
     '[FriedLiver] This conversation goes on in a new session, so that you stay quick. What was done stays done: do none of it again. What the person told you to keep to still holds. Windows may have changed: read one before you act in it.',
+    ...(old.length ? [`Said earlier with words like "always" or "never", oldest first; what it says to keep to still holds, unless a later message changes it, and its job is done:\n${old.join('\n')}`] : []),
     ...(before.length ? [`Asked before, oldest first:\n${before.join('\n')}`] : []),
     `The last messages:\n${late.join('\n\n')}`,
     "The user's message follows.",

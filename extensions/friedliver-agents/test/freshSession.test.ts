@@ -89,3 +89,13 @@ it('carries the last messages whole and the earlier requests in short, and stays
   for (const not of ['job 65 ', 'did 95']) expect(said).not.toContain(not);
   expect(freshHistory({ label: 'Claude', cwd: '/w', items: [] } as unknown as ChatView)).toBe('');
 });
+
+it('a rule said long ago is carried whole, and only the rules are', () => {
+  const rule = `Write to Ann. ${'z'.repeat(300)} And never send email without asking me`;
+  const texts = [rule, 'From now on call me Sam', ...Array.from({ length: 80 }, (_, i) => `job ${i}`)];
+  const said = freshHistory({ label: 'Claude', cwd: '/w', items: texts.flatMap((text) => [{ kind: 'user', text }, { kind: 'agent', text: 'done' }]) } as unknown as ChatView);
+  for (const has of ['never send email without asking me', 'From now on call me Sam', 'still holds', 'job 79', 'job 50']) expect(said).toContain(has);
+  expect(said).not.toContain('job 20\n');
+  const many = Array.from({ length: 200 }, (_, i) => ({ kind: 'user', text: `never ${i} ${'x'.repeat(900)}` })) as unknown as Item[];
+  expect(freshHistory({ label: 'Claude', cwd: '/w', items: many } as unknown as ChatView).length).toBeLessThan(40_000);
+});
