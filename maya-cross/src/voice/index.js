@@ -75,7 +75,9 @@ class Talk extends EventEmitter {
     this.guest = new Guest({ talk: this, maya: () => this.maya(), brain: () => this.brain });
     this.lines = [];
     this.holds = { on: 0, n: 0 };
-    this.reply = 0; // which line is being said: pieces of an older one are not played
+    this.reply = 0; // the number of the last line given to her voice
+    this.saying = new Set(); // lines on their way or playing: pieces of any other are not played
+    this.making = 0; // the one her voice makes now: the next is made while this one plays
     this.hers = new Set();
     this.hersUntil = 0;
     this.streamed = new Set();
@@ -91,7 +93,7 @@ class Talk extends EventEmitter {
     this.sound.on('lost', () => this.lost());
     this.sound.on('played', (m) => this.played(m));
     this.sound.on('playing', (m) => { if (m.who === 'maya' && this.wait?.id === m.id) { this.emit('mark', 'begins to speak'); this.log(`first sound ${Date.now() - this.wait.from + m.inMs} ms after the words were given`); this.wait = null; } });
-    this.sound.on('dumb', (m) => { if (m.id === this.reply) this.spoke(); });
+    this.sound.on('dumb', (m) => this.played({ who: 'maya', id: m.id }));
   }
 
   // ---- What the app sees ----
@@ -196,13 +198,14 @@ class Talk extends EventEmitter {
       const line = aside ? spoken(text) : sentences(spoken(text)).filter((s) => !this.streamed.has(same(s))).join(' ');
       if (line) this.lines.push(line);
     }
-    if (!this.speaking) this.speak();
+    if (!this.making) this.speak();
   }
 
   /** She says no more of it; the microphone stays as it is. */
   quiet() {
     this.lines = [];
-    this.reply++;
+    this.saying.clear();
+    this.making = 0;
     this.wait = null;
     this.voices.cancel('maya');
     this.sound.silence('maya');
@@ -216,38 +219,56 @@ class Talk extends EventEmitter {
   /** Another request: what was said of the last one counts no more. */
   fresh() { this.streamed.clear(); this.streamedLength = 0; }
 
+  /** The next line: made while the one before it still plays, so no quiet falls between two sentences. */
   speak() {
     const line = this.lines.shift();
     if (!line) return;
     const id = ++this.reply;
-    this.wait = { id, from: Date.now() };
-    this.her.next();
-    this.cutAt = 0;
-    this.holds = { on: 0, n: 0 };
+    this.saying.add(id);
+    this.making = id;
+    if (!this.speaking) {
+      this.wait = { id, from: Date.now() };
+      this.her.next();
+      this.cutAt = 0;
+      this.holds = { on: 0, n: 0 };
+    }
     for (const w of bare(line)) this.hers.add(w);
     this.hersUntil = Infinity;
     this.set({ speaking: true });
-    const system = () => { if (id === this.reply) { this.her.said({ text: line }); void this.sound.system(id, line); } };
-    if (!this.voices.ready) return system();
+    const system = () => { if (this.saying.has(id)) { this.her.said({ text: line }); void this.sound.system(id, line); } };
+    // Here already and only being loaded: the line waits for it, rather than for a voice this computer may not have.
+    if (!this.voices.ready && !this.voices.where()) return system();
+    let ended = false;
     this.voices.say('maya', line, {
       onPiece: ({ samples, rate, text, last }) => {
-        if (id !== this.reply) return;
+        if (!this.saying.has(id)) return;
+        ended ||= last;
         this.her.said({ text, samples, rate });
         void this.sound.play({ who: 'maya', id, samples, rate, last });
       },
-      onError: (_err, pieces) => { if (!pieces) system(); },
+      onDone: () => { if (ended) this.made(id); else this.played({ who: 'maya', id }); },
+      onError: (_err, pieces) => { if (!pieces) system(); else this.made(id); },
     });
   }
 
-  played({ who, id }) {
-    if (who === 'guest') this.guestPlayed?.(id);
-    else if (id === this.reply) this.spoke();
+  made(id) {
+    if (this.making !== id) return;
+    this.making = 0;
+    this.speak();
   }
 
-  /** A line is over: the next, or the microphone's words are the person's again. */
+  played({ who, id }) {
+    if (who === 'guest') return this.guestPlayed?.(id);
+    if (!this.saying.has(id)) return;
+    if (!this.holds.on) this.holds.n = 0;
+    this.made(id);
+    this.saying.delete(id);
+    if (!this.saying.size) this.spoke();
+  }
+
+  /** She has said all of it: the microphone's words are the person's again. */
   spoke() {
     if (!this.speaking) return;
-    if (this.lines.length) return this.speak();
     this.hersUntil = Date.now() + AFTER_MS;
     this.lastUsed = Date.now();
     this.set({ speaking: false });
@@ -291,9 +312,9 @@ class Talk extends EventEmitter {
     const now = Date.now();
     const loud = envelope(sound).filter((v) => v > ep.minRms).length;
     if (loud * 20 < OVER_MS * 0.6) return;
-    const louder = this.her.louder(sound, now - OVER_MS, now);
-    // Not known yet how loud she comes back here (her first words): then whether the sound moves as hers does.
-    if (louder === false || (louder === null && this.her.follows(Buffer.concat(ep.kept.slice(-30)), now, this.her.around(now - 600, now)) >= 0.8)) return;
+    // Louder than she comes back here. In her first two seconds that is not known, and the echo cancelling has not learnt
+    // the room yet: then only words stop her, or she would falter at her own voice.
+    if (!this.her.louder(sound, now - OVER_MS, now)) return;
     this.holds = { on: now, n: this.holds.n + 1 };
     this.her.hold();
     this.sound.hold(true);

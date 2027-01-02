@@ -9,6 +9,10 @@ const SCENES = [
   { ask: `Open ${WRITER} and write a four line poem about the rain in Bengaluru.`, beside: 'How many grams are in an ounce?' },
   { ask: 'Open YouTube in Chrome and play the most viewed Sidemen video.' },
 ];
+/** Nothing here needs a model: for a computer without one (`maya --demo --short`). Each stands alone. */
+const QUICK = [
+  'Open Calculator.', `Open ${WRITER}.`, 'Type hello, I am Maya and I heard every word.', 'Tile this window left.', 'Open YouTube.', 'Scroll down.',
+].map((ask) => ({ ask }));
 const PLAIN = ['Nice.', 'Oh, that was quick.', 'Lovely.', 'Look at that.'];
 /** The small brain's line is waited for this long. */
 const WIT_MS = 3000;
@@ -36,7 +40,7 @@ function question(s) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class Guest {
-  constructor({ talk, maya, brain, scenes = SCENES, slow = 1 }) { Object.assign(this, { talk, maya, brain, scenes, slow }); this.run = null; }
+  constructor({ talk, maya, brain, short = process.argv.includes('--short'), scenes = short ? QUICK : SCENES, slow = 1 }) { Object.assign(this, { talk, maya, brain, short, scenes, slow }); this.run = null; }
 
   start() {
     if (this.run) return;
@@ -94,7 +98,8 @@ class Guest {
         else await room(reaction(await this.wit(`REACTION\n${about}`)) ?? PLAIN[at % PLAIN.length]);
       }
       if (!still()) return null;
-      if (!(await this.give(run, ask, scene.beside))) return still() ? 'The demo stopped there.' : null;
+      // In the short one the next is asked all the same.
+      if (!(await this.give(run, ask, scene.beside)) && !(this.short && still())) return still() ? 'The demo stopped there.' : null;
     }
     await room('And that is Maya. Thank you.');
     if (still()) { this.run = null; talk.set({ demo: false }); talk.close(); }
@@ -126,4 +131,4 @@ class Guest {
   }
 }
 
-module.exports = { Guest, SCENES, reaction, question };
+module.exports = { Guest, SCENES, QUICK, reaction, question };

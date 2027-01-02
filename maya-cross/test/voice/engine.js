@@ -77,6 +77,8 @@ function model() {
       const words = JSON.stringify(last.content);
       const args = /settings file you keep/.test(words) ? { path: path.join(data, 'settings.json') } : { app: win ? 'Paint' : 'Calculator' };
       if (!open) return reply({ content: 'I have no tools.' });
+      // Asked whether it is done: it is.
+      if (!/sums with|settings file you keep/.test(words)) return reply({ content: 'The app is open.' });
       reply({ content: null, tool_calls: [{ id: `call_${seen.results.length + 1}`, type: 'function', function: { name: open, arguments: JSON.stringify(args) } }] });
     });
   });
@@ -151,7 +153,7 @@ async function main() {
   await until((l) => l.type === 'said' && /^New chat/.test(l.message.text ?? ''), fresh);
   await wait(300);
   const other = await ask('please get me something to do sums with, whichever program there is', 60_000);
-  check(other.ok && thinker.seen.results.length === 1 && !/not|refus|could/i.test(thinker.seen.results[0]), `a model's step in an app: ${JSON.stringify(thinker.seen.results[0]?.slice(0, 160))}`);
+  check(other.ok && thinker.seen.results.length >= 1 && /Opened (?:Calculator|Paint)/.test(thinker.seen.results[0]), `a model's step in an app: ${JSON.stringify(thinker.seen.results[0]?.slice(0, 160))}`);
   await wait(1500);
   picture('4-model');
   const n = thinker.seen.results.length;

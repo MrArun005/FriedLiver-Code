@@ -99,4 +99,4 @@ class Sound extends EventEmitter {
 
 const bytes = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 
-module.exports = { Sound };
+module.exports = { PARTITION, Sound };

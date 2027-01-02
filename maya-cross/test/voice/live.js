@@ -1,10 +1,10 @@
 // Talk, whole, in a real Electron: her voice fetched, made and played, and a person's voice from a sound file that Chromium
 // takes for the microphone, so the words go the way a microphone's do. Prints each time it measured and exits 1 on a miss.
-//   npx electron test/voice/live.js --dir=<her folder> --wav=<file by speech.js> --plan=<json> [--out=<folder>] + Chromium's fake-device switches
-// A plan: { says: [[ms after the microphone opened, text, final]], want: [{ said: regex, by: ms, from: ms }], quietBy: [[from, to]] }
+// Started by run.js, with Chromium's switches for a microphone that is a file; what a plan holds is in plans.js.
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
+const { PARTITION } = require('../../src/voice/sound.js');
 const { Talk } = require('../../src/voice/index.js');
 const { localBrain } = require('../../src/brain.js');
 
@@ -12,6 +12,13 @@ const arg = (n) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.le
 app.on('window-all-closed', () => {});
 process.on('unhandledRejection', (e) => { console.log('::error::' + (e.stack || e)); app.exit(1); });
 app.whenReady().then(async () => {
+  // The system says no: her own page's wish for the microphone is refused.
+  if (process.argv.includes('--denied')) {
+    const ses = require('electron').session.fromPartition(PARTITION);
+    const [asked, checked] = [ses.setPermissionRequestHandler.bind(ses), ses.setPermissionCheckHandler.bind(ses)];
+    ses.setPermissionRequestHandler = () => asked((_w, _p, answer) => answer(false));
+    ses.setPermissionCheckHandler = () => checked(() => false);
+  }
   const plan = JSON.parse(fs.readFileSync(arg('plan'), 'utf8'));
   const began = Date.now();
   const log = [];
@@ -31,7 +38,10 @@ app.whenReady().then(async () => {
     for (const k of ['mic', 'speaking', 'words', 'note', 'trouble']) if (s[k] !== last[k]) { note(`${k}: ${JSON.stringify(s[k])}`); if (k === 'speaking') speaks.push({ at: Date.now(), on: s.speaking }); }
     last = s;
   });
-  talk.on('mark', (m) => note(`mark: ${m}`));
+  const starts = [];
+  let lines = 0;
+  talk.sound.on('played', (m) => { if (m.who === 'maya') { lines++; note('a line of hers is over'); } });
+  talk.on('mark', (m) => { if (/begins/.test(m)) starts.push(Date.now()); note(`mark: ${m}`); });
   talk.on('said', (text, how) => { said.push({ at: Date.now(), text }); if (how === 'demo') answer(text); note(`SAID (${how}): ${text}`); });
   talk.on('tell', (t) => note(`TOLD: ${t}`));
   /** As her engine does: at work for a while, its words as they are written, then the whole. */
@@ -59,20 +69,30 @@ app.whenReady().then(async () => {
   // In a room (Linux, PulseAudio): the person's voice from another program, over the same loudspeaker as hers.
   let person;
   if (arg('person')) person = require('child_process').spawn('paplay', ['--latency-msec=40', arg('person')], { stdio: 'inherit' });
+  // The tone at 500 ms of the person's sound: from there on, when each line was really said.
+  let late = 0;
+  if (person) talk.sound.on('heard', function tone(_who, _clean, raw) {
+    for (let i = 0; raw && i + 1 < raw.length; i += 2) if (Math.abs(raw.readInt16LE(i)) > 6000) { late = Date.now() - open - 500; note(`the person's sound began ${late} ms late`); return void talk.sound.off('heard', tone); }
+  });
   for (const [at, text, final = true] of plan.says ?? []) setTimeout(() => talk.say(text, { final }), at);
   const bad = [];
   const end = Date.now() + plan.ms;
   while (Date.now() < end && !(plan.demo && !talk.demoOn)) await new Promise((r) => setTimeout(r, 100));
   if (plan.demo && talk.demoOn) bad.push('the demo did not come to its end');
   for (const w of plan.want ?? []) {
-    const hit = said.find((s) => new RegExp(w.said, 'i').test(s.text) && s.at - open >= (w.from ?? 0) && s.at - open <= w.by);
-    if (!hit) bad.push(`not heard: ${w.said}`); else note(`heard "${hit.text}" ${hit.at - open - (w.end ?? 0)} ms after it was said`);
+    const hit = said.find((s) => new RegExp(w.said, 'i').test(s.text) && s.at - open - late >= (w.from ?? 0) && s.at - open - late <= w.by);
+    if (!hit) bad.push(`not heard: ${w.said}`); else note(`heard "${hit.text}" ${hit.at - open - late - (w.end ?? 0)} ms after it was said`);
   }
   if (plan.only !== undefined && said.length !== plan.only) bad.push(`${said.length} requests heard, not ${plan.only}: ${said.map((s) => s.text).join(' | ')}`);
   for (const w of plan.silent ?? []) {
-    const off = speaks.find((s) => !s.on && s.at - open >= w.from);
-    if (!off || off.at - open > w.by) bad.push(`she spoke on past ${w.by}`); else note(`she fell silent ${off.at - open - w.from} ms after the person began`);
+    const off = speaks.find((s) => !s.on && s.at - open - late >= w.from);
+    if (!off || off.at - open - late > w.by) bad.push(`she spoke on past ${w.by}`); else note(`she fell silent ${off.at - open - late - w.from} ms after the person began`);
   }
+  if (plan.whole !== undefined) {
+    if (lines !== plan.whole) bad.push(`she said ${lines} lines, not ${plan.whole}`);
+    if (talk.speaking) bad.push('she still speaks');
+  }
+  if (plan.firstBy && !(starts[0] - open < plan.firstBy)) bad.push(`her first words came ${starts[0] - open} ms in`);
   if (plan.peak && peak < plan.peak) bad.push(`the level never rose (${peak})`);
   if (plan.mic && talk.state.mic !== plan.mic) bad.push(`the microphone is ${talk.state.mic}, not ${plan.mic}`);
   if (arg('out')) fs.writeFileSync(path.join(arg('out'), `${path.basename(arg('plan'), '.json')}.log`), log.join('\n'));

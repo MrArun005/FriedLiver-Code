@@ -1,0 +1,97 @@
+name: Maya's voice on Windows and Linux
+
+# Talking with Maya (maya-cross/src/voice) and her engine on a real Windows and a real Linux: a person's sentences played
+# into the microphone and heard, spoken over her, the demo to its end, the small local brain, and a real app used by her
+# engine. Every time it takes is in the log. Nothing built here is released.
+on:
+  push:
+    branches: [feature]
+    paths: ['maya-cross/src/voice/**', 'maya-cross/src/brain.js', 'maya-cross/test/voice/**', 'maya-cross/scripts/native.sh', 'companion-cross/src/maya*.js', 'companion-cross/src/ear*.js', 'companion-cross/src/whisper.js', 'extensions/friedliver-agents/src/standalone/**', 'extensions/friedliver-agents/src/host/pointerOverlay.ts', 'extensions/friedliver-agents/src/host/smallBrain.ts', 'extensions/friedliver-agents/native/linux/**', '.github/workflows/maya-cross-voice.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maya-cross-voice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows }
+          # As companion-cross.yml: what is compiled here must run on Ubuntu 24.04.
+          - { os: ubuntu-24.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    # The first run compiles whisper.cpp, TinyASR and llama.cpp; the next ones take them from the cache.
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: maya-cross
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            maya-cross/package-lock.json
+            extensions/friedliver-agents/package-lock.json
+      - name: Packages
+        run: |
+          (cd ../extensions/friedliver-agents && npm ci --ignore-scripts) & ext=$!
+          npm ci & own=$!
+          wait "$ext"; wait "$own"
+      # The same files and key as maya-cross.yml: whichever runs first builds them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            maya-cross/vendor/whisper
+            maya-cross/vendor/ear
+            maya-cross/vendor/brain
+            maya-cross/vendor/vcrt
+          key: maya-native-${{ matrix.os }}-${{ hashFiles('maya-cross/scripts/native.sh', 'companion-cross/scripts/build-*.sh', 'companion-cross/scripts/copy-vc-runtime.js') }}
+      - name: What she runs beside herself
+        run: |
+          node scripts/shared.js
+          scripts/native.sh
+      - name: A desktop and a room with an echo (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 pulseaudio pulseaudio-utils mousepad gnome-calculator xdotool x11-utils x11-xserver-utils wmctrl imagemagick xinput xclip python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core
+      - name: Check the logic
+        run: node --test test/voice/talk.test.js
+      - name: Her engine's own tests
+        working-directory: extensions/friedliver-agents
+        run: npx vitest run test/mayaCross.test.ts test/mayaApp.test.ts test/runLog.test.ts test/smallBrain.test.ts test/systemOverlay.test.ts
+      # What is fetched is checked by its SHA-256 as on a person's computer: a fresh folder each run.
+      - name: Fetch her voices, her ears and the small brain, as on first use
+        run: node test/voice/fetch.js "$RUNNER_TEMP/maya"
+      - name: Talk to her, and over her
+        timeout-minutes: 8
+        run: scripts/desktop.sh node test/voice/run.js "$RUNNER_TEMP/maya" "$RUNNER_TEMP/out" talk written quiet none denied
+      - name: In a room where the microphone hears her too (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          test/voice/room.sh
+          scripts/desktop.sh node test/voice/run.js "$RUNNER_TEMP/maya" "$RUNNER_TEMP/out" alone over
+      - name: The demo, to its end
+        timeout-minutes: 7
+        run: scripts/desktop.sh node test/voice/run.js "$RUNNER_TEMP/maya" "$RUNNER_TEMP/out" demo
+      - name: Her engine in real apps
+        timeout-minutes: 7
+        run: scripts/desktop.sh node test/voice/engine.js "$RUNNER_TEMP/out" "$RUNNER_TEMP/maya"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: maya-${{ matrix.name }}-voice
+          path: ${{ runner.temp }}/out
+          retention-days: 3

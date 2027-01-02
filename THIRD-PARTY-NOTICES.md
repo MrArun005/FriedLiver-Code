@@ -72,3 +72,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## What Maya runs beside herself on Windows and Linux
+
+Built from source at pinned commits by `maya-cross/scripts/native.sh`, each shipped with its licence beside it:
+whisper.cpp (ggml-org, MIT), TinyASR and its English pack (dkaraush, Apache License 2.0) and llama.cpp (ggml-org, MIT).
+Downloaded on first use from pinned addresses and checked by SHA-256: Kokoro-82M with the voices `af_heart` and
+`am_michael` (hexgrad, Apache License 2.0), whisper's `base.en` model (OpenAI, MIT) and Qwen3 0.6B (Alibaba Cloud, Apache
+License 2.0) in Unsloth's four-bit form (https://huggingface.co/unsloth/Qwen3-0.6B-GGUF).
