@@ -2,17 +2,23 @@ import AVFoundation
 import CompanionCore
 import Speech
 
-/// What the mic hears goes straight to the recogniser on this Mac, from the sound's own thread. Nothing of it is kept.
+/// What the mic hears goes straight to the recogniser on this Mac, from the sound's own thread. Only what is said while
+/// that one starts again is kept, until it has it.
 private final class Feed: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     /// Whose sound she hears now: the mic's; the guest's of a demo; or nobody's, while he speaks to the room.
     enum From { case mic, guest, nobody }
     private var from = From.mic
+    private var kept: [AVAudioPCMBuffer] = []
+    /// The guest has said all of it.
+    private var ended = false
 
     func hear(_ f: From) {
         lock.lock()
         defer { lock.unlock() }
+        if f != from || f == .guest { kept = [] }
+        ended = false
         from = f
     }
 
@@ -21,6 +27,7 @@ private final class Feed: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         from = .nobody
+        ended = true
         request?.endAudio()
     }
 
@@ -29,6 +36,16 @@ private final class Feed: @unchecked Sendable {
         defer { lock.unlock() }
         request?.endAudio()
         request = r
+        for b in kept { r?.append(b) }
+        if ended { r?.endAudio() }
+        if from == .mic || r == nil { kept = [] }
+    }
+
+    /// The recogniser gave up: what is said until the next one listens is kept for it.
+    func lost() {
+        lock.lock()
+        defer { lock.unlock() }
+        request = nil
     }
 
     /// With echo removal on, the mic can have several channels: the first is the cleaned voice.
@@ -46,7 +63,11 @@ private final class Feed: @unchecked Sendable {
         one.frameLength = b.frameLength
         lock.lock()
         let hers = self.from == of
-        if hers { request?.append(one) }
+        if hers {
+            request?.append(one)
+            if of == .guest || request == nil { kept.append(one) }
+            if of == .mic, kept.count > 30 { kept.removeFirst() }
+        }
         lock.unlock()
         guard hers else { return 0 }
         return min(1, Double((sum / Float(n)).squareRoot()) * 8)
@@ -201,6 +222,10 @@ final class Talk: NSObject, ObservableObject {
 
     /// He is speaking: his words are one request, whole when he is done, however he pauses.
     private var visited = false
+    /// His request is over, heard or not.
+    private var whole = false
+    /// He is in the middle of it.
+    private var midway = false
 
     /// Her own voice first, then his, with the same model.
     func seat(_ guest: MayaSpeaker, voice: () async throws -> URL) async -> String? {
@@ -221,16 +246,18 @@ final class Talk: NSObject, ObservableObject {
         next()
         visited = true
         feed.hear(toHer ? .guest : .nobody)
-        let of = turn
+        whole = false
+        midway = toHer
         if guest.speak(line, onFinish: nil, onFailed: {}) {
             while guest.isSpeaking, on, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
         }
+        midway = false
         guard on else { return }
         if toHer, !Task.isCancelled {
             feed.over()
-            for _ in 0..<40 where turn == of { try? await Task.sleep(for: .seconds(0.05)) }
+            for _ in 0..<40 where !whole { try? await Task.sleep(for: .seconds(0.05)) }
             visited = false
-            if turn == of { finish() }
+            if !whole { finish() }
         } else {
             visited = false
             next()
@@ -291,15 +318,18 @@ final class Talk: NSObject, ObservableObject {
     }
 
     /// Listens for the next request. The mic itself stays open.
-    private func next() {
+    /// `still`: the guest of a demo is in the middle of his words, and goes on being heard.
+    private func next(still: Bool = false) {
         guard on, let r = recogniser else { return }
         turn += 1
         let now = turn
         words = ""
         pause?.cancel()
         task?.cancel()
-        visited = false
-        feed.hear(.mic)
+        if !still {
+            visited = false
+            feed.hear(.mic)
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = true
@@ -334,16 +364,19 @@ final class Talk: NSObject, ObservableObject {
 
     private func again(_ over: Bool) {
         guard over else { return }
-        if !words.isEmpty { return finish() }
+        // Given up in the middle of the guest's words: all of them again, from the start.
+        if !words.isEmpty, !midway { return finish() }
         let now = turn
+        feed.lost()
         // The recogniser gives up after a long quiet: a moment's wait, so one that cannot work is not asked without end.
         Task {
             try? await Task.sleep(for: .seconds(0.3))
-            if now == self.turn { self.next() }
+            if now == self.turn { self.next(still: self.visited) }
         }
     }
 
     private func finish() {
+        whole = true
         let all = words.trimmingCharacters(in: .whitespacesAndNewlines)
         next()
         if !all.isEmpty { said(all) }

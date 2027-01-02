@@ -487,6 +487,8 @@ function opensOnly(s: FullAutoStep): boolean {
   if (/^menu (bar )?item$/.test(s.role ?? '')) return controlRisk(name) !== 'money' && !PAYS.test(name) && !HANDS_IN.test(name) && !isYes(name) && !OTHER_LANGUAGES.money.test(name) && !paysHereNow(AT_THE_TILL);
   if (paysHereNow(AT_A_TILL) || rest.some((n) => OTHER_LANGUAGES.money.test(n.name))) return false;
   if (!/^(button|push button|toggle button)$/.test(s.role ?? '') || s.cut) return false;
+  // A list of things to do: "Pay rent" on it is one of them, and adding another pays nothing (the 100 jobs, 2027-01-02).
+  if (/^add( (a |new )?(task|item|to-?do|reminder|note))?$/i.test(name) && rest.some((n) => WRITTEN_IN.test(n.role) && /\b(tasks?|to-?dos?|reminders?|needs? (to be )?done|what'?s next)\b/i.test(n.name)) && !rest.some((n) => ANY_SUM.test(n.name))) return true;
   // A channel is followed: nothing there costs anything.
   return /^subscribe( to [^$€£₹¥]{1,80})?\W*$/i.test(name) && !rest.some((n) => ANY_SUM.test(n.name));
 }

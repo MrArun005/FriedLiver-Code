@@ -9735,7 +9735,8 @@ export function typedWrong(nodes: UiNode[], typed: string): string | undefined {
   const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
   if (areas.length !== 1) return undefined;
   const now = areas[0].value ?? '';
-  const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  // The app's own curly quotes and long dashes for the plain keys: they arrived (TextEdit's "I’ve", 2027-01-02).
+  const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/--|[–—]/g, '-').replace(/\s+/g, '');
   const [n, w] = [norm(now), norm(typed)];
   if (n === w) return undefined;
   // Read back cut short ("…", or NFKC's three dots): what is there is how it starts.

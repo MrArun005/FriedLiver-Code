@@ -138,6 +138,17 @@ it('an address is https, or on this computer or the home network', () => {
   expect(parseToMaya('{"type":"models","url":"http://example.com"}')).toBeNull();
 });
 
+it('shows what she said by herself, not what the last chat answered', async () => {
+  const m = start();
+  await m.until((l) => l.type === 'ready');
+  m.tell({ type: 'ask', text: 'tell me a story' });
+  await m.until((l) => l.type === 'view' && !l.busy && !!l.answer?.includes('tell me a story'));
+  const from = m.lines.length;
+  m.tell({ type: 'ask', text: 'new chat' });
+  const now = await m.until((l) => l.type === 'view' && !!l.answer && !l.answer.includes('tell me a story'), from);
+  expect([now.asked, now.answer]).toEqual(['new chat', 'New chat. What should I do?']);
+}, 60_000);
+
 it('works on one thing, and keeps a list of the rest', async () => {
   const m = start();
   await m.until((l) => l.type === 'ready');
@@ -159,6 +170,16 @@ it('works on one thing, and keeps a list of the rest', async () => {
   m.tell({ type: 'ask', text: 'use the blue one' });
   await m.until((l) => l.type === 'view' && l.asked === 'find the newest PDF' && l.next?.length === 0 && !l.busy && !!l.answer?.includes('newest PDF'), from);
 }, 60_000);
+
+it.skipIf(process.platform === 'win32')('never says Done where its agent could not even start', async () => {
+  const m = start({ PATH: `/nowhere:${process.env.PATH}` });
+  await m.until((l) => l.type === 'ready');
+  m.tell({ type: 'settings', set: { asks: 'money' } });
+  m.tell({ type: 'ask', text: 'set my chair to dark blue' });
+  await m.until((l) => l.type === 'said' && l.message?.type === 'error');
+  expect(m.lines.filter((l) => l.type === 'said' && /done/i.test(JSON.stringify(l)))).toEqual([]);
+  expect(readFileSync(path.join(m.data, 'logs', 'requests.csv'), 'utf8')).toContain('set my chair to dark blue,,error,');
+}, 30_000);
 
 it('the small brain of Windows and Linux does a quick request at once, and what it makes up does nothing', async () => {
   const asked: { prompt: string; grammar?: string }[] = [];

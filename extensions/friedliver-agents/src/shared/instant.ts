@@ -429,6 +429,12 @@ export function aloud(result: string): string {
   return kept.replace(/\s+([.,:;])/g, '$1').replace(/\s{2,}/g, ' ').trim().slice(0, 200) || 'Done.';
 }
 
+/** The app's own way to write its name ("TextEdit", heard as "Textedit"), as the result has it. */
+const asNamed = (app: string, result: string): string => {
+  const own = result.slice('Opened '.length, 'Opened '.length + app.length);
+  return own.toLowerCase() === app.toLowerCase() ? own : app;
+};
+
 /**
  * What Maya says after an instant command: short, and only what the result shows. Undefined for those whose result is
  * only that the keys were sent.
@@ -438,10 +444,11 @@ export function instantSaid(did: Instant, result: string): string | undefined {
     const m = /Volume (\d+) of 100(, muted)?\./.exec(result);
     return m ? (m[2] ? 'Muted.' : `Volume ${m[1]}.`) : undefined;
   }
+  if (did.kind === 'type') return /^Typed \d+ characters\b[^.]*, and read back: the field holds (?:them|it)\.?\s*$/.test(result) ? 'Typed.' : undefined;
   if (did.kind === 'mac') return did.keys === 'cmd+shift+3' ? 'I pressed the screenshot keys: it goes to your Desktop.' : did.pane ? `Here are the ${did.pane}.` : did.folder ? `Here is ${did.folder.slice(2)}.` : 'Done.';
   if (did.kind === 'setting') return /^Done: /.test(result) ? (did.name === 'wifi' ? `Wi-Fi is ${did.on ? 'on' : 'off'}.` : `Your Mac is in ${did.on ? 'dark' : 'light'} mode.`) : undefined;
   if (did.kind === 'media') return /^Pressed /.test(result) ? (did.key === 'lock_screen' ? 'I pressed lock.' : did.key === 'sleep_computer' ? 'I asked your Mac to sleep.' : did.key === 'play_pause' ? 'I pressed play/pause.' : did.key.startsWith('brightness') ? 'I pressed the brightness key.' : 'I skipped it.') : undefined;
-  if (did.kind === 'open' && /^Opened /.test(result)) return /: its window is up/.test(result) ? `${did.app} is open.` : `I opened ${did.app}.`;
+  if (did.kind === 'open' && /^Opened /.test(result)) return /: its window is up/.test(result) ? `${asNamed(did.app, result)} is open.` : `I opened ${asNamed(did.app, result)}.`;
   if (did.kind === 'open' && / is still starting: /.test(result)) return `${did.app} is still starting.`;
   if (did.kind === 'site' && /^Opened /.test(result)) return /still (?:starting|loading)/.test(result) ? `I opened ${hostOf(did.url)}. It is still loading.` : `Opened ${hostOf(did.url)}.`;
   if (did.kind === 'file' && (did.do === 'rename' ? /^Renamed to / : /^Moved to /).test(result)) return did.do === 'rename' ? `Renamed it to ${did.to}.` : `Moved ${did.path.split('/').pop()} to ${did.to.split('/').pop()}.`;

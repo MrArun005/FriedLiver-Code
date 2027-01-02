@@ -236,8 +236,8 @@ describe('the first step of a request', () => {
 
   it('is told once a request, and only for what voice asked for', async () => {
     const { run, replies } = setup();
-    const at = Date.now() + 5;
-    const done = (chatId: string, ended: EndedStep['ended'] = 'done') => run.stepped({ at, chatId, what: 'Open Notes', ended, final: false });
+    // (Each step at its own moment: one fixed 5 ms ahead was before the request where the computer was busy.)
+    const done = (chatId: string, ended: EndedStep['ended'] = 'done') => run.stepped({ at: Date.now(), chatId, what: 'Open Notes', ended, final: false });
     done('chat-1');
     await run.take(typed('open notes'));
     done('chat-9');
