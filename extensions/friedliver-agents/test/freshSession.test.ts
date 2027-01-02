@@ -4,6 +4,7 @@ import { afterEach, expect, it } from 'vitest';
 import { FRESH_AT, type AgentCore } from '../src/host/core';
 import { freshHistory } from '../src/host/transcript';
 import { lastReply, type ChatView, type Item } from '../src/shared/model';
+import { forThisJob, heldBack } from '../src/shared/sendHold';
 import { disposeCores, gitRepo, makeCore } from './helpers';
 
 afterEach(disposeCores);
@@ -55,6 +56,29 @@ it('a chat whose agent asked something keeps its session: the answer belongs to 
   await say(core, id, 'which of the two?', FRESH_AT);
   expect(lastReply(core.chat(id)!)).toMatch(/\?\W*$/);
   expect(session(core, id)).toBe(first);
+});
+
+it('what the person said not to send is still held back in the fresh session, and its agent is told', async () => {
+  const core = makeCore(await gitRepo());
+  const { id } = await core.createChat('claude', { likeAPerson: true });
+  await say(core, id, 'write the mail to Ann but do not send it', FRESH_AT);
+  const words = (core as unknown as { requests: { allWords(chat: ChatView): string[] } }).requests.allWords(core.chat(id)!);
+  expect(heldBack(forThisJob(words), { what: 'message', words: 'Send' })).toBe(true);
+  expect(await say(core, id, 'make it shorter', 1000)).toContain('do not send it');
+  expect(core.chat(id)!.items.filter((i) => i.kind === 'user')).toHaveLength(2);
+});
+
+it('between "wait" and "go on" the session stays: the work that waits is its own', async () => {
+  const core = makeCore(await gitRepo());
+  const { id } = await core.createChat('claude', { likeAPerson: true });
+  await say(core, id, 'hello', 10);
+  const first = session(core, id);
+  core.hold(true);
+  await say(core, id, 'one moment', FRESH_AT);
+  expect(session(core, id)).toBe(first);
+  core.hold(false);
+  await say(core, id, 'go on', FRESH_AT);
+  expect(session(core, id)).not.toBe(first);
 });
 
 it('carries the last messages whole and the earlier requests in short, and stays small', () => {

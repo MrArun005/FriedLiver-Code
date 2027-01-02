@@ -848,11 +848,11 @@ export class AgentCore {
   /**
    * A chat that works like a person and has grown past FRESH_AT goes on in a fresh session: the same chat to the person, with
    * the last messages and what was asked before for the agent. Only between requests that ended well, never while the agent
-   * waits for an answer to what it asked.
+   * waits for an answer to what it asked, nor between the person's "wait" and their "go on".
    */
   private freshen(chatId: string, stopReason: acp.StopReason | null): void {
     const chat = this.chat(chatId);
-    if (!chat?.likeAPerson || stopReason !== 'end_turn' || (this.contextUsed.get(chatId) ?? 0) < (this.options.freshAt ?? FRESH_AT)) return;
+    if (!chat?.likeAPerson || this.holding || stopReason !== 'end_turn' || (this.contextUsed.get(chatId) ?? 0) < (this.options.freshAt ?? FRESH_AT)) return;
     if (/\?["”’')*\s]*$/.test(lastReply(chat))) return;
     this.contextUsed.delete(chatId);
     this.hub.resetSession(chatId);
