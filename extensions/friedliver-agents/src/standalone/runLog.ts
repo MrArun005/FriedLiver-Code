@@ -42,6 +42,7 @@ const secs = (ms: number | undefined): string => (ms === undefined ? '' : (ms / 
 export class RunLog {
   private run?: Run;
   private runs = 0;
+  private ids = 0;
   private asked?: { words: string; how: string; at: number };
   private chat?: ChatView;
   private seen = new Set<string>();
@@ -140,6 +141,26 @@ export class RunLog {
       r.firstWords = now - r.at;
       this.event('first words');
     }
+  }
+
+  /** One of her own steps in an app begins: what is given back ends it. */
+  step(tool: string): (ok: boolean, what: string) => void {
+    const r = this.run;
+    const began = this.now();
+    if (!r) return () => {};
+    this.spend();
+    const id = `own-${++this.ids}`;
+    r.firstStep ??= began - r.at;
+    const s = { title: tool, at: began, state: 'running' as Step['state'], ended: undefined as number | undefined };
+    r.steps.set(id, s);
+    const step = r.steps.size;
+    this.event('step began', { step, tool });
+    return (ok, what) => {
+      if (this.run === r) this.spend();
+      Object.assign(s, { title: what, ended: this.now(), state: ok ? 'done' : 'failed' });
+      // A card of its own that waited was the person's time, and is in the log as that.
+      this.event('step ended', { step, tool, title: what, state: s.state, took: this.now() - began });
+    };
   }
 
   /** The person's click on a card. */

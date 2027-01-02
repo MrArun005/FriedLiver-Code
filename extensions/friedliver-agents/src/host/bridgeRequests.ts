@@ -240,6 +240,8 @@ export interface SystemHost {
   done(summary: string): void;
   /** Every attempt, for the action history (actionHistory.ts): never the text it filled or typed. */
   record?(e: SystemRecord): void;
+  /** A step begins, before anything of it is looked at; what is given back is told how it ended (standalone/runLog.ts). */
+  began?(tool: SystemCall['tool']): (ok: boolean, what: string) => void;
   /** The usage meter of a chat's app-control session ("12k tokens · 14 steps · 3 min (45% of your limit)"), for the status bar. */
   meter?(chatId: string, line: string, percent: number | undefined): void;
 }
@@ -1010,6 +1012,7 @@ export class BridgeRequests {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
     const log = (result: string) => this.host.system?.audit(auditLine({ at: Date.now(), agent, chat: caller?.id ?? id, call, result }));
     const info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {};
+    const ended = this.host.system?.began?.(call.tool);
     const record = (ok: boolean, more: { error?: string; result?: string }) =>
       this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call: this.toKeep(call), target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
     try {
@@ -1040,12 +1043,14 @@ export class BridgeRequests {
           : plain();
       const { text, summary } = caller?.likeAPerson && sys?.asAPerson ? await sys.asAPerson(step) : await step();
       log(`ok: ${summary}`);
+      ended?.(!/^Not done\b/.test(text), summary);
       record(true, { result: text });
       // Stuck (the same step twice, or "not there" twice): the next window read says to look it up first.
       return caller ? this.stuck.after(this.chat(caller.id) ?? caller, call, true, text) : text;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log(`not done: ${message}`);
+      ended?.(false, info.summary ?? call.tool);
       record(false, { error: message });
       if (caller) this.stuck.after(this.chat(caller.id) ?? caller, call, false, message);
       const settings = this.host.system?.settings();
