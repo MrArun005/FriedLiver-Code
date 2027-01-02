@@ -83,6 +83,8 @@ class Sound extends EventEmitter {
   from(from) { this.send({ kind: 'from', from }); }
   async play(piece) { await this.load(); this.send({ kind: 'play', ...piece }); }
   async system(id, text) { await this.load(); this.send({ kind: 'system', id, text }); }
+  /** Her sound stops where it is, and goes on from there. */
+  hold(on) { this.send({ kind: 'hold', on }); }
   silence(who) { this.send({ kind: 'silence', who }); }
 
   dispose() {

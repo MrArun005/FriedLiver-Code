@@ -2990,8 +2990,12 @@ const MAX_OUTPUT = 1024 * 1024;
 /** The environment programs start with: fixed on macOS (nothing from the editor's), the user's own on Windows (PowerShell needs it). */
 const LINUX_ENV = ['DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE'] as const;
 
-function baseEnv(platform: Platform, env: NodeJS.ProcessEnv): Record<string, string> {
-  if (platform === 'win') return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'));
+const OURS_ALONE = /^(?:ELECTRON_(?:RUN_AS_NODE|NO_ATTACH_CONSOLE)|MAYA_BRAIN)$/i;
+
+export function baseEnv(platform: Platform, env: NodeJS.ProcessEnv): Record<string, string> {
+  // Not what is Electron's or ours alone: with ELECTRON_RUN_AS_NODE an app made with Electron (Slack, VS Code) that is
+  // opened from here starts as a bare Node and shows nothing.
+  if (platform === 'win') return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string' && !OURS_ALONE.test(e[0])));
   const keep = (k: string) => (typeof env[k] === 'string' ? { [k]: env[k] as string } : {});
   // Linux: the X display, its key and the session bus (AT-SPI and notifications are on it).
   const linux = platform === 'linux' ? LINUX_ENV.reduce((all, k) => ({ ...all, ...keep(k) }), {}) : {};

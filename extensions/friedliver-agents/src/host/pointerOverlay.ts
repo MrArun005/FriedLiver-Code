@@ -11,7 +11,7 @@
 // FriedLiver is working in, with Stop.
 //
 // It is drawn by a small long-lived process, started on the first action and fed one line of JSON per message on
-// stdin: native/friedliver-pointer.swift on macOS, a fixed PowerShell and C# script (PS_POINTER) on Windows. Same
+// stdin: native/friedliver-pointer.swift on macOS, native/linux/friedliver-pointer.py on Linux, a fixed PowerShell and C# script (PS_POINTER) on Windows. Same
 // rules as the rest of SystemControl: a fixed absolute path, no shell, fixed script text, data only on stdin. The
 // overlay never takes the focus, and only the Stop pill takes a click (without activating anything); it is not in
 // the Dock, the taskbar or Alt-Tab. It only ever shows a role and a name: never what is typed, never a password
@@ -940,10 +940,11 @@ export interface PointerCommand {
   first?: string;
 }
 
-/** How the overlay starts on this platform, or undefined where there is none (Linux, a Mac build without the helper). */
-export function pointerCommand(platform: Platform | null, helper: string | undefined, env: NodeJS.ProcessEnv = process.env, idleMs = POINTER_TIMING.idleMs): PointerCommand | undefined {
+/** How the overlay starts on this platform, or undefined where there is none (a build without the helper; Linux without an X display). `name`: whose it is, on the pill that says what it works in. */
+export function pointerCommand(platform: Platform | null, helper: string | undefined, env: NodeJS.ProcessEnv = process.env, idleMs = POINTER_TIMING.idleMs, name = 'FriedLiver'): PointerCommand | undefined {
   const idle = Math.max(1000, Math.round(idleMs));
   if (platform === 'mac') return helper ? { file: helper, args: [String(idle)] } : undefined;
+  if (platform === 'linux') return helper && env.DISPLAY && !/^wayland$/i.test(env.XDG_SESSION_TYPE ?? '') ? { file: helper, args: [String(idle), name] } : undefined;
   if (platform !== 'win') return undefined;
   // The idle time is FriedLiver's own number, set before the fixed script as `$d` (as PS_LOADER's data is).
   // The overlay's windows are left out of screen pictures (content protection) unless the host was started with
@@ -961,8 +962,10 @@ export type PointerSpawn = (file: string, args: string[]) => ChildProcess;
 
 export interface PointerOverlayDeps {
   platform: Platform | null;
-  /** macOS: bin/friedliver-pointer. */
+  /** macOS and Linux: bin/friedliver-pointer. */
   helper?: string;
+  /** The app that acts: FriedLiver, or Maya. */
+  name?: string;
   /** friedliver.system.showPointer, pointerSpeed, pointerColor, whileIWork (pointerSettings). */
   settings: () => PointerSettings;
   env?: NodeJS.ProcessEnv;
@@ -995,7 +998,7 @@ export class PointerOverlay {
   private settings(): PointerSettings | undefined {
     try {
       const s = this.deps.settings();
-      return s.show && pointerCommand(this.deps.platform, this.deps.helper, this.deps.env, this.timing.idleMs) ? s : undefined;
+      return s.show && pointerCommand(this.deps.platform, this.deps.helper, this.deps.env, this.timing.idleMs, this.deps.name) ? s : undefined;
     } catch {
       return undefined;
     }
@@ -1055,7 +1058,7 @@ export class PointerOverlay {
   private start(): Promise<boolean> {
     if (this.child && this.ready) return this.ready;
     if (Date.now() < this.brokenUntil) return Promise.resolve(false);
-    const cmd = pointerCommand(this.deps.platform, this.deps.helper, this.deps.env, this.timing.idleMs);
+    const cmd = pointerCommand(this.deps.platform, this.deps.helper, this.deps.env, this.timing.idleMs, this.deps.name);
     if (!cmd) return Promise.resolve(false);
     const started = Date.now();
     let child: ChildProcess;

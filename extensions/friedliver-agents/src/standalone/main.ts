@@ -1,10 +1,9 @@
 // Maya's engine as her own app starts it (maya-app): `node maya.js --root <scripts and helpers> --data <her folder>`.
 // It ends when the app closes its input.
-import { execFile } from 'node:child_process';
-import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { findProgram } from '@friedliver/main/agents/processes';
 import { DEFAULT_AGENTS } from '@friedliver/main/agents/registry';
 import { VENDOR_AGENTS } from '../host/core';
 import { systemSettings } from '../host/system';
@@ -13,6 +12,7 @@ import { setCustomAgents, type AgentKey } from '../shared/model';
 import { voiceModel } from '../shared/voiceModel';
 import { modelAgent, modelsAt, modelsHere } from './models';
 import { startMaya } from './maya';
+import { personsPath } from './personsPath';
 import { RunLog } from './runLog';
 import { answerOf, cardsOf, hers, parseToMaya, settingsFrom, stepsOf, type Card, type MayaSettings } from './wire';
 
@@ -22,28 +22,6 @@ const arg = (name: string): string => {
   return path.resolve(v);
 };
 const out = (o: object) => void process.stdout.write(`${JSON.stringify(o)}\n`);
-
-/** An app opened from the Dock has a bare PATH: the person's own shell knows where Claude is. */
-async function personsPath(): Promise<string> {
-  const shell = process.env.SHELL && path.isAbsolute(process.env.SHELL) ? process.env.SHELL : '/bin/zsh';
-  const said = await new Promise<string>((resolve) => {
-    const child = execFile(shell, ['-ilc', 'printf "\\n@@%s@@" "$PATH"'], { timeout: 5000, encoding: 'utf8' }, (_err, text) => resolve(/@@(.*)@@/.exec(text ?? '')?.[1] ?? ''));
-    child.stdin?.end();
-  });
-  const home = os.homedir();
-  const all = [...said.split(':'), ...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.local', 'bin'), path.join(home, '.npm-global', 'bin')];
-  return [...new Set(all.filter((d) => path.isAbsolute(d)))].join(':');
-}
-
-const found = (command: string): boolean =>
-  (process.env.PATH ?? '').split(path.delimiter).some((dir) => {
-    try {
-      accessSync(path.join(dir, command), constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  });
 
 async function main(): Promise<void> {
   const root = arg('--root');
@@ -57,6 +35,8 @@ async function main(): Promise<void> {
     // The first start, or a file nobody can read: what asks most.
   }
   const own = (key: string): unknown => ({ handsFree: settings.asks === 'money', whileIWork: settings.works === 'front' ? 'pause' : 'background' })[key];
+  // Her app starts her with Electron's own Node: what she opens, and every agent, is not to be taken for one.
+  delete process.env.ELECTRON_RUN_AS_NODE;
   process.env.PATH = await personsPath();
   /** Each address's key, as the app gave it: in memory only. */
   const keys = new Map<string, string>();
@@ -81,6 +61,7 @@ async function main(): Promise<void> {
     root, data, cards: true, link: false,
     settings: () => systemSettings((key) => ({ globalValue: own(key) })),
     small: () => settings.small,
+    ...(process.env.MAYA_BRAIN && path.isAbsolute(process.env.MAYA_BRAIN) ? { brain: process.env.MAYA_BRAIN } : {}),
     model: (core, text) => voiceModel('fast', thinker(), core.modelsOf(thinker()), text),
     get agent() { return thinker(); },
     custom: (key) => agents.find((a) => a.key === key),
@@ -185,7 +166,7 @@ async function main(): Promise<void> {
   lines.on('close', () => void stop());
   process.on('SIGTERM', () => void stop());
   void maya.run.ahead();
-  out({ type: 'ready', settings, found: VENDOR_AGENTS.filter((id) => found(DEFAULT_AGENTS[id].command)) });
+  out({ type: 'ready', settings, found: VENDOR_AGENTS.filter((id) => !!findProgram(DEFAULT_AGENTS[id].command)) });
 }
 
 main().catch((err: unknown) => {

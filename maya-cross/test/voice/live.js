@@ -14,11 +14,11 @@ app.whenReady().then(async () => {
   const plan = JSON.parse(fs.readFileSync(arg('plan'), 'utf8'));
   const began = Date.now();
   const log = [];
-  const note = (l) => { log.push(`${Date.now() - began} ${l}`); console.log(`${Date.now() - began} ${l}`); };
+  const speaks = [];
+  const note = (l) => { if (/she waits$/.test(l)) speaks.push({ at: Date.now(), on: false }); log.push(`${Date.now() - began} ${l}`); console.log(`${Date.now() - began} ${l}`); };
   const talk = new Talk({ dataDir: arg('dir'), resourcesDir: path.join(__dirname, '..', '..', 'vendor'), log: note, ...(plan.closesMs ? { closesMs: plan.closesMs } : {}) });
   note(`check ${JSON.stringify(await talk.check())}`);
   const said = [];
-  const speaks = [];
   let last = {};
   let peak = 0;
   talk.on('change', (s) => {
@@ -35,6 +35,9 @@ app.whenReady().then(async () => {
   await talk.open();
   const open = Date.now();
   note('opened');
+  // In a room (Linux, PulseAudio): the person's voice from another program, over the same loudspeaker as hers.
+  let person;
+  if (arg('person')) person = require('child_process').spawn('paplay', ['--latency-msec=40', arg('person')], { stdio: 'inherit' });
   for (const [at, text, final = true] of plan.says ?? []) setTimeout(() => talk.say(text, { final }), at);
   const bad = [];
   await new Promise((r) => setTimeout(r, plan.ms));
@@ -51,6 +54,7 @@ app.whenReady().then(async () => {
   if (plan.mic && talk.state.mic !== plan.mic) bad.push(`the microphone is ${talk.state.mic}, not ${plan.mic}`);
   if (arg('out')) fs.writeFileSync(path.join(arg('out'), `${path.basename(arg('plan'), '.json')}.log`), log.join('\n'));
   for (const b of bad) console.log(`::error::${b}`);
+  person?.kill();
   talk.dispose();
   app.exit(bad.length ? 1 : 0);
 });

@@ -80,6 +80,7 @@ class Hearing {
     try {
       text = ear.mend((await this.ear.hear(Buffer.from(pcm), this.hints())).text, ['Maya']).trim();
     } catch (err) { this.log(`ear: ${err.message}`); }
+    if (process.env.MAYA_VOICE_TRACE) this.log(`L ${pcm.length/32} ms of sound in ${this.now()-to}: ${text} turn ${turn===this.turn}`);
     if (turn !== this.turn) return;
     this.looking = false;
     if (realWords(text).length) {
