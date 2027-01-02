@@ -45,7 +45,7 @@ private final class Feed: @unchecked Sendable {
         }
         one.frameLength = b.frameLength
         lock.lock()
-        let hers = from == of
+        let hers = self.from == of
         if hers { request?.append(one) }
         lock.unlock()
         guard hers else { return 0 }
