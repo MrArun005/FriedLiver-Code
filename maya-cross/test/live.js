@@ -267,6 +267,7 @@ async function main() {
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, 'app.json'), 'utf8')).orb, { x: to.x, y: to.y });
     await choose('Put Maya Back at the Top');
     await maya.until('she is at the top again', async () => (await maya.window(ORB)).y === from.y);
+    await maya.until('no pointer on her, no box under her', () => maya.page(ORB, () => document.getElementById('box').hidden && !document.getElementById('orb').classList.contains('hot')));
     ok('dragged, she stays there; the menu puts her back');
 
     // ---- settings, and a model of one's own
@@ -306,8 +307,11 @@ async function main() {
     // ---- an app, for real, with no model at all
     if (!LINUX) {
       await choose('Settings');
+      await maya.until('the settings have the keyboard', async () => (await maya.window(WIN)).focused);
       await maya.click(WIN, 'In front');
+      await maya.until('it is kept', () => settings().works === 'front');
       await hands.press('Escape');
+      await maya.until('the settings are gone', async () => !(await shown()));
       await ask('open notepad');
       const pads = () => execFileSync('tasklist', ['/FI', 'IMAGENAME eq notepad.exe', '/NH'], { encoding: 'utf8' }).toLowerCase().includes('notepad.exe');
       await maya.until('Notepad is open', pads, 40_000);

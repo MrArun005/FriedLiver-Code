@@ -117,6 +117,7 @@ function track(at) {
 }
 addEventListener('mousemove', (e) => track({ x: e.clientX, y: e.clientY }));
 document.documentElement.addEventListener('mouseleave', () => track(null));
+api.onLeft(() => { if (pointer) track(null); });
 
 // A press that moves drags her; one that does not is a click.
 orb.addEventListener('pointerdown', (e) => {

@@ -256,7 +256,18 @@ function stopFromOrb() {
 }
 
 // The pointer on her, and dragging.
-let hovers = false;
+let hovers = false, leaving;
+/** Windows says nothing when the pointer leaves a button that lets clicks through: looked at while it is on her. */
+function watchPointer() {
+  if (LINUX || leaving) return;
+  leaving = setInterval(() => {
+    if (!hovers || !orbWin) { clearInterval(leaving); leaving = undefined; return; }
+    if (dragging) return;
+    const { x, y } = screen.getCursorScreenPoint();
+    const on = (b, room = 0) => x >= b.x + room && x < b.x + b.width - room && y >= b.y + room && y < b.y + b.height - room;
+    if (!on(orbWin.getBounds()) || (win && !win.isDestroyed() && win.isVisible() && on(win.getBounds(), ROOM.x))) orbWin.webContents.send('orb:left');
+  }, 200);
+}
 ipcMain.on('orb:hover', fromOrb((on) => {
   hovers = on;
   if (!LINUX && !typing) orbWin.setIgnoreMouseEvents(!on, { forward: true });
@@ -334,7 +345,7 @@ ipcMain.on('orb:typing', fromOrb((on, draft) => {
     giveBack = setTimeout(() => {
       const had = orbWin.isFocused();
       orbWin.setFocusable(false);
-      if (had) front.back(lastFront);
+      if (had && !open) front.back(lastFront);
     }, Orb.ESCAPE_MS);
   }
 }));

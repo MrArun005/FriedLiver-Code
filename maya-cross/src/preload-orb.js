@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('maya', {
   onType: on('type'),
   onTyped: on('typed'),
   onDropped: on('dropped'),
+  onLeft: on('left'),
   state: () => ipcRenderer.invoke('orb:state'),
   listen: () => ipcRenderer.send('orb:listen'),
   stop: () => ipcRenderer.send('orb:stop'),
