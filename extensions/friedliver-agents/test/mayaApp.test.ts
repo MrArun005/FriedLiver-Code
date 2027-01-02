@@ -160,6 +160,16 @@ it('works on one thing, and keeps a list of the rest', async () => {
   await m.until((l) => l.type === 'view' && l.asked === 'find the newest PDF' && l.next?.length === 0 && !l.busy && !!l.answer?.includes('newest PDF'), from);
 }, 60_000);
 
+it.skipIf(process.platform === 'win32')('never says Done where its agent could not even start', async () => {
+  const m = start({ PATH: `/nowhere:${process.env.PATH}` });
+  await m.until((l) => l.type === 'ready');
+  m.tell({ type: 'settings', set: { asks: 'money' } });
+  m.tell({ type: 'ask', text: 'set my chair to dark blue' });
+  await m.until((l) => l.type === 'said' && l.message?.type === 'error');
+  expect(m.lines.filter((l) => l.type === 'said' && /done/i.test(JSON.stringify(l)))).toEqual([]);
+  expect(readFileSync(path.join(m.data, 'logs', 'requests.csv'), 'utf8')).toContain('set my chair to dark blue,,error,');
+}, 30_000);
+
 it('the small brain of Windows and Linux does a quick request at once, and what it makes up does nothing', async () => {
   const asked: { prompt: string; grammar?: string }[] = [];
   const server = http.createServer((req, res) => {

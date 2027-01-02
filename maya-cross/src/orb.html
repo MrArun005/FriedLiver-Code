@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Maya</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
+<link rel="stylesheet" href="fonts.css">
+<style>
+  /* Her small button (maya-app OrbPanel.swift): everything here has the size and colour it has on the Mac. */
+  :root { --mint: #89efcf; --amber: #ffca75; --ink: #f5f7f8; --icon: var(--ink); color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; -webkit-user-select: none; cursor: default; font-family: Maya, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  button { all: unset; box-sizing: border-box; cursor: default; }
+  [hidden] { display: none !important; }
+
+  #orb { position: absolute; left: 123px; top: 6px; width: 54px; height: 26px; border-radius: 10px; border: 1px solid #ffffff30; background: linear-gradient(#292c31, #141518); box-shadow: 0 1px 2px #0004, 0 2px 5px #0003; touch-action: none; transition: transform .12s; }
+  #orb.hot { background: #303339; }
+  #orb.amber { border-color: var(--amber); --icon: var(--amber); }
+  #orb.pressed { transform: scale(.94); }
+  #orb:focus-visible { outline: 2px solid var(--mint); outline-offset: 1px; }
+
+  #bars { position: absolute; left: 16px; top: 5px; width: 20px; height: 14px; }
+  .progress #bars { top: 4px; }
+  #bars span { position: absolute; top: 0; width: 2px; height: 14px; transition: transform .1s linear; }
+  #bars i { position: absolute; left: 0; width: 2px; border-radius: 1px; background: var(--icon); }
+  .mint #bars i { background: var(--mint); }
+  .live #bars i { animation: beat .68s ease-in-out infinite; animation-delay: calc(var(--at) * -1s); }
+  @keyframes beat { 50% { transform: scaleY(.45); } }
+  #play { position: absolute; left: 18px; top: 4px; width: 16px; height: 16px; fill: #f4f4f5; }
+  .dim #play { opacity: .65; }
+  #square { position: absolute; left: 21px; top: 7px; width: 10px; height: 10px; border-radius: 2.5px; background: var(--icon); }
+  .progress #square { top: 6px; }
+  #track { position: absolute; left: 11px; bottom: 2px; width: 30px; height: 2px; border-radius: 1px; background: #ffffff20; overflow: hidden; }
+  #track i { position: absolute; left: 0; width: 12px; height: 2px; border-radius: 1px; background: var(--mint); animation: travel 1.1s ease-in-out infinite alternate; }
+  @keyframes travel { to { left: 18px; } }
+
+  #x, #mic { position: absolute; border-radius: 50%; display: grid; place-items: center; }
+  #x { left: 119px; top: 2px; width: 15px; height: 15px; background: #28292eeb; border: 1px solid #ffffff1a; color: #e4e4e7; }
+  #x:hover { background: #e5484d; border-color: #e5484d; color: #fff; }
+  #mic { left: 165px; top: 1px; width: 17px; height: 17px; background: #28292ef2; color: #b4b4bb; }
+  #mic.open { color: var(--mint); }
+  #x svg, #mic svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-linecap: round; }
+
+  #box { position: absolute; left: 28px; top: 38px; width: 244px; height: 34px; border-radius: 17px; border: 1px solid #ffffff30; background: #1c1e23; box-shadow: 0 2px 6px #0003; animation: reveal .18s ease-out; }
+  #box.typing { border-color: #89efcf99; }
+  @keyframes reveal { from { opacity: 0; } }
+  #ask { all: unset; position: absolute; left: 14px; top: 0; width: 192px; height: 32px; font-size: 12px; color: #fff; caret-color: var(--mint); cursor: text; }
+  #ask::placeholder { color: #bec2ca; }
+  #send { position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--mint); color: #132c24; }
+  #send.grey { background: #383b42; color: #b1b5bd; }
+  #send svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+  #chip { position: absolute; left: 50%; top: 38px; transform: translateX(-50%); display: flex; align-items: center; gap: 5px; width: max-content; max-width: 280px; min-height: 19px; padding: 0 9px; border-radius: 9.5px; border: 1px solid #ffffff1a; background: #242529f5; color: #f1f1f3; font-size: 11px; line-height: 14px; font-weight: 500; transition: opacity .2s; }
+  .boxed #chip { top: 78px; }
+  #chip.out { opacity: 0; }
+  #chip.two { width: 280px; min-height: 0; padding: 4px 9px; border-radius: 10px; }
+  #dot { flex: none; width: 5px; height: 5px; border-radius: 50%; }
+  #chip.two #dot { align-self: flex-start; margin-top: 5px; }
+  #label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #chip.two #label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  #act { flex: none; margin-left: 1px; padding: 0 6px; border: 1px solid #89efcf73; border-radius: 8px; color: var(--mint); font-weight: 600; }
+  #act.amber { border-color: #ffca7573; color: var(--amber); }
+  #live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  /* Linux: the window is cut to these shapes, so nothing may spill over them; the line around each keeps
+     their edges from fading into black. */
+  .linux :is(#orb, #box, #chip, #x, #mic) { box-shadow: 0 0 0 1px #33363b; }
+  .linux #orb.amber { box-shadow: 0 0 0 1px var(--amber); }
+  /* The type box in a window of its own, which the keyboard goes to. */
+  .alone :is(#orb, #x, #mic, #chip) { display: none; }
+  .alone #box { left: 0; top: 0; animation: none; }
+  .still * { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+<button id="orb" aria-label="Start Maya">
+  <div id="bars"><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span><span><i></i></span></div>
+  <svg id="play" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M6.5 6.5Q6.5 3.9 8.8 5.2L19 11.1Q20.5 12 19 12.9L8.8 18.8Q6.5 20.1 6.5 17.5Z"/></svg>
+  <div id="square" hidden></div>
+  <div id="track" hidden><i></i></div>
+</button>
+<button id="x" aria-label="Close: stop Maya now" title="Stop Maya now" hidden><svg viewBox="0 0 15 15" stroke-width="1.6" aria-hidden="true"><path d="M5.1 5.1l4.8 4.8M9.9 5.1L5.1 9.9"/></svg></button>
+<button id="mic" aria-label="Talk to Maya" title="Talk to Maya"><svg viewBox="0 0 17 17" stroke-width="1.2" aria-hidden="true"><rect x="6.9" y="4.1" width="3.2" height="5.4" rx="1.6"/><path d="M5.3 8.1C5.5 11.9 11.5 11.9 11.7 8.1M8.5 11.1v2"/></svg></button>
+<form id="box" autocomplete="off" hidden>
+  <input id="ask" aria-label="Type to Maya" maxlength="2000" spellcheck="false">
+  <button id="send" class="grey" aria-label="Send"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 10.5v-9M2 5.2l4-4 4 4"/></svg></button>
+</form>
+<div id="chip" class="out"><span id="dot"></span><span id="label"></span><span id="act" hidden></span></div>
+<div id="live" role="status" aria-live="polite"></div>
+<script src="orb.js"></script>
+<script src="orb-page.js"></script>
+</html>

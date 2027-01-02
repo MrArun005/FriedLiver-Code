@@ -1,0 +1,89 @@
+name: Maya for Windows and Linux
+
+# Maya as an app of her own on Windows and Linux (maya-cross): built, then used on a real desktop with a real mouse and
+# keyboard (a pretend agent in Claude's place), a picture of every page kept, and the packages installed and used the same
+# way. Nothing built here is released: a private copy is made by build.yml. Her voice has its own (maya-cross-voice.yml).
+on:
+  push:
+    branches: [feature]
+    paths: ['maya-cross/**', '!maya-cross/test/voice/**', 'companion-cross/src/fonts/**', 'companion-cross/src/blur-linux.js', 'extensions/friedliver-agents/src/standalone/**', 'extensions/friedliver-agents/native/linux/**', '.github/workflows/maya-cross.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maya-cross-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows }
+          # As companion-cross.yml: what is compiled here must run on Ubuntu 24.04.
+          - { os: ubuntu-24.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: maya-cross
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            maya-cross/package-lock.json
+            extensions/friedliver-agents/package-lock.json
+      - name: Packages
+        run: |
+          (cd ../extensions/friedliver-agents && npm ci --ignore-scripts) & ext=$!
+          npm ci & own=$!
+          wait "$ext"; wait "$own"
+      # Built from source at pinned commits: the same scripts give the same programs, and each is run before it is kept.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            maya-cross/vendor/whisper
+            maya-cross/vendor/ear
+            maya-cross/vendor/brain
+            maya-cross/vendor/vcrt
+          key: maya-native-${{ matrix.os }}-${{ hashFiles('maya-cross/scripts/native.sh', 'companion-cross/scripts/build-*.sh', 'companion-cross/scripts/copy-vc-runtime.js') }}
+      - name: Check the logic
+        run: npm test
+      - name: A desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool x11-utils x11-xserver-utils wmctrl imagemagick xinput xclip xdg-utils libnotify-bin python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core
+      - name: Build
+        run: |
+          node scripts/engine.js
+          scripts/native.sh
+      - name: A picture of every page
+        run: scripts/desktop.sh node test/pictures.js "$RUNNER_TEMP/shots"
+      - name: Use her, as a person does
+        timeout-minutes: 8
+        run: scripts/desktop.sh node test/live.js "$RUNNER_TEMP/shots"
+      - name: Package
+        run: scripts/package.sh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Install the packages, and use her as she was installed
+        timeout-minutes: 12
+        run: scripts/install-check.sh dist "$RUNNER_TEMP/installed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: maya-${{ matrix.name }}-pictures
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/installed
+          retention-days: 3
