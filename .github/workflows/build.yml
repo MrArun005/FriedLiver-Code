@@ -269,6 +269,12 @@ jobs:
           scripts/bundle.sh
           codesign --verify --deep --strict --verbose=2 dist/Companion.app
           scripts/install-check.sh dist/Companion-macos.zip
+      # Maya as an app of her own (maya-app), signed the same way: started and asked one thing before it is sealed.
+      - name: Maya's own app, for a private build
+        if: inputs.sealed_to && runner.os == 'macOS'
+        run: |
+          maya-app/scripts/bundle.sh
+          maya-app/scripts/check.sh "$RUNNER_TEMP/pictures"
       # The same for Windows, as companion-cross.yml builds it (its desktop checks run there); both setups are installed and started.
       - name: Maya, for a private build (Windows)
         if: inputs.sealed_to && runner.os == 'Windows'
@@ -328,7 +334,7 @@ jobs:
           "$app/Contents/Resources/app/bin/code" --version
           lipo -archs "$app"/Contents/MacOS/* | grep -q arm64
           hdiutil detach "$RUNNER_TEMP/mnt"
-          cp "${dmgs[0]}" companion-app/dist/Companion-macos.zip bundle/
+          cp "${dmgs[0]}" companion-app/dist/Companion-macos.zip maya-app/dist/Maya-macos.zip bundle/
           ;;
           Windows) cp installers/FriedLiverUserSetup-*.exe companion-cross/dist/*.exe bundle/ ;;
           *) echo "::error::a private build is made for the Mac or Windows"; exit 1 ;;

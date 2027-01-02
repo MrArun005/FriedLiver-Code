@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Copy, paste and undo reach a text field only through a menu that has them.
         NSApp.mainMenu = editMenu()
 
-        if let state = demo { return show(demo: state) }
+        if let state = demo { return picture(state) }
         if !UserDefaults.standard.bool(forKey: welcomedKey) { maya.page = .welcome }
         maya.start()
         show()
@@ -187,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return a.firstIndex(of: "--picture").flatMap { a.indices.contains($0 + 1) ? a[$0 + 1] : nil }
     }
 
-    private func show(demo: String) {
+    private func picture(_ demo: String) {
         let parts = demo.split(separator: "-")
         NSApp.appearance = NSAppearance(named: parts.last == "light" ? .aqua : .darkAqua)
         maya.ready = true
