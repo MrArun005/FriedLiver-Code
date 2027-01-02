@@ -132,13 +132,16 @@ export interface Step {
   state: 'running' | 'done' | 'failed';
 }
 
-/** The steps of the request that runs now (or ran last). */
-export function stepsOf(state: Pick<AppState, 'chats'>, chat: ChatView): Step[] {
+/** Her own steps in apps, as an agent names them: runLog.ts times those where they are done. */
+const OWN = /^(Tool )?mcp__friedliver|^friedliver: |^system_/;
+
+/** The steps of the request that runs now (or ran last). `others`: only the agent's own (a search, a command). */
+export function stepsOf(state: Pick<AppState, 'chats'>, chat: ChatView, others = false): Step[] {
   const from = chat.items.findLastIndex((i) => i.kind === 'user') + 1;
   return chat.items.slice(from).flatMap((i): Step[] =>
-    i.kind === 'tool' && !i.parent
+    i.kind === 'tool' && !i.parent && !(others && OWN.test(i.title))
       ? [{ id: i.id, title: cut(inWords(i), 160), state: i.status === 'failed' ? 'failed' : i.status === 'completed' || !chat.busy ? 'done' : 'running' }]
-      : i.kind === 'bridge' && i.state !== 'awaiting'
+      : i.kind === 'bridge' && i.state !== 'awaiting' && !others
         ? [{ id: i.requestId, title: cut(i.text.replace(/\s+/g, ' ').trim() || asked(state, chat, i), 160), state: i.state === 'denied' ? 'failed' : 'done' }]
         : []).slice(-60);
 }

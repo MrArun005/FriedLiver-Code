@@ -28,6 +28,8 @@ interface Run {
   firstWords?: number;
   usage?: { at: number };
   error?: string;
+  /** Asked, and nothing said of it yet: her "started" is of this one. */
+  early?: boolean;
 }
 
 const cell = (v: unknown): string => {
@@ -40,6 +42,7 @@ const secs = (ms: number | undefined): string => (ms === undefined ? '' : (ms / 
 export class RunLog {
   private run?: Run;
   private runs = 0;
+  private ids = 0;
   private asked?: { words: string; how: string; at: number };
   private chat?: ChatView;
   private seen = new Set<string>();
@@ -71,19 +74,28 @@ export class RunLog {
 
   /** The person's words reached her. `how`: voice, typed or demo. */
   ask(words: string, how = ''): void {
-    this.asked = { words, how, at: this.now() };
+    if (this.run?.early) this.end('no answer');
+    // With nothing at work the request is this one from its first moment: what is instant never says that it started.
+    if (!this.run) this.open(words, how, this.now()).early = true;
+    else this.asked = { words, how, at: this.now() };
     this.event('asked', { words, how });
   }
 
+  /** A job of hers began: the one just asked, one said into her work, or the next of her list. */
   private begin(words: string): void {
-    if (this.run) this.end('replaced');
-    const now = this.now();
-    // One off the list begins now; one just said began when it was said.
-    const just = this.asked && now - this.asked.at < 5_000 ? this.asked : undefined;
-    this.asked = undefined;
-    const at = just?.at ?? now;
-    this.run = { id: ++this.runs, words: just?.words ?? words, how: just ? just.how : 'list', at, old: new Set(this.seen), steps: new Map(), cards: new Map(), spent: { thinking: 0, doing: 0, waiting: 0 }, since: at, ...(this.chat?.usageLog?.length ? { usage: { at: this.chat.usageLog.at(-1)!.at } } : {}) };
-    this.event('started', { words: this.run.words });
+    if (this.run?.early) this.run.early = false;
+    else {
+      if (this.run) this.end('replaced');
+      const now = this.now();
+      const just = this.asked && now - this.asked.at < 5_000 ? this.asked : undefined;
+      this.asked = undefined;
+      this.open(just?.words ?? words, just ? just.how : 'list', just?.at ?? now);
+    }
+    this.event('started', { words: this.run!.words });
+  }
+
+  private open(words: string, how: string, at: number): Run {
+    return (this.run = { id: ++this.runs, words, how, at, old: new Set(this.seen), steps: new Map(), cards: new Map(), spent: { thinking: 0, doing: 0, waiting: 0 }, since: at, ...(this.chat?.usageLog?.length ? { usage: { at: this.chat.usageLog.at(-1)!.at } } : {}) });
   }
 
   /** The time since the last look goes to what was open then. */
@@ -131,6 +143,26 @@ export class RunLog {
     }
   }
 
+  /** One of her own steps in an app begins: what is given back ends it. */
+  step(tool: string): (ok: boolean, what: string) => void {
+    const r = this.run;
+    const began = this.now();
+    if (!r) return () => {};
+    this.spend();
+    const id = `own-${++this.ids}`;
+    r.firstStep ??= began - r.at;
+    const s = { title: tool, at: began, state: 'running' as Step['state'], ended: undefined as number | undefined };
+    r.steps.set(id, s);
+    const step = r.steps.size;
+    this.event('step began', { step, tool });
+    return (ok, what) => {
+      if (this.run === r) this.spend();
+      Object.assign(s, { title: what, ended: this.now(), state: ok ? 'done' : 'failed' });
+      // A card of its own that waited was the person's time, and is in the log as that.
+      this.event('step ended', { step, tool, title: what, state: s.state, took: this.now() - began });
+    };
+  }
+
   /** The person's click on a card. */
   answered(id: string, allow: boolean): void {
     if (this.run?.cards.has(id)) this.event('card answered', { allow });
@@ -140,14 +172,15 @@ export class RunLog {
   heard(m: VoiceOut): void {
     if (m.type === 'started') return this.begin(m.text);
     if (m.type === 'said') {
-      if (m.aside) return this.event('beside', { words: m.text, ...(this.asked ? { took: this.now() - this.asked.at } : {}) });
-      // An instant thing is done and said in one.
-      if (!this.run) this.begin(m.text);
+      if (m.aside && this.asked) {
+        const took = this.now() - this.asked.at;
+        this.asked = undefined;
+        return this.event('beside', { words: m.text, took });
+      }
       if (this.run) this.run.firstWords ??= this.now() - this.run.at;
       return this.event('said', { words: m.text });
     }
     if (m.type === 'error') {
-      if (!this.run && this.asked) this.begin('');
       if (this.run) this.run.error = m.message;
       return this.end('error');
     }

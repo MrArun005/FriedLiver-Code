@@ -71,6 +71,7 @@ async function main(): Promise<void> {
       process.stdout.write(`${hers(JSON.stringify({ type: 'said', message: m }), request)}\n`);
     },
     laterChanged: () => (soon ??= setTimeout(show, 50)),
+    step: (tool) => log.step(tool),
     log: (line) => {
       log.event('log', { line: line.slice(0, 1000) });
       process.stderr.write(`${line}\n`);
@@ -82,7 +83,7 @@ async function main(): Promise<void> {
     if (!started) return;
     const state = started.core.snapshot;
     const chat = started.run.voiceChat ? started.core.chat(started.run.voiceChat) : undefined;
-    log.look(chat, chat ? stepsOf(state, chat) : [], state.chats.flatMap((c) => cardsOf(state, c)), chat ? answerOf(chat) : '');
+    log.look(chat, chat ? stepsOf(state, chat, true) : [], state.chats.flatMap((c) => cardsOf(state, c)), chat ? answerOf(chat) : '');
   }
   running.now = maya;
   let shown = '';

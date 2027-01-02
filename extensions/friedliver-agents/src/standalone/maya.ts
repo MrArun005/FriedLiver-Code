@@ -34,6 +34,8 @@ export interface MayaOptions {
   /** What the Companion is told, as well (tests). */
   heard?(message: VoiceOut): void;
   log?(line: string): void;
+  /** Each step in an app, from its very start, and how it ended (runLog.ts). */
+  step?(tool: string): (ok: boolean, what: string) => void;
   /** A window of hers shows what waits for the person's OK, and answers it (main.ts). */
   cards?: boolean;
   /** Whether the Companion may find her, as it finds a FriedLiver window. Her own window has its own mic. */
@@ -86,7 +88,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
       ...(o.cards ? { desktop: new DesktopLock({ machine: new MachineLock(), spokenTo: () => run.spokenTo() }) } : {}),
       prepare: (call, said) => system.prepare(call, said), onFullAuto: (run, still) => system.onFullAuto(run, still),
       named: (call) => system.named(call), paused: () => system.paused(), resume: () => system.resume(), idle: (signal) => system.idle(signal),
-      asAPerson: (run) => system.asAPerson(run), personMode: () => system.personMode(), audit: (line) => o.log?.(line), done: () => {},
+      asAPerson: (run) => system.asAPerson(run), personMode: () => system.personMode(), audit: (line) => o.log?.(line), ...(o.step ? { began: o.step } : {}), done: () => {},
     },
     // With cards, the window shows what waits from the chat itself (main.ts): nothing to do here but not to refuse it.
     ui: o.cards ? { showReview: () => {}, closeReview: () => {}, confirmFullAuto: async () => o.settings().handsFree } : {
