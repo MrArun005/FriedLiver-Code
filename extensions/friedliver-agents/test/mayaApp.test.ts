@@ -138,6 +138,17 @@ it('an address is https, or on this computer or the home network', () => {
   expect(parseToMaya('{"type":"models","url":"http://example.com"}')).toBeNull();
 });
 
+it('shows what she said by herself, not what the last chat answered', async () => {
+  const m = start();
+  await m.until((l) => l.type === 'ready');
+  m.tell({ type: 'ask', text: 'tell me a story' });
+  await m.until((l) => l.type === 'view' && !l.busy && !!l.answer?.includes('tell me a story'));
+  const from = m.lines.length;
+  m.tell({ type: 'ask', text: 'new chat' });
+  const now = await m.until((l) => l.type === 'view' && !!l.answer && !l.answer.includes('tell me a story'), from);
+  expect([now.asked, now.answer]).toEqual(['new chat', 'New chat. What should I do?']);
+}, 60_000);
+
 it('works on one thing, and keeps a list of the rest', async () => {
   const m = start();
   await m.until((l) => l.type === 'ready');

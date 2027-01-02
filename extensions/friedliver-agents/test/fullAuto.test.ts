@@ -691,6 +691,12 @@ describe('what is only on the page is no payment', () => {
   ])('opens a video called %s', (name) => {
     for (const role of ['link', 'image', 'heading', 'text']) expect(kind(role, name, 'Sidemen - YouTube', videos())).toBe('none');
   });
+  it('adds to a list of things to do that has "Pay rent" on it, and asks where "Add" puts money in', () => {
+    const todo: [string, string, string?][] = [['text field', 'New task'], ['checkbox', 'Buy milk'], ['text', 'Buy milk'], ['checkbox', 'Pay rent'], ['text', 'Pay rent'], ['checkbox', 'Call Asha'], ['text', 'Call Asha']];
+    for (const name of ['Add', 'Add task']) expect(kind('button', name, 'My tasks', near(...todo)), name).toBe('none');
+    expect(kind('button', 'Pay rent', 'My tasks', near(...todo))).toBe('money');
+    expect(kind('button', 'Add', 'Wallet', near(...todo, ['text field', 'Amount', '50'], ['text', 'Balance $20.00']))).toBe('money');
+  });
   it('opens the browser’s own menus over any page', () => {
     expect(kind('menu item', 'Open Bookmarks Manager', 'Sidemen - YouTube', videos(['text', 'Join this channel for $4.99 a month']))).toBe('none');
   });

@@ -1218,7 +1218,7 @@ acp
     const texts = params.prompt.filter((b) => b.type === 'text' && !b.text.startsWith('This computer runs Windows.')).map((b) => b.text);
     const text = texts.join(' ');
     // What to do comes from the last text block; earlier ones are context.
-    const command = texts.at(-1) ?? '';
+    const command = (texts.at(-1) ?? '').replace(/^\n\nWhat the person asks now:\n([^]*?)\n\n$/, '$1');
     const imageCount = params.prompt.filter((b) => b.type === 'image').length;
     const asked = command.match(/^ask (\w+) ([\s\S]+)$/);
 

@@ -92,6 +92,29 @@ describe('the names of the apps, with the first request', () => {
     expect(cards).toEqual([]);
   });
 
+  it("the person's words stand apart from what FriedLiver adds to them", async () => {
+    const { core } = await setup();
+    const chat = await core.createChat('claude', { likeAPerson: true });
+    await core.send(chat.id, 'change my nickname to Rocky', [], { context: 'The window in front says: Hello' });
+    expect(lastReply(core.chat(chat.id)!)).toMatch(/Hello\s*\n\nWhat the person asks now:\nchange my nickname to Rocky/);
+  });
+
+  it('a document is made in one go for what was spoken to Maya, in front of the person too', async () => {
+    const { core } = await setup();
+    const here = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...here, value: 'darwin' });
+    const off = (id: string) => (core as unknown as { omittedTools(id: string): string[] }).omittedTools(id);
+    (core as unknown as { inFront(): boolean }).inFront = () => true;
+    try {
+      const maya = off((await core.createChat('claude', { likeAPerson: true })).id);
+      expect(maya).not.toContain('system_document');
+      expect(maya).not.toContain(IN_FRONT);
+      expect(off((await core.createChat('claude')).id)).toContain(IN_FRONT);
+    } finally {
+      Object.defineProperty(process, 'platform', here);
+    }
+  });
+
   it('do not go with a chat that was typed: it may be about code alone', async () => {
     const { core, asked, cards, say } = await setup();
     const chat = await core.createChat('claude');

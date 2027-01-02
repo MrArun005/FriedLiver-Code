@@ -995,13 +995,18 @@ export class AgentCore {
     this.items(chatId, [{ kind: 'user', text, images: ids, ...(options.refs?.length ? { refs: options.refs } : {}) }]);
     const blocks: acp.ContentBlock[] = [];
     if (options.context) blocks.push({ type: 'text', text: options.context });
-    if (agentText ?? text) blocks.push({ type: 'text', text: agentText ?? text });
+    const words = { type: 'text' as const, text: agentText ?? text };
+    if (words.text) blocks.push(words);
     for (const img of images) blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
     blocks.push(...this.fileLinks(chat.cwd, text));
     // Not for the Demo agent, which takes a message word for word, an inline edit, which brings its own lines, or a chat that
     // works only on the screen, unless it is on Full auto.
     const plain = chat.agent === 'demo' || chat.readOnly || (chat.likeAPerson && chat.approval !== 'full');
     if (!plain) for (const more of await Promise.all([this.named(chat, text), this.opened(chat, text)])) if (more) blocks.push({ type: 'text', text: more });
+    // An agent may read the blocks as one text: "change my nickname to Rocky" became "RockyFriedLiver has already opened …", and a
+    // request after a window's text was taken for more of that window.
+    const before = !!options.context || this.preambles.has(chatId);
+    if (words.text && chat.likeAPerson && (before || blocks.length > 1)) words.text = `${before ? '\n\nWhat the person asks now:\n' : ''}${words.text}\n\n`;
     if (!this.chat(chatId)) throw new Error('This chat was closed in FriedLiver.');
     await this.promptBlocks(chatId, blocks);
   }
@@ -2642,7 +2647,9 @@ export class AgentCore {
     const index = !!this.options.index && (this.options.indexEnabled?.() ?? true);
     const off = omittedTools({ platform, system: this.options.system?.settings(), index });
     if (!this.options.browser) off.push(...browserToolNames());
-    if (chatId && !off.includes('system_document') && this.inFront(chatId)) off.push(IN_FRONT);
+    // Maya writes a document in one go and opens it when it is done (likeAPersonBrief): her brief said so while this refused it,
+    // and four of 100 documents were not made (2027-01-02).
+    if (chatId && !this.likeAPerson(chatId) && !off.includes('system_document') && this.inFront(chatId)) off.push(IN_FRONT);
     return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : [...off, ...MAYA_ONLY];
   }
 

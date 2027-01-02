@@ -23,6 +23,10 @@ it.skipIf(process.platform !== 'darwin')('with "Show me how" on she shows and do
     expect(ran).toEqual([]);
     showMeHow = false;
     expect(await press()).not.toBe(TEACH_REFUSAL);
+    // Her window has its cards on: once the person leaves the mouse alone she goes on, with no card.
+    const hers = await startMaya({ root: path.join(__dirname, '..'), home, data: mkdtempSync(path.join(os.tmpdir(), 'fl-maya-')), settings: () => systemSettings(() => undefined), cards: true });
+    expect((hers.system as unknown as { autoResume(): { mode: string } }).autoResume().mode).toBe('auto');
+    await hers.stop();
   } finally {
     await maya.stop();
   }

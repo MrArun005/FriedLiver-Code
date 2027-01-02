@@ -57,6 +57,8 @@ async function main(): Promise<void> {
   const running: { now?: Awaited<ReturnType<typeof startMaya>> } = {};
   /** What was asked last. */
   let request = '';
+  /** What she answered by herself, with no agent at work: it, not the last chat's answer, is what belongs to the request. */
+  let byHerself: { asked: string; answer: string } | undefined;
   const maya = await startMaya({
     root, data, cards: true, link: false,
     settings: () => systemSettings((key) => ({ globalValue: own(key) })),
@@ -68,6 +70,9 @@ async function main(): Promise<void> {
     heard: (m) => {
       look();
       log.heard(m);
+      if (m.type === 'started' || m.type === 'sent') byHerself = undefined;
+      else if (m.type === 'said' && m.agent === 'FriedLiver' && !m.aside) byHerself = { asked: request, answer: m.text };
+      soon ??= setTimeout(show, 50);
       process.stdout.write(`${hers(JSON.stringify({ type: 'said', message: m }), request)}\n`);
     },
     laterChanged: () => (soon ??= setTimeout(show, 50)),
@@ -93,7 +98,7 @@ async function main(): Promise<void> {
     const state = maya.core.snapshot;
     const chat = maya.run.voiceChat ? maya.core.chat(maya.run.voiceChat) : undefined;
     const cards: Card[] = state.chats.flatMap((c) => cardsOf(state, c));
-    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, asked: maya.run.request, next: maya.run.waiting, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }), request);
+    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, next: maya.run.waiting, ...(byHerself && !chat?.busy ? { ...byHerself, steps: [] } : { asked: maya.run.request, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }) }), request);
     if (view === shown) return;
     shown = view;
     process.stdout.write(`${view}\n`);
