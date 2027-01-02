@@ -574,21 +574,26 @@ function connect() {
     if (fresh('trouble', maya.trouble) && maya.trouble) tell(maya.trouble);
     changed();
   });
-  maya.on('began', () => {
-    ack = null;
-    // She works where the person watches: her window leaves the middle of the screen.
-    if (maya.settings.works !== 'front' || !open) return;
-    hide();
-    comesBack = true;
-  });
-  maya.on('over', () => {
-    // The next on her list begins at once: her window stays out of its way.
-    if (maya.next.length) return;
+  /** A job ended, and nothing more is on her list (which is known a moment later than the end is). */
+  let ended = false;
+  const settle = () => {
+    if (!ended || maya.busy || maya.next.length) return;
+    ended = false;
     if (comesBack) {
       comesBack = false;
       show();
     } else if (!maya.answer && !maya.trouble) ack = { text: 'Done', at: Date.now() };
+  };
+  maya.on('change', settle);
+  maya.on('began', () => {
+    ack = null;
+    ended = false;
+    // She works where the person watches: her window leaves the middle of the screen, and comes back with the answer.
+    if (maya.settings.works !== 'front' || !open) return;
+    hide();
+    comesBack = true;
   });
+  maya.on('over', () => { ended = true; settle(); });
   maya.on('aloud', (text, how) => {
     talk.say(text, how);
     if (how.final) tell(text);

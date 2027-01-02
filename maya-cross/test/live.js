@@ -186,7 +186,10 @@ async function main() {
       await still(async () => !fs.existsSync(paid) && (await maya.text(WIN)).includes('Hold to pay'), 'a click, a key or a hold that left the button paid');
       await hands.move(...hold);
       await hands.down();
-      await wait(1200);
+      await wait(1300);
+      await has('Let go');
+      shot('held-long-enough');
+      assert.ok(!fs.existsSync(paid));
       await hands.up();
       await maya.until('the order is placed', () => fs.existsSync(paid), 30_000);
       await says('It is ordered.', 30_000);
@@ -222,25 +225,35 @@ async function main() {
     await choose('Open Maya');
     await maya.until('her window, with the keyboard', async () => (await maya.window(WIN)).focused);
     await has('Thinking…');
-    for (const words of ['hello one', 'hello two']) {
+    for (const [words, next] of [['after that find the newest PDF', 'find the newest PDF'], ['then play some calm jazz', 'play some calm jazz']]) {
       await hands.type(words);
       await hands.press('Return');
-      await has(words);
+      await has(next);
     }
+    await says('2 next');
     await wait(300);
     shot('at-work-with-a-list');
-    await maya.click(WIN, 'Take off: hello one');
-    await maya.until('it is off the list', async () => !(await maya.text(WIN)).includes('hello one'));
-    await maya.click(WIN, 'Stop');
-    await maya.until('the next on her list is done', () => /,hello two,[a-z]*,done,/.test(rows()));
-    assert.ok(!rows().includes('hello one'));
-    assert.match(rows(), /,wait,typed,stopped,/);
-    await maya.until('the answer in her window', async () => await shown() && (await maya.text(WIN)).includes('You said: hello two'));
+    await maya.click(WIN, 'Take off: play some calm jazz');
+    await maya.until('it is off the list', () => maya.page(WIN, () => document.querySelectorAll('.job').length === 1));
+    // A word about the job at hand goes to it, and ends this one; then the list goes on.
+    await hands.type('use the blue one');
+    await hands.press('Return');
+    await maya.until('the next on her list is done', () => /,(after that )?find the newest PDF,[a-z]*,done,/.test(rows()));
+    assert.doesNotMatch(rows(), /^[^,]*,play some calm jazz,/m);
+    await maya.until('the answer in her window', async () => await shown() && (await maya.text(WIN)).includes('You said: find the newest PDF'));
     await wait(300);
     shot('answer-in-her-window');
-    ok('while she works more can be asked; one is taken off, one is stopped, the next goes on by itself');
+    await hands.type('wait');
+    await hands.press('Return');
+    await maya.until('her window leaves the screen to the work', async () => !(await shown()));
+    await says('Thinking…');
+    await choose('Open Maya');
+    await maya.until('the stop sign', () => maya.page(WIN, () => !!document.querySelector('[title=Stop]')));
+    await maya.click(WIN, 'Stop');
+    await maya.until('stopped', () => /,wait,typed,stopped,/.test(rows()));
+    ok('while she works more can be asked: a list, one taken off it, a word about the job at hand; and she is stopped');
     await maya.click(WIN, 'New chat');
-    await has('Open my calendar for tomorrow');
+    await has('New chat. What should I do?');
     await hands.press('Escape');
     await maya.until('her window is hidden', async () => !(await shown()));
     await choose('Show the Log');
@@ -340,7 +353,8 @@ async function main() {
     assert.equal(engines().length, 1);
     ok('started again she is opened, and with --type asks; there is only one of her');
 
-    await choose('Quit Maya').catch(() => {});
+    await choose('Quit Maya');
+    maya.letGo();
     await Promise.race([maya.ended(), wait(10_000).then(() => { throw new Error('she did not quit'); })]);
     for (let i = 0; engines().length && i < 30; i++) await wait(200);
     assert.deepEqual(engines(), [], 'her engine stayed after she quit');
@@ -356,16 +370,23 @@ async function main() {
     const kept = fs.readFileSync(path.join(data, 'keys.json'), 'utf8') !== '{}';
     assert.ok(kept || LINUX, 'Windows always keeps a key');
     await ask('hello');
-    await (kept ? says('Said by the small one.', 30_000) : maya.until('it ended without a key', () => /,hello,typed,(error|failed)[^\n]*$/m.test(rows().trim().split('\n').at(-1)), 30_000));
+    if (kept) await says('Said by the small one.', 30_000);
+    else {
+      await says('key', 30_000);
+      await maya.until('the log says why', () => /,hello,typed,error,/.test(rows()));
+    }
     ok(`the next start: no welcome, the settings are there, and the key ${kept ? 'too' : 'is not (no keyring here)'}`);
     if (/TypeError|ReferenceError|Unhandled/.test(maya.said)) throw new Error(maya.said);
     console.log(rows());
   } catch (err) {
     try { shot('failed'); } catch { /* no screen */ }
     console.error(rows());
+    const logs = path.join(data, 'data', 'logs');
+    for (const f of fs.existsSync(logs) ? fs.readdirSync(logs).filter((x) => x.endsWith('.jsonl')) : []) console.error(fs.readFileSync(path.join(logs, f), 'utf8').trim().split('\n').slice(-20).join('\n'));
     throw err;
   } finally {
-    await maya.main((e) => e.app.quit()).catch(() => {});
+    await maya.main((e) => void setTimeout(() => e.app.quit(), 100)).catch(() => {});
+    maya.letGo();
     await Promise.race([maya.ended(), wait(6000).then(() => maya.child.kill())]);
     online.close();
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });

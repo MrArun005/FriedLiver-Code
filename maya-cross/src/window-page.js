@@ -121,20 +121,26 @@ const whole = (c) => {
   return (c.fields ?? []).every((f) => !f.required || v[f.key] !== undefined) && (!c.fields || Object.keys(v).length > 0);
 };
 
-/** Allowed only by holding it a second: a click, or a key pressed by mistake, does nothing. */
+/**
+ * Allowed only by holding it a second: a click, or a key pressed by mistake, does nothing. It counts when it is let go:
+ * she presses the button in the app at once, and with the person's own finger still down that press would be lost.
+ */
 function holdButton(text, act) {
-  let at = null, timer, done = false;
-  const el = h('button.hold', { 'aria-label': `${text}. Press and hold.` }, h('span', {}, text));
-  const let_go = () => { clearTimeout(timer); at = null; el.classList.remove('held'); };
+  let at = null, timer, whole = false;
+  const words = h('span', {}, text);
+  const el = h('button.hold', { 'aria-label': `${text}. Press and hold.` }, words);
+  const over = () => { clearTimeout(timer); at = null; whole = false; words.textContent = text; el.classList.remove('held'); };
   el.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || done || !e.isTrusted) return;
+    if (e.button !== 0 || !e.isTrusted) return;
     el.setPointerCapture(e.pointerId);
+    el.style.minWidth = `${el.offsetWidth}px`;
     at = { x: e.clientX, y: e.clientY };
     el.classList.add('held');
-    timer = setTimeout(() => { done = true; act(); }, 1000);
+    timer = setTimeout(() => { whole = true; words.textContent = 'Let go'; }, 1000);
   });
-  el.addEventListener('pointermove', (e) => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 40) let_go(); });
-  for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(end, let_go);
+  el.addEventListener('pointermove', (e) => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 40) over(); });
+  el.addEventListener('pointerup', () => { const yes = at && whole; over(); if (yes) act(); });
+  for (const end of ['pointercancel', 'lostpointercapture']) el.addEventListener(end, over);
   return el;
 }
 
@@ -348,7 +354,11 @@ function measure() {
   api.do('size', { width: Math.ceil(r.width), height: Math.ceil(r.height) });
 }
 new ResizeObserver(measure).observe(card);
-addEventListener('keydown', (e) => { if (e.key === 'Escape') api.do('hide'); });
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') return api.do('hide');
+  // Words typed after a click on something else are for her.
+  if (page === 'talk' && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|SELECT)$/.test(document.activeElement?.tagName)) input.focus();
+});
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => e.preventDefault());
 api.onShown(() => input?.focus());

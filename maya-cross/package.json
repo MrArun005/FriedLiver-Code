@@ -13,6 +13,134 @@
     "dist:win": "node scripts/shared.js && electron-builder --win",
     "dist:linux": "node scripts/shared.js && electron-builder --linux"
   },
+  "build": {
+    "appId": "dev.friedliver.maya",
+    "productName": "Maya",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "!**/*.map",
+      "!node_modules/koffi/{src,doc,vendor,lib/native}/**"
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/bin/napi-v6/**"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/engine",
+        "to": "engine"
+      },
+      {
+        "from": "vendor/whisper",
+        "to": "whisper"
+      },
+      {
+        "from": "vendor/ear",
+        "to": "ear"
+      },
+      {
+        "from": "vendor/brain",
+        "to": "brain"
+      },
+      {
+        "from": "LICENSES.txt",
+        "to": "LICENSES.txt"
+      }
+    ],
+    "publish": null,
+    "win": {
+      "files": [
+        "src/**/*",
+        "!**/*.map",
+        "!node_modules/koffi/{src,doc,vendor,lib/native}/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**",
+        "!**/DirectML.dll",
+        "!**/dxcompiler.dll"
+      ],
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "src/icon.png",
+      "artifactName": "Maya-${version}-win.${ext}",
+      "extraFiles": [
+        {
+          "from": "../companion-cross/vendor/vcrt",
+          "to": ".",
+          "filter": [
+            "*.dll"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "Maya-Setup-${version}.${ext}",
+      "shortcutName": "Maya"
+    },
+    "linux": {
+      "files": [
+        "src/**/*",
+        "!**/*.map",
+        "!node_modules/koffi/{src,doc,vendor,lib/native}/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,win32}/**",
+        "!node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**",
+        "!**/libonnxruntime_providers_cuda.so",
+        "!**/libonnxruntime_providers_tensorrt.so"
+      ],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "executableName": "maya",
+      "category": "Utility",
+      "maintainer": "FriedLiver <MrArun005@users.noreply.github.com>",
+      "icon": "src/icon.png",
+      "synopsis": "Maya works in the apps on your computer",
+      "artifactName": "Maya-${version}-linux.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "Maya",
+          "StartupWMClass": "Maya",
+          "Keywords": "assistant;voice;agent;",
+          "Actions": "type;"
+        },
+        "desktopActions": {
+          "type": {
+            "Name": "Type to Maya",
+            "Exec": "maya --type"
+          }
+        }
+      }
+    },
+    "deb": {
+      "packageName": "maya",
+      "depends": [
+        "libgtk-3-0t64 | libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0t64 | libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "xdotool",
+        "x11-utils",
+        "x11-xserver-utils",
+        "wmctrl",
+        "imagemagick",
+        "xinput",
+        "xclip",
+        "libnotify-bin",
+        "python3-gi",
+        "gir1.2-atspi-2.0",
+        "at-spi2-core"
+      ]
+    }
+  },
   "dependencies": {
     "koffi": "3.6.0",
     "onnxruntime-node": "1.31.1",

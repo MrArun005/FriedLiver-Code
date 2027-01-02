@@ -119,6 +119,8 @@ async function launch(command, args, env) {
     for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if ((last = await is())) return last;
     throw new Error(`not in time: ${what}\nher button: ${await app.text('orb.html').catch(String)}\nher window: ${await app.text('window.html').catch(String)}\n${said.slice(-1500)}`);
   };
+  /** Node does not end while somebody looks into it. */
+  app.letGo = () => socket.close();
   app.ended = () => (child.exitCode !== null || child.signalCode ? Promise.resolve() : new Promise((r) => child.once('exit', r)));
   return app;
 }
