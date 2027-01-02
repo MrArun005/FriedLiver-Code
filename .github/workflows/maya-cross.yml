@@ -87,6 +87,9 @@ jobs:
           path: maya-cross/models
           key: maya-models-${{ hashFiles('maya-cross/src/voice/voices.js', 'maya-cross/src/brain.js', 'companion-cross/src/maya.js', 'companion-cross/src/whisper.js') }}
           enableCrossOsArchive: true
+      - name: The microphone's switch of this machine (Windows)
+        if: runner.os == 'Windows'
+        run: scripts/mic-on.sh
       - name: Talk with her, and let her demo run
         timeout-minutes: 10
         run: scripts/desktop.sh node test/talk.js "$RUNNER_TEMP/shots" models
