@@ -151,9 +151,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let state = demo { return picture(state) }
         maya.start()
         orb.show()
+        if CommandLine.arguments.contains("--demo") { return film() }
         guard UserDefaults.standard.bool(forKey: welcomedKey) else {
             maya.page = .welcome
             return show()
+        }
+    }
+
+    /// The demo by itself from her start to its end, for the video (.github/workflows/maya-video.yml).
+    private func film() {
+        Task {
+            for _ in 0..<600 where !maya.ready { try? await Task.sleep(for: .seconds(0.1)) }
+            guest.tell = { [weak self] in
+                print("demo: \($0)")
+                self?.tell($0)
+            }
+            guest.toggle()
+            while guest.on { try? await Task.sleep(for: .seconds(0.5)) }
+            try? await Task.sleep(for: .seconds(3))
+            print("demo: over")
+            NSApp.terminate(nil)
         }
     }
 

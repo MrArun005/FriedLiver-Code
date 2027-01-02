@@ -1,0 +1,112 @@
+# A video of Maya's own demo on a real Mac (maya-app/Sources/Maya/Guest.swift): a voice out of the Mac's loudspeaker talks
+# with her, she hears it, does it and answers aloud, and nobody touches anything. Screen and sound are recorded together
+# through a loopback sound device. What she thinks with: Claude when the CLAUDE_CODE_OAUTH_TOKEN secret is there, else a
+# small open model on the runner itself, which is slow there.
+name: Maya's demo, filmed
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature]
+    paths: ['.github/workflows/maya-video.yml']
+permissions:
+  contents: read
+concurrency:
+  group: maya-video-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  film:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      MODEL: qwen2.5:3b
+      OUT: ${{ github.workspace }}/film
+      HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: The model's download, cached
+        if: env.HAS_CLAUDE != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ollama-models
+          key: ollama-macOS-qwen2.5:3b
+      - name: Her app
+        run: |
+          mkdir -p "$OUT"
+          (cd extensions/friedliver-agents && npm ci --ignore-scripts)
+          maya-app/scripts/bundle.sh
+          ditto maya-app/dist/Maya.app /Applications/Maya.app
+      - name: Sound, a recorder and Chrome
+        run: |
+          brew install --quiet switchaudio-osx
+          command -v ffmpeg || brew install --quiet ffmpeg
+          brew install --quiet --cask blackhole-2ch
+          [ -d "/Applications/Google Chrome.app" ] || brew install --quiet --cask google-chrome
+          mkdir -p "$HOME/Library/Application Support/Google/Chrome" && touch "$HOME/Library/Application Support/Google/Chrome/First Run"
+          sudo killall coreaudiod || true
+          sleep 4
+          SwitchAudioSource -a
+          SwitchAudioSource -t output -s "BlackHole 2ch"
+          SwitchAudioSource -t input -s "BlackHole 2ch"
+      # What a person allows in System Settings, Privacy & Security: nobody is here to click it.
+      - name: What she may use
+        run: |
+          row() { sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$2', '$3', $4, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));" || echo "::warning::could not allow $2 for $3"; }
+          all="/Library/Application Support/com.apple.TCC/TCC.db"; mine="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          for s in kTCCServiceAccessibility kTCCServiceScreenCapture; do
+            row "$all" "$s" dev.friedliver.maya 0
+            for h in /Applications/Maya.app/Contents/Resources/engine/bin/*; do row "$all" "$s" "$h" 1; done
+          done
+          for s in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do row "$mine" "$s" dev.friedliver.maya 0; done
+          ff=$(command -v ffmpeg)
+          for f in "$ff" "$(realpath "$ff")" /bin/bash; do row "$all" kTCCServiceScreenCapture "$f" 1; row "$mine" kTCCServiceMicrophone "$f" 1; done
+          defaults write com.apple.assistant.support "Dictation Enabled" -bool true
+          defaults write com.apple.HIToolbox AppleDictationAutoEnable -int 1
+          killall -q tccd assistantd corespeechd localspeechrecognition || true
+      - name: What she thinks with
+        run: |
+          maya="$HOME/Library/Application Support/Maya"; mkdir -p "$maya"
+          if [ "$HAS_CLAUDE" = true ]; then
+            npm install -g @agentclientprotocol/claude-agent-acp@0.114.0
+            echo '{"agent":"claude","asks":"money","works":"front","small":true}' > "$maya/settings.json"
+          else
+            curl -fsSL -o "$RUNNER_TEMP/ollama.tgz" https://ollama.com/download/ollama-darwin.tgz
+            mkdir -p "$RUNNER_TEMP/ollama" && tar -xzf "$RUNNER_TEMP/ollama.tgz" -C "$RUNNER_TEMP/ollama"
+            export OLLAMA_MODELS="$RUNNER_TEMP/ollama-models" OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_KEEP_ALIVE=60m
+            nohup "$RUNNER_TEMP/ollama/ollama" serve > "$OUT/ollama.log" 2>&1 &
+            for _ in $(seq 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 1; done
+            "$RUNNER_TEMP/ollama/ollama" pull "$MODEL" > /dev/null 2>&1
+            curl -s http://127.0.0.1:11434/api/generate -d "{\"model\":\"$MODEL\",\"prompt\":\"Hi\",\"stream\":false}" > /dev/null
+            echo "{\"agent\":\"own\",\"own\":{\"url\":\"http://127.0.0.1:11434/v1\",\"model\":\"$MODEL\"},\"asks\":\"money\",\"works\":\"front\",\"small\":true}" > "$maya/settings.json"
+          fi
+          /Applications/Maya.app/Contents/MacOS/Maya --voice
+          /Applications/Maya.app/Contents/MacOS/Maya --guest
+      - name: The demo
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          nohup bash extensions/friedliver-agents/test/release/runnerPrompt.sh "$OUT/prompts.log" > /dev/null 2>&1 &
+          ffmpeg -hide_banner -f avfoundation -list_devices true -i "" 2>&1 | grep AVFoundation || true
+          ffmpeg -hide_banner -loglevel warning -y -f avfoundation -capture_cursor 1 -framerate 15 -i "Capture screen 0:BlackHole 2ch" -c:v h264_videotoolbox -b:v 3M -pix_fmt yuv420p -c:a aac -b:a 128k "$OUT/maya.mp4" < /dev/null > "$OUT/ffmpeg.log" 2>&1 & film=$!
+          sleep 5
+          kill -0 $film || { cat "$OUT/ffmpeg.log"; echo "::error::the recorder did not start"; exit 1; }
+          # Started by launchd, so macOS asks what she may use, not what this script may.
+          [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || launchctl setenv CLAUDE_CODE_OAUTH_TOKEN "$CLAUDE_CODE_OAUTH_TOKEN"
+          open -n --stdout "$OUT/maya.log" --stderr "$OUT/maya.err" /Applications/Maya.app --args --demo
+          for i in $(seq 200); do sleep 6; [ $((i % 5)) = 0 ] && screencapture -x "$OUT/at-$((i * 6)).png"; pgrep -x Maya > /dev/null || break; done
+          kill -INT $film; wait $film || true
+          launchctl unsetenv CLAUDE_CODE_OAUTH_TOKEN || true
+          cp "$HOME/Library/Application Support/Maya/logs/"* "$OUT/" || true
+          cat "$OUT/maya.log" "$OUT/requests.csv" || true
+          ffmpeg -hide_banner -i "$OUT/maya.mp4" -af volumedetect -vn -f null - 2>&1 | grep -E "Duration|volume" || true
+          ls -l "$OUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: maya-video
+          path: film
+          retention-days: 5
