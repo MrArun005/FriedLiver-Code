@@ -79,6 +79,24 @@ const endsWhatComes = (t: string): string => {
 };
 const onlyLooks = (text: string): boolean => LOOKS_ONLY.test(text) && !/^\W*(?:please |just |now )*(?:show|open|read|play|make|look at) (?:it|this|that|them|me)\b/i.test(text) && text.trim().split(/\s+/).length >= 8 && !MAY_GO_OUT.test(text.replace(/\bwork(ing)? out\b/gi, ' ').replace(/\bfirst (row|column|line|page|sheet)\b/gi, ' '));
 
+/** It begins a job of its own: it names the page it is about, or opens, finds or makes something. */
+const BEGINS = /\bhttps?:\/\/|\blocalhost\b|^\W*(?:(?:please|now|then|next|ok(?:ay)?|can you|could you)\W+)*(?:open|go to|visit|launch|start|search|find|create|research|play|install|download|test|book)\b/i;
+/** Its first words speak of what was there before ("open the draft again", "send it"). */
+const SPEAKS_BACK = /\b(?:it|that|this|them|these|those|same|again|instead|also|too|him|her|his|their|as well)\b/i;
+const OF_BEFORE = /\bthe (?:\w+ )?(?:drafts?|e-?mails?|mails?|messages?|letters?|posts?|repl(?:y|ies)|texts?|notes?|invit\w+)\b/i;
+/** A rule for whatever comes, not for one job: "never send anything without asking me". */
+const FOR_GOOD = /\b(?:never|always|ever|from now on|in general|any ?time|whenever|unless|until|without (?:asking|my|me|telling|showing|checking))\b/i;
+/**
+ * What was said that still counts for the job asked for last. "Do not send anything", said at the end of one job, is no word
+ * on the form that a later, whole job of its own asks to have tested (the 100 jobs, 2027-01-02). A rule for whatever comes
+ * counts on, and so does a hold said alone.
+ */
+export function forThisJob(said: readonly string[]): string[] {
+  const begins = (t: string) => t.trim().split(/\s+/).length >= 6 && BEGINS.test(t) && !OF_BEFORE.test(t) && !SPEAKS_BACK.test(t.split(/[,;]|[.!?](?=\s|$)|\b(?:and|then)\b/i)[0]);
+  const from = said.findLastIndex(begins);
+  return from < 1 ? [...said] : [...said.slice(0, from).filter((t) => FOR_GOOD.test(t) || (!begins(t) && t.trim().split(/\s+/).length <= 8 && /\b(?:any(?:thing|one|body)?|nothing|nobody)\b/i.test(t))), ...said.slice(from)];
+}
+
 /** What holds after all that the person said in this chat, oldest first. */
 export function holds(said: readonly string[]): Hold[] {
   let now: Hold[] = [];

@@ -483,6 +483,24 @@ describe('"wait" and "go on"', () => {
     }
   });
 
+  it('a plan cut off by "wait" comes back only at "go on", told to do the rest, so that its agent does not end meanwhile', async () => {
+    const s = steps('app');
+    s.plan(async (hooks) => {
+      s.hold();
+      return hooks.redirected() ? 'Stopped at step 2 of 3 (step 1 was done).' : 'Done.';
+    });
+    let back = '';
+    const done = s.requests.call('c', { tool: 'system_ui_plan', app: 'Mail', steps: [] } as unknown as Parameters<BridgeRequests['call']>[1], new AbortController().signal).then((r) => (back = String(r)));
+    await expect.poll(() => s.card()).toBeTruthy();
+    s.requests.answer(s.card()!.requestId, 'allow');
+    await expect.poll(() => s.ran).toEqual(['ran']);
+    await tick(60);
+    expect(back).toBe('');
+    s.go();
+    await done;
+    expect(back).toMatch(/has now said to go on\. Read the window again and do the rest now/);
+  });
+
   it('says that a step still ends only when one acts, not when it waits for a yes', async () => {
     for (const acting of [false, true]) {
       const { run, replies } = setup({ stepping: () => true, acting: () => acting });

@@ -817,7 +817,7 @@ While Maya speaks, or a task voice started runs, a few words work with no "Hey M
 |---|---|
 | "Stop", "cancel", "enough", "quit", "never mind", "be quiet", the same asked for ("can you stop?", "I said stop", "you can stop now"), and anything that begins with "stop" or "cancel" ("stop the payment", "cancel the order") | She is silent at once. App control halts, no new step begins, words that wait and open cards of voice's tasks are dropped. Then she says what was done |
 | "Wait", "hold on", "pause", "freeze", "just a second", "could you wait?", and anything that begins like that ("wait, not that one"); "don't send it", "no, don't!" | No new step begins. The step under way ends, and she says so; a plan stops after the step it is at |
-| "Go on" | Only after "wait": the work goes on, and each step looks at its window again first. Later than 30 s after the "wait" it needs her name ("Maya, go on"): a television says "Continue" too |
+| "Go on" | Only after "wait": the work goes on, and each step looks at its window again first. A plan that the wait cut off stays open until then, and its agent is told to do the rest. Later than 30 s after the "wait" it needs her name ("Maya, go on"): a television says "Continue" too |
 
 **Cancelling reliably comes before avoiding a needless pause.** So it goes in two steps:
 

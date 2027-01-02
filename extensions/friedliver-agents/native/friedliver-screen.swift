@@ -580,7 +580,7 @@ case "pointer":
 
 case "ocr":
     guard arguments.count == 4, let pid = pid_t(arguments[2]) else { usage() }
-    guard let image = cgImage(arguments[3]) else { finish(["error": "noshot"]) }
+    guard let image = cgImage(arguments[3]), image.width > 1 else { finish(["error": "no picture of its window could be taken"]) }
     let width = image.width, height = image.height
     // Password fields are blacked out before the picture is read: their dots, or a revealed password, never become text.
     var masks: [CGRect] = []
@@ -599,19 +599,38 @@ case "ocr":
     } else if !masks.isEmpty {
         finish(["error": "the password fields could not be blacked out"])
     }
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
-    do { try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request]) } catch { finish(["error": "ocr failed: \(error.localizedDescription)"]) }
+    func read(_ level: VNRequestTextRecognitionLevel) -> (lines: [VNRecognizedTextObservation], failed: String?) {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = level == .accurate
+        do { try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request]) } catch { return ([], error.localizedDescription) }
+        return (request.results ?? [], nil)
+    }
+    // The careful reader has a model that macOS gets ready at its first use, which took a minute (the 100 jobs,
+    // 2027-01-02): past a few seconds the quick one reads the picture, and the careful one is waited for only when that saw nothing.
+    var careful: (lines: [VNRecognizedTextObservation], failed: String?)? = nil
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async { careful = read(.accurate); done.signal() }
+    var found: [VNRecognizedTextObservation] = []
+    var quick = false
+    if done.wait(timeout: .now() + 8) == .timedOut {
+        found = read(.fast).lines
+        quick = !found.isEmpty
+        if !quick && done.wait(timeout: .now() + 45) == .timedOut { finish(["error": "macOS did not read the picture in time"]) }
+    }
+    if !quick, let careful = careful {
+        if let failed = careful.failed { finish(["error": "ocr failed: \(failed)"]) }
+        found = careful.lines
+    }
     var lines: [[String: Any]] = []
-    for observation in (request.results ?? []).prefix(400) {
+    for observation in found.prefix(400) {
         guard let candidate = observation.topCandidates(1).first else { continue }
         let box = observation.boundingBox
         let rect = CGRect(x: box.minX * CGFloat(width), y: (1 - box.maxY) * CGFloat(height), width: box.width * CGFloat(width), height: box.height * CGFloat(height))
         if masks.contains(where: { $0.intersects(rect) }) { continue }
         lines.append(["text": candidate.string, "x": Int(rect.minX.rounded()), "y": Int(rect.minY.rounded()), "width": Int(rect.width.rounded()), "height": Int(rect.height.rounded()), "confidence": Double(candidate.confidence)])
     }
-    finish(["width": width, "height": height, "lines": lines, "masked": masks.count])
+    finish(["width": width, "height": height, "lines": lines, "masked": masks.count, "quick": quick])
 
 default:
     usage()

@@ -2,7 +2,7 @@
 // minimized. Run on CI's Mac (.github/workflows/mac-speed.yml) whenever its helper or system.ts changes, so that a step that
 // became slow shows at once (a page took 18 s to open, 2027-01-01). Never on a person's own computer.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +24,7 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
   const server = createServer((q, r) => {
     asked.push(q.url ?? '');
     r.setHeader('content-type', 'text/html');
+    if (q.url === '/long') return void r.end(`<title>Long Read</title><nav>${'<a href="/">Menu entry</a> '.repeat(40)}</nav><main>${Array.from({ length: 12 }, (_, i) => `<div><div><div><div><div><div><div><div><div><h2>Part ${i + 1}</h2><p>Sentence number ${i + 1} tells about the <a href="/">green heron</a> and its river, at some length, so that it is an article.</p></div></div></div></div></div></div></div></div></div>`).join('')}</main>`);
     r.end(`<title>Practice ${q.url === '/shop' ? 'Shop' : 'Page'}</title><h1>Hello</h1><button>Add to cart</button>`);
   });
   const helper = (...args: string[]) => JSON.parse(execFileSync(path.join(bin, 'friedliver-ui'), args, { encoding: 'utf8' }).trim().split('\n').pop()!) as Record<string, unknown>;
@@ -96,6 +97,55 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(r.ms).toBeLessThan(6000);
   }, 120_000);
 
+  it('a long page comes back with its words, not only its frame', async () => {
+    const r = await timed('open a long page', { tool: 'system_open', url: `http://127.0.0.1:${port}/long`, in: 'Google Chrome' });
+    const pid = execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { encoding: 'utf8' }).trim().split('\n')[0];
+    const words = helper('words', pid, '4000', '8000') as { text: string; loaded: boolean };
+    note(`- words: ${JSON.stringify(words).slice(0, 300)}`);
+    expect(words.loaded).toBe(true);
+    expect(words.text).toContain('Sentence number 12 tells about the green heron and its river');
+    expect(words.text).not.toContain('Menu entry');
+    expect(r.said).toContain('Sentence number 12');
+  }, 60_000);
+
+  it('a file, opened in the app that macOS opens it in, comes back with its window', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-open-'));
+    writeFileSync(path.join(dir, 'hello heron.txt'), 'The heron is home.\n');
+    const r = await timed('open a text', { tool: 'system_open', path: path.join(dir, 'hello heron.txt') });
+    expect(r.said).toMatch(/in TextEdit\..*its window is up.*The heron is home/s);
+    rmSync(dir, { recursive: true, force: true });
+  }, 60_000);
+
+  it('a second folder opens in the Finder window that is there', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-two-'));
+    for (const n of ['First', 'Second']) mkdirSync(path.join(dir, n));
+    const finders = () => (JSON.parse(execFileSync(path.join(bin, 'friedliver-screen'), ['apps'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { windows: { app: string; title: string }[] }).windows.filter((w) => w.app === 'Finder' && w.title).map((w) => w.title);
+    await timed('open a folder', { tool: 'system_open', path: path.join(dir, 'First') });
+    const before = finders();
+    const r = await timed('open another folder', { tool: 'system_open', path: path.join(dir, 'Second') });
+    const after = finders();
+    note(`- Finder windows: ${before.join(', ')} → ${after.join(', ')}`);
+    expect(r.said).toContain('in the Finder window that was open');
+    expect(after).toContain('Second');
+    expect(after).toHaveLength(before.length);
+    rmSync(dir, { recursive: true, force: true });
+  }, 60_000);
+
+  it('a document saved under a name is in the folder that was asked for', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-save-'));
+    try {
+      await timed('open TextEdit', { tool: 'system_open', app: 'TextEdit' });
+      await timed('a new document with a line', { tool: 'system_ui_plan', app: 'TextEdit', steps: [{ do: 'keys', keys: 'cmd+n', effect: 'reversible' }, { do: 'wait', ms: 1000 }, { do: 'type', text: 'Herons', effect: 'reversible' }] } as SystemCall);
+      const file = path.join(dir, 'birds.rtf');
+      const r = await timed('save as', { tool: 'system_ui_plan', app: 'TextEdit', steps: [{ do: 'save_as', path: file, effect: 'reversible' }] } as SystemCall);
+      note(`- the save: ${r.said.slice(0, 600).replace(/\s+/g, ' ')}`);
+      expect(existsSync(file)).toBe(true);
+      expect(r.said).toMatch(/Saved as/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
+
   it('where a person would click for it: the Dock, the address bar, the window’s own buttons', () => {
     const pid = execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { encoding: 'utf8' }).trim().split('\n')[0];
     const aim = (...a: string[]) => {
@@ -121,6 +171,10 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(shown.windows.filter((w) => w.app === 'Google Chrome' && w.title)).toEqual([]);
     expect(r.ms).toBeLessThan(4000);
     expect(helper('focused', '1')).toBeDefined();
+    // Opened again: that very window comes back, and no new one beside it.
+    await timed('open Chrome, minimized', { tool: 'system_open', app: 'Google Chrome' });
+    const back = JSON.parse(execFileSync(path.join(bin, 'friedliver-screen'), ['apps'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { windows: { app: string; title: string }[] };
+    expect(back.windows.filter((w) => w.app === 'Google Chrome' && w.title)).toHaveLength(1);
   }, 60_000);
 
   it('pictures, a PDF, folders and a screenshot, each in one call, shown in Finder', async () => {

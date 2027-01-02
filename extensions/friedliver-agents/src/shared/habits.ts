@@ -43,12 +43,12 @@ export const holdsSend = (latest: string): boolean => HOLD_SEND.test(latest);
  * Whether a step only puts the cursor or text in a field, with no Return: "stop before submitting" asks for exactly that, though the
  * field is named "Email" or "Message". A press, a key or a plan with one in it is not such a step.
  */
-export function onlyFills(call: { tool: string; action?: unknown; text?: unknown; steps?: readonly { do: string; text?: unknown }[] }): boolean {
+export function onlyFills(call: { tool: string; action?: unknown; text?: unknown; steps?: readonly { do: string; text?: unknown; keys?: string }[] }): boolean {
   const typed = (text: unknown) => typeof text === 'string' && !/[\r\n]/.test(text);
   if (call.tool === 'system_ui_act') return call.action === 'set_value' || call.action === 'focus';
   if (call.tool === 'system_ui_type') return typed(call.text);
   if (call.tool !== 'system_ui_plan') return false;
-  return !!call.steps?.length && call.steps.every((s) => s.do === 'set_value' || s.do === 'focus' || s.do === 'wait' || (s.do === 'type' && typed(s.text)));
+  return !!call.steps?.length && call.steps.every((s) => s.do === 'set_value' || s.do === 'focus' || s.do === 'wait' || (s.do === 'type' && typed(s.text)) || (s.do === 'keys' && /^(?:escape|esc|tab|shift\+tab)$/i.test(s.keys ?? '')));
 }
 
 export const SHOW_ONLY_REFUSAL =

@@ -1543,12 +1543,24 @@ case "launch":
             failed = error?.localizedDescription
             done.signal()
         }
-        return done.wait(timeout: .now() + 15) == .timedOut ? "macOS did not say that it opened" : failed
+        // A heavy app answers late (DaVinci Resolve, 15 s): once it runs, its window is what is waited for.
+        for tries in 0..<60 {
+            if done.wait(timeout: .now() + 0.25) == .success { return failed }
+            if tries >= 12 && itsPid() != nil { return nil }
+        }
+        return "macOS did not say that it opened"
     }
     let ran = itsPid()
     var how = "front"
     var why: String? = nil
     if let running = ran {
+        // Its own window, put away in the Dock: brought back as it is. Opened anew, a browser puts up one more.
+        if !hasWindow(running) {
+            let its = AXUIElementCreateApplication(running)
+            AXUIElementSetMessagingTimeout(its, 1)
+            let away = ((attribute(its, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).first { (attribute($0, kAXMinimizedAttribute as String) as Bool?) == true }
+            if let away = away, AXUIElementSetAttributeValue(away, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success { _ = await_(1.5) { hasWindow(running) } }
+        }
         if !(isFront(running) && hasWindow(running)), let failed = directly() { finish(["trusted": true, "error": failed]) }
         stage("front")
     } else if let icon = dockIcon(bundle)?.icon, AXUIElementPerformAction(icon, kAXPressAction as CFString) == .success, await_(3, { itsPid() != nil }) {
@@ -1623,7 +1635,9 @@ case "visit":
     }
     func written() -> String { field().flatMap { attribute($0, kAXValueAttribute as String) as String? } ?? "" }
     let before = field()
-    tapKey(17, .maskCommand, to: pid)
+    // A tab with nothing in it yet is used as it is.
+    let empty = ["new tab", "start page", "untitled", "about:blank"].contains { was.lowercased().hasPrefix($0) }
+    tapKey(empty ? 37 : 17, .maskCommand, to: pid)
     // The new tab's address field has the keyboard, and is empty.
     if !await_(1.5, { field() != nil && written().isEmpty }) {
         // Not said by every browser: the address field is asked for by its own shortcut.
@@ -1656,6 +1670,113 @@ case "visit":
     }
     stage("page")
     finish(["trusted": true, "ok": true, "title": title, "shown": there, "ms": stages])
+
+case "handler":
+    // The app that macOS opens a file in.
+    guard arguments.count == 4 else { usage() }
+    finish(["trusted": true, "ok": true, "path": NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: arguments[3]))?.path ?? ""])
+
+case "goto":
+    // To a folder by ⌘⇧G, as a person: in the Finder window that is open ("window"), or in the app's save box ("box").
+    guard arguments.count == 4, ["window", "box"].contains(arguments[3]), let folder = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8), folder.hasPrefix("/"), !folder.contains("\n") else { usage() }
+    signal(SIGTERM) { _ in stopAsked = 1 }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": notInFront()]) }
+    if arguments[3] == "window" {
+        let on: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+        guard let window = on, (attribute(window, kAXSubroleAttribute as String) as String?) == kAXStandardWindowSubrole as String else { finish(["trusted": true, "error": "nowindow"]) }
+    }
+    func keyed() -> AXUIElement? { attribute(app, kAXFocusedUIElementAttribute as String) }
+    func line(_ e: AXUIElement) -> Bool { ["AXTextField", "AXComboBox"].contains((attribute(e, kAXRoleAttribute as String) as String?) ?? "") }
+    let had = keyed()
+    tapKey(5, [.maskCommand, .maskShift])
+    var found: AXUIElement? = nil
+    guard await_(2, {
+        guard let on = keyed(), line(on), !(had.map { CFEqual($0, on) } ?? false) else { return false }
+        found = on
+        return true
+    }), let box = found else { finish(["trusted": true, "error": "the box for the folder did not come"]) }
+    func inBox() -> String { (attribute(box, kAXValueAttribute as String) as String?) ?? "" }
+    func mayType() -> Bool { (isFront(pid) || focusedPid() == pid) && !IsSecureEventInputEnabled() && (keyed().map { CFEqual($0, box) } ?? false) }
+    // The folder it went to last is still there: written over.
+    if !inBox().isEmpty && mayType() { tapKey(0, .maskCommand) }
+    guard writeQuick(folder, to: nil, mayType), await_(1.5, { inBox().lowercased().hasPrefix(folder.lowercased()) }) else {
+        if mayType() { tapKey(53) }
+        finish(["trusted": true, "error": "the folder could not be typed"])
+    }
+    if inBox().count > folder.count { tapKey(117); usleep(40_000) }
+    // Its list looks for the folder as it is typed: Return before that goes nowhere.
+    usleep(250_000)
+    guard mayType() else { finish(["trusted": true, "error": "something else took the keyboard"]) }
+    tapKey(36)
+    guard await_(2.5, { !(keyed().map { CFEqual($0, box) } ?? false) }) else {
+        if mayType() { tapKey(53) }
+        finish(["trusted": true, "error": "it did not go to that folder"])
+    }
+    if arguments[3] == "window" {
+        let name = FileManager.default.displayName(atPath: folder)
+        _ = await_(1.5) { windowTitle(pid) == name }
+        finish(["trusted": true, "ok": true, "title": windowTitle(pid), "there": windowTitle(pid) == name])
+    }
+    finish(["trusted": true, "ok": true])
+
+case "words":
+    // What the page in front says, as text: a long page's tree is cut before its article. Waits until it has loaded.
+    guard arguments.count == 5, let waitMs = Int(arguments[3]), let most = Int(arguments[4]) else { usage() }
+    signal(SIGTERM) { _ in stopAsked = 1 }
+    AXUIElementSetMessagingTimeout(app, 2)
+    func page() -> AXUIElement? {
+        var queue: [AXUIElement] = roots(app)[0].map { [$0] } ?? []
+        var looked = 0
+        while !queue.isEmpty && looked < 600 {
+            let e = queue.removeFirst()
+            looked += 1
+            if (attribute(e, kAXRoleAttribute as String) as String?) == "AXWebArea" { return e }
+            queue.append(contentsOf: children(e))
+        }
+        return nil
+    }
+    let until = Date().addingTimeInterval(Double(max(0, min(15_000, waitMs))) / 1000)
+    var area = page()
+    func ready() -> Bool { area.map { ((attribute($0, "AXLoaded") as Bool?) ?? true) && !children($0).isEmpty } ?? false }
+    while !ready() && Date() < until {
+        if stopAsked != 0 { exit(143) }
+        usleep(100_000)
+        area = page()
+    }
+    guard let web = area else { finish(["trusted": true, "ok": true, "text": "", "loaded": false]) }
+    let end = Date().addingTimeInterval(4)
+    /// The part that is the article, where the page says which; else the page without its menus.
+    var main: AXUIElement? = nil
+    var nodesSeen = 0
+    func findMain(_ e: AXUIElement, _ depth: Int) {
+        nodesSeen += 1
+        if main != nil || depth > 12 || nodesSeen > 400 { return }
+        if (attribute(e, kAXSubroleAttribute as String) as String?) == "AXLandmarkMain" { main = e; return }
+        for kid in children(e) { findMain(kid, depth + 1) }
+    }
+    findMain(web, 0)
+    let beside: Set<String> = ["AXLandmarkNavigation", "AXLandmarkBanner", "AXLandmarkContentInfo", "AXLandmarkSearch"]
+    let blocks: Set<String> = ["AXGroup", "AXList", "AXRow", "AXHeading", "AXTable", "AXCell"]
+    var said = ""
+    var more = false
+    func gather(_ e: AXUIElement, _ depth: Int) {
+        if said.count >= most || Date() > end || depth > 60 { more = true; return }
+        let role = (attribute(e, kAXRoleAttribute as String) as String?) ?? ""
+        if role == "AXStaticText" {
+            let t = ((attribute(e, kAXValueAttribute as String) as String?) ?? "").split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+            if !t.isEmpty { said += t }
+            return
+        }
+        if ["AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton", "AXButton", "AXMenu"].contains(role) || isSecure(e) { return }
+        if beside.contains((attribute(e, kAXSubroleAttribute as String) as String?) ?? "") { return }
+        let block = blocks.contains(role)
+        if block && !said.isEmpty && !said.hasSuffix("\n") { said += "\n" }
+        if role == "AXHeading" { said += "# " }
+        for kid in children(e) { gather(kid, depth + 1) }
+        if block && !said.hasSuffix("\n") { said += "\n" }
+    }
+    gather(main ?? web, 0)
+    finish(["trusted": true, "ok": true, "text": String(said.prefix(most)), "more": more || said.count > most, "loaded": ready()])
 
 case "read":
     // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).

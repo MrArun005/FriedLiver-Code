@@ -23,7 +23,7 @@ import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTE
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared, type Went } from './system';
 import { askedFor, asksOnFullAuto, saidNotToDelete, FULL_AUTO_INSTRUCTIONS, FULL_AUTO_WORDS, fullAutoKind, ONLY_PREPARE, PIN_REFUSED, plainPassword, secretField, urlKind, type FullAutoKind } from '../shared/fullAuto';
-import { heldBack, holds as holdsNow, withoutCorrections, type Going } from '../shared/sendHold';
+import { forThisJob, heldBack, holds as holdsNow, withoutCorrections, type Going } from '../shared/sendHold';
 import { wentHow } from '../shared/savedJobs';
 import type { Journal, MayHave } from './journal';
 import { endedStep, LOOKS } from './stepLog';
@@ -70,6 +70,7 @@ export const HELD_SINCE = 'The person asked you to wait after this was allowed, 
 const mayHaveWords = (m: MayHave): string => `This may already be done: at ${new Date(m.at).toTimeString().slice(0, 5)}, just before FriedLiver stopped unexpectedly, “${clean(m.what, 80)}” had begun. Look there first.`;
 /** The hold was for a voice or a noise that asked for nothing, and is over by now. */
 const HEARD_PLAN = '\n\nThe work was held for a moment because a voice was heard, which is why the rest was not done; nobody sent a new request. Read the window again and do the rest.';
+const GO_PLAN = '\n\nThe person asked you to wait, which is why the rest was not done, and has now said to go on. Read the window again and do the rest now.';
 const HELD_PLAN = '\n\nThe person asked you to wait, which is why the rest was not done; it is not a new request. Your next step waits until they say to go on. Then read the window again and do the rest.';
 /** How long an agent waits on another one that waits on the person, before it hears so and goes on: they may be about to answer. */
 export const BLOCKED_AFTER_MS = 10_000;
@@ -645,7 +646,7 @@ export class BridgeRequests {
     const does = this.opensToDo(call);
     const found: FullAutoKind | undefined = byRule ? (web?.kind ?? (call.tool === 'browser_open' && !onThisComputer(call.url) ? urlKind(call.url, does || openRisk(call.url, 'unknown') !== 'none') : 'none')) : undefined;
     const kind = found && (askedFor(this.latestWords(caller), found, text) ? 'none' : asksOnFullAuto(found));
-    if (kind !== undefined && call.tool === 'browser_click' && web && (web.expect.risk === 'send' || SENDS_WORD.test(web.expect.label) || GIVES_WORD.test(web.expect.label)) && heldBack(this.allWords(caller), { what: goingOf(web.expect.label), words: web.text, receivers: receiversIn(web.expect.holds ?? []) })) throw new Error(ONLY_PREPARE);
+    if (kind !== undefined && call.tool === 'browser_click' && web && (web.expect.risk === 'send' || SENDS_WORD.test(web.expect.label) || GIVES_WORD.test(web.expect.label)) && heldBack(forThisJob(this.allWords(caller)), { what: goingOf(web.expect.label), words: web.text, receivers: receiversIn(web.expect.holds ?? []) })) throw new Error(ONLY_PREPARE);
     const forGood = !!web?.final || !!web?.money || does;
     const place = `web:${web ? web.expect.origin ?? '' : call.tool === 'browser_open' ? siteOrigin(call.url) ?? '' : ''}`;
     const before = forGood ? this.host.journal?.mayHave(place) : undefined;
@@ -1102,7 +1103,9 @@ export class BridgeRequests {
     // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.
     const said = this.heard.get(call);
     const latest = said ?? this.latestWords(caller);
-    if ((searches || TEACH_REFUSES.has(call.tool)) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
+    // Waiting shows nothing and does nothing: a slow app is waited for in this mode too.
+    const waits = call.tool === 'system_ui_plan' && call.steps.every((s) => s.do === 'wait');
+    if ((searches || (TEACH_REFUSES.has(call.tool) && !waits)) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
     if (call.tool === 'system_ui_read') {
       // Reading a part of a window (from a control in it) counts a quarter: exploring one deep page is not 120 windows.
       if (!this.readRate.take(id, 'from' in call && call.from ? SYSTEM_LIMITS.partReadWeight : 1)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute (a part of a window counts a quarter). Wait a moment before the next.`);
@@ -1149,11 +1152,11 @@ export class BridgeRequests {
     const sends = !savesDraft(call, prepared) && (prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send')));
     const held = isUiTool(call.tool) && sends && !(onlyFills(call) && prepared.risk !== 'send') && holdsSend(latest) ? HELD_SEND : undefined;
     // Said not to be sent: on Full auto no card would ask, so it is not done.
-    if (kind !== undefined && prepared.risk === 'send' && isBooking(prepared.asks?.name || prepared.on?.name || '') && saidNotToBook(this.allWords(caller))) throw new Error(ONLY_PREPARE);
+    if (kind !== undefined && prepared.risk === 'send' && isBooking(prepared.asks?.name || prepared.on?.name || '') && saidNotToBook(forThisJob(this.allWords(caller)))) throw new Error(ONLY_PREPARE);
     // "Do not send anything", said of an earlier job, is no word on the table they ask to have booked now (the 100 jobs, 2027-01-01).
     const asked = withoutCorrections(this.allWords(caller)) ?? latest;
     const orderedNow = isBooking(prepared.asks?.name || prepared.on?.name || '') && ordersBooking(asked) && !holdsNow([asked]).length;
-    if (kind !== undefined && !orderedNow && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(this.allWords(caller), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
+    if (kind !== undefined && !orderedNow && (sends || (isUiTool(call.tool) && (SENDS_WORD.test(prepared.asks?.name ?? '') || GIVES_WORD.test(prepared.asks?.name ?? '')))) && !(onlyFills(call) && prepared.risk !== 'send') && heldBack(forThisJob(this.allWords(caller)), { what: goingOf(prepared.asks?.name ?? ''), words: `${prepared.text} ${prepared.on?.name ?? ''} ${(prepared.facts?.context ?? []).join(' ')} ${(prepared.shows ?? []).join(' ')}`, receivers: receiversIn([...(prepared.facts?.context ?? []), ...(prepared.shows ?? []), prepared.on?.name ?? '']) })) throw new Error(ONLY_PREPARE);
     // It may have been done already, just before FriedLiver crashed: the person decides on its card; on Full auto, where only
     // a payment has one, it is not done this once and the agent looks first.
     const before = cannotUndo(prepared.risk, prepared.text) ? this.host.journal?.mayHave(prepared.target) : undefined;
@@ -1426,7 +1429,7 @@ export class BridgeRequests {
     const ended = (e: { ok: boolean; result?: string; error?: string }) => journaled?.(endedStep({ at: 0, chatId: meterKey, call, summary: now.summary, ...e })?.ended);
     try {
       markTool(call, 'execute');
-      text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree, verifiedReads.get(call), more) : now.run(signal, { redirected: () => redirected() || (!!this.host.holding?.() && (cut = true)), more, ...approved })));
+      text = await this.acts(meterKey, () => (covered ? now.thenRead!.run(signal, screenFree, verifiedReads.get(call), more) : now.run(signal, { redirected: () => redirected() || (!!this.host.holding?.() && (cut = true)), held: () => cut && !redirected(), more, ...approved })));
     } catch (err) {
       // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) {
@@ -1461,7 +1464,16 @@ export class BridgeRequests {
       const end = text.indexOf('\n\n');
       const words = this.redirect(caller!.id);
       text = end < 0 ? text + words : `${text.slice(0, end)}${words}\n\n(So far FriedLiver and the person. From here on it is what the app shows.)${text.slice(end)}`;
-    } else if (call.tool === 'system_ui_plan' && (cut || !!this.host.holding?.())) text += (this.host.holding?.() ? (this.host.askedToWait?.() ?? true) : holds !== this.host.holds?.()) ? HELD_PLAN : HEARD_PLAN;
+    } else if (call.tool === 'system_ui_plan' && (cut || !!this.host.holding?.())) {
+      // Waited for here, inside the step: an agent told to wait ended its turn instead, and "go on" found nobody at work (the
+      // 100 jobs, 2027-01-02). Over after a long time, or by a stop, it is said as what it is.
+      const over = await (this.host.held?.(signal, id) ?? Promise.resolve()).then(() => 'on', (err: unknown) => {
+        if (signal.aborted) throw err;
+        return /^Stopped/.test(err instanceof Error ? err.message : '') ? 'stopped' : 'on';
+      });
+      const asked = holds !== this.host.holds?.();
+      text += over === 'stopped' ? '\n\nThe person stopped the work: do not do the rest.' : this.host.holding?.() ? HELD_PLAN : asked ? GO_PLAN : HEARD_PLAN;
+    }
     sys.done(now.summary);
     if (isUiTool(call.tool)) {
       this.meter.step(meterKey, Date.now());

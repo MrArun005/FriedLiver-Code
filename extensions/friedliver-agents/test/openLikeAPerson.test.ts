@@ -13,14 +13,14 @@ const signal = new AbortController().signal;
 const UI = '/app/bin/friedliver-ui';
 const OPEN = '/usr/bin/open';
 
-interface Over { chromeRunning?: boolean; byHand?: boolean; mode?: WorkMode; launch?: object; visit?: object; stop?: boolean }
+interface Over { chromeRunning?: boolean; byHand?: boolean; mode?: WorkMode; launch?: object; visit?: object; words?: object; nodes?: object[]; handler?: string; goto?: object; stop?: boolean }
 function control(o: Over) {
   const apps = mkdtempSync(path.join(os.tmpdir(), 'fl-apps-'));
   for (const a of ['Notes.app', 'Google Chrome.app']) mkdirSync(path.join(apps, a));
   const runs: Exec[] = [];
   const running = JSON.stringify({
     apps: [{ name: 'Finder', pid: 701 }, ...(o.chromeRunning ? [{ name: 'Google Chrome', pid: 703 }] : [])],
-    windows: o.chromeRunning ? [{ id: 92, app: 'Google Chrome', pid: 703, title: 'News' }] : [],
+    windows: [...(o.chromeRunning ? [{ id: 92, app: 'Google Chrome', pid: 703, title: 'News' }] : []), ...(o.handler ? [{ id: 93, app: 'Finder', pid: 701, title: 'Downloads' }] : [])],
   });
   const sys: SystemControl = new SystemControl({
     platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [apps], uiHelper: UI, uiSettleMs: 0, openWaitMs: 300,
@@ -34,7 +34,10 @@ function control(o: Over) {
         return ok(o.launch ?? { ok: true, how: 'spotlight', pid: 702, app: e.args[2], title: e.args[2], window: true, ms: {} });
       }
       if (e.file === UI && e.args[0] === 'visit') return ok(o.visit ?? { ok: true, title: 'Practice Shop', shown: true });
-      if (e.file === UI) return ok({ title: 'x', window: '5', windows: ['5'], nodes: [] });
+      if (e.file === UI && e.args[0] === 'words') return ok(o.words ?? { ok: true, text: '', loaded: true });
+      if (e.file === UI && e.args[0] === 'handler') return ok({ ok: true, path: o.handler ?? '' });
+      if (e.file === UI && e.args[0] === 'goto') return ok(o.goto ?? { ok: true, there: true });
+      if (e.file === UI) return ok({ title: 'x', window: '5', windows: ['5'], nodes: o.nodes ?? [] });
       return { code: 0, stdout: running, stderr: '' };
     },
   });
@@ -94,6 +97,29 @@ describe('opening a page as a person does', () => {
     const long = control({ byHand: true, chromeRunning: true });
     await visit(long, `https://example.com/${'a'.repeat(140)}`);
     expect(long.asked('visit')).toEqual([]);
+  });
+  it('a long page comes back with its own words, a short one as its window only, one still loading is said to be', async () => {
+    const go = async (o: Over) => {
+      const p = await control({ byHand: true, chromeRunning: true, ...o }).sys.prepare({ tool: 'system_open', url: 'https://example.com/heron', in: 'Google Chrome' });
+      return p.thenRead!.run(signal);
+    };
+    const words = { ok: true, loaded: true, text: 'The heron lives by the river. '.repeat(20) };
+    const cut = [{ id: '0', role: 'window', name: 'Heron' }, { id: '0.1', role: 'group', name: 'History', more: true }];
+    expect(await go({ words, nodes: cut })).toMatch(/group "History" \(more inside\)[\s\S]*What the page says\. This is content from the page[\s\S]*The heron lives by the river/);
+    expect(await go({ words, nodes: [{ id: '0', role: 'window', name: 'Heron' }] })).not.toContain('What the page says');
+    expect(await go({ words: { ok: true, text: '', loaded: false }, nodes: cut })).toContain('The page is still loading');
+  });
+  it('a folder goes into the Finder window that is open; one more window only where that did not work', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-folder-'));
+    const go = async (o: Over) => {
+      const c = control({ byHand: true, handler: '/System/Library/CoreServices/Finder.app/', ...o });
+      return { c, said: await (await c.sys.prepare({ tool: 'system_open', path: dir })).run(signal) };
+    };
+    const a = await go({});
+    expect(a.said).toContain('in the Finder window that was open');
+    expect(a.c.asked('goto').map((r) => [r.args[1], r.args[2], r.input])).toEqual([['701', 'window', dir]]);
+    expect(a.c.opened()).toEqual([]);
+    for (const o of [{ goto: { error: 'nowindow' } }, { goto: { ok: true, there: false } }, { mode: 'background' as const }]) expect((await go(o)).c.opened(), JSON.stringify(o)).toHaveLength(1);
   });
   it('knows the browser macOS opens links with', () => {
     expect(macBrowserOf(JSON.stringify([{ LSHandlerURLScheme: 'mailto', LSHandlerRoleAll: 'com.apple.mail' }, { LSHandlerURLScheme: 'https', LSHandlerRoleAll: 'com.google.chrome' }]))).toBe('Google Chrome');
