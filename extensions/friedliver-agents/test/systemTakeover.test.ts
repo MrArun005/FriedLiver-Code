@@ -451,9 +451,11 @@ describe('pause with auto-resume: the run goes on by itself once the person is q
     // Into "Resuming…", then their hand again: back to waiting, and it still has not resumed.
     await wait(QUIET + 150);
     expect(p.states.at(-1)).toBe('resuming');
+    const so = p.states.length;
     c.input('input');
     await wait(120);
-    expect(p.states.at(-1)).toBe('waiting');
+    // What came next, not what is there by now: a slow machine may be at "Resuming…" once more.
+    expect(p.states[so]).toBe('waiting');
     expect(resumed).toBe(false);
     expect(c.sys.paused()).toMatch(/took over/);
     await waiting;
