@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     const state = maya.core.snapshot;
     const chat = maya.run.voiceChat ? maya.core.chat(maya.run.voiceChat) : undefined;
     const cards: Card[] = state.chats.flatMap((c) => cardsOf(state, c));
-    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, next: maya.run.waiting, ...(byHerself && !chat?.busy ? { ...byHerself, steps: [] } : { asked: maya.run.request, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }) }), request);
+    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || maya.run.atOnce || cards.length > 0, cards, next: maya.run.waiting, ...(maya.run.atOnce ? { asked: request, steps: [], answer: '' } : byHerself && !chat?.busy ? { ...byHerself, steps: [] } : { asked: maya.run.request, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }) }), request);
     if (view === shown) return;
     shown = view;
     process.stdout.write(`${view}\n`);

@@ -82,8 +82,8 @@ private final class Feed: @unchecked Sendable {
     }
 }
 
-private func recognise(_ r: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest, _ told: @escaping @Sendable (String?, Bool) -> Void) -> SFSpeechRecognitionTask {
-    r.recognitionTask(with: request) { result, error in told(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true) }
+private func recognise(_ r: SFSpeechRecognizer, _ request: SFSpeechAudioBufferRecognitionRequest, _ told: @escaping @Sendable (String?, Bool, Bool) -> Void) -> SFSpeechRecognitionTask {
+    r.recognitionTask(with: request) { result, error in told(result?.bestTranscription.formattedString, error != nil || result?.isFinal == true, result?.speechRecognitionMetadata != nil) }
 }
 
 /// Talking with her, both ways at once: she listens while she works and while she speaks, and is silent when you speak.
@@ -324,6 +324,9 @@ final class Talk: NSObject, ObservableObject {
         turn += 1
         let now = turn
         words = ""
+        before = ""
+        part = ""
+        partClosed = false
         pause?.cancel()
         task?.cancel()
         if !still {
@@ -336,12 +339,23 @@ final class Talk: NSObject, ObservableObject {
         request.taskHint = .dictation
         request.contextualStrings = ["Maya"]
         feed.give(to: request)
-        task = recognise(r, request) { text, over in Task { @MainActor [weak self] in self?.hears(text, over, now) } }
+        task = recognise(r, request) { text, over, closed in Task { @MainActor [weak self] in self?.hears(text, over, closed, now) } }
     }
 
-    private func hears(_ text: String?, _ over: Bool, _ of: Int) {
+    /// After a pause the recogniser begins anew and tells only what came after it: what came before is kept here.
+    private var before = ""
+    /// What it told last, and whether it was done with that.
+    private var part = ""
+    private var partClosed = false
+
+    private func hears(_ text: String?, _ over: Bool, _ closed: Bool, _ of: Int) {
         guard on, of == turn else { return }
-        if let text, !text.isEmpty, text != words {
+        defer { if closed { partClosed = true } }
+        if let text, !text.isEmpty, text != part {
+            if Self.anew(text, after: part, closed: partClosed) { before = before.isEmpty ? part : "\(before) \(part)" }
+            part = text
+            partClosed = false
+            let text = before.isEmpty ? text : "\(before) \(text)"
             // Only words of her own, while she speaks or just after: her voice, not the person's.
             if !visited, Date() < hersUntil, Self.bare(text).isSubset(of: hers) { return again(over) }
             if speaking { hush() }
@@ -383,6 +397,13 @@ final class Talk: NSObject, ObservableObject {
     }
 
     private static let stops: [Set<String>] = [["stop"], ["stop", "it"], ["stop", "now"]]
+
+    /// Whether `text` begins after `old` instead of being more of it: another first word, and it was done with that or is far shorter.
+    static func anew(_ text: String, after old: String, closed: Bool) -> Bool {
+        let a = old.lowercased().split(separator: " "), b = text.lowercased().split(separator: " ")
+        guard let first = a.first, let now = b.first, first != now else { return false }
+        return closed || (a.count > 1 && b.count * 2 <= a.count)
+    }
 
     private static func bare(_ s: String) -> Set<String> {
         Set(s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty })

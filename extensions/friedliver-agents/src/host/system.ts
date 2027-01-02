@@ -3429,6 +3429,17 @@ const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
+/**
+ * Dark mode, by the call System Settings makes itself: macOS asks nothing for it. Through System Events it first asked the
+ * person whether Maya may control that, and the switch waited for the answer (her filmed demo, 2027-01-02).
+ */
+const DARK_MODE = `ObjC.import('AppKit');
+const now = () => { const s = $.NSUserDefaults.alloc.initWithSuiteName('.GlobalPreferences').stringForKey('AppleInterfaceStyle'); return !s.isNil() && ObjC.unwrap(s) === 'Dark'; };
+let set = false;
+try { ObjC.bindFunction('SLSSetAppearanceThemeLegacy', ['void', ['bool']]); $.SLSSetAppearanceThemeLegacy(d.on); for (let i = 0; i < 20 && now() !== d.on; i++) delay(0.05); set = now() === d.on; } catch (e) {}
+if (!set) { const look = Application('System Events').appearancePreferences; look.darkMode = d.on; set = look.darkMode() === d.on; }
+JSON.stringify({ on: set ? d.on : !d.on })`;
+
 export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window', 'system_files', 'system_setting', 'system_table', 'system_document']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
@@ -5944,7 +5955,7 @@ export class SystemControl {
             await this.checked({ file: '/usr/bin/gsettings', args: ['set', 'org.gnome.desktop.interface', 'color-scheme', call.on ? 'prefer-dark' : 'default'] }, signal);
             on = (await this.checked({ file: '/usr/bin/gsettings', args: ['get', 'org.gnome.desktop.interface', 'color-scheme'] }, signal)).stdout.includes('dark');
           } else {
-            const exec = p === 'mac' ? jxa(`const look = Application('System Events').appearancePreferences; look.darkMode = d.on; JSON.stringify({ on: look.darkMode() })`, { on: call.on }) : this.hostable('setting', { name: call.name, on: call.on }, 20_000);
+            const exec = p === 'mac' ? jxa(DARK_MODE, { on: call.on }) : this.hostable('setting', { name: call.name, on: call.on }, 20_000);
             on = (JSON.parse((await this.checked(exec, signal)).stdout.trim()) as { on: boolean }).on;
           }
           if (on !== call.on) throw new Error(`The computer did not take it: it still reports ${call.name === 'dark_mode' ? (on ? 'dark mode' : 'the light look') : `file extensions ${on ? 'shown' : 'hidden'}`}.`);

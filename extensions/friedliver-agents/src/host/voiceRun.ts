@@ -320,6 +320,10 @@ export class VoiceRun {
   get request(): string {
     return this.atWork;
   }
+  /** Whether she does something by herself now, with no agent at work. */
+  get atOnce(): boolean {
+    return !!this.instantStop;
+  }
   /** Taken off the list by hand. */
   drop(ids: readonly string[]): void {
     this.later = this.later.filter((l) => !ids.includes(l.id));
