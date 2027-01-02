@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Copy, paste and undo reach a text field only through a menu that has them.
         NSApp.mainMenu = editMenu()
 
+        if CommandLine.arguments.contains("--voice") { return mic.check() }
         if let state = demo { return picture(state) }
         if !UserDefaults.standard.bool(forKey: welcomedKey) { maya.page = .welcome }
         maya.start()

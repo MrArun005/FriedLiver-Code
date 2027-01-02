@@ -6,5 +6,7 @@ import PackageDescription
 let package = Package(
     name: "Maya",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "Maya")]
+    // Her voice (MayaSpeaker, OnnxMaya, MayaInstaller: links into companion-app) needs its pronouncer.
+    dependencies: [.package(path: "../companion-app")],
+    targets: [.executableTarget(name: "Maya", dependencies: [.product(name: "CompanionCore", package: "companion-app")])]
 )

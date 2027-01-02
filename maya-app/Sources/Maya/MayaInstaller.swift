@@ -1,0 +1,1 @@
+../../../companion-app/Sources/Companion/MayaInstaller.swift

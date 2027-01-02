@@ -18,7 +18,7 @@ final class MayaInstaller: NSObject, URLSessionDownloadDelegate {
         return false
     }
 
-    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    var dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FriedLiver Companion/maya", isDirectory: true)
     var library: URL { dir.appendingPathComponent(MayaRuntime.libraryName) }
     var license: URL { dir.appendingPathComponent("onnxruntime-LICENSE.txt") }

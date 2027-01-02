@@ -14,6 +14,10 @@ for page in idle-dark working-dark pill-dark done-dark pay-dark question-dark se
   kill "$p"; wait "$p" 2>/dev/null || true
 done
 
+# Her own voice, fetched and loaded; the second time it is there already.
+"$app/Contents/MacOS/Maya" --voice
+"$app/Contents/MacOS/Maya" --voice
+
 open "$app"
 for _ in $(seq 20); do pgrep -f "Resources/engine/dist/maya.js" >/dev/null && break; sleep 0.5; done
 sleep 2

@@ -50,7 +50,7 @@ struct TalkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             bar
-            if !(shown + maya.note).isEmpty || !maya.next.isEmpty || !maya.cards.isEmpty || !trouble.isEmpty || maya.busy {
+            if !(shown + maya.note).isEmpty || !maya.next.isEmpty || !maya.cards.isEmpty || !(trouble + mic.note).isEmpty || maya.busy {
                 Divider().overlay(Tone.line)
                 VStack(alignment: .leading, spacing: 16) {
                     if !maya.request.isEmpty {
@@ -61,6 +61,7 @@ struct TalkView: View {
                     if !maya.answer.isEmpty { Answer(text: maya.answer) }
                     if !maya.note.isEmpty { Text(maya.note).say(Size.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
                     if !maya.next.isEmpty { NextList(jobs: maya.next) { maya.drop($0) } }
+                    if !mic.note.isEmpty { Text(mic.note).say(Size.small, .regular, Tone.muted) }
                     if !trouble.isEmpty {
                         Label(trouble, systemImage: "exclamationmark.circle").say(Size.body, .regular, Tone.bad).fixedSize(horizontal: false, vertical: true)
                     }

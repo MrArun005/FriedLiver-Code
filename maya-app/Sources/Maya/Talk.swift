@@ -48,6 +48,8 @@ final class Talk: NSObject, ObservableObject {
     @Published var level: Double = 0
     @Published var words = ""
     @Published var trouble = ""
+    /// How far her voice is, while it is fetched.
+    @Published var note = ""
     /// A whole request, said.
     var said: (String) -> Void = { _ in }
     /// Words begin: what can be made ready, is.
@@ -55,7 +57,12 @@ final class Talk: NSObject, ObservableObject {
 
     private let engine = AVAudioEngine()
     private let feed = Feed()
+    /// Her own voice, and the Mac's until hers is ready.
+    private let speaker = MayaSpeaker()
     private let voice = AVSpeechSynthesizer()
+    /// What she still has to say, one after the other.
+    private var lines: [String] = []
+    private var speaking = false
     private var recogniser: SFSpeechRecognizer?
     private var task: SFSpeechRecognitionTask?
     private var pause: Task<Void, Never>?
@@ -74,7 +81,7 @@ final class Talk: NSObject, ObservableObject {
         starting = true
         trouble = ""
         Task {
-            if let no = await Self.allowed() { trouble = no } else { start() }
+            if let no = await Self.allowed() { trouble = no } else { start(); if on { own() } }
             starting = false
         }
     }
@@ -98,15 +105,75 @@ final class Talk: NSObject, ObservableObject {
         guard on else { return }
         let line = Self.spoken(text)
         guard !line.isEmpty else { return }
-        let u = AVSpeechUtterance(string: line)
-        u.voice = Self.best
+        lines.append(line)
+        if !speaking { speak() }
+    }
+
+    private func speak() {
+        guard !lines.isEmpty else { return }
+        let line = lines.removeFirst()
+        speaking = true
         hers.formUnion(Self.bare(line))
         hersUntil = .distantFuture
-        voice.delegate = self
-        voice.speak(u)
+        let mac = { [weak self] in
+            guard let self else { return }
+            let u = AVSpeechUtterance(string: line)
+            u.voice = Self.best
+            self.voice.delegate = self
+            self.voice.speak(u)
+        }
+        // Both are called on the main thread.
+        let own = speaker.speak(line, onFinish: { [weak self] in MainActor.assumeIsolated { self?.spoke() } }, onFailed: { MainActor.assumeIsolated { mac() } })
+        if !own { mac() }
+    }
+
+    /// A line is over: the next, or the mic's words are the person's again.
+    private func spoke() {
+        guard speaking else { return }
+        speaking = false
+        if !lines.isEmpty { return speak() }
+        hersUntil = Date().addingTimeInterval(0.6)
+        // What was heard of her so far is not the start of what the person says next.
+        if words.isEmpty { next() }
+        Task {
+            try? await Task.sleep(for: .seconds(0.7))
+            if Date() > self.hersUntil { self.hers = [] }
+        }
+    }
+
+    /// Her voice made ready: fetched once (209 MB), or used from the Companion where that has it.
+    private func own(_ done: @escaping (String?) -> Void = { _ in }) {
+        guard !speaker.ready else { return done(nil) }
+        let files = MayaInstaller.shared
+        if !FileManager.default.fileExists(atPath: files.library.path) {
+            files.dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Maya/voice", isDirectory: true)
+        }
+        files.prepare(speaker, download: true, progress: { [weak self] p in
+            MainActor.assumeIsolated { self?.note = "Fetching my voice: \(p)%" }
+        }, done: { [weak self] why in
+            MainActor.assumeIsolated {
+                self?.note = why.map { "I speak with the Mac’s voice for now: \($0)." } ?? ""
+                done(why)
+            }
+        })
+    }
+
+    /// For the checks (scripts/check.sh): her voice fetched, loaded and heard to make sound, with how long it took.
+    func check() {
+        let from = Date()
+        own { [speaker] why in
+            let ready = Date()
+            var said = why
+            if why == nil { do { try speaker.warmUp() } catch { said = error.localizedDescription } }
+            print("voice: \(said ?? "ok"), ready in \(Int(ready.timeIntervalSince(from) * 1000)) ms, a word in \(Int(Date().timeIntervalSince(ready) * 1000)) ms")
+            exit(said == nil ? 0 : 1)
+        }
     }
 
     private func hush() {
+        lines = []
+        speaking = false
+        speaker.stop()
         voice.stopSpeaking(at: .immediate)
         hersUntil = Date().addingTimeInterval(0.6)
     }
@@ -165,7 +232,7 @@ final class Talk: NSObject, ObservableObject {
         if let text, !text.isEmpty, text != words {
             // Only words of her own, while she speaks or just after: her voice, not the person's.
             if Date() < hersUntil, Self.bare(text).isSubset(of: hers) { return again(over) }
-            if voice.isSpeaking { hush() }
+            if speaking { hush() }
             if words.isEmpty { begun() }
             words = text
             // "Stop" waits for no quiet.
@@ -221,13 +288,6 @@ final class Talk: NSObject, ObservableObject {
 
 extension Talk: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        Task { @MainActor in
-            guard !self.voice.isSpeaking else { return }
-            self.hersUntil = Date().addingTimeInterval(0.6)
-            // What was heard of her so far is not the start of what the person says next.
-            if self.words.isEmpty { self.next() }
-            try? await Task.sleep(for: .seconds(0.7))
-            if Date() > self.hersUntil { self.hers = [] }
-        }
+        Task { @MainActor in self.spoke() }
     }
 }

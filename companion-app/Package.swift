@@ -7,6 +7,8 @@ import PackageDescription
 let package = Package(
     name: "Companion",
     platforms: [.macOS(.v13)],
+    // Maya as her own app (maya-app) speaks with the same voice.
+    products: [.library(name: "CompanionCore", targets: ["CompanionCore"])],
     targets: [
         // The small recognizer for "stop" and "wait": what is called of its library (Sources/CSherpa).
         .target(name: "CSherpa"),
