@@ -55,6 +55,14 @@ async function main() {
     assert.equal(typeof on, 'boolean', 'her button is gone');
     return on;
   };
+  /** As a person does: the pointer goes there, she shows that it is on her, and only then it is pressed. */
+  const pressMic = async () => {
+    const at = await maya.spot(ORB, { css: '#mic' });
+    await hands.move(...at);
+    await maya.until('she sees the pointer on her', () => maya.page(ORB, () => !document.getElementById('x').hidden));
+    await wait(200);
+    await hands.click(...at);
+  };
   const quit = async () => {
     const was = maya;
     await was.main((e) => void setTimeout(() => e.app.quit(), 100)).catch(() => {});
@@ -67,7 +75,7 @@ async function main() {
     await maya.until('her button', async () => (await maya.window(ORB))?.shown);
     await maya.until('the microphone is off at first', async () => !(await mic()));
     await wait(1500);
-    await maya.click(ORB, { css: '#mic' });
+    await pressMic();
     await maya.until('the microphone is open', mic);
     await maya.until('the words are under her button as they are heard', async () => /weather|Bengaluru|Bangalore/i.test(await text()), 30_000);
     shot('words');
@@ -76,10 +84,10 @@ async function main() {
     await maya.until('she listens again when she has said it', async () => /Listening/.test(await text()), 40_000);
     assert.ok(log().includes('"begins to speak"'), 'the log has when her voice began');
     await maya.until('the row of it', () => /,"?[^\n]*weather[^\n]*,voice,done,/i.test(rows()));
-    await maya.click(ORB, { css: '#mic' });
+    await pressMic();
     await maya.until('the microphone is off', async () => !(await mic()));
     ok('a click on the microphone, words said, an answer spoken; the log has it as voice');
-    await maya.click(ORB, { css: '#mic' });
+    await pressMic();
     await maya.until('the microphone is open again', mic);
     assert.ok(await quit(), 'she did not quit while the microphone was on');
     ok('she quits while she listens');
