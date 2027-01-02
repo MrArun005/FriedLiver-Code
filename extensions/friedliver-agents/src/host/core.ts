@@ -1367,11 +1367,6 @@ export class AgentCore {
     return chat ? endReply(chat) : '';
   }
 
-  wrongOf(chatId: string): string | undefined {
-    const items = this.chat(chatId)?.items ?? [];
-    return items.slice(items.findLastIndex((i) => i.kind === 'user') + 1).flatMap((i) => (i.kind === 'notice' && i.tone === 'error' ? [i.text] : [])).at(-1);
-  }
-
   /** The models `agent` reported (its cached options and every chat's session), as /discuss resolves them. */
   modelsOf(agent: AgentKey): OptionChoice[] {
     return modelCatalog(this.agentDefaults(), this.state.chats)[agent] ?? [];

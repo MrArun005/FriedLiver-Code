@@ -165,10 +165,9 @@ it.skipIf(process.platform === 'win32')('never says Done where its agent could n
   await m.until((l) => l.type === 'ready');
   m.tell({ type: 'settings', set: { asks: 'money' } });
   m.tell({ type: 'ask', text: 'set my chair to dark blue' });
-  const said = (await m.until((l) => l.type === 'said' && l.message?.type === 'said')).message!.text!;
-  expect(said).toMatch(/^I couldn't do that\. Claude isn't installed/);
-  await m.until((l) => l.type === 'said' && l.message?.type === 'done');
-  expect(readFileSync(path.join(m.data, 'logs', 'requests.csv'), 'utf8')).toContain('set my chair to dark blue,,not done,');
+  await m.until((l) => l.type === 'said' && l.message?.type === 'error');
+  expect(m.lines.filter((l) => l.type === 'said' && /done/i.test(JSON.stringify(l)))).toEqual([]);
+  expect(readFileSync(path.join(m.data, 'logs', 'requests.csv'), 'utf8')).toContain('set my chair to dark blue,,error,');
 }, 30_000);
 
 it('the small brain of Windows and Linux does a quick request at once, and what it makes up does nothing', async () => {
