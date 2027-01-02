@@ -20,7 +20,7 @@ on:
         required: false
         default: 'windows,linux,mac'
       sealed_to:
-        description: 'A private build for one person: an RSA public key (PEM, base64 in one line). One platform: mac or windows. The editor and Maya are checked on the runner and uploaded encrypted to that key, nothing in the clear'
+        description: 'A private build for one person: an RSA public key (PEM, base64 in one line). One platform: mac, windows or linux. The editor and Maya are checked on the runner and uploaded encrypted to that key, nothing in the clear'
         required: false
         default: ''
       perf_bench:
@@ -296,6 +296,24 @@ jobs:
           npm run dist:win
           node scripts/check-package.js dist
           scripts/install-check.sh dist
+      # Maya as an app of her own on Windows and Linux (maya-cross), as maya-cross.yml builds it: installed, used by a mouse
+      # and a keyboard, and only then sealed.
+      - name: A desktop for Maya's own app, for a private build (Linux)
+        if: inputs.sealed_to && runner.os == 'Linux'
+        run: maya-cross/scripts/apt.sh
+      - name: Maya's own app, for a private build (Windows, Linux)
+        if: inputs.sealed_to && runner.os != 'macOS'
+        shell: bash
+        working-directory: maya-cross
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          (cd ../extensions/friedliver-agents && npm ci --ignore-scripts)
+          npm ci
+          npm test
+          node scripts/engine.js
+          scripts/package.sh
+          scripts/install-check.sh dist "$RUNNER_TEMP/pictures"
       - name: The setup installs and the app answers, for a private build (Windows)
         if: inputs.sealed_to && runner.os == 'Windows'
         shell: pwsh
@@ -336,8 +354,9 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/mnt"
           cp "${dmgs[0]}" companion-app/dist/Companion-macos.zip maya-app/dist/Maya-macos.zip bundle/
           ;;
-          Windows) cp installers/FriedLiverUserSetup-*.exe companion-cross/dist/*.exe bundle/ ;;
-          *) echo "::error::a private build is made for the Mac or Windows"; exit 1 ;;
+          Windows) cp installers/FriedLiverUserSetup-*.exe companion-cross/dist/*.exe maya-cross/dist/Maya-Setup-*.exe bundle/ ;;
+          Linux) cp installers/*.deb maya-cross/dist/Maya-*.deb maya-cross/dist/Maya-*.AppImage bundle/ ;;
+          *) echo "::error::a private build is made for the Mac, Windows or Linux"; exit 1 ;;
           esac
           bash scripts/seal.sh bundle sealed
           rm -rf bundle installers

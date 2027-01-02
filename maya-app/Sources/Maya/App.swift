@@ -226,7 +226,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         maya.held = ""
-        let front = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0.localizedName }
+        // A question of macOS's own (may she use System Events?) is no app the person works in: the one with the menu bar is.
+        let w = NSWorkspace.shared
+        let front = [w.frontmostApplication, w.menuBarOwningApplication].compactMap { $0 }.first { $0 != .current && $0.activationPolicy == .regular }?.localizedName
         maya.ask(text, front: front, how: how)
     }
 

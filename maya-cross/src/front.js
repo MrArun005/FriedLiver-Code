@@ -15,6 +15,7 @@ function windows() {
     win = {
       front: user.func('void *__stdcall GetForegroundWindow()'),
       bring: user.func('bool __stdcall SetForegroundWindow(void *w)'),
+      key: user.func('int16_t __stdcall GetAsyncKeyState(int key)'),
       pid: user.func('uint32_t __stdcall GetWindowThreadProcessId(void *w, _Out_ uint32_t *pid)'),
       open: kernel.func('void *__stdcall OpenProcess(uint32_t access, bool inherit, uint32_t pid)'),
       image: kernel.func('bool __stdcall QueryFullProcessImageNameW(void *p, uint32_t flags, _Out_ uint16_t *name, _Inout_ uint32_t *size)'),
@@ -60,4 +61,10 @@ async function front() {
 /** The keyboard back to the app it was taken from. */
 function back(was) { if (was?.window) try { windows()?.bring(was.window); } catch { /* it is gone */ } }
 
-module.exports = { front, back };
+/** Windows: whether a mouse button is down now; undefined where that is not known. */
+function pressed() {
+  const u = process.platform === 'win32' ? windows() : null;
+  return u ? !!((u.key(1) | u.key(2)) & 0x8000) : undefined;
+}
+
+module.exports = { front, back, pressed };

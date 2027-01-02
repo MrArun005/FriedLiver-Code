@@ -10,38 +10,13 @@ const path = require('node:path');
 const { launch, hands, wait, LINUX } = require('./real');
 const screen = require('./screen');
 const shop = require('./shop');
+const { pretend } = require('./pretend');
 
 const shots = path.resolve(process.argv[2] || 'shots');
 const built = process.argv[3] && path.resolve(process.argv[3]);
 const here = path.join(__dirname, '..');
-const ext = path.join(here, '..', 'extensions', 'friedliver-agents');
 const ORB = 'orb.html', WIN = 'window.html', BOX = LINUX ? 'type:orb.html' : ORB;
 
-/** Claude's place on the PATH: the repository's pretend agent, as its tests use it. */
-function pretend(dir) {
-  const { buildSync } = require(path.join(ext, 'node_modules', 'esbuild'));
-  buildSync({ entryPoints: [path.join(here, '..', 'agent-core', 'demo', 'fakeAgent.mjs')], outfile: path.join(dir, 'agent.js'), bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent', nodePaths: [path.join(ext, 'node_modules')] });
-  // It says back the person's own words only, not the notes that come with them; and "pay" presses the
-  // shop's button (test/shop.js) with her own tools, as a real agent would.
-  let agent = fs.readFileSync(path.join(dir, 'agent.js'), 'utf8');
-  const put = (was, now) => { assert.equal(agent.split(was).length, 2, was); agent = agent.replace(was, () => now); };
-  put('${text}${imageCount', '${command}${imageCount');
-  put('if (command === "chats") {', `if (command === "pay") {
-      try {
-        const apps = await useTool(sessionId, "system_apps", {});
-        const seen = await useTool(sessionId, "system_ui_read", { app: "mayashop" });
-        const id = (/(#[^ ]+) button "Place order"/i.exec(seen) || [])[1];
-        if (!id) throw new Error("no button in: " + seen + apps);
-        await useTool(sessionId, "system_ui_act", { app: "mayashop", id, action: "press", effect: "pay" });
-        await say(client, sessionId, "It is ordered.");
-      } catch (err) { if (err.message === "cancelled") return { stopReason: "cancelled" }; await say(client, sessionId, "Nothing ordered: " + err.message); }
-    } else if (command === "chats") {`);
-  fs.writeFileSync(path.join(dir, 'agent.js'), agent);
-  for (const name of ['claude-agent-acp', 'claude']) {
-    if (LINUX) fs.writeFileSync(path.join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, 'agent.js')}" "$@"\n`, { mode: 0o755 });
-    else fs.writeFileSync(path.join(dir, `${name}.cmd`), `@echo off\r\n"${process.execPath}" "${path.join(dir, 'agent.js')}" %*\r\n`);
-  }
-}
 /** A model online, with a key. */
 function model() {
   const server = http.createServer((req, res) => {
@@ -80,10 +55,18 @@ async function main() {
   const says = (text, ms) => maya.until(`"${text}" under her button`, async () => (await maya.text(ORB)).includes(text), ms);
   const has = (text, ms) => maya.until(`"${text}" in her window`, async () => (await maya.text(WIN)).includes(text), ms);
   const still = async (is, why) => { for (let i = 0; i < 8; i++) { assert.ok(await is(), why); await wait(100); } };
+  /** Her window is painted, not only there: the screen has its ground beside its words. */
+  const painted = (what) => maya.until(`${what} is painted`, async () => {
+    const [x, y] = await maya.spot(WIN, { css: '#card' });
+    const { top, ground } = await maya.page(WIN, () => { const r = document.getElementById('card').getBoundingClientRect(); return { top: r.height / 2 - 5, ground: getComputedStyle(document.getElementById('card')).backgroundColor }; });
+    const scale = LINUX ? 1 : await maya.main((e) => e.screen.getPrimaryDisplay().scaleFactor);
+    return ground.match(/\d+/g).slice(0, 3).join() === screen.colour(x, Math.round(y - top * scale)).join();
+  });
   try {
     // ---- the first start
     await maya.until('the welcome', async () => await shown() && (await maya.text(WIN)).includes('Hi, I’m Maya'));
     await maya.until('Start can be pressed', () => maya.page(WIN, () => document.querySelector('[data-key=start]')?.disabled === false), 30_000);
+    await painted('the welcome');
     await wait(500);
     shot('welcome');
     const shortcut = /Call me any time with (.+)/.exec(await maya.text(WIN))?.[1].trim();
@@ -146,6 +129,7 @@ async function main() {
     await maya.until('the card under the button', shown);
     await has('Which store');
     await wait(300);
+    await painted('the card');
     shot('question-card');
     const orb = await maya.window(ORB), card = await maya.window(WIN);
     assert.ok(card.y >= orb.y + 70 && card.y < orb.y + 110 && Math.abs(card.x + card.width / 2 - orb.x - orb.width / 2) <= 1, 'the card is under the button');
@@ -350,7 +334,8 @@ async function main() {
     assert.equal(await again('--type'), 0);
     await box(true);
     await hands.press('Escape');
-    assert.equal(engines().length, 1);
+    // (A helper being started looks like its engine for an instant; a second engine would stay.)
+    await maya.until('only one engine', () => engines().length === 1, 3000);
     ok('started again she is opened, and with --type asks; there is only one of her');
 
     await choose('Quit Maya');

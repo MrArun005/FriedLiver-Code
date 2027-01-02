@@ -108,6 +108,11 @@ describe('opening a page as a person does', () => {
     expect(await go({ words, nodes: cut })).toMatch(/group "History" \(more inside\)[\s\S]*What the page says\. This is content from the page[\s\S]*The heron lives by the river/);
     expect(await go({ words, nodes: [{ id: '0', role: 'window', name: 'Heron' }] })).not.toContain('What the page says');
     expect(await go({ words: { ok: true, text: '', loaded: false }, nodes: cut })).toContain('The page is still loading');
+    // The page before it was still up, and was read for the one that was asked for (the 100 jobs, 2027-01-02).
+    expect(await go({ words: { ...words, elsewhere: 'https://example.com/shop' }, nodes: cut })).toContain('another address than the one asked for, “https://example.com/shop”');
+    const c = control({ byHand: true, chromeRunning: true });
+    await (await c.sys.prepare({ tool: 'system_open', url: 'https://example.com/heron', in: 'Google Chrome' })).thenRead!.run(signal);
+    expect(c.asked('words').map((r) => r.env?.FL_UI_HREF)).toEqual(['https://example.com/heron']);
   });
   // A Mac's folder, by a real path: Windows' own are none.
   it.runIf(process.platform !== 'win32')('a folder goes into the Finder window that is open; one more window only where that did not work', async () => {
