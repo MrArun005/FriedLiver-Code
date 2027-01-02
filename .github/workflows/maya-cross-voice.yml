@@ -49,7 +49,8 @@ jobs:
           npm ci & own=$!
           wait "$ext"; wait "$own"
       # The same files and key as maya-cross.yml: whichever runs first builds them.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: built
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             maya-cross/vendor/whisper
@@ -61,6 +62,16 @@ jobs:
         run: |
           node scripts/shared.js
           scripts/native.sh
+      # Kept at once: what was compiled is as good when a later check fails.
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            maya-cross/vendor/whisper
+            maya-cross/vendor/ear
+            maya-cross/vendor/brain
+            maya-cross/vendor/vcrt
+          key: maya-native-${{ matrix.os }}-${{ hashFiles('maya-cross/scripts/native.sh', 'companion-cross/scripts/build-*.sh', 'companion-cross/scripts/copy-vc-runtime.js') }}
       - name: A desktop and a room with an echo (Linux)
         if: runner.os == 'Linux'
         run: |

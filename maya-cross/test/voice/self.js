@@ -29,10 +29,8 @@ const rows = () => { try { return fs.readFileSync(csv, 'utf8').trim().split(/\r?
   const film = spawnSync('ffmpeg', ['-version']).status === 0 && spawn('ffmpeg', ['-y', '-loglevel', 'error',
     ...(win ? ['-f', 'gdigrab', '-framerate', '12', '-i', 'desktop'] : ['-f', 'x11grab', '-framerate', '12', '-i', process.env.DISPLAY, ...(room ? ['-f', 'pulse', '-i', 'room.monitor'] : [])]),
     '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', path.join(out, 'demo-by-itself.mp4')], { stdio: ['pipe', 'inherit', 'inherit'] });
-  // An editor here has none of the drafts of a run before.
-  const fresh = win ? {} : { XDG_DATA_HOME: path.join(home, 'apps'), XDG_STATE_HOME: path.join(home, 'apps') };
   const maya = spawn(built ?? require('electron'), [...(built ? [] : [path.join(__dirname, '..', '..')]), ...(win ? [] : ['--no-sandbox']), '--data', home, '--demo', '--short',
-    ...(room ? ['--use-fake-ui-for-media-stream'] : ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--disable-audio-output'])], { env: { ...process.env, ...fresh, MAYA_LOG: '1', FRIEDLIVER_POINTER_CAPTURABLE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    ...(room ? ['--use-fake-ui-for-media-stream'] : ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--disable-audio-output'])], { env: { ...process.env, MAYA_LOG: '1', FRIEDLIVER_POINTER_CAPTURABLE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const s of [maya.stdout, maya.stderr]) s.on('data', (d) => (said += d));
   const wanted = [[/calculator/i], [win ? /notepad/i : /editor|mousepad/i], [/type hello\W+i am maya\W+and i(?:'ve)? heard every word/i], [/tile/i], [/youtube/i], [/scroll/i]].map(([re]) => re);
@@ -57,7 +55,8 @@ const rows = () => { try { return fs.readFileSync(csv, 'utf8').trim().split(/\r?
   const bad = wanted.filter((re) => !rows().some((r) => re.test(r))).map((re) => `never heard: ${re}`);
   // The first three need nothing that a computer may lack (a browser, a window that can be tiled).
   for (const re of wanted.slice(0, 4)) if (!rows().some((r) => re.test(r) && /,demo,done,/.test(r))) bad.push(`not done: ${re}`);
-  if (!/hello\W+i am maya\W+and i(?:'ve)? heard every word/i.test(text)) bad.push(`the words are not in the editor: ${JSON.stringify(text.slice(0, 80))}`);
+  // These words and no others: an editor that brings back the draft of an earlier run proves nothing.
+  if (!/^\W*hello\W+i am maya\W+and i(?:'ve)? heard every word\W*$/i.test(text)) bad.push(`the words are not in the editor: ${JSON.stringify(text.slice(0, 200))}`);
   for (const b of bad) console.log(`::error::${b}`);
   if (bad.length) console.log(said.slice(-3000)); else console.log('PASS: asked aloud, heard, done and answered, with nobody at the computer');
   process.exit(bad.length ? 1 : 0);
