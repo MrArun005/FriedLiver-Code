@@ -1,4 +1,4 @@
-// Asks a built engine one thing and prints what it says, with times: ask.mjs <engine folder> "<request>"
+// Asks a built engine one thing and prints what it says, with times: ask.mjs <engine folder> "<request>" [her folder]
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
@@ -6,9 +6,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { clearTimeout, setTimeout } from 'node:timers';
 
-const [engine, request] = process.argv.slice(2);
+const [engine, request, data] = process.argv.slice(2);
 const began = Date.now();
-const child = spawn(path.join(engine, 'node'), [path.join(engine, 'dist', 'maya.js'), '--root', engine, '--data', mkdtempSync(path.join(os.tmpdir(), 'maya-'))], { stdio: ['pipe', 'pipe', 'inherit'] });
+const child = spawn(path.join(engine, 'node'), [path.join(engine, 'dist', 'maya.js'), '--root', engine, '--data', data ?? mkdtempSync(path.join(os.tmpdir(), 'maya-'))], { stdio: ['pipe', 'pipe', 'inherit'] });
 const tell = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);
 const late = setTimeout(() => { console.error('Nothing after 40 s'); child.kill(); process.exit(1); }, 40_000);
 readline.createInterface({ input: child.stdout }).on('line', (line) => {

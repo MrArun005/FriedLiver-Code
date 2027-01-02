@@ -8,6 +8,8 @@ import Foundation
 /// the Windows Companion's (companion-cross/src/island.js view, island.html). Everything here needs no window, so it is
 /// tested without one.
 public enum Orb {
+    /// Maya's own sign, her five voice bars standing as an M: where each starts and ends, from the top, of 1.
+    public static let mark: [(top: CGFloat, bottom: CGFloat)] = [(0, 1), (0.09, 0.53), (0.34, 0.78), (0.09, 0.53), (0, 1)]
     /// The app a click on the chip opens: FriedLiver, or Maya's own (maya-app).
     public static var home = "FriedLiver"
     /// The panel: wide enough for the type box under the button, tall enough for the box and, under it, the chip (a task

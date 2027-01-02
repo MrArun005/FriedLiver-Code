@@ -268,7 +268,7 @@ final class Maya: ObservableObject {
         try? input?.write(contentsOf: d + Data([10]))
     }
 
-    func ask(_ words: String, front: String?) {
+    func ask(_ words: String, front: String?, how: String) {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, ready else { return }
         trouble = ""
@@ -278,10 +278,13 @@ final class Maya: ObservableObject {
             answer = ""
             steps = []
         }
-        var o: [String: Any] = ["type": "ask", "text": text]
+        var o: [String: Any] = ["type": "ask", "text": text, "how": how]
         if let front { o["front"] = front }
         tell(o)
     }
+
+    /// A moment for the log: the first word heard, she begins to speak.
+    func mark(_ what: String) { if ready { tell(["type": "mark", "what": what]) } }
 
     /// Her window opened: what can be made ready before the words, is.
     func near() { if ready { tell(["type": "near"]) } }

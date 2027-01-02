@@ -108,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.mic.say($0)
             self?.tell($0)
         }
-        mic.said = { [weak self] in self?.send($0) }
+        mic.said = { [weak self] in if let self { self.send($0, how: self.guest.on ? "demo" : "voice") } }
+        mic.mark = { [weak self] in self?.maya.mark($0) }
         mic.begun = { [weak self] in self?.maya.near() }
         mic.working = { [weak self] in self.map { $0.maya.busy || $0.guest.on } ?? false }
         guest.tell = { [weak self] in self?.tell($0) }
@@ -129,13 +130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "Maya")
+        item.button?.image = Self.sign
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Maya", action: #selector(show), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Start or Stop the Demo", action: #selector(demonstrate), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings", action: #selector(settings), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Show the Log", action: #selector(log), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Put Maya Back at the Top", action: #selector(toTop), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit Maya", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         item.menu = menu
@@ -154,6 +156,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return show()
         }
     }
+
+    /// Her sign for the menu bar, in whatever colour that wants.
+    private static let sign: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.setFill()
+            for (i, m) in Orb.mark.enumerated() {
+                NSBezierPath(roundedRect: NSRect(x: 1.5 + CGFloat(i) * 3.25, y: 3 + 12 * m.top, width: 2, height: 12 * (m.bottom - m.top)), xRadius: 1, yRadius: 1).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Maya"
+        return image
+    }()
 
     private func editMenu() -> NSMenu {
         let bar = NSMenu()
@@ -178,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ note: Notification) { maya.quit() }
 
-    private func send(_ words: String) {
+    private func send(_ words: String, how: String = "typed") {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // Without it nothing she starts can be finished: said before the first step, and the request kept.
@@ -193,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         maya.held = ""
         let front = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0.localizedName }
-        maya.ask(text, front: front)
+        maya.ask(text, front: front, how: how)
     }
 
     /// macOS lets her use apps now: what was asked before it did.
@@ -214,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func button() {
         Orb.home = "Maya"
+        OrbController.signed = true
         OrbController.micSays = { $0 == .open ? "Listening. Click to stop." : "Talk to Maya" }
         orb.state = { [weak self] in self?.now() ?? Orb.Input() }
         orb.words = { [weak self] in self?.mic.words ?? "" }
@@ -322,6 +339,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if place.open { return hide() }
         maya.near()
         orb.openTypeBox("")
+    }
+
+    /// Every request, step and time of hers (standalone/runLog.ts), on this Mac only.
+    @objc private func log() {
+        let logs = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Maya/logs")
+        let rows = logs.appendingPathComponent("requests.csv")
+        if FileManager.default.fileExists(atPath: rows.path) { NSWorkspace.shared.activateFileViewerSelecting([rows]) } else { tell("No log yet: ask me something first.") }
     }
 
     @objc private func toTop() { orb.toTop() }

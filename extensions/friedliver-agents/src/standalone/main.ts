@@ -13,6 +13,7 @@ import { setCustomAgents, type AgentKey } from '../shared/model';
 import { voiceModel } from '../shared/voiceModel';
 import { modelAgent, modelsAt, modelsHere } from './models';
 import { startMaya } from './maya';
+import { RunLog } from './runLog';
 import { answerOf, cardsOf, hers, parseToMaya, settingsFrom, stepsOf, type Card, type MayaSettings } from './wire';
 
 const arg = (name: string): string => {
@@ -71,7 +72,9 @@ async function main(): Promise<void> {
     return next.key;
   };
 
+  const log = new RunLog(path.join(data, 'logs'));
   let soon: NodeJS.Timeout | undefined;
+  const running: { now?: Awaited<ReturnType<typeof startMaya>> } = {};
   /** What was asked last. */
   let request = '';
   const maya = await startMaya({
@@ -81,10 +84,26 @@ async function main(): Promise<void> {
     model: (core, text) => voiceModel('fast', thinker(), core.modelsOf(thinker()), text),
     get agent() { return thinker(); },
     custom: (key) => agents.find((a) => a.key === key),
-    heard: (m) => void process.stdout.write(`${hers(JSON.stringify({ type: 'said', message: m }), request)}\n`),
+    heard: (m) => {
+      look();
+      log.heard(m);
+      process.stdout.write(`${hers(JSON.stringify({ type: 'said', message: m }), request)}\n`);
+    },
     laterChanged: () => (soon ??= setTimeout(show, 50)),
-    log: (line) => void process.stderr.write(`${line}\n`),
+    log: (line) => {
+      log.event('log', { line: line.slice(0, 1000) });
+      process.stderr.write(`${line}\n`);
+    },
   });
+  function look(): void {
+    // She may speak while she is being started.
+    const started = running.now;
+    if (!started) return;
+    const state = started.core.snapshot;
+    const chat = started.run.voiceChat ? started.core.chat(started.run.voiceChat) : undefined;
+    log.look(chat, chat ? stepsOf(state, chat) : [], state.chats.flatMap((c) => cardsOf(state, c)), chat ? answerOf(chat) : '');
+  }
+  running.now = maya;
   let shown = '';
   /** What the window shows is made from the chat as it is, so nothing it shows can be out of date. */
   const show = () => {
@@ -97,11 +116,15 @@ async function main(): Promise<void> {
     shown = view;
     process.stdout.write(`${view}\n`);
   };
-  const off = maya.core.onAction(() => (soon ??= setTimeout(show, 50)));
+  const off = maya.core.onAction(() => {
+    look();
+    soon ??= setTimeout(show, 50);
+  });
   const answer = (id: string, allow: boolean, values: Parameters<typeof maya.core.answerQuestion>[2]) => {
     const state = maya.core.snapshot;
     const card = state.chats.flatMap((c) => cardsOf(state, c)).find((c) => c.id === id);
     if (!card) return;
+    log.answered(id, allow);
     if (card.kind === 'bridge') return maya.core.answerBridge(id, allow ? 'allow' : 'deny', true);
     if (card.kind === 'command') return maya.core.decideCommand(id, allow);
     if (card.kind === 'review') return maya.core.decideReview(id, allow);
@@ -118,12 +141,14 @@ async function main(): Promise<void> {
     if (!m) return;
     if (m.type === 'ask') {
       request = m.text;
+      log.ask(m.text, m.how);
       maya.system.warm();
       void maya.run.take({ type: 'final', utterance: `own-${++said}`, seq: 0, text: m.text, ago: 60_000, ...(m.front ? { front: m.front } : {}) });
     } else if (m.type === 'near') {
       maya.system.warm();
       void maya.run.ahead();
     } else if (m.type === 'drop') maya.run.drop([m.id]);
+    else if (m.type === 'mark') log.event(m.what);
     else if (m.type === 'stop') void maya.run.take({ type: 'stop' });
     else if (m.type === 'new') void maya.run.take({ type: 'final', utterance: `own-${++said}`, seq: 0, text: 'new chat', ago: 60_000 });
     else if (m.type === 'answer') answer(m.id, m.allow, m.values);
@@ -152,6 +177,7 @@ async function main(): Promise<void> {
   });
   const stop = async () => {
     off();
+    log.end('quit');
     clearTimeout(soon);
     await maya.stop().catch(() => undefined);
     process.exit(0);

@@ -1,6 +1,7 @@
+import CompanionCore
 import SwiftUI
 
-/// Maya herself: still when nothing runs, moving while she works, and warm when she needs the person.
+/// Maya's sign, her voice bars as an M: still when nothing runs, moving while she listens and works, warm when she needs the person.
 struct Sphere: View {
     enum Mood { case rest, listening(Double), working, needsYou }
     var mood: Mood
@@ -10,29 +11,29 @@ struct Sphere: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: resting || still)) { clock in
             let t = resting || still ? 0 : clock.date.timeIntervalSinceReferenceDate
-            ZStack {
-                Circle().fill(RadialGradient(colors: [core.opacity(0.95), core.opacity(0.35)], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: size * 0.75))
-                Circle().trim(from: 0, to: 0.3)
-                    .stroke(core, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 2) * 180))
-                    .padding(-4)
-                    .opacity(working ? 0.9 : 0)
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<5, id: \.self) { i in
+                    let m = Orb.mark[i]
+                    let high = size * 0.72 * (m.bottom - m.top)
+                    Capsule().fill(core).frame(width: size * 0.11, height: high)
+                        .scaleEffect(y: beat(t, i))
+                        .offset(x: size * (0.055 + 0.195 * CGFloat(i)), y: size * 0.14 + size * 0.72 * m.top)
+                }
             }
-            .scaleEffect(pulse(t))
+            .frame(width: size, height: size, alignment: .topLeading)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 
     private var resting: Bool { if case .rest = mood { return true } else { return false } }
-    private var working: Bool { if case .working = mood { return true } else { return false } }
     private var core: Color { if case .needsYou = mood { return Tone.needsYou } else { return Tone.primary } }
-    private func pulse(_ t: Double) -> Double {
+    /// How tall a bar is now, of its own height.
+    private func beat(_ t: Double, _ i: Int) -> CGFloat {
         switch mood {
-        case .rest: return 1
-        case .listening(let level): return 0.9 + min(1, level) * 0.25
-        case .working: return 0.88 + sin(t * 3) * 0.03
-        case .needsYou: return 1 + sin(t * 4) * 0.04
+        case .rest, .needsYou: return 1
+        case .listening(let level): return 0.55 + min(1, level) * 0.45 * (0.6 + 0.4 * sin(t * 9 + Double(i) * 1.7))
+        case .working: return 0.9 + 0.1 * sin(t * 4 + Double(i) * 0.9)
         }
     }
 }

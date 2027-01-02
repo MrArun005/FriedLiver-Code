@@ -78,6 +78,8 @@ final class Talk: NSObject, ObservableObject {
     var said: (String) -> Void = { _ in }
     /// Words begin: what can be made ready, is.
     var begun: () -> Void = {}
+    /// Moments for the log.
+    var mark: (String) -> Void = { _ in }
 
     private let engine = AVAudioEngine()
     private let feed = Feed()
@@ -149,6 +151,7 @@ final class Talk: NSObject, ObservableObject {
         guard !lines.isEmpty else { return }
         let line = lines.removeFirst()
         speaking = true
+        mark("begins to speak")
         hers.formUnion(Self.bare(line))
         hersUntil = .distantFuture
         let mac = { [weak self] in
@@ -312,7 +315,10 @@ final class Talk: NSObject, ObservableObject {
             // Only words of her own, while she speaks or just after: her voice, not the person's.
             if !visited, Date() < hersUntil, Self.bare(text).isSubset(of: hers) { return again(over) }
             if speaking { hush() }
-            if words.isEmpty { begun() }
+            if words.isEmpty {
+                begun()
+                mark("first word heard")
+            }
             words = text
             // "Stop" waits for no quiet.
             if Self.stops.contains(Self.bare(text).subtracting(["maya", "hey"])) { return finish() }

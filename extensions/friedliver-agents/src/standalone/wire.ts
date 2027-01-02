@@ -39,7 +39,9 @@ export function settingsFrom(o: unknown, was: MayaSettings = DEFAULT_SETTINGS): 
 }
 
 export type ToMaya =
-  | { type: 'ask'; text: string; front?: string }
+  | { type: 'ask'; text: string; front?: string; how?: string }
+  /** For the log: the first word was heard, she began to speak. */
+  | { type: 'mark'; what: string }
   | { type: 'stop' }
   /** Her window opened: a request is on its way. */
   | { type: 'near' }
@@ -70,7 +72,8 @@ export function parseToMaya(line: string): ToMaya | null {
   if (o.type === 'models') return o.url === undefined ? { type: 'models' } : url ? { type: 'models', url } : null;
   // eslint-disable-next-line no-control-regex
   if (o.type === 'key' && url && typeof o.key === 'string' && o.key.length <= 1000 && !/[\u0000-\u0020\u007f-\uffff]/.test(o.key)) return { type: 'key', url, key: o.key };
-  if (o.type === 'ask' && typeof o.text === 'string' && o.text.trim()) return { type: 'ask', text: o.text.slice(0, MAX_TEXT), ...(typeof o.front === 'string' ? { front: o.front.slice(0, 200) } : {}) };
+  if (o.type === 'ask' && typeof o.text === 'string' && o.text.trim()) return { type: 'ask', text: o.text.slice(0, MAX_TEXT), ...(typeof o.front === 'string' ? { front: o.front.slice(0, 200) } : {}), ...(typeof o.how === 'string' ? { how: o.how.slice(0, 20) } : {}) };
+  if (o.type === 'mark' && typeof o.what === 'string') return { type: 'mark', what: o.what.slice(0, 40) };
   // Only a true that is a true allows.
   if (o.type === 'answer' && typeof o.id === 'string') return { type: 'answer', id: o.id, allow: o.allow === true, ...(typeof o.values === 'object' && o.values ? { values: o.values as Record<string, QuestionValue> } : {}) };
   return null;

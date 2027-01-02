@@ -30,6 +30,7 @@ private final class OrbButton: NSView {
     static let mint: UInt32 = 0x89EFCF
     static let amber: UInt32 = 0xFFCA75
     static let ink: UInt32 = 0xF5F7F8
+    static let heights: [CGFloat] = [5, 10, 14, 9, 5]
 
     var onClick: () -> Void = {}
     var onDragStart: () -> Void = {}
@@ -80,7 +81,7 @@ private final class OrbButton: NSView {
         body.addSublayer(shade)
 
         // Five voice bars, 2 points wide, 2.5 apart; each slot the bars' full height, so it scales about their middle.
-        let heights: [CGFloat] = [5, 10, 14, 9, 5]
+        let heights = OrbButton.heights
         barsLayer.frame = CGRect(x: (w - 20) / 2, y: (h - 14) / 2, width: 20, height: 14)
         for (i, bh) in heights.enumerated() {
             let slot = CALayer()
@@ -144,11 +145,21 @@ private final class OrbButton: NSView {
         CATransaction.setDisableActions(true)
         shade.colors = [NSColor(rgb: hot ? 0x303339 : 0x292C31).cgColor, NSColor(rgb: hot ? 0x303339 : 0x141518).cgColor]
         body.borderColor = button.amber ? icon.cgColor : NSColor(white: 1, alpha: 0x30 / 255).cgColor
-        barsLayer.isHidden = button.face != .bars
+        // With Maya's sign on it (maya-app), that stays while she works, too: what a click does shows under the pointer.
+        let sign = OrbController.signed && !hot && (button.face == .stop || button.face == .hollowStop)
+        barsLayer.isHidden = button.face != .bars && !sign
+        if OrbController.signed {
+            barsLayer.frame.origin.y = (OrbButton.height - 14) / 2 + (button.progress ? 1 : 0)
+            for (i, bar) in bars.enumerated() {
+                // Her voice's bars while she hears or talks; at rest they stand as the M.
+                let m = Orb.mark[i], h = OrbButton.heights[i]
+                bar.frame = button.live ? CGRect(x: 0, y: (14 - h) / 2, width: 2, height: h) : CGRect(x: 0, y: 14 * (1 - m.bottom), width: 2, height: 14 * (m.bottom - m.top))
+            }
+        }
         play.isHidden = button.face != .play
         play.opacity = button.dim ? 0.65 : 1
         let hollow = button.face == .hollowStop
-        square.isHidden = button.face != .stop && !hollow
+        square.isHidden = button.face != .stop && !hollow || sign
         square.backgroundColor = hollow ? NSColor.clear.cgColor : icon.cgColor
         square.borderWidth = hollow ? 1.5 : 0
         // Working: the square sits a point higher, clear of the line under it.
@@ -156,7 +167,7 @@ private final class OrbButton: NSView {
         track.isHidden = !button.progress
         for (i, bar) in bars.enumerated() {
             // Mint while she listens or talks, and still mint a moment after a request ends ("Done").
-            bar.backgroundColor = NSColor(rgb: button.live || button.done ? OrbButton.mint : OrbButton.ink).cgColor
+            bar.backgroundColor = NSColor(rgb: button.amber ? OrbButton.amber : button.live || button.done ? OrbButton.mint : OrbButton.ink).cgColor
             if button.live, !still, bar.animation(forKey: "voice") == nil {
                 let beat = CABasicAnimation(keyPath: "transform.scale.y")
                 beat.fromValue = 1
@@ -515,6 +526,8 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     /// The microphone, all of it: what its button shows, and a click on it.
     enum Sound { case none, open, closed, muted }
     var sound: () -> Sound = { .none }
+    /// Her bars stand as her own sign, an M, where the app is hers alone (maya-app).
+    static var signed = false
     /// What its button says it does (Maya's own app has no mute, and says it its own way).
     static var micSays: (Sound) -> String = { sound in
         sound == .muted ? "Microphone muted. Click to hear again (⌃⌥M)" : "\(sound == .open ? "Microphone on" : "Microphone closed until she needs it"). Click to mute (⌃⌥M)"
