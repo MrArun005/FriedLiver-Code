@@ -38,10 +38,12 @@ export function nameBox(nodes: readonly UiNode[]): UiNode | undefined {
 const endings = (type: string): string[] => [...(/\(([^()]*)\)\s*$/.exec(type)?.[1] ?? '').matchAll(/\.([a-z0-9]+)/gi)].map((m) => m[1].toLowerCase());
 /** Whether a kind of file ("Text CSV (.csv)") ends in `ext`. */
 export const typeEnds = (type: string, ext: string): boolean => isFileType(type) && endings(type).includes(ext.toLowerCase());
+/** What a list to choose one from is: "popup" on a Mac, where the kind of file was so never set (job 32 of the 100: a sheet asked for as .xlsx stayed a .csv). */
+export const KIND_LIST = /^(combo box|popup)$/;
 /** The dialog's list of kinds of files, where it shows one that ends otherwise than `ext`: the file would be of that kind. */
 export function otherType(nodes: readonly UiNode[], ext: string): UiNode | undefined {
   if (!ext) return undefined;
-  const lists = nodes.filter((n) => n.role === 'combo box' && (isFileType(n.name) || isFileType(n.value ?? '')));
+  const lists = nodes.filter((n) => KIND_LIST.test(n.role) && (isFileType(n.name) || isFileType(n.value ?? '')));
   return lists.length === 1 && !typeEnds(lists[0].name, ext) && !typeEnds(lists[0].value ?? '', ext) ? lists[0] : undefined;
 }
 /** The kinds in the open list that end in `ext`. */

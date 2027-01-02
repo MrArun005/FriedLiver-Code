@@ -96,6 +96,21 @@ onPosix('saving a document under a name in one step', () => {
     expect(otherType(saveBox('Text CSV (.csv)').nodes, 'csv')).toBeUndefined();
     expect(typesFor(kinds, 'xlsx')).toEqual([]);
   });
+  it('a Mac shows its kinds in a popup with no name of its own, and LibreOffice then asks whether it is to be that kind', async () => {
+    const file = path.join(folder(), 'sorted.xlsx');
+    const kinds = [{ id: '0.5.0', role: 'menu item', name: 'ODF Spreadsheet (.ods)' }, { id: '0.5.1', role: 'menu item', name: 'Excel 2010–365 Spreadsheet (.xlsx)' }, { id: '0.5.2', role: 'menu item', name: 'Text CSV (.csv)' }];
+    const box = (kind: string, ...more: UiNode[]) => saveBox(undefined, { id: '0.5', role: 'popup', name: '', value: kind }, ...more);
+    const asks: Win = { title: 'Keep?', dialog: 'Keep the format?', nodes: [{ id: '0', role: 'dialog', name: 'Keep?' }, { id: '0.1', role: 'button', name: 'Use Excel 2010–365 Spreadsheet Format!' }, { id: '0.2', role: 'button', name: 'Use ODF Format!' }] };
+    const a = editor({ opens: () => box('Text CSV (.csv)'), onSave: (_f, s) => (s.win = asks), onOther: (what, s) => {
+      if (/popup|^press $/.test(what)) s.win = box('Text CSV (.csv)', ...kinds);
+      if (/(select|press) Excel/.test(what)) s.win = box('Excel 2010–365 Spreadsheet (.xlsx)');
+      if (/press Use Excel/.test(what)) { writeFileSync(file, 'PK'); s.win = main('sorted.xlsx'); }
+    } });
+    await a.read();
+    expect(await a.sys.onFullAuto(async () => (await a.plan([as(file)])).said())).toMatch(/^Done: all 6 steps[^]*Saved as/);
+    expect(otherType(box('Text CSV (.csv)').nodes, 'xlsx')?.id).toBe('0.5');
+    expect(otherType(box('Excel 2010–365 Spreadsheet (.xlsx)').nodes, 'xlsx')).toBeUndefined();
+  });
 });
 
 onPosix('what it never does by itself', () => {

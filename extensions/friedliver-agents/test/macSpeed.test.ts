@@ -2,7 +2,7 @@
 // minimized. Run on CI's Mac (.github/workflows/mac-speed.yml) whenever its helper or system.ts changes, so that a step that
 // became slow shows at once (a page took 18 s to open, 2027-01-01). Never on a person's own computer.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -213,6 +213,33 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 90_000);
+
+  // Its own job has it (mac-speed.yml): the job above takes no time to install it.
+  it.runIf(process.env.FRIEDLIVER_OFFICE === '1')('LibreOffice: a sheet opened from a .csv is saved as .xlsx, in one call', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-office-'));
+    try {
+      const csv = path.join(dir, 'birds.csv');
+      const file = path.join(dir, 'birds.xlsx');
+      writeFileSync(csv, 'Bird,Count\nHeron,12\nTern,7\n');
+      execFileSync('/usr/bin/open', ['-a', 'LibreOffice', csv]);
+      const plan = (steps: unknown[]) => ({ tool: 'system_ui_plan', app: 'LibreOffice', steps }) as SystemCall;
+      // Its first start takes long, and asks how the .csv is to be read.
+      let shown = '';
+      for (let i = 0; i < 30 && !/Text Import/.test(shown); i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        shown = await timed('what LibreOffice shows', { tool: 'system_ui_read', app: 'LibreOffice' } as SystemCall, true).then((r) => r.said, (e: Error) => e.message);
+      }
+      await timed('the .csv read as it says', plan([{ do: 'press', name: 'OK', role: 'button', effect: 'reversible' }, { do: 'wait', ms: 3000 }]));
+      const r = await sys.onFullAuto(() => timed('save as .xlsx', plan([{ do: 'save_as', path: file, effect: 'reversible' }])));
+      console.log(r.said.slice(0, 6000));
+      expect(r.said).toMatch(/Saved as/);
+      expect(readFileSync(file).subarray(0, 2).toString()).toBe('PK');
+      expect(readFileSync(csv, 'utf8')).toBe('Bird,Count\nHeron,12\nTern,7\n');
+    } finally {
+      quit('soffice');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
 
   it('an app quit has gone', async () => {
     const runs = () => { try { return execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).trim(); } catch { return ''; } };

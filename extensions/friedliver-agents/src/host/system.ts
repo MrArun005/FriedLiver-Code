@@ -5586,7 +5586,7 @@ export class SystemControl {
           expecting = asDescribed;
           this.selectedAll.delete(app.pid);
           // The list of file types of a dialog that saves, opened by this very press.
-          const opensTypes = call.action === 'press' && role === 'combo box' && !!question && isFileType(label) && savesFile([...(this.known.get(app.pid)?.values() ?? [])]);
+          const opensTypes = call.action === 'press' && (role === 'combo box' ? isFileType(label) : role === 'popup') && !!question && savesFile([...(this.known.get(app.pid)?.values() ?? [])]);
           if (code && call.action === 'set_value') this.keepBack(call.value);
           if (call.action === 'set_value' && !code) this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
@@ -8902,8 +8902,9 @@ JSON.stringify({ gone: !!gone() })`;
           return { saved: `Saved as ${file_}: the file is there now, ${size} bytes${st.kind ? ` (as ${st.kind})` : ''}.${other ? ` But it does not begin like a ${other} file, whatever its name says: the app may have saved another kind. Choose the kind in its dialog or export it, or say so.` : ' FriedLiver looked at the file itself: no need to open its folder to check.'}` };
         }
         const now = await look(() => true, 0);
-        // LibreOffice asks whether a .csv is to stay one: the file that was asked for says so. A document's formatting is another matter.
-        const keep = st.kept || !/^[ct]sv$/i.test(ext) ? [] : now.nodes.filter((n) => n.role === 'button' && !n.disabled && KEEPS_FORMAT.test(n.name));
+        // LibreOffice asks whether a .csv, or a file of Office's, is to be one: the file that was asked for says so. It is a new
+        // file, so the document as it was stays too. Any other loss of format is another matter.
+        const keep = st.kept || !/^([ct]sv|xlsx?|docx?|pptx?)$/i.test(ext) ? [] : now.nodes.filter((n) => n.role === 'button' && !n.disabled && KEEPS_FORMAT.test(n.name));
         if (keep.length === 1) {
           st.kept = true;
           return { step: { do: 'press', id: keep[0].id, ...effect }, on: keep[0] };
