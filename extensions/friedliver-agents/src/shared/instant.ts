@@ -444,7 +444,7 @@ export function instantSaid(did: Instant, result: string): string | undefined {
     const m = /Volume (\d+) of 100(, muted)?\./.exec(result);
     return m ? (m[2] ? 'Muted.' : `Volume ${m[1]}.`) : undefined;
   }
-  if (did.kind === 'type') return /^Typed \d+ characters\b[^.]*, and read back: the field holds (?:them|it)\.?\s*$/.test(result) ? 'Typed.' : undefined;
+  if (did.kind === 'type') return /^Typed \d+ characters\b[^.]*, and read back: the field holds (?:them|it)\b/.test(result) ? 'Typed.' : undefined;
   if (did.kind === 'mac') return did.keys === 'cmd+shift+3' ? 'I pressed the screenshot keys: it goes to your Desktop.' : did.pane ? `Here are the ${did.pane}.` : did.folder ? `Here is ${did.folder.slice(2)}.` : 'Done.';
   if (did.kind === 'setting') return /^Done: /.test(result) ? (did.name === 'wifi' ? `Wi-Fi is ${did.on ? 'on' : 'off'}.` : `Your Mac is in ${did.on ? 'dark' : 'light'} mode.`) : undefined;
   if (did.kind === 'media') return /^Pressed /.test(result) ? (did.key === 'lock_screen' ? 'I pressed lock.' : did.key === 'sleep_computer' ? 'I asked your Mac to sleep.' : did.key === 'play_pause' ? 'I pressed play/pause.' : did.key.startsWith('brightness') ? 'I pressed the brightness key.' : 'I skipped it.') : undefined;
