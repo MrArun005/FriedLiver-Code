@@ -140,6 +140,7 @@ orb.addEventListener('pointerup', () => {
   else clicked();
   render();
 });
+api.onDropped(() => { pressed = null; dragging = false; render(); });
 orb.addEventListener('pointercancel', () => { pressed = null; if (dragging) api.dragEnd(); dragging = false; render(); });
 orb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clicked(); } });
 addEventListener('contextmenu', (e) => { e.preventDefault(); if (!api.alone) api.menu(); });

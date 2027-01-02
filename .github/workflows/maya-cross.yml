@@ -60,9 +60,7 @@ jobs:
         run: npm test
       - name: A desktop (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool x11-utils x11-xserver-utils wmctrl imagemagick xinput xclip xdg-utils libnotify-bin python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core
+        run: scripts/apt.sh
       - name: Build
         run: |
           node scripts/engine.js
@@ -72,6 +70,15 @@ jobs:
       - name: Use her, as a person does
         timeout-minutes: 8
         run: scripts/desktop.sh node test/live.js "$RUNNER_TEMP/shots"
+      # Her voice, her exact ears and the small brain's model, as she fetches them on a person's computer; she checks each sum.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: maya-cross/models
+          key: maya-models-${{ hashFiles('maya-cross/src/voice/voices.js', 'maya-cross/src/brain.js', 'companion-cross/src/maya.js', 'companion-cross/src/whisper.js') }}
+          enableCrossOsArchive: true
+      - name: Talk with her, and let her demo run
+        timeout-minutes: 10
+        run: scripts/desktop.sh node test/talk.js "$RUNNER_TEMP/shots" models
       - name: Package
         run: scripts/package.sh
         env:

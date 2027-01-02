@@ -261,22 +261,37 @@ ipcMain.on('orb:hover', fromOrb((on) => {
   hovers = on;
   if (!LINUX && !typing) orbWin.setIgnoreMouseEvents(!on, { forward: true });
 }));
-let dragFrom = null;
-ipcMain.on('orb:drag', fromOrb((dx, dy) => {
-  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-  dragFrom ??= orbWin.getBounds();
+let dragFrom = null, dragging;
+function dragTo(dx, dy) {
   const want = { x: dragFrom.x + dx, y: dragFrom.y + dy };
   const area = screen.getDisplayNearestPoint({ x: Math.round(want.x + Orb.WIDTH / 2), y: Math.round(want.y + 20) }).workArea;
-  const at = Orb.clampTo(want, area);
-  orbWin.setBounds({ ...at, width: Orb.WIDTH, height: Orb.HEIGHT });
+  orbWin.setBounds({ ...Orb.clampTo(want, area), width: Orb.WIDTH, height: Orb.HEIGHT });
   moved();
-}));
-ipcMain.on('orb:drag-end', fromOrb(() => {
-  if (!dragFrom) return;
+}
+function dropped() {
+  clearInterval(dragging);
+  dragging = undefined;
+  if (!dragFrom || !orbWin) return;
   dragFrom = null;
   const { x, y } = orbWin.getBounds();
   keep({ orb: { x, y } });
+  orbWin.webContents.send('orb:dropped');
+}
+ipcMain.on('orb:drag', fromOrb((dx, dy) => {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || dragging) return;
+  dragFrom ??= orbWin.getBounds();
+  dragTo(dx, dy);
+  // On Windows a window that never comes to the front loses the mouse when it moves fast: it is followed from here.
+  if (front.pressed() === undefined) return;
+  const at = screen.getCursorScreenPoint(), start = { x: at.x - dx, y: at.y - dy };
+  dragging = setInterval(() => {
+    if (!orbWin) return dropped();
+    const to = screen.getCursorScreenPoint();
+    dragTo(to.x - start.x, to.y - start.y);
+    if (!front.pressed()) dropped();
+  }, 15);
 }));
+ipcMain.on('orb:drag-end', fromOrb(() => { if (!dragging) dropped(); }));
 ipcMain.on('orb:shape', (e, rects) => {
   const w = [orbWin, typeWin].find((x) => x && !x.isDestroyed() && x.webContents === e.sender);
   if (w) cut(w, rects);
@@ -444,10 +459,8 @@ function arrange(focus = false) {
   told = '';
   pages();
   fit();
-  if (!win.isVisible()) {
-    win.setOpacity(1);
-    win.showInactive();
-  }
+  // (Never setOpacity: on Windows without a graphics card a see-through window is not painted after it.)
+  if (!win.isVisible()) win.showInactive();
   win.setAlwaysOnTop(true, 'screen-saver');
   if (focus) {
     win.focus();
