@@ -61,10 +61,13 @@ async function front() {
 /** The keyboard back to the app it was taken from. */
 function back(was) { if (was?.window) try { windows()?.bring(was.window); } catch { /* it is gone */ } }
 
+/** Windows: what has the keyboard now, for back(). */
+const holder = () => { const window = process.platform === 'win32' ? windows()?.front() : null; return window ? { window } : undefined; };
+
 /** Windows: whether a mouse button is down now; undefined where that is not known. */
 function pressed() {
   const u = process.platform === 'win32' ? windows() : null;
   return u ? !!((u.key(1) | u.key(2)) & 0x8000) : undefined;
 }
 
-module.exports = { front, back, pressed };
+module.exports = { front, back, holder, pressed };

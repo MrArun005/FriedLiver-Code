@@ -345,8 +345,11 @@ ipcMain.on('orb:typing', fromOrb((on, draft) => {
     // A second Escape still reaches it.
     giveBack = setTimeout(() => {
       const had = orbWin.isFocused();
+      const holder = front.holder();
+      // Electron hands the keyboard on with this, whoever has it: back to where the person is now.
       orbWin.setFocusable(false);
-      if (had && !open) front.back(lastFront);
+      if (!had) front.back(holder);
+      else if (!open) front.back(lastFront);
     }, Orb.ESCAPE_MS);
   }
 }));
