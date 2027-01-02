@@ -7,7 +7,14 @@
   "author": "FriedLiver",
   "homepage": "https://github.com/MrArun005/FriedLiver-Code",
   "license": "MIT",
+  "scripts": {
+    "start": "node scripts/shared.js && electron .",
+    "test": "node scripts/shared.js && node --test test/*.test.js",
+    "dist:win": "node scripts/shared.js && electron-builder --win",
+    "dist:linux": "node scripts/shared.js && electron-builder --linux"
+  },
   "dependencies": {
+    "koffi": "3.6.0",
     "onnxruntime-node": "1.31.1",
     "sherpa-onnx": "2.0.4"
   },
