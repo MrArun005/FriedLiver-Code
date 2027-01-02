@@ -270,6 +270,7 @@ function watchPointer() {
 }
 ipcMain.on('orb:hover', fromOrb((on) => {
   hovers = on;
+  if (on) watchPointer();
   if (!LINUX && !typing) orbWin.setIgnoreMouseEvents(!on, { forward: true });
 }));
 let dragFrom = null, dragging;
