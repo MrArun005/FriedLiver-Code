@@ -56,13 +56,14 @@ async function main() {
     return on;
   };
   /** As a person does: the pointer goes there, she shows that it is on her, and only then it is pressed. */
-  const pressMic = async () => {
-    const at = await maya.spot(ORB, { css: '#mic' });
+  const press = async (css, right) => {
+    const at = await maya.spot(ORB, { css });
     await hands.move(...at);
     await maya.until('she sees the pointer on her', () => maya.page(ORB, () => !document.getElementById('x').hidden));
     await wait(200);
-    await hands.click(...at);
+    await hands.click(...at, right);
   };
+  const pressMic = () => press('#mic');
   const quit = async () => {
     const was = maya;
     await was.main((e) => void setTimeout(() => e.app.quit(), 100)).catch(() => {});
@@ -99,7 +100,7 @@ async function main() {
     await maya.until('her button', async () => (await maya.window(ORB))?.shown);
     await wait(1500);
     await maya.main((e) => { e.Menu.prototype.popup = function () { globalThis.herMenu = this; }; });
-    await maya.click(ORB, { css: '#orb' }, true);
+    await press('#orb', true);
     await maya.until('her menu', () => maya.main(() => !!globalThis.herMenu));
     const demo = () => maya.main(() => void globalThis.herMenu.items.find((i) => i.label === 'Start or Stop the Demo').click());
     await demo();
