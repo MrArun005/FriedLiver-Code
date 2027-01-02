@@ -58,6 +58,8 @@ jobs:
             for h in /Applications/Maya.app/Contents/Resources/engine/bin/*; do row "$all" "$s" "$h" 1; done
           done
           for s in kTCCServiceMicrophone kTCCServiceSpeechRecognition; do row "$mine" "$s" dev.friedliver.maya 0; done
+          # As a person allows it once: her steps in Finder and Safari. Not System Events: nothing here may need it.
+          for t in com.apple.finder com.apple.Safari; do sudo sqlite3 "$mine" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceAppleEvents', 'dev.friedliver.maya', 0, 2, 3, 1, 0, '$t', 0, CAST(strftime('%s','now') AS INTEGER));" || echo "::warning::could not allow $t"; done
           ff=$(command -v ffmpeg)
           for f in "$ff" "$(realpath "$ff")" /bin/bash; do row "$all" kTCCServiceScreenCapture "$f" 1; row "$mine" kTCCServiceMicrophone "$f" 1; done
           defaults write com.apple.assistant.support "Dictation Enabled" -bool true
