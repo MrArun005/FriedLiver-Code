@@ -447,6 +447,51 @@ function spends(s: FullAutoStep): boolean {
   return (some(boxed, AMOUNT_BOX) && (some(boxed, PAYEE) || (s.web && boxes(s.window ?? []).some((n) => TO_BOX.test(readable(n.name))))) && !/^(next|continue|weiter|continuer|continuar|siguiente|suivant|avanti)\b/i.test(name)) || (some(around, COINS) && !enters);
 }
 
+/** A page where money is handed over says so: a card, an account, a sum that is due, an order, a plan. */
+const AT_A_TILL =
+  /\b(card (number|details)|name on card|cvv|cvc|expiry|billing|payment (method|details|information|due)|check ?out|order (summary|total)|your (order|cart|basket|bag|balance|card)|place (your |the |my )?order|(sub|grand )?total|amount( due| to pay)?|balance|pay(ing|s)? (now|with|by|from|via)|upi|iban|sort code|payee|beneficiary|(apple|google|amazon|samsung) pay|paypal|visa|mastercard|ending (in )?\d|(charged|debited|billed)|shipping|add to (cart|basket|bag)|withdraw|deposit|donat\w+|free trial|(per|a|each) (month|year|week)|monthly|yearly|\/ ?(mo|month|yr|year)|plans?|pricing|one[- ]click|1[- ]click)\b/i;
+/** All of a name's words belong to paying: "Buy now", "Pay ₹499", "Proceed to checkout"; not "Pay to win: the finale". */
+const TILL_WORDS = /^(?:pay|buy|order|purchase|place|complete|confirm|proceed|continue|go|to|check|out|checkout|payment|now|here|it|this|my|your|the|an?|and|with|by|for|from|in|at|card|paypal|apple|google|amazon|upi|visa|again|all|items?|tickets?|plan|premium|pro|plus|membership|member|subscribe|subscription|join|start|try|trial|free|donate|donation|send|transfer|money|bid|tip|rent|renew|upgrade|book|reserve|one|click|only|just|get|claim|month|year|per|usd|eur|gbp|inr|rs|\d[\d.,-]*|[$€£₹¥₩])+$/i;
+/** The payment itself: boxes for a card or an account, an order's total, a checkout. */
+const AT_THE_TILL = /\b(card (number|details)|name on card|cvv|cvc|expiry|billing|payment (method|details)|check ?out|order (summary|total)|place (your |the |my )?order|(sub|grand )?total:?|amount( due| to pay)|pay(ing)? (now|with)|upi (id|pin)|iban|sort code|payee|beneficiary|ending (in )?\d{4}|one[- ]click|1[- ]click)\b/i;
+/** "Pay ₹499 to Ramesh", "Send $20 to Bob": told to, with the sum, it pays wherever it stands. */
+const TOLD_TO_PAY = /^\W*(?:pay|send|transfer|donate|buy|order|book|tip|bid|deposit|withdraw|renew|subscribe|join|upgrade|rent|reserve|purchase|get|start)\b.*(?:[$€£₹¥₩]|\b(?:rs|inr|usd|eur|gbp)\b)/i;
+const OPENS_WHAT_IT_NAMES = /^(link|image|picture|heading|text|static text|group|list item|cell|article)$/;
+/**
+ * What is there to be looked at and opened (a video's title, its picture, a headline), and what tells of it. Its sums and
+ * its words are its own story: "$20,000 vs $200 holiday" was held as a payment (the owner, 2027-01-02: "only when it sees
+ * payment gateway … not read general screen").
+ */
+function withoutContent(w: readonly Seen[]): readonly Seen[] {
+  const wordy = (t: string) => t.trim().split(/\s+/).length >= 4;
+  const titles = w.filter((n) => n.role === 'link' && wordy(n.name) && !AT_A_TILL.test(n.name)).map((n) => ({ id: n.id, name: n.name.trim() }));
+  if (!titles.length) return w;
+  const ids = new Set(titles.map((t) => t.id).filter(Boolean));
+  const inOne = (id?: string): boolean => {
+    for (let at = id; at; at = at.includes('.') ? at.slice(0, at.lastIndexOf('.')) : undefined) if (ids.has(at)) return true;
+    return false;
+  };
+  return w.filter((n) => !inOne(n.id) && !(OPENS_WHAT_IT_NAMES.test(n.role) && n.name.trim().length > 3 && !AT_A_TILL.test(n.name) && titles.some((t) => t.name.includes(n.name.trim()) || (wordy(n.name) && n.name.includes(t.name)))));
+}
+function opensOnly(s: FullAutoStep): boolean {
+  if (s.how !== 'press' || !s.web || s.question || s.blind || !s.window || s.window.filter((n) => n.name.trim()).length < 6) return false;
+  const name = readable(s.name).trim();
+  const words = name.split(/[\s/–—-]+/).filter(Boolean);
+  if (!/\p{L}{2}/u.test(name) && !/\d/.test(name)) return false;
+  const rest = withoutContent(s.window).filter((n) => n.name.trim() !== s.name.trim());
+  const paysHereNow = (re: RegExp) => rest.some((n) => re.test(n.name) || (WRITTEN_IN.test(n.role) && AMOUNT_BOX.test(n.name)));
+  if (OPENS_WHAT_IT_NAMES.test(s.role ?? '')) {
+    return words.length >= 4 && !AT_A_TILL.test(name) && !TOLD_TO_PAY.test(name) && !OTHER_LANGUAGES.money.test(name) && !words.every((x) => TILL_WORDS.test(x)) && !paysHereNow(AT_THE_TILL);
+  }
+  // A browser's own menu ("Open Bookmarks Manager"), whatever stands on the page under it.
+  if (/^menu (bar )?item$/.test(s.role ?? '')) return controlRisk(name) !== 'money' && !PAYS.test(name) && !HANDS_IN.test(name) && !isYes(name) && !OTHER_LANGUAGES.money.test(name) && !paysHereNow(AT_THE_TILL);
+  if (paysHereNow(AT_A_TILL) || rest.some((n) => OTHER_LANGUAGES.money.test(n.name))) return false;
+  if (!/^(button|push button|toggle button)$/.test(s.role ?? '') || s.cut) return false;
+  // A channel is followed: nothing there costs anything.
+  if (/^subscribe( to [^$€£₹¥]{1,80})?\W*$/i.test(name)) return !rest.some((n) => ANY_SUM.test(n.name));
+  return controlRisk(name) !== 'money' && !PAYS.test(name) && !spends({ ...s, window: rest }) && !rest.some((n) => ANY_SUM.test(n.name));
+}
+
 /** A button in letters FriedLiver has no words in (Hebrew, Khmer, Greek …): what it does cannot be told. */
 const unknownLetters = (s: FullAutoStep): boolean =>
   s.how === 'press' && /button$/.test(s.role ?? '') && /[^\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Common}\p{Script=Inherited}]/u.test(s.name) && /\p{L}{2}/u.test(s.name);
@@ -553,7 +598,7 @@ export function fullAutoKind(s: FullAutoStep): FullAutoKind {
   if (s.how === 'write' && typeof secretField(s.name, s.window, { id: s.at }) === 'object') return 'secret';
   // (Return in a box to search in looks for what is written there, whatever it costs.)
   const seeks = s.how === 'key' && s.key === 'return' && WRITTEN_IN.test(s.role ?? '') && LOOKS_UP.test(s.name) && !s.question && !(s.window ?? []).some((n) => /button/.test(n.role) && /^\W*(pay|send|transfer)\b/i.test(n.name));
-  if (!seeks && (spends(s) || (s.risk === 'money' && !plainlyFree(s))) && !onlyThePage(s)) return 'money';
+  if (!seeks && (spends(s) || (s.risk === 'money' && !plainlyFree(s))) && !onlyThePage(s) && !opensOnly(s)) return 'money';
   if (s.how === 'write') {
     if (isCodeField(s.name, s.window, { id: s.at })) return 'code';
     if (s.risk === 'secrets' || isSecretName(s.name) || secretField(s.name, s.window, { id: s.at })) return 'secret';

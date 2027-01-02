@@ -123,6 +123,8 @@ final class Maya: ObservableObject {
     @Published var next: [Later] = []
     @Published var note = ""
     @Published var trouble = ""
+    /// Asked while macOS does not let her use apps yet: done once it does.
+    @Published var held = ""
     @Published var settings = Settings()
     /// The agents this Mac has.
     @Published var found: [String] = []
@@ -134,8 +136,7 @@ final class Maya: ObservableObject {
     private var buffer = Data()
     private var starts = 0
     private var quitting = false
-    /// Called when something changed that the window should come forward for.
-    var needsYou: () -> Void = {}
+    /// A job ended: done, stopped or failed.
     var over: () -> Void = {}
     /// A job began: also one from the list.
     var began: () -> Void = {}
@@ -230,7 +231,6 @@ final class Maya: ObservableObject {
             next = l.next ?? []
             if let a = l.asked, !a.isEmpty { request = a }
             if let card = cards.first(where: { !waited.contains($0.id) }) {
-                needsYou()
                 aloud(card.kind == "question" ? card.title : "I need your OK. \(card.title)")
             }
         case "said":
@@ -291,6 +291,7 @@ final class Maya: ObservableObject {
     func drop(_ job: Later) { tell(["type": "drop", "id": job.id]) }
 
     func fresh() {
+        held = ""
         tell(["type": "new"])
         request = ""
         answer = ""

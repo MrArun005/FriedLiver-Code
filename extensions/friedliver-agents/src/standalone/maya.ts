@@ -68,7 +68,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
   const small = brain ? new SmallBrain(brain, { log: o.log }) : undefined;
   const system: SystemControl = new SystemControl({
     ...(pointer ? { pointer, ownCursor: () => true, openLikeAPerson: () => true } : {}),
-    home: os.homedir(), shotsBase: o.data, uiHelper: path.join(o.root, 'bin', 'friedliver-ui'),
+    ...(o.cards ? { appName: 'Maya' } : {}), home: os.homedir(), shotsBase: o.data, uiHelper: path.join(o.root, 'bin', 'friedliver-ui'),
     // FriedLiver itself, its data and hers: never opened for an agent, as in the editor.
     sensitive: ['/Applications/FriedLiver.app', path.join(os.homedir(), 'Library', 'Application Support', 'FriedLiver'), o.root, o.data, ...(/^.*?\.app(?=\/)/.exec(o.root) ?? [])],
     appControl: () => o.settings().appControl, teach: () => o.settings().showMeHow, whileIWork: () => (o.cards ? o.settings().whileIWork : 'background'), ...(o.run ? { run: o.run } : {}),

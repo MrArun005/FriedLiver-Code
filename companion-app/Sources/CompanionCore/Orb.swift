@@ -8,6 +8,8 @@ import Foundation
 /// the Windows Companion's (companion-cross/src/island.js view, island.html). Everything here needs no window, so it is
 /// tested without one.
 public enum Orb {
+    /// The app a click on the chip opens: FriedLiver, or Maya's own (maya-app).
+    public static var home = "FriedLiver"
     /// The panel: wide enough for the type box under the button, tall enough for the box and, under it, the chip (a task
     /// that needs you stays in sight while you type) (island.js WIDTH, HEIGHT).
     public static let width: CGFloat = 300
@@ -196,7 +198,7 @@ public enum Orb {
         }
 
         /// What VoiceOver says for it: where a click takes you, when it does (island.html chipLabel).
-        public var spokenLabel: String { opens ? "\(text). \(act.isEmpty ? "Open" : act) in FriedLiver" : text }
+        public var spokenLabel: String { opens ? "\(text). \(act.isEmpty ? "Open" : act) in \(Orb.home)" : text }
     }
 
     /// With only the orb on screen, the chip is where she says things: the words as you speak them, what she is doing, a

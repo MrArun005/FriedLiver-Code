@@ -332,6 +332,9 @@ function indexTools() {
   ];
 }
 
+/** Left out where there is no browser of FriedLiver's own (Maya as her own app): offered, they were tried and failed. */
+export const browserToolNames = (): string[] => browserTools().map((t) => t.name);
+
 function browserTools() {
   const tool = (name: string, title: string, description: string, properties: Record<string, object> = {}, required: string[] = [], readOnly = false) => ({
     name,

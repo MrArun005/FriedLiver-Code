@@ -3,6 +3,8 @@ import SwiftUI
 /// What waits for the person: a click for most, a held button for money and what cannot be undone, an answer for a question.
 struct CardView: View {
     let card: Card
+    /// It is all her window shows: no frame of its own.
+    var alone = false
     let answer: (Bool, [String: Any]) -> Void
     @State private var picks: [String: Set<String>] = [:]
     @State private var typed: [String: String] = [:]
@@ -29,8 +31,8 @@ struct CardView: View {
             }
         }
         .padding(16)
-        .background(Tone.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Tone.needsYou.opacity(0.35)))
+        .background(alone ? .clear : Tone.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Tone.needsYou.opacity(alone ? 0 : 0.35)))
         .accessibilityElement(children: .contain)
     }
 

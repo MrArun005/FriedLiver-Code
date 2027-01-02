@@ -676,3 +676,32 @@ describe('FriedLiver’s own browser', () => {
     expect(pays.cards, pays.end).toHaveLength(1);
   });
 });
+
+// The owner, 2027-01-02: a video's title with "$20,000" in it waited for "Hold to pay": "only when it sees payment gateway ... not read general screen".
+describe('what is only on the page is no payment', () => {
+  const videos = (...more: [string, string, string?][]): Node[] => near(['heading', 'Sidemen'], ['text', '23.1M subscribers'], ['link', 'Videos'], ['link', 'SIDEMEN $10,000 VS $100 HOLIDAY 58 minutes'], ['text', 'SIDEMEN $10,000 VS $100 HOLIDAY'], ['link', 'I BOUGHT EVERYTHING IN ONE COLOUR FOR $5,000'], ['radio button', 'Popular'], ...more);
+  const kind = (role: string, name: string, title: string, nodes: Node[]) =>
+    fullAutoKind({ risk: 'money', app: WEB, how: 'press', role, name, at: ID, title, web: true, window: [{ id: '0.0', role: 'web page', name: title }, ...nodes, B(name, role)] });
+  it.each([
+    'SIDEMEN $20,000 VS $200 HOLIDAY (EUROPE EDITION) 2 hours, 13 minutes',
+    'WE PAID $20,000 FOR THIS',
+    'SIDEMEN BUY $20,000 MYSTERY BOXES',
+    'PAY TO WIN: THE FINALE 14 minutes',
+    'How I order everything on the menu for £20k',
+  ])('opens a video called %s', (name) => {
+    for (const role of ['link', 'image', 'heading', 'text']) expect(kind(role, name, 'Sidemen - YouTube', videos())).toBe('none');
+  });
+  it('opens the browser’s own menus over any page', () => {
+    expect(kind('menu item', 'Open Bookmarks Manager', 'Sidemen - YouTube', videos(['text', 'Join this channel for $4.99 a month']))).toBe('none');
+  });
+  it('still asks for what pays, also by a link and beside videos', () => {
+    for (const name of ['Pay ₹499 to Ramesh', 'Send $20 to Bob now', 'Buy now for $4.99', 'Checkout', 'Pay $20', 'Proceed to checkout', 'Place your order', 'Join for $4.99 a month', 'Start free trial, then $9.99 a month', 'Jetzt kaufen'])
+      for (const role of ['link', 'button', 'image']) expect(`${role} ${name} ${kind(role, name, 'Sidemen - YouTube', videos())}`).toBe(`${role} ${name} money`);
+  });
+  it('still asks at a till, whatever the words there are', () => {
+    const till: [string, string, string?][] = [['text', 'Order total £49.00'], ['text field', 'Card number', '4242 4242 4242 4242']];
+    for (const name of ['SIDEMEN $20,000 VS $200 HOLIDAY TICKETS', 'Get $20 off and finish this one'])
+      expect(kind('link', name, 'Checkout', videos(...till))).toBe('money');
+    for (const role of ['button', 'menu item']) expect(kind(role, 'Continue', 'Checkout', videos(...till))).toBe('money');
+  });
+});

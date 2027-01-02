@@ -3402,6 +3402,8 @@ export interface SystemDeps {
   pointer?: PointerOverlay;
   /** friedliver.system.cursor: on Windows, in front, the person's own cursor moves to what is used and nothing is drawn. */
   ownCursor?: () => boolean;
+  /** The app macOS knows this as, in its privacy settings. Default FriedLiver. */
+  appName?: string;
   /**
    * friedliver.system.showMeHow ("Show me how", teach mode): agents show each step (system_ui_annotate with `step`
    * and `wait`) and the person does it; acting in apps is refused.
@@ -7804,7 +7806,7 @@ JSON.stringify({ gone: !!gone() })`;
       throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
     }
     this.noteLook(this.execPids.get(exec), v);
-    if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
+    if (v.trusted === false) throw new Error(`macOS has not let ${this.deps.appName ?? 'FriedLiver'} use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → ${this.deps.appName ?? 'FriedLiver'}, then tries again.`);
     if (v.error === 'changed') throw new ControlChanged('That control is not what it was when this was approved. Nothing was done.');
     if (v.error === 'gone') throw new ControlGone('That control is not there any more. Read the window again with system_ui_read.');
     if (v.error === 'window-gone') throw this.windowGone(exec, v);
@@ -9661,7 +9663,7 @@ JSON.stringify({ gone: !!gone() })`;
       throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
     }
     this.noteLook(this.execPids.get(exec), v);
-    if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
+    if (v.trusted === false) throw new Error(`macOS has not let ${this.deps.appName ?? 'FriedLiver'} use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → ${this.deps.appName ?? 'FriedLiver'}, then tries again.`);
     if (v.error === 'window-gone') throw this.windowGone(exec, v);
     if (v.error === 'window-new') throw new Error(NEW_FOLDER);
     if (v.error === 'busy') throw new Error(BUSY_WINDOW);

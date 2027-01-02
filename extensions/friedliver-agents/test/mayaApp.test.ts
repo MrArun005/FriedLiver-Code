@@ -9,7 +9,7 @@ import { build, type BuildOptions } from 'esbuild';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import type { ChatView } from '../src/shared/model';
 import { modelUrl } from '../src/standalone/models';
-import { cardsOf, parseToMaya, settingsFrom } from '../src/standalone/wire';
+import { cardsOf, parseToMaya, settingsFrom, stepsOf } from '../src/standalone/wire';
 
 const here = path.join(__dirname, '..');
 let dir = '';
@@ -91,6 +91,14 @@ it('a payment is a card to hold, and only a true that is a true allows', () => {
   expect(parseToMaya('{"type":"answer","id":"r","allow":"true"}')).toMatchObject({ allow: false });
   for (const bad of ['', '[]', '{"type":"ask","text":" "}', '{"type":"answer"}', 'null']) expect(parseToMaya(bad), bad).toBeNull();
   expect(settingsFrom({ asks: 'never', small: 'no' })).toMatchObject({ asks: 'steps', small: true });
+});
+
+it('a step is said in words, never by its tool’s code name', () => {
+  const tool = (id: string, title: string, input?: object) => ({ kind: 'tool', id, title, status: 'completed', locations: [], ...(input ? { input: JSON.stringify(input) } : {}) });
+  const chat = { id: 'c', title: 't', items: [
+    { kind: 'user', id: 'u', text: 'play it' }, tool('1', 'mcp__friedliver__system_open', { app: 'Chrome' }), tool('2', 'friedliver: task_checkpoint'), tool('3', 'Open Calendar'),
+  ] } as unknown as ChatView;
+  expect(stepsOf({ chats: [chat] }, chat).map((s) => s.title)).toEqual(['Opened Chrome', 'Task checkpoint', 'Open Calendar']);
 });
 
 it.skipIf(process.platform === 'win32')('thinks with a model at any address, its key sent only there and kept in no file', async () => {

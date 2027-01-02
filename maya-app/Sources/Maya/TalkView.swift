@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Maya herself: still when nothing runs, moving while she works, and warm when she needs the person.
-struct Orb: View {
+struct Sphere: View {
     enum Mood { case rest, listening(Double), working, needsYou }
     var mood: Mood
     var size: CGFloat = 32
@@ -40,6 +40,7 @@ struct Orb: View {
 struct TalkView: View {
     @ObservedObject var maya: Maya
     @ObservedObject var mic: Talk
+    @ObservedObject var allowed: Allowed
     @State private var draft = ""
     @State private var allSteps = false
     @FocusState private var typing: Bool
@@ -55,6 +56,9 @@ struct TalkView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if !maya.request.isEmpty {
                         Text(maya.request).say(Size.body, .regular, Tone.muted).lineLimit(2)
+                    }
+                    if !maya.held.isEmpty {
+                        AllowRow(name: "First, let me use your apps", note: "Turn on Maya under Accessibility. I start as soon as you do.", on: allowed.uses) { allowed.askToUse() }
                     }
                     if !maya.steps.isEmpty { StepList(steps: maya.steps, busy: maya.busy, all: $allSteps) }
                     ForEach(maya.cards) { card in CardView(card: card) { allow, values in maya.answer(card, allow: allow, values: values) }.id(card.id) }
@@ -82,7 +86,7 @@ struct TalkView: View {
 
     private var shown: String { maya.request + maya.answer }
     private var trouble: String { maya.trouble.isEmpty ? mic.trouble : maya.trouble }
-    private var mood: Orb.Mood {
+    private var mood: Sphere.Mood {
         if !maya.cards.isEmpty { return .needsYou }
         if mic.on, !maya.busy || !mic.words.isEmpty { return .listening(mic.level) }
         return maya.busy ? .working : .rest
@@ -90,7 +94,7 @@ struct TalkView: View {
 
     private var bar: some View {
         HStack(spacing: 16) {
-            Orb(mood: mood)
+            Sphere(mood: mood)
             TextField("", text: mic.words.isEmpty ? $draft : .constant(mic.words), prompt: Text(hint).foregroundStyle(Tone.muted))
                 .textFieldStyle(.plain)
                 .say(Size.title, .regular)
@@ -230,29 +234,20 @@ private struct Tall: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// While she works in front of the person: small, out of the way, and always with a Stop.
-struct PillView: View {
+/// What waits for the person, alone under her button: one card, or the switch macOS needs first.
+struct AskView: View {
     @ObservedObject var maya: Maya
-    @ObservedObject var mic: Talk
-    var open: () -> Void
+    @ObservedObject var allowed: Allowed
 
     var body: some View {
-        HStack(spacing: 16) {
-            Button(action: open) {
-                HStack(spacing: 16) {
-                    Orb(mood: .working, size: 16)
-                    Text(mic.words.isEmpty ? maya.step?.title ?? "Thinking…" : mic.words).say(Size.body, .medium).lineLimit(1).truncationMode(.middle).frame(maxWidth: 320, alignment: .leading)
-                    if !maya.next.isEmpty { Text("+\(maya.next.count)").say(Size.small, .semibold, Tone.muted).accessibilityLabel("\(maya.next.count) more after this") }
-                }
-                .contentShape(Rectangle())
+        Group {
+            if let card = maya.cards.first {
+                CardView(card: card, alone: true) { allow, values in maya.answer(card, allow: allow, values: values) }.id(card.id)
+            } else {
+                AllowRow(name: "First, let me use your apps", note: "Turn on Maya under Accessibility. I start as soon as you do.", on: allowed.uses) { allowed.askToUse() }.padding(16)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens Maya")
-            SignButton(sign: "stop.fill", name: "Stop", filled: true) { maya.stop() }.scaleEffect(0.8)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 4)
-        .frame(height: 40)
+        .frame(width: 400)
     }
 }
 

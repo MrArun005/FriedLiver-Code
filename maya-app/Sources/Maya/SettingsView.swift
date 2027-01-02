@@ -157,7 +157,7 @@ struct WelcomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 16) {
-                Orb(mood: .rest, size: 40)
+                Sphere(mood: .rest, size: 40)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Hi, I’m Maya").say(Size.title, .semibold)
                     Text("Tell me what to do on this Mac, and I’ll do it.").say(Size.body, .regular, Tone.muted)

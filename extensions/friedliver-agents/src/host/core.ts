@@ -23,7 +23,7 @@ import { askedFor, type FullAutoKind } from '../shared/fullAuto';
 import { ASKS_EVERY_TIME, commandGuard, runsDownload, downloadTargets, FileTrail, STILL_ASKS } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
-import { IN_FRONT, APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
+import { IN_FRONT, APP_TOOLS_ENV, LIVE_ENV, OMIT_ENV, browserToolNames, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -2641,6 +2641,7 @@ export class AgentCore {
     const platform = controlPlatform() ?? 'other';
     const index = !!this.options.index && (this.options.indexEnabled?.() ?? true);
     const off = omittedTools({ platform, system: this.options.system?.settings(), index });
+    if (!this.options.browser) off.push(...browserToolNames());
     if (chatId && !off.includes('system_document') && this.inFront(chatId)) off.push(IN_FRONT);
     return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : [...off, ...MAYA_ONLY];
   }

@@ -62,7 +62,7 @@ final class Talk: NSObject, ObservableObject {
     private let voice = AVSpeechSynthesizer()
     /// What she still has to say, one after the other.
     private var lines: [String] = []
-    private var speaking = false
+    private(set) var speaking = false
     private var recogniser: SFSpeechRecognizer?
     private var task: SFSpeechRecognitionTask?
     private var pause: Task<Void, Never>?
@@ -74,6 +74,11 @@ final class Talk: NSObject, ObservableObject {
     private var hersUntil = Date.distantPast
     /// This much quiet after the last word ends a request.
     private let quiet = 0.8
+    /// Nobody talks and nothing runs for this long: the mic closes, so a talk in the room is not taken for a request.
+    private let closes: TimeInterval = 30
+    private var lastUsed = Date()
+    /// Whether a job of hers runs: she listens all that time.
+    var working: () -> Bool = { false }
 
     func toggle() {
         if on { return stop() }
@@ -99,6 +104,13 @@ final class Talk: NSObject, ObservableObject {
         level = 0
         hush()
     }
+
+    private func rest() {
+        if speaking || !words.isEmpty || working() { lastUsed = Date() } else if Date().timeIntervalSince(lastUsed) > closes { stop() }
+    }
+
+    /// She says no more of it; the mic stays as it is.
+    func quieten() { hush() }
 
     /// She says it, while the mic is on: who does not talk to her reads it.
     func say(_ text: String) {
@@ -197,7 +209,7 @@ final class Talk: NSObject, ObservableObject {
         if (try? mic.setVoiceProcessingEnabled(true)) != nil {
             mic.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
-        feed.listen(on: mic) { l in Task { @MainActor [weak self] in if let self, self.on { self.level = l } } }
+        feed.listen(on: mic) { l in Task { @MainActor [weak self] in if let self, self.on { self.level = l; self.rest() } } }
         do {
             engine.prepare()
             try engine.start()
@@ -207,6 +219,7 @@ final class Talk: NSObject, ObservableObject {
             return
         }
         on = true
+        lastUsed = Date()
         next()
     }
 
@@ -277,7 +290,7 @@ final class Talk: NSObject, ObservableObject {
     }()
 
     /// The first sentences of an answer, without its marks: the rest is read on screen.
-    private static func spoken(_ text: String) -> String {
+    static func spoken(_ text: String) -> String {
         let plain = ((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? text)
             .replacingOccurrences(of: "\n", with: " ")
         guard plain.count > 280 else { return plain }

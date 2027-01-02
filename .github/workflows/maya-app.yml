@@ -5,7 +5,7 @@ name: Maya's own app
 on:
   push:
     branches: [feature]
-    paths: ['maya-app/**', 'companion-app/Package.swift', 'companion-app/Sources/Companion/*Maya*.swift', 'companion-app/Sources/CompanionCore/Maya*.swift', '.github/workflows/maya-app.yml', 'extensions/friedliver-agents/src/standalone/**', 'extensions/friedliver-agents/native/friedliver-brain.swift']
+    paths: ['maya-app/**', 'companion-app/Package.swift', 'companion-app/Sources/Companion/*Maya*.swift', 'companion-app/Sources/Companion/OrbPanel.swift', 'companion-app/Sources/CompanionCore/Maya*.swift', 'companion-app/Sources/CompanionCore/Orb.swift', '.github/workflows/maya-app.yml', 'extensions/friedliver-agents/src/standalone/**', 'extensions/friedliver-agents/native/friedliver-brain.swift']
   workflow_dispatch:
 
 permissions:

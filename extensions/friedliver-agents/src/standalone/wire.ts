@@ -2,6 +2,7 @@
 // input and output, which only the app that started it can reach. Unlike the voice link, an answer here is the person's
 // click on a card in her window, so it does approve.
 import { bridgeTitle, waitingItems, type AppState, type ChatView } from '../shared/model';
+import { stepSummary } from '../shared/steps';
 import { modelUrl, ownModel, type OwnModel } from './models';
 import type { QuestionField, QuestionValue } from '../shared/questions';
 
@@ -91,6 +92,15 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 /** "Open Chrome", "Use TextEdit": a step in words. */
 const asked = (state: Pick<AppState, 'chats'>, chat: ChatView, i: Parameters<typeof bridgeTitle>[2]): string => bridgeTitle(state, chat, i, true).replace(/^Wants to (\w)/, (_, c: string) => c.toUpperCase());
 
+/** A tool's code name is no step to read: "Opened Chrome", "Typed in Notes". */
+const inWords = (i: Parameters<typeof stepSummary>[0]): string => {
+  const title = i.title.replace(/\s+/g, ' ');
+  if (!/^(Tool )?mcp__|^friedliver: /.test(title)) return title;
+  const { verb, text } = stepSummary(i, 160);
+  const said = verb === 'FriedLiver' ? text : `${verb} ${text}`.trim();
+  return said.charAt(0).toUpperCase() + said.slice(1);
+};
+
 /** Her engine came from an editor, and its sentences say so: her own window speaks of her. Not where the person spoke of it. */
 export const hers = (text: string, request = ''): string => (/friedliver/i.test(request) ? text : text.replace(/FriedLiver Assistant|FriedLiver/g, 'Maya'));
 
@@ -124,7 +134,7 @@ export function stepsOf(state: Pick<AppState, 'chats'>, chat: ChatView): Step[] 
   const from = chat.items.findLastIndex((i) => i.kind === 'user') + 1;
   return chat.items.slice(from).flatMap((i): Step[] =>
     i.kind === 'tool' && !i.parent
-      ? [{ id: i.id, title: cut(i.title.replace(/\s+/g, ' '), 160), state: i.status === 'failed' ? 'failed' : i.status === 'completed' || !chat.busy ? 'done' : 'running' }]
+      ? [{ id: i.id, title: cut(inWords(i), 160), state: i.status === 'failed' ? 'failed' : i.status === 'completed' || !chat.busy ? 'done' : 'running' }]
       : i.kind === 'bridge' && i.state !== 'awaiting'
         ? [{ id: i.requestId, title: cut(i.text.replace(/\s+/g, ' ').trim() || asked(state, chat, i), 160), state: i.state === 'denied' ? 'failed' : 'done' }]
         : []).slice(-60);

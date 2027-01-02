@@ -1,6 +1,15 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox
+import Combine
+import CompanionCore
+import Speech
 import SwiftUI
+
+extension NSWindow.Level {
+    /// Just in front of the Dock, as FriedLiver's own (CharacterWindow.swift).
+    static let companion = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+}
 
 /// Her one window: no title bar, above other windows, and it takes the keyboard without taking the front from the app the
 /// person is in, so "close this tab" still means theirs.
@@ -20,14 +29,14 @@ struct RootView: View {
     var sized: (CGSize) -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: place.small ? 20 : Size.corner, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Size.corner, style: .continuous)
         Group {
-            if place.small {
-                PillView(maya: maya, mic: mic) { place.small = false }
+            if !place.open {
+                AskView(maya: maya, allowed: allowed)
             } else {
                 Group {
                     switch maya.page {
-                    case .talk: TalkView(maya: maya, mic: mic, send: send)
+                    case .talk: TalkView(maya: maya, mic: mic, allowed: allowed, send: send)
                     case .settings: SettingsView(maya: maya, allowed: allowed)
                     case .models: ModelsView(maya: maya)
                     case .welcome: WelcomeView(maya: maya, allowed: allowed, done: welcomed)
@@ -44,10 +53,11 @@ struct RootView: View {
     }
 }
 
-/// Whether she is the whole window, or the small one at the top while she works in front.
+/// Whether the person has her window open. Shut, only her button at the top of the screen shows (OrbPanel.swift, the one
+/// FriedLiver has), and under it what waits for the person.
 @MainActor
 final class Place: ObservableObject {
-    @Published var small = false
+    @Published var open = false
 }
 
 @MainActor
@@ -62,6 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let welcomedKey = "welcomed"
     /// Whether the window has been put in its place once: from then on it stays where the person has it.
     private var placed = false
+    private var watching: Set<AnyCancellable> = []
+    private let orb = OrbController()
+    /// Her window was open when a job began in front: it comes back with the answer.
+    private var back = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: Size.width, height: 72), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -80,17 +94,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.contentView = host
         self.panel = panel
 
-        maya.needsYou = { [weak self] in self?.place.small = false; self?.show() }
-        maya.over = { [weak self] in
-            // The next on her list begins at once: her window stays out of its way.
-            guard let self, self.place.small, self.maya.next.isEmpty else { return }
-            self.place.small = false
-            self.show()
+        maya.over = { [weak self] in self?.over() }
+        maya.began = { [weak self] in
+            // She works where the person watches: her window leaves the middle of the screen.
+            guard let self, self.maya.settings.works == "front", self.place.open else { return }
+            self.back = true
+            self.place.open = false
         }
-        maya.began = { [weak self] in if let self, self.maya.settings.works == "front" { self.place.small = true } }
-        maya.aloud = { [weak self] in self?.mic.say($0) }
+        maya.aloud = { [weak self] in
+            self?.mic.say($0)
+            self?.tell($0)
+        }
         mic.said = { [weak self] in self?.send($0) }
         mic.begun = { [weak self] in self?.maya.near() }
+        mic.working = { [weak self] in self?.maya.busy ?? false }
+        allowed.$uses.removeDuplicates().sink { [weak self] on in
+            // Told before the new value is stored: asked again a moment later.
+            guard on else { return }
+            Task { @MainActor in self?.goOn() }
+        }.store(in: &watching)
+        for trouble in [maya.$trouble, mic.$trouble] {
+            trouble.removeDuplicates().sink { [weak self] t in
+                if !t.isEmpty { self?.tell(t) }
+            }.store(in: &watching)
+        }
+        place.$open.removeDuplicates().combineLatest(maya.$cards.map(\.isEmpty).removeDuplicates(), maya.$held.map(\.isEmpty).removeDuplicates())
+            .sink { [weak self] _ in Task { @MainActor in self?.arrange() } }.store(in: &watching)
+        button()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "Maya")
@@ -99,17 +129,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings", action: #selector(settings), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Put Maya Back at the Top", action: #selector(toTop), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit Maya", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         item.menu = menu
-        key = GlobalHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), action: { [weak self] in self?.toggle() })
+        orb.menu = { menu }
+        key = GlobalHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), action: { [weak self] in self?.type() })
         // Copy, paste and undo reach a text field only through a menu that has them.
         NSApp.mainMenu = editMenu()
 
         if CommandLine.arguments.contains("--voice") { return mic.check() }
         if let state = demo { return picture(state) }
-        if !UserDefaults.standard.bool(forKey: welcomedKey) { maya.page = .welcome }
         maya.start()
-        show()
+        orb.show()
+        guard UserDefaults.standard.bool(forKey: welcomedKey) else {
+            maya.page = .welcome
+            return show()
+        }
     }
 
     private func editMenu() -> NSMenu {
@@ -138,57 +173,144 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func send(_ words: String) {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // Without it nothing she starts can be finished: said before the first step, and the request kept.
+        guard AXIsProcessTrusted() else {
+            maya.trouble = ""
+            maya.request = text
+            maya.held = text
+            mic.say("macOS has to let me use your apps first. Turn on Maya in the list, and I’ll start.")
+            allowed.askToUse()
+            allowed.watch(true)
+            return
+        }
+        maya.held = ""
         let front = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0.localizedName }
         maya.ask(text, front: front)
-        // She works where the person watches: her window leaves the middle of the screen. What is said while she works may
-        // be a question, so there it stays as it is.
-        if maya.settings.works == "front", !maya.busy { place.small = true }
+    }
+
+    /// macOS lets her use apps now: what was asked before it did.
+    private func goOn() {
+        guard !maya.held.isEmpty, AXIsProcessTrusted() else { return }
+        allowed.watch(false)
+        send(maya.held)
     }
 
     private func welcomed() {
         UserDefaults.standard.set(true, forKey: welcomedKey)
         maya.page = .talk
-        show()
+        place.open = false
+        orb.note("Click to talk · ⌥Space to type", sticky: true)
     }
 
-    /// The window takes its content's size with its top where it was; the small one sits at the top of the screen.
+    // MARK: her button
+
+    private func button() {
+        Orb.home = "Maya"
+        OrbController.micSays = { $0 == .open ? "Listening. Click to stop." : "Talk to Maya" }
+        orb.state = { [weak self] in self?.now() ?? Orb.Input() }
+        orb.words = { [weak self] in self?.mic.words ?? "" }
+        orb.sound = { [weak self] in self?.mic.on == true ? .open : .closed }
+        orb.onMute = { [weak self] in self?.mic.toggle() }
+        orb.onListen = { [weak self] in if let self, !self.mic.on { self.mic.toggle() } }
+        orb.onStop = { [weak self] in
+            guard let self else { return }
+            // The job; else what she is saying; else the listening.
+            if self.maya.busy { self.maya.stop(); self.mic.quieten() } else if self.mic.speaking { self.mic.quieten() } else { self.mic.stop() }
+        }
+        orb.onSend = { [weak self] text, done in
+            guard let self, self.maya.ready else { return done(false) }
+            self.send(text)
+            done(true)
+        }
+        orb.onOpen = { [weak self] in self?.show() }
+        orb.onSetUp = { [weak self] in self?.settings() }
+        orb.moved = { [weak self] in if let self, !self.place.open { self.arrange() } }
+    }
+
+    /// What she is doing, for her button.
+    private func now() -> Orb.Input {
+        let may = AVCaptureDevice.authorizationStatus(for: .audio) != .denied && SFSpeechRecognizer.authorizationStatus() != .denied
+        var tasks: [AgentChat] = []
+        if let card = maya.cards.first {
+            tasks = [AgentChat(id: card.id, title: card.title, agent: "Maya", status: "", ask: card.title, state: "waiting")]
+        } else if maya.busy {
+            let more = maya.next.isEmpty ? "" : " · \(maya.next.count) next"
+            tasks = [AgentChat(id: "now", title: maya.request, agent: "Maya", status: "", state: "working", doing: (maya.step?.title ?? "Thinking…") + more)]
+        }
+        return Orb.Input(voiceOk: may, hearing: mic.on && !mic.speaking && (!maya.busy || !mic.words.isEmpty), level: mic.level, speaking: mic.speaking && maya.cards.isEmpty, working: maya.busy, tasks: tasks)
+    }
+
+    /// A line of hers under the button, where her window is not open; a click on it opens that.
+    private func tell(_ text: String) {
+        guard !place.open else { return }
+        orb.note(Talk.spoken(text), sticky: true) { [weak self] in self?.show() }
+    }
+
+    private func over() {
+        // The next on her list begins at once: her window stays out of its way.
+        guard maya.next.isEmpty else { return }
+        if back {
+            back = false
+            show()
+        } else if maya.answer.isEmpty, maya.trouble.isEmpty {
+            orb.acknowledge("Done")
+        }
+    }
+
+    // MARK: her window
+
+    /// On screen only when the person has it open, or something waits for them.
+    private func arrange() {
+        guard panel != nil else { return }
+        let asks = !maya.cards.isEmpty || !maya.held.isEmpty
+        guard place.open || asks else { return panel.orderOut(nil) }
+        fit(panel.contentView?.fittingSize ?? panel.frame.size)
+        panel.orderFrontRegardless()
+    }
+
+    /// The window takes its content's size with its top where it was; what waits for the person sits under her button.
     private func fit(_ size: CGSize) {
         guard size.width > 0, size.height > 0, let screen = panel.screen ?? NSScreen.main else { return }
-        let at = screen.visibleFrame
+        let under = orb.whereItShows
+        let at = place.open ? screen.visibleFrame : under.screen
         var frame = panel.frame
-        let stays = placed && !place.small && abs(frame.width - size.width) < 1
-        let top = place.small ? at.maxY - 8 : stays ? frame.maxY : at.maxY - at.height * 0.16
-        let middle = stays ? frame.midX : at.midX
-        placed = true
+        let stays = placed && place.open && abs(frame.width - size.width) < 1
+        // Clear of the button and its line of words.
+        let top = !place.open ? under.frame.minY + 30 : stays ? frame.maxY : at.maxY - at.height * 0.16
+        let middle = !place.open ? under.frame.midX : stays ? frame.midX : at.midX
+        placed = placed || place.open
         frame.size = size
-        frame.origin = NSPoint(x: (middle - size.width / 2).rounded(), y: max(at.minY + 8, (top - size.height).rounded()))
+        frame.origin = NSPoint(x: min(max((middle - size.width / 2).rounded(), at.minX + 8), at.maxX - size.width - 8), y: max(at.minY + 8, (top - size.height).rounded()))
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
     }
 
     @objc private func show() {
-        panel.orderFrontRegardless()
-        if !place.small {
-            panel.makeKey()
-            maya.near()
-            NotificationCenter.default.post(name: .mayaShown, object: nil)
-        }
+        place.open = true
+        arrange()
+        panel.makeKey()
+        maya.near()
+        NotificationCenter.default.post(name: .mayaShown, object: nil)
     }
 
     private func hide() {
-        if maya.busy { place.small = true } else { panel.orderOut(nil) }
+        back = false
+        place.open = false
     }
 
-    private func toggle() {
-        if place.small { place.small = false; return show() }
-        panel.isVisible && panel.isKeyWindow ? hide() : show()
+    /// ⌥Space: the box under her button, or her open window shut.
+    private func type() {
+        if place.open { return hide() }
+        maya.near()
+        orb.openTypeBox("")
     }
+
+    @objc private func toTop() { orb.toTop() }
 
     @objc private func stop() { maya.stop() }
 
     @objc private func settings() {
         maya.page = .settings
-        place.small = false
         show()
     }
 
@@ -205,6 +327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         maya.ready = true
         maya.found = ["claude", "codex"]
         maya.settings.asks = "money"
+        /// Her button alone, as she is on screen; else her window is open.
+        var button = false
         let steps = [Step(id: "1", title: "Open Calendar", state: "done"), Step(id: "2", title: "Go to Friday, 9 January", state: "done"), Step(id: "3", title: "New event “Dentist”, 10:00 to 10:30", state: "running")]
         switch parts.first {
         case "working":
@@ -213,10 +337,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             maya.busy = true
             maya.next = [.init(id: "1", text: "Find a cheap flight to Delhi"), .init(id: "2", text: "Email Dana the report")]
             maya.note = "An ounce is about 28 grams."
-        case "pill":
+        case "rest": button = true
+        case "listening":
+            button = true
+            mic.on = true
+            mic.level = 0.6
+            mic.words = "open chrome and play the most viewed Sidemen video"
+        case "type":
+            button = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.orb.openTypeBox("") }
+        case "busy":
+            button = true
             maya.steps = steps
             maya.busy = true
-            place.small = true
+        case "said":
+            button = true
+            tell("Done. The video is playing in Chrome.")
         case "done":
             maya.request = "Put a dentist visit in my calendar for Friday at 10"
             maya.steps = steps.map { Step(id: $0.id, title: $0.title, state: "done") }
@@ -225,11 +361,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             maya.request = "Order the same coffee as last week"
             maya.steps = [Step(id: "1", title: "Open the shop in Chrome", state: "done"), Step(id: "2", title: "Add “House blend, 250 g”", state: "done")]
             maya.busy = true
+            button = true
             maya.cards = [Card(id: "c", kind: "bridge", title: "Pay · ₹499 · Coffee shop", detail: "Press “Place order” in Chrome", hold: true, money: true)]
         case "question":
             maya.request = "Message Dana that I’m late"
             maya.busy = true
+            button = true
             maya.cards = [Card(id: "c", kind: "question", title: "Which Dana?", detail: "", hold: false, money: false, fields: [.init(key: "a", title: "", type: "choice", options: [.init(value: "1", title: "Dana Lee", description: "Messages, yesterday"), .init(value: "2", title: "Dana Roy", description: "WhatsApp")], required: true)])]
+        case "held":
+            button = true
+            maya.request = "Play something calm"
+            maya.held = maya.request
         case "settings": maya.page = .settings
         case "models":
             maya.here = [.init(name: "Ollama", url: "http://127.0.0.1:11434/v1", models: ["qwen3:8b", "llama3.2:3b"])]
@@ -237,7 +379,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "welcome": maya.page = .welcome
         default: break
         }
-        show()
+        orb.show()
+        if button { arrange() } else { show() }
     }
 }
 

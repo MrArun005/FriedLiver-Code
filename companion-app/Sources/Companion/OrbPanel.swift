@@ -308,7 +308,7 @@ private final class OrbMic: NSView {
             guard sound != oldValue else { return }
             isHidden = sound == .none
             needsDisplay = true
-            let says = sound == .muted ? "Microphone muted. Click to hear again (⌃⌥M)" : "\(sound == .open ? "Microphone on" : "Microphone closed until she needs it"). Click to mute (⌃⌥M)"
+            let says = OrbController.micSays(sound)
             toolTip = says
             setAccessibilityLabel(says)
         }
@@ -509,6 +509,10 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     /// The microphone, all of it: what its button shows, and a click on it.
     enum Sound { case none, open, closed, muted }
     var sound: () -> Sound = { .none }
+    /// What its button says it does (Maya's own app has no mute, and says it its own way).
+    static var micSays: (Sound) -> String = { sound in
+        sound == .muted ? "Microphone muted. Click to hear again (⌃⌥M)" : "\(sound == .open ? "Microphone on" : "Microphone closed until she needs it"). Click to mute (⌃⌥M)"
+    }
     var onMute: () -> Void = {}
     /// Sent from the type box; `done(true)` once FriedLiver has the line, `done(false)` when it could not take it (the
     /// words then stay in the box).
