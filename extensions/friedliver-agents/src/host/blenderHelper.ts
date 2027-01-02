@@ -290,7 +290,9 @@ else:
     r.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
     scene.cycles.samples = 32
-    scene.cycles.use_denoising = True
+    # Some builds (Ubuntu's own) have no denoiser and refuse to draw with it on: a little grain there, and a picture.
+    import _cycles
+    scene.cycles.use_denoising = getattr(_cycles, 'with_openimagedenoise', True)
 r.resolution_x, r.resolution_y, r.resolution_percentage = S['width'], S['height'], 100
 r.image_settings.file_format = 'PNG'
 attempt(scene.view_settings, 'look', 'AgX - Medium High Contrast', 'Medium High Contrast')

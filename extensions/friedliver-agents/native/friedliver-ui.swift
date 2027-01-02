@@ -1498,6 +1498,13 @@ func bySpotlight(_ name: String) -> String? {
     guard await_(1.5, shown) else { return "Spotlight did not come up" }
     stage("spotlight")
     func box() -> String { (attribute(search, kAXFocusedUIElementAttribute as String) as AXUIElement?).flatMap { attribute($0, kAXValueAttribute as String) as String? } ?? "" }
+    // Letters sent before its box is there are lost, and were written again half a second later.
+    _ = await_(0.6) {
+        guard let on: AXUIElement = attribute(search, kAXFocusedUIElementAttribute as String) else { return false }
+        let role: String = attribute(on, kAXRoleAttribute as String) ?? ""
+        return role == "AXTextField" || role == "AXComboBox" || role == "AXTextArea"
+    }
+    stage("box")
     func write() {
         // What was searched for last is still there, selected: it is written over.
         if !box().isEmpty { tapKey(0, .maskCommand) }
