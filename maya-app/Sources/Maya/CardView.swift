@@ -115,8 +115,8 @@ struct HoldButton: View {
             .frame(height: 32)
             .background {
                 GeometryReader { g in
-                    Tone.needsYou.opacity(0.55)
-                    Tone.needsYou.frame(width: held ? g.size.width : 0).animation(held ? .linear(duration: needed) : .easeOut(duration: 0.15), value: held)
+                    Tone.needsYou
+                    Color.black.opacity(0.25).frame(width: held ? g.size.width : 0).animation(held ? .linear(duration: needed) : .easeOut(duration: 0.15), value: held)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

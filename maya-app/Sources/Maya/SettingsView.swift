@@ -106,7 +106,7 @@ struct SettingsView: View {
                 Row(name: "Maya thinks with", note: "Claude, Codex and others, a model on this Mac, or any online.") {
                     Button { maya.page = .models } label: {
                         HStack(spacing: 8) {
-                            Text(ModelsView.name(maya.settings)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+                            Text(ModelsView.short(maya.settings)).fixedSize()
                             Image(systemName: "chevron.right").font(.system(size: Size.small, weight: .semibold)).foregroundStyle(Tone.muted)
                         }
                     }
@@ -167,7 +167,7 @@ struct WelcomeView: View {
                 AllowRow(name: "Use apps", note: "Accessibility: to press and type for you.", on: allowed.uses) { allowed.askToUse() }
                 AllowRow(name: "See the screen", note: "Screen Recording: to see what an app shows.", on: allowed.sees) { allowed.askToSee() }
                 Row(name: "A model to think with", note: !maya.ready || thinks ? "You can change it any time in Settings." : "Claude, Codex, a model on this Mac, or any online with your key.") {
-                    Button(thinks ? ModelsView.name(first) : "Choose") { maya.page = .models }.buttonStyle(QuietButton())
+                    Button(thinks ? ModelsView.short(first) : "Choose") { maya.page = .models }.buttonStyle(QuietButton())
                 }
                 Row(name: "Ask you", note: asks == "money" ? "I work on my own. Paying, deleting and what can’t be undone always ask." : "I ask before each step that changes something.") {
                     Pick(choices: [("money", "For money only"), ("steps", "At each step")], now: asks) { asks = $0 }

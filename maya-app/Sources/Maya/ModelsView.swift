@@ -44,6 +44,12 @@ struct ModelsView: View {
         s.agent == "own" ? (s.own?.model.split(separator: "/").last.map(String.init) ?? "A model") : agents.first { $0.id == s.agent }?.name ?? s.agent
     }
 
+    /// That name where there is little room.
+    static func short(_ s: Settings) -> String {
+        let all = name(s)
+        return all.count > 28 ? "\(all.prefix(16))…\(all.suffix(10))" : all
+    }
+
     private var url: String { Self.providers[provider].url.isEmpty ? address.trimmingCharacters(in: .whitespaces) : Self.providers[provider].url }
     private var signedIn: [(id: String, name: String)] { Self.agents.filter { maya.found.contains($0.id) } }
 
