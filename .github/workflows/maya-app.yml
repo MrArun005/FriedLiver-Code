@@ -1,0 +1,40 @@
+name: Maya's own app
+
+# Builds Maya as an app of her own (maya-app) on a real Mac, starts it, and keeps a picture of every page. Nothing built
+# here is kept or released: a private copy is made by build.yml.
+on:
+  push:
+    branches: [feature]
+    paths: ['maya-app/**', '.github/workflows/maya-app.yml', 'extensions/friedliver-agents/src/standalone/**', 'extensions/friedliver-agents/native/friedliver-brain.swift']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maya-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build
+        run: |
+          (cd extensions/friedliver-agents && npm ci --ignore-scripts)
+          maya-app/scripts/bundle.sh
+      - name: Look at it, and ask it one thing
+        run: maya-app/scripts/check.sh "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: maya-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 3

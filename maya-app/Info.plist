@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Maya</string>
+	<key>CFBundleDisplayName</key>
+	<string>Maya</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.friedliver.maya</string>
+	<key>CFBundleExecutable</key>
+	<string>Maya</string>
+	<key>CFBundleIconFile</key>
+	<string>Maya</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Maya works in the apps you ask her to use.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Maya listens while the mic button is on, so you can say what to do.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Maya turns what you say into text while the mic button is on.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

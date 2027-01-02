@@ -1,0 +1,29 @@
+#!/bin/bash
+# Looks at a built Maya.app on a real Mac: pictures of every page into the folder given, then the app itself started as a
+# person starts it, and its engine asked for one thing that needs no model.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+shots="$1"
+mkdir -p "$shots"
+app="$PWD/dist/Maya.app"
+for page in idle-dark working-dark pill-dark done-dark pay-dark question-dark settings-dark welcome-dark done-light pay-light settings-light; do
+  "$app/Contents/MacOS/Maya" --picture "$page" & p=$!
+  sleep 2.5
+  kill -0 "$p" || { echo "::error::$page ended by itself"; exit 1; }
+  screencapture -x "$shots/$page.png"
+  kill "$p"; wait "$p" 2>/dev/null || true
+done
+
+open "$app"
+for _ in $(seq 20); do pgrep -f "Resources/engine/dist/maya.js" >/dev/null && break; sleep 0.5; done
+sleep 2
+screencapture -x "$shots/started.png"
+pid=$(pgrep -x Maya); engine=$(pgrep -f "Resources/engine/dist/maya.js")
+echo "window $(ps -o rss= -p "$pid") KB, engine $(ps -o rss= -p "$engine") KB"
+osascript -e 'quit app "Maya"' || kill "$pid"
+for _ in $(seq 20); do pgrep -f "Resources/engine/dist/maya.js" >/dev/null || break; sleep 0.5; done
+if pgrep -f "Resources/engine/dist/maya.js"; then echo "::error::her engine stayed after she quit"; exit 1; fi
+
+node scripts/ask.mjs "$app/Contents/Resources/engine" "open TextEdit"
+for _ in $(seq 10); do pgrep -x TextEdit >/dev/null && break; sleep 0.5; done
+pgrep -x TextEdit || { echo "::error::TextEdit did not open"; exit 1; }
