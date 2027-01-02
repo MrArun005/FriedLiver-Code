@@ -538,9 +538,14 @@ export function parseKeys(text: string): KeyCombo | undefined {
   return { mods: ordered, key: key === 'enter' ? 'return' : key };
 }
 
+/** Cmd+W or Ctrl+W: it closes a tab in a browser, and in any other app its window or document. */
+export const closesTab = (text: string): boolean => /^\s*(cmd|command|⌘|ctrl|control|⌃)\s*\+\s*w\s*$/i.test(text);
+/** The keys as this app gets them: in a browser also the ones that close its tab, as a person does (Cmd+Shift+T brings it back). */
+export const keysFor = (text: string, app: string): KeyCombo | undefined => parseKeys(text) ?? (closesTab(text) && isBrowserApp(app) ? { mods: [/^\s*c(md|om)|⌘/i.test(text) ? 'cmd' : 'ctrl'], key: 'w' } : undefined);
+
 /** Why system_ui_keys does not send this, in words an agent can act on; '' when it does. */
-export function keysRefusal(text: string): string {
-  if (parseKeys(text)) return '';
+export function keysRefusal(text: string, app = ''): string {
+  if (keysFor(text, app)) return '';
   const many = /^(.+?)\s*[*×]\s*\d+$/.exec(text);
   const one = many && parseKeys(many[1]);
   if (one) return repeats(one) ? `one step presses a key ${KEY_TIMES} times at most; to go to the end of the rows use ctrl+down, and ctrl+shift+down to select to there` : 'only keys that move, and undo or redo, are pressed several times by "*": give any other once for each time';
@@ -549,7 +554,7 @@ export function keysRefusal(text: string): string {
   const held = parts.slice(0, -1).some((m) => m !== 'shift');
   if (key.length === 1 && !held) return 'a letter or digit on its own is typed with system_ui_type, not pressed';
   if (!KEY_NAMES.has(key)) return `"${key.slice(0, 20)}" is not a key it knows (return, tab, escape, delete, up, down, home, end, pageup, pagedown, f1 to f12, a letter with ctrl, alt or cmd; on a Mac also play_pause, next_track, previous_track, brightness_up and brightness_down)`;
-  return 'it closes, quits or switches windows, which this tool never does: to close a document or a dialog, press its button or its menu item with system_ui_act';
+  return 'it closes, quits or switches windows, which this tool never does: to close a document or a dialog, press its button or its menu item with system_ui_act (cmd+w is sent to a browser only, where it closes the tab in front)';
 }
 
 const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };

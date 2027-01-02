@@ -9,7 +9,7 @@ import { letGo, plainWindow, weighs } from './letGo';
 import { handle } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { auditLine, JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
-import { alwaysAllowable, isBrowserApp, isDangerousApp, isRiskyControl, isRiskyKeys, KEY_NAMES, keysWords, parseKeys, SYSTEM_LIMITS, uiOutline, unsupportedOn, UI_TOOLS, winKeysWords } from '../src/shared/system';
+import { alwaysAllowable, isBrowserApp, isDangerousApp, isRiskyControl, isRiskyKeys, KEY_NAMES, keysWords, parseKeys, SYSTEM_LIMITS, uiOutline, unsupportedOn, UI_TOOLS, winKeysWords, keysFor, keysRefusal } from '../src/shared/system';
 
 const signal = new AbortController().signal;
 const HELPER = '/app/bin/friedliver-ui';
@@ -62,6 +62,21 @@ describe('system_ui_* arguments (parseCall)', () => {
     // cmd+space (Spotlight) is taken, as its own search shortcut (screen.test.ts; owner's decision, delegated, 2026-12-15).
     expect(parseCall('system_ui_keys', { app: 'Notes', keys: 'cmd+space' })).toEqual({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+space' });
     for (const bad of ['', 'a', 'hello', 'cmd+q', 'cmd+w', 'cmd+tab', 'win+r', 'win+v', 'ctrl+win', 'cmd+', 'super+s', 'cmd+s+d', 'cmd+ss', 'x'.repeat(41)]) expect(parseCall('system_ui_keys', { app: 'Notes', keys: bad }), bad).toBeNull();
+  });
+  it('closes a tab with Cmd+W in a browser only, alone and in a plan; quits nothing there', () => {
+    const plan = (app: string, keys: string) => parseCall('system_ui_plan', { app, steps: [{ do: 'keys', keys, effect: 'reversible' }] });
+    for (const app of ['Google Chrome', 'Safari', 'firefox-esr']) for (const keys of ['cmd+w', 'Command + W', 'ctrl+w']) {
+      expect(parseCall('system_ui_keys', { app, keys }), `${app} ${keys}`).toMatchObject({ keys });
+      expect(plan(app, keys), `${app} ${keys}`).not.toBeNull();
+      expect(keysFor(keys, app)).toMatchObject({ key: 'w' });
+    }
+    for (const app of ['TextEdit', 'LibreOffice', 'Finder', 'Terminal']) {
+      expect(parseCall('system_ui_keys', { app, keys: 'cmd+w' }), app).toBeNull();
+      expect(plan(app, 'cmd+w'), app).toBeNull();
+      expect(keysRefusal('cmd+w', app)).toMatch(/to a browser only/);
+    }
+    for (const keys of ['cmd+q', 'cmd+shift+w', 'cmd+alt+w', 'ctrl+f4', 'cmd+w*3']) expect(parseCall('system_ui_keys', { app: 'Google Chrome', keys }), keys).toBeNull();
+    expect(parseCall('system_ui_save', { app: 'Google Chrome', path: '/a/b.pdf', keys: 'cmd+w' })).toBeNull();
   });
 });
 

@@ -112,6 +112,17 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(r.said).toContain('Sentence number 12');
   }, 60_000);
 
+  it('a tab closed with its keys: it has gone, and the one before is there', async () => {
+    const tabs = () => execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "Application('Google Chrome').windows[0].tabs.url().join(' ')"], { encoding: 'utf8', timeout: 15_000 });
+    await timed('a tab to close', { tool: 'system_open', url: `http://127.0.0.1:${port}/close-me`, in: 'Google Chrome' });
+    expect(tabs()).toContain('/close-me');
+    const before = tabs().split(' ').length;
+    const r = await timed('close the tab', { tool: 'system_ui_keys', app: 'Google Chrome', keys: 'cmd+w' });
+    expect(tabs()).not.toContain('/close-me');
+    expect(tabs().split(' ')).toHaveLength(before - 1);
+    expect(r.ms).toBeLessThan(5000);
+  }, 60_000);
+
   it('where a person would click for it: the Dock, the address bar, the window’s own buttons', () => {
     const pid = execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { encoding: 'utf8' }).trim().split('\n')[0];
     const aim = (...a: string[]) => {
@@ -221,7 +232,7 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       const csv = path.join(dir, 'birds.csv');
       const file = path.join(dir, 'birds.xlsx');
       writeFileSync(csv, 'Bird,Count\nHeron,12\nTern,7\n');
-      execFileSync('/usr/bin/open', ['-a', 'LibreOffice', csv]);
+      execFileSync('/usr/bin/open', ['-a', 'LibreOffice', csv], { timeout: 60_000 });
       const plan = (steps: unknown[]) => ({ tool: 'system_ui_plan', app: 'LibreOffice', steps }) as SystemCall;
       // Its first start takes long, and asks how the .csv is to be read.
       let shown = '';

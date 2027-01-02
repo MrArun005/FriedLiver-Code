@@ -8,7 +8,7 @@ import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
 import { effectOf, type Effect } from '../shared/stepPolicy';
-import { SETTING_NAMES, type SettingName, SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
+import { SETTING_NAMES, type SettingName, SYSTEM_LIMITS, closesTab, isBrowserApp, keysFor, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
 import { parseSay, type SayCall } from '../shared/say';
@@ -340,7 +340,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_ui_keys':
       // The search shortcuts (cmd+space, the Windows key, Win+S) and the Windows key's own shortcuts are their own small
       // path (screenRisk.ts); a Windows-key combination not on that list (Win+R, Win+V) is not taken.
-      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && (parseKeys(a.keys) || searchKeys(a.keys) || isWinShortcut(a.keys) || isMediaKey(a.keys)) ? { tool, app: a.app, keys: a.keys } : null;
+      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && (keysFor(a.keys, a.app) || searchKeys(a.keys) || isWinShortcut(a.keys) || isMediaKey(a.keys)) ? { tool, app: a.app, keys: a.keys } : null;
     case 'system_ui_point':
       // `at: 'pointer'` (where the person's own pointer is) is FriedLiver's, for a spoken "click": never an agent's.
       if (a.at !== undefined) return null;
@@ -352,6 +352,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_ui_plan': {
       if (!name(a.app) || !only(a, ['app', 'steps']) || !Array.isArray(a.steps) || a.steps.length < 1 || a.steps.length > PLAN_MAX) return null;
       const steps = a.steps.map(planStep);
+      // Cmd+W closes a browser's tab; anywhere else it would close a window or a document.
+      if (!isBrowserApp(a.app) && steps.some((s) => s?.do === 'keys' && closesTab(s.keys))) return null;
       return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
     }
     // A plan of one step: weighed, shown and done as that.
@@ -514,7 +516,7 @@ export function planStep(raw: unknown): PlanStep | null {
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'click' || s.do === 'double_click') return only(s, ['do', 'x', 'y', 'expect']) && coord(s.x) && coord(s.y) ? withCheck({ do: s.do as 'click' | 'double_click', x: s.x, y: s.y }) : null;
   if (s.do === 'drag') return only(s, ['do', 'x', 'y', 'to_x', 'to_y', 'expect']) && coord(s.x) && coord(s.y) && coord(s.to_x) && coord(s.to_y) ? withCheck({ do: 'drag' as const, x: s.x, y: s.y, toX: s.to_x, toY: s.to_y }) : null;
-  if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && (parseKeys(s.keys) || closesTab(s.keys)) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
   if (s.do === 'save_as') return only(s, ['do', 'path', 'keys']) && plainText(s.path, 1000) && s.path.trim() !== '' && (s.keys === undefined || (typeof s.keys === 'string' && s.keys.length <= 40 && savesByKeys(s.keys))) ? { do: 'save_as' as const, path: s.path, ...(s.keys ? { keys: s.keys as string } : {}) } : null;
   if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;
   if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;

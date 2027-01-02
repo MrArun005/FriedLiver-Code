@@ -20,7 +20,7 @@ import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefor
 import { dialogs, fits, nameWords, sameAgain } from '../shared/namedSteps';
 import { asksSomething, lostInSaving, documentAlone, documentName, fileMenu, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, inLibreOfficeDocument, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, joinKeys, movesOnly, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysFor, keysWords, joinKeys, movesOnly, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { checkTyped } from '../shared/typedCheck';
@@ -5709,7 +5709,7 @@ export class SystemControl {
         const system = systemKeys(call.keys, p === 'mac' || p === 'win' ? p : 'other');
         if (typeof system === 'string') throw new Error(system);
         if (system) return this.screen.prepareSystemKeys(app, system);
-        const keys = parseKeys(call.keys);
+        const keys = keysFor(call.keys, app.name);
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
         // Windows and Linux name them their own way (cmd is Ctrl there).
         const words = p === 'mac' ? keysWords(keys) : winKeysWords(keys);
@@ -10084,7 +10084,7 @@ function panelStep(call: SystemCall, { on, ends }: Prepared): PanelStep | undefi
   if (call.tool === 'system_ui_act') return call.action === 'set_value' ? { how: 'set_value', id: call.id, value: call.value } : call.action === 'focus' ? undefined : { how: call.action, id: call.id };
   if (call.tool === 'system_ui_type') return { how: 'type', text: call.text };
   if (call.tool === 'system_ui_keys') {
-    const keys = parseKeys(call.keys);
+    const keys = keysFor(call.keys, call.app);
     return keys && { how: 'keys', ...keys };
   }
   if (call.tool !== 'system_ui_point' || /^(move|scroll|right_click)$/.test(call.action)) return undefined;

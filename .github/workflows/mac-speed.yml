@@ -54,6 +54,8 @@ jobs:
         run: |
           brew install --cask libreoffice & npm ci --ignore-scripts
           wait %1
+          # A downloaded app's first start asks a question of macOS's own, and nobody is there to answer it.
+          xattr -dr com.apple.quarantine /Applications/LibreOffice.app
           npx vitest run test/macSpeed.test.ts -t LibreOffice
   windows:
     runs-on: windows-latest
