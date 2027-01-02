@@ -1,0 +1,131 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Maya's sound</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<script>
+// Never shown. Plays her voice and the guest's, and listens: the browser's echo cancelling takes what this app plays out of
+// what the microphone hears, so she can be spoken to while she speaks. Nothing is written to a file.
+const RATE = 16000;
+let now = null; // the open microphone: { id, clean, raw, node }
+let ear = null; // the 16 kHz side: what is heard goes through here
+let mouth = null; // the loudspeaker's side
+let guestOut = null; // the guest's sound, on its way to the ear
+let from = 'mic'; // whose sound she hears: 'mic', 'guest' or 'nobody'
+const playing = { maya: new Map(), guest: new Map() }; // piece -> its node
+const ends = { maya: 0, guest: 0 };
+
+const int16 = (f) => { const o = new Int16Array(f.length); for (let i = 0; i < f.length; i++) o[i] = Math.max(-32768, Math.min(32767, Math.round(f[i] * 32767))); return o; };
+const one = (ctx) => { const g = ctx.createGain(); [g.channelCount, g.channelCountMode] = [1, 'explicit']; return g; };
+function speaker() {
+  if (!mouth) mouth = new AudioContext();
+  if (mouth.state !== 'running') mouth.resume();
+  return mouth;
+}
+/** The guest speaks to the room, and the same sound goes to the ear: as anybody's, from the sound itself. */
+function guestSide() {
+  const ctx = speaker();
+  if (!guestOut) {
+    guestOut = ctx.createGain();
+    guestOut.connect(ctx.destination);
+  }
+  if (ear && !ear.guest) {
+    const to = ctx.createMediaStreamDestination();
+    guestOut.connect(to);
+    ear.guest = ear.createMediaStreamSource(to.stream);
+    const only = one(ear);
+    ear.guest.connect(only);
+    only.connect(ear.both, 0, 2);
+  }
+  return guestOut;
+}
+
+function close() {
+  const n = now;
+  now = null;
+  if (ear) { ear.node.onaudioprocess = null; ear.close().catch(() => {}); ear = null; }
+  for (const s of [n?.clean, n?.raw]) for (const t of s ? s.getTracks() : []) { t.onended = null; t.stop(); }
+  // The guest's way to the ear is made anew with the next one.
+  if (guestOut) { guestOut.disconnect(); guestOut = null; }
+}
+async function open(id) {
+  close();
+  const n = (now = { id });
+  const ask = (echo) => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: echo, noiseSuppression: false, autoGainControl: false } });
+  try {
+    n.clean = await ask(true);
+    // The same sound without it: with headphones on there is no echo, and cancelling takes parts of the person's words.
+    n.raw = now === n ? await ask(false).catch(() => null) : null;
+    if (now !== n) { for (const s of [n.clean, n.raw]) for (const t of s ? s.getTracks() : []) t.stop(); return; }
+    ear = new AudioContext({ sampleRate: RATE });
+    ear.both = ear.createChannelMerger(3);
+    for (const [i, s] of [n.clean, n.raw].entries()) {
+      if (!s) continue;
+      const only = one(ear);
+      ear.createMediaStreamSource(s).connect(only);
+      only.connect(ear.both, 0, i);
+    }
+    ear.node = ear.createScriptProcessor(512, 3, 1);
+    ear.node.onaudioprocess = (e) => {
+      if (now !== n || from === 'nobody') return;
+      const ch = (i) => int16(e.inputBuffer.getChannelData(i));
+      if (from === 'guest') sound.heard('guest', ch(2), null);
+      else sound.heard('mic', ch(0), n.raw ? ch(1) : null);
+    };
+    ear.both.connect(ear.node);
+    const mute = ear.createGain();
+    mute.gain.value = 0;
+    ear.node.connect(mute);
+    mute.connect(ear.destination);
+    n.clean.getAudioTracks()[0].onended = () => { if (now === n) { close(); sound.tell({ kind: 'lost', id }); } };
+    if (ear.state !== 'running') await ear.resume();
+    if (now === n) sound.tell({ kind: 'open', id, device: n.clean.getAudioTracks()[0].label });
+  } catch (err) {
+    if (now === n) close();
+    sound.tell({ kind: 'error', id, name: String(err && err.name), message: String((err && err.message) || err).slice(0, 200) });
+  }
+}
+
+function play({ who, id, samples, rate, last }) {
+  const ctx = speaker();
+  const buffer = ctx.createBuffer(1, samples.length, rate);
+  buffer.copyToChannel(samples, 0);
+  const node = ctx.createBufferSource();
+  node.buffer = buffer;
+  node.connect(who === 'guest' ? guestSide() : ctx.destination);
+  const at = Math.max(ctx.currentTime + 0.01, ends[who]);
+  ends[who] = at + buffer.duration;
+  playing[who].set(node, id);
+  node.onended = () => { if (playing[who].delete(node) && last) sound.tell({ kind: 'played', who, id }); };
+  node.start(at);
+  sound.tell({ kind: 'playing', who, id, inMs: Math.round((at - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000) });
+}
+function silence(who) {
+  const gone = [...playing[who].keys()];
+  playing[who].clear();
+  ends[who] = 0;
+  for (const n of gone) { n.onended = null; try { n.stop(); } catch { /* over */ } }
+  if (who === 'maya' && window.speechSynthesis) speechSynthesis.cancel();
+}
+/** The computer's own voice, until hers is here; false when it has none. */
+function system({ id, text }) {
+  const voices = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+  const told = () => sound.tell({ kind: 'played', who: 'maya', id });
+  if (!voices.length) { sound.tell({ kind: 'dumb', id }); return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voices.find((v) => v.lang === navigator.language) || voices.find((v) => /^en/i.test(v.lang)) || voices[0];
+  u.onend = told;
+  u.onerror = told;
+  speechSynthesis.speak(u);
+}
+if (window.speechSynthesis) speechSynthesis.getVoices();
+
+sound.on((m) => {
+  if (m.kind === 'open') open(m.id);
+  else if (m.kind === 'close') close();
+  else if (m.kind === 'play') play(m);
+  else if (m.kind === 'silence') silence(m.who);
+  else if (m.kind === 'from') { from = m.from; if (from !== 'mic') guestSide(); }
+  else if (m.kind === 'system') system(m);
+});
+sound.tell({ kind: 'loaded' });
+</script>

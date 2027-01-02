@@ -48,13 +48,14 @@ describe('the log of what she did', () => {
 
   it('has the instant ones, the stopped, the failed and the next of her list, each its own', () => {
     const { log, rows, later } = made();
-    log.ask('volume down', 'voice'); later(40); log.heard({ type: 'said', agent: 'Maya', text: 'Volume down.' }); log.heard({ type: 'done' });
+    log.ask('open TextEdit', 'voice'); later(40); log.look(chat(), [step('i', 'done', 'Open TextEdit')], []); later(5160); log.heard({ type: 'said', agent: 'Maya', text: 'TextEdit is open.' }); log.heard({ type: 'done' });
     log.ask('=find a flight', 'typed'); log.heard({ type: 'started', agent: 'Claude', text: '=find a flight' });
     later(1000); log.ask('what is an ounce', 'voice'); later(700); log.heard({ type: 'said', agent: 'Maya', text: '28 grams.', aside: true });
     later(8300); log.heard({ type: 'stopped' }); log.heard({ type: 'done' });
     later(10); log.heard({ type: 'started', agent: 'Claude', text: 'email Dana' });
     later(2000); log.heard({ type: 'error', message: 'Claude is not signed in' });
-    expect(rows().map((r) => [r.request, r.how, r.ended, r['total s']])).toEqual([['volume down', 'voice', 'done', '0.04'], ["'=find a flight", 'typed', 'stopped', '10.00'], ['email Dana', 'list', 'error', '2.00']]);
+    expect(rows().map((r) => [r.request, r.how, r.ended, r['total s']])).toEqual([['open TextEdit', 'voice', 'done', '5.20'], ["'=find a flight", 'typed', 'stopped', '10.00'], ['email Dana', 'list', 'error', '2.00']]);
+    expect(rows()[0]).toMatchObject({ steps: '1', 'first step s': '0.04', 'first words s': '5.20' });
     expect(rows()[2]!.error).toBe('Claude is not signed in');
   });
 });
