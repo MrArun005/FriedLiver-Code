@@ -3,6 +3,7 @@
   "productName": "Maya",
   "version": "0.1.0",
   "description": "Maya works in the apps on your computer: tell her what to do, by voice or in writing, and she does it.",
+  "desktopName": "maya.desktop",
   "main": "src/main.js",
   "author": "FriedLiver",
   "homepage": "https://github.com/MrArun005/FriedLiver-Code",
