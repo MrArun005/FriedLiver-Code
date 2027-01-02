@@ -95,6 +95,11 @@ final class MayaSpeaker {
         return g == generation
     }
 
+    /// What plays, as it plays (24 kHz mono, off the main thread).
+    func overhear(_ heard: @escaping (AVAudioPCMBuffer) -> Void) {
+        node.installTap(onBus: 0, bufferSize: 2048, format: format) { b, _ in heard(b) }
+    }
+
     /// Silent for a moment, because somebody speaks over her (`true`), and going on where she was.
     func hold(_ on: Bool) {
         lock.lock(); defer { lock.unlock() }

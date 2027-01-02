@@ -30,6 +30,10 @@ public enum MayaFiles {
         url: URL(string: "https://raw.githubusercontent.com/hexgrad/misaki/\(misakiCommit)/misaki/data/us_silver.json")!,
         bytes: 3_099_517, sha256: "de8f67be911bb6c659187b4a65fd966b6a30e56350e0f790d763210b053ac475")
     public static let all = [model, voice, gold, silver]
+    /// A second voice, a man's, for the one who talks with her in a demo (maya-app Guest.swift): fetched only for that.
+    public static let guest = File(name: "am_michael.bin",
+        url: URL(string: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/\(commit)/voices/am_michael.bin")!,
+        bytes: 522_240, sha256: "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1")
 
     /// The model's sample rate and the width of one row of the voice file.
     public static let rate = 24_000

@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var placed = false
     private var watching: Set<AnyCancellable> = []
     private let orb = OrbController()
+    private lazy var guest = Guest(maya: maya, mic: mic)
     /// Her window was open when a job began in front: it comes back with the answer.
     private var back = false
 
@@ -109,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         mic.said = { [weak self] in self?.send($0) }
         mic.begun = { [weak self] in self?.maya.near() }
-        mic.working = { [weak self] in self?.maya.busy ?? false }
+        mic.working = { [weak self] in self.map { $0.maya.busy || $0.guest.on } ?? false }
+        guest.tell = { [weak self] in self?.tell($0) }
         allowed.$uses.removeDuplicates().sink { [weak self] on in
             // Told before the new value is stored: asked again a moment later.
             guard on else { return }
@@ -131,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Maya", action: #selector(show), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Start or Stop the Demo", action: #selector(demonstrate), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings", action: #selector(settings), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Put Maya Back at the Top", action: #selector(toTop), keyEquivalent: "").target = self
@@ -142,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = editMenu()
 
         if CommandLine.arguments.contains("--voice") { return mic.check() }
+        if CommandLine.arguments.contains("--guest") { return guest.check() }
         if let state = demo { return picture(state) }
         maya.start()
         orb.show()
@@ -218,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         orb.onListen = { [weak self] in if let self, !self.mic.on { self.mic.toggle() } }
         orb.onStop = { [weak self] in
             guard let self else { return }
+            self.guest.stop()
             // The job; else what she is saying; else the listening.
             if self.maya.busy { self.maya.stop(); self.mic.quieten() } else if self.mic.speaking { self.mic.quieten() } else { self.mic.stop() }
         }
@@ -321,7 +326,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toTop() { orb.toTop() }
 
-    @objc private func stop() { maya.stop() }
+    @objc private func stop() {
+        guest.stop()
+        maya.stop()
+    }
+
+    /// Somebody talks with her by himself (Guest.swift), for showing her.
+    @objc private func demonstrate() {
+        guard guest.on || AXIsProcessTrusted() else {
+            tell("First turn on Maya under Accessibility, then start the demo.")
+            allowed.askToUse()
+            return
+        }
+        guest.toggle()
+    }
 
     @objc private func settings() {
         maya.page = .settings

@@ -17,6 +17,8 @@ done
 # Her own voice, fetched and loaded; the second time it is there already.
 "$app/Contents/MacOS/Maya" --voice
 "$app/Contents/MacOS/Maya" --voice
+# The second voice of a demo.
+"$app/Contents/MacOS/Maya" --guest
 
 open "$app"
 for _ in $(seq 20); do pgrep -f "Resources/engine/dist/maya.js" >/dev/null && break; sleep 0.5; done

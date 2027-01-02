@@ -24,7 +24,15 @@ func asked() -> (id: Int, text: String)? {
 	return nil
 }
 
-let instructions = """
+/// `--guest`: the other side of a demo of Maya (maya-app Guest.swift). What it says is spoken to the room; only a plain
+/// question of it ever reaches her.
+let guest = CommandLine.arguments.contains("--guest")
+let instructions = guest ? """
+You are a friendly man who is trying out Maya, a voice helper on his Mac, for the first time. You are told what he asked and what Maya said.
+For REACTION say one warm, natural spoken reaction to it, at most 10 words, no question, no request.
+For QUESTION say one short curious question to Maya about what she said, at most 12 words, starting with what, why, how, when or which. Never ask her to do anything.
+Answer with the spoken words only.
+""" : """
 You turn what a person says to their Mac into ONE command from this list, or the word none. Answer with the command only.
 turn the volume up | turn the volume down | set the volume to NUMBER | mute | unmute
 turn the brightness up | turn the brightness down
@@ -62,7 +70,7 @@ func serve() async {
 	while let q = asked() {
 		let now = next
 		do {
-			let r = try await now.respond(to: q.text, options: GenerationOptions(sampling: .greedy, maximumResponseTokens: 24))
+			let r = try await now.respond(to: q.text, options: GenerationOptions(sampling: guest ? nil : .greedy, maximumResponseTokens: guest ? 40 : 24))
 			say(["id": q.id, "said": r.content])
 		} catch {
 			say(["id": q.id, "said": "none"])

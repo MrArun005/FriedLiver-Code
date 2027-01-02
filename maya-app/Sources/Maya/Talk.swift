@@ -1,10 +1,28 @@
 import AVFoundation
+import CompanionCore
 import Speech
 
 /// What the mic hears goes straight to the recogniser on this Mac, from the sound's own thread. Nothing of it is kept.
 private final class Feed: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    /// Whose sound she hears now: the mic's; the guest's of a demo; or nobody's, while he speaks to the room.
+    enum From { case mic, guest, nobody }
+    private var from = From.mic
+
+    func hear(_ f: From) {
+        lock.lock()
+        defer { lock.unlock() }
+        from = f
+    }
+
+    /// The guest has said it: what is still being made out of it comes now.
+    func over() {
+        lock.lock()
+        defer { lock.unlock() }
+        from = .nobody
+        request?.endAudio()
+    }
 
     func give(to r: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
@@ -14,7 +32,7 @@ private final class Feed: @unchecked Sendable {
     }
 
     /// With echo removal on, the mic can have several channels: the first is the cleaned voice.
-    private func heard(_ b: AVAudioPCMBuffer) -> Double {
+    private func heard(_ b: AVAudioPCMBuffer, _ of: From) -> Double {
         guard let from = b.floatChannelData?[0], b.frameLength > 0,
               let format = AVAudioFormat(standardFormatWithSampleRate: b.format.sampleRate, channels: 1),
               let one = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: b.frameLength), let to = one.floatChannelData?[0]
@@ -27,13 +45,19 @@ private final class Feed: @unchecked Sendable {
         }
         one.frameLength = b.frameLength
         lock.lock()
-        request?.append(one)
+        let hers = from == of
+        if hers { request?.append(one) }
         lock.unlock()
+        guard hers else { return 0 }
         return min(1, Double((sum / Float(n)).squareRoot()) * 8)
     }
 
     func listen(on node: AVAudioInputNode, level: @escaping @Sendable (Double) -> Void) {
-        node.installTap(onBus: 0, bufferSize: 2048, format: node.outputFormat(forBus: 0)) { [self] b, _ in level(heard(b)) }
+        node.installTap(onBus: 0, bufferSize: 2048, format: node.outputFormat(forBus: 0)) { [self] b, _ in level(heard(b, .mic)) }
+    }
+
+    func listen(to guest: MayaSpeaker, level: @escaping @Sendable (Double) -> Void) {
+        guest.overhear { [self] b in level(heard(b, .guest)) }
     }
 }
 
@@ -170,6 +194,46 @@ final class Talk: NSObject, ObservableObject {
         })
     }
 
+    // MARK: the guest of a demo (Guest.swift)
+
+    /// He is speaking: his words are one request, whole when he is done, however he pauses.
+    private var visited = false
+
+    /// Her own voice first, then his, with the same model.
+    func seat(_ guest: MayaSpeaker, voice: () async throws -> URL) async -> String? {
+        if let why = await withCheckedContinuation({ (c: CheckedContinuation<String?, Never>) in
+            var told = false
+            own { if !told { told = true; c.resume(returning: $0) } }
+        }) { return why }
+        guard let model = speaker.model else { return "her voice is not loaded" }
+        let files = MayaInstaller.shared
+        do { try guest.load(model: model, voiceFile: await voice(), gold: files.local(MayaFiles.gold), silver: files.local(MayaFiles.silver)) } catch { return error.localizedDescription }
+        feed.listen(to: guest) { l in Task { @MainActor [weak self] in if let self, self.on, self.visited { self.level = l } } }
+        return nil
+    }
+
+    /// Said aloud by the guest. `toHer`: she hears it as she hears anybody, from the sound itself; else only the room does.
+    func guest(_ line: String, toHer: Bool, by guest: MayaSpeaker) async {
+        guard on, !Task.isCancelled else { return }
+        next()
+        visited = true
+        feed.hear(toHer ? .guest : .nobody)
+        let of = turn
+        if guest.speak(line, onFinish: nil, onFailed: {}) {
+            while guest.isSpeaking, on, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
+        }
+        guard on else { return }
+        if toHer, !Task.isCancelled {
+            feed.over()
+            for _ in 0..<40 where turn == of { try? await Task.sleep(for: .seconds(0.05)) }
+            visited = false
+            if turn == of { finish() }
+        } else {
+            visited = false
+            next()
+        }
+    }
+
     /// For the checks (scripts/check.sh): her voice fetched, loaded and heard to make sound, with how long it took.
     func check() {
         let from = Date()
@@ -231,6 +295,8 @@ final class Talk: NSObject, ObservableObject {
         words = ""
         pause?.cancel()
         task?.cancel()
+        visited = false
+        feed.hear(.mic)
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = true
@@ -244,13 +310,14 @@ final class Talk: NSObject, ObservableObject {
         guard on, of == turn else { return }
         if let text, !text.isEmpty, text != words {
             // Only words of her own, while she speaks or just after: her voice, not the person's.
-            if Date() < hersUntil, Self.bare(text).isSubset(of: hers) { return again(over) }
+            if !visited, Date() < hersUntil, Self.bare(text).isSubset(of: hers) { return again(over) }
             if speaking { hush() }
             if words.isEmpty { begun() }
             words = text
             // "Stop" waits for no quiet.
             if Self.stops.contains(Self.bare(text).subtracting(["maya", "hey"])) { return finish() }
             pause?.cancel()
+            if visited { return again(over) }
             pause = Task { [quiet] in
                 try? await Task.sleep(for: .seconds(quiet))
                 if !Task.isCancelled { self.finish() }
