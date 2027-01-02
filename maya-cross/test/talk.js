@@ -50,11 +50,16 @@ async function main() {
   const ok = (what) => console.log(`ok  ${what}`);
   let maya;
   const text = () => maya.text(ORB);
-  const mic = () => maya.page(ORB, () => document.getElementById('mic').classList.contains('open'));
+  const mic = async () => {
+    const on = await maya.page(ORB, () => document.getElementById('mic').classList.contains('open'));
+    assert.equal(typeof on, 'boolean', 'her button is gone');
+    return on;
+  };
   const quit = async () => {
-    await maya.main((e) => void setTimeout(() => e.app.quit(), 100)).catch(() => {});
-    maya.letGo();
-    await Promise.race([maya.ended(), wait(6000).then(() => maya.child.kill())]);
+    const was = maya;
+    await was.main((e) => void setTimeout(() => e.app.quit(), 100)).catch(() => {});
+    was.letGo();
+    return Promise.race([was.ended().then(() => true), wait(8000).then(() => was.child.kill('SIGKILL') && false)]);
   };
   try {
     // ---- a person talks with her
@@ -74,7 +79,10 @@ async function main() {
     await maya.click(ORB, { css: '#mic' });
     await maya.until('the microphone is off', async () => !(await mic()));
     ok('a click on the microphone, words said, an answer spoken; the log has it as voice');
-    await quit();
+    await maya.click(ORB, { css: '#mic' });
+    await maya.until('the microphone is open again', mic);
+    assert.ok(await quit(), 'she did not quit while the microphone was on');
+    ok('she quits while she listens');
 
     // ---- the demo, from the menu, in a quiet room
     const quiet = path.join(home, 'quiet.wav');
@@ -102,6 +110,7 @@ async function main() {
   } catch (err) {
     try { shot('failed'); } catch { /* no screen */ }
     console.error(rows());
+    console.error('ended:', maya?.child.exitCode, maya?.child.signalCode, await maya?.main((e) => e.BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL().slice(-20), w.isVisible(), w.webContents.isCrashed(), w.getBounds()])).catch(String));
     console.error(maya?.said.slice(-3000));
     const logs = path.join(data, 'logs');
     for (const f of fs.existsSync(logs) ? fs.readdirSync(logs).filter((x) => x.endsWith('.jsonl')) : []) console.error(fs.readFileSync(path.join(logs, f), 'utf8').trim().split('\n').slice(-30).join('\n'));

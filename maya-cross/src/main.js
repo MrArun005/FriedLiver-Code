@@ -705,6 +705,10 @@ else {
     e.preventDefault();
     void end().finally(() => app.exit(0));
   });
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => {
+    quitting = true;
+    // First of all: her sound's window closing would be a microphone that was lost, and opened anew.
+    talk?.dispose();
+  });
   app.whenReady().then(start).catch((err) => { console.error(err); app.exit(1); });
 }
