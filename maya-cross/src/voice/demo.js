@@ -113,9 +113,17 @@ class Guest {
     const now = () => ({ request: '', answer: '', trouble: '', cards: [], held: '', busy: false, ...this.maya() });
     for (let tries = 0; tries < 2; tries++) {
       const was = now();
-      await talk.aside(ask, { toHer: true, still });
-      // A word of it was not made out at all: once more.
-      if (!(await this.until(run, 8, () => { const m = now(); return m.busy || m.trouble || m.request + m.answer !== was.request + was.answer; }))) continue;
+      let said = false;
+      const heard = () => { said = true; };
+      const at = () => { const m = now(); return m.busy || m.trouble || m.request + m.answer !== was.request + was.answer; };
+      talk.on('said', heard);
+      try {
+        await talk.aside(ask, { toHer: true, still });
+        // A word of it was not made out at all: once more.
+        if (!(await this.until(run, 8, () => said || at()))) continue;
+      } finally { talk.off('said', heard); }
+      // The same question with the same answer as before, done between two looks, never shows as a job at work.
+      await this.until(run, 2, at);
       if (beside) {
         await sleep(3000 * this.slow);
         const m = now();

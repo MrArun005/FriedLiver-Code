@@ -188,6 +188,20 @@ test('the demo asks its scenes in turn, asks beside a job at work, and ends by i
   assert.equal(talk.live, false);
 });
 
+test('the demo goes on where a question and its answer are the same as before, and done too quickly to be seen', async () => {
+  const asked = [], first = SCENES[0].ask, maya = { busy: false, request: first, answer: `Done: ${first}` };
+  const talk = Object.assign(new EventEmitter(), {
+    live: true, speaking: false, state: {}, demo: null,
+    set(s) { this.demo = s.demo; }, voices: { seat: async () => null }, hushed() {}, close() { this.live = false; },
+    async aside(line, { toHer }) { if (toHer) { asked.push(line); this.emit('said', line, 'demo'); Object.assign(maya, { request: line, answer: `Done: ${line}` }); } },
+  });
+  const guest = new Guest({ talk, maya: () => maya, brain: () => null, slow: 0.01 });
+  guest.start();
+  for (const end = Date.now() + 20_000; guest.run && Date.now() < end; ) await wait(50);
+  assert.deepEqual(asked, SCENES.map((s) => s.ask));
+  assert.equal(talk.listenerCount('said'), 0);
+});
+
 test('a small brain left running by a Maya that was ended by force is ended at the next start, and no other program', { skip: !process.env.MAYA_BRAIN_DIR && 'needs the model: MAYA_BRAIN_DIR' }, async () => {
   const { spawnSync, spawn } = require('node:child_process');
   const dir = process.env.MAYA_BRAIN_DIR;
