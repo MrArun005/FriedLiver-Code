@@ -13,9 +13,8 @@ const need = [
   ...['maya', 'bridge', 'openai-agent', 'agy-acp'].map((f) => `resources/engine/dist/${f}.js`),
   `${ort}/${process.platform}/x64/onnxruntime_binding.node`,
   `resources/app.asar.unpacked/node_modules/@koromix/koffi-${process.platform}-x64`,
-  ...(win ? ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'] : ['resources/engine/bin/friedliver-ui', 'resources/engine/bin/friedliver-screen']),
-  // scripts/native.sh makes these.
-  ...(fs.existsSync(path.join(__dirname, 'native.sh')) ? [`resources/whisper/whisper-cli${exe}`, 'resources/whisper/LICENSE.txt', `resources/ear/maya-ear${exe}`, 'resources/ear/en.tzf', 'resources/ear/silero_vad.onnx', 'resources/ear/LICENSE.txt', `resources/brain/llama-server${exe}`] : []),
+  ...(win ? ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'] : ['resources/engine/bin/friedliver-ui', 'resources/engine/bin/friedliver-screen', 'resources/engine/bin/friedliver-pointer']),
+  `resources/whisper/whisper-cli${exe}`, 'resources/whisper/LICENSE.txt', `resources/ear/maya-ear${exe}`, 'resources/ear/en.tzf', 'resources/ear/silero_vad.onnx', 'resources/ear/LICENSE.txt', `resources/brain/llama-server${exe}`, 'resources/brain/LICENSE.txt',
 ];
 const missing = need.filter((f) => !fs.existsSync(path.join(root, f)));
 const others = ['darwin', win ? 'linux' : 'win32'].filter((o) => fs.existsSync(path.join(root, ort, o)));

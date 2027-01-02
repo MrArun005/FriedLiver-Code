@@ -47,6 +47,15 @@ jobs:
           (cd ../extensions/friedliver-agents && npm ci --ignore-scripts) & ext=$!
           npm ci & own=$!
           wait "$ext"; wait "$own"
+      # Built from source at pinned commits: the same scripts give the same programs, and each is run before it is kept.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            maya-cross/vendor/whisper
+            maya-cross/vendor/ear
+            maya-cross/vendor/brain
+            maya-cross/vendor/vcrt
+          key: maya-native-${{ matrix.os }}-${{ hashFiles('maya-cross/scripts/native.sh', 'companion-cross/scripts/build-*.sh', 'companion-cross/scripts/copy-vc-runtime.js') }}
       - name: Check the logic
         run: npm test
       - name: A desktop (Linux)
@@ -55,7 +64,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb openbox dbus-x11 xdotool x11-utils x11-xserver-utils wmctrl imagemagick xinput xclip xdg-utils libnotify-bin python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core
       - name: Build
-        run: node scripts/engine.js
+        run: |
+          node scripts/engine.js
+          scripts/native.sh
       - name: A picture of every page
         run: scripts/desktop.sh node test/pictures.js "$RUNNER_TEMP/shots"
       - name: Use her, as a person does

@@ -68,7 +68,7 @@
       "artifactName": "Maya-${version}-win.${ext}",
       "extraFiles": [
         {
-          "from": "../companion-cross/vendor/vcrt",
+          "from": "vendor/vcrt",
           "to": ".",
           "filter": [
             "*.dll"
@@ -137,6 +137,7 @@
         "libnotify-bin",
         "python3-gi",
         "gir1.2-atspi-2.0",
+        "gir1.2-gtk-3.0",
         "at-spi2-core"
       ]
     }

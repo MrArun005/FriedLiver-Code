@@ -48,14 +48,35 @@ describe('the log of what she did', () => {
 
   it('has the instant ones, the stopped, the failed and the next of her list, each its own', () => {
     const { log, rows, later } = made();
-    log.ask('open TextEdit', 'voice'); later(40); log.look(chat(), [step('i', 'done', 'Open TextEdit')], []); later(5160); log.heard({ type: 'said', agent: 'Maya', text: 'TextEdit is open.' }); log.heard({ type: 'done' });
+    log.ask('open TextEdit', 'voice'); later(40); const ended = log.step('system_open'); later(5000); ended(true, 'Open TextEdit'); later(160); log.heard({ type: 'said', agent: 'Maya', text: 'TextEdit is open.' }); log.heard({ type: 'done' });
     log.ask('=find a flight', 'typed'); log.heard({ type: 'started', agent: 'Claude', text: '=find a flight' });
     later(1000); log.ask('what is an ounce', 'voice'); later(700); log.heard({ type: 'said', agent: 'Maya', text: '28 grams.', aside: true });
     later(8300); log.heard({ type: 'stopped' }); log.heard({ type: 'done' });
     later(10); log.heard({ type: 'started', agent: 'Claude', text: 'email Dana' });
     later(2000); log.heard({ type: 'error', message: 'Claude is not signed in' });
     expect(rows().map((r) => [r.request, r.how, r.ended, r['total s']])).toEqual([['open TextEdit', 'voice', 'done', '5.20'], ["'=find a flight", 'typed', 'stopped', '10.00'], ['email Dana', 'list', 'error', '2.00']]);
-    expect(rows()[0]).toMatchObject({ steps: '1', 'first step s': '0.04', 'first words s': '5.20' });
+    expect(rows()[0]).toMatchObject({ steps: '1', 'first step s': '0.04', 'first words s': '5.20', 'doing s': '5.00', 'thinking s': '0.20' });
     expect(rows()[2]!.error).toBe('Claude is not signed in');
+  });
+
+  it('words said into the job at work are not the name of the next of her list', () => {
+    const { log, later, rows } = made();
+    log.ask('open Notes', 'typed'); later(10); log.heard({ type: 'started', text: 'open Notes' } as never);
+    later(1000); log.ask('in a new window', 'typed'); later(10); log.heard({ type: 'sent', text: 'in a new window', into: 'turn' });
+    later(500); log.heard({ type: 'done' });
+    later(10); log.heard({ type: 'started', text: 'find the newest PDF' } as never); later(500); log.heard({ type: 'done' });
+    expect(rows().map((r) => r.request)).toEqual(['open Notes', 'find the newest PDF']);
+  });
+
+  it('what is asked in an open chat is a run of its own, though it is only told as sent', () => {
+    const { log, rows, later } = made();
+    log.ask('wait', 'typed'); later(50); log.heard({ type: 'sent', text: 'wait', into: 'turn' });
+    later(1000); log.ask('after that find the newest PDF', 'typed');
+    later(1000); log.heard({ type: 'done' });
+    later(10); log.heard({ type: 'sent', text: 'after that find the newest PDF', into: 'turn' });
+    later(3000); log.heard({ type: 'sent', text: 'quickly', into: 'turn' }); log.heard({ type: 'done' });
+    expect(rows().map((r) => [r.request, r.ended])).toEqual([['wait', 'done'], ['after that find the newest PDF', 'done']]);
+    // From when it was asked, as any just said.
+    expect(rows()[1]!['total s']).toBe('4.01');
   });
 });

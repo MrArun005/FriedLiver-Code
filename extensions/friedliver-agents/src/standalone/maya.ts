@@ -12,7 +12,7 @@ import { AgentCore } from '../host/core';
 import { DesktopLock } from '../host/desktopLock';
 import { MachineLock } from '../host/machineLock';
 import { PointerOverlay, pointerSettings } from '../host/pointerOverlay';
-import { SmallBrain, smallBrainPath } from '../host/smallBrain';
+import { LocalBrain, SmallBrain, smallBrainPath } from '../host/smallBrain';
 import { SystemControl, systemPlatform, type Runner, type systemSettings } from '../host/system';
 import { VoiceLink } from '../host/voiceLink';
 import { VoiceRun } from '../host/voiceRun';
@@ -34,18 +34,36 @@ export interface MayaOptions {
   /** What the Companion is told, as well (tests). */
   heard?(message: VoiceOut): void;
   log?(line: string): void;
+  /** Each step in an app, from its very start, and how it ended (runLog.ts). */
+  step?(tool: string): (ok: boolean, what: string) => void;
   /** A window of hers shows what waits for the person's OK, and answers it (main.ts). */
   cards?: boolean;
   /** Whether the Companion may find her, as it finds a FriedLiver window. Her own window has its own mic. */
   link?: boolean;
-  /** Whether the Mac's small brain is used (host/smallBrain.ts). */
+  /** Whether the small brain is used (host/smallBrain.ts). */
   small?(): boolean;
+  /** Windows and Linux: the file that says where the small brain is asked (maya-cross/src/brain.js). */
+  brain?: string;
   /** The agent `agent` names, when it is a model of the person's choice (models.ts). */
   custom?(key: AgentKey): CustomAgentConfig | undefined;
   /** What waits for the job at work changed. */
   laterChanged?(): void;
   /** The model her chats start on, or undefined for the agent's own. */
   model?(core: AgentCore, text?: string): string | undefined;
+}
+
+/** FriedLiver and Maya themselves, and what they keep: never opened or changed for an agent, as in the editor. */
+export function ownPlaces(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string, root: string): string[] {
+  if (platform === 'darwin') return ['/Applications/FriedLiver.app', path.posix.join(home, 'Library', 'Application Support', 'FriedLiver'), ...(/^.*?\.app(?=\/)/.exec(root)?.slice(0, 1) ?? [])];
+  const at = platform === 'win32' ? path.win32 : path.posix;
+  // The folder the app is installed in: her engine is in its resources.
+  const parts = root.split(at.sep);
+  const inside = parts.lastIndexOf('resources');
+  const installed = inside > 1 ? [parts.slice(0, inside).join(at.sep)] : [];
+  const kept = platform === 'win32'
+    ? [env.APPDATA ?? at.join(home, 'AppData', 'Roaming'), env.LOCALAPPDATA ?? at.join(home, 'AppData', 'Local')].flatMap((d) => [at.join(d, 'FriedLiver'), at.join(d, 'FriedLiver Companion'), at.join(d, 'Maya'), at.join(d, 'Programs', 'FriedLiver'), at.join(d, 'Programs', 'Maya')])
+    : [env.XDG_CONFIG_HOME ?? at.join(home, '.config')].flatMap((d) => [at.join(d, 'FriedLiver'), at.join(d, 'FriedLiver Companion'), at.join(d, 'Maya')]);
+  return [...installed, ...kept, ...(platform === 'win32' ? [] : ['/opt/FriedLiver', '/opt/Maya', '/usr/share/friedliver', '/usr/lib/maya'])];
 }
 
 const NO_CARD = 'That needs your OK, and I cannot ask for it without FriedLiver yet. I left it undone.';
@@ -58,19 +76,20 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
   };
   const refused = () => say({ type: 'said', agent: 'Maya', text: NO_CARD });
   const pointerHelper = path.join(o.root, 'bin', 'friedliver-pointer');
-  const pointer: PointerOverlay | undefined = o.cards && process.platform === 'darwin' && existsSync(pointerHelper)
+  // On Windows it is PowerShell's own: no helper to look for.
+  const pointer: PointerOverlay | undefined = o.cards && (process.platform === 'win32' || existsSync(pointerHelper))
     ? new PointerOverlay({
-      platform: systemPlatform(), helper: pointerHelper, log: o.log,
+      platform: systemPlatform() ?? (process.platform === 'linux' ? 'linux' : null), helper: pointerHelper, name: 'Maya', log: o.log,
       settings: () => ({ ...pointerSettings(() => undefined, undefined), ...(system.asPerson() ? { mode: 'pause' as const } : {}) }),
     })
     : undefined;
-  const brain = o.small && smallBrainPath(o.root);
-  const small = brain ? new SmallBrain(brain, { log: o.log }) : undefined;
+  const apples = o.small && !o.brain && smallBrainPath(o.root);
+  const small = apples ? new SmallBrain(apples, { log: o.log }) : o.small && o.brain ? new LocalBrain(o.brain, { log: o.log }) : undefined;
   const system: SystemControl = new SystemControl({
-    ...(pointer ? { pointer, ownCursor: () => true, openLikeAPerson: () => true } : {}),
+    ...(pointer ? { pointer, openLikeAPerson: () => true } : {}),
     ...(o.cards ? { appName: 'Maya' } : {}), home: os.homedir(), shotsBase: o.data, uiHelper: path.join(o.root, 'bin', 'friedliver-ui'),
     // FriedLiver itself, its data and hers: never opened for an agent, as in the editor.
-    sensitive: ['/Applications/FriedLiver.app', path.join(os.homedir(), 'Library', 'Application Support', 'FriedLiver'), o.root, o.data, ...(/^.*?\.app(?=\/)/.exec(o.root) ?? [])],
+    sensitive: [...ownPlaces(process.platform, process.env, os.homedir(), o.root), o.root, o.data],
     appControl: () => o.settings().appControl, teach: () => o.settings().showMeHow, whileIWork: () => (o.cards ? o.settings().whileIWork : 'background'), ...(o.run ? { run: o.run } : {}),
   });
   system.switchTo(o.cards ? o.settings().whileIWork : 'background');
@@ -86,7 +105,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
       ...(o.cards ? { desktop: new DesktopLock({ machine: new MachineLock(), spokenTo: () => run.spokenTo() }) } : {}),
       prepare: (call, said) => system.prepare(call, said), onFullAuto: (run, still) => system.onFullAuto(run, still),
       named: (call) => system.named(call), paused: () => system.paused(), resume: () => system.resume(), idle: (signal) => system.idle(signal),
-      asAPerson: (run) => system.asAPerson(run), personMode: () => system.personMode(), audit: (line) => o.log?.(line), done: () => {},
+      asAPerson: (run) => system.asAPerson(run), personMode: () => system.personMode(), audit: (line) => o.log?.(line), ...(o.step ? { began: o.step } : {}), done: () => {},
     },
     // With cards, the window shows what waits from the chat itself (main.ts): nothing to do here but not to refuse it.
     ui: o.cards ? { showReview: () => {}, closeReview: () => {}, confirmFullAuto: async () => o.settings().handsFree } : {

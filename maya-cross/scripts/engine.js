@@ -1,5 +1,5 @@
 // Her engine into vendor/engine, as maya-app/scripts/bundle.sh puts it into the Mac app: the scripts built from
-// extensions/friedliver-agents, and on Linux the helper that uses apps (one Python script under two names).
+// extensions/friedliver-agents, and on Linux the helpers that use apps and show the pointer.
 //   node scripts/engine.js          (that extension's packages must be installed)
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -13,8 +13,5 @@ fs.mkdirSync(path.join(to, 'dist'), { recursive: true });
 fs.mkdirSync(path.join(to, 'bin'), { recursive: true });
 fs.copyFileSync(path.join(ext, '..', '..', 'maya-app', 'engine', 'maya.js'), path.join(to, 'dist', 'maya.js'));
 for (const f of ['bridge.js', 'openai-agent.js', 'agy-acp.js']) fs.copyFileSync(path.join(ext, 'dist', f), path.join(to, 'dist', f));
-if (process.platform === 'linux') for (const name of ['friedliver-ui', 'friedliver-screen']) {
-  fs.copyFileSync(path.join(ext, 'native', 'linux', 'friedliver-linux.py'), path.join(to, 'bin', name));
-  fs.chmodSync(path.join(to, 'bin', name), 0o755);
-}
+if (process.platform === 'linux') execFileSync('bash', [path.join(ext, 'native', 'linux', 'install.sh'), path.join(to, 'bin')], { stdio: 'inherit' });
 console.log(`engine: ${fs.readdirSync(path.join(to, 'dist')).join(', ')}; ${fs.readdirSync(path.join(to, 'bin')).join(', ') || 'no helper needed here'}`);

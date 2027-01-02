@@ -2408,12 +2408,30 @@ def in_the_way(front):
     return {'dialog': clean(front.get_name() or '', 120), 'buttons': buttons}
 
 
+def pointer_away():
+    """FriedLiver's own pointer (friedliver-pointer.py) off the screen for a moment: where nothing blends windows it would
+    be in the picture, and its moving would look like the app's. Nothing to wait for where it is not running."""
+    told = False
+    for spot in glob.glob('/proc/[0-9]*/cmdline'):
+        try:
+            with open(spot, 'rb') as f:
+                args = f.read().split(b'\0')
+            if len(args) > 2 and any(os.path.basename(a) == b'friedliver-pointer' for a in args[1:4]):
+                os.kill(int(spot.split('/')[2]), 10)
+                told = True
+        except OSError:
+            continue
+    if told:
+        time.sleep(0.04)
+
+
 def picture(w):
     """The window's pixels as (width, height, bytes, 4 a pixel), or None. For telling whether typing changed anything in
     an app that does not say what it holds; never kept, never leaves this process."""
     g = geometry(w)
     if not g:
         return None
+    pointer_away()
     lib = xlib()
     try:
         data = on_screen(lib, w, g) if lib else None
@@ -4065,6 +4083,7 @@ def shoot(w, file):
         return True
     if not geometry(w):
         return False
+    pointer_away()
     return x('import', '-silent', *args, file, timeout=20).returncode == 0 and os.path.exists(file)
 
 
@@ -4222,6 +4241,7 @@ def screen_main():
         for d in found:
             file = os.path.join(ARGS[1], f'display-{d["index"]}.png')
             crop = f'{d["pixelWidth"]}x{d["pixelHeight"]}+{int(d["x"])}+{int(d["y"])}'
+            pointer_away()
             r = x('import', '-silent', '-window', 'root', '-crop', crop, '+repage', file, timeout=30)
             if r.returncode != 0 or not os.path.exists(file):
                 fail('noshot')

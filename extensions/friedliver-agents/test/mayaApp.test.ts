@@ -25,18 +25,19 @@ beforeAll(async () => {
     build({ ...shared, entryPoints: [path.join(core, 'main/agents/openaiAcpMain.ts')], outfile: path.join(dir, 'dist', 'openai-agent.js') }),
     build({ ...shared, entryPoints: [path.join(core, 'demo/fakeAgent.mjs')], outfile: path.join(dir, 'agent.js') }),
   ]);
-  const agent = path.join(dir, 'claude-agent-acp');
-  writeFileSync(agent, `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, 'agent.js')}"\n`);
+  const win = process.platform === 'win32';
+  const agent = path.join(dir, win ? 'claude-agent-acp.cmd' : 'claude-agent-acp');
+  writeFileSync(agent, win ? `@"${process.execPath}" "${path.join(dir, 'agent.js')}"\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, 'agent.js')}"\n`);
   chmodSync(agent, 0o755);
 }, 60_000);
 afterEach(() => void child?.kill());
 
 type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object; found?: string[]; places?: { models: string[] }[]; trouble?: string; next?: { id: string; text: string }[]; asked?: string };
 
-function start() {
+function start(more: NodeJS.ProcessEnv = {}) {
   const data = mkdtempSync(path.join(os.tmpdir(), 'fl-maya-data-'));
   const c = (child = spawn(process.execPath, [path.join(dir, 'dist', 'maya.js'), '--root', dir, '--data', data], {
-    env: { ...process.env, HOME: data, SHELL: '/bin/sh', PATH: `${dir}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, HOME: data, USERPROFILE: data, SHELL: '/bin/sh', PATH: `${dir}${path.delimiter}${process.env.PATH}`, ...more }, stdio: ['pipe', 'pipe', 'pipe'],
   }));
   const lines: Line[] = [];
   let err = '';
@@ -57,7 +58,7 @@ function start() {
   return { c, data, lines, until, tell: (o: object) => void c.stdin!.write(`${JSON.stringify(o)}\n`) };
 }
 
-it.skipIf(process.platform === 'win32')('asks, shows the card, goes on with the click, remembers what was chosen, stops, and ends with its app', async () => {
+it('asks, shows the card, goes on with the click, remembers what was chosen, stops, and ends with its app', async () => {
   const m = start();
   expect((await m.until((l) => l.type === 'ready')).settings).toMatchObject({ agent: 'claude', asks: 'steps' });
   m.tell({ type: 'ask', text: 'hello there' });
@@ -101,7 +102,7 @@ it('a step is said in words, never by its tool’s code name', () => {
   expect(stepsOf({ chats: [chat] }, chat).map((s) => s.title)).toEqual(['Opened Chrome', 'Task checkpoint', 'Open Calendar']);
 });
 
-it.skipIf(process.platform === 'win32')('thinks with a model at any address, its key sent only there and kept in no file', async () => {
+it('thinks with a model at any address, its key sent only there and kept in no file', async () => {
   const keys: (string | undefined)[] = [];
   const server = http.createServer((req, res) => {
     keys.push(req.headers.authorization);
@@ -137,7 +138,7 @@ it('an address is https, or on this computer or the home network', () => {
   expect(parseToMaya('{"type":"models","url":"http://example.com"}')).toBeNull();
 });
 
-it.skipIf(process.platform === 'win32')('works on one thing, and keeps a list of the rest', async () => {
+it('works on one thing, and keeps a list of the rest', async () => {
   const m = start();
   await m.until((l) => l.type === 'ready');
   m.tell({ type: 'ask', text: 'ask-user' });
@@ -157,4 +158,30 @@ it.skipIf(process.platform === 'win32')('works on one thing, and keeps a list of
   const from = m.lines.length;
   m.tell({ type: 'ask', text: 'use the blue one' });
   await m.until((l) => l.type === 'view' && l.asked === 'find the newest PDF' && l.next?.length === 0 && !l.busy && !!l.answer?.includes('newest PDF'), from);
+}, 60_000);
+
+it('the small brain of Windows and Linux does a quick request at once, and what it makes up does nothing', async () => {
+  const asked: { prompt: string; grammar?: string }[] = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d: Buffer) => (body += d.toString())).on('end', () => {
+      if (req.headers.authorization !== `Bearer ${'ab'.repeat(24)}`) return void res.writeHead(401).end();
+      const o = JSON.parse(body) as { prompt: string; grammar?: string };
+      asked.push(o);
+      res.end(JSON.stringify({ content: o.prompt.includes('nicer') ? 'quit chrome' : 'scroll down' }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'fl-maya-brain-')), 'address.json');
+  writeFileSync(file, JSON.stringify({ port: (server.address() as AddressInfo).port, key: 'ab'.repeat(24), before: 'B<', after: '>A', body: { grammar: 'g' } }));
+  try {
+    const m = start({ MAYA_BRAIN: file });
+    await m.until((l) => l.type === 'ready');
+    m.tell({ type: 'ask', text: 'this page could be nicer' });
+    await m.until((l) => l.type === 'view' && !l.busy && l.answer?.includes('You said'));
+    expect(asked).toEqual([{ grammar: 'g', prompt: 'B<this page could be nicer>A' }]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 }, 60_000);

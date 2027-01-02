@@ -166,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("demo: \($0)")
                 self?.tell($0)
             }
+            guest.short = CommandLine.arguments.contains("--short")
             guest.toggle()
             while guest.on { try? await Task.sleep(for: .seconds(0.5)) }
             try? await Task.sleep(for: .seconds(3))

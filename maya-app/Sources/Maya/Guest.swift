@@ -69,6 +69,18 @@ final class Guest {
         /// The brain's own question to her last answer, and `ask` where there is none.
         var wonders = false
     }
+    /// Nothing here needs a model: for a Mac without one (maya-video.yml).
+    private let quick = [
+        Scene(ask: "Open Calculator."),
+        Scene(ask: "Set my Mac to dark mode."),
+        Scene(ask: "Open TextEdit."),
+        Scene(ask: "Press command N."),
+        Scene(ask: "Type hello, I am Maya and I heard every word."),
+        Scene(ask: "Tile this window left."),
+        Scene(ask: "Open YouTube."),
+        Scene(ask: "Scroll down."),
+        Scene(ask: "Quit Calculator."),
+    ]
     private let scenes = [
         Scene(ask: "Hi Maya. In one sentence, what can you do for me?"),
         Scene(ask: "How do you know which button to press?", wonders: true),
@@ -95,6 +107,8 @@ final class Guest {
 
     func toggle() { on ? stop() : start() }
 
+    var short = false
+
     func stop() {
         work?.cancel()
         work = nil
@@ -117,7 +131,7 @@ final class Guest {
         tell("Getting the second voice ready…")
         if let why = await seat() { return "The demo could not start: \(why)." }
         let wit = Bundle.main.resourceURL.flatMap { Wit($0.appendingPathComponent("engine/bin/friedliver-brain")) }
-        for (at, scene) in scenes.enumerated() {
+        for (at, scene) in (short ? quick : scenes).enumerated() {
             var ask = scene.ask
             if at > 0 {
                 let about = "Asked: \(maya.request)\nMaya said: \(maya.answer)"
@@ -129,7 +143,8 @@ final class Guest {
                 }
             }
             guard !Task.isCancelled else { return nil }
-            guard await give(ask, scene.beside) else { return Task.isCancelled ? nil : "The demo stopped there." }
+            // In the short one each stands alone: the next is asked all the same.
+            guard await give(ask, scene.beside) || (short && !Task.isCancelled) else { return Task.isCancelled ? nil : "The demo stopped there." }
         }
         await mic.guest("And that is Maya. Thank you.", toHer: false, by: voice)
         mic.stop()
