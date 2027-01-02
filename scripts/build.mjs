@@ -349,7 +349,12 @@ function buildInstaller(arch, appDir) {
 		finishMacApp(path.join(appDir, app), signing);
 		run('codesign', codesignArgs(path.join(appDir, app), { ...signing, deep: true }), { cwd: appDir });
 		file = path.join(dest, `FriedLiver-darwin-${arch}-${version}.dmg`);
-		run('hdiutil', ['create', '-volname', 'FriedLiver', '-srcfolder', path.join(appDir, app), '-ov', '-format', 'UDZO', file], { cwd: appDir });
+		// macOS now and then answers "Resource busy" while something else still looks at the new app: twice more, a little later.
+		for (let tries = 1; ; tries++) {
+			const made = run('hdiutil', ['create', '-volname', 'FriedLiver', '-srcfolder', path.join(appDir, app), '-ov', '-format', 'UDZO', file], { cwd: appDir, allowFail: tries < 3 });
+			if (made.status === 0) break;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+		}
 	} else if (process.platform === 'linux') {
 		const debEnv = seedVSCodeSysroot(arch);
 		run('npm', ['run', 'gulp', '--', `vscode-linux-${arch}-prepare-deb`], { env: debEnv });
