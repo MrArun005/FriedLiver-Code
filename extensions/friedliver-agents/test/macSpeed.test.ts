@@ -25,6 +25,8 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     asked.push(q.url ?? '');
     r.setHeader('content-type', 'text/html');
     if (q.url === '/long') return void r.end(`<title>Long Read</title><nav>${'<a href="/">Menu entry</a> '.repeat(40)}</nav><main>${Array.from({ length: 12 }, (_, i) => `<div><div><div><div><div><div><div><div><div><h2>Part ${i + 1}</h2><p>Sentence number ${i + 1} tells about the <a href="/">green heron</a> and its river, at some length, so that it is an article.</p></div></div></div></div></div></div></div></div></div>`).join('')}</main>`);
+    // Slow to answer: the page before it is still up, and loaded.
+    if (q.url === '/later') return void setTimeout(() => r.end('<title>Jobs</title><h1>Jobs</h1><p>Seven jobs for a gardener</p><button>Apply</button>'), 900);
     r.end(`<title>${q.url === '/close-me' ? 'Close Me' : q.url === '/shop' ? 'Practice Shop' : 'Practice Page'}</title><h1>Hello</h1><button>Add to cart</button>`);
   });
   const helper = (...args: string[]) => JSON.parse(execFileSync(path.join(bin, 'friedliver-ui'), args, { encoding: 'utf8' }).trim().split('\n').pop()!) as Record<string, unknown>;
@@ -111,6 +113,14 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(words.text).not.toContain('Menu entry');
     expect(r.said).toContain('Sentence number 12');
   }, 60_000);
+
+  it.each(['Google Chrome', 'Safari'])('a page that is slow to answer is read, not the one before it: %s', async (browser) => {
+    if (browser === 'Safari') await timed('open a page in Safari', { tool: 'system_open', url: `http://127.0.0.1:${port}/shop`, in: browser }, true);
+    const r = await timed(`open a slow page in ${browser}`, { tool: 'system_open', url: `http://127.0.0.1:${port}/later`, in: browser }, true);
+    expect(r.said).toContain('Seven jobs for a gardener');
+    expect(r.said).not.toContain('another address');
+    if (browser === 'Safari') quit('Safari');
+  }, 90_000);
 
   it('a tab closed with its keys: it has gone, and the one before is there', async () => {
     const windows = () => (JSON.parse(execFileSync(path.join(bin, 'friedliver-screen'), ['apps'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { windows: { app: string; title: string }[] }).windows.filter((w) => w.app === 'Google Chrome' && w.title).map((w) => w.title);
