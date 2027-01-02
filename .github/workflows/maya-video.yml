@@ -2,6 +2,7 @@
 # with her, she hears it, does it and answers aloud, and nobody touches anything. Screen and sound are recorded together
 # through a loopback sound device. What she thinks with: Claude when the CLAUDE_CODE_OAUTH_TOKEN secret is there, else only
 # what she does without a model (--short): a model on the runner itself reads 20 tokens a second, minutes to a request.
+# Push a change to this file to film again. Nothing is recorded of a person: both voices are made on the Mac.
 name: Maya's demo, filmed
 on:
   workflow_dispatch:

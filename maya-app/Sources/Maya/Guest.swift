@@ -74,11 +74,11 @@ final class Guest {
         Scene(ask: "Open Calculator."),
         Scene(ask: "Set my Mac to dark mode."),
         Scene(ask: "Open TextEdit."),
-        Scene(ask: "Open a new tab."),
         Scene(ask: "Type hello, I am Maya and I heard every word."),
         Scene(ask: "Tile this window left."),
         Scene(ask: "Open YouTube."),
         Scene(ask: "Scroll down."),
+        Scene(ask: "Open a new tab."),
         Scene(ask: "Quit Calculator."),
     ]
     private let scenes = [

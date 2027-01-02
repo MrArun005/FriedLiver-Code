@@ -90,7 +90,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
     ...(o.cards ? { appName: 'Maya' } : {}), home: os.homedir(), shotsBase: o.data, uiHelper: path.join(o.root, 'bin', 'friedliver-ui'),
     // FriedLiver itself, its data and hers: never opened for an agent, as in the editor.
     sensitive: [...ownPlaces(process.platform, process.env, os.homedir(), o.root), o.root, o.data],
-    appControl: () => o.settings().appControl, teach: () => o.settings().showMeHow, whileIWork: () => (o.cards ? o.settings().whileIWork : 'background'), ...(o.run ? { run: o.run } : {}),
+    appControl: () => o.settings().appControl, teach: () => o.settings().showMeHow, whileIWork: () => (o.cards ? o.settings().whileIWork : 'background'), ...(o.cards ? { autoResume: () => o.settings().autoResume } : {}), ...(o.run ? { run: o.run } : {}),
   });
   system.switchTo(o.cards ? o.settings().whileIWork : 'background');
   const core: AgentCore = new AgentCore({
@@ -105,7 +105,7 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
       ...(o.cards ? { desktop: new DesktopLock({ machine: new MachineLock(), spokenTo: () => run.spokenTo() }) } : {}),
       prepare: (call, said) => system.prepare(call, said), onFullAuto: (run, still) => system.onFullAuto(run, still),
       named: (call) => system.named(call), paused: () => system.paused(), resume: () => system.resume(), idle: (signal) => system.idle(signal),
-      asAPerson: (run) => system.asAPerson(run), personMode: () => system.personMode(), audit: (line) => o.log?.(line), ...(o.step ? { began: o.step } : {}), done: () => {},
+      asAPerson: (run) => system.asAPerson(run), personMode: () => system.personMode(), resumesByItself: () => system.resumesByItself(), resumed: (signal) => system.resumed(signal), audit: (line) => o.log?.(line), ...(o.step ? { began: o.step } : {}), done: () => {},
     },
     // With cards, the window shows what waits from the chat itself (main.ts): nothing to do here but not to refuse it.
     ui: o.cards ? { showReview: () => {}, closeReview: () => {}, confirmFullAuto: async () => o.settings().handsFree } : {
