@@ -434,7 +434,8 @@ private final class OrbChip: NSVisualEffectView {
         act.layer?.borderColor = NSColor(rgb: actColour, alpha: 0.45).cgColor
         let extra = actWidth > 0 ? 5 + 1 + actWidth : 0
         let font = label.font ?? .systemFont(ofSize: 11, weight: .medium)
-        let fit = ceil((chip.text as NSString).size(withAttributes: [.font: font]).width)
+        // A text field keeps 2 points free at either side of its words.
+        let fit = ceil((chip.text as NSString).size(withAttributes: [.font: font]).width) + 4
         if oneLine || 9 + 5 + 5 + fit + extra + 9 <= OrbChip.maxWidth {
             lines = 1
             label.maximumNumberOfLines = 1
@@ -449,7 +450,12 @@ private final class OrbChip: NSVisualEffectView {
         label.lineBreakMode = .byWordWrapping
         label.cell?.truncatesLastVisibleLine = true
         layer?.cornerRadius = 10
-        return NSSize(width: OrbChip.maxWidth, height: 2 * ceil(NSLayoutManager().defaultLineHeight(for: font)) + 8)
+        label.cell?.usesSingleLineMode = false
+        // As high as the two lines need in the field: a point less, and it shows one.
+        let room = NSRect(x: 0, y: 0, width: OrbChip.maxWidth - 19 - 9 - extra, height: 200)
+        let line = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let needs = ceil(label.cell?.cellSize(forBounds: room).height ?? 2 * line)
+        return NSSize(width: OrbChip.maxWidth, height: min(needs, 2 * line + 6) + 8)
     }
 
     /// Its dot, words and action word, inside its frame as it is now.

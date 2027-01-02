@@ -289,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var frame = panel.frame
         let stays = placed && place.open && abs(frame.width - size.width) < 1
         // Clear of the button and its line of words.
-        let top = !place.open ? under.frame.minY + 30 : stays ? frame.maxY : at.maxY - at.height * 0.16
+        let top = !place.open ? under.frame.minY + 22 : stays ? frame.maxY : at.maxY - at.height * 0.16
         let middle = !place.open ? under.frame.midX : stays ? frame.midX : at.midX
         placed = placed || place.open
         frame.size = size
