@@ -9,7 +9,7 @@ const to = path.join(__dirname, '..', 'src', 'shared');
 /** The window's: where she sits, the blur under KDE, her letters. */
 const WINDOW = ['blur-linux.js', 'fonts'];
 /** The voice's (src/voice). */
-const VOICE = [];
+const VOICE = ['maya.js', 'maya-g2p.js', 'maya-rules.js', 'maya-host.js', 'maya', 'maya-replies', 'quick-replies.js', 'ear.js', 'ears.js', 'vad.js', 'whisper.js', 'own-commands.js', 'notes.js', 'voice.js'];
 
 fs.rmSync(to, { recursive: true, force: true });
 fs.mkdirSync(to, { recursive: true });
