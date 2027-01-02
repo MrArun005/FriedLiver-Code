@@ -61,6 +61,8 @@ export interface VoiceCore {
   whenIdle?(chatId: string): Promise<void>;
   /** The agent's words since the person last wrote (shared/model.ts lastReply): what "Done" says. */
   lastReplyOf?(chatId: string): string;
+  /** The error that ended the chat's last turn, if one did. */
+  wrongOf?(chatId: string): string | undefined;
   /**
    * One system_* call for an instant command ("scroll down", "next tab", "open Notepad": shared/instant.ts), through
    * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
@@ -578,8 +580,12 @@ export class VoiceRun {
     const question = askLine(reply);
     if (question) this.asking = { chatId, at: this.now(), question };
     else if (this.asking?.chatId === chatId) this.asking = undefined;
-    this.deps.reply({ type: 'said', agent: chat.label, text: question ?? doneLine(reply), ...(leftUndone(reply) ? { undone: true } : {}) });
-    this.undone = leftUndone(reply);
+    // No word of an answer, and an error in its place (the agent isn't installed, or is signed out): that is said, never
+    // "Done." (heard on a Mac without Claude, 2027-01-02).
+    const wrong = reply.trim() ? undefined : this.deps.core.wrongOf?.(chatId);
+    const left = !!wrong || leftUndone(reply);
+    this.deps.reply({ type: 'said', agent: chat.label, text: question ?? (wrong ? `I couldn't do that. ${wrong.split('\n')[0].replace(/\s*\([^()]*`[^()]*\)/g, '')}` : doneLine(reply)), ...(left ? { undone: true } : {}) });
+    this.undone = left;
     // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
     // session shortcut starts anew instead of stopping (Companion voice.runningAfter, VoiceSession.running).
     this.over(began);

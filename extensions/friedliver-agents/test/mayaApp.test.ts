@@ -33,10 +33,10 @@ afterEach(() => void child?.kill());
 
 type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object; found?: string[]; places?: { models: string[] }[]; trouble?: string; next?: { id: string; text: string }[]; asked?: string };
 
-function start() {
+function start(bin = dir) {
   const data = mkdtempSync(path.join(os.tmpdir(), 'fl-maya-data-'));
   const c = (child = spawn(process.execPath, [path.join(dir, 'dist', 'maya.js'), '--root', dir, '--data', data], {
-    env: { ...process.env, HOME: data, SHELL: '/bin/sh', PATH: `${dir}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, HOME: data, SHELL: '/bin/sh', PATH: `${bin}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'],
   }));
   const lines: Line[] = [];
   let err = '';
@@ -158,3 +158,14 @@ it.skipIf(process.platform === 'win32')('works on one thing, and keeps a list of
   m.tell({ type: 'ask', text: 'use the blue one' });
   await m.until((l) => l.type === 'view' && l.asked === 'find the newest PDF' && l.next?.length === 0 && !l.busy && !!l.answer?.includes('newest PDF'), from);
 }, 60_000);
+
+it.skipIf(process.platform === 'win32')('never says Done where its agent could not even start', async () => {
+  const m = start('/nowhere');
+  await m.until((l) => l.type === 'ready');
+  m.tell({ type: 'settings', set: { asks: 'money' } });
+  m.tell({ type: 'ask', text: 'set my chair to dark blue' });
+  const said = (await m.until((l) => l.type === 'said' && l.message?.type === 'said')).message!.text!;
+  expect(said).toMatch(/^I couldn't do that\. Claude isn't installed/);
+  await m.until((l) => l.type === 'said' && l.message?.type === 'done');
+  expect(readFileSync(path.join(m.data, 'logs', 'requests.csv'), 'utf8')).toContain('set my chair to dark blue,,not done,');
+}, 30_000);
