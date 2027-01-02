@@ -2,7 +2,7 @@
 // minimized. Run on CI's Mac (.github/workflows/mac-speed.yml) whenever its helper or system.ts changes, so that a step that
 // became slow shows at once (a page took 18 s to open, 2027-01-01). Never on a person's own computer.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -250,8 +250,10 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       console.log(shown.slice(0, 5000));
       const ok = await sys.onFullAuto(() => timed('the .csv read as it says', plan([{ do: 'press', name: 'OK', role: 'button', effect: 'reversible' }, { do: 'wait', ms: 3000 }])));
       console.log(ok.said.slice(0, 3000));
+      // The welcome of a first start stands over the sheet: closed, as a person does once.
+      if (/Welcome to LibreOffice/.test(ok.said)) console.log((await sys.onFullAuto(() => timed('the welcome closed', plan([{ do: 'press', name: 'Close window', role: 'button', effect: 'read_only' }, { do: 'wait', ms: 1500 }])))).said.slice(0, 1500));
       const r = await sys.onFullAuto(() => timed('save as .xlsx', plan([{ do: 'save_as', path: file, effect: 'reversible' }])));
-      console.log(r.said.slice(0, 6000));
+      console.log(r.said.slice(0, 6000), readdirSync(dir));
       expect(r.said).toMatch(/Saved as/);
       expect(readFileSync(file).subarray(0, 2).toString()).toBe('PK');
       expect(readFileSync(csv, 'utf8')).toBe('Bird,Count\nHeron,12\nTern,7\n');
