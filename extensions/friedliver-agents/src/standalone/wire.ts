@@ -2,10 +2,16 @@
 // input and output, which only the app that started it can reach. Unlike the voice link, an answer here is the person's
 // click on a card in her window, so it does approve.
 import { bridgeTitle, waitingItems, type AppState, type ChatView } from '../shared/model';
+import { modelUrl, ownModel, type OwnModel } from './models';
 import type { QuestionField, QuestionValue } from '../shared/questions';
 
+/** Who she thinks with: an agent the person is signed in to on this computer, or a model of their choice. */
+export const THINKERS = ['claude', 'codex', 'gemini', 'antigravity', 'copilot', 'opencode', 'own'] as const;
+
 export interface MayaSettings {
-  agent: 'claude' | 'codex';
+  agent: (typeof THINKERS)[number];
+  /** The model of their choice, for `own`. Its key is never here: the app keeps it in the keychain. */
+  own?: OwnModel;
   /** `money`: only for paying, deleting and what cannot be undone. `steps`: before each step that changes something. */
   asks: 'money' | 'steps';
   /** Where she works: on the screen, where the person watches, or behind it. */
@@ -18,8 +24,13 @@ export const DEFAULT_SETTINGS: MayaSettings = { agent: 'claude', asks: 'steps', 
 /** The settings in `o` that are what they should be, over `was`. */
 export function settingsFrom(o: unknown, was: MayaSettings = DEFAULT_SETTINGS): MayaSettings {
   const v = (typeof o === 'object' && o ? o : {}) as Record<string, unknown>;
+  const own = ownModel(v.own) ?? was.own;
+  const named = THINKERS.find((t) => t === v.agent) ?? was.agent;
+  // A model of their choice that was never chosen cannot think.
+  const agent = named === 'own' && !own ? was.agent === 'own' ? 'claude' : was.agent : named;
   return {
-    agent: v.agent === 'claude' || v.agent === 'codex' ? v.agent : was.agent,
+    agent,
+    ...(own ? { own } : {}),
     asks: v.asks === 'money' || v.asks === 'steps' ? v.asks : was.asks,
     works: v.works === 'front' || v.works === 'background' ? v.works : was.works,
     small: typeof v.small === 'boolean' ? v.small : was.small,
@@ -31,7 +42,11 @@ export type ToMaya =
   | { type: 'stop' }
   | { type: 'new' }
   | { type: 'answer'; id: string; allow: boolean; values?: Record<string, QuestionValue> }
-  | { type: 'settings'; set: Partial<MayaSettings> };
+  | { type: 'settings'; set: Partial<MayaSettings> }
+  /** The key for an address, from the app's keychain: kept in memory only, and sent to no other address. */
+  | { type: 'key'; url: string; key: string }
+  /** Which models are there: at `url`, or on this computer. */
+  | { type: 'models'; url?: string };
 
 const MAX_TEXT = 20_000;
 
@@ -45,6 +60,10 @@ export function parseToMaya(line: string): ToMaya | null {
   if (typeof o !== 'object' || !o) return null;
   if (o.type === 'stop' || o.type === 'new') return { type: o.type };
   if (o.type === 'settings') return { type: 'settings', set: (o.set ?? {}) as Partial<MayaSettings> };
+  const url = modelUrl(o.url);
+  if (o.type === 'models') return o.url === undefined ? { type: 'models' } : url ? { type: 'models', url } : null;
+  // eslint-disable-next-line no-control-regex
+  if (o.type === 'key' && url && typeof o.key === 'string' && o.key.length <= 1000 && !/[\u0000-\u0020\u007f-\uffff]/.test(o.key)) return { type: 'key', url, key: o.key };
   if (o.type === 'ask' && typeof o.text === 'string' && o.text.trim()) return { type: 'ask', text: o.text.slice(0, MAX_TEXT), ...(typeof o.front === 'string' ? { front: o.front.slice(0, 200) } : {}) };
   // Only a true that is a true allows.
   if (o.type === 'answer' && typeof o.id === 'string') return { type: 'answer', id: o.id, allow: o.allow === true, ...(typeof o.values === 'object' && o.values ? { values: o.values as Record<string, QuestionValue> } : {}) };
@@ -64,12 +83,18 @@ export interface Card {
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** "Open Chrome", "Use TextEdit": a step in words. */
+const asked = (state: Pick<AppState, 'chats'>, chat: ChatView, i: Parameters<typeof bridgeTitle>[2]): string => bridgeTitle(state, chat, i, true).replace(/^Wants to (\w)/, (_, c: string) => c.toUpperCase());
+
+/** Her engine came from an editor, and its sentences say so: her own window speaks of her. Not where the person spoke of it. */
+export const hers = (text: string, request = ''): string => (/friedliver/i.test(request) ? text : text.replace(/FriedLiver Assistant|FriedLiver/g, 'Maya'));
+
 /** What waits for the person in this chat, as her window shows it, oldest first. */
 export function cardsOf(state: Pick<AppState, 'chats'>, chat: ChatView): Card[] {
   return waitingItems(chat.items).flatMap((i): Card[] => {
     const plain = { hold: false, money: false };
     if (i.kind === 'bridge') {
-      const title = i.moneyLine ?? bridgeTitle(state, chat, i, true).replace(/^Wants to (\w)/, (_, c: string) => c.toUpperCase());
+      const title = i.moneyLine ?? asked(state, chat, i);
       return [{ id: i.requestId, kind: 'bridge', title: cut(title, 200), detail: cut([i.guard, i.text].filter(Boolean).join('\n'), 2000), hold: !!(i.money || i.final), money: !!i.money }];
     }
     if (i.kind === 'command') return [{ id: i.commandId, kind: 'command', title: 'Run a command', detail: cut([i.guard, i.commandLine].filter(Boolean).join('\n'), 2000), hold: !!i.guard, money: false }];
@@ -90,13 +115,13 @@ export interface Step {
 }
 
 /** The steps of the request that runs now (or ran last). */
-export function stepsOf(chat: ChatView): Step[] {
+export function stepsOf(state: Pick<AppState, 'chats'>, chat: ChatView): Step[] {
   const from = chat.items.findLastIndex((i) => i.kind === 'user') + 1;
   return chat.items.slice(from).flatMap((i): Step[] =>
     i.kind === 'tool' && !i.parent
       ? [{ id: i.id, title: cut(i.title.replace(/\s+/g, ' '), 160), state: i.status === 'failed' ? 'failed' : i.status === 'completed' || !chat.busy ? 'done' : 'running' }]
       : i.kind === 'bridge' && i.state !== 'awaiting'
-        ? [{ id: i.requestId, title: cut(i.text.replace(/\s+/g, ' ') || i.tool, 160), state: i.state === 'denied' ? 'failed' : 'done' }]
+        ? [{ id: i.requestId, title: cut(i.text.replace(/\s+/g, ' ').trim() || asked(state, chat, i), 160), state: i.state === 'denied' ? 'failed' : 'done' }]
         : []).slice(-60);
 }
 

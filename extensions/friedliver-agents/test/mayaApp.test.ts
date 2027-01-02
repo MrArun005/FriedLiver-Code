@@ -1,11 +1,14 @@
 // Maya's engine as her own app runs it: the built script in a plain Node, a pretend agent in Claude's place, and only the lines between them.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { build, type BuildOptions } from 'esbuild';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import type { ChatView } from '../src/shared/model';
+import { modelUrl } from '../src/standalone/models';
 import { cardsOf, parseToMaya, settingsFrom } from '../src/standalone/wire';
 
 const here = path.join(__dirname, '..');
@@ -19,6 +22,7 @@ beforeAll(async () => {
   await Promise.all([
     build({ ...shared, entryPoints: ['src/standalone/main.ts'], outfile: path.join(dir, 'dist', 'maya.js') }),
     build({ ...shared, entryPoints: ['src/bridge/server.ts'], outfile: path.join(dir, 'dist', 'bridge.js') }),
+    build({ ...shared, entryPoints: [path.join(core, 'main/agents/openaiAcpMain.ts')], outfile: path.join(dir, 'dist', 'openai-agent.js') }),
     build({ ...shared, entryPoints: [path.join(core, 'demo/fakeAgent.mjs')], outfile: path.join(dir, 'agent.js') }),
   ]);
   const agent = path.join(dir, 'claude-agent-acp');
@@ -27,7 +31,7 @@ beforeAll(async () => {
 }, 60_000);
 afterEach(() => void child?.kill());
 
-type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object };
+type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object; found?: string[]; places?: { models: string[] }[]; trouble?: string };
 
 function start() {
   const data = mkdtempSync(path.join(os.tmpdir(), 'fl-maya-data-'));
@@ -87,4 +91,40 @@ it('a payment is a card to hold, and only a true that is a true allows', () => {
   expect(parseToMaya('{"type":"answer","id":"r","allow":"true"}')).toMatchObject({ allow: false });
   for (const bad of ['', '[]', '{"type":"ask","text":" "}', '{"type":"answer"}', 'null']) expect(parseToMaya(bad), bad).toBeNull();
   expect(settingsFrom({ asks: 'never', small: 'no' })).toMatchObject({ asks: 'steps', small: true });
+});
+
+it.skipIf(process.platform === 'win32')('thinks with a model at any address, its key sent only there and kept in no file', async () => {
+  const keys: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    keys.push(req.headers.authorization);
+    if (req.headers.authorization !== 'Bearer k-1') return void res.writeHead(401).end();
+    if (req.url === '/v1/models') return void res.end(JSON.stringify({ data: [{ id: 'small-one' }, { id: 'text-embed' }] }));
+    req.resume().on('end', () => res.end(JSON.stringify({ choices: [{ message: { content: 'Said by the small one in FriedLiver.' } }] })));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  try {
+    const m = start();
+    expect((await m.until((l) => l.type === 'ready')).found).toContain('claude');
+    m.tell({ type: 'models', url });
+    expect((await m.until((l) => l.type === 'models')).trouble).toBe('The key was not accepted.');
+    m.tell({ type: 'key', url, key: 'k-1' });
+    m.tell({ type: 'models', url });
+    expect((await m.until((l) => l.type === 'models' && l.places?.length)).places![0].models).toEqual(['small-one']);
+    m.tell({ type: 'settings', set: { agent: 'own', own: { url, model: 'small-one' } } });
+    await m.until((l) => l.type === 'settings');
+    m.tell({ type: 'ask', text: 'hello' });
+    await m.until((l) => l.type === 'view' && l.answer === 'Said by the small one in Maya.');
+    expect(readFileSync(path.join(m.data, 'settings.json'), 'utf8')).not.toContain('k-1');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}, 60_000);
+
+it('an address is https, or on this computer or the home network', () => {
+  for (const ok of ['https://openrouter.ai/api/v1/', 'http://localhost:1234/v1', 'http://192.168.1.9:11434/v1/models']) expect(modelUrl(ok), ok).toMatch(/\/v1$/);
+  for (const bad of ['http://example.com/v1', 'file:///etc/passwd', 'https://a:b@c.com/v1', 'http://127.0.0.1.evil.com/v1', 'nothing', 5]) expect(modelUrl(bad), String(bad)).toBeUndefined();
+  expect(settingsFrom({ agent: 'own' }).agent).toBe('claude');
+  expect(parseToMaya('{"type":"models","url":"http://example.com"}')).toBeNull();
 });

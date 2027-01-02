@@ -101,17 +101,16 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                SignButton(sign: "chevron.left", name: "Back") { maya.page = .talk }
-                Text("Settings").say(Size.title, .semibold)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 72)
-            Divider().overlay(Tone.line)
+            PageHead(name: "Settings") { maya.page = UserDefaults.standard.bool(forKey: "welcomed") ? .talk : .welcome }
             VStack(alignment: .leading, spacing: 16) {
-                Row(name: "Maya thinks with", note: "The one you are signed in to on this Mac.") {
-                    Pick(choices: [("claude", "Claude"), ("codex", "Codex")], now: maya.settings.agent) { v in maya.choose { $0.agent = v } }
+                Row(name: "Maya thinks with", note: "Claude, Codex and others, a model on this Mac, or any online.") {
+                    Button { maya.page = .models } label: {
+                        HStack(spacing: 8) {
+                            Text(ModelsView.name(maya.settings)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+                            Image(systemName: "chevron.right").font(.system(size: Size.small, weight: .semibold)).foregroundStyle(Tone.muted)
+                        }
+                    }
+                    .buttonStyle(QuietButton())
                 }
                 Row(name: "Asks you", note: maya.settings.asks == "money" ? "Paying, deleting and what can’t be undone always ask." : "She asks before each step that changes something.") {
                     Pick(choices: [("money", "For money only"), ("steps", "At each step")], now: maya.settings.asks) { v in maya.choose { $0.asks = v } }
@@ -140,7 +139,20 @@ struct WelcomeView: View {
     var done: () -> Void
     @State private var asks = "money"
 
-    private var thinks: Bool { maya.found["claude"] == true || maya.found["codex"] == true }
+    private var thinks: Bool { maya.settings.agent == "own" || !maya.found.isEmpty || !maya.here.isEmpty }
+
+    /// What she would start with: what was chosen, else the first there is.
+    private var first: Settings {
+        var s = maya.settings
+        if s.agent == "own" || maya.found.contains(s.agent) { return s }
+        if let agent = maya.found.first {
+            s.agent = agent
+        } else if let place = maya.here.first, let model = place.models.first {
+            s.own = .init(url: place.url, model: model)
+            s.agent = "own"
+        }
+        return s
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -154,8 +166,8 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 16) {
                 AllowRow(name: "Use apps", note: "Accessibility: to press and type for you.", on: allowed.uses) { allowed.askToUse() }
                 AllowRow(name: "See the screen", note: "Screen Recording: to see what an app shows.", on: allowed.sees) { allowed.askToSee() }
-                Row(name: "Claude or Codex", note: !maya.ready || thinks ? "I think with the one you are signed in to." : "I found neither on this Mac. Install Claude in FriedLiver, then open me again.") {
-                    if thinks { Label("Found", systemImage: "checkmark").say(Size.body, .medium, Tone.ok) }
+                Row(name: "A model to think with", note: !maya.ready || thinks ? "You can change it any time in Settings." : "Claude, Codex, a model on this Mac, or any online with your key.") {
+                    Button(thinks ? ModelsView.name(first) : "Choose") { maya.page = .models }.buttonStyle(QuietButton())
                 }
                 Row(name: "Ask you", note: asks == "money" ? "I work on my own. Paying, deleting and what can’t be undone always ask." : "I ask before each step that changes something.") {
                     Pick(choices: [("money", "For money only"), ("steps", "At each step")], now: asks) { asks = $0 }
@@ -166,13 +178,14 @@ struct WelcomeView: View {
                 Spacer()
                 Button("Start") {
                     maya.choose { s in
+                        let with = first
+                        s = with
                         s.asks = asks
-                        if maya.found["claude"] != true, maya.found["codex"] == true { s.agent = "codex" }
                     }
                     done()
                 }
                 .buttonStyle(FilledButton())
-                .disabled(!maya.ready)
+                .disabled(!maya.ready || !thinks)
             }
         }
         .padding(24)

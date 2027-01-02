@@ -5,10 +5,15 @@ import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSy
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { DEFAULT_AGENTS } from '@friedliver/main/agents/registry';
+import { VENDOR_AGENTS } from '../host/core';
 import { systemSettings } from '../host/system';
+import type { CustomAgentConfig } from '../host/customAgents';
+import { setCustomAgents, type AgentKey } from '../shared/model';
 import { voiceModel } from '../shared/voiceModel';
+import { modelAgent, modelsAt, modelsHere } from './models';
 import { startMaya } from './maya';
-import { answerOf, cardsOf, parseToMaya, settingsFrom, stepsOf, type Card, type MayaSettings } from './wire';
+import { answerOf, cardsOf, hers, parseToMaya, settingsFrom, stepsOf, type Card, type MayaSettings } from './wire';
 
 const arg = (name: string): string => {
   const v = process.argv[process.argv.indexOf(name) + 1];
@@ -52,14 +57,30 @@ async function main(): Promise<void> {
   }
   const own = (key: string): unknown => ({ handsFree: settings.asks === 'money', whileIWork: settings.works === 'front' ? 'pause' : 'background' })[key];
   process.env.PATH = await personsPath();
+  /** Each address's key, as the app gave it: in memory only. */
+  const keys = new Map<string, string>();
+  const agents: CustomAgentConfig[] = [];
+  /** Who thinks now, as the core knows them: another model, or another key, is another agent, and its chat a new one. */
+  const thinker = (): AgentKey => {
+    if (settings.agent !== 'own' || !settings.own) return settings.agent === 'own' ? 'claude' : settings.agent;
+    const next = modelAgent(settings.own, keys.get(settings.own.url), agents.length + 1);
+    const same = agents.find((a) => JSON.stringify(a.env) === JSON.stringify(next.env));
+    if (same) return same.key;
+    agents.push(next);
+    setCustomAgents(agents);
+    return next.key;
+  };
 
+  /** What was asked last. */
+  let request = '';
   const maya = await startMaya({
     root, data, cards: true, link: false,
     settings: () => systemSettings((key) => ({ globalValue: own(key) })),
     small: () => settings.small,
-    model: (core, text) => voiceModel('fast', settings.agent, core.modelsOf(settings.agent), text),
-    get agent() { return settings.agent; },
-    heard: (m) => out({ type: 'said', message: m }),
+    model: (core, text) => voiceModel('fast', thinker(), core.modelsOf(thinker()), text),
+    get agent() { return thinker(); },
+    custom: (key) => agents.find((a) => a.key === key),
+    heard: (m) => void process.stdout.write(`${hers(JSON.stringify({ type: 'said', message: m }), request)}\n`),
     log: (line) => void process.stderr.write(`${line}\n`),
   });
   let shown = '';
@@ -70,7 +91,7 @@ async function main(): Promise<void> {
     const state = maya.core.snapshot;
     const chat = maya.run.voiceChat ? maya.core.chat(maya.run.voiceChat) : undefined;
     const cards: Card[] = state.chats.flatMap((c) => cardsOf(state, c));
-    const view = JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, steps: chat ? stepsOf(chat) : [], answer: chat ? answerOf(chat) : '' });
+    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }), request);
     if (view === shown) return;
     shown = view;
     process.stdout.write(`${view}\n`);
@@ -94,12 +115,22 @@ async function main(): Promise<void> {
     const m = parseToMaya(line);
     if (!m) return;
     if (m.type === 'ask') {
+      request = m.text;
       maya.system.warm();
       void maya.run.take({ type: 'final', utterance: `own-${++said}`, seq: 0, text: m.text, ago: 60_000, ...(m.front ? { front: m.front } : {}) });
     } else if (m.type === 'stop') void maya.run.take({ type: 'stop' });
     else if (m.type === 'new') void maya.run.take({ type: 'final', utterance: `own-${++said}`, seq: 0, text: 'new chat', ago: 60_000 });
     else if (m.type === 'answer') answer(m.id, m.allow, m.values);
-    else {
+    else if (m.type === 'key') {
+      if (m.key) keys.set(m.url, m.key);
+      else keys.delete(m.url);
+    } else if (m.type === 'models') {
+      const url = m.url;
+      void (url ? modelsAt(url, keys.get(url)).then((models) => [{ name: '', url, models }]) : modelsHere()).then(
+        (places) => out({ type: 'models', ...(url ? { url } : {}), places }),
+        (err: unknown) => out({ type: 'models', url, places: [], trouble: err instanceof Error && /^(The key|It )/.test(err.message) ? err.message : 'Nothing answers at that address.' }),
+      );
+    } else {
       settings = settingsFrom(m.set, settings);
       maya.system.switchTo(settings.works === 'front' ? 'pause' : 'background');
       writeFileSync(`${file}.new`, JSON.stringify(settings, null, 2), { mode: 0o600 });
@@ -115,7 +146,7 @@ async function main(): Promise<void> {
   };
   lines.on('close', () => void stop());
   process.on('SIGTERM', () => void stop());
-  out({ type: 'ready', settings, found: { claude: found('claude-agent-acp'), codex: found('codex-acp') } });
+  out({ type: 'ready', settings, found: VENDOR_AGENTS.filter((id) => found(DEFAULT_AGENTS[id].command)) });
 }
 
 main().catch((err: unknown) => {

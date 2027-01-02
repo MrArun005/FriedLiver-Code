@@ -47,8 +47,8 @@ const builds = [
   { ...node, entryPoints: ['src/bridge/server.ts'], outfile: 'dist/bridge.js' },
   // The browser tools for Claude Code outside FriedLiver: the stdio server its ~/.claude.json entry starts.
   { ...node, entryPoints: ['src/bridge/externalStdio.ts'], outfile: 'dist/externalStdio.js' },
-  // Maya's engine for her own app (maya-app): no editor in it.
-  { ...node, entryPoints: ['src/standalone/main.ts'], outfile: 'dist/maya.js' },
+  // Maya's engine for her own app, put with it and not in the editor.
+  { ...node, entryPoints: ['src/standalone/main.ts'], outfile: path.resolve(here, '../../maya-app/engine/maya.js') },
   // Scales the Images view's thumbnails off the extension host's thread.
   { ...node, entryPoints: ['src/host/thumbWorker.ts'], outfile: 'dist/thumbWorker.js' },
   { ...web, entryPoints: { chat: 'src/webview/chat.tsx', tasks: 'src/webview/tasks.tsx', accounts: 'src/webview/accounts.tsx', setup: 'src/webview/setup.tsx', welcome: 'src/webview/welcome.tsx', command: 'src/webview/command.tsx', restricted: 'src/webview/restricted.tsx', remote: 'src/remote/phone/app.tsx' }, outdir: 'media/dist' },

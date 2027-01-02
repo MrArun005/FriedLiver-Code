@@ -34,7 +34,13 @@ struct Step: Codable, Identifiable, Equatable {
 }
 
 struct Settings: Codable, Equatable {
+    struct Own: Codable, Equatable {
+        var url: String
+        var model: String
+    }
     var agent = "claude"
+    /// The model of the person's choice, for `own`. Its key is in the keychain, never here.
+    var own: Own?
     var asks = "steps"
     var works = "front"
     var small = true
@@ -47,17 +53,21 @@ private struct Line: Decodable {
         var message: String?
     }
     struct Found: Decodable {
-        var claude: Bool
-        var codex: Bool
+        var name: String
+        var url: String
+        var models: [String]
     }
-    enum Key: String, CodingKey { case type, busy, cards, steps, answer, settings, message, found }
+    enum Key: String, CodingKey { case type, busy, cards, steps, answer, settings, message, found, places, url, trouble }
     var type: String
     var busy: Bool?
     var cards: [Card]?
     var steps: [Step]?
     var answer: String?
     var settings: Settings?
-    var found: Found?
+    var found: [String]?
+    var places: [Found]?
+    var url: String?
+    var trouble: String?
     var said: Said?
     var failure: String?
 
@@ -69,7 +79,10 @@ private struct Line: Decodable {
         steps = try c.decodeIfPresent([Step].self, forKey: .steps)
         answer = try c.decodeIfPresent(String.self, forKey: .answer)
         settings = try c.decodeIfPresent(Settings.self, forKey: .settings)
-        found = try c.decodeIfPresent(Found.self, forKey: .found)
+        found = try c.decodeIfPresent([String].self, forKey: .found)
+        places = try c.decodeIfPresent([Found].self, forKey: .places)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        trouble = try c.decodeIfPresent(String.self, forKey: .trouble)
         if type == "failed" {
             failure = try c.decodeIfPresent(String.self, forKey: .message)
         } else {
@@ -80,7 +93,13 @@ private struct Line: Decodable {
 
 @MainActor
 final class Maya: ObservableObject {
-    enum Page { case talk, settings, welcome }
+    enum Page { case talk, settings, models, welcome }
+    struct Offer: Equatable {
+        var name = ""
+        var url: String
+        var models: [String] = []
+        var trouble: String?
+    }
 
     @Published var page = Page.talk
     @Published var ready = false
@@ -91,8 +110,11 @@ final class Maya: ObservableObject {
     @Published var answer = ""
     @Published var trouble = ""
     @Published var settings = Settings()
-    @Published var found: [String: Bool] = [:]
-    /// Something was asked of this request's engine, and it has not said that it is over.
+    /// The agents this Mac has.
+    @Published var found: [String] = []
+    /// Models that run on this Mac now, and those of the address asked last.
+    @Published var here: [Offer] = []
+    @Published var online: Offer?
     private var process: Process?
     private var input: FileHandle?
     private var buffer = Data()
@@ -169,10 +191,16 @@ final class Maya: ObservableObject {
 
     private func heard(_ l: Line) {
         if let s = l.settings { settings = s }
-        if let f = l.found { found = ["claude": f.claude, "codex": f.codex] }
+        if let f = l.found { found = f }
         switch l.type {
         case "ready":
+            // Its key before anything is asked of it.
+            if let own = settings.own { giveKey(own.url) }
             ready = true
+            lookForModels()
+        case "models":
+            let places = (l.places ?? []).map { Offer(name: $0.name, url: $0.url, models: $0.models) }
+            if let url = l.url { online = Offer(url: url, models: places.first?.models ?? [], trouble: l.trouble) } else { here = places }
         case "failed":
             trouble = l.failure ?? "Maya could not start."
         case "view":
@@ -242,10 +270,27 @@ final class Maya: ObservableObject {
         tell(["type": "answer", "id": card.id, "allow": allow, "values": values])
     }
 
+    func lookForModels() { tell(["type": "models"]) }
+
+    func models(at url: String) {
+        giveKey(url)
+        online = nil
+        tell(["type": "models", "url": url])
+    }
+
+    private func giveKey(_ url: String) {
+        if let key = Keys.get(url) { tell(["type": "key", "url": url, "key": key]) }
+    }
+
     func choose(_ change: (inout Settings) -> Void) {
         var s = settings
         change(&s)
         settings = s
-        tell(["type": "settings", "set": ["agent": s.agent, "asks": s.asks, "works": s.works, "small": s.small]])
+        var set: [String: Any] = ["agent": s.agent, "asks": s.asks, "works": s.works, "small": s.small]
+        if let own = s.own {
+            set["own"] = ["url": own.url, "model": own.model]
+            giveKey(own.url)
+        }
+        tell(["type": "settings", "set": set])
     }
 }

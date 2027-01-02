@@ -21,7 +21,7 @@ rm -rf dist/Maya.iconset
 # The Node that builds this is the one it runs on (setup-node checks its download).
 cp "$(node -p process.execPath)" "$to/node"
 chmod 755 "$to/node"
-cp "$ext/dist/maya.js" "$ext/dist/bridge.js" "$to/dist/"
+cp engine/maya.js "$ext/dist/bridge.js" "$ext/dist/openai-agent.js" "$ext/dist/agy-acp.js" "$to/dist/"
 for h in ui pointer screen office brain dictate; do cp "$ext/bin/friedliver-$h" "$to/bin/"; done
 
 args=(--force --sign "${MACOS_SIGN_IDENTITY:--}" --timestamp=none)

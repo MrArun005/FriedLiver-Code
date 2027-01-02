@@ -16,6 +16,8 @@ import { SmallBrain, smallBrainPath } from '../host/smallBrain';
 import { SystemControl, systemPlatform, type Runner, type systemSettings } from '../host/system';
 import { VoiceLink } from '../host/voiceLink';
 import { VoiceRun } from '../host/voiceRun';
+import { DEFAULT_AGENTS } from '@friedliver/main/agents/registry';
+import type { CustomAgentConfig } from '../host/customAgents';
 import type { AgentKey } from '../shared/model';
 import type { VoiceOut } from '../shared/voice';
 
@@ -38,6 +40,8 @@ export interface MayaOptions {
   link?: boolean;
   /** Whether the Mac's small brain is used (host/smallBrain.ts). */
   small?(): boolean;
+  /** The agent `agent` names, when it is a model of the person's choice (models.ts). */
+  custom?(key: AgentKey): CustomAgentConfig | undefined;
   /** The model her chats start on, or undefined for the agent's own. */
   model?(core: AgentCore, text?: string): string | undefined;
 }
@@ -71,7 +75,8 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
   const core: AgentCore = new AgentCore({
     folders: () => [], noFolderCwd: o.data, clientVersion: 'maya', demoAgentScript: path.join(o.root, 'dist', 'demo-agent.js'),
     claudeConfig: path.join(os.homedir(), '.claude.json'), bridgeScript: path.join(o.root, 'dist', 'bridge.js'), openAiAgentScript: path.join(o.root, 'dist', 'openai-agent.js'),
-    agentCommand: (id) => ({ command: id === 'codex' ? 'codex-acp' : 'claude-agent-acp', args: [] }), apiKey: () => undefined, customAgent: () => undefined,
+    agyAdapterScript: path.join(o.root, 'dist', 'agy-acp.js'),
+    agentCommand: (id) => ({ command: DEFAULT_AGENTS[id].command, args: DEFAULT_AGENTS[id].args }), apiKey: () => undefined, customAgent: (key) => o.custom?.(key),
     limits: () => ({ maxRunning: 2, idleStopMinutes: 10 }), log: o.log,
     system: {
       // What asks least is off here whatever they set: there is no card to fall back on.

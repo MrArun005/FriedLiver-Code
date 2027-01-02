@@ -29,6 +29,7 @@ struct RootView: View {
                     switch maya.page {
                     case .talk: TalkView(maya: maya, mic: mic, send: send)
                     case .settings: SettingsView(maya: maya, allowed: allowed)
+                    case .models: ModelsView(maya: maya)
                     case .welcome: WelcomeView(maya: maya, allowed: allowed, done: welcomed)
                     }
                 }
@@ -59,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private var key: GlobalHotKey?
     private let welcomedKey = "welcomed"
+    /// Whether the window has been put in its place once: from then on it stays where the person has it.
+    private var placed = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let panel = Panel(contentRect: NSRect(x: 0, y: 0, width: Size.width, height: 72), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -147,8 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard size.width > 0, size.height > 0, let screen = panel.screen ?? NSScreen.main else { return }
         let at = screen.visibleFrame
         var frame = panel.frame
-        let top = place.small ? at.maxY - 8 : panel.isVisible && frame.height > 40 && abs(frame.width - size.width) < 1 ? frame.maxY : at.maxY - at.height * 0.18
-        let middle = abs(frame.width - size.width) < 1 && panel.isVisible ? frame.midX : at.midX
+        let stays = placed && !place.small && abs(frame.width - size.width) < 1
+        let top = place.small ? at.maxY - 8 : stays ? frame.maxY : at.maxY - at.height * 0.16
+        let middle = stays ? frame.midX : at.midX
+        placed = true
         frame.size = size
         frame.origin = NSPoint(x: (middle - size.width / 2).rounded(), y: max(at.minY + 8, (top - size.height).rounded()))
         panel.setFrame(frame, display: true)
@@ -191,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let parts = demo.split(separator: "-")
         NSApp.appearance = NSAppearance(named: parts.last == "light" ? .aqua : .darkAqua)
         maya.ready = true
-        maya.found = ["claude": true]
+        maya.found = ["claude", "codex"]
         maya.settings.asks = "money"
         let steps = [Step(id: "1", title: "Open Calendar", state: "done"), Step(id: "2", title: "Go to Friday, 9 January", state: "done"), Step(id: "3", title: "New event “Dentist”, 10:00 to 10:30", state: "running")]
         switch parts.first {
@@ -217,6 +222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             maya.busy = true
             maya.cards = [Card(id: "c", kind: "question", title: "Which Dana?", detail: "", hold: false, money: false, fields: [.init(key: "a", title: "", type: "choice", options: [.init(value: "1", title: "Dana Lee", description: "Messages, yesterday"), .init(value: "2", title: "Dana Roy", description: "WhatsApp")], required: true)])]
         case "settings": maya.page = .settings
+        case "models":
+            maya.here = [.init(name: "Ollama", url: "http://127.0.0.1:11434/v1", models: ["qwen3:8b", "llama3.2:3b"])]
+            maya.page = .models
         case "welcome": maya.page = .welcome
         default: break
         }
