@@ -30,11 +30,15 @@ function shipped() {
   return [...all];
 }
 
+// Packages that name their licence and leave its text out.
+const MIT = (who) => `MIT License\n\nCopyright (c) ${who}\n\n${/Permission is hereby granted[\s\S]*?SOFTWARE\./.exec(fs.readFileSync(path.join(repo, 'THIRD-PARTY-NOTICES.md'), 'utf8'))[0]}`;
+const TEXTS = { 'onnxruntime-node': () => MIT('Microsoft Corporation'), 'onnxruntime-common': () => MIT('Microsoft Corporation') };
 const parts = [], bare = [];
 for (const dir of [...shipped(), ...engine()]) {
   const p = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   const file = fs.readdirSync(dir).find((f) => /^(licen[cs]e|copying)/i.test(f));
-  const text = file && fs.readFileSync(path.join(dir, file), 'utf8').trim();
+  const own = /^@koromix\/koffi-/.test(p.name) ? path.join(here, 'node_modules', 'koffi', 'LICENSE.txt') : file && path.join(dir, file);
+  const text = own ? fs.readFileSync(own, 'utf8').trim() : TEXTS[p.name]?.();
   if (!text) bare.push(p.name);
   parts.push([`${p.name} ${p.version} (${typeof p.license === 'string' ? p.license : 'see below'})`, text ?? `Licensed under ${p.license}. ${p.homepage ?? ''}`]);
 }

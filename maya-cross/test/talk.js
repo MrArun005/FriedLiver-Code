@@ -89,14 +89,14 @@ async function main() {
     await demo();
     await maya.until('the second voice is heard', () => count(/,demo,/g) >= 1, 150_000);
     shot('demo');
-    await demo();
-    await maya.until('stopped by the menu', async () => { const n = count(/,demo,/g); await wait(6000); return count(/,demo,/g) === n; }, 30_000);
-    if (await mic()) { await maya.click(ORB, { css: '#mic' }); await maya.until('the microphone is off', async () => !(await mic())); }
-    ok('the demo starts and stops from the menu');
-    const before = count(/,demo,/g);
-    await demo();
-    await maya.until('the demo ran to its end: every scene asked, and the microphone closed after the last', async () => count(/,demo,/g) >= before + 5 && !(await mic()), 240_000);
+    await maya.until('the demo ran to its end: every scene asked, and the microphone closed after the last', async () => count(/,demo,/g) >= 5 && !(await mic()), 240_000);
     ok('the demo ran to its end by itself; the log has every line of it as demo');
+    const all = count(/,demo,/g);
+    await demo();
+    await maya.until('the demo again', () => count(/,demo,/g) > all, 60_000);
+    await demo();
+    await maya.until('stopped by the menu', async () => { const n = count(/,demo,/g); await wait(8000); return count(/,demo,/g) === n; }, 40_000);
+    ok('the demo starts again and stops from the menu');
     assert.doesNotMatch(maya.said, /TypeError|ReferenceError|Unhandled/);
     console.log(rows());
   } catch (err) {

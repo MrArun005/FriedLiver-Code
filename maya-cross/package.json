@@ -145,8 +145,7 @@
   },
   "dependencies": {
     "koffi": "3.6.0",
-    "onnxruntime-node": "1.31.1",
-    "sherpa-onnx": "2.0.4"
+    "onnxruntime-node": "1.31.1"
   },
   "devDependencies": {
     "electron": "33.2.1",
