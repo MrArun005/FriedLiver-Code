@@ -20,7 +20,7 @@ import { markOf as markWindow, onlyItsOwn, programNow, sameWindow as sameAsBefor
 import { dialogs, fits, nameWords, sameAgain } from '../shared/namedSteps';
 import { asksSomething, lostInSaving, documentAlone, documentName, fileMenu, isSaveDialog, nameBox, neverSaved, ofTheApp, otherKind, otherType, outOfSight, saveAsItems, saveButtons, showsFolder, typesFor } from '../shared/saveSteps';
 import { asksToKeepCsv, csvInTitle, inLibreOfficeDocument, isFileType, isFindReplace, isLibreOffice, keptLine, type KeptLine, offersTypes, opensFindReplace, savesFile } from '../shared/kept';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysFor, keysWords, joinKeys, movesOnly, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type ControlName, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, closesTab, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysFor, keysWords, joinKeys, movesOnly, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { checkTyped } from '../shared/typedCheck';
@@ -5774,7 +5774,8 @@ export class SystemControl {
         }
         // Any other key that is not plainly for moving or editing: an app's own key that sends, a dialog's access key ("Don't
         // Save", Alt+N), or, on a file that runs, the key that opens it. What has the keyboard, and what is asked, count.
-        const plainly = plainKey(keys, app.name);
+        // Closing a tab (sent to a browser only, keysFor) is taken back by Cmd+Shift+T; a page with work in it asks by itself.
+        const plainly = plainKey(keys, app.name) || closesTab(call.keys);
         const opens = isFileManager(app.name) && focusOpens(focus.role) && ((keys.key === 'o' && keys.mods.some((m) => m === 'cmd' || m === 'ctrl')) || (keys.key === 'down' && keys.mods.includes('cmd')) || keys.key === 'return');
         const deletes = /^(delete|forwarddelete)$/.test(keys.key) && keyRisk === 'caution' && (isFileManager(app.name) || isMessaging(app.name) || appRisk(app) === 'browser');
         const forGood = deletes && (await this.inTrash(app));
