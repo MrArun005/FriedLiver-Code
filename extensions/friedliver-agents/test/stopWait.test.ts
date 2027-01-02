@@ -6,7 +6,7 @@ import { CUT_OFF_WORDS, HELD_SINCE, BridgeRequests, type SystemHost, type ToolHo
 import { AgentCore, JobStopped } from '../src/host/core';
 import { endedStep, StepLog } from '../src/host/stepLog';
 import { VoiceRun, type VoiceCore, type VoiceRunDeps } from '../src/host/voiceRun';
-import { EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared/model';
+import { brokeOff, EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared/model';
 import { stoppedLine, type EndedStep } from '../src/shared/stopped';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseVoiceMessage, type VoiceIn, type VoiceOut } from '../src/shared/voice';
@@ -44,6 +44,39 @@ function setup(over: Partial<VoiceCore> = {}, deps: Partial<VoiceRunDeps> = {}) 
   run.onStop({ voiceStop: () => void calls.push('halt') });
   return { run, core, calls, chats, replies };
 }
+
+describe('a turn that broke off', () => {
+  const asked = (text: string) => ({ kind: 'user', text }) as ChatView['items'][number];
+  const error = (detail?: string) => ({ kind: 'notice', tone: 'error', text: 'small-one stopped', ...(detail ? { detail } : {}) }) as ChatView['items'][number];
+  const ended = async (items: ChatView['items']) => {
+    const s = setup({
+      chat: (id) => (id === 'chat-1' ? { busy: false, label: 'Claude', items } : undefined),
+      send: async () => {},
+      lastReplyOf: () => '',
+    });
+    await s.run.take(typed('open the expense sheet'));
+    await tick(5);
+    s.run.dispose();
+    return s.replies;
+  };
+
+  it('is said as what went wrong, never as "Done."', async () => {
+    const replies = await ended([asked('open the expense sheet'), error('http://127.0.0.1:9/v1/chat/completions answered HTTP 401:')]);
+    expect(replies.filter((r) => r.type === 'said')).toEqual([]);
+    expect(replies.find((r) => r.type === 'error')).toMatchObject({ message: 'The key for 127.0.0.1:9 was not accepted. Look at it in Settings.' });
+  });
+
+  it('any other reason is told with its first line', () => {
+    expect(brokeOff([asked('x'), error('It went away.\nat line 3')])).toBe('small-one stopped: It went away.');
+    expect(brokeOff([asked('x'), error()])).toBe('small-one stopped');
+  });
+
+  it('an answer given, or an error before the last request, is no break', () => {
+    const said = { kind: 'agent', text: 'The sheet is open.' } as ChatView['items'][number];
+    expect(brokeOff([asked('x'), said, error('late')])).toBeUndefined();
+    expect(brokeOff([asked('x'), error('once'), asked('again'), said])).toBeUndefined();
+  });
+});
 
 describe('a stop acts at once', () => {
   it('halts app control before it waits for the agent to end', async () => {

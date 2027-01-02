@@ -1070,6 +1070,21 @@ export function endReply(chat: ChatView): string {
   return end.join('\n\n').trim() || lastReply(chat);
 }
 
+/**
+ * Why a turn that ended came to nothing, in words for a person: the last thing in the chat is an error, and the agent
+ * said nothing since it was asked or since its last step. Nothing when it answered.
+ */
+export function brokeOff(items: readonly Item[]): string | undefined {
+  const last = items.at(-1);
+  if (last?.kind !== 'notice' || last.tone !== 'error') return undefined;
+  const since = items.findLastIndex((i) => i.kind === 'tool' || givenToAgent(i));
+  if (items.slice(since + 1).some((i) => i.kind === 'agent' && i.text.trim())) return undefined;
+  const detail = last.detailKind === 'code' ? '' : (last.detail ?? '').trim().split('\n')[0]!.trim();
+  const refused = /^https?:\/\/([^\s/]+)\S* answered HTTP 40[13]\b/.exec(detail);
+  if (refused) return `The key for ${refused[1]!.replace(/^.*@/, '')} was not accepted. Look at it in Settings.`;
+  return detail ? `${last.text.replace(/[.:]$/, '')}: ${detail}` : last.text;
+}
+
 export function chatStatus(chat: ChatView): ChatStatus {
   if (waitingItems(chat.items).length > 0) return 'needs-you';
   if (chat.busy) return 'working';

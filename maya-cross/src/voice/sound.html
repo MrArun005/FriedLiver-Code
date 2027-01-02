@@ -10,6 +10,7 @@ let now = null; // the open microphone: { id, clean, raw, node }
 let ear = null; // the 16 kHz side: what is heard goes through here
 let mouth = null; // the loudspeaker's side
 let guestOut = null; // the guest's sound, on its way to the ear
+let held = false; // her sound waits where it is: somebody began to speak over her
 let from = 'mic'; // whose sound she hears: 'mic', 'guest' or 'nobody'
 const playing = { maya: new Map(), guest: new Map() }; // piece -> its node
 const ends = { maya: 0, guest: 0 };
@@ -18,7 +19,7 @@ const int16 = (f) => { const o = new Int16Array(f.length); for (let i = 0; i < f
 const one = (ctx) => { const g = ctx.createGain(); [g.channelCount, g.channelCountMode] = [1, 'explicit']; return g; };
 function speaker() {
   if (!mouth) mouth = new AudioContext();
-  if (mouth.state !== 'running') mouth.resume();
+  if (!held && mouth.state !== 'running') mouth.resume();
   return mouth;
 }
 /** The guest speaks to the room, and the same sound goes to the ear: as anybody's, from the sound itself. */
@@ -99,10 +100,15 @@ function play({ who, id, samples, rate, last }) {
   node.start(at);
   sound.tell({ kind: 'playing', who, id, inMs: Math.round((at - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000) });
 }
+function hold(on) {
+  held = on;
+  if (mouth) on ? mouth.suspend() : mouth.resume();
+}
 function silence(who) {
   const gone = [...playing[who].keys()];
   playing[who].clear();
   ends[who] = 0;
+  if (who === 'maya') hold(false);
   for (const n of gone) { n.onended = null; try { n.stop(); } catch { /* over */ } }
   if (who === 'maya' && window.speechSynthesis) speechSynthesis.cancel();
 }
@@ -125,6 +131,7 @@ sound.on((m) => {
   else if (m.kind === 'play') play(m);
   else if (m.kind === 'silence') silence(m.who);
   else if (m.kind === 'from') { from = m.from; if (from !== 'mic') guestSide(); }
+  else if (m.kind === 'hold') hold(m.on);
   else if (m.kind === 'system') system(m);
 });
 sound.tell({ kind: 'loaded' });

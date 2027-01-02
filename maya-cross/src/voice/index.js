@@ -5,7 +5,7 @@ const { EventEmitter } = require('events');
 const path = require('path');
 const ear = require('../shared/ear.js');
 const { watchCpu } = require('../shared/whisper.js');
-const { HerVoice, EchoGuard } = require('../shared/ears.js');
+const { HerVoice, EchoGuard, envelope } = require('../shared/ears.js');
 const { Sound } = require('./sound.js');
 const { Voices } = require('./voices.js');
 const { Hearing, Exact } = require('./hearing.js');
@@ -17,6 +17,14 @@ const CLOSES_MS = 30_000;
 const AFTER_MS = 600;
 /** Her voice and the ears are let go after this long with the microphone off. */
 const REST_MS = 5 * 60_000;
+/** A voice over hers for this long and her sound waits, so the next words are heard clean; words, and she is silent; none
+ *  within HELD_MS (a cough, a door), and she goes on where she was. Not more often than twice in one line. */
+const OVER_MS = 240;
+const HELD_MS = 1500;
+const HELD_MAX = 2;
+/** What she said last has gone from the microphone after this long, and the echo cancelling has settled after that. */
+const CLEAR_MS = 180;
+const CLEAN_MS = 4000;
 const SPOKEN_MAX = 280;
 const STOPS = ['stop', 'stop it', 'stop now'].map((s) => s.split(' ').sort().join(' '));
 
@@ -66,6 +74,7 @@ class Talk extends EventEmitter {
     this.guard = new EchoGuard(this.her);
     this.guest = new Guest({ talk: this, maya: () => this.maya(), brain: () => this.brain });
     this.lines = [];
+    this.holds = { on: 0, n: 0 };
     this.reply = 0; // which line is being said: pieces of an older one are not played
     this.hers = new Set();
     this.hersUntil = 0;
@@ -197,7 +206,9 @@ class Talk extends EventEmitter {
     this.wait = null;
     this.voices.cancel('maya');
     this.sound.silence('maya');
+    if (this.speaking) this.cutAt = this.holds.on || Date.now();
     this.her.cut();
+    this.holds = { on: 0, n: 0 };
     if (this.speaking) this.hersUntil = Date.now() + AFTER_MS;
     this.set({ speaking: false });
   }
@@ -211,6 +222,8 @@ class Talk extends EventEmitter {
     const id = ++this.reply;
     this.wait = { id, from: Date.now() };
     this.her.next();
+    this.cutAt = 0;
+    this.holds = { on: 0, n: 0 };
     for (const w of bare(line)) this.hers.add(w);
     this.hersUntil = Infinity;
     this.set({ speaking: true });
@@ -259,9 +272,39 @@ class Talk extends EventEmitter {
 
   heard(who, clean, raw) {
     if (!this.live || (who === 'guest') !== (this.visited === 'her')) return;
-    const pcm = who === 'guest' ? clean : this.guard.pick(clean, raw);
+    let pcm = who === 'guest' ? clean : this.guard.pick(clean, raw);
+    // Her sound waits or was cut off: the microphone as it is holds the person alone, and the cancelling still bites
+    // pieces out of the first words.
+    const cut = this.holds.on || this.cutAt;
+    if (who === 'mic' && raw && cut && Date.now() - cut > CLEAR_MS && Date.now() - cut < CLEAN_MS) pcm = raw;
     if (who === 'mic' && this.speaking) this.her.heard(pcm);
     this.hearing.push(pcm);
+    if (who === 'mic') this.over();
+  }
+
+  /** Somebody speaks over her, and it is not her own sound coming back: she waits to hear what it is. */
+  over() {
+    const { ep } = this.hearing;
+    if (this.holds.on) { if (Date.now() - this.holds.on > HELD_MS) this.goOn(); return; }
+    if (!this.speaking || this.now.words || this.visited || this.holds.n >= HELD_MAX || !ep.heardSpeech || ep.paused || !this.her.known()) return;
+    const sound = Buffer.concat(ep.kept.slice(-OVER_MS / 20));
+    const now = Date.now();
+    const loud = envelope(sound).filter((v) => v > ep.minRms).length;
+    if (loud * 20 < OVER_MS * 0.6) return;
+    const louder = this.her.louder(sound, now - OVER_MS, now);
+    // Not known yet how loud she comes back here (her first words): then whether the sound moves as hers does.
+    if (louder === false || (louder === null && this.her.follows(Buffer.concat(ep.kept.slice(-30)), now, this.her.around(now - 600, now)) >= 0.8)) return;
+    this.holds = { on: now, n: this.holds.n + 1 };
+    this.her.hold();
+    this.sound.hold(true);
+    this.log('somebody speaks over her: she waits');
+  }
+
+  goOn() {
+    if (!this.holds.on) return;
+    this.holds.on = 0;
+    this.her.goOn();
+    this.sound.hold(false);
   }
 
   leveled(level) { this.set({ level: Math.round(level * 50) / 50 }); }
@@ -271,7 +314,11 @@ class Talk extends EventEmitter {
   hears(text, { pcm, from, to }) {
     if (!this.live || text === this.now.words) return undefined;
     // Only words of her own, while she speaks or just after: her voice, not the person's.
-    if (!this.visited && !this.now.words && Date.now() < this.hersUntil && ([...bare(text)].every((w) => this.hers.has(w)) || this.her.echoes(text, pcm, from, to))) return 'hers';
+    if (!this.visited && !this.now.words && Date.now() < this.hersUntil && ([...bare(text)].every((w) => this.hers.has(w)) || this.her.echoes(text, pcm, from, to))) {
+      this.log(`her own words passed over: ${text.split(/\s+/).length}`);
+      this.goOn();
+      return 'hers';
+    }
     if (this.speaking) this.quiet();
     if (!this.now.words) {
       this.emit('begun');
