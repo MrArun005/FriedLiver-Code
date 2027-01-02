@@ -666,6 +666,8 @@ function start() {
     page = 'welcome';
     show();
   } else if (process.argv.includes('--type')) setTimeout(type, 500);
+  // Somebody talks with her by himself from the start, as the Mac's app has it (src/voice/demo.js).
+  else if (process.argv.includes('--demo')) setTimeout(() => void demonstrate(), 1500);
 }
 
 /** She and her engine end together: it is given a moment to end by itself, then no more. */

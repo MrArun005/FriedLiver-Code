@@ -87,11 +87,24 @@ function localBrain({ dataDir, resourcesDir = process.resourcesPath, fetchImpl =
   const forget = () => { try { fs.unlinkSync(address); } catch { /* not there */ } };
   forget();
 
+  /** The one that runs, told so that it is found after she was ended by force: it would stay, with its memory. */
+  const running = path.join(dir, 'running.json');
+  const orphan = async () => {
+    let o;
+    try { o = JSON.parse(fs.readFileSync(running, 'utf8')); } catch { return; }
+    fs.rmSync(running, { force: true });
+    // Only the one that knows that run's key is hers: a number may be another program's by now.
+    const hers = await fetchImpl(`http://127.0.0.1:${o.port}/props`, { headers: { authorization: `Bearer ${o.key}` }, signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);
+    const others = hers && await fetchImpl(`http://127.0.0.1:${o.port}/props`, { headers: { authorization: 'Bearer none' }, signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => true);
+    if (hers && !others && Number.isInteger(o.pid)) try { process.kill(o.pid); log('small brain: one left from before was ended'); } catch { /* gone */ }
+  };
+
   const stop = () => {
     clearTimeout(idle);
     const s = server;
     server = null;
     forget();
+    if (s) fs.rmSync(running, { force: true });
     try { s?.child.kill(); } catch { /* gone */ }
   };
   const touch = () => { clearTimeout(idle); if (idleMs) { idle = setTimeout(stop, idleMs); idle.unref?.(); } };
@@ -109,11 +122,13 @@ function localBrain({ dataDir, resourcesDir = process.resourcesPath, fetchImpl =
     // Looked at once in each run, before it is ever loaded.
     if (!checked && (await sha256File(model).catch(() => '')) !== MODEL.sha256) { fs.rmSync(model, { force: true }); return false; }
     checked = true;
+    await orphan();
     const from = Date.now();
     const s = { port: await freePort(), key: crypto.randomBytes(24).toString('hex') };
     // Half the cores at most: the voice and the ears need theirs.
     const n = threads ?? Math.max(1, Math.min(4, os.availableParallelism() >> 1));
     s.child = spawn(bin, ['-m', model, '--host', '127.0.0.1', '--port', String(s.port), '-t', String(n), '-tb', String(n), '-c', '3072', '-b', '256', '-ub', '256', '--cache-ram', '0', '-np', '2', '-ngl', '0', '--load-mode', 'none', '--offline', '--no-webui'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, shell: false, cwd: os.tmpdir(), env: { ...quiet(process.env), LLAMA_API_KEY: s.key } });
+    fs.writeFileSync(running, JSON.stringify({ pid: s.child.pid, port: s.port, key: s.key }), { mode: 0o600 });
     let err = '';
     s.child.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-2000); });
     let over = false;

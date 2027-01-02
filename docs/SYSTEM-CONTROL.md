@@ -1216,7 +1216,7 @@ as the Mac helper: reading and pressing controls through AT-SPI (`python3-gi`, `
 strokes and scrolls in a window or anywhere on the screen, a click where the pointer is (`here`), keys held with the
 pointer (`hold`) and `release`, keys, typing, arranging windows (`wmctrl`), pictures (`import`), the person's input
 watched (`xinput test-xi2`, XTEST events left out). Needs `xdotool`, `xprop`, `xwininfo`, `wmctrl`, `xrandr`,
-`xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how; replies on screen are the helper's own card),
+`xmodmap`, `xinput`, ImageMagick and `xclip`. Not in the editor on Linux: the FriedLiver pointer overlay (Maya's own app has it there, `native/linux/friedliver-pointer.py`, GTK 3) (and so Show me how; replies on screen are the helper's own card),
 OCR, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
 and says so.
 

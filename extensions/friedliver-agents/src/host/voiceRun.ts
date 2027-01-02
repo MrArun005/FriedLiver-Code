@@ -1143,7 +1143,8 @@ export class VoiceRun {
     const stopped = () => this.stops !== began || this.drops !== drops;
     // A small thing said in their own way ("it's too loud"): done at once, where nothing runs that it could be about.
     const now = this.current();
-    if (small && this.deps.small && core.bridgeCall && !this.asking && !this.deps.separateTasks?.() && !(now && core.chat(now)?.busy)) {
+    // Not "new chat", which is hers alone (a small model made "open Chat" of it).
+    if (small && this.deps.small && !wantsNewChat(action.text) && core.bridgeCall && !this.asking && !this.deps.separateTasks?.() && !(now && core.chat(now)?.busy)) {
       const did = await this.deps.small(action.text);
       if (stopped()) return;
       const plan = did && instantCall(did, this.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
