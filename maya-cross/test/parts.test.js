@@ -46,8 +46,8 @@ test('Windows lets her use apps; Linux needs its programs, and pictures need X11
   const wayland = await linux({ XDG_SESSION_TYPE: 'wayland' });
   assert.deepEqual([wayland.uses, wayland.sees, wayland.wayland], [true, false, true]);
   const bare = await linux({}, ['xdotool', 'xprop', 'xwininfo'], false);
-  assert.deepEqual(bare.missing, ['xdotool', 'x11-utils', 'python3-gi', 'gir1.2-atspi-2.0', 'at-spi2-core']);
-  assert.equal(bare.how, 'sudo apt-get install xdotool x11-utils python3-gi gir1.2-atspi-2.0 at-spi2-core');
+  assert.deepEqual(bare.missing, ['xdotool', 'x11-utils', 'python3-gi', 'python3-gi-cairo', 'gir1.2-atspi-2.0', 'gir1.2-gtk-3.0', 'at-spi2-core']);
+  assert.equal(bare.how, 'sudo apt-get install xdotool x11-utils python3-gi python3-gi-cairo gir1.2-atspi-2.0 gir1.2-gtk-3.0 at-spi2-core');
   assert.equal(bare.can, true);
   const fedora = await linux({}, ['xdotool', 'apt-get']);
   assert.match(fedora.how, /^sudo dnf install xdotool /);

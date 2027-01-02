@@ -7,16 +7,16 @@ const path = require('path');
 
 /** Each program, and the Debian package it comes in. */
 const PROGRAMS = { xdotool: 'xdotool', xprop: 'x11-utils', xwininfo: 'x11-utils', xrandr: 'x11-xserver-utils', wmctrl: 'wmctrl', import: 'imagemagick', xinput: 'xinput', xclip: 'xclip', 'xdg-open': 'xdg-utils', 'notify-send': 'libnotify-bin' };
-const CONTROLS = ['python3-gi', 'gir1.2-atspi-2.0', 'at-spi2-core'];
-const OTHERS = { dnf: 'xdotool xprop xwininfo xrandr wmctrl ImageMagick xinput xclip xdg-utils libnotify python3-gobject at-spi2-core', pacman: 'xdotool xorg-xprop xorg-xwininfo xorg-xrandr wmctrl imagemagick xorg-xinput xclip xdg-utils libnotify python-gobject at-spi2-core', zypper: 'xdotool xprop xwininfo xrandr wmctrl ImageMagick xinput xclip xdg-utils libnotify-tools python3-gobject at-spi2-core' };
+const CONTROLS = ['python3-gi', 'python3-gi-cairo', 'gir1.2-atspi-2.0', 'gir1.2-gtk-3.0', 'at-spi2-core'];
+const OTHERS = { dnf: 'xdotool xprop xwininfo xrandr wmctrl ImageMagick xinput xclip xdg-utils libnotify python3-gobject gtk3 at-spi2-core', pacman: 'xdotool xorg-xprop xorg-xwininfo xorg-xrandr wmctrl imagemagick xorg-xinput xclip xdg-utils libnotify python-gobject python-cairo gtk3 at-spi2-core', zypper: 'xdotool xprop xwininfo xrandr wmctrl ImageMagick xinput xclip xdg-utils libnotify-tools python3-gobject python3-gobject-cairo typelib-1_0-Gtk-3_0 at-spi2-core' };
 
 const on = (name) => ['/usr/bin', '/bin', '/usr/local/bin'].some((d) => { try { fs.accessSync(path.join(d, name), fs.constants.X_OK); return true; } catch { return false; } });
 const run = (file, args, ms) => new Promise((resolve) => execFile(file, args, { timeout: ms }, (err) => resolve(!err)));
 
-/** Her helper takes whichever Python of the system can read other apps' controls; so does this. */
+/** Her helper takes whichever Python of the system can read other apps' controls and draw her pointer; so does this. */
 async function anyPython() {
   const all = ['python3', ...fs.readdirSync('/usr/bin').filter((f) => /^python3\.\d+$/.test(f)).reverse()];
-  for (const p of all) if (await run(`/usr/bin/${p}`, ['-I', '-c', 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi'], 10_000)) return true;
+  for (const p of all) if (await run(`/usr/bin/${p}`, ['-I', '-c', 'import gi; gi.require_version("Atspi", "2.0"); gi.require_version("Gtk", "3.0"); gi.require_foreign("cairo"); from gi.repository import Atspi'], 10_000)) return true;
   return false;
 }
 
