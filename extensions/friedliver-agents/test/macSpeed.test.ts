@@ -33,10 +33,14 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     try { execFileSync('/usr/bin/pkill', ['-x', name]); } catch { /* not running */ }
   };
   let steps: string[] = [];
-  const timed = async (what: string, call: SystemCall): Promise<{ ms: number; said: string }> => {
+  const timed = async (what: string, call: SystemCall, read = false): Promise<{ ms: number; said: string }> => {
     steps = [];
     const at = Date.now();
-    const said = await sys.asAPerson(async () => (await sys.prepare(call)).run(new AbortController().signal));
+    const said = await sys.asAPerson(async () => {
+      const p = await sys.prepare(call);
+      const signal = new AbortController().signal;
+      return read ? p.thenRead!.run(signal) : p.run(signal);
+    });
     const ms = Date.now() - at;
     note(`- ${what}: **${ms} ms** (${steps.length} processes) ${said.replace(/\s+/g, ' ').slice(0, 170)}`);
     for (const s of steps) console.log(`    ${s}`);
@@ -98,7 +102,7 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
   }, 120_000);
 
   it('a long page comes back with its words, not only its frame', async () => {
-    const r = await timed('open a long page', { tool: 'system_open', url: `http://127.0.0.1:${port}/long`, in: 'Google Chrome' });
+    const r = await timed('open a long page', { tool: 'system_open', url: `http://127.0.0.1:${port}/long`, in: 'Google Chrome' }, true);
     const pid = execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { encoding: 'utf8' }).trim().split('\n')[0];
     const words = helper('words', pid, '4000', '8000') as { text: string; loaded: boolean };
     note(`- words: ${JSON.stringify(words).slice(0, 300)}`);
@@ -107,44 +111,6 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
     expect(words.text).not.toContain('Menu entry');
     expect(r.said).toContain('Sentence number 12');
   }, 60_000);
-
-  it('a file, opened in the app that macOS opens it in, comes back with its window', async () => {
-    const dir = mkdtempSync(path.join(os.homedir(), 'fl-open-'));
-    writeFileSync(path.join(dir, 'hello heron.txt'), 'The heron is home.\n');
-    const r = await timed('open a text', { tool: 'system_open', path: path.join(dir, 'hello heron.txt') });
-    expect(r.said).toMatch(/in TextEdit\..*its window is up.*The heron is home/s);
-    rmSync(dir, { recursive: true, force: true });
-  }, 60_000);
-
-  it('a second folder opens in the Finder window that is there', async () => {
-    const dir = mkdtempSync(path.join(os.homedir(), 'fl-two-'));
-    for (const n of ['First', 'Second']) mkdirSync(path.join(dir, n));
-    const finders = () => (JSON.parse(execFileSync(path.join(bin, 'friedliver-screen'), ['apps'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { windows: { app: string; title: string }[] }).windows.filter((w) => w.app === 'Finder' && w.title).map((w) => w.title);
-    await timed('open a folder', { tool: 'system_open', path: path.join(dir, 'First') });
-    const before = finders();
-    const r = await timed('open another folder', { tool: 'system_open', path: path.join(dir, 'Second') });
-    const after = finders();
-    note(`- Finder windows: ${before.join(', ')} → ${after.join(', ')}`);
-    expect(r.said).toContain('in the Finder window that was open');
-    expect(after).toContain('Second');
-    expect(after).toHaveLength(before.length);
-    rmSync(dir, { recursive: true, force: true });
-  }, 60_000);
-
-  it('a document saved under a name is in the folder that was asked for', async () => {
-    const dir = mkdtempSync(path.join(os.homedir(), 'fl-save-'));
-    try {
-      await timed('open TextEdit', { tool: 'system_open', app: 'TextEdit' });
-      await timed('a new document with a line', { tool: 'system_ui_plan', app: 'TextEdit', steps: [{ do: 'keys', keys: 'cmd+n', effect: 'reversible' }, { do: 'wait', ms: 1000 }, { do: 'type', text: 'Herons', effect: 'reversible' }] } as SystemCall);
-      const file = path.join(dir, 'birds.rtf');
-      const r = await timed('save as', { tool: 'system_ui_plan', app: 'TextEdit', steps: [{ do: 'save_as', path: file, effect: 'reversible' }] } as SystemCall);
-      note(`- the save: ${r.said.slice(0, 600).replace(/\s+/g, ' ')}`);
-      expect(existsSync(file)).toBe(true);
-      expect(r.said).toMatch(/Saved as/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 90_000);
 
   it('where a person would click for it: the Dock, the address bar, the window’s own buttons', () => {
     const pid = execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { encoding: 'utf8' }).trim().split('\n')[0];
@@ -201,6 +167,44 @@ describe.skipIf(!REAL)('what a person asks for most, on a real Mac', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it('a file, opened in the app that macOS opens it in, comes back with its window', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-open-'));
+    writeFileSync(path.join(dir, 'hello heron.txt'), 'The heron is home.\n');
+    const r = await timed('open a text', { tool: 'system_open', path: path.join(dir, 'hello heron.txt') }, true);
+    expect(r.said).toMatch(/in TextEdit\..*its window is up.*The heron is home/s);
+    rmSync(dir, { recursive: true, force: true });
+  }, 60_000);
+
+  it('a second folder opens in the Finder window that is there', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-two-'));
+    for (const n of ['First', 'Second']) mkdirSync(path.join(dir, n));
+    const finders = () => (JSON.parse(execFileSync(path.join(bin, 'friedliver-screen'), ['apps'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { windows: { app: string; title: string }[] }).windows.filter((w) => w.app === 'Finder' && w.title).map((w) => w.title);
+    await timed('open a folder', { tool: 'system_open', path: path.join(dir, 'First') });
+    const before = finders();
+    const r = await timed('open another folder', { tool: 'system_open', path: path.join(dir, 'Second') });
+    const after = finders();
+    note(`- Finder windows: ${before.join(', ')} → ${after.join(', ')}`);
+    expect(r.said).toContain('in the Finder window that was open');
+    expect(after).toContain('Second');
+    expect(after).toHaveLength(before.length);
+    rmSync(dir, { recursive: true, force: true });
+  }, 60_000);
+
+  it('a document saved under a name is in the folder that was asked for', async () => {
+    const dir = mkdtempSync(path.join(os.homedir(), 'fl-save-'));
+    try {
+      await timed('open TextEdit', { tool: 'system_open', app: 'TextEdit' });
+      await timed('a new document with a line', { tool: 'system_ui_plan', app: 'TextEdit', steps: [{ do: 'keys', keys: 'cmd+n', effect: 'reversible' }, { do: 'wait', ms: 1000 }, { do: 'type', text: 'Herons', effect: 'reversible' }] } as SystemCall);
+      const file = path.join(dir, 'birds.rtf');
+      const r = await timed('save as', { tool: 'system_ui_plan', app: 'TextEdit', steps: [{ do: 'save_as', path: file, effect: 'reversible' }] } as SystemCall);
+      note(`- the save: ${r.said.slice(0, 600).replace(/\s+/g, ' ')}`);
+      expect(existsSync(file)).toBe(true);
+      expect(r.said).toMatch(/Saved as/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
 
   it('an app quit has gone', async () => {
     const runs = () => { try { return execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).trim(); } catch { return ''; } };

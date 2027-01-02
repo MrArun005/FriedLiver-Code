@@ -3475,6 +3475,8 @@ const SEARCH_BOX_MS = 8000;
 const FOLDER_MS = 2_500;
 /** How long a page that was opened is waited for until it has loaded, before its window is handed back; and what is said before that. */
 const PAGE_LOAD_MS = 4_000;
+/** Mac: how long a file's own window is waited for, where its app shows another one. */
+const FILE_WINDOW_MS = 3_500;
 const PAGE_STARTED = / \((?:the page has started loading; )?read it with system_ui_read, app “[^”]*”, before acting on it\)/;
 /** After a page was opened that no window shows by a new title: when its address is looked for, and looked for again. */
 const AGAIN_MS = 900;
@@ -7406,7 +7408,11 @@ JSON.stringify({ gone: !!gone() })`;
         const its = found ? now.windows.filter((w) => w.pid === found!.pid) : [];
         // The file's own window, also where it was open before; another document of the app is never told as it.
         const ofFile = about ? its.find((w) => w.title.toLowerCase().includes(about)) : undefined;
-        const window = asks ?? its.find((w) => !there.has(w.id)) ?? ofFile ?? its[0];
+        const newOne = its.find((w) => !there.has(w.id));
+        // Mac: an app that starts, or that was there, shows an empty document or an older one before the file's own. An app
+        // that never names it (Calendar, asked to add an event) is not waited for longer than that.
+        if (this.platform === 'mac' && about && !ofFile && !(newOne && old.has(newOne.pid)) && Date.now() < end - this.openWaitMs() + FILE_WINDOW_MS) found = undefined;
+        const window = asks ?? (this.platform === 'mac' ? ofFile : undefined) ?? newOne ?? ofFile ?? its[0];
         if (this.platform === 'linux' && found && window && window === ofFile && there.has(window.id) && window !== its[0]) await this.ui(['focus', String(found.pid), String(window.id)], signal).catch(() => undefined);
         if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
           this.remember(asked, found);
