@@ -203,3 +203,22 @@ test('a small brain left running by a Maya that was ended by force is ended at t
   assert.throws(() => process.kill(pid, 0));
   assert.equal(fs.existsSync(path.join(dir, 'brain', 'running.json')), false);
 });
+
+for (const slow of [0, 3000]) test(`a guest who pauses in the middle is heard to the end, not up to his pause${slow ? ', on a busy computer too' : ''}`, async () => {
+  const { Hearing } = require('../../src/voice/hearing.js');
+  const loud = (ms) => { const b = Buffer.alloc(ms * 32); for (let i = 0; i < ms * 16; i++) b.writeInt16LE(Math.round(8000 * Math.sin(i * 0.3)), i * 2); return b; };
+  const quiet = (ms) => Buffer.alloc(ms * 32);
+  const words = (pcm) => (pcm.length > 1600 * 32 ? 'hello I am Maya and I heard every word' : 'hello I am Maya');
+  let whole, busy = false;
+  const h = new Hearing({ ear: { hear: async (pcm) => { if (busy) await wait(slow); return { text: words(pcm) }; } }, exact: () => async (pcm) => { if (busy) await wait(slow); return { text: `${words(pcm)}.` }; }, onText: () => {}, onOver: (t) => { whole = t; } });
+  h.hold();
+  const push = async (pcm) => { for (let i = 0; i < pcm.length; i += 1024) { h.push(pcm.subarray(i, i + 1024)); await new Promise(setImmediate); } };
+  await push(quiet(500));
+  await push(loud(900));
+  await push(quiet(1000));
+  busy = slow > 0;
+  await push(loud(900));
+  await push(quiet(150));
+  await h.over();
+  assert.equal(whole, 'hello I am Maya and I heard every word.');
+});
