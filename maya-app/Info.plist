@@ -23,7 +23,7 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Maya works in the apps you ask her to use.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Maya listens while the mic button is on, so you can say what to do.</string>
+	<string>Maya listens while the mic button is on, so you can talk with her while she works.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Maya turns what you say into text while the mic button is on.</string>
 	<key>NSHighResolutionCapable</key>

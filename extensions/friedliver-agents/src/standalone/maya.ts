@@ -19,7 +19,7 @@ import { VoiceRun } from '../host/voiceRun';
 import { DEFAULT_AGENTS } from '@friedliver/main/agents/registry';
 import type { CustomAgentConfig } from '../host/customAgents';
 import type { AgentKey } from '../shared/model';
-import type { VoiceOut } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, type VoiceOut } from '../shared/voice';
 
 export interface MayaOptions {
   /** The extension's folder: its built scripts (dist) and Mac helpers (bin). */
@@ -42,6 +42,8 @@ export interface MayaOptions {
   small?(): boolean;
   /** The agent `agent` names, when it is a model of the person's choice (models.ts). */
   custom?(key: AgentKey): CustomAgentConfig | undefined;
+  /** What waits for the job at work changed. */
+  laterChanged?(): void;
   /** The model her chats start on, or undefined for the agent's own. */
   model?(core: AgentCore, text?: string): string | undefined;
 }
@@ -96,7 +98,9 @@ export async function startMaya(o: MayaOptions): Promise<{ core: AgentCore; syst
       confirmFullAuto: async () => false,
     },
   });
-  const run: VoiceRun = new VoiceRun({ core, agent: () => o.agent ?? 'claude', likeAPerson: () => o.settings().enabled,
+  const run: VoiceRun = new VoiceRun({ core, agent: () => o.agent ?? 'claude', ...(o.cards ? { chosen: () => o.agent } : {}), likeAPerson: () => o.settings().enabled,
+    // Her window gives whole requests, so none waits for more words.
+    ...(o.cards ? { oneAtATime: () => true, timing: { ...DEFAULT_VOICE_TIMING, unfinishedMs: 0, continueMs: 0 }, laterChanged: () => o.laterChanged?.() } : {}),
     ...(small ? { small: (text: string) => (o.small!() ? small.ask(text) : Promise.resolve(null)) } : {}),
     ...(o.model ? { model: (_agent: AgentKey, text?: string) => o.model!(core, text) } : {}),
     started: async (chatId) => { if (o.cards && o.settings().handsFree) await core.startHandsFree(chatId); },

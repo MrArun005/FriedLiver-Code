@@ -40,7 +40,11 @@ export function settingsFrom(o: unknown, was: MayaSettings = DEFAULT_SETTINGS): 
 export type ToMaya =
   | { type: 'ask'; text: string; front?: string }
   | { type: 'stop' }
+  /** Her window opened: a request is on its way. */
+  | { type: 'near' }
   | { type: 'new' }
+  /** A job taken off the list of what waits. */
+  | { type: 'drop'; id: string }
   | { type: 'answer'; id: string; allow: boolean; values?: Record<string, QuestionValue> }
   | { type: 'settings'; set: Partial<MayaSettings> }
   /** The key for an address, from the app's keychain: kept in memory only, and sent to no other address. */
@@ -58,8 +62,9 @@ export function parseToMaya(line: string): ToMaya | null {
     return null;
   }
   if (typeof o !== 'object' || !o) return null;
-  if (o.type === 'stop' || o.type === 'new') return { type: o.type };
+  if (o.type === 'stop' || o.type === 'new' || o.type === 'near') return { type: o.type };
   if (o.type === 'settings') return { type: 'settings', set: (o.set ?? {}) as Partial<MayaSettings> };
+  if (o.type === 'drop') return typeof o.id === 'string' && o.id.length <= 40 ? { type: 'drop', id: o.id } : null;
   const url = modelUrl(o.url);
   if (o.type === 'models') return o.url === undefined ? { type: 'models' } : url ? { type: 'models', url } : null;
   // eslint-disable-next-line no-control-regex

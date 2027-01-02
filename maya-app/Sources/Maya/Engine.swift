@@ -51,13 +51,18 @@ private struct Line: Decodable {
         var type: String
         var text: String?
         var message: String?
+        var aside: Bool?
+    }
+    struct Later: Decodable, Identifiable, Equatable {
+        var id: String
+        var text: String
     }
     struct Found: Decodable {
         var name: String
         var url: String
         var models: [String]
     }
-    enum Key: String, CodingKey { case type, busy, cards, steps, answer, settings, message, found, places, url, trouble }
+    enum Key: String, CodingKey { case type, busy, cards, steps, answer, settings, message, found, places, url, trouble, asked, next }
     var type: String
     var busy: Bool?
     var cards: [Card]?
@@ -69,6 +74,8 @@ private struct Line: Decodable {
     var url: String?
     var trouble: String?
     var said: Said?
+    var asked: String?
+    var next: [Later]?
     var failure: String?
 
     init(from decoder: Decoder) throws {
@@ -83,6 +90,8 @@ private struct Line: Decodable {
         places = try c.decodeIfPresent([Found].self, forKey: .places)
         url = try c.decodeIfPresent(String.self, forKey: .url)
         trouble = try c.decodeIfPresent(String.self, forKey: .trouble)
+        asked = try c.decodeIfPresent(String.self, forKey: .asked)
+        next = try c.decodeIfPresent([Later].self, forKey: .next)
         if type == "failed" {
             failure = try c.decodeIfPresent(String.self, forKey: .message)
         } else {
@@ -108,6 +117,9 @@ final class Maya: ObservableObject {
     @Published var cards: [Card] = []
     @Published var steps: [Step] = []
     @Published var answer = ""
+    /// What waits for the job at work, and what she said beside it (an answer, the list).
+    @Published var next: [Line.Later] = []
+    @Published var note = ""
     @Published var trouble = ""
     @Published var settings = Settings()
     /// The agents this Mac has.
@@ -123,6 +135,10 @@ final class Maya: ObservableObject {
     /// Called when something changed that the window should come forward for.
     var needsYou: () -> Void = {}
     var over: () -> Void = {}
+    /// A job began: also one from the list.
+    var began: () -> Void = {}
+    /// What she says aloud, when she is talked with.
+    var aloud: (String) -> Void = { _ in }
 
     var step: Step? { steps.last { $0.state == "running" } ?? steps.last }
 
@@ -209,7 +225,12 @@ final class Maya: ObservableObject {
             steps = l.steps ?? []
             answer = l.answer ?? ""
             busy = l.busy ?? false
-            if cards.contains(where: { !waited.contains($0.id) }) { needsYou() }
+            next = l.next ?? []
+            if let a = l.asked, !a.isEmpty { request = a }
+            if let card = cards.first(where: { !waited.contains($0.id) }) {
+                needsYou()
+                aloud(card.kind == "question" ? card.title : "I need your OK. \(card.title)")
+            }
         case "said":
             told(l.said)
         default:
@@ -221,10 +242,13 @@ final class Maya: ObservableObject {
         guard let said else { return }
         switch said.type {
         case "started", "sent":
+            if !busy { began() }
             busy = true
         case "said":
             // An instant thing ("Volume down.") has no chat of its own to show.
-            if answer.isEmpty, let t = said.text { answer = t }
+            guard let t = said.text else { return }
+            if said.aside == true { note = t } else if answer.isEmpty { answer = t }
+            aloud(t)
         case "error":
             trouble = said.message ?? "That did not work."
             busy = false
@@ -245,9 +269,10 @@ final class Maya: ObservableObject {
     func ask(_ words: String, front: String?) {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, ready else { return }
-        request = text
         trouble = ""
+        note = ""
         if !busy {
+            request = text
             answer = ""
             steps = []
         }
@@ -256,7 +281,12 @@ final class Maya: ObservableObject {
         tell(o)
     }
 
+    /// Her window opened: what can be made ready before the words, is.
+    func near() { if ready { tell(["type": "near"]) } }
+
     func stop() { tell(["type": "stop"]) }
+
+    func drop(_ job: Line.Later) { tell(["type": "drop", "id": job.id]) }
 
     func fresh() {
         tell(["type": "new"])
@@ -264,6 +294,7 @@ final class Maya: ObservableObject {
         answer = ""
         steps = []
         trouble = ""
+        note = ""
     }
 
     func answer(_ card: Card, allow: Bool, values: [String: Any] = [:]) {

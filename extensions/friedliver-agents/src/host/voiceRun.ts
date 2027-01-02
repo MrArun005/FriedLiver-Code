@@ -15,6 +15,7 @@ import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, leftUndone, 
 import { stoppedLine, type EndedStep } from '../shared/stopped';
 import type { Route } from '../shared/workforce';
 import { goesOnFrom, moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_GOES_ON_MS, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { droppedLine, laterLine, statusLine, turnOf, type Later } from '../shared/assistant';
 import { isStatusQuestion } from '../shared/workforce';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
@@ -45,7 +46,7 @@ export interface VoiceStopListener {
 /** The part of AgentCore voice uses. */
 export interface VoiceCore {
   /** `noFolder`: with no folder open, the chat works in FriedLiver's own empty folder (a request is mostly about apps). */
-  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean; likeAPerson?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
+  createChat(agent: AgentKey, options?: { readOnly?: boolean; title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean; likeAPerson?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
   chat(chatId: string): (Pick<ChatView, 'busy' | 'archived' | 'label'> & { agent?: AgentKey }) | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
@@ -53,6 +54,9 @@ export interface VoiceCore {
   clearQueue(chatId: string): void;
   /** Starts the chat's agent and session ahead of the next words (AgentCore.prepare). */
   prepare?(chatId: string, stopped?: boolean): void;
+  /** Its session started, on the model `pick` names once the agent has told its models (AgentCore.ready). */
+  ready?(chatId: string, pick: () => string | undefined): Promise<void>;
+  removeChat?(chatId: string): Promise<void>;
   /** Resolves once the chat's turn has ended (a cancelled turn takes a moment). */
   whenIdle?(chatId: string): Promise<void>;
   /** The agent's words since the person last wrote (shared/model.ts lastReply): what "Done" says. */
@@ -131,6 +135,13 @@ export interface VoiceRunDeps {
    * back to its chat (shared/dispatch.ts). Without it (or false), every request goes to the one voice chat.
    */
   separateTasks?(): boolean;
+  /**
+   * Like a good assistant (shared/assistant.ts): one job at work, and while it is, a job of its own waits for it, a quick
+   * question is answered beside it, and everything else goes to it. Without it, all goes to the one at work.
+   */
+  oneAtATime?(): boolean;
+  /** What waits, or what is at work, changed (oneAtATime). */
+  laterChanged?(): void;
   /** Where the voice chat is kept, so it goes on after FriedLiver was closed and opened again. */
   kept?: { get(): { chatId: string; at: number } | undefined; set(chat: { chatId: string; at: number } | undefined): void };
   /** What a card in this chat waits on the person for (its first, one short line), or undefined when none waits. */
@@ -202,7 +213,13 @@ export class VoiceRun {
         this.updates.delete(chatId);
       }
     };
-    done.then(() => { clear(); this.finished(chatId, began); }, error => { clear(); failed(error); });
+    done.then(() => { clear(); this.finished(chatId, began); }, error => {
+      clear();
+      failed(error);
+      if (this.failedOnce || !this.later.length) return;
+      this.failedOnce = true;
+      this.goOn();
+    });
   }
 
   private clearUpdates(): void {
@@ -282,6 +299,125 @@ export class VoiceRun {
     if (this.deps.separateTasks?.()) return;
     const id = this.current();
     if (id && !this.deps.core.chat(id)?.busy) this.deps.core.prepare?.(id, true);
+  }
+
+  /** What waits for the job at work, in order (oneAtATime). */
+  private later: Later[] = [];
+  private laterCount = 0;
+  /** The request at work, or the last one. */
+  private atWork = '';
+  /** The last job failed: what waits goes on after one that did, not after two. */
+  private failedOnce = false;
+
+  get waiting(): readonly Later[] {
+    return this.later;
+  }
+  get request(): string {
+    return this.atWork;
+  }
+  /** Taken off the list by hand. */
+  drop(ids: readonly string[]): void {
+    this.later = this.later.filter((l) => !ids.includes(l.id));
+    this.deps.laterChanged?.();
+  }
+
+  /** Words said while a job is at work, when they are not for that job. True when they were taken care of here. */
+  private beside(text: string): boolean {
+    const id = this.current();
+    const busy = !!id && !!this.deps.core.chat(id)?.busy;
+    if (!this.deps.oneAtATime?.() || (!busy && !this.later.length) || this.cardWaiting()) return false;
+    const turn = turnOf(text, busy ? this.atWork : '', this.later);
+    const say = (line: string) => this.deps.reply({ type: 'said', agent: 'Maya', text: line, aside: true });
+    if (turn.kind === 'status') say(statusLine(busy ? this.atWork : undefined, this.later));
+    else if (turn.kind === 'drop') {
+      say(droppedLine(this.later.filter((l) => turn.ids.includes(l.id)).map((l) => l.text)));
+      this.drop(turn.ids);
+    } else if (!busy || this.answering()) return false;
+    else if (turn.kind === 'later') {
+      say(laterLine(turn.text, turn.first ? 0 : this.later.length));
+      const job = { id: `later-${++this.laterCount}`, text: turn.text };
+      this.later = turn.first ? [job, ...this.later] : [...this.later, job];
+      this.deps.laterChanged?.();
+    } else if (turn.kind === 'aside') void this.answerBeside(text, say);
+    else return false;
+    return true;
+  }
+
+  /** A quick question, in a chat of its own that can only read: the job at work goes on, and its agent hears nothing of it. */
+  private async answerBeside(text: string, say: (line: string) => void): Promise<void> {
+    const { core } = this.deps;
+    const began = this.stops;
+    let id = '';
+    try {
+      const agent = this.deps.agent();
+      id = (await core.createChat(agent, { title: text, messageFollows: true, noFolder: true, readOnly: true, ...this.modelFor(agent, text) })).id;
+      this.given.add(id);
+      await core.send(id, `Answer in one or two short sentences, with no steps in any app: ${text}`);
+      const line = core.lastReplyOf?.(id)?.trim();
+      if (!this.disposed && this.stops === began) say(line || 'I could not answer that.');
+    } catch (err) {
+      this.deps.error?.(err);
+      if (!this.disposed && this.stops === began) say('I could not answer that now.');
+    } finally {
+      this.given.delete(id);
+      if (id) void core.removeChat?.(id);
+    }
+  }
+
+  /** The next job that waits, once nothing is at work and nothing is asked of the person. */
+  private goOn(): void {
+    if (this.disposed || !this.later.length || this.holding || this.working() || this.answering() || this.cardWaiting()) return;
+    const [job, ...rest] = this.later;
+    this.later = rest;
+    this.deps.laterChanged?.();
+    void this.take({ type: 'final', utterance: job.id, seq: 0, text: job.text, ago: 60_000 });
+  }
+
+  /** A chat made before anything was asked, for the next request that needs a new one. */
+  private spare?: { agent: AgentKey; chat: Promise<{ id: string; label: string }> };
+
+  /**
+   * All that can be done before the first request is done now: the chat, its agent, its session and its quick model.
+   * `anew`: what a chat starts with has changed, so the one made before is thrown away.
+   */
+  async ahead(anew = false): Promise<void> {
+    const { core } = this.deps;
+    if (this.disposed || !core.ready || this.deps.separateTasks?.()) return;
+    const agent = this.deps.agent();
+    if (this.spare && (anew || this.spare.agent !== agent)) {
+      const old = this.spare;
+      this.spare = undefined;
+      void old.chat.then((c) => core.removeChat?.(c.id)).catch((err: unknown) => this.deps.error?.(err));
+    }
+    if (this.current()) return this.warm();
+    if (this.spare) return void this.spare.chat.then((c) => core.prepare?.(c.id, true), () => undefined);
+    const chat = (async () => {
+      const made = await core.createChat(agent, { noFolder: true, ...this.newChat(agent) });
+      await this.deps.started?.(made.id);
+      return made;
+    })();
+    const spare = (this.spare = { agent, chat });
+    try {
+      await core.ready((await chat).id, () => this.deps.model?.(agent));
+    } catch (err) {
+      // Not signed in, or not there: the first request says so, from a start of its own.
+      this.deps.error?.(err);
+      if (this.spare !== spare) return;
+      this.spare = undefined;
+      void chat.then((c) => core.removeChat?.(c.id)).catch(() => undefined);
+    }
+  }
+
+  /** The chat made ahead, if it is this agent's; with the request's words, on the model those want. */
+  private async takeSpare(agent: AgentKey, text?: string): Promise<{ id: string; label: string } | undefined> {
+    const spare = this.spare;
+    if (!spare || spare.agent !== agent) return undefined;
+    this.spare = undefined;
+    const chat = await spare.chat.catch(() => undefined);
+    if (!chat || !this.deps.core.chat(chat.id)) return undefined;
+    // One that cannot start says so itself, when the request is sent in it.
+    if (text !== undefined) await this.deps.core.ready!(chat.id, () => this.deps.model?.(agent, text)).catch((err: unknown) => this.deps.error?.(err));
+    return chat;
   }
 
   /** The chat the person last spoke a request to, and when: its screen steps go first (desktopLock.ts). */
@@ -409,6 +545,9 @@ export class VoiceRun {
     if (message.type === 'partial') return true;
     const plan = quick ?? instantCall(cmd!, message.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
     if (!plan) return false;
+    // Another app would come in front of the job at work: that waits for it (beside).
+    const now = 'call' in plan && plan.call.tool === 'system_open' && this.deps.oneAtATime?.() ? this.current() : undefined;
+    if (now && this.deps.core.chat(now)?.busy) return false;
     first();
     this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
     this.deps.listening?.('');
@@ -430,6 +569,7 @@ export class VoiceRun {
     // Given up here, the end was never told (a job done in 40 s was waited for 3 minutes, 2027-01-01).
     if (chat.busy) return this.watch(chatId, began);
     this.unwatch(chatId);
+    this.failedOnce = false;
     const reply = this.deps.core.lastReplyOf?.(chatId) ?? '';
     // What the agent answered is part of what the task is known by ("the button" it made).
     const card = this.cards.find((c) => c.chatId === chatId);
@@ -487,8 +627,9 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await this.deps.core.createChat(agent, { title, noFolder: true, ...this.newChat(agent) });
-      await this.deps.started?.(chat.id);
+      const spare = await this.takeSpare(agent);
+      const chat = spare ?? await this.deps.core.createChat(agent, { title, noFolder: true, ...this.newChat(agent) });
+      if (!spare) await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
       this.deps.show(id);
@@ -791,6 +932,7 @@ export class VoiceRun {
     const ids = new Set([...(id ? [id] : []), ...[...this.cards.map((c) => c.chatId), ...this.given].filter((c) => core.chat(c)?.busy)]);
     const mine = ++this.stops;
     const asked = this.asked;
+    if (this.later.length) this.drop(this.later.map((l) => l.id));
     this.clearUpdates(); // no “still working” after it
     const working = [...ids].filter((c) => core.chat(c)?.busy || core.stepping?.(c));
     const instant = !!this.instantStop;
@@ -900,8 +1042,10 @@ export class VoiceRun {
       this.ended();
       this.deps.reply({ type: 'held', on: false, over: true, ...(quiet ? { quiet: true } : {}) });
     }
+    const ended = this.owesDone;
     if (this.owesDone) this.deps.reply({ type: 'done', ...(this.undone ? { undone: true } : {}) });
     this.owesDone = false;
+    if (ended) this.goOn();
   }
 
   /** The named agent each utterance is talking to, once its name was said ("Hey Pilot" … "work on the API"). */
@@ -983,6 +1127,7 @@ export class VoiceRun {
     if (isSpokenYes(action.text) && this.cardWaiting()) return;
     // A new job of its own ("open mail" after "Which Dana?") is not the answer: the question no longer holds the words.
     if (this.asking && newTaskAfter(this.asking.question, action.text)) this.asking = undefined;
+    if (this.beside(action.text)) return;
     this.asked++;
     const began = this.stops;
     const drops = this.drops;
@@ -1018,9 +1163,10 @@ export class VoiceRun {
     }
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.newChat(agent, action.text) });
+      const spare = await this.takeSpare(agent, action.text);
+      const chat = spare ?? await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.newChat(agent, action.text) });
       if (stopped()) return;
-      await this.deps.started?.(chat.id);
+      if (!spare) await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
       this.used(id);
@@ -1031,6 +1177,7 @@ export class VoiceRun {
       await this.unheld();
       if (stopped()) return;
       this.began(id, Date.now());
+      this.atWork = action.text;
       this.track(chat.id, action.text, began, core.send(chat.id, action.text), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
@@ -1039,6 +1186,7 @@ export class VoiceRun {
     if (!core.chat(id)?.busy) await core.lookFirst?.(id, this.front);
     await this.unheld();
     if (stopped()) return;
+    this.atWork = core.chat(id)?.busy ? moreAsked(this.atWork, action.text) : action.text;
     if (!core.chat(id)?.busy) this.began(id, Date.now());
     const { into, done } = await core.followUp(id, action.text);
     const chatId = id;

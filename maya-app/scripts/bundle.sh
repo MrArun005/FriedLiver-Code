@@ -22,7 +22,7 @@ rm -rf dist/Maya.iconset
 cp "$(node -p process.execPath)" "$to/node"
 chmod 755 "$to/node"
 cp engine/maya.js "$ext/dist/bridge.js" "$ext/dist/openai-agent.js" "$ext/dist/agy-acp.js" "$to/dist/"
-for h in ui pointer screen office brain dictate; do cp "$ext/bin/friedliver-$h" "$to/bin/"; done
+for h in ui pointer screen office brain; do cp "$ext/bin/friedliver-$h" "$to/bin/"; done
 
 args=(--force --sign "${MACOS_SIGN_IDENTITY:--}" --timestamp=none)
 if [ -n "${MACOS_SIGN_KEYCHAIN:-}" ]; then args+=(--keychain "$MACOS_SIGN_KEYCHAIN"); fi

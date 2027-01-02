@@ -91,7 +91,8 @@ export type VoiceOut =
    * An answer in words, not a request: a named agent's "how's it going", or who just stopped. `undone` (here and on the `done`
    * after it): the answer says that something was not done, or asks: the Companion shows no "Done" of its own for it.
    */
-  | { type: 'said'; agent: string; text: string; undone?: boolean }
+  /** `aside`: beside the job at work, which goes on (shared/assistant.ts). */
+  | { type: 'said'; agent: string; text: string; undone?: boolean; aside?: boolean }
   | { type: 'error'; message: string; working?: boolean }
   /** An agent is making the notes. */
   | { type: 'notes-working'; id: string; agent: string }

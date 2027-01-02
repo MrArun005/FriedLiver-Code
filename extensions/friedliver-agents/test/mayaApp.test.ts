@@ -31,7 +31,7 @@ beforeAll(async () => {
 }, 60_000);
 afterEach(() => void child?.kill());
 
-type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object; found?: string[]; places?: { models: string[] }[]; trouble?: string };
+type Line = { type: string; busy?: boolean; cards?: { id: string; kind: string; title: string; detail: string; hold: boolean; fields?: { key: string; options?: { value: string }[] }[] }[]; answer?: string; message?: { type: string; text?: string }; settings?: object; found?: string[]; places?: { models: string[] }[]; trouble?: string; next?: { id: string; text: string }[]; asked?: string };
 
 function start() {
   const data = mkdtempSync(path.join(os.tmpdir(), 'fl-maya-data-'));
@@ -128,3 +128,25 @@ it('an address is https, or on this computer or the home network', () => {
   expect(settingsFrom({ agent: 'own' }).agent).toBe('claude');
   expect(parseToMaya('{"type":"models","url":"http://example.com"}')).toBeNull();
 });
+
+it.skipIf(process.platform === 'win32')('works on one thing, and keeps a list of the rest', async () => {
+  const m = start();
+  await m.until((l) => l.type === 'ready');
+  m.tell({ type: 'ask', text: 'ask-user' });
+  const card = (await m.until((l) => l.cards?.length)).cards![0];
+  m.tell({ type: 'answer', id: card.id, allow: false });
+  await m.until((l) => l.type === 'said' && l.message?.type === 'done');
+  const then = m.lines.length;
+  m.tell({ type: 'ask', text: 'wait' });
+  await m.until((l) => l.type === 'view' && !!l.busy && l.asked === 'wait', then);
+  m.tell({ type: 'ask', text: 'after that find the newest PDF' });
+  m.tell({ type: 'ask', text: 'then play some calm jazz' });
+  m.tell({ type: 'ask', text: 'how is it going?' });
+  const two = await m.until((l) => l.type === 'view' && l.next?.length === 2);
+  expect(two.next!.map((n) => n.text)).toEqual(['find the newest PDF', 'play some calm jazz']);
+  expect(two.asked).toBe('wait');
+  m.tell({ type: 'drop', id: two.next![1].id });
+  const from = m.lines.length;
+  m.tell({ type: 'ask', text: 'use the blue one' });
+  await m.until((l) => l.type === 'view' && l.asked === 'find the newest PDF' && l.next?.length === 0 && !l.busy && !!l.answer?.includes('newest PDF'), from);
+}, 60_000);

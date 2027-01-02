@@ -12,7 +12,7 @@ final class Panel: NSPanel {
 
 struct RootView: View {
     @ObservedObject var maya: Maya
-    @ObservedObject var mic: Mic
+    @ObservedObject var mic: Talk
     @ObservedObject var allowed: Allowed
     @ObservedObject var place: Place
     var send: (String) -> Void
@@ -23,7 +23,7 @@ struct RootView: View {
         let shape = RoundedRectangle(cornerRadius: place.small ? 20 : Size.corner, style: .continuous)
         Group {
             if place.small {
-                PillView(maya: maya) { place.small = false }
+                PillView(maya: maya, mic: mic) { place.small = false }
             } else {
                 Group {
                     switch maya.page {
@@ -53,7 +53,7 @@ final class Place: ObservableObject {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let maya = Maya()
-    private let mic = Mic()
+    private let mic = Talk()
     private let allowed = Allowed()
     private let place = Place()
     private var panel: Panel!
@@ -82,11 +82,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         maya.needsYou = { [weak self] in self?.place.small = false; self?.show() }
         maya.over = { [weak self] in
-            guard let self, self.place.small else { return }
+            // The next on her list begins at once: her window stays out of its way.
+            guard let self, self.place.small, self.maya.next.isEmpty else { return }
             self.place.small = false
             self.show()
         }
+        maya.began = { [weak self] in if let self, self.maya.settings.works == "front" { self.place.small = true } }
+        maya.aloud = { [weak self] in self?.mic.say($0) }
         mic.said = { [weak self] in self?.send($0) }
+        mic.begun = { [weak self] in self?.maya.near() }
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "Maya")
@@ -135,8 +139,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !text.isEmpty else { return }
         let front = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0.localizedName }
         maya.ask(text, front: front)
-        // She works where the person watches: her window leaves the middle of the screen.
-        if maya.settings.works == "front" { place.small = true }
+        // She works where the person watches: her window leaves the middle of the screen. What is said while she works may
+        // be a question, so there it stays as it is.
+        if maya.settings.works == "front", !maya.busy { place.small = true }
     }
 
     private func welcomed() {
@@ -164,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
         if !place.small {
             panel.makeKey()
+            maya.near()
             NotificationCenter.default.post(name: .mayaShown, object: nil)
         }
     }
@@ -204,6 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             maya.request = "Put a dentist visit in my calendar for Friday at 10"
             maya.steps = steps
             maya.busy = true
+            maya.next = [.init(id: "1", text: "Find a cheap flight to Delhi"), .init(id: "2", text: "Email Dana the report")]
+            maya.note = "An ounce is about 28 grams."
         case "pill":
             maya.steps = steps
             maya.busy = true

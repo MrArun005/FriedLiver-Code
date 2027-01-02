@@ -39,7 +39,7 @@ struct Orb: View {
 
 struct TalkView: View {
     @ObservedObject var maya: Maya
-    @ObservedObject var mic: Mic
+    @ObservedObject var mic: Talk
     @State private var draft = ""
     @State private var allSteps = false
     @FocusState private var typing: Bool
@@ -50,7 +50,7 @@ struct TalkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             bar
-            if !shown.isEmpty || !maya.cards.isEmpty || !trouble.isEmpty || maya.busy {
+            if !(shown + maya.note).isEmpty || !maya.next.isEmpty || !maya.cards.isEmpty || !trouble.isEmpty || maya.busy {
                 Divider().overlay(Tone.line)
                 VStack(alignment: .leading, spacing: 16) {
                     if !maya.request.isEmpty {
@@ -59,6 +59,8 @@ struct TalkView: View {
                     if !maya.steps.isEmpty { StepList(steps: maya.steps, busy: maya.busy, all: $allSteps) }
                     ForEach(maya.cards) { card in CardView(card: card) { allow, values in maya.answer(card, allow: allow, values: values) }.id(card.id) }
                     if !maya.answer.isEmpty { Answer(text: maya.answer) }
+                    if !maya.note.isEmpty { Text(maya.note).say(Size.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                    if !maya.next.isEmpty { NextList(jobs: maya.next) { maya.drop($0) } }
                     if !trouble.isEmpty {
                         Label(trouble, systemImage: "exclamationmark.circle").say(Size.body, .regular, Tone.bad).fixedSize(horizontal: false, vertical: true)
                     }
@@ -81,25 +83,25 @@ struct TalkView: View {
     private var trouble: String { maya.trouble.isEmpty ? mic.trouble : maya.trouble }
     private var mood: Orb.Mood {
         if !maya.cards.isEmpty { return .needsYou }
-        if mic.on { return .listening(mic.level) }
+        if mic.on, !maya.busy || !mic.words.isEmpty { return .listening(mic.level) }
         return maya.busy ? .working : .rest
     }
 
     private var bar: some View {
         HStack(spacing: 16) {
             Orb(mood: mood)
-            TextField("", text: mic.on ? .constant(mic.words) : $draft, prompt: Text(hint).foregroundStyle(Tone.muted))
+            TextField("", text: mic.words.isEmpty ? $draft : .constant(mic.words), prompt: Text(hint).foregroundStyle(Tone.muted))
                 .textFieldStyle(.plain)
                 .say(Size.title, .regular)
                 .focused($typing)
                 .onSubmit(go)
                 .accessibilityLabel("What should Maya do?")
             HStack(spacing: 4) {
+                if !maya.busy, !shown.isEmpty { SignButton(sign: "plus", name: "New chat") { draft = ""; maya.fresh() } }
+                SignButton(sign: mic.on ? "waveform" : "mic", name: mic.on ? "Stop listening" : "Talk", filled: mic.on && !maya.busy) { mic.toggle() }
                 if maya.busy {
                     SignButton(sign: "stop.fill", name: "Stop", filled: true) { maya.stop() }
                 } else {
-                    if !shown.isEmpty { SignButton(sign: "plus", name: "New chat") { draft = ""; maya.fresh() } }
-                    SignButton(sign: mic.on ? "waveform" : "mic", name: mic.on ? "Stop listening" : "Talk", filled: mic.on) { mic.toggle() }
                     SignButton(sign: "slider.horizontal.3", name: "Settings") { maya.page = .settings }
                 }
             }
@@ -109,9 +111,9 @@ struct TalkView: View {
     }
 
     private var hint: String {
-        if mic.on { return "Listening…" }
         if !maya.ready { return "Waking up…" }
-        return maya.busy ? "Add or change something…" : "What should I do?"
+        if mic.on, !maya.busy { return "Listening…" }
+        return maya.busy ? "Add, change or ask something…" : "What should I do?"
     }
 
     private func go() {
@@ -177,6 +179,31 @@ struct StepList: View {
     }
 }
 
+/// What waits for the job at work, each taken off with a click.
+struct NextList: View {
+    let jobs: [Line.Later]
+    let drop: (Line.Later) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Next").say(Size.small, .semibold, Tone.muted)
+            ForEach(jobs.prefix(6)) { job in
+                HStack(spacing: 8) {
+                    Circle().strokeBorder(Tone.muted, lineWidth: 1).frame(width: 6, height: 6).frame(width: 16)
+                    Text(job.text).say(Size.body, .regular, Tone.soft).lineLimit(1).truncationMode(.tail)
+                    Spacer()
+                    Button { drop(job) } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Tone.muted).frame(width: 24, height: 16).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Take off: \(job.text)")
+                }
+            }
+            if jobs.count > 6 { Text("and \(jobs.count - 6) more").say(Size.small, .regular, Tone.muted).padding(.leading, 24) }
+        }
+    }
+}
+
 struct Answer: View {
     let text: String
     @State private var height: CGFloat = 0
@@ -205,6 +232,7 @@ private struct Tall: PreferenceKey {
 /// While she works in front of the person: small, out of the way, and always with a Stop.
 struct PillView: View {
     @ObservedObject var maya: Maya
+    @ObservedObject var mic: Talk
     var open: () -> Void
 
     var body: some View {
@@ -212,7 +240,8 @@ struct PillView: View {
             Button(action: open) {
                 HStack(spacing: 16) {
                     Orb(mood: .working, size: 16)
-                    Text(maya.step?.title ?? "Thinking…").say(Size.body, .medium).lineLimit(1).truncationMode(.middle).frame(maxWidth: 320, alignment: .leading)
+                    Text(mic.words.isEmpty ? maya.step?.title ?? "Thinking…" : mic.words).say(Size.body, .medium).lineLimit(1).truncationMode(.middle).frame(maxWidth: 320, alignment: .leading)
+                    if !maya.next.isEmpty { Text("+\(maya.next.count)").say(Size.small, .semibold, Tone.muted).accessibilityLabel("\(maya.next.count) more after this") }
                 }
                 .contentShape(Rectangle())
             }

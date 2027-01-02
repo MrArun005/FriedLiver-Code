@@ -881,6 +881,22 @@ export class AgentCore {
       .finally(() => this.preparing.delete(chatId));
   }
 
+  /**
+   * The chat's session started ahead of its first request, on the model `pick` names now that the agent has told which it
+   * has: before any session none is known, and a first chat would keep the agent's own, slower one. Nothing named: its own.
+   */
+  async ready(chatId: string, pick: () => string | undefined): Promise<void> {
+    await this.ensureBridge();
+    await this.hub.startSession(chatId);
+    const option = this.chat(chatId)?.session?.options.find((o) => o.category === 'model' && o.type === 'select');
+    if (!option || typeof option.current !== 'string') return;
+    if (!this.ownModel.has(chatId)) this.ownModel.set(chatId, option.current);
+    const value = pick() ?? this.ownModel.get(chatId)!;
+    if (value !== option.current && offers(option, value)) await this.applyOption(chatId, option, value, { by: 'auto' });
+  }
+  /** The model each such chat came with. */
+  private readonly ownModel = new Map<string, string>();
+
   /** Open Maya's selected account without sending a prompt or picking a replacement model. */
   async mayaModelReady(chatId: string): Promise<boolean> {
     if (!this.hub.hasSession(chatId)) {
@@ -1728,6 +1744,7 @@ export class AgentCore {
     for (const map of [this.queues, this.chosen, this.openTools, this.approvedWrites, this.turnDecision, this.blenderYes, this.reported, this.appSteps]) map.delete(chatId);
     this.confirmedFull.delete(chatId);
     this.handsFreeChats.delete(chatId);
+    this.ownModel.delete(chatId);
     this.drainAfterSteer.delete(chatId);
     this.hub.removeChat(chatId);
     this.dispatch({ t: 'closed', chatId });

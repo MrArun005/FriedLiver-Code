@@ -71,6 +71,7 @@ async function main(): Promise<void> {
     return next.key;
   };
 
+  let soon: NodeJS.Timeout | undefined;
   /** What was asked last. */
   let request = '';
   const maya = await startMaya({
@@ -81,17 +82,17 @@ async function main(): Promise<void> {
     get agent() { return thinker(); },
     custom: (key) => agents.find((a) => a.key === key),
     heard: (m) => void process.stdout.write(`${hers(JSON.stringify({ type: 'said', message: m }), request)}\n`),
+    laterChanged: () => (soon ??= setTimeout(show, 50)),
     log: (line) => void process.stderr.write(`${line}\n`),
   });
   let shown = '';
-  let soon: NodeJS.Timeout | undefined;
   /** What the window shows is made from the chat as it is, so nothing it shows can be out of date. */
   const show = () => {
     soon = undefined;
     const state = maya.core.snapshot;
     const chat = maya.run.voiceChat ? maya.core.chat(maya.run.voiceChat) : undefined;
     const cards: Card[] = state.chats.flatMap((c) => cardsOf(state, c));
-    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }), request);
+    const view = hers(JSON.stringify({ type: 'view', busy: !!chat?.busy || cards.length > 0, cards, asked: maya.run.request, next: maya.run.waiting, steps: chat ? stepsOf(state, chat) : [], answer: chat ? answerOf(chat) : '' }), request);
     if (view === shown) return;
     shown = view;
     process.stdout.write(`${view}\n`);
@@ -110,6 +111,7 @@ async function main(): Promise<void> {
     return maya.core.answerPermission(id, pick?.optionId ?? null);
   };
   let said = 0;
+  let thinking = thinker();
   const lines = readline.createInterface({ input: process.stdin });
   lines.on('line', (line) => {
     const m = parseToMaya(line);
@@ -118,7 +120,11 @@ async function main(): Promise<void> {
       request = m.text;
       maya.system.warm();
       void maya.run.take({ type: 'final', utterance: `own-${++said}`, seq: 0, text: m.text, ago: 60_000, ...(m.front ? { front: m.front } : {}) });
-    } else if (m.type === 'stop') void maya.run.take({ type: 'stop' });
+    } else if (m.type === 'near') {
+      maya.system.warm();
+      void maya.run.ahead();
+    } else if (m.type === 'drop') maya.run.drop([m.id]);
+    else if (m.type === 'stop') void maya.run.take({ type: 'stop' });
     else if (m.type === 'new') void maya.run.take({ type: 'final', utterance: `own-${++said}`, seq: 0, text: 'new chat', ago: 60_000 });
     else if (m.type === 'answer') answer(m.id, m.allow, m.values);
     else if (m.type === 'key') {
@@ -131,7 +137,13 @@ async function main(): Promise<void> {
         (err: unknown) => out({ type: 'models', url, places: [], trouble: err instanceof Error && /^(The key|It )/.test(err.message) ? err.message : 'Nothing answers at that address.' }),
       );
     } else {
+      const was = settings;
       settings = settingsFrom(m.set, settings);
+      const chat = maya.run.voiceChat;
+      // What she may do without asking counts from now on, for the chat that is open too.
+      if (chat && was.asks !== settings.asks) void (settings.asks === 'money' ? maya.core.startHandsFree(chat) : maya.core.setApproval(chat, 'ask')).catch((err: unknown) => process.stderr.write(`${String(err)}\n`));
+      if (was.asks !== settings.asks || thinker() !== thinking) void maya.run.ahead(true);
+      thinking = thinker();
       maya.system.switchTo(settings.works === 'front' ? 'pause' : 'background');
       writeFileSync(`${file}.new`, JSON.stringify(settings, null, 2), { mode: 0o600 });
       renameSync(`${file}.new`, file);
@@ -146,6 +158,7 @@ async function main(): Promise<void> {
   };
   lines.on('close', () => void stop());
   process.on('SIGTERM', () => void stop());
+  void maya.run.ahead();
   out({ type: 'ready', settings, found: VENDOR_AGENTS.filter((id) => found(DEFAULT_AGENTS[id].command)) });
 }
 
