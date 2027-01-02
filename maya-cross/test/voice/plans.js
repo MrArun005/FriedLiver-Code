@@ -38,6 +38,8 @@ module.exports = {
   /** No microphone, or not allowed to use it: told in plain words. */
   none: { ms: 1500, mic: 'off', trouble: 'There is no microphone', warm: false },
   denied: { ms: 1500, mic: 'denied', trouble: 'may not use the microphone', warm: false },
+  /** The same, and nothing made up: a Windows whose own switch is off (GitHub's). */
+  off: { ms: 1500, mic: 'denied', trouble: 'Let desktop apps access your microphone', warm: false },
   /** The demo to its end, with what her engine would answer. */
   demo: {
     demo: true, brain: true, ms: 220_000, mic: 'off',
