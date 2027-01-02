@@ -186,6 +186,12 @@ export class RunLog {
     }
     if (m.type === 'stopped') return this.end('stopped');
     if (m.type === 'done') return this.end(m.undone ? 'not done' : 'done');
+    // The next request in an open chat is told as sent, never as started: the one just asked is at work, or, with none
+    // open, the next of her list begins. More words into the work at hand are no request of their own.
+    if (m.type === 'sent') {
+      if (this.run?.early) this.run.early = false;
+      else if (!this.run) this.begin(m.text);
+    }
     if (m.type === 'sent' || m.type === 'held') this.event(m.type, m);
   }
 

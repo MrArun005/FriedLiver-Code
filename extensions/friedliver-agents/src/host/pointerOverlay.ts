@@ -366,6 +366,8 @@ public class FlLayer : Form {
 }
 
 public static class FlPointer {
+  /// Whose work the Stop pill names.
+  public static string Who = "FriedLiver";
   class Drawn { public int Id; public string Shape; public RectangleF A; public RectangleF B; public bool HasB; public string Text; public DateTime Until; public Color Color, Ink, Back; public float Size; public RectangleF Box; }
 
   static FlLayer pointer, notesWin, stopWin, sayWin, resumeWin, closeWin;
@@ -871,7 +873,7 @@ public static class FlPointer {
   static void PaintStop() {
     var area = Screen.PrimaryScreen.WorkingArea;
     bool bg = mode == "background";
-    string lead = bg ? "FriedLiver · working in " + (app.Length > 0 ? app : "an app") : "";
+    string lead = bg ? Who + " · working in " + (app.Length > 0 ? app : "an app") : "";
     using (var font = new Font("Segoe UI Semibold", 9f, FontStyle.Regular, GraphicsUnit.Point))
     using (var probe = new Bitmap(1, 1)) using (var pg = Graphics.FromImage(probe)) {
       float leadW = lead.Length > 0 ? pg.MeasureString(lead, font).Width + 10 : 0;
@@ -900,6 +902,7 @@ public static class FlPointer {
   }
 }
 '@
+if ($d.name) { [FlPointer]::Who = [string]$d.name }
 [FlPointer]::Start([int]$d.idleMs, [bool]$d.capturable)
 [Console]::Out.WriteLine('{"ready":true}'); [Console]::Out.Flush()
 function FlNums($v) { if ($null -eq $v) { return ,$null }; return ,([double[]]@($v)) }
@@ -950,7 +953,7 @@ export function pointerCommand(platform: Platform | null, helper: string | undef
   // The overlay's windows are left out of screen pictures (content protection) unless the host was started with
   // FRIEDLIVER_POINTER_CAPTURABLE=1: CI's overlay checks and recordings, which must see the pointer.
   const capturable = env.FRIEDLIVER_POINTER_CAPTURABLE === '1' ? '$true' : '$false';
-  const script = `$d = [pscustomobject]@{ idleMs = ${idle}; capturable = ${capturable} }\n${PS_POINTER}`;
+  const script = `$d = [pscustomobject]@{ idleMs = ${idle}; capturable = ${capturable}${/^[A-Za-z]{1,20}$/.test(name) && name !== 'FriedLiver' ? `; name = '${name}'` : ''} }\n${PS_POINTER}`;
   return {
     file: winPowerShell(env),
     args: ['-NoProfile', '-NonInteractive', '-NoLogo', '-STA', '-EncodedCommand', Buffer.from(PS_POINTER_LOADER, 'utf16le').toString('base64')],

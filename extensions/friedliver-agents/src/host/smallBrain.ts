@@ -1,8 +1,10 @@
-// Runs the Mac's small brain (native/friedliver-brain.swift, bundled at bin/friedliver-brain): started when Maya is
-// spoken to, asked one thing at a time, and never waited for long. Where there is none (no Apple Intelligence, another
-// system, a build without it) every request goes to the agent as before.
+// The small brain of this computer. On the Mac Apple's (native/friedliver-brain.swift, bundled at bin/friedliver-brain):
+// started when Maya is spoken to, asked one thing at a time, and never waited for long. On Windows and Linux a small open
+// model that Maya's own app runs (maya-cross/src/brain.js), asked at an address on this computer. Where there is none (no
+// Apple Intelligence, a build without it, a slow computer) every request goes to the agent as before. Either way what it
+// says counts only when the person's own words bear it out (shared/smallBrain.ts bornOut).
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Instant } from '../shared/instant';
 import { bornOut, smallEnough } from '../shared/smallBrain';
@@ -97,5 +99,69 @@ export class SmallBrain {
   dispose(): void {
     this.gone = true;
     this.child?.kill();
+  }
+}
+
+/** What the app that runs the model writes for her (maya-cross/src/brain.js): where it is asked, and how. */
+interface Address {
+  port: number;
+  key: string;
+  before: string;
+  after: string;
+  body: object;
+}
+
+/** The small brain on Windows and Linux: nothing is started here, and no file means there is none now. */
+export class LocalBrain {
+  private asking = false;
+  private gone = false;
+  /** Too late this often in a row: left alone for the rest of this run. */
+  private late = 0;
+
+  constructor(private readonly file: string, private readonly deps: { fetch?: typeof fetch; log?(line: string): void; answerMs?: number } = {}) {}
+
+  /** Its app starts it, not she. */
+  warm(): void {}
+
+  private address(): Address | undefined {
+    try {
+      const a = JSON.parse(readFileSync(this.file, 'utf8')) as Address;
+      return Number.isInteger(a.port) && a.port > 0 && a.port < 65_536 && /^[0-9a-f]{32,}$/.test(a.key) && typeof a.before === 'string' && typeof a.after === 'string' && a.body && typeof a.body === 'object' ? a : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The command these words are, or null: the agent's. */
+  async ask(text: string): Promise<Instant | null> {
+    if (this.gone || this.asking || !smallEnough(text)) return null;
+    const a = this.address();
+    if (!a) return null;
+    this.asking = true;
+    const began = Date.now();
+    let said = '';
+    try {
+      const res = await (this.deps.fetch ?? fetch)(`http://127.0.0.1:${a.port}/completion`, {
+        method: 'POST', headers: { authorization: `Bearer ${a.key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ ...a.body, prompt: `${a.before}${text.replace(/<\|/g, '')}${a.after}` }), signal: AbortSignal.timeout(this.deps.answerMs ?? ANSWER_MS), redirect: 'error',
+      });
+      const o = res.ok ? ((await res.json()) as { content?: unknown }) : {};
+      if (typeof o.content === 'string') said = o.content.trim().slice(0, 200);
+      this.late = 0;
+    } catch (err) {
+      if ((err as Error).name === 'TimeoutError' && ++this.late >= 3) {
+        this.gone = true;
+        this.deps.log?.('Small brain: too slow here, not asked again');
+      }
+    } finally {
+      this.asking = false;
+    }
+    const did = said ? bornOut(said, text) : null;
+    this.deps.log?.(`Small brain: ${Date.now() - began} ms, ${did ? did.kind : 'the agent’s'}`);
+    return did;
+  }
+
+  dispose(): void {
+    this.gone = true;
   }
 }
