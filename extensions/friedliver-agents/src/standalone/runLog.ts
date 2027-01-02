@@ -191,6 +191,8 @@ export class RunLog {
     if (m.type === 'sent') {
       if (this.run?.early) this.run.early = false;
       else if (!this.run) this.begin(m.text);
+      // Its words went into the job at work: the next of her list is not logged under them.
+      else this.asked = undefined;
     }
     if (m.type === 'sent' || m.type === 'held') this.event(m.type, m);
   }

@@ -9,7 +9,7 @@ import { matchQuick, quickRun, type QuickTask } from './quickTask';
 import { withDone } from './watchRun';
 import { JOBS_MAX, jobKey, matchJob, takeOver, type JobCommand, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { aloud, instantCall, instantNeeds, instantSaid, matchInstant, matchModeChange, modeWithin, refused, type Instant, type ModeChange } from '../shared/instant';
-import type { AgentKey, ChatView } from '../shared/model';
+import { brokeOff, type AgentKey, type ChatView } from '../shared/model';
 import { matchOwn, type Own, type OwnDone } from '../shared/own';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, leftUndone, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import { stoppedLine, type EndedStep } from '../shared/stopped';
@@ -47,7 +47,7 @@ export interface VoiceStopListener {
 export interface VoiceCore {
   /** `noFolder`: with no folder open, the chat works in FriedLiver's own empty folder (a request is mostly about apps). */
   createChat(agent: AgentKey, options?: { readOnly?: boolean; title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean; likeAPerson?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
-  chat(chatId: string): (Pick<ChatView, 'busy' | 'archived' | 'label'> & { agent?: AgentKey }) | undefined;
+  chat(chatId: string): (Pick<ChatView, 'busy' | 'archived' | 'label'> & { agent?: AgentKey; items?: ChatView['items'] }) | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
@@ -215,11 +215,16 @@ export class VoiceRun {
     };
     done.then(() => { clear(); this.finished(chatId, began); }, error => {
       clear();
-      failed(error);
-      if (this.failedOnce || !this.later.length) return;
-      this.failedOnce = true;
-      this.goOn();
+      this.wentWrong(error, failed);
     });
+  }
+
+  /** A turn that failed: said, and the next of her list still begins, once in a row. */
+  private wentWrong(error: unknown, failed = (e: unknown) => this.failed(e)): void {
+    failed(error);
+    if (this.failedOnce || !this.later.length) return;
+    this.failedOnce = true;
+    this.goOn();
   }
 
   private clearUpdates(): void {
@@ -569,6 +574,10 @@ export class VoiceRun {
     // Given up here, the end was never told (a job done in 40 s was waited for 3 minutes, 2027-01-01).
     if (chat.busy) return this.watch(chatId, began);
     this.unwatch(chatId);
+    // The agent broke off with no word of its own (a key that was not accepted): its send ends well all the same, and
+    // "Done." was said of a job that never began.
+    const broke = chat.items && brokeOff(chat.items);
+    if (broke) return this.wentWrong(new Error(broke));
     this.failedOnce = false;
     const reply = this.deps.core.lastReplyOf?.(chatId) ?? '';
     // What the agent answered is part of what the task is known by ("the button" it made).

@@ -59,6 +59,15 @@ describe('the log of what she did', () => {
     expect(rows()[2]!.error).toBe('Claude is not signed in');
   });
 
+  it('words said into the job at work are not the name of the next of her list', () => {
+    const { log, later, rows } = made();
+    log.ask('open Notes', 'typed'); later(10); log.heard({ type: 'started', text: 'open Notes' } as never);
+    later(1000); log.ask('in a new window', 'typed'); later(10); log.heard({ type: 'sent', text: 'in a new window', into: 'turn' });
+    later(500); log.heard({ type: 'done' });
+    later(10); log.heard({ type: 'started', text: 'find the newest PDF' } as never); later(500); log.heard({ type: 'done' });
+    expect(rows().map((r) => r.request)).toEqual(['open Notes', 'find the newest PDF']);
+  });
+
   it('what is asked in an open chat is a run of its own, though it is only told as sent', () => {
     const { log, rows, later } = made();
     log.ask('wait', 'typed'); later(50); log.heard({ type: 'sent', text: 'wait', into: 'turn' });

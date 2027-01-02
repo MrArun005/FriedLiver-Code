@@ -272,7 +272,6 @@ class Talk extends EventEmitter {
 
   heard(who, clean, raw) {
     if (!this.live || (who === 'guest') !== (this.visited === 'her')) return;
-    if (process.env.MAYA_VOICE_TRACE) { require('fs').appendFileSync('/tmp/claude-0/s/452724549354/scratchpad/voicedata/clean.pcm', clean); if (raw) require('fs').appendFileSync('/tmp/claude-0/s/452724549354/scratchpad/voicedata/raw.pcm', raw); }
     let pcm = who === 'guest' ? clean : this.guard.pick(clean, raw);
     // Her sound waits or was cut off: the microphone as it is holds the person alone, and the cancelling still bites
     // pieces out of the first words.
@@ -291,7 +290,6 @@ class Talk extends EventEmitter {
     const sound = Buffer.concat(ep.kept.slice(-OVER_MS / 20));
     const now = Date.now();
     const loud = envelope(sound).filter((v) => v > ep.minRms).length;
-    if (process.env.MAYA_VOICE_TRACE && (this.tick = (this.tick||0)+1) % 3 === 0) this.log(`T loud ${loud} louder ${this.her.louder(sound, now - OVER_MS, now)} follows ${this.her.follows(Buffer.concat(ep.kept.slice(-30)), now, this.her.around(now - 600, now)).toFixed(2)} none ${this.guard.none}`);
     if (loud * 20 < OVER_MS * 0.6) return;
     const louder = this.her.louder(sound, now - OVER_MS, now);
     // Not known yet how loud she comes back here (her first words): then whether the sound moves as hers does.
@@ -318,7 +316,6 @@ class Talk extends EventEmitter {
     // Only words of her own, while she speaks or just after: her voice, not the person's.
     if (!this.visited && !this.now.words && Date.now() < this.hersUntil && ([...bare(text)].every((w) => this.hers.has(w)) || this.her.echoes(text, pcm, from, to))) {
       this.log(`her own words passed over: ${text.split(/\s+/).length}`);
-      if (process.env.MAYA_VOICE_TRACE) this.log(`passed over: ${text}`);
       this.goOn();
       return 'hers';
     }
